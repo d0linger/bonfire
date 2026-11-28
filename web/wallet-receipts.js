@@ -39,14 +39,17 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
   }
   async function load(page) {
     const serial = ++generation;
-    field.disabled = true;
+    field.disabled = previous.disabled = next.disabled = true;
     try {
       const items = await fetchReceipts(search.value,page);
       if (!form.isConnected || serial !== generation) return;
       position = page;
       display(items);
+      previous.disabled = previous.hidden;
+      next.disabled = next.hidden;
     } catch {
       if (form.isConnected && serial === generation) {
+        position = 0;
         display([]);
         status.textContent = "Search failed. Change the search to retry.";
       }

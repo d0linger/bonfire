@@ -50,7 +50,37 @@ try{
  await page.getByRole("button",{name:"Assign existing receipt",exact:true}).click();
  const dialog=page.getByRole("dialog");
  await dialog.waitFor().catch(async err => { throw new Error("Allocation dialog: "+await page.locator("#notice").innerText(),{cause:err}); });
+ // Keep both navigation buttons visible on page two while switching searches.
+ const pages = "**/api/events/wallet-links?*";
+ const search = dialog.locator("[data-receipt-search]");
+ const previous = dialog.getByRole("button", {name:"Previous receipts"});
+ const next = dialog.getByRole("button", {name:"More receipts"});
+ let releaseSearch;
+ const delayedSearch = new Promise(resolve => { releaseSearch = resolve; });
+ await page.route(pages, async route => {
+   const params = new URL(route.request().url()).searchParams;
+   if (params.get("search") === "Pagination fixture") {
+     const offset = Number(params.get("page")) * 100;
+     const items = Array.from({length:101}, (_, i) => ({ID:"page-" + (offset+i), Label:"Sample " + (offset+i),
+       Workspace:"Synthetic cashbook", Date:day, Total:1000, Available:1000, Assigned:0}));
+     return route.fulfill({json:items});
+   }
+   await delayedSearch;
+   await route.continue();
+ });
+ await search.fill("Pagination fixture");
+ await next.click();
+ await dialog.locator('option[value="page-100"]').waitFor({state:"attached"});
+ const request = page.waitForRequest(req => req.url().includes("search=Cashbook"));
+ await search.fill("Cashbook takings");
+ await request;
+ assert.ok(await previous.isDisabled());
+ assert.ok(await next.isDisabled());
+ releaseSearch();
  await dialog.getByLabel("Cashbook receipt",{exact:true}).selectOption(receipt);
+ assert.ok(await previous.isHidden());
+ assert.ok(await next.isHidden());
+ await page.unroute(pages);
  await dialog.getByLabel("Amount allocated to this count in EUR").fill("60");
  await dialog.getByRole("button",{name:"Save allocation"}).click();
  await dialog.waitFor({state:"hidden"});
@@ -77,6 +107,7 @@ try{
    await dialog.waitFor({state:"hidden"});
  }
  await assign(receipt,"30","Split between the two verified receipts");
+ assert.ok(await page.locator('[data-link-wallet="' + wallet + '"]').evaluate(button => document.activeElement === button));
  await assign(second,"30");
  const end=journal.find(r=>r.Kind==="count" && r.Data.Phase==="Ende");
  await cashier("online?event="+event.ID,{Ops:[{ID:randomUUID(),Target:end.ID,Kind:"count",Base:end.Revision,
