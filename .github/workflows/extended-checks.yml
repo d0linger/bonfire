@@ -23,6 +23,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci && npx playwright install --with-deps chromium
+      - run: npm run build
       - run: go test -race -count=5 ./...
       - name: Fuzz denominations, posting dates and online request decoding
         run: |
@@ -38,6 +39,5 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
-          npm run build
           ./ops/accept-online.ps1
           ./ops/accept-s3.ps1
