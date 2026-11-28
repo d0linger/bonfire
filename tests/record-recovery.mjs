@@ -74,6 +74,20 @@ try {
   assert.deepEqual(await call(receiptPath,{CheckOperation:payload.Ops[0].ID}),{applied:true});
   await call(receiptPath,{CheckOperation:payload.Ops[0].ID,Ops:payload.Ops},422);
 
+  const unreadable = "Unreadable save receipt " + run;
+  await fill(desktop, unreadable);
+  await desktop.route("**/api/online?*", async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.fulfill({status: 200, contentType: "application/json", body: "{"});
+  }, {times: 1});
+  await button(dialog,"Save").click();
+  await button(dialog,"Refresh entries").waitFor();
+  assert.ok(await dialog.locator("#record").evaluate(form => form.inert));
+  await button(dialog,"Refresh entries").click();
+  await cell(unreadable).waitFor();
+  assert.equal(await cell(unreadable).count(), 1);
+
   await fill(desktop,"Rejected " + run);
   await desktop.route("**/api/online?*",route => route.abort("failed"),{times:1});
   await button(dialog,"Save").click();
@@ -98,8 +112,14 @@ try {
   await button(dialog,"Save correction").click();
   await cell(firstCorrection).waitFor();
   await button(mobileDialog,"Save correction").click();
+  await button(mobileDialog,"Compare current entry").waitFor();
+  await mobile.request.post(origin + "/api/logout");
   await button(mobileDialog,"Compare current entry").click();
+  await login(mobile);
+  await button(mobileDialog,"Resume entry").click();
   await mobileDialog.getByText("Current: " + firstCorrection + " · Your draft: " + secondCorrection).waitFor();
+  assert.ok(await mobileDialog.locator("#record").evaluate(form => !form.inert));
+  assert.equal(await button(mobileDialog,"Retry original entry").count(), 0);
   assert.equal(await mobile.locator("#record [name=Label]").inputValue(),firstCorrection);
   await button(mobileDialog,"Cancel").click();
 

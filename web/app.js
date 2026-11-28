@@ -192,6 +192,7 @@ function closeEditor() {
   recordBaseline = recordAttempt = null;
   edit = null;
   const key = [
+    "data-link-wallet",
     "data-wallet-action",
     "data-catalog-edit",
     "data-year-edit",
@@ -267,7 +268,7 @@ async function api(path, body, token = auth) {
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) {
-    const message = (await response.text()).slice(0, 240);
+    const message = (await response.text().catch(() => response.statusText)).slice(0, 240);
     if (!offlineEnabled && response.status === 401 && logged) {
       const form = entryDialog.querySelector("#record");
       if (form && onlineUser && s && !suspendedRecord) {
@@ -294,7 +295,9 @@ async function api(path, body, token = auth) {
     });
   }
   if (path === "logout") clearWalletBatches();
-  return response.json();
+  const result = await response.json();
+  if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
+  return result;
 }
 import { donationReport } from "./donors.js";
 const bearer = () =>
@@ -324,18 +327,20 @@ async function workspaceRequest(id, body) {
     throw Error(
       "Refresh the server records and check the last entry before saving again.",
     );
+  if (body.Ops?.length && entryDialog.dataset.recordWorkspace === id) recordAttempt = body;
   try {
     const result = await api("online?event=" + encodeURIComponent(id), body);
     unconfirmedWrites.delete(id);
     return result;
   } catch (err) {
-    if (err instanceof TypeError || (changes && err.status >= 500)) {
+    if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
       if (changes) unconfirmedWrites.add(id);
       throw Error(
         "The server did not confirm this operation. Check the server records after reconnecting.",
         { cause: err },
       );
     }
+    if (recordAttempt === body) recordAttempt = null;
     throw err;
   }
 }
@@ -376,8 +381,6 @@ async function commit(next) {
       Prints: next.prints || [],
       ReceiptOnly: next.ops.length > 0,
     };
-    if (entryDialog.querySelector("#record") && body.Ops.length && !unconfirmedWrites.has(next.event.ID))
-      recordAttempt = body;
     const result = await workspaceRequest(next.event.ID, body);
     let out = result;
     if (result.saved) {
