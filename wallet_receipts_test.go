@@ -1,9 +1,11 @@
 package main
 
 import (
-	"github.com/jackc/pgx/v5"
 	"net/url"
+	"slices"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestWalletReceiptLinks(t *testing.T) {
@@ -36,8 +38,13 @@ func TestWalletReceiptLinks(t *testing.T) {
 	}
 	const path = "/api/events/wallet-links"
 	choices := call(a.walletLinks, path+"?event="+e+"&wallet=food&search="+url.QueryEscape("Same receipt label"), nil).([]map[string]any)
-	if len(choices) != 2 {
-		t.Fatal("Equal-amount receipts were collapsed", choices)
+	var ids []string
+	for _, choice := range choices {
+		ids = append(ids, choice["ID"].(string))
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"first", "second"}) {
+		t.Fatalf("Expected both distinct receipt IDs, got %v", ids)
 	}
 	q := walletReceiptChange{Event: e, Wallet: "food", Receipt: "first", Request: uuid(), Amount: 6000, Counted: 6000, SourceRevision: 1}
 	f.atomic(a.saveWalletLink, path, q)
