@@ -692,7 +692,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 				if q.Destination != "" {
 					o.Data.To = q.Destination
 				}
-				if err = audit(ctx, tx, d.Event, d.User, "Kontozuordnung geklärt · "+auditWithheld, o.ID); err != nil {
+				if err = auditDecision(ctx, tx, d.Event, d.User, "Kontozuordnung geklärt · "+auditWithheld, o.ID, q.Reason); err != nil {
 					return nil, err
 				}
 			}
@@ -716,7 +716,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
-		if err = audit(ctx, tx, d.Event, d.User, q.Choice+": "+auditWithheld, q.Resolve); err != nil {
+		if err = auditDecision(ctx, tx, d.Event, d.User, q.Choice+": "+auditWithheld, q.Resolve, q.Reason); err != nil {
 			return nil, err
 		}
 	}
@@ -794,9 +794,13 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		projectData(&conflicts[i].Data, conflicts[i].Kind, d)
 	}
 	deviceRows, err := tx.Query(ctx, `SELECT d.id::text,d.name,d.sealed,d.incident_state,d.last_seq,
- CASE WHEN d.incident_state<>'' THEN concat_ws(' · ',nullif(d.incident,''),(SELECT a.action FROM audit a
- WHERE a.event=d.event AND a.subject=d.id::text AND (a.action LIKE 'Ausnahmeentscheid%' OR a.action LIKE 'Gerät zurück%')
- ORDER BY a.id DESC LIMIT 1)) ELSE '' END FROM devices d WHERE d.event=$1 AND NOT d.online_actor ORDER BY d.name,d.id`, d.Event)
+ CASE WHEN d.incident_state<>'' THEN concat_ws(' · ',CASE WHEN $2 THEN nullif(d.incident,'') END,
+ (SELECT CASE WHEN $2 THEN coalesce(split_part(a.action,' · ',1) || ' · ' || e.explanation,a.action)
+              ELSE split_part(a.action,' · ',1) END
+  FROM audit a LEFT JOIN decision_evidence e ON e.audit_id=a.id WHERE a.event=d.event AND a.subject=d.id::text
+  AND ((d.incident_state='incomplete' AND a.action LIKE 'Ausnahmeentscheid%')
+    OR (d.incident_state='returning' AND a.action LIKE 'Gerät zurück%')) ORDER BY a.id DESC LIMIT 1))
+ ELSE '' END FROM devices d WHERE d.event=$1 AND NOT d.online_actor ORDER BY d.name,d.id`, d.Event, d.Role == roleAdmin)
 	if err != nil {
 		return nil, err
 	}

@@ -40,6 +40,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT USAGE ON SCHEMA public TO bonfire_runtime;
  GRANT SELECT ON ALL TABLES IN SCHEMA public TO bonfire_runtime;
  GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO bonfire_runtime;
+ GRANT EXECUTE ON FUNCTION record_audit_decision(uuid,text,text,text,text) TO bonfire_runtime;
  REVOKE INSERT ON audit FROM bonfire_runtime;
  GRANT INSERT(username,action,subject,event,actor_device) ON audit TO bonfire_runtime;
  GRANT INSERT ON users,events,fiscal_years,grants_event,devices,entries,operations,originals,sessions,recovery_codes,event_closures,period_closures,directory,journal_history,print_log,donation_reports,donation_report_steps,price_history TO bonfire_runtime;

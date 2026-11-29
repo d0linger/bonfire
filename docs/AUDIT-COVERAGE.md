@@ -44,6 +44,8 @@ Each table listed below has a row trigger for inserts, updates and deletes. A si
 | Accounts, access grants, credentials, sessions and devices | `users`, `grants_event`, `passkeys`, `recovery_codes`, `sessions`, `devices` |
 | Backup jobs | `backup_history`. The filesystem-backed backup schedule has a separate durable delivery record. |
 
+Migration 039 adds `decision_evidence` for administrator-reviewed explanations. Each explanation is stored with its semantic audit event in the same transaction. An expanded audit event can retrieve the explanation through a separate administrator-only request. The general audit feed and CSV omit its contents.
+
 ## Boundaries for testing and operations
 
 - Verify both the route and the database effect. Copy, move, import and bulk operations can write multiple records, including trigger-generated children. Compare committed rows with their audit entries. Repeat the request and roll the transaction back in separate tests.

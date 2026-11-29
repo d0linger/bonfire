@@ -54,6 +54,9 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	if schema >= 38 {
 		tables = append(tables, "audit", "audit_seals")
 	}
+	if schema >= 39 {
+		tables = append(tables, "decision_evidence")
+	}
 	if schema >= 37 {
 		tables = append(tables, "wallet_receipt_revisions")
 	}

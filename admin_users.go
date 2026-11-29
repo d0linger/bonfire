@@ -305,7 +305,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 		action += " · Zugänge widerrufen"
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", self, action, q.ID); err != nil {
+	if err = auditDecision(ctx, tx, "", self, action, q.ID, q.Reason); err != nil {
 		return nil, err
 	}
 	return map[string]bool{"signedOut": revoke && self == q.ID}, tx.Commit(ctx)

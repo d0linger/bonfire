@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { admin, auditFixture } from "./local-api.mjs";
+import { admin, auditFixture, onlineClient } from "./local-api.mjs";
 
-await auditFixture("2745-05-02");
+const auditEvent = await auditFixture("2745-05-02");
+const call = await onlineClient();
+const privateReason = "Reviewed synthetic workspace account allocation.";
+await call("manage", { Action: "accounts", Accounts: true, Reason: privateReason }, 200, {
+  "X-Bonfire-Event": auditEvent.ID,
+});
+const history = await call("admin/audit?event=" + auditEvent.ID);
+const decision = history.rows.find(row => row.HasDecision && row.Action === "Account assignment enabled");
+assert.ok(decision);
+assert.ok(!JSON.stringify(history).includes(privateReason));
 const url = new URL(process.env.BONFIRE_URL);
 assert.ok(
   ["localhost", "127.0.0.1"].includes(url.hostname) && url.port !== "8137",
@@ -99,6 +108,13 @@ try {
       await changes.getByRole("columnheader", { name: "After" }).waitFor();
       assert.ok(await changes.locator("tbody tr").count() > 0);
       await create.click();
+      const decisionRow = view.locator('[data-entry="' + decision.ID + '"]');
+      await decisionRow.click();
+      const privateDetail = view.locator("#audit-detail-" + decision.ID);
+      assert.equal(await privateDetail.getByText(privateReason, { exact: true }).count(), 0);
+      await privateDetail.getByRole("button", { name: /explanation/i }).click();
+      await privateDetail.getByText(privateReason, { exact: true }).waitFor();
+      await decisionRow.click();
       const panel = view.locator(".ops-panel").first();
       assert.equal(await background(panel), "rgb(34, 39, 48)");
       await appearance.click();

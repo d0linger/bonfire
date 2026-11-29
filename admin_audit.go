@@ -57,6 +57,7 @@ func logDeniedLogin(ctx context.Context, db factorExecutor, r *http.Request) err
 
 func (a *app) registerAdminAudit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/audit", route(a.adminAudit))
+	mux.HandleFunc("GET /api/admin/audit/decision", route(a.adminDecision))
 	mux.HandleFunc("POST /api/admin/audit/export", route(a.adminAudit))
 	mux.HandleFunc("GET /api/admin/audit/integrity", route(a.adminIntegrity))
 	mux.HandleFunc("GET /api/admin/status", route(a.adminStatus))
@@ -93,6 +94,7 @@ type auditEntry struct {
 	Origin, Destination, Reason                               string
 	EntityType                                                string
 	Changes                                                   json.RawMessage
+	HasDecision                                               bool
 }
 
 const auditJoins = ` FROM audit a
@@ -103,7 +105,7 @@ const auditJoins = ` FROM audit a
  LEFT JOIN operations o ON (a.action IN ('Übernommen','Konflikt','Archiviert','Wiederhergestellt')
  OR a.action LIKE ANY(ARRAY['beibehalten: %','übernehmen: %','Storno und Ersatz · %','Kontozuordnung geklärt · %','Eintrag entfernt · %','Buchung storniert · %','Eintrag umgebucht · %','Umbuchung aus Veranstaltung · %'])) AND o.event=a.event AND o.id=CASE WHEN a.subject ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN a.subject::uuid END
  LEFT JOIN devices d ON d.id=coalesce(a.actor_device,o.device)
- `
+ ` + auditPrintJoins
 
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.
@@ -126,6 +128,7 @@ const auditProjection = `WITH projected AS (
       WHEN a.action IN ('Passkey eingerichtet','Passkey entfernt') AND a.subject='Konto' THEN 'Account'
       WHEN a.entity_type IS NULL AND a.action IN ('Geschäftsjahr bearbeitet','Veranstaltung bearbeitet')
         AND a.subject NOT SIMILAR TO '[a-f0-9-]{36}' THEN 'Sensitive detail withheld.'
+      WHEN a.action='Nachdruck' THEN ` + auditPrintSubject + `
       WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
       ELSE left(a.subject,256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
  CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN 'Device '||d.id::text
@@ -168,7 +171,8 @@ const auditProjection = `WITH projected AS (
  SELECT p.id,p.at,p."user",p.action_label,p.subject,p.event,p.year,p.source,p.kind,p.outcome_label,p.base,
  after.revision, (prior.data->>'Amount')::bigint AS previous_cents,(after.data->>'Amount')::bigint AS cents,p.local_time,
  coalesce(audit_object_key('object', nullif(after.data->'Account','""'::jsonb)),'') AS origin,
- coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason <> '' THEN 'Sensitive detail withheld.' ELSE '' END AS reason, p.entity_type,p.changes
+ coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason <> '' THEN 'Sensitive detail withheld.' ELSE '' END AS reason, p.entity_type,p.changes,
+ ($1='Admin' AND EXISTS (SELECT FROM decision_evidence WHERE audit_id=p.id)) AS has_decision
  FROM page p LEFT JOIN LATERAL (SELECT revision,data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=1 ORDER BY id DESC LIMIT 1) after ON true
  LEFT JOIN LATERAL (SELECT data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=-1 ORDER BY id DESC LIMIT 1) prior ON true
  ORDER BY p.id DESC`

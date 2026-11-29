@@ -113,6 +113,7 @@ func (a *app) auth(ctx context.Context, r *http.Request) (string, string, error)
 
 type authDB interface {
 	factorExecutor
+	Begin(context.Context) (pgx.Tx, error)
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
@@ -160,12 +161,19 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	default:
 		return "", "", problem{429, "Sign-in is busy. Try again shortly."}
 	}
-	var digest, role, account string
-	query := "SELECT password,role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active AND (NOT password_change_required OR $2)"
-	if _, transactional := db.(pgx.Tx); transactional {
-		query += " FOR UPDATE"
+	// Basic authentication can consume a recovery code. Keep verification, the
+	// account lock and its audit actor on the same connection until commit.
+	tx, callerOwnsTx := db.(pgx.Tx)
+	if !callerOwnsTx {
+		var err error
+		tx, err = db.Begin(ctx)
+		if err != nil {
+			return "", "", err
+		}
+		defer tx.Rollback(ctx)
 	}
-	err := db.QueryRow(ctx, query, name, r.URL.Path == "/api/login").Scan(&digest, &role, &account)
+	var digest, role, account string
+	err := tx.QueryRow(ctx, "SELECT password,role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active AND (NOT password_change_required OR $2) FOR UPDATE", name, r.URL.Path == "/api/login").Scan(&digest, &role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
@@ -188,16 +196,19 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || err != nil {
 		return "", "", deny
 	}
-	if tx, ok := db.(pgx.Tx); ok {
-		if err := setAuditActor(ctx, tx, account); err != nil {
-			return "", "", err
-		}
+	if err := setAuditActor(ctx, tx, account); err != nil {
+		return "", "", err
 	}
-	if err := a.factor(ctx, db, account, r.Header.Get("X-Bonfire-OTP")); err != nil {
+	if err := a.factor(ctx, tx, account, r.Header.Get("X-Bonfire-OTP")); err != nil {
 		return "", "", err
 	}
 	if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt($1,$2,$3,$4)", *slot, pair, source, accountKey); err != nil {
 		return "", "", err
+	}
+	if !callerOwnsTx {
+		if err := tx.Commit(ctx); err != nil {
+			return "", "", err
+		}
 	}
 	return account, role, nil
 }

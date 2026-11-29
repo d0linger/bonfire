@@ -242,7 +242,8 @@ export function mountAudit(host, { api, identity, search = "" }) {
       cols
         .filter(([, v]) => v != null && v !== "")
         .map(([k, v]) => row(k, v))
-        .join("") + changeTable(e.Changes),
+        .join("") + changeTable(e.Changes) +
+        (isAdmin && e.HasDecision ? '<button type="button" class="secondary" aria-expanded="false" aria-controls="private-decision-' + e.ID + '" data-decision="' + e.ID + '">View private explanation</button><p id="private-decision-' + e.ID + '" role="status"></p>' : ""),
     );
   }
   const query = () =>
@@ -299,13 +300,35 @@ export function mountAudit(host, { api, identity, search = "" }) {
           detailRow.cells[0].innerHTML = details(
             items.find((item) => item.ID === id),
           );
-      } else expanded.delete(id);
+      } else {
+        expanded.delete(id);
+        detailRow.cells[0].replaceChildren();
+      }
       detailRow.hidden = !opening;
       entryRow.classList.toggle("ops-selected", opening);
       b.setAttribute("aria-expanded", String(opening));
       return;
     }
     run(async () => {
+      if (b.dataset.decision) {
+        const note = b.nextElementSibling;
+        if (b.getAttribute("aria-expanded") === "true") {
+          note.textContent = "";
+          b.setAttribute("aria-expanded", "false");
+          b.textContent = "View private explanation";
+          return;
+        }
+        b.disabled = true;
+        try {
+          const result = await api("admin/audit/decision?id=" + encodeURIComponent(b.dataset.decision));
+          note.textContent = result.explanation;
+          b.setAttribute("aria-expanded", "true");
+          b.textContent = "Hide private explanation";
+        } finally {
+          b.disabled = false;
+        }
+        return;
+      }
       switch (b.dataset.check) {
         case "clear":
           for (const k of Object.keys(filters)) filters[k] = "";

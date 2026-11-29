@@ -50,6 +50,8 @@ For a new table, classify its persistence and privacy requirements, register the
 
 ## Release and recovery
 
+For decisions with a recorded explanation, administrators can expand the corresponding event and open the explanation on demand. The audit list and its CSV contain the action and references only. Decision explanations can contain private information and are retained separately in the database and its encrypted backups. Earlier decisions for which no explanation was preserved cannot be reconstructed.
+
 Deploy the app, migration and backup worker together after taking a verified backup. Trigger records and their seals commit with the business transaction. An audit failure rolls back the database write. Backup schedules use a persistent delivery record because their authoritative storage is a separate volume.
 
 Field comparisons begin when migration 038 is applied. The migration preserves existing seal verification and cannot reconstruct previously unrecorded values. Authorised business evidence, archived documents and backups retain their own access and retention requirements. New audit rows consume database and backup capacity; bulk imports and exports should be included in capacity planning. Treat pseudonymous actor references as protected data. Preserve independently retained checkpoints for verification across privileged maintenance and restores.

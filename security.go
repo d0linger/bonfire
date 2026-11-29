@@ -357,7 +357,12 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}
 		}
-		rows, err := tx.Query(ctx, "SELECT a.at::text,audit_actor_id(a.username) AS username,a.action,a.subject,a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000", d.Event)
+		rows, err := tx.Query(ctx, `SELECT a.at::text,audit_actor_id(a.username) AS username,a.action,
+			CASE WHEN a.action='Nachdruck' THEN `+auditPrintSubject+` ELSE a.subject END AS subject,
+			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
+			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a
+			LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event `+auditPrintJoins+`
+			WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000`, d.Event)
 		if err != nil {
 			return nil, err
 		}
@@ -389,7 +394,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 				item["action"] = "Sensitive detail withheld."
 			}
 			// Linked operation UUIDs are technical identifiers, even when they resemble an IBAN fragment.
-			if !idPattern.MatchString(subject) && sensitiveReason.MatchString(subject) {
+			if action != "Nachdruck" && !idPattern.MatchString(subject) && sensitiveReason.MatchString(subject) {
 				item["subject"] = ""
 			}
 			delete(item, "kind")
@@ -464,7 +469,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return nil, err
 	}
-	if err = audit(ctx, tx, d.Event, d.User, q.Action+" "+auditWithheld, q.Target); err != nil {
+	if err = auditDecision(ctx, tx, d.Event, d.User, q.Action+" "+auditWithheld, q.Target, q.Reason); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

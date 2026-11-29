@@ -353,10 +353,26 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 		return f.atomic(a.manage, "/api/manage", map[string]string{"Action": action, "Target": target, "Reason": "Archived statement reconciliation"})
 	}
 	for _, action := range []string{"incident", "incomplete", "return"} {
-		manage(action, historical)
+		f.atomic(a.manage, "/api/manage", map[string]string{"Action": action, "Target": historical, "Reason": "Archived statement: " + action})
 	}
 	if got := f.value("SELECT incident_state FROM devices WHERE id=$1", historical); got != "returning" {
 		t.Fatal(got)
+	}
+	snapshot, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+e.ID, request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundNote := false
+	for _, item := range snapshot.(map[string]any)["devices"].([]deviceInfo) {
+		if item.ID == historical && strings.Contains(item.IncidentNote, "Archived statement: incident") && strings.Contains(item.IncidentNote, "Archived statement: return") {
+			foundNote = true
+		}
+	}
+	if !foundNote {
+		t.Fatal("Admin device details lost the initial incident or the latest decision")
+	}
+	if got := f.value("SELECT count(*)::text FROM decision_evidence p JOIN audit a ON a.id=p.audit_id WHERE a.event=$1 AND a.subject=$2 AND p.explanation='Archived statement: incomplete'", e.ID, historical); got != "1" {
+		t.Fatal("The interim incomplete assessment lost its explanation")
 	}
 	file := manage("conflict-file", recorded).(map[string]any)
 	if file["pdf"] != historicalFile.PDF || file["docx"] != historicalFile.DOCX {
@@ -365,6 +381,9 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: recorded, Choice: "beibehalten", Reason: "Retain the existing original"})
 	if got := f.value("SELECT outcome FROM operations WHERE id=$1", recorded); got != "Geklärt" {
 		t.Fatalf("unexpected resolution outcome: %s", got)
+	}
+	if got := f.value("SELECT p.explanation FROM decision_evidence p JOIN audit a ON a.id=p.audit_id WHERE a.event=$1 AND a.subject=$2 AND a.action LIKE 'beibehalten:%'", e.ID, recorded); got != "Retain the existing original" {
+		t.Fatal("The kept conflict lost its explanation")
 	}
 	list := manage("conflict-originals", "").([]map[string]any)
 	if len(list) != 1 || list[0]["outcome"] != "Geklärt" {

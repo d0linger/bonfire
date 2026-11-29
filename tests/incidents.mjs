@@ -30,7 +30,7 @@ const decide = (d, Action, status) =>
     {
       Action,
       Target: b.device,
-      Reason: "Erfundene Übung zur Geräteklärung",
+      Reason: "Erfundene Übung zur Geräteklärung " + Action,
     },
     status,
   );
@@ -55,6 +55,10 @@ const info = out.devices.find((d) => d.ID === b.device);
 assert.equal(info.IncidentState, "incomplete");
 assert.equal(info.Sealed, false);
 assert.match(info.IncidentNote, /Ausnahmeentscheid/);
+assert.doesNotMatch(info.IncidentNote, /Erfundene Übung/);
+const adminNote = (await post(a, {})).devices.find((d) => d.ID === b.device).IncidentNote;
+assert.match(adminNote, /Geräteklärung incident/);
+assert.match(adminNote, /Geräteklärung incomplete/);
 await post(a, { Action: "Abschluss" }, 422);
 await decide(a, "return");
 await post(b, {}, 403);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,10 +53,12 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 			t.Fatalf("Wrong session actor on booking creation: %q", got)
 		}
 	}
-	call(f.app.changeEventEntry, "/api/events/entries", map[string]any{
+	remove := map[string]any{
 		"Action": "remove", "Event": f.event, "Target": first.Target, "Revision": 1,
 		"Request": uuid(), "Reason": private,
-	})
+	}
+	call(f.app.changeEventEntry, "/api/events/entries", remove)
+	call(f.app.changeEventEntry, "/api/events/entries", remove)
 	// Read the persisted record directly. Masking only the HTTP response would
 	// leave secrets in database archives and privileged SQL queries.
 	var changes map[string]struct {
@@ -76,12 +79,19 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	// on older semantic events. Both must survive the same pgx projection.
 	items := call(f.app.adminAudit, "/api/admin/audit?event="+f.event, nil).(map[string]any)["rows"].([]auditEntry)
 	var legacy, structured bool
+	var decisionID int64
 	for _, item := range items {
 		if item.EntityType == "" && (len(item.Changes) == 0 || string(item.Changes) == "null") {
 			legacy = true
 		}
 		if item.EntityType == "entries" && item.Subject == first.Target && len(item.Changes) > 0 {
 			structured = true
+		}
+		if item.HasDecision {
+			if decisionID != 0 {
+				t.Fatal("Retrying removal duplicated the private decision evidence")
+			}
+			decisionID = item.ID
 		}
 	}
 	if !legacy || !structured {
@@ -90,6 +100,87 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	export := call(f.app.adminAudit, "/api/admin/audit/export?event="+f.event, map[string]string{}).(map[string]string)["csv"]
 	if strings.Contains(export, private) || !strings.Contains(export, "data.Amount") {
 		t.Fatal("CSV lost the field changes or exposed private text")
+	}
+	if decisionID == 0 {
+		t.Fatal("The removal lost its protected explanation")
+	}
+	reviewPath := "/api/admin/audit/decision?id=" + strconv.FormatInt(decisionID, 10)
+	if got := call(f.app.adminDecision, reviewPath, nil).(map[string]string)["explanation"]; got != private {
+		t.Fatal("The authorised reviewer did not receive the removal explanation")
+	}
+	checkPrivateDecisionAccess(t, f, reviewPath)
+	checkDecisionSeal(t, f, decisionID)
+}
+
+func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath string) {
+	t.Helper()
+	reader := "decision-" + uuid()
+	readerCookie := secret()
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{"INSERT INTO users(name,password,role) VALUES($1,'unused','Read')", []any{reader}},
+		{"INSERT INTO grants_event(username,event) VALUES($1,$2)", []any{reader, f.event}},
+		{"INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour')", []any{hash(readerCookie), reader}},
+	} {
+		if _, err := f.owner.Exec(t.Context(), stmt.sql, stmt.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.cookie = readerCookie
+	if _, err := f.request(t.Context(), f.app.adminDecision, reviewPath, nil); err == nil {
+		t.Fatal("Workspace reader could open private decision evidence")
+	} else {
+		var p problem
+		if !errors.As(err, &p) || p.code != 403 {
+			t.Fatalf("Unexpected access denial: %v", err)
+		}
+	}
+	out, err := f.request(t.Context(), f.app.adminAudit, "/api/admin/audit?event="+f.event, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped := out.(map[string]any)["rows"].([]auditEntry)
+	for _, item := range scoped {
+		if item.HasDecision {
+			t.Fatal("Reader received private decision metadata")
+		}
+	}
+}
+
+func checkDecisionSeal(t *testing.T, f *transactionFixture, decisionID int64) {
+	t.Helper()
+	tx, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	matches := func() bool {
+		t.Helper()
+		var ok bool
+		err := tx.QueryRow(t.Context(), `SELECT s.digest=audit_row_hash(coalesce(prior.digest,''::bytea),s.lane,s.position,a,s.history_limit,s.has_operation)
+			FROM audit a JOIN audit_seals s ON s.audit_id=a.id LEFT JOIN audit_seals prior ON prior.lane=s.lane AND prior.position=s.position-1
+			WHERE a.id=$1`, decisionID).Scan(&ok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !matches() {
+		t.Fatal("The decision seal did not validate at creation")
+	}
+	if _, err := tx.Exec(t.Context(), "UPDATE decision_evidence SET explanation='Changed evidence' WHERE audit_id=$1", decisionID); err != nil {
+		t.Fatal(err)
+	}
+	if matches() {
+		t.Fatal("A privileged change to the explanation did not break its seal")
+	}
+	if _, err := tx.Exec(t.Context(), "DELETE FROM decision_evidence WHERE audit_id=$1", decisionID); err != nil {
+		t.Fatal(err)
+	}
+	if matches() {
+		t.Fatal("Deleting the explanation did not break its seal")
 	}
 }
 
@@ -125,7 +216,7 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		      AND t.tgfoid='public.capture_audit_change()'::regprocedure
 		      AND t.tgtype=29 AND t.tgenabled IN ('O','A'))`, []string{
 		"audit", "audit_seals", "audit_chain_heads", "migrations", "backup_installation",
-		"journal_history", "price_history",
+		"journal_history", "price_history", "decision_evidence", // Append-only evidence, covered by its parent's seal.
 		"login_attempt_windows", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",
 	}).Scan(&uncovered)
 	if err != nil || len(uncovered) != 0 {
