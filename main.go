@@ -172,18 +172,17 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 		}
 		defer tx.Rollback(ctx)
 	}
-	var digest, role, account string
-	err := tx.QueryRow(ctx, "SELECT password,role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active AND (NOT password_change_required OR $2) FOR UPDATE", name, r.URL.Path == "/api/login").Scan(&digest, &role, &account)
+	var role, account string
+	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active AND (NOT password_change_required OR $2) FOR UPDATE", name, r.URL.Path == "/api/login").Scan(&role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
 	// Unknown names share a single bucket for each source instead of allocating a
 	// separate counter for every invented name. Authentication always fails for them.
 	limiterName := account
-	if errors.Is(err, pgx.ErrNoRows) {
+	knownAccount := err == nil
+	if !knownAccount {
 		limiterName = "<unknown>"
-		// A synthetic cost-12 digest keeps unknown names on the same bcrypt path.
-		digest = "$2a$12$....................................................."
 	}
 	pair, source, accountKey := loginIdentities(loginSource(r), limiterName)
 	var slot *time.Time
@@ -193,7 +192,15 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	if slot == nil {
 		return "", "", problem{429, "Too many sign-in attempts. Try again shortly."}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || err != nil {
+	// Only fetch the password digest after rate limiting. Both real accounts
+	// and unknown names perform the same cost-12 bcrypt verification.
+	digest := "$2a$12$....................................................."
+	if knownAccount {
+		if err := tx.QueryRow(ctx, "SELECT password FROM users WHERE name=$1", account).Scan(&digest); err != nil {
+			return "", "", err
+		}
+	}
+	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount {
 		return "", "", deny
 	}
 	if err := setAuditActor(ctx, tx, account); err != nil {
