@@ -173,7 +173,7 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 		defer tx.Rollback(ctx)
 	}
 	var role, account string
-	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active AND (NOT password_change_required OR $2) FOR UPDATE", name, r.URL.Path == "/api/login").Scan(&role, &account)
+	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active FOR UPDATE", name).Scan(&role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
@@ -195,12 +195,13 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	// Only fetch the password digest after rate limiting. Both real accounts
 	// and unknown names perform the same cost-12 bcrypt verification.
 	digest := "$2a$12$....................................................."
+	var changeRequired bool
 	if knownAccount {
-		if err := tx.QueryRow(ctx, "SELECT password FROM users WHERE name=$1", account).Scan(&digest); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT password,password_change_required FROM users WHERE name=$1", account).Scan(&digest, &changeRequired); err != nil {
 			return "", "", err
 		}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount {
+	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
 		return "", "", deny
 	}
 	if err := setAuditActor(ctx, tx, account); err != nil {

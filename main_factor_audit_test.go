@@ -32,6 +32,14 @@ func TestBasicRecoveryCodeAuditFollowsTransaction(t *testing.T) {
 	r.SetBasicAuth(alias, password)
 	r.Header.Set("X-Bonfire-OTP", recovery)
 
+	f.value("UPDATE users SET password_change_required=true WHERE name=$1 RETURNING name", account)
+	_, err = f.app.events(ctx, httptest.NewRecorder(), r)
+	var denied problem
+	if !errors.As(err, &denied) || denied.code != http.StatusUnauthorized {
+		t.Fatalf("Workspace access with a temporary password returned %v", err)
+	}
+	f.value("UPDATE users SET password_change_required=false WHERE name=$1 RETURNING name", account)
+
 	tx, err := f.app.db.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +62,6 @@ func TestBasicRecoveryCodeAuditFollowsTransaction(t *testing.T) {
 		t.Fatalf("Expected one recovery code deletion attributed to the account, got %s", got)
 	}
 	_, err = f.app.events(ctx, httptest.NewRecorder(), r)
-	var denied problem
 	if !errors.As(err, &denied) || denied.code != http.StatusUnauthorized {
 		t.Fatalf("Recovery-code replay returned %v", err)
 	}
