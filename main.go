@@ -188,6 +188,11 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || err != nil {
 		return "", "", deny
 	}
+	if tx, ok := db.(pgx.Tx); ok {
+		if err := setAuditActor(ctx, tx, account); err != nil {
+			return "", "", err
+		}
+	}
 	if err := a.factor(ctx, db, account, r.Header.Get("X-Bonfire-OTP")); err != nil {
 		return "", "", err
 	}
@@ -287,6 +292,9 @@ func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = setAuditActor(ctx, tx, name); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
 		return nil, err
 	}

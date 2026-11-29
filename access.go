@@ -58,7 +58,7 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if _, err = tx.Exec(ctx, "UPDATE users SET account_revision=account_revision+1 WHERE name=$1", target); err != nil {
 		return nil, err
 	}
-	if err = audit(ctx, tx, q.Event, actor, q.Action+" "+q.Reason, target); err != nil {
+	if err = audit(ctx, tx, q.Event, actor, q.Action+" "+auditWithheld, target); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

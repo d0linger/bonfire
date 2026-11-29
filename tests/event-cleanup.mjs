@@ -214,10 +214,7 @@ try {
   });
   const changes = audit.filter((r) => r.action === "Veranstaltung bearbeitet");
   assert.equal(changes.length, 1);
-  assert.ok(
-    changes[0].subject.includes(previous.Name) &&
-      changes[0].subject.includes(updated.Name),
-  );
+  assert.equal(changes[0].subject, source.ID);
   assert.deepEqual(
     [saved.Name, saved.Starts, saved.Ends],
     Object.values(updated),

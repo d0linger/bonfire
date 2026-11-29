@@ -87,7 +87,7 @@ func accountManager(ctx context.Context, tx pgx.Tx, r *http.Request, write bool)
 	if role != roleAdmin {
 		return "", problem{403, "Administrator access is required to manage users."}
 	}
-	return name, nil
+	return name, setAuditActor(ctx, tx, name)
 }
 
 func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -305,7 +305,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 		action += " · Zugänge widerrufen"
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", self, action+" · "+q.Reason, q.ID); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", self, action, q.ID); err != nil {
 		return nil, err
 	}
 	return map[string]bool{"signedOut": revoke && self == q.ID}, tx.Commit(ctx)
@@ -391,6 +391,9 @@ func (a *app) changeRequiredPassword(ctx context.Context, w http.ResponseWriter,
 	}
 	digest, err := accountPassword(q.Password)
 	if err != nil {
+		return nil, err
+	}
+	if err = setAuditActor(ctx, tx, id); err != nil {
 		return nil, err
 	}
 	if err = revokeAccountAccess(ctx, tx, id); err != nil {

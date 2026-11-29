@@ -109,7 +109,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			return nil, err
 		}
 		action = "Feuerwehrkonto gepflegt"
-		subject = q.ID + " · " + name
+		subject = q.ID
 	case "link":
 		if !idPattern.MatchString(q.ID) || !idPattern.MatchString(q.Event) {
 			return nil, fail("Select a fire brigade account and workspace.")
@@ -151,7 +151,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 		eventID = q.Event
 		action = "Feuerwehrkonto zugeordnet"
-		subject = q.Local + " → " + q.ID
+		subject = q.ID
 	case "count", "carry":
 		if !idPattern.MatchString(q.Year) || !idPattern.MatchString(q.ID) {
 			return nil, fail("Select a fiscal year and account.")

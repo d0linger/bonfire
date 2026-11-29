@@ -91,6 +91,14 @@ try {
         .locator("button[data-entry]")
         .first()
         .waitFor();
+      const create = view.getByRole("button", { name: "CREATE", exact: true }).first();
+      await create.click();
+      const changeDetail = view.locator("#" + (await create.getAttribute("aria-controls")));
+      const changes = changeDetail.getByRole("table", { name: "Field changes" });
+      await changes.getByRole("columnheader", { name: "Before" }).waitFor();
+      await changes.getByRole("columnheader", { name: "After" }).waitFor();
+      assert.ok(await changes.locator("tbody tr").count() > 0);
+      await create.click();
       const panel = view.locator(".ops-panel").first();
       assert.equal(await background(panel), "rgb(34, 39, 48)");
       await appearance.click();

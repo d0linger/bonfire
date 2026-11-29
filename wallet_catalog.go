@@ -95,6 +95,9 @@ func (a *app) walletCatalog(ctx context.Context, w http.ResponseWriter, r *http.
 	if role != roleWrite && role != roleAdmin {
 		return nil, problem{403, "Write access is required."}
 	}
+	if err = setAuditActor(ctx, tx, user); err != nil {
+		return nil, err
+	}
 	var out any
 	if q.Action == "assign" {
 		var assigned *walletAssignment
@@ -307,7 +310,7 @@ func assignCatalogWallets(ctx context.Context, tx pgx.Tx, r *http.Request, q wal
 		if _, err = tx.Exec(ctx, "INSERT INTO event_catalog_wallets(event,wallet,local_id) VALUES($1,$2,$3)", q.Event, w.ID, id); err != nil {
 			return nil, err
 		}
-		if err = audit(ctx, tx, q.Event, d.User, "Wallet added from catalogue", w.Name); err != nil {
+		if err = audit(ctx, tx, q.Event, d.User, "Wallet added from catalogue", id); err != nil {
 			return nil, err
 		}
 		result.Assigned = append(result.Assigned, id)

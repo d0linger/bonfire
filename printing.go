@@ -25,7 +25,7 @@ func acceptPrintLog(ctx context.Context, tx pgx.Tx, d device, logs []printLog) (
 			return nil, err
 		}
 		if tag.RowsAffected() == 1 {
-			if err = audit(ctx, tx, d.Event, d.User, "Nachdruck", l.Subject); err != nil {
+			if err = audit(ctx, tx, d.Event, d.User, "Nachdruck", l.ID); err != nil {
 				return nil, err
 			}
 		} else {

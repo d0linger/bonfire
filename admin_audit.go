@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,6 +74,15 @@ func (a *app) auditAccess(ctx context.Context, r *http.Request, allowReview bool
 	return user, role, err
 }
 
+// setAuditActor binds a verified account to this transaction only. Pooled
+// connections cannot carry the identity into the next request.
+func setAuditActor(ctx context.Context, tx pgx.Tx, actor string) error {
+	_, err := tx.Exec(ctx, "SELECT set_config('bonfire.actor',$1,true)", actor)
+	return err
+}
+
+const auditWithheld = "Sensitive detail withheld."
+
 type auditEntry struct {
 	ID                                                        int64
 	At                                                        time.Time
@@ -81,11 +91,15 @@ type auditEntry struct {
 	PreviousCents, Cents                                      *int64
 	LocalTime                                                 *time.Time
 	Origin, Destination, Reason                               string
+	EntityType                                                string
+	Changes                                                   json.RawMessage
 }
 
 const auditJoins = ` FROM audit a
  LEFT JOIN event_records e ON e.id=a.event
- LEFT JOIN fiscal_years y ON y.id=e.fiscal_year
+ LEFT JOIN fiscal_years y ON y.id=coalesce(e.fiscal_year, CASE a.entity_type
+   WHEN 'fiscal_years' THEN audit_operation_id(a.subject)
+   WHEN 'fire_year_counts' THEN audit_operation_id(split_part(a.subject,':',1)) END)
  LEFT JOIN operations o ON (a.action IN ('Übernommen','Konflikt','Archiviert','Wiederhergestellt')
  OR a.action LIKE ANY(ARRAY['beibehalten: %','übernehmen: %','Storno und Ersatz · %','Kontozuordnung geklärt · %','Eintrag entfernt · %','Buchung storniert · %','Eintrag umgebucht · %','Umbuchung aus Veranstaltung · %'])) AND o.event=a.event AND o.id=CASE WHEN a.subject ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN a.subject::uuid END
  LEFT JOIN devices d ON d.id=coalesce(a.actor_device,o.device)
@@ -94,7 +108,7 @@ const auditJoins = ` FROM audit a
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.
 const auditProjection = `WITH projected AS (
- SELECT a.id,a.at,a.username AS "user",
+ SELECT a.id,a.at,audit_actor_id(a.username) AS "user",coalesce(a.entity_type,'') AS entity_type,a.changes,
  CASE WHEN a.action LIKE 'Storno und Ersatz · %' THEN 'Geldbewegung berichtigt'
       WHEN a.action LIKE 'Backup · %' OR a.action LIKE 'Spendenprüflauf · %' THEN left(a.action,180)
       WHEN a.action IN ('Übernommen','Konflikt') AND o.kind IS NOT NULL THEN
@@ -110,8 +124,11 @@ const auditProjection = `WITH projected AS (
       WHEN a.action='Anmeldung abgewiesen' AND a.subject='Passwort oder zweiter Faktor' THEN 'Password or second factor'
       WHEN a.action='Anmeldung abgewiesen' AND a.subject='Zweiter Faktor' THEN 'Second factor'
       WHEN a.action IN ('Passkey eingerichtet','Passkey entfernt') AND a.subject='Konto' THEN 'Account'
-      ELSE left(coalesce(o.target,a.subject),256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
- CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN d.name
+      WHEN a.entity_type IS NULL AND a.action IN ('Geschäftsjahr bearbeitet','Veranstaltung bearbeitet')
+        AND a.subject NOT SIMILAR TO '[a-f0-9-]{36}' THEN 'Sensitive detail withheld.'
+      WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
+      ELSE left(a.subject,256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
+ CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN 'Device '||d.id::text
       WHEN a.username='System' THEN 'System' ELSE 'Server' END AS source,
  coalesce(o.kind,'') AS kind,
  CASE WHEN a.action IN ('Übernommen','Konflikt') THEN a.action
@@ -135,8 +152,8 @@ const auditProjection = `WITH projected AS (
    WHERE starts_with(a.action,prefix || ' ')
  ) management ON true
  WHERE ($1='Admin' OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
- AND ($3='' OR e.fiscal_year=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
- AND ($5='' OR a.username=$5)
+ AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
+ AND ($5='' OR audit_actor_id(a.username)=audit_actor_id($5))
  AND ($6='' OR a.at >= (nullif($6,'')::date::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($7='' OR a.at < ((nullif($7,'')::date+1)::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($8::bigint=0 OR a.id<$8)
@@ -144,18 +161,16 @@ const auditProjection = `WITH projected AS (
  SELECT projected.*,coalesce($13::jsonb->>action,action) AS action_label,
     coalesce($13::jsonb->>outcome,outcome) AS outcome_label FROM projected
 ), page AS (
- SELECT * FROM localized WHERE ($9='' OR ('#' || id::text)=$9 OR strpos(lower(concat_ws(' ',action,action_label,subject,event,year,"user",kind,outcome,outcome_label,id::text)),lower($9))>0)
+ SELECT * FROM localized WHERE ($9='' OR ('#' || id::text)=$9 OR strpos(lower(concat_ws(' ',action,action_label,subject,entity_type,event,year,"user",kind,outcome,outcome_label,id::text)),lower($9))>0)
  AND ($10='' OR strpos(lower(action),lower($10))>0 OR strpos(lower(action_label),lower($10))>0)
  AND ($11='' OR outcome=$11 OR outcome_label=$11)
  ORDER BY id DESC LIMIT $12)
  SELECT p.id,p.at,p."user",p.action_label,p.subject,p.event,p.year,p.source,p.kind,p.outcome_label,p.base,
  after.revision, (prior.data->>'Amount')::bigint AS previous_cents,(after.data->>'Amount')::bigint AS cents,p.local_time,
- coalesce(src.data->>'Label',after.data->>'Account','') AS origin,
- coalesce(dst.data->>'Label',after.data->>'To','') AS destination, left(p.reason,500) AS reason
+ coalesce(audit_object_key('object', nullif(after.data->'Account','""'::jsonb)),'') AS origin,
+ coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason <> '' THEN 'Sensitive detail withheld.' ELSE '' END AS reason, p.entity_type,p.changes
  FROM page p LEFT JOIN LATERAL (SELECT revision,data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=1 ORDER BY id DESC LIMIT 1) after ON true
  LEFT JOIN LATERAL (SELECT data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=-1 ORDER BY id DESC LIMIT 1) prior ON true
- LEFT JOIN entries src ON src.event=p.event_id AND src.id=after.data->>'Account' AND src.kind IN ('wallet','account')
- LEFT JOIN entries dst ON dst.event=p.event_id AND dst.id=after.data->>'To' AND dst.kind IN ('wallet','account')
  ORDER BY p.id DESC`
 
 var sensitiveReason = regexp.MustCompile(`(?i)(passwor[dt]|kennwort|secret|token|otp|recovery|wiederherstellungscode|geburt|date of birth|birthdate|iban|[a-z]{2}[0-9]{2}[ ]?[0-9]{4}|[\w.+-]+@[\w.-]+\.[a-z]{2,})`)
@@ -206,17 +221,24 @@ func (a *app) adminAudit(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[auditEntry])
-	if err != nil {
-		return nil, err
-	}
-	for i, item := range items {
-		if item.Kind == "donation" || sensitiveReason.MatchString(item.Reason) {
-			items[i].Reason = ""
-			if item.Reason != "" {
-				items[i].Reason = "Sensitive detail withheld."
-			}
+	defer rows.Close()
+	// Field diffs for split payments can be considerably larger than a simple
+	// entry. Bound how much JSON an export retains before the CSV is encoded.
+	items := make([]auditEntry, 0, 50)
+	changeBytes := 0
+	for rows.Next() {
+		item, err := pgx.RowToStructByPos[auditEntry](rows)
+		if err != nil {
+			return nil, err
 		}
+		changeBytes += len(item.Changes)
+		if export && changeBytes > 8<<20 {
+			return nil, fail("The selected changes are too large to export. Narrow the date range or filters.")
+		}
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	more := len(items) > limit
 	if export {
@@ -253,7 +275,7 @@ func auditCSV(items []auditEntry) (string, error) {
 	w := csv.NewWriter(&b)
 	w.Comma = ';'
 	w.UseCRLF = true
-	err := w.Write([]string{"Event", "Server time (UTC)", "User", "Action", "Fiscal year", "Workspace", "Object", "Source", "Type", "Outcome", "Previous revision", "New revision", "Before (cents)", "After (cents)", "Source account", "Destination account", "Reason", "Local time (UTC)"})
+	err := w.Write([]string{"Event", "Server time (UTC)", "User", "Action", "Fiscal year", "Workspace", "Object", "Source", "Type", "Outcome", "Previous revision", "New revision", "Before (cents)", "After (cents)", "Source account", "Destination account", "Reason", "Local time (UTC)", "Entity type", "Field changes (JSON)"})
 	num := func(n *int64) string {
 		if n == nil {
 			return ""
@@ -265,7 +287,7 @@ func auditCSV(items []auditEntry) (string, error) {
 		if e.LocalTime != nil {
 			local = e.LocalTime.UTC().Format(time.RFC3339)
 		}
-		record := []string{strconv.FormatInt(e.ID, 10), e.At.UTC().Format(time.RFC3339), e.User, e.Action, e.Year, e.Event, e.Subject, e.Source, e.Kind, e.Outcome, num(e.Base), num(e.Revision), num(e.PreviousCents), num(e.Cents), e.Origin, e.Destination, e.Reason, local}
+		record := []string{strconv.FormatInt(e.ID, 10), e.At.UTC().Format(time.RFC3339), e.User, e.Action, e.Year, e.Event, e.Subject, e.Source, e.Kind, e.Outcome, num(e.Base), num(e.Revision), num(e.PreviousCents), num(e.Cents), e.Origin, e.Destination, e.Reason, local, e.EntityType, string(e.Changes)}
 		for i := range record {
 			record[i] = csvText(record[i])
 		}

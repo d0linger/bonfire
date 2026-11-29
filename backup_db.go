@@ -51,6 +51,9 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	if schema >= 35 {
 		tables = append(tables, "wallet_batch_receipts")
 	}
+	if schema >= 38 {
+		tables = append(tables, "audit", "audit_seals")
+	}
 	if schema >= 37 {
 		tables = append(tables, "wallet_receipt_revisions")
 	}
@@ -332,7 +335,7 @@ type swapJournal struct {
 	FallbackDB, User string
 }
 
-func retainIssuedNumbers(ctx context.Context, frozen, staged *pgx.Conn) error {
+func retainIssuedNumbers(ctx context.Context, frozen *pgx.Conn, staged factorExecutor) error {
 	var block int64
 	if err := frozen.QueryRow(ctx, "SELECT last_value FROM number_blocks").Scan(&block); err != nil {
 		return err
@@ -430,7 +433,13 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if err != nil {
 		return err
 	}
-	_, err = dest.Exec(ctx, "DELETE FROM sessions; DELETE FROM password_changes; DELETE FROM login_challenges; DELETE FROM mfa_enrollments; DELETE FROM passkey_challenges; UPDATE devices SET secret=sha256(uuid_send(gen_random_uuid())) WHERE NOT online_actor")
+	err = pgx.BeginFunc(ctx, dest, func(tx pgx.Tx) error {
+		if err := setAuditActor(ctx, tx, user); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM sessions; DELETE FROM password_changes; DELETE FROM login_challenges; DELETE FROM mfa_enrollments; DELETE FROM passkey_challenges; UPDATE devices SET secret=sha256(uuid_send(gen_random_uuid())) WHERE NOT online_actor")
+		return err
+	})
 	err = errors.Join(err, dest.Close(ctx))
 	if err != nil {
 		return err
@@ -472,7 +481,13 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if err != nil {
 		return err
 	}
-	if err = retainIssuedNumbers(ctx, before, staged); err != nil {
+	err = pgx.BeginFunc(ctx, staged, func(tx pgx.Tx) error {
+		if err := setAuditActor(ctx, tx, user); err != nil {
+			return err
+		}
+		return retainIssuedNumbers(ctx, before, tx)
+	})
+	if err != nil {
 		return errors.Join(err, staged.Close(ctx))
 	}
 	if err = staged.Close(ctx); err != nil {

@@ -53,6 +53,9 @@ func lockSelfAccount(ctx context.Context, tx pgx.Tx, r *http.Request) (selfAccou
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, denied
 	}
+	if err == nil {
+		err = setAuditActor(ctx, tx, u.ID)
+	}
 	return u, err
 }
 

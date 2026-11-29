@@ -82,6 +82,9 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 		}
 		return nil, denied
 	}
+	if err = setAuditActor(ctx, tx, u.id); err != nil {
+		return nil, err
+	}
 	_, err = tx.Exec(ctx, `UPDATE passkeys SET credential=$2,last_used_at=clock_timestamp() WHERE credential_id=$1`, verified.ID, verified)
 	if err != nil {
 		return nil, err

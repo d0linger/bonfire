@@ -49,6 +49,8 @@ During a connection failure, keep the form open. If a save was submitted and its
 
 Use **Administration → Backup** for schedules, local and S3-compatible destinations, and restore probes. Keep recovery keys separate from archives. Before upgrading, verify a backup in a separate database, retain the previous version and configuration, then rebuild and start with the quick-start command. Never remove data volumes during an upgrade.
 
+The [field-level change history](docs/change-audit.md) explains how to inspect an edit and which values are withheld.
+
 The system status view exposes actual runtime, database and backup information. Use the Compose healthcheck and monitoring configuration for deployment diagnostics. See the [operations guide](docs/BETRIEB.md), [backup and restore procedure](docs/VERWALTUNG-BACKUP.md) and [audit and monitoring guide](docs/VERWALTUNG-AUDIT.md).
 
 ## Architecture and development

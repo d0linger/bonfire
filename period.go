@@ -177,7 +177,7 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 	if tag.RowsAffected() != 1 {
 		return nil, fail("There is no active period closing.")
 	}
-	if err = audit(ctx, tx, d.Event, d.User, "Periode wieder geöffnet: "+reason, id); err != nil {
+	if err = audit(ctx, tx, d.Event, d.User, "Periode wieder geöffnet: "+auditWithheld, id); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

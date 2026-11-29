@@ -205,10 +205,23 @@ export function mountAudit(host, { api, identity, search = "" }) {
         .join("")
     );
   }
+  function changeTable(changes) {
+    if (!changes || !Object.keys(changes).length) return "";
+    const value = (v) => {
+      if (v === null) return "—";
+      if (v === "***REDACTED***") return "Withheld";
+      return esc(typeof v === "string" ? v : JSON.stringify(v));
+    };
+    const fields = Object.entries(changes).sort(([a], [b]) => a.localeCompare(b));
+    return '<div class="list"><table><caption>Field changes</caption><thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>' +
+      fields.map(([key, change]) => '<tr><th scope="row">' + esc(key) + "</th><td>" +
+        value(change.old_value) + "</td><td>" + value(change.new_value) + "</td></tr>").join("") + "</tbody></table></div>";
+  }
   function details(e) {
     const cols = [
       ["Action", e.Action],
       ["User", e.User],
+      ["Entity type", e.EntityType],
       ["Reference", e.Subject],
       ["Workspace", e.Event || "Installation"],
       ["Fiscal year", e.Year],
@@ -229,7 +242,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
       cols
         .filter(([, v]) => v != null && v !== "")
         .map(([k, v]) => row(k, v))
-        .join(""),
+        .join("") + changeTable(e.Changes),
     );
   }
   const query = () =>

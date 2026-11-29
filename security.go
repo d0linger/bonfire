@@ -43,7 +43,11 @@ func otpMatch(secret, code string, at time.Time) (int64, bool) {
 }
 func (a *app) logout(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	if c, err := r.Cookie("bonfire_session"); err == nil {
-		_, err = a.db.Exec(ctx, `WITH ended AS (DELETE FROM sessions WHERE token=$1 RETURNING username)
+		_, err = a.db.Exec(ctx, `WITH actor AS MATERIALIZED (
+			SELECT token,set_config('bonfire.actor',username,true) AS name FROM sessions WHERE token=$1
+		), ended AS (
+			DELETE FROM sessions s USING actor WHERE s.token=actor.token AND s.username=actor.name RETURNING s.username
+		)
 			INSERT INTO audit(username,action,subject) SELECT username,'Abmeldung','Sitzung' FROM ended`, hash(c.Value))
 		if err != nil {
 			return nil, err
@@ -175,6 +179,9 @@ func (a *app) completeLogin(ctx context.Context, tx pgx.Tx, token, code string) 
 	}
 	if tag.RowsAffected() != 1 {
 		return "", "", expired
+	}
+	if err = setAuditActor(ctx, tx, name); err != nil {
+		return "", "", err
 	}
 	if err = a.verifyCode(ctx, tx, name, otpSecret, code); err != nil {
 		return "", "", err
@@ -350,7 +357,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}
 		}
-		rows, err := tx.Query(ctx, "SELECT a.at::text,a.username,a.action,a.subject,a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000", d.Event)
+		rows, err := tx.Query(ctx, "SELECT a.at::text,audit_actor_id(a.username) AS username,a.action,a.subject,a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000", d.Event)
 		if err != nil {
 			return nil, err
 		}
@@ -364,11 +371,25 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			kind, _ := item["kind"].(string)
 			action, _ := item["action"].(string)
 			subject, _ := item["subject"].(string)
+			// Earlier releases appended unrestricted reasons to these labels.
+			// Legacy callers need the action, never its attached free text.
+			for _, prefix := range []string{"grant ", "revoke ", "reopen ", "Arbeitsbereich wieder geöffnet ", "Geschäftsjahr wieder geöffnet ", "Kontozuordnung aktiviert ", "Kontozuordnung deaktiviert "} {
+				if strings.HasPrefix(action, prefix) {
+					action = strings.TrimSpace(prefix)
+					break
+				}
+			}
+			action, _, _ = strings.Cut(action, " · ")
+			action, _, _ = strings.Cut(action, ": ")
+			item["action"] = action
+			if (action == "Veranstaltung bearbeitet" || action == "Geschäftsjahr bearbeitet") && !idPattern.MatchString(subject) {
+				item["subject"] = auditWithheld
+			}
 			if kind == "donation" || sensitiveReason.MatchString(action) {
 				item["action"] = "Sensitive detail withheld."
 			}
 			// Linked operation UUIDs are technical identifiers, even when they resemble an IBAN fragment.
-			if (kind == "" || !idPattern.MatchString(subject)) && sensitiveReason.MatchString(subject) {
+			if !idPattern.MatchString(subject) && sensitiveReason.MatchString(subject) {
 				item["subject"] = ""
 			}
 			delete(item, "kind")
@@ -378,6 +399,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Role != roleAdmin || d.Closed {
 			return nil, problem{403, "Administrator access and an open event are required."}
 		}
+		q.Target = d.Event
 		_, err = tx.Exec(ctx, "UPDATE events SET accounts=$1 WHERE id=$2", q.Accounts, d.Event)
 		if q.Accounts {
 			q.Action = "Kontozuordnung aktiviert"
@@ -442,7 +464,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return nil, err
 	}
-	if err = audit(ctx, tx, d.Event, d.User, q.Action+" "+q.Reason, q.Target); err != nil {
+	if err = audit(ctx, tx, d.Event, d.User, q.Action+" "+auditWithheld, q.Target); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

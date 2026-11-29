@@ -76,14 +76,14 @@ assert.equal(diff.PreviousCents, 4000);
 assert.equal(diff.Cents, 5000);
 assert.equal(diff.Base, 1);
 assert.equal(diff.Revision, 2);
-assert.equal(diff.Reason, correction.Data.Note);
+assert.equal(diff.Reason, "Sensitive detail withheld.");
 assert.equal(diff.Source, "Online workspace");
 const exported = await api(
   "admin/audit/export?event=" + e.ID + "&action=berichtigt",
   manager,
   {},
 );
-assert.ok(exported.csv.includes("Zählbeleg abgeglichen."));
+assert.ok(!exported.csv.includes(correction.Data.Note));
 assert.ok(exported.csv.includes("4000;5000"));
 const localizedExport = await api(
   "admin/audit/export?event=" + e.ID + "&action=corrected&outcome=Accepted",
@@ -132,8 +132,9 @@ const managementRows = (await api("admin/audit" + managementFilter, manager)).ro
 const managementCSV = (await api("admin/audit/export" + managementFilter, manager, {})).csv;
 for (const label of Object.values(managementActions)) {
   const matches = managementRows.filter(row => row.Action === label);
-  assert.deepEqual(matches.map(row => row.Reason).sort(), ["", "", reason]);
-  assert.ok(managementCSV.split("\n").some(line => line.includes(label) && line.includes(reason)));
+  assert.deepEqual(matches.map(row => row.Reason).sort(), ["", "", "Sensitive detail withheld."]);
+  assert.ok(managementCSV.includes(label));
+  assert.ok(!managementCSV.includes(reason));
 }
 const otherExport = await api("admin/audit/export?event=" + other.ID, manager, {});
 assert.ok(otherExport.csv.includes(other.Name));

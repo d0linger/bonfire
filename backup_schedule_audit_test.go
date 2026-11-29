@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestBackupScheduleAuditChanges(t *testing.T) {
+	initial := backupSchedule{Cron: "0 2 * * *", Days: 30, Since: time.Now().UTC()}
+	b := backupWorker{storageDir: filepath.Join(t.TempDir(), "unavailable"), state: backupState{
+		Schedules: map[string]backupSchedule{"local": initial},
+	}}
+	q := backupCommand{Action: "schedule", Target: "local", Cron: initial.Cron, Days: initial.Days}
+	if err := b.setSchedule(t.Context(), q, "Operator"); err != nil || b.state.Schedules["local"] != initial {
+		t.Fatal("saving the same schedule should preserve its next-run basis and need no audit write", err)
+	}
+	q.Days = 14
+	if err := b.setSchedule(t.Context(), q, "Operator"); err == nil || b.state.PendingSchedule != nil || b.state.Schedules["local"] != initial {
+		t.Fatal("failure before publication should leave both settings and audit unchanged", err)
+	}
+	next := backupSchedule{Cron: initial.Cron, Days: q.Days}
+	want := map[string]map[string]any{"retention_days": {"old_value": 30, "new_value": 14}}
+	if changes := scheduleChanges(initial, next); !reflect.DeepEqual(changes, want) {
+		t.Fatalf("changed fields: %v", changes)
+	}
+	initial.Cron = "unrecognised private value in old operator settings"
+	if got := scheduleChanges(initial, next)["cron"]["old_value"]; got != "***REDACTED***" {
+		t.Error("invalid historic schedule text entered audit data")
+	}
+}
+
+func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
+	f := newTxFixture(t)
+	cfg := f.owner.Config().ConnConfig.Copy()
+	initial := backupSchedule{Cron: "0 2 * * *", Days: 30, Since: time.Now().UTC()}
+	dir := t.TempDir()
+	b := backupWorker{db: cfg, storageDir: dir, service: t.Context(), state: backupState{
+		Schedules: map[string]backupSchedule{"local": initial},
+	}}
+	// Interrupt the database leg of the operation after the settings file is published.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	q := backupCommand{Action: "schedule", Target: "local", Cron: "0 4 * * *", Days: initial.Days}
+	err := b.setSchedule(ctx, q, "Operator")
+	if err == nil || b.state.PendingSchedule == nil {
+		t.Fatal("unconfirmed schedule lost its pending audit receipt", err)
+	}
+	durable, readErr := os.ReadFile(filepath.Join(dir, "state.json"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	var restart backupState
+	if err := json.Unmarshal(durable, &restart); err != nil || restart.PendingSchedule == nil ||
+		restart.Schedules["local"].Cron != q.Cron || restart.PendingSchedule.Changes["cron"]["old_value"] != initial.Cron {
+		t.Fatalf("incomplete journal after publication: %v", err)
+	}
+	if err := b.start(backupCommand{Action: "backup", Target: "local"}, "Operator"); err == nil {
+		t.Fatal("job started before audit confirmation")
+	}
+	request := restart.PendingSchedule.ID
+	for i := 0; i < 2; i++ {
+		// Replay the same pending journal twice, including after SQL has committed.
+		if err := json.Unmarshal(durable, &b.state); err != nil {
+			t.Fatal(err)
+		}
+		if errors.Is(err, errBackupStatePublished) {
+			// Windows can expose the journal while declining to fsync a directory.
+			// Exercise SQL replay directly; delivery must keep this journal pending.
+			if err := b.writeScheduleAudit(t.Context(), b.state.PendingSchedule); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := b.deliverScheduleAudit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if b.state.PendingSchedule != nil {
+			t.Fatal("acknowledged receipt still pending")
+		}
+	}
+	got := f.value(`SELECT count(*)::text FROM audit WHERE request_id=$1 AND username='Operator' AND action='UPDATE'
+		AND entity_type='backup_schedule' AND subject='local' AND changes='{"cron":{"old_value":"0 2 * * *","new_value":"0 4 * * *"}}'::jsonb`, request)
+	if got != "1" {
+		t.Fatalf("expected one attributed schedule change, got %s", got)
+	}
+	if errors.Is(err, errBackupStatePublished) {
+		t.Log("Host cannot confirm directory fsync; verified retained journal and idempotent PostgreSQL delivery")
+	} else {
+		t.Log("Verified durable schedule publication, restarted delivery, replay after SQL commit and journal cleanup")
+	}
+}

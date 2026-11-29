@@ -143,7 +143,14 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 		req.ContentLength = r.ContentLength
 	}
 	req.URL.RawQuery = r.URL.Query().Encode()
-	req.Header.Set("X-Bonfire-Actor", user)
+	// Authentication and restore approval above use the live account. Only
+	// its audit identity belongs in the worker's durable job history.
+	var actor string
+	if err := a.db.QueryRow(r.Context(), "SELECT audit_actor_id($1)", user).Scan(&actor); err != nil {
+		http.Error(w, "Could not establish backup audit identity.", http.StatusServiceUnavailable)
+		return
+	}
+	req.Header.Set("X-Bonfire-Actor", actor)
 	res, err := backupTransport.RoundTrip(req)
 	if err != nil {
 		http.Error(w, "The backup service is unreachable.", 503)

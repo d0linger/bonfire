@@ -27,6 +27,9 @@ func (a *app) renew(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = setAuditActor(ctx, tx, name); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
 		return nil, err
 	}

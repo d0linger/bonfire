@@ -42,7 +42,7 @@ func incidentAction(ctx context.Context, tx pgx.Tx, d device, action, target, re
 	if err != nil {
 		return nil, err
 	}
-	if err = audit(ctx, tx, d.Event, d.User, label+" · "+reason, target); err != nil {
+	if err = audit(ctx, tx, d.Event, d.User, label+" · "+auditWithheld, target); err != nil {
 		return nil, err
 	}
 	return seq, tx.Commit(ctx)

@@ -38,6 +38,9 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	if err != nil {
 		return d, err
 	}
+	if err = setAuditActor(ctx, tx, d.User); err != nil {
+		return d, err
+	}
 	d.Event = eventID
 	if !idPattern.MatchString(d.Event) {
 		return d, fail("Select a workspace.")

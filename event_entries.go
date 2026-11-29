@@ -278,7 +278,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if _, err = tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", source.Last+1, source.ID); err != nil {
 		return nil, err
 	}
-	if err = audit(ctx, tx, q.Event, source.User, action+" · "+q.Reason, q.Request); err != nil {
+	if err = audit(ctx, tx, q.Event, source.User, action+" · "+auditWithheld, q.Request); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

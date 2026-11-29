@@ -692,7 +692,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 				if q.Destination != "" {
 					o.Data.To = q.Destination
 				}
-				if err = audit(ctx, tx, d.Event, d.User, "Kontozuordnung geklärt · "+o.Data.Account+" · "+o.Data.To, o.ID); err != nil {
+				if err = audit(ctx, tx, d.Event, d.User, "Kontozuordnung geklärt · "+auditWithheld, o.ID); err != nil {
 					return nil, err
 				}
 			}
@@ -716,7 +716,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
-		if err = audit(ctx, tx, d.Event, d.User, q.Choice+": "+q.Reason, q.Resolve); err != nil {
+		if err = audit(ctx, tx, d.Event, d.User, q.Choice+": "+auditWithheld, q.Resolve); err != nil {
 			return nil, err
 		}
 	}

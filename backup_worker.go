@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -50,10 +51,11 @@ type backupHealth struct {
 	Outcome     string     `json:"outcome"`
 }
 type backupState struct {
-	Schedules map[string]backupSchedule `json:"schedules"`
-	Recent    []backupResult            `json:"recent"`
-	Last      map[string]backupHealth   `json:"last"`
-	Probe     *backupReceipt            `json:"receipt"`
+	Schedules       map[string]backupSchedule `json:"schedules"`
+	PendingSchedule *scheduleChange           `json:"pendingScheduleAudit,omitempty"`
+	Recent          []backupResult            `json:"recent"`
+	Last            map[string]backupHealth   `json:"last"`
+	Probe           *backupReceipt            `json:"receipt"`
 }
 type backupWorker struct {
 	storageDir     string
@@ -67,6 +69,101 @@ type backupWorker struct {
 	mu             sync.Mutex
 	state          backupState
 	active         bool
+	promoting      bool
+}
+
+// State and its pending receipt are published by the same atomic rename. The
+// request ID survives a crash after the database commit but before cleanup.
+type scheduleChange struct {
+	ID, Actor, Target string
+	At                time.Time
+	Changes           map[string]map[string]any
+}
+
+func scheduleChanges(before, after backupSchedule) map[string]map[string]any {
+	changes := make(map[string]map[string]any)
+	if before.Cron != after.Cron {
+		changes["cron"] = map[string]any{"old_value": auditCron(before.Cron), "new_value": auditCron(after.Cron)}
+	}
+	if before.Days != after.Days {
+		changes["retention_days"] = map[string]any{"old_value": before.Days, "new_value": after.Days}
+	}
+	return changes
+}
+
+func parseBackupCron(spec string) (cron.Schedule, error) {
+	// A timezone prefix requires a following expression. Check the separator
+	// before handing settings from older workers to the cron parser.
+	if len(spec) > 256 || ((strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ")) {
+		return nil, errors.New("invalid backup schedule")
+	}
+	return cron.ParseStandard(spec)
+}
+
+func auditCron(spec string) string {
+	if spec != "" {
+		if _, err := parseBackupCron(spec); err != nil {
+			return "***REDACTED***"
+		}
+	}
+	return spec
+}
+
+// Call under mu (or during startup). Re-publishing the state first also
+// recovers a previous successful rename with an unconfirmed directory sync.
+func (b *backupWorker) deliverScheduleAudit(ctx context.Context) error {
+	change := b.state.PendingSchedule
+	if change == nil {
+		return nil
+	}
+	if err := b.persist(); err != nil {
+		return err
+	}
+	if err := b.writeScheduleAudit(ctx, change); err != nil {
+		return err
+	}
+	b.state.PendingSchedule = nil
+	if err := b.persist(); err != nil {
+		b.state.PendingSchedule = change
+		return err
+	}
+	return nil
+}
+
+func (b *backupWorker) writeScheduleAudit(ctx context.Context, change *scheduleChange) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c, err := b.connect(ctx, b.db.Database)
+	if err != nil {
+		return err
+	}
+	defer c.Close(ctx)
+	_, err = c.Exec(ctx, `INSERT INTO audit(at,username,action,subject,entity_type,changes,request_id)
+		VALUES($1,$2,'UPDATE',$3,'backup_schedule',$4,$5)
+		ON CONFLICT(request_id) WHERE request_id IS NOT NULL DO NOTHING`,
+		change.At, change.Actor, change.Target, change.Changes, change.ID)
+	return err
+}
+
+func (b *backupWorker) setSchedule(ctx context.Context, q backupCommand, actor string) error {
+	if err := b.deliverScheduleAudit(ctx); err != nil {
+		return err
+	}
+	prev := b.state.Schedules[q.Target]
+	if prev.Cron == q.Cron && prev.Days == q.Days {
+		return nil
+	}
+	next := backupSchedule{q.Cron, q.Days, backupNow()}
+	b.state.PendingSchedule = &scheduleChange{uuid(), actor, q.Target, next.Since, scheduleChanges(prev, next)}
+	b.state.Schedules[q.Target] = next
+	if err := b.persist(); err != nil {
+		if !errors.Is(err, errBackupStatePublished) {
+			b.state.PendingSchedule = nil
+			b.state.Schedules[q.Target] = prev
+		}
+		return err
+	}
+	return b.deliverScheduleAudit(ctx)
 }
 
 func (b *backupWorker) storageRoot() string {
@@ -97,7 +194,7 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	if !h.Enabled {
 		return h
 	}
-	c, err := cron.ParseStandard(sched.Cron)
+	c, err := parseBackupCron(sched.Cron)
 	if err != nil {
 		return h
 	}
@@ -163,7 +260,7 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if q.Cron != "" {
-			schedule, err := cron.ParseStandard(q.Cron)
+			schedule, err := parseBackupCron(q.Cron)
 			if err != nil || schedule.Next(backupNow().In(time.Local)).IsZero() {
 				badBackup(w, "Enter a valid schedule with a future occurrence.")
 				return
@@ -175,15 +272,12 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 		}
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if err := b.audit(actor, "Zeitplan geändert", q.Target); err != nil {
-			http.Error(w, "Could not write the audit record.", 503)
+		if b.promoting {
+			http.Error(w, "A database restore is in progress.", http.StatusConflict)
 			return
 		}
-		prev := b.state.Schedules[q.Target]
-		b.state.Schedules[q.Target] = backupSchedule{q.Cron, q.Days, backupNow()}
-		if err := b.persist(); err != nil {
-			b.state.Schedules[q.Target] = prev
-			http.Error(w, "Could not save the schedule.", 500)
+		if err := b.setSchedule(r.Context(), q, actor); err != nil {
+			http.Error(w, "Schedule update could not be confirmed. Refresh the settings and retry.", http.StatusServiceUnavailable)
 			return
 		}
 		writeBackupJSON(w, true)
@@ -213,6 +307,9 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error
 	defer b.mu.Unlock()
 	if b.service.Err() != nil {
 		return errors.New("Backup service is stopping")
+	}
+	if b.state.PendingSchedule != nil {
+		return errors.New("A backup schedule change is awaiting audit confirmation.")
 	}
 	if schedule != "" && !b.health(schedule, backupNow()).Due {
 		return nil
@@ -273,6 +370,7 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error
 		return errors.New("Could not save the job status.")
 	}
 	prev := b.state.Probe
+	b.promoting = q.Action == "promote"
 	days := b.state.Schedules[q.Target].Days
 	b.jobs.Go(func() { b.run(q, actor, key, days, prev) })
 	return nil
@@ -375,8 +473,14 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 		var c *pgx.Conn
 		c, err = b.connect(ctx, b.db.Database)
 		if err == nil {
-			_, err = c.Exec(ctx, "INSERT INTO backup_history(digest) VALUES($1)", archiveDigest)
 			defer c.Close(ctx)
+			err = pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
+				if err := setAuditActor(ctx, tx, actor); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx, "INSERT INTO backup_history(digest) VALUES($1)", archiveDigest)
+				return err
+			})
 		}
 	}
 	if err != nil {
@@ -399,6 +503,7 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 		log.Print("Could not record backup audit event")
 	}
 	b.active = false
+	b.promoting = false
 }
 
 func safeBackupError(err error) string {
@@ -418,6 +523,13 @@ func safeBackupError(err error) string {
 }
 
 func (b *backupWorker) tick() {
+	b.mu.Lock()
+	err := b.deliverScheduleAudit(b.service)
+	b.mu.Unlock()
+	if err != nil {
+		log.Print("Backup schedule audit delivery is pending")
+		return
+	}
 	for _, target := range []string{"local", "s3", "probe"} {
 		b.mu.Lock()
 		due := !b.active && b.health(target, backupNow()).Due
@@ -618,6 +730,9 @@ func runBackupWorker() error {
 	}
 	if err = b.persist(); err != nil {
 		return err
+	}
+	if err = b.deliverScheduleAudit(ctx); err != nil {
+		log.Print("Backup schedule audit delivery is pending")
 	}
 	sock := "/run/bonfire-backup/worker.sock"
 	if err := os.Remove(sock); err != nil && !os.IsNotExist(err) {
