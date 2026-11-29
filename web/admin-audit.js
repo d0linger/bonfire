@@ -16,6 +16,32 @@ const bytes = (value) =>
   ) + " MiB";
 const num = (value) => (Number.isFinite(value) ? String(value) : "–");
 const cash = (value) => (value == null ? "–" : money.format(value / 100));
+export function decisionControl(id, label = "private explanation") {
+  if (!/^[1-9]\d*$/.test(String(id))) return "";
+  return '<button type="button" class="secondary" aria-expanded="false" aria-controls="private-decision-' +
+    id + '" data-decision="' + id + '" data-label="' + esc(label) + '">View ' + esc(label) +
+    '</button><p id="private-decision-' + id + '" role="status"></p>';
+}
+
+export async function toggleDecision(b, api) {
+  const note = b.nextElementSibling;
+  if (b.getAttribute("aria-expanded") === "true") {
+    note.textContent = "";
+    b.setAttribute("aria-expanded", "false");
+    b.textContent = "View " + b.dataset.label;
+    return;
+  }
+  b.disabled = true;
+  try {
+    const result = await api("admin/audit/decision?id=" + encodeURIComponent(b.dataset.decision), undefined, "");
+    note.textContent = result.explanation;
+    b.setAttribute("aria-expanded", "true");
+    b.textContent = "Hide " + b.dataset.label;
+  } finally {
+    b.disabled = false;
+  }
+}
+
 const button = (key, label) =>
   '<button type="button" class="secondary" data-check="' +
   key +
@@ -243,7 +269,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
         .filter(([, v]) => v != null && v !== "")
         .map(([k, v]) => row(k, v))
         .join("") + changeTable(e.Changes) +
-        (isAdmin && e.HasDecision ? '<button type="button" class="secondary" aria-expanded="false" aria-controls="private-decision-' + e.ID + '" data-decision="' + e.ID + '">View private explanation</button><p id="private-decision-' + e.ID + '" role="status"></p>' : ""),
+        (isAdmin && e.HasDecision ? decisionControl(e.ID) : ""),
     );
   }
   const query = () =>
@@ -310,25 +336,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
       return;
     }
     run(async () => {
-      if (b.dataset.decision) {
-        const note = b.nextElementSibling;
-        if (b.getAttribute("aria-expanded") === "true") {
-          note.textContent = "";
-          b.setAttribute("aria-expanded", "false");
-          b.textContent = "View private explanation";
-          return;
-        }
-        b.disabled = true;
-        try {
-          const result = await api("admin/audit/decision?id=" + encodeURIComponent(b.dataset.decision));
-          note.textContent = result.explanation;
-          b.setAttribute("aria-expanded", "true");
-          b.textContent = "Hide private explanation";
-        } finally {
-          b.disabled = false;
-        }
-        return;
-      }
+      if (b.dataset.decision) return toggleDecision(b, api);
       switch (b.dataset.check) {
         case "clear":
           for (const k of Object.keys(filters)) filters[k] = "";

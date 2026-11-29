@@ -7,11 +7,12 @@ import (
 )
 
 type deviceInfo struct {
-	ID, Name      string
-	Sealed        bool
-	IncidentState string
-	Last          int64
-	IncidentNote  string
+	ID, Name        string
+	Sealed          bool
+	IncidentState   string
+	Last            int64
+	InitialDecision string `json:",omitempty"`
+	LatestDecision  string `json:",omitempty"`
 }
 
 // A handover records physical receipt. It never changes booking permissions.

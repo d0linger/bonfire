@@ -333,6 +333,65 @@ func (f *transactionFixture) checkAccessChanges(ledger string) {
 		t.Fatal("revoked permissions survived retry")
 	}
 }
+func (f *transactionFixture) checkIncidentDisclosure(target string) {
+	t := f.t
+	t.Helper()
+	readSnapshot := func(cookie string) deviceInfo {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/online?event="+f.event, strings.NewReader("{}"))
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: cookie})
+		out, err := f.app.syncEvent(t.Context(), httptest.NewRecorder(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(out)
+		if err != nil || bytes.Contains(raw, []byte("Archived statement:")) {
+			t.Fatal("A device snapshot exposed a private incident explanation")
+		}
+		for _, item := range out.(map[string]any)["devices"].([]deviceInfo) {
+			if item.ID == target {
+				return item
+			}
+		}
+		t.Fatal("The incident device is missing from the snapshot")
+		return deviceInfo{}
+	}
+	reader := readSnapshot(auditReaderSession(t, f))
+	admin := readSnapshot(f.cookie)
+	if reader.IncidentState != "returning" || reader.InitialDecision != "" || reader.LatestDecision != "" {
+		t.Fatal("Reader must receive only the incident state")
+	}
+	for _, item := range []struct{ id, reason string }{
+		{admin.InitialDecision, "Archived statement: incident"},
+		{admin.LatestDecision, "Archived statement: return"},
+	} {
+		if item.id == "" {
+			t.Fatal("Missing administrator decision reference")
+		}
+		const query = "SELECT count(*)::text FROM audit WHERE event=$1 AND subject=$2 AND action='Decision explanation viewed'"
+		if f.value(query, f.event, item.id) != "0" {
+			t.Fatal("Sync recorded a disclosure before the explicit request")
+		}
+		result, err := f.request(t.Context(), f.app.adminDecision, "/api/admin/audit/decision?id="+item.id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.(map[string]string)["explanation"] != item.reason || f.value(query, f.event, item.id) != "1" {
+			t.Fatal("The explicit read must return the matching explanation and record one disclosure")
+		}
+	}
+	// An older installation could store arbitrary text in the semantic action.
+	// A later unlinked legacy event must not point back to an earlier explanation.
+	if _, err := f.owner.Exec(t.Context(), "INSERT INTO audit(event,username,action,subject) VALUES($1,'leitung',$2,$3)",
+		f.event, "Gerät zurück – ausstehende Vorgänge einzeln prüfen · Archived statement: synthetic legacy suffix", target); err != nil {
+		t.Fatal(err)
+	}
+	legacy := readSnapshot(f.cookie)
+	if legacy.IncidentState != "returning" || legacy.LatestDecision != "" || legacy.InitialDecision != admin.InitialDecision {
+		t.Fatal("Legacy incident exposed stale evidence or lost its state")
+	}
+}
+
 func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	t, a := f.t, f.app
 	e := f.atomic(a.events, "/api/events", event{Name: "Migrated records", Starts: date, Ends: date, Year: year}).(event)
@@ -358,19 +417,7 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	if got := f.value("SELECT incident_state FROM devices WHERE id=$1", historical); got != "returning" {
 		t.Fatal(got)
 	}
-	snapshot, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+e.ID, request{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundNote := false
-	for _, item := range snapshot.(map[string]any)["devices"].([]deviceInfo) {
-		if item.ID == historical && strings.Contains(item.IncidentNote, "Archived statement: incident") && strings.Contains(item.IncidentNote, "Archived statement: return") {
-			foundNote = true
-		}
-	}
-	if !foundNote {
-		t.Fatal("Admin device details lost the initial incident or the latest decision")
-	}
+	f.checkIncidentDisclosure(historical)
 	if got := f.value("SELECT count(*)::text FROM decision_evidence p JOIN audit a ON a.id=p.audit_id WHERE a.event=$1 AND a.subject=$2 AND p.explanation='Archived statement: incomplete'", e.ID, historical); got != "1" {
 		t.Fatal("The interim incomplete assessment lost its explanation")
 	}

@@ -793,14 +793,23 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	for i := range conflicts {
 		projectData(&conflicts[i].Data, conflicts[i].Kind, d)
 	}
+	// Sync snapshots may be retained on devices. Only return the state and
+	// opaque references. Personal sessions must request the explanation separately.
 	deviceRows, err := tx.Query(ctx, `SELECT d.id::text,d.name,d.sealed,d.incident_state,d.last_seq,
- CASE WHEN d.incident_state<>'' THEN concat_ws(' · ',CASE WHEN $2 THEN nullif(d.incident,'') END,
- (SELECT CASE WHEN $2 THEN coalesce(split_part(a.action,' · ',1) || ' · ' || e.explanation,a.action)
-              ELSE split_part(a.action,' · ',1) END
-  FROM audit a LEFT JOIN decision_evidence e ON e.audit_id=a.id WHERE a.event=d.event AND a.subject=d.id::text
-  AND ((d.incident_state='incomplete' AND a.action LIKE 'Ausnahmeentscheid%')
-    OR (d.incident_state='returning' AND a.action LIKE 'Gerät zurück%')) ORDER BY a.id DESC LIMIT 1))
- ELSE '' END FROM devices d WHERE d.event=$1 AND NOT d.online_actor ORDER BY d.name,d.id`, d.Event, d.Role == roleAdmin)
+ coalesce(initial_evidence.audit_id::text,''),coalesce(latest_evidence.audit_id::text,'')
+ FROM devices d
+ LEFT JOIN LATERAL (SELECT a.id FROM audit a WHERE $2 AND d.incident_state<>''
+   AND a.event=d.event AND a.subject=d.id::text AND split_part(a.action,' · ',1)='Gerät vermisst'
+   ORDER BY a.id DESC LIMIT 1) initial ON true
+ LEFT JOIN decision_evidence initial_evidence ON initial_evidence.audit_id=initial.id
+ LEFT JOIN LATERAL (SELECT a.id FROM audit a WHERE $2 AND d.incident_state IN ('incomplete','returning')
+   AND a.event=d.event AND a.subject=d.id::text AND a.id>coalesce(initial.id,0)
+   AND split_part(a.action,' · ',1)=CASE d.incident_state
+     WHEN 'incomplete' THEN 'Ausnahmeentscheid – Abschluss unvollständig'
+     WHEN 'returning' THEN 'Gerät zurück – ausstehende Vorgänge einzeln prüfen' END
+   ORDER BY a.id DESC LIMIT 1) latest ON true
+ LEFT JOIN decision_evidence latest_evidence ON latest_evidence.audit_id=latest.id
+ WHERE d.event=$1 AND NOT d.online_actor ORDER BY d.name,d.id`, d.Event, d.Role == roleAdmin)
 	if err != nil {
 		return nil, err
 	}

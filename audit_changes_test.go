@@ -112,7 +112,7 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	checkDecisionSeal(t, f, decisionID)
 }
 
-func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath string) {
+func auditReaderSession(t *testing.T, f *transactionFixture) string {
 	t.Helper()
 	reader := "decision-" + uuid()
 	readerCookie := secret()
@@ -128,7 +128,12 @@ func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath 
 			t.Fatal(err)
 		}
 	}
-	f.cookie = readerCookie
+	return readerCookie
+}
+
+func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath string) {
+	t.Helper()
+	f.cookie = auditReaderSession(t, f)
 	if _, err := f.request(t.Context(), f.app.adminDecision, reviewPath, nil); err == nil {
 		t.Fatal("Workspace reader could open private decision evidence")
 	} else {
