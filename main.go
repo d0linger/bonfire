@@ -213,10 +213,12 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	deny := problem{401, "Sign-in failed."}
 	if !ok && r.URL.Path != "/api/login" {
 		if c, err := r.Cookie("bonfire_session"); err == nil {
-			var role string
-			err = db.QueryRow(ctx, "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required", hash(c.Value)).Scan(&name, &role)
+			// A separate variable keeps the session's account apart from the
+			// submitted Basic login, which feeds the limiter keys below.
+			var sessionUser, role string
+			err = db.QueryRow(ctx, "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required", hash(c.Value)).Scan(&sessionUser, &role)
 			if err == nil {
-				return name, role, basicProof{}, nil
+				return sessionUser, role, basicProof{}, nil
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return "", "", basicProof{}, err
