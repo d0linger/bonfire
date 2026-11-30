@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -77,14 +78,23 @@ func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	known, unknown := sequence("192.0.2.10:1000", "leitung"), sequence("192.0.2.11:1000", "nobody-here")
-	if known != unknown || !strings.HasSuffix(known, http.StatusText(429)) {
-		t.Fatalf("limiter responses differ:\nknown   %s\nunknown %s", known, unknown)
+	// Windows are per minute. A run that crosses a boundary is repeated once
+	// from fresh sources.
+	for try := 0; ; try++ {
+		peer := fmt.Sprintf("192.0.2.%d:1000", 10+2*try)
+		other := fmt.Sprintf("192.0.2.%d:1000", 11+2*try)
+		known, unknown := sequence(peer, "leitung"), sequence(other, "nobody-here")
+		if known == unknown && strings.HasSuffix(known, http.StatusText(429)) {
+			break
+		}
+		if try == 1 {
+			t.Fatalf("limiter responses differ:\nknown   %s\nunknown %s", known, unknown)
+		}
 	}
 	before := f.value("SELECT count(*)::text FROM audit WHERE action='Anmeldung abgewiesen'")
 	for range 5 {
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/login", nil)
-		r.RemoteAddr = "192.0.2.12:1000"
+		r.RemoteAddr = "192.0.2.42:1000"
 		r.SetBasicAuth("leitung", strings.Repeat("x", 73))
 		if _, err := a.login(ctx, httptest.NewRecorder(), r); err == nil {
 			t.Fatal("an over-long password was accepted")
