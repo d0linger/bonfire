@@ -24,6 +24,20 @@ func lockOnlineEvent(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	return onlineWorkspace(ctx, tx, r, eventID, false)
 }
 
+// ensureOnlineDevice commits the caller's online device before a Repeatable
+// Read snapshot begins. An existing device is only read, not locked.
+func (a *app) ensureOnlineDevice(ctx context.Context, r *http.Request, eventID string) error {
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = onlineWorkspace(ctx, tx, r, eventID, true); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID string, snapshot bool) (device, error) {
 	var d device
 	cookie, err := r.Cookie("bonfire_session")

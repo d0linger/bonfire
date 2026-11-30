@@ -583,6 +583,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 		// Journal, allocations, close status and originals must describe one point in time.
 		opts.IsoLevel = pgx.RepeatableRead
+		// A first online device is created under the event lock in its own short
+		// transaction, so the snapshot itself never locks or writes.
+		if err := a.ensureOnlineDevice(ctx, r, r.URL.Query().Get("event")); err != nil {
+			return nil, err
+		}
 	}
 	tx, err := a.db.BeginTx(ctx, opts)
 	if err != nil {
