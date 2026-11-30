@@ -62,9 +62,13 @@ func requireSession(ctx context.Context, tx pgx.Tx, r *http.Request, admin bool)
 	return nil
 }
 
-// basicProof is a legacy Basic administrator verified before the lock, with
-// the password digest the credentials matched.
-type basicProof struct{ name, digest string }
+// basicProof is a Basic caller verified before the lock: the password digest
+// the credentials matched and the account revision at that moment. Every
+// password, second-factor, status or grant change raises the revision.
+type basicProof struct {
+	name, digest string
+	revision     int64
+}
 
 // basicAdministrator verifies legacy Basic credentials once, before the
 // caller opens its transaction, so hashing and the second factor never run
@@ -75,24 +79,25 @@ func (a *app) basicAdministrator(ctx context.Context, r *http.Request) (basicPro
 	if _, _, basic := r.BasicAuth(); !basic {
 		return basicProof{}, nil
 	}
-	name, role, digest, err := a.authenticateDigest(ctx, a.db, r)
+	_, role, proof, err := a.authenticateDigest(ctx, a.db, r)
 	if err != nil {
 		return basicProof{}, err
 	}
 	if role != roleAdmin {
 		return basicProof{}, problem{403, "Administrator access required."}
 	}
-	return basicProof{name, digest}, nil
+	return proof, nil
 }
 
 // authenticatedAdministrator re-validates the caller under the lock. A Basic
 // caller was verified by basicAdministrator; only its account row is checked
-// again, because a second code check would fail the replay guard. The stored
-// password must still be the one the credentials matched.
+// again, because a second code check would fail the replay guard. The account
+// must still have the password and revision the credentials were verified
+// against, so a password or second-factor change in between voids the proof.
 func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, basic basicProof, password, code string) (string, error) {
 	if _, _, ok := r.BasicAuth(); ok {
 		var actor string
-		err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND password=$2 AND active AND role='Admin' AND NOT password_change_required FOR UPDATE", basic.name, basic.digest).Scan(&actor)
+		err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND password=$2 AND account_revision=$3 AND active AND role='Admin' AND NOT password_change_required FOR UPDATE", basic.name, basic.digest, basic.revision).Scan(&actor)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", problem{401, "Sign-in failed."}
 		}

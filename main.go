@@ -203,10 +203,11 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	return name, role, err
 }
 
-// authenticateDigest also returns the password digest that Basic credentials
-// were verified against, or "" for a session, so a caller can detect a later
-// password change without verifying the one-use factor again.
-func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request) (string, string, string, error) {
+// authenticateDigest also returns, for Basic credentials, the account state
+// they were verified against (password digest and account revision), or an
+// empty proof for a session. A caller can then detect a later password or
+// second-factor change without verifying the one-use factor again.
+func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request) (string, string, basicProof, error) {
 	name, pw, ok := r.BasicAuth()
 	name = loginName(name)
 	deny := problem{401, "Sign-in failed."}
@@ -215,21 +216,21 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 			var role string
 			err = db.QueryRow(ctx, "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required", hash(c.Value)).Scan(&name, &role)
 			if err == nil {
-				return name, role, "", nil
+				return name, role, basicProof{}, nil
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
-				return "", "", "", err
+				return "", "", basicProof{}, err
 			}
 		}
 	}
 	if !ok || !validLoginName(name) || len(pw) > 72 {
-		return "", "", "", deny
+		return "", "", basicProof{}, deny
 	}
 	select {
 	case a.verificationSlots <- struct{}{}:
 		defer func() { <-a.verificationSlots }()
 	default:
-		return "", "", "", problem{429, "Sign-in is busy. Try again shortly."}
+		return "", "", basicProof{}, problem{429, "Sign-in is busy. Try again shortly."}
 	}
 	// Basic authentication can consume a recovery code. Keep verification, the
 	// account lock and its audit actor on the same connection until commit.
@@ -238,7 +239,7 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 		var err error
 		tx, err = db.Begin(ctx)
 		if err != nil {
-			return "", "", "", err
+			return "", "", basicProof{}, err
 		}
 		defer tx.Rollback(ctx)
 	}
@@ -247,7 +248,7 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	var role, account string
 	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active", name).Scan(&role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", err
+		return "", "", basicProof{}, err
 	}
 	knownAccount := err == nil
 	// Every limiter dimension uses the submitted identifier, known or not, so
@@ -257,10 +258,10 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	pair, source, accountKey := loginIdentities(loginSource(r), name)
 	var slot *time.Time
 	if limitErr := a.loginLimits.QueryRow(ctx, "SELECT reserve_login_attempt($1,$2,$3)", pair, source, accountKey).Scan(&slot); limitErr != nil {
-		return "", "", "", limitErr
+		return "", "", basicProof{}, limitErr
 	}
 	if slot == nil {
-		return "", "", "", problem{429, "Too many sign-in attempts. Try again shortly."}
+		return "", "", basicProof{}, problem{429, "Too many sign-in attempts. Try again shortly."}
 	}
 	// Only fetch the password digest after rate limiting. Both real accounts
 	// and unknown names perform the same cost-12 bcrypt verification.
@@ -268,38 +269,39 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	var changeRequired bool
 	if knownAccount {
 		if err := tx.QueryRow(ctx, "SELECT password,password_change_required FROM users WHERE name=$1", account).Scan(&digest, &changeRequired); err != nil {
-			return "", "", "", err
+			return "", "", basicProof{}, err
 		}
 	}
 	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
-		return "", "", "", deny
+		return "", "", basicProof{}, deny
 	}
 	// Lock the account only after the password matched. The second factor
 	// and any recovery code then run under the lock, against the same
 	// password, role and status that were verified.
-	err = tx.QueryRow(ctx, `SELECT role FROM users WHERE name=$1 AND active AND password=$2
-		AND (NOT password_change_required OR $3) FOR UPDATE`, account, digest, r.URL.Path == "/api/login").Scan(&role)
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT role,account_revision FROM users WHERE name=$1 AND active AND password=$2
+		AND (NOT password_change_required OR $3) FOR UPDATE`, account, digest, r.URL.Path == "/api/login").Scan(&role, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", "", deny
+		return "", "", basicProof{}, deny
 	}
 	if err != nil {
-		return "", "", "", err
+		return "", "", basicProof{}, err
 	}
 	if err := setAuditActor(ctx, tx, account); err != nil {
-		return "", "", "", err
+		return "", "", basicProof{}, err
 	}
 	if err := a.factor(ctx, tx, account, r.Header.Get("X-Bonfire-OTP")); err != nil {
-		return "", "", "", err
+		return "", "", basicProof{}, err
 	}
 	if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt($1,$2,$3,$4)", *slot, pair, source, accountKey); err != nil {
-		return "", "", "", err
+		return "", "", basicProof{}, err
 	}
 	if !callerOwnsTx {
 		if err := tx.Commit(ctx); err != nil {
-			return "", "", "", err
+			return "", "", basicProof{}, err
 		}
 	}
-	return account, role, digest, nil
+	return account, role, basicProof{account, digest, revision}, nil
 }
 
 type event struct {

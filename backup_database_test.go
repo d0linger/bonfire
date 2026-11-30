@@ -245,23 +245,64 @@ func (f *transactionFixture) checkBackupDB() {
 			t.Fatal(err)
 		}
 		defer dest.Close(ctx)
-		if _, err = dest.Exec(ctx, "CREATE TABLE audit(username text,action text,subject text)"); err != nil {
+		if _, err = dest.Exec(ctx, "CREATE TABLE audit(username text,action text,subject text,entity_type text)"); err != nil {
 			t.Fatal(err)
 		}
-		// A journal from an older worker names its operational actor directly.
-		j.User = "Operator"
-		for i := 0; i < 2; i++ {
-			writeJournal(j)
-			if err = w.recoverSwap(ctx, frozen); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = os.Stat(path); !os.IsNotExist(err) {
-				t.Fatalf("completed journal still present: %v", err)
-			}
+		// The receipt keeps the operational identity under each audit schema
+		// a restored database can have: none (up to 037), the 038 trigger, and
+		// the 041 namespaces. The schema pieces are the shipped migration SQL.
+		raw, err := migrations.ReadFile("migrations/038.sql")
+		if err != nil {
+			t.Fatal(err)
 		}
-		var audits int
-		if err = dest.QueryRow(ctx, "SELECT count(*) FROM audit WHERE username='legacy/Operator' AND subject='old_test'").Scan(&audits); err != nil || audits != 1 {
-			t.Fatalf("recovery audit must be idempotent: %d, %v", audits, err)
+		from := strings.Index(string(raw), "CREATE FUNCTION audit_actor_id(")
+		to := strings.Index(string(raw), "EXECUTE FUNCTION audit_normalize_identity();")
+		if from < 0 || to < from {
+			t.Fatal("migration 038 no longer defines the audit normalization trigger")
+		}
+		normalize038 := string(raw[from:to]) + "EXECUTE FUNCTION audit_normalize_identity();"
+		namespaces041, err := migrations.ReadFile("migrations/041.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, schema := range []struct {
+			name, setup string
+			journal     []string
+			stored      string
+		}{
+			{"before 038", "", []string{"Operator", "service/operator"}, "Operator"},
+			{"038 trigger", normalize038, []string{"Operator", "service/operator"}, "Operator"},
+			{"041 namespaces", string(namespaces041), []string{"Operator", "service/operator"}, "legacy/Operator"},
+		} {
+			if schema.setup != "" {
+				if _, err = dest.Exec(ctx, schema.setup); err != nil {
+					t.Fatalf("%s: %v", schema.name, err)
+				}
+			}
+			for _, actor := range schema.journal {
+				if _, err = dest.Exec(ctx, "DELETE FROM audit"); err != nil {
+					t.Fatal(err)
+				}
+				j.User = actor
+				for i := 0; i < 2; i++ {
+					writeJournal(j)
+					if err = w.recoverSwap(ctx, frozen); err != nil {
+						t.Fatalf("%s, %s: %v", schema.name, actor, err)
+					}
+					if _, err = os.Stat(path); !os.IsNotExist(err) {
+						t.Fatalf("completed journal still present: %v", err)
+					}
+				}
+				want := schema.stored
+				if actor == "service/operator" && schema.name == "041 namespaces" {
+					want = "service/operator"
+				}
+				var stored string
+				var audits int
+				if err = dest.QueryRow(ctx, "SELECT min(username),count(*) FROM audit WHERE subject='old_test'").Scan(&stored, &audits); err != nil || audits != 1 || stored != want {
+					t.Fatalf("%s, journal %s: receipt %q x%d, want %q once (%v)", schema.name, actor, stored, audits, want, err)
+				}
+			}
 		}
 	})
 

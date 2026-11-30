@@ -654,7 +654,7 @@ func runBackupWorker() error {
 	}
 	// Refuse at start, not at the first scheduled backup, when the backup
 	// tools could not apply the worker's TLS settings.
-	if _, err = backupClientTLS(cfg, os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv); err != nil {
+	if _, err = backupClientTLS(cfg, os.Getenv("DATABASE_URL"), clientCertDir(), os.Getenv); err != nil {
 		return err
 	}
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

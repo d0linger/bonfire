@@ -16,14 +16,14 @@ const titles = {
 };
 const summaries = {
   password:
-    "This ends all active sessions. Give the temporary password directly to the account holder.",
-  mfa: "This removes the authenticator and recovery codes. The account holder can set up a new second factor after signing in.",
+    "This ends all active sessions and removes the account's passkeys. Give the temporary password directly to the account holder.",
+  mfa: "This removes the authenticator, recovery codes and passkeys. The account holder can set them up again after signing in.",
   sessions:
     "This ends active sessions and cancels pending sign-in requests.",
   disable:
-    "This disables sign-in and ends all sessions. Existing bookings retain their author.",
+    "This disables sign-in, ends all sessions and removes the account's passkeys. Existing bookings retain their author.",
   enable:
-    "This restores sign-in with the existing credentials and assigned permissions.",
+    "This restores sign-in with the existing password, second factor and permissions. Passkeys removed when the account was disabled must be registered again.",
 };
 const button = (action, label, primary = false) =>
   '<button type="button" data-account-action="' +

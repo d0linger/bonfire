@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -101,7 +102,7 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 		return errors.New("unsupported PostgreSQL client")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
-	tlsEnv, err := backupClientTLS(b.db, os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv)
+	tlsEnv, err := backupClientTLS(b.db, os.Getenv("DATABASE_URL"), clientCertDir(), os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -381,6 +382,29 @@ func storedJournalActor(actor string) string {
 	return actor
 }
 
+// receiptActor spells a journal actor the way the restored database's own
+// audit schema stores it. From migration 041 on, operational identities are
+// namespaced (storedJournalActor). Older schemas keep the plain names System
+// and Operator, which their 038 trigger preserves and audit_stored_actor_id
+// later reads as the legacy identities; a namespaced name would be hashed
+// into a personal pseudonym there.
+func receiptActor(ctx context.Context, dest *pgx.Conn, actor string) (string, error) {
+	var namespaced bool
+	if err := dest.QueryRow(ctx, "SELECT to_regprocedure('public.audit_stored_actor_id(text)') IS NOT NULL").Scan(&namespaced); err != nil {
+		return "", err
+	}
+	if namespaced {
+		return storedJournalActor(actor), nil
+	}
+	switch actor {
+	case "service/system", "legacy/System":
+		return "System", nil
+	case "service/operator", "legacy/Operator":
+		return "Operator", nil
+	}
+	return actor, nil
+}
+
 func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 	// Startup and replacement connections must serialize journal recovery with live jobs.
 	var locked bool
@@ -418,9 +442,12 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 			return errors.Join(errRestoreUnconfirmed, err)
 		}
 		defer dest.Close(ctx)
-		// The restored database may predate migration 041, so map journal
-		// actors from older workers here instead of in a database function.
-		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", storedJournalActor(j.User), j.FallbackDB); err != nil {
+		// The restored database may predate migration 041 or 038.
+		actor, err := receiptActor(ctx, dest, j.User)
+		if err != nil {
+			return errors.Join(errRestoredPending, err)
+		}
+		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", actor, j.FallbackDB); err != nil {
 			return errors.Join(errRestoredPending, err)
 		}
 	}
@@ -546,11 +573,19 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 // service or a key passphrase, are refused, so the worker stops instead of
 // backing up with a weaker or different policy. BONFIRE_BACKUP_PGSSLMODE may
 // only strengthen the mode.
-func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, home string, getenv func(string) string) ([]string, error) {
+func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv func(string) string) ([]string, error) {
 	settings := map[string]string{}
 	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
-		for k, v := range u.Query() {
-			settings[k] = v[len(v)-1]
+		// Like pgconn's parseURLQueryParams: '&'-separated pairs, percent
+		// decoding without '+' as space, the last occurrence wins.
+		for _, pair := range strings.Split(u.RawQuery, "&") {
+			rawKey, rawValue, found := strings.Cut(pair, "=")
+			key, keyErr := url.PathUnescape(rawKey)
+			value, valueErr := url.PathUnescape(rawValue)
+			if !found || keyErr != nil || valueErr != nil {
+				continue // pgx refuses it, so the worker never got here
+			}
+			settings[key] = value
 		}
 	} else {
 		settings = keywordSettings(databaseURL)
@@ -563,9 +598,17 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, home string, getenv func(
 			return nil, unsupported(key)
 		}
 	}
-	for _, name := range []string{"PGSERVICE", "PGSERVICEFILE", "PGSSLPASSWORD", "PGSSLCRL", "PGSSLCRLDIR", "PGSSLSNI", "PGSSLNEGOTIATION", "PGSSLCERTMODE", "PGREQUIRESSL"} {
+	for _, name := range backupRefusedEnv {
 		if getenv(name) != "" {
 			return nil, unsupported(name)
+		}
+	}
+	// pg_dump and pg_restore receive only the first host (PGHOST). Another
+	// host in the list would be a server the tools never try, under a policy
+	// pgx may have resolved differently.
+	for _, f := range cfg.Fallbacks {
+		if f.Host != cfg.Host || f.Port != cfg.Port {
+			return nil, errors.New("DATABASE_URL lists several hosts, but the backup tools connect only to the first. Use a single host.")
 		}
 	}
 	mode := pgxTLSMode(cfg)
@@ -583,12 +626,12 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, home string, getenv func(
 		_, err := os.Stat(path)
 		return path != "" && err == nil
 	}
-	// Same order as pgconn: defaults from ~/.postgresql (root.crt alone, the
-	// client pair only when both exist), then the environment, then the
-	// connection string, each key on its own.
+	// Same order as pgconn: defaults from the client certificate directory
+	// (root.crt alone, the client pair only when both exist), then the
+	// environment, then the connection string, each key on its own.
 	defaults := map[string]string{}
-	if home != "" {
-		dir := filepath.Join(home, ".postgresql")
+	if certDir != "" {
+		dir := certDir
 		if root := filepath.Join(dir, "root.crt"); exists(root) {
 			defaults["sslrootcert"] = root
 		}
@@ -598,7 +641,9 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, home string, getenv func(
 		}
 	}
 	setting := func(key, name string) string {
-		if v := settings[key]; v != "" {
+		// pgconn merges defaults, environment and connection string in that
+		// order; an explicitly empty connection-string value still wins.
+		if v, ok := settings[key]; ok {
 			return v
 		}
 		if v := getenv(name); v != "" {
@@ -610,6 +655,9 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, home string, getenv func(
 		"PGSSLROOTCERT": setting("sslrootcert", "PGSSLROOTCERT"),
 		"PGSSLCERT":     setting("sslcert", "PGSSLCERT"),
 		"PGSSLKEY":      setting("sslkey", "PGSSLKEY"),
+	}
+	if err := samePgxRoots(cfg, values["PGSSLROOTCERT"]); err != nil {
+		return nil, err
 	}
 	if mode == "disable" {
 		return []string{"PGSSLMODE=disable"}, nil
@@ -646,6 +694,37 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, home string, getenv func(
 	return env, nil
 }
 
+// samePgxRoots lets pgx itself confirm the root certificate input the tools
+// will use: parsed on its own, it must give exactly the trust pool pgx built
+// for the worker's connection. Any difference in parsing stops the worker
+// instead of letting the tools verify the server against something else.
+func samePgxRoots(cfg *pgx.ConnConfig, root string) error {
+	want := cfg.TLSConfig
+	for _, f := range cfg.Fallbacks {
+		if want == nil {
+			want = f.TLSConfig
+		}
+	}
+	if want == nil {
+		return nil // no TLS at all, nothing to verify against
+	}
+	quote := func(v string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
+	}
+	probe, err := pgx.ParseConfig("host=" + quote(cfg.Host) + " sslmode=require sslcert='' sslkey='' sslrootcert=" + quote(root))
+	if err != nil {
+		return fmt.Errorf("The backup tools cannot load the root certificate %q: %w", root, err)
+	}
+	got := probe.TLSConfig.RootCAs
+	if (got == nil) != (want.RootCAs == nil) || (got != nil && !got.Equal(want.RootCAs)) {
+		return errors.New("The backup tools would verify the server against other root certificates than the worker. Set PGSSLROOTCERT instead of sslrootcert in DATABASE_URL.")
+	}
+	return nil
+}
+
+// backupRefusedEnv are libpq variables the tools cannot apply like pgx.
+var backupRefusedEnv = []string{"PGSERVICE", "PGSERVICEFILE", "PGSSLPASSWORD", "PGSSLCRL", "PGSSLCRLDIR", "PGSSLSNI", "PGSSLNEGOTIATION", "PGSSLCERTMODE", "PGREQUIRESSL"}
+
 var backupTLSStrength = map[string]int{"disable": 0, "allow": 1, "prefer": 2, "require": 3, "verify-ca": 4, "verify-full": 5}
 
 // pgxTLSMode reads the effective sslmode back from a parsed pgx configuration
@@ -676,11 +755,21 @@ func pgxTLSMode(cfg *pgx.ConnConfig) string {
 	}
 }
 
-// clientHomeDir finds the ~/.postgresql directory the way pgconn v5.13 does:
-// from $HOME through os.UserHomeDir, not from the account database.
-func clientHomeDir() string {
-	home, _ := os.UserHomeDir()
-	return home
+// clientCertDir finds the default certificate directory the way pgconn v5.13
+// and libpq do: %APPDATA%\postgresql on Windows, otherwise ~/.postgresql
+// with the home directory from os.UserHomeDir, not the account database.
+// samePgxRoots confirms the result against pgx at run time.
+func clientCertDir() string {
+	if runtime.GOOS == "windows" {
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			return filepath.Join(appData, "postgresql")
+		}
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".postgresql")
+	}
+	return ""
 }
 
 var systemCABundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}

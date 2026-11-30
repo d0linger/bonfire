@@ -102,9 +102,22 @@ func TestLegacyBasicAdministratorAccess(t *testing.T) {
 	defer tx.Rollback(t.Context())
 	r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/access", nil)
 	r.SetBasicAuth("leitung", os.Getenv("BONFIRE_ADMIN_PASSWORD"))
-	stale := basicProof{"leitung", "$2a$12$replaced-before-the-lock"}
+	var digest string
+	var revision int64
+	if err = tx.QueryRow(t.Context(), "SELECT password,account_revision FROM users WHERE name='leitung'").Scan(&digest, &revision); err != nil {
+		t.Fatal(err)
+	}
+	stale := basicProof{"leitung", "$2a$12$replaced-before-the-lock", revision}
 	if _, err := a.authenticatedAdministrator(t.Context(), tx, r, stale, "", ""); err != (problem{401, "Sign-in failed."}) {
 		t.Fatalf("a proof for a replaced password was accepted: %v", err)
+	}
+	// A second-factor reset raises the revision and voids the proof too.
+	stale = basicProof{"leitung", digest, revision - 1}
+	if _, err := a.authenticatedAdministrator(t.Context(), tx, r, stale, "", ""); err != (problem{401, "Sign-in failed."}) {
+		t.Fatalf("a proof from before a second-factor change was accepted: %v", err)
+	}
+	if _, err := a.authenticatedAdministrator(t.Context(), tx, r, basicProof{"leitung", digest, revision}, "", ""); err != nil {
+		t.Fatalf("a current proof was refused: %v", err)
 	}
 	r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/access", bytes.NewReader(raw))
 	r.SetBasicAuth("leitung", "wrong-password")

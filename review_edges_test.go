@@ -53,16 +53,19 @@ func TestLongLegacyCronStillRunsButCannotBeSubmitted(t *testing.T) {
 	}
 }
 
+// The browser (web/evidence.js) checks the same vectors, so both name a
+// downloaded receipt identically.
 func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
-	for _, tc := range []struct{ name, kind, want string }{
-		{"Rechnung-2081.pdf.bat", "application/pdf", "Rechnung-2081.pdf.bat.pdf"},
-		{"Beleg.PDF", "application/pdf", "Beleg.PDF"},
-		{"photo.jpeg", "image/jpeg", "photo.jpeg"},
-		{"scan.hta", "image/png", "scan.hta.png"},
-		{"../..\x5cevil\r\n.png", "image/png", "....evil.png"},
-		{"   ", "image/jpeg", "Receipt.jpg"},
-		{strings.Repeat("ä", 200), "application/pdf", strings.Repeat("ä", 60) + ".pdf"},
-	} {
+	raw, err := os.ReadFile("tests/evidence-name-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []struct{ Name, Kind, Want string }
+	if err = json.Unmarshal(raw, &vectors); err != nil || len(vectors) < 10 {
+		t.Fatalf("evidence name vectors: %d, %v", len(vectors), err)
+	}
+	for _, tc := range vectors {
+		tc := struct{ name, kind, want string }{tc.Name, tc.Kind, tc.Want}
 		if got := evidenceFilename(tc.name, tc.kind); got != tc.want {
 			t.Errorf("evidenceFilename(%q, %s) = %q, want %q", tc.name, tc.kind, got, tc.want)
 		}
@@ -104,6 +107,22 @@ func writeSyntheticPEM(t *testing.T, dir, certName, keyName string) (string, str
 	return filepath.ToSlash(certPath), filepath.ToSlash(keyPath)
 }
 
+// isolateBackupTLS clears every variable backupClientTLS or pgx reads for
+// TLS, so an operator's own PG* or BONFIRE_BACKUP_PGSSLMODE settings cannot
+// change a test, and returns an empty default certificate directory.
+func isolateBackupTLS(t *testing.T) string {
+	t.Helper()
+	for _, name := range append([]string{"PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGHOST", "PGPORT", "BONFIRE_BACKUP_PGSSLMODE"}, backupRefusedEnv...) {
+		t.Setenv(name, "") // restores the operator's value after the test
+		os.Unsetenv(name)  // pgx treats an empty PGSSLCERTMODE as set
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", home)
+	return clientCertDir()
+}
+
 func backupEnvValue(env []string, name string) string {
 	for _, v := range env {
 		if value, ok := strings.CutPrefix(v, name+"="); ok {
@@ -120,15 +139,14 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 	files := t.TempDir()
 	ca, _ := writeSyntheticPEM(t, files, "ca.pem", "ca.key")
 	cert, key := writeSyntheticPEM(t, files, "client.pem", "client.key")
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	plusCA, _ := writeSyntheticPEM(t, files, "ca+plus.pem", "ca+plus.key")
+	home := isolateBackupTLS(t)
 	saved := systemCABundles
 	systemCABundles = []string{ca}
 	t.Cleanup(func() { systemCABundles = saved })
 	checked := 0
 	for _, mode := range []string{"", "sslmode=disable", "sslmode=allow", "sslmode=prefer", "sslmode=require", "sslmode=verify-ca", "sslmode=verify-full", "ssl=true"} {
-		for _, rootParam := range []string{"", "sslrootcert=" + ca, "sslrootcert=system"} {
+		for _, rootParam := range []string{"", "sslrootcert=" + ca, "sslrootcert=system", "sslrootcert=", "sslrootcert=" + plusCA} {
 			for _, client := range []string{"", "sslcert=" + cert + "&sslkey=" + key} {
 				for _, environment := range []map[string]string{{}, {"PGSSLMODE": "verify-ca"}, {"PGSSLROOTCERT": ca}} {
 					for _, name := range []string{"PGSSLMODE", "PGSSLROOTCERT"} {
@@ -167,7 +185,7 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 			}
 		}
 	}
-	if checked < 60 {
+	if checked < 100 {
 		t.Fatalf("only %d combinations reached the comparison", checked)
 	}
 	// Keyword/value strings: spaces around '=' and a quoted path with a space.
@@ -196,9 +214,38 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 			t.Errorf("%s: root certificate path %q", dsn, backupEnvValue(env, "PGSSLROOTCERT"))
 		}
 	}
-	// The classification itself agrees with each explicit pgx mode.
-	t.Setenv("PGSSLMODE", "")
+	// An explicitly empty root wins over the environment, as in pgx.
+	t.Setenv("PGSSLROOTCERT", ca)
+	for _, dsn := range []string{"host=db.example sslmode=verify-full sslrootcert=''", "postgres://u@db.example/x?sslmode=verify-full&sslrootcert="} {
+		cfg, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env, err := backupClientTLS(cfg, dsn, home, os.Getenv); err != nil || backupEnvValue(env, "PGSSLROOTCERT") != "system" {
+			t.Errorf("%s: an explicitly empty root did not select system roots: %q, %v", dsn, env, err)
+		}
+	}
 	t.Setenv("PGSSLROOTCERT", "")
+	// pgx confirms the root input itself: a connection string the tools
+	// read differently from pgx stops the worker.
+	cfg, err := pgx.ParseConfig("postgres://u@db.example/x?sslmode=verify-ca&sslrootcert=" + ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env, err := backupClientTLS(cfg, "postgres://u@db.example/x?sslmode=verify-ca", home, os.Getenv); err == nil {
+		t.Errorf("tools with other root certificates than pgx were accepted: %q", env)
+	}
+	// The tools receive only the first host, so a host list stops the worker.
+	for _, dsn := range []string{"host=db.example,/var/run/postgresql sslmode=verify-full", "postgres://u@db1.example,db2.example/x?sslmode=verify-full"} {
+		cfg, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env, err := backupClientTLS(cfg, dsn, home, os.Getenv); err == nil {
+			t.Errorf("%s: several hosts were accepted as %q", dsn, env)
+		}
+	}
+	// The classification itself agrees with each explicit pgx mode.
 	for _, mode := range []string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"} {
 		cfg, err := pgx.ParseConfig("postgres://u@db.example/x?sslmode=" + mode)
 		if err != nil {
@@ -213,9 +260,7 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 // Settings libpq cannot receive the same way stop the worker, and the
 // override can only strengthen the mode.
 func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
+	home := isolateBackupTLS(t)
 	cfg, err := pgx.ParseConfig("postgres://u@db/x?sslmode=require")
 	if err != nil {
 		t.Fatal(err)
@@ -252,26 +297,33 @@ func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
 	}
 }
 
-// The default certificate files come from $HOME, as in pgconn, and the client
-// pair is used only when both files exist.
+// The default certificate files come from the same directory as in pgconn,
+// and the client pair is used only when both files exist.
 func TestBackupToolsUseHomeCertificateDefaults(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	if clientHomeDir() != home {
-		t.Fatalf("home directory %q does not follow $HOME", clientHomeDir())
+	home := isolateBackupTLS(t)
+	if home == "" || !strings.HasPrefix(home, os.Getenv("USERPROFILE")) {
+		t.Fatalf("certificate directory %q does not follow the environment", home)
 	}
-	cfg, err := pgx.ParseConfig("postgres://u@db/x?sslmode=verify-full")
+	started, err := pgx.ParseConfig("postgres://u@db/x?sslmode=verify-full")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(home, ".postgresql")
+	dir := home
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	writeSyntheticPEM(t, dir, "root.crt", "root.key")
 	writeSyntheticPEM(t, dir, "postgresql.crt", "unused.key")
 	none := func(string) string { return "" }
+	// A root certificate added after the worker started is not the one its
+	// connection trusts, so the tools refuse it until a restart.
+	if env, err := backupClientTLS(started, "postgres://u@db/x?sslmode=verify-full", home, none); err == nil {
+		t.Fatalf("a root certificate pgx never loaded was used: %q", env)
+	}
+	cfg, err := pgx.ParseConfig("postgres://u@db/x?sslmode=verify-full")
+	if err != nil {
+		t.Fatal(err)
+	}
 	env, err := backupClientTLS(cfg, "postgres://u@db/x?sslmode=verify-full", home, none)
 	if got := strings.Join(env, " "); err != nil || got != "PGSSLMODE=verify-full PGSSLROOTCERT="+filepath.Join(dir, "root.crt") {
 		t.Fatalf("a client certificate without its key was used: %q, %v", got, err)

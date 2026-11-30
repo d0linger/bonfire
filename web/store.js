@@ -175,14 +175,6 @@ export async function save(state) {
       );
   });
 }
-// The stored name is kept for recognition, but the extension always matches
-// the detected type, so a chosen name cannot pick another handler.
-export function evidenceName(name, mime) {
-  const ext = { "application/pdf": [".pdf"], "image/jpeg": [".jpg", ".jpeg"], "image/png": [".png"] }[mime] || [""];
-  // eslint-disable-next-line no-control-regex
-  const base = String(name || "").replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 120) || "Receipt";
-  return ext.some((e) => e && base.toLowerCase().endsWith(e)) ? base : base + ext[0];
-}
 export function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
