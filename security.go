@@ -104,7 +104,11 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	pendingFactor := errors.Is(err, factorRequired) && r.Header.Get("X-Bonfire-Login") == "staged"
 	if err != nil && !pendingFactor {
 		var p problem
-		if errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired) {
+		// Requests refused by the syntax check never reach the limiter, so
+		// they leave no audit row either. Only budgeted attempts are recorded.
+		name, pw, basic := r.BasicAuth()
+		prechecked := basic && (!validLoginName(loginName(name)) || len(pw) > 72)
+		if errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired) && !prechecked {
 			if logErr := logDeniedLogin(ctx, tx, r); logErr != nil {
 				return nil, logErr
 			}
@@ -135,7 +139,8 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		return map[string]string{"challenge": token}, tx.Commit(ctx)
 	}
 	if completing {
-		pair, source, accountKey := loginIdentities(loginSource(r), candidate)
+		// Clear the identifier key that authenticate charged in the first step.
+		pair, source, accountKey := loginIdentities(loginSource(r), alias)
 		if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt(date_trunc('minute',clock_timestamp()),$1,$2,$3)", pair, source, accountKey); err != nil {
 			return nil, err
 		}

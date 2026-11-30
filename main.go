@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -117,10 +118,62 @@ type authDB interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// trustedProxies comes from BONFIRE_TRUSTED_PROXIES (comma-separated CIDRs).
+// Empty means no proxy is trusted and the TCP peer is the client identity.
+var trustedProxies []netip.Prefix
+
+func parseTrustedProxies(v string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			if a, aerr := netip.ParseAddr(s); aerr == nil {
+				p, err = a.Unmap().Prefix(a.Unmap().BitLen())
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("BONFIRE_TRUSTED_PROXIES: %q is not an address or CIDR", s)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
+func trustedPeer(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range trustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// loginSource is the client identity for every per-source limiter. Forwarded
+// addresses count only from a configured trusted proxy, and only the rightmost
+// address that is not itself a trusted proxy is used. A client cannot rotate
+// the identity by sending its own X-Forwarded-For header.
 func loginSource(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !trustedPeer(peer) {
+		return host
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			return host
+		}
+		if !trustedPeer(a) {
+			return a.Unmap().String()
+		}
 	}
 	return host
 }
@@ -177,14 +230,12 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
-	// Unknown names share a single bucket for each source instead of allocating a
-	// separate counter for every invented name. Authentication always fails for them.
-	limiterName := account
 	knownAccount := err == nil
-	if !knownAccount {
-		limiterName = "<unknown>"
-	}
-	pair, source, accountKey := loginIdentities(loginSource(r), limiterName)
+	// Every limiter dimension uses the submitted identifier, known or not, so
+	// a full bucket looks the same for real and invented names. Each active
+	// account has exactly one login identifier, which keeps the per-account
+	// limit. Rows stay bounded by the per-source cap and expire with the window.
+	pair, source, accountKey := loginIdentities(loginSource(r), name)
 	var slot *time.Time
 	if limitErr := a.loginLimits.QueryRow(ctx, "SELECT reserve_login_attempt($1,$2,$3)", pair, source, accountKey).Scan(&slot); limitErr != nil {
 		return "", "", limitErr
@@ -534,6 +585,9 @@ func main() {
 	}
 	if err = db.Ping(ctx); err != nil {
 		log.Fatal("Datenbank nicht bereit")
+	}
+	if trustedProxies, err = parseTrustedProxies(os.Getenv("BONFIRE_TRUSTED_PROXIES")); err != nil {
+		log.Fatal(err)
 	}
 	totp, err := loadTOTPStorage(os.Getenv("BONFIRE_TOTP_KEY_FILE"), false)
 	if err != nil {

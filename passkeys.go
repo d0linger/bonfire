@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -117,6 +118,18 @@ func challengeCookie(kind, token, origin string, age int) *http.Cookie {
 	return cookie
 }
 
+// passkeySource uses the proxy-aware client identity and keys IPv6 clients by
+// their /64, so one host cannot mint many sources.
+func passkeySource(r *http.Request) []byte {
+	host := loginSource(r)
+	if a, err := netip.ParseAddr(host); err == nil && a.Is6() && !a.Is4In6() {
+		if p, err := a.Prefix(64); err == nil {
+			host = p.String()
+		}
+	}
+	return hash(host)
+}
+
 // Store only a digest of the browser's ceremony token. Serialize issuance to bound the
 // number of outstanding anonymous challenges even when multiple app replicas are running.
 func issuePasskeyChallenge(ctx context.Context, tx pgx.Tx, w http.ResponseWriter, r *http.Request,
@@ -127,18 +140,27 @@ func issuePasskeyChallenge(ctx context.Context, tx pgx.Tx, w http.ResponseWriter
 	if _, err := tx.Exec(ctx, "DELETE FROM passkey_challenges WHERE expires<=clock_timestamp()"); err != nil {
 		return err
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	source := hash(host)
+	source := passkeySource(r)
 	var total, fromHost int
-	err = tx.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE source=$1) FROM passkey_challenges WHERE kind=$2", source, kind).Scan(&total, &fromHost)
+	err := tx.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE source=$1) FROM passkey_challenges WHERE kind=$2", source, kind).Scan(&total, &fromHost)
 	if err != nil {
 		return err
 	}
-	if total >= 512 || fromHost >= 32 {
-		return problem{429, "Too many pending passkey requests. Try again later."}
+	busy := problem{429, "Too many pending passkey requests. Try again later."}
+	if fromHost >= 32 {
+		return busy
+	}
+	if total >= 512 {
+		if kind != "login" {
+			return busy
+		}
+		// When full, take the slot from the source holding the most pending
+		// ceremonies (oldest first), never from a lighter requester.
+		if _, err = tx.Exec(ctx, `DELETE FROM passkey_challenges WHERE token=(SELECT token FROM passkey_challenges
+			WHERE kind='login' AND source=(SELECT source FROM passkey_challenges WHERE kind='login'
+			GROUP BY source ORDER BY count(*) DESC, min(created_at) LIMIT 1) ORDER BY created_at LIMIT 1)`); err != nil {
+			return err
+		}
 	}
 	token := secret()
 	_, err = tx.Exec(ctx, `INSERT INTO passkey_challenges(token,kind,origin,source,username,session_id,revision,label,session_data)
