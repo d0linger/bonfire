@@ -59,7 +59,7 @@ export function closingChecklist(s, entries, year, selected, writable, admin) {
     (writable ? '<button type="button" class="secondary" data-act="sourceQuestion">Record source question</button>' : '') +
     '<h3>Independent review</h3><p>No independent approval recorded.</p>' +
     (admin ? '<h3>Review package</h3><p>' + scope + '</p><label>Export period<select name="reportPeriod"><option value="">Entire workspace</option>' +
-      periods.map(r => '<option value="' + esc(r.ID) + '"' + (selected === r.ID ? ' selected' : '') + '>' + esc(r.Data.Label) + ' · ' + dat(r.Data.Date) + ' – ' + dat(r.Data.To) + '</option>').join("") +
+      periods.map(r => '<option translate="no" value="' + esc(r.ID) + '"' + (selected === r.ID ? ' selected' : '') + '>' + esc(r.Data.Label) + ' · ' + dat(r.Data.Date) + ' – ' + dat(r.Data.To) + '</option>').join("") +
       '</select></label><div class="actions"><button type="button" class="secondary" data-act="evidence">Download review package</button></div>' : '') + '</section>';
 }
 

@@ -13,7 +13,7 @@ export function bulkWalletFields(event, entries, day, select, field) {
     ...(!event.Accounts ? [["main-cashbox", "Main cashbox"]] : []),
     ...entries.filter((r) => ["account", "wallet"].includes(r.Kind) &&
       !r.Data.Retired && !r.Data.Fields?.masterInactive)
-      .map((r) => [r.ID, (r.Kind === "wallet" ? "Wallet · " : "Account · ") + r.Data.Label]),
+      .map((r) => [r.ID, (r.Kind === "wallet" ? "Wallet · " : "Account · ") + r.Data.Label, "lead"]),
   ];
   const wallets = activeWallets(entries);
   return '<fieldset class="bulk-inputs"><legend>Entry details</legend><div class="form">' +

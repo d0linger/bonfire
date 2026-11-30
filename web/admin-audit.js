@@ -1,4 +1,4 @@
-import { esc } from "./workplace.js";
+import { appNamed, esc } from "./workplace.js";
 
 const money = new Intl.NumberFormat("en-GB", {
   style: "currency",
@@ -48,8 +48,9 @@ const button = (key, label) =>
   '">' +
   esc(label) +
   "</button>";
-const option = (value, label, selected) =>
-  '<option value="' +
+// The fourth value marks a name the user chose, which no language rewords.
+const option = (value, label, selected, mine = false) =>
+  "<option" + (mine ? ' translate="no"' : "") + ' value="' +
   esc(value) +
   '"' +
   (value === selected ? " selected" : "") +
@@ -158,7 +159,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
       "</select></label>" +
       '<label>Fiscal year<select name="auditYear">' +
       option("", "All fiscal years", filters.year) +
-      years.map((y) => option(y.ID, y.Name, filters.year)).join("") +
+      years.map((y) => option(y.ID, y.Name, filters.year, true)).join("") +
       "</select></label>" +
       '<label>Workspace<select name="event">' +
       eventOptions(filters.year, filters.event) +
@@ -227,7 +228,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
       option("", "All workspaces", value) +
       events
         .filter((e) => !year || e.Year === year)
-        .map((e) => option(e.ID, e.Name, value))
+        .map((e) => option(e.ID, e.Name, value, !appNamed(e)))
         .join("")
     );
   }

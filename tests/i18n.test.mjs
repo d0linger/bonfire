@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { catalogue } from "../ops/i18n-catalogue.mjs";
-import { createTranslator } from "../web/i18n.js";
-import { described, named, own } from "../web/workplace.js";
+import { createTranslator, translateLead } from "../web/i18n.js";
+import { appNamed, appWorded, described, named, own } from "../web/workplace.js";
 
 const read = async (path) => readFile(new URL(path, import.meta.url), "utf8");
 const german = JSON.parse(await read("../web/i18n-de.json"));
@@ -79,10 +79,26 @@ test("names and descriptions are marked by where they come from, not by what the
   // Only the description the application itself writes for that kind of record follows the language.
   assert.equal(described(row("count", "Opening count")), "Opening count");
   assert.equal(described(row("income", "Opening count")), mine("Opening count"));
-  assert.equal(described(row("income", "Bar settlement Nord")), "Bar settlement Nord");
+  // A name inside such a description is still the user's: a wallet called "Cash" is not reworded.
+  assert.equal(described(row("income", "Bar settlement Cash")), "Bar settlement " + mine("Cash"));
+  assert.equal(translate("Bar settlement "), "Barabrechnung ");
+  assert.equal(described(row("opening", "Prior-year opening balance · 2025")), "Prior-year opening balance · " + mine("2025"));
+  assert.equal(described(row("income", "Cash settlement for all wallets")), "Cash settlement for all wallets");
+  assert.equal(appWorded(row("original", "Issue original")), true);
+  assert.equal(appWorded(row("account", "Issue original")), false);
   assert.equal(described(row("expense", "<b>Miete</b>")), mine("&lt;b&gt;Miete&lt;/b&gt;"));
   assert.equal(described(row("contact", "Save")), mine("Save"));
   assert.equal(named({ General: true, Name: "General cashbook" }), "General cashbook");
   assert.equal(named({ General: false, Name: "General cashbook" }), mine("General cashbook"));
   assert.equal(named({ General: true, Name: "Hauptkassa" }), mine("Hauptkassa"));
+  assert.equal(appNamed({ General: true, Name: "General cashbook" }), true);
+  assert.equal(appNamed({ Name: "General cashbook" }), false);
+});
+
+test("a list entry marked as leading wording keeps the name after the first middle dot", () => {
+  assert.equal(translateLead(translate, "Wallet · Cash"), "Geldtasche · Cash");
+  assert.equal(translateLead(translate, "Expense · Save · 03/05/2026 · € 12,50"), "Ausgabe · Save · 03/05/2026 · € 12,50");
+  assert.equal(translateLead(translate, "Save"), "Speichern");
+  // Without the mark every statement is reworded, which is right for interface lists only.
+  assert.equal(translate("Wallet · Cash"), "Geldtasche · Bar");
 });

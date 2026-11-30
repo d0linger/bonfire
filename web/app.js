@@ -38,6 +38,8 @@ import {
   own,
   described,
   named,
+  appNamed,
+  appWorded,
   outgoing,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
@@ -91,8 +93,13 @@ const article = document.querySelector("article"),
   nav = document.querySelector("nav"),
   notice = document.querySelector("#notice"),
   state = document.querySelector("#state");
-const option = (v, t) =>
-  '<option value="' + esc(v) + '">' + esc(t) + "</option>";
+// A list entry may say whose wording it is: true for a name the user chose,
+// which no language rewords, "lead" when only the statement before the first
+// middle dot is interface wording.
+const wording = (mine) =>
+  mine === "lead" ? ' data-wording="lead"' : mine ? ' translate="no"' : "";
+const option = (v, t, mine) =>
+  "<option" + wording(mine) + ' value="' + esc(v) + '">' + esc(t) + "</option>";
 const label = (t, c) => "<label>" + esc(t) + c + "</label>";
 const field = (n, t, type = "text", req = false, value = "") =>
   label(
@@ -114,10 +121,10 @@ const select = (n, t, choices, selected) =>
       esc(n) +
       '" aria-label="' + esc(t) + '">' +
       choices
-        .map(([v, l]) =>
+        .map(([v, l, mine]) =>
           selected !== undefined && v === selected
-            ? '<option selected value="' + esc(v) + '">' + esc(l) + "</option>"
-            : option(v, l),
+            ? "<option selected" + wording(mine) + ' value="' + esc(v) + '">' + esc(l) + "</option>"
+            : option(v, l, mine),
         )
         .join("") +
       "</select>",
@@ -563,6 +570,7 @@ function choices(kinds, name) {
               .filter(Boolean)
               .join(" · ")
           : r.Data.Label,
+        r.Kind === "contact" || !appWorded(r),
       ]),
   ];
 }
@@ -598,7 +606,10 @@ async function loadSponsorChoices(form) {
     if (!form.isConnected) return;
     const available = new Set([...picker.options].map((opt) => opt.value));
     for (const { id, caption } of contacts) {
-      if (!available.has(id)) picker.add(new Option(caption, id));
+      if (available.has(id)) continue;
+      const entry = new Option(caption, id);
+      entry.translate = false;
+      picker.add(entry);
     }
     form
       .querySelector("[data-contact-filter]")
@@ -933,7 +944,7 @@ function incidentPanel() {
         select(
           "device",
           "Affected device",
-          choices.map((d) => [d.ID, d.Name]),
+          choices.map((d) => [d.ID, d.Name, true]),
         ) + field("reason", reason, "text", true),
         label,
       );
@@ -952,7 +963,7 @@ function copyForm() {
         ? select(
             "year",
             "Destination fiscal year",
-            years.filter((y) => !y.Closed).map((y) => [y.ID, y.Name]),
+            years.filter((y) => !y.Closed).map((y) => [y.ID, y.Name, true]),
             s.event.Year,
           )
         : "") +
@@ -1240,7 +1251,7 @@ function formFields(k, countPhase = "") {
     f += label(
       "Invoice issuer",
       '<input name="field_issuer" list="expense-issuers" maxlength="200"><datalist id="expense-issuers">' +
-        issuers.map((v) => option(v, v)).join("") +
+        issuers.map((v) => option(v, v, true)).join("") +
         "</datalist>",
     );
   }
@@ -1627,7 +1638,7 @@ function journalFilterFields() {
       title,
       [...new Set(all.map((r) => r.Data[attr]).filter(Boolean))]
         .sort()
-        .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v)]),
+        .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]),
     ]),
   ]) {
     fields += label(
@@ -1637,8 +1648,10 @@ function journalFilterFields() {
         '"><option value="">All</option>' +
         values
           .map(
-            ([v, t]) =>
-              '<option value="' +
+            ([v, t, mine]) =>
+              "<option" +
+              wording(mine) +
+              ' value="' +
               esc(v) +
               '"' +
               (journalFilters[key] === v ? " selected" : "") +
@@ -2342,7 +2355,7 @@ function addYearCarryChoice(manual) {
       preview.innerHTML =
         select("source", "Source in prior year", [
           ["", "Select an option"],
-          ...sourceOptions,
+          ...[...sourceOptions].map(([id, text]) => [id, text, true]),
         ]) + '<div class="year-carry-preview"></div>';
       const picker = preview.querySelector("select");
       if (workspace.General && sourceOptions.size === 1)
@@ -3284,6 +3297,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
     ]
       .filter(Boolean)
       .join(" · "),
+    "lead",
   ]);
   const fields = items.length
     ? select("Target", "Entry", choices) +
@@ -3705,7 +3719,7 @@ function onlineAdmin() {
               select(
                 "Event",
                 "Event",
-                events.map((e) => [e.ID, e.Name]),
+                events.map((e) => [e.ID, e.Name, !appNamed(e)]),
               ),
             "Create user",
           ),
@@ -3719,7 +3733,7 @@ function onlineAdmin() {
               select(
                 "Event",
                 "Event",
-                events.map((e) => [e.ID, e.Name]),
+                events.map((e) => [e.ID, e.Name, !appNamed(e)]),
               ) +
               select("Action", "Access", [
                 ["grant", "Assign"],
@@ -4018,7 +4032,7 @@ function shell() {
       ? select(
           "workspace",
           "Workspace",
-          events.map((e) => [e.ID, e.Name]),
+          events.map((e) => [e.ID, e.Name, !appNamed(e)]),
         )
       : "";
   if (!offlineEnabled && logged) {
@@ -5944,6 +5958,7 @@ document.addEventListener("click", (e) => {
             spaces.map((e) => [
               e.ID,
               (years.find((y) => y.ID === e.Year)?.Name || "") + " · " + e.Name,
+              !appNamed(e),
             ]),
           ) + select("Local", "Local account", []),
           "Assign",
@@ -5956,7 +5971,7 @@ document.addEventListener("click", (e) => {
           option("", "Create workspace account") +
           accountCatalog.locals
             .filter((l) => l.Event === f.elements.Event.value && !l.Master)
-            .map((l) => option(l.ID, l.Name))
+            .map((l) => option(l.ID, l.Name, true))
             .join("");
       };
       f.elements.Event.onchange = refresh;

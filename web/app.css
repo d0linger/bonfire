@@ -1966,7 +1966,7 @@ body:has(dialog[open]) {
   border-top: 1px solid var(--line);
 }
 /* Long entry forms scroll between the title and a fixed action bar, so no control ends up underneath it. */
-dialog.entry-modal[open]:has(#record) {
+dialog.entry-modal[open]:has(#record:not([hidden])) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1989,7 +1989,7 @@ dialog.entry-modal > #record {
 }
 /* A short screen has no room for a fixed title and action bar: the whole dialog scrolls instead. */
 @media (max-height: 520px) {
-  dialog.entry-modal[open]:has(#record) {
+  dialog.entry-modal[open]:has(#record:not([hidden])) {
     display: block;
     overflow: auto;
   }

@@ -109,12 +109,13 @@ export const esc = (v) =>
       ],
   );
 // Descriptions the application writes itself, by the kind of record it writes
-// them for.
+// them for. Where one ends in a name the user chose, the two groups keep the
+// application's wording and that name apart.
 const written = {
   count: /^(?:Opening|Closing|Interim) count$/,
   supply: /^Change top-up$/,
-  income: /^(?:Cash settlement for all wallets|Bar settlement .+)$/,
-  opening: /^(?:Carry-forward from closing balance \S+|Prior-year opening balance · .+)$/,
+  income: /^(?:Cash settlement for all wallets|(Bar settlement )(.+))$/,
+  opening: /^(?:Carry-forward from closing balance \S+|(Prior-year opening balance · )(.+))$/,
   dispatch: /^Receipt \S+$/,
   "import-source": /^Verified import source$/,
   original: /^Issue original$/,
@@ -128,13 +129,17 @@ export const own = (value) => {
 };
 // A record's description is the user's wording unless the application wrote it
 // for that kind of record; only then does it follow the interface language.
-export const described = (row) =>
-  written[row.Kind]?.test(row.Data.Label) ? esc(row.Data.Label) : own(row.Data.Label);
+export const appWorded = (row) => Boolean(written[row.Kind]?.test(row.Data.Label));
+export const described = (row) => {
+  const found = written[row.Kind]?.exec(row.Data.Label);
+  if (!found) return own(row.Data.Label);
+  return found[2] === undefined ? esc(found[0]) : esc(found[1]) + own(found[2]);
+};
 // The application names the general cashbook; every other workspace is named by its users.
+export const appNamed = (workspace) =>
+  Boolean(workspace.General) && workspace.Name === "General cashbook";
 export const named = (workspace) =>
-  workspace.General && workspace.Name === "General cashbook"
-    ? esc(workspace.Name)
-    : own(workspace.Name);
+  appNamed(workspace) ? esc(workspace.Name) : own(workspace.Name);
 export const modules = [
   ["Übersicht", "Overview", "LayoutDashboard"],
   ["Journal", "Cashbook", "BookOpen"],
@@ -691,7 +696,7 @@ export function overview(
       periods
         .map(
           (r) =>
-            '<option value="' +
+            '<option translate="no" value="' +
             esc(r.ID) +
             '" ' +
             (r.ID === periodID ? "selected" : "") +

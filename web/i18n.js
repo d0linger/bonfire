@@ -130,12 +130,25 @@ const attributes = new WeakMap();
 let language = "en";
 let translate;
 
+// A list entry such as "Wallet · Nord" says with data-wording="lead" that only
+// the statement before its first middle dot is interface wording; the rest is
+// a name or a figure and stays as written.
+export function translateLead(translate, text) {
+  const cut = text.indexOf("·");
+  return cut < 0 ? translate(text) : translate(text.slice(0, cut)) + text.slice(cut);
+}
+
 function renderText(node) {
   const record = texts.get(node);
   if (!record && language === "en") return;
   const current = node.data;
   const source = record && record.shown === current ? record.source : current;
-  const shown = language === "de" ? translate(source) : source;
+  const shown =
+    language !== "de"
+      ? source
+      : node.parentElement?.dataset.wording === "lead"
+        ? translateLead(translate, source)
+        : translate(source);
   if (shown === source) texts.delete(node);
   else texts.set(node, { source, shown });
   if (shown !== current) node.data = shown;
