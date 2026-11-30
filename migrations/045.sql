@@ -11,6 +11,12 @@ DECLARE
     r record;
     withheld constant text := 'Sensitive detail withheld.';
 BEGIN
+    -- Older writers capped incident reasons at 1000 bytes and reopen reasons
+    -- at the 64 KiB request body. Stop rather than shorten anything else.
+    IF EXISTS (SELECT FROM public.devices WHERE octet_length(incident)>65536)
+        OR EXISTS (SELECT FROM public.period_closures WHERE octet_length(reopened_reason)>65536) THEN
+        RAISE EXCEPTION 'a stored reason exceeds 64 KiB; move it manually before upgrading';
+    END IF;
     FOR r IN SELECT d.id, d.event, d.incident FROM public.devices d
         WHERE btrim(coalesce(d.incident,'')) <> '' AND d.incident <> withheld
           -- Since migration 039 the same reason is already protected evidence.
@@ -19,7 +25,7 @@ BEGIN
     LOOP
         PERFORM public.record_audit_decision(r.event, 'legacy/System',
             'Begründung geschützt · Vorfall · '||withheld, r.id::text,
-            CASE WHEN octet_length(r.incident)<=65536 THEN r.incident ELSE left(r.incident,16000) END);
+            r.incident);
     END LOOP;
     UPDATE public.devices SET incident=withheld WHERE btrim(coalesce(incident,'')) <> '' AND incident <> withheld;
 
@@ -28,7 +34,7 @@ BEGIN
     LOOP
         PERFORM public.record_audit_decision((SELECT e.id FROM public.events e WHERE e.id=r.source_event), 'legacy/System',
             'Begründung geschützt · Periode wieder geöffnet · '||withheld, r.period_id,
-            CASE WHEN octet_length(r.reopened_reason)<=65536 THEN r.reopened_reason ELSE left(r.reopened_reason,16000) END);
+            r.reopened_reason);
     END LOOP;
     UPDATE public.period_closures SET reopened_reason=NULL WHERE reopened_reason IS NOT NULL;
 END

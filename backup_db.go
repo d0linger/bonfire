@@ -678,10 +678,17 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv fu
 	if values["PGSSLROOTCERT"] == "system" && (getenv("SSL_CERT_FILE") != "" || getenv("SSL_CERT_DIR") != "") {
 		return nil, errors.New("SSL_CERT_FILE or SSL_CERT_DIR change the system trust store. Name the root certificate with PGSSLROOTCERT for the backup tools.")
 	}
-	// Neither pgx nor libpq verifies the server in allow or prefer, so a root
-	// certificate has no effect there and is left out.
-	if mode == "allow" || mode == "prefer" {
-		delete(values, "PGSSLROOTCERT")
+	// Every TLS file input reaches libpq explicitly, so it never falls back
+	// to its own ~/.postgresql defaults where pgx used none. pgx does not
+	// verify the server in allow or prefer, nor in require without a root;
+	// libpq treats a root file that does not exist the same way. Without a
+	// client pair, sslcertmode=disable sends no client certificate.
+	if mode == "allow" || mode == "prefer" || values["PGSSLROOTCERT"] == "" {
+		values["PGSSLROOTCERT"] = libpqNoFile
+	}
+	if values["PGSSLCERT"] == "" {
+		delete(values, "PGSSLKEY")
+		values["PGSSLCERTMODE"] = "disable"
 	}
 	env := []string{"PGSSLMODE=" + mode}
 	for name, value := range values {
@@ -720,6 +727,10 @@ func samePgxRoots(cfg *pgx.ConnConfig, root string) error {
 	}
 	return nil
 }
+
+// libpqNoFile is a path that cannot exist (its parent is not a directory),
+// which libpq reads as "no root certificate".
+const libpqNoFile = "/dev/null/bonfire-no-root.crt"
 
 // backupRefusedEnv are libpq variables the tools cannot apply like pgx.
 var backupRefusedEnv = []string{"PGSERVICE", "PGSERVICEFILE", "PGSSLPASSWORD", "PGSSLCRL", "PGSSLCRLDIR", "PGSSLSNI", "PGSSLNEGOTIATION", "PGSSLCERTMODE", "PGREQUIRESSL"}

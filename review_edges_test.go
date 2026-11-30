@@ -185,6 +185,13 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 					if want != "disable" && client != "" && backupEnvValue(env, "PGSSLCERT") != cert {
 						t.Errorf("%s %v: client certificate not passed on", url, environment)
 					}
+					// libpq never falls back to its own default files.
+					if want != "disable" && client == "" && backupEnvValue(env, "PGSSLCERTMODE") != "disable" {
+						t.Errorf("%s %v: libpq could load a default client certificate: %q", url, environment, env)
+					}
+					if (want == "allow" || want == "prefer" || want == "require" && cfg.TLSConfig.RootCAs == nil) && root != libpqNoFile {
+						t.Errorf("%s %v: libpq could load a default root for %s: %q", url, environment, want, env)
+					}
 				}
 			}
 		}
@@ -340,7 +347,7 @@ func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
 	env, err := backupClientTLS(cfg, "postgres://u@db/x?sslmode=require", home, func(k string) string {
 		return map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "verify-full"}[k]
 	})
-	if err != nil || strings.Join(env, " ") != "PGSSLMODE=verify-full PGSSLROOTCERT=system" {
+	if err != nil || strings.Join(env, " ") != "PGSSLCERTMODE=disable PGSSLMODE=verify-full PGSSLROOTCERT=system" {
 		t.Errorf("a stronger override was not applied: %q, %v", env, err)
 	}
 	if env, err := backupClientTLS(cfg, "postgres://u@db/x?sslmode=require", home, func(k string) string {
@@ -378,7 +385,7 @@ func TestBackupToolsUseHomeCertificateDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	env, err := backupClientTLS(cfg, "postgres://u@db/x?sslmode=verify-full", home, none)
-	if got := strings.Join(env, " "); err != nil || got != "PGSSLMODE=verify-full PGSSLROOTCERT="+filepath.Join(dir, "root.crt") {
+	if got := strings.Join(env, " "); err != nil || got != "PGSSLCERTMODE=disable PGSSLMODE=verify-full PGSSLROOTCERT="+filepath.Join(dir, "root.crt") {
 		t.Fatalf("a client certificate without its key was used: %q, %v", got, err)
 	}
 	writeSyntheticPEM(t, dir, "postgresql.crt", "postgresql.key")

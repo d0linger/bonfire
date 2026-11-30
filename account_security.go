@@ -49,14 +49,14 @@ func lockSelfAccount(ctx context.Context, tx pgx.Tx, r *http.Request) (selfAccou
 	if err != nil {
 		return u, err
 	}
-	err = tx.QueryRow(ctx, "SELECT public_id::text FROM sessions WHERE token=$1 AND username=$2 AND expires>clock_timestamp() FOR UPDATE", digest, u.ID).Scan(&u.SessionID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	var live bool
+	if u.SessionID, live, err = lockLiveSession(ctx, tx, digest, u.ID, "UPDATE"); err != nil {
+		return u, err
+	}
+	if !live {
 		return u, denied
 	}
-	if err == nil {
-		err = setAuditActor(ctx, tx, u.ID)
-	}
-	return u, err
+	return u, setAuditActor(ctx, tx, u.ID)
 }
 
 func browserLabel(agent string) string {

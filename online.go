@@ -77,9 +77,8 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 		// The event lock may have waited. The session must still be valid
 		// when the write is accepted, and FOR SHARE keeps a revocation from
 		// committing until this transaction ends.
-		var valid bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE token=$1 AND username=$2 AND expires>clock_timestamp() FOR SHARE)",
-			hash(cookie.Value), d.User).Scan(&valid); err != nil {
+		_, valid, err := lockLiveSession(ctx, tx, hash(cookie.Value), d.User, "SHARE")
+		if err != nil {
 			return d, err
 		}
 		if !valid {

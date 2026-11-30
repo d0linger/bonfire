@@ -113,6 +113,25 @@ func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http
 	return name, a.verifyAdminProof(ctx, tx, r, password, code)
 }
 
+// lockLiveSession locks the caller's session row (FOR SHARE or FOR UPDATE)
+// and only then compares its expiry with the current time. A predicate in
+// the locking statement itself is not re-evaluated when PostgreSQL waited
+// for an unchanged row, so a session that expired during that wait would
+// pass. It returns the session's public ID, or ok=false when the session is
+// gone or expired.
+func lockLiveSession(ctx context.Context, tx pgx.Tx, digest []byte, user, strength string) (publicID string, ok bool, err error) {
+	var expires time.Time
+	err = tx.QueryRow(ctx, "SELECT public_id::text,expires FROM sessions WHERE token=$1 AND username=$2 FOR "+strength, digest, user).Scan(&publicID, &expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	err = tx.QueryRow(ctx, "SELECT $1::timestamptz>clock_timestamp()", expires).Scan(&ok)
+	return publicID, ok, err
+}
+
 func accountManager(ctx context.Context, tx pgx.Tx, r *http.Request, write bool) (string, error) {
 	c, err := r.Cookie("bonfire_session")
 	if err != nil || c.Value == "" {
@@ -131,8 +150,8 @@ func accountManager(ctx context.Context, tx pgx.Tx, r *http.Request, write bool)
 		return "", err
 	}
 	if write {
-		var valid bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE token=$1 AND username=$2 AND expires>clock_timestamp() FOR SHARE)", hash(c.Value), name).Scan(&valid); err != nil {
+		_, valid, err := lockLiveSession(ctx, tx, hash(c.Value), name, "SHARE")
+		if err != nil {
 			return "", err
 		}
 		if !valid {

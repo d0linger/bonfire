@@ -93,6 +93,9 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	if counts[401] != 10 || counts[429] != 20 {
 		t.Fatalf("parallel wrong codes: %v, want 10 evaluated and 20 refused", counts)
 	}
+	if f.value("SELECT (locked_until-updated_at BETWEEN interval '59 seconds' AND interval '61 seconds')::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "true" {
+		t.Fatal("the first lock does not last one minute")
+	}
 	if got := status(syntheticTOTP(seed, time.Now().Unix()/30)); got != 429 {
 		t.Fatalf("correct code during the lock returned %d, want 429", got)
 	}
