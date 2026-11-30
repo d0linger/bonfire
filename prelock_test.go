@@ -80,7 +80,7 @@ func TestReservedAccountNames(t *testing.T) {
 func TestLegacyBasicAdministratorAccess(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	year, err := f.request(t.Context(), a.years, "/api/years", fiscalYear{Name: "Basic year", Starts: "2078-01-01", Ends: "2078-12-31"})
+	year, err := f.request(t.Context(), a.years, "/api/years", fiscalYear{Name: "Basic year", Starts: "2093-01-01", Ends: "2093-12-31"})
 	if err != nil {
 		t.Fatal(err)
 	}
