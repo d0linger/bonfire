@@ -214,7 +214,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	creating := q.Action == "create"
 	if creating || q.Action == "edit" {
 		q.Role = canonicalRole(q.Role)
-		if !validLoginName(q.Login) || len(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
+		if !validLoginName(q.Login) || (creating && reservedLogin(q.Login)) || len(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
 			return nil, fail("Invalid sign-in name, display name or role.")
 		}
 		slices.Sort(q.Events)
@@ -245,6 +245,9 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 		if err != nil {
 			return nil, err
+		}
+		if q.Action == "edit" && q.Login != oldLogin && reservedLogin(q.Login) {
+			return nil, fail("Invalid sign-in name, display name or role.")
 		}
 		if current != q.Version {
 			return nil, problem{409, "This account has changed. Refresh the list."}

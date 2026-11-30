@@ -65,6 +65,12 @@ func loginName(value string) string {
 	return value
 }
 
+// Operational audit identities and the bootstrap account cannot be taken by
+// a new or renamed sign-in, so audit rows stay attributable.
+var reservedLogins = map[string]bool{"system": true, "operator": true, "leitung": true}
+
+func reservedLogin(name string) bool { return reservedLogins[strings.ToLower(name)] }
+
 func validLoginName(name string) bool {
 	if !strings.Contains(name, "@") {
 		return key.MatchString(name)
@@ -500,6 +506,11 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		}
 		_, err = tx.Exec(ctx, "UPDATE events SET closed=false WHERE id=$1", d.Event)
 	case "reprint":
+		// A reprint is a receipt, not a decision. Free text would let any
+		// granted reader append to the sealed decision evidence.
+		if strings.TrimSpace(q.Reason) != "" {
+			return nil, fail("Reprints are recorded without an explanation.")
+		}
 		var exists bool
 		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM originals WHERE event=$1 AND subject=$2)", d.Event, q.Target).Scan(&exists)
 		if err == nil && !exists {

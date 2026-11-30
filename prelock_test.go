@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 )
@@ -56,6 +57,20 @@ func TestAnonymousRequestsDoNotQueueForInstallationLock(t *testing.T) {
 		var p problem
 		if !errors.As(err, &p) || p.code != 401 || time.Since(started) > 2*time.Second {
 			t.Errorf("%s: got %v after %s, want an immediate 401", tc.name, err, time.Since(started))
+		}
+	}
+}
+
+// Operational audit identities and the bootstrap name cannot be created.
+func TestReservedAccountNames(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	for _, name := range []string{"System", "operator", "LEITUNG"} {
+		if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", changeAccount{Action: "create", Login: name, Label: name, Role: roleRead, Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Reserved name"}); err != fail("Invalid sign-in name, display name or role.") {
+			t.Fatalf("account creation accepted reserved name %s: %v", name, err)
+		}
+		if _, err := f.request(t.Context(), a.user, "/api/users", map[string]string{"Name": name, "Password": secret(), "Role": roleRead, "CurrentPassword": os.Getenv("BONFIRE_ADMIN_PASSWORD")}); err != fail("Invalid name, role or password.") {
+			t.Fatalf("legacy account creation accepted reserved name %s: %v", name, err)
 		}
 	}
 }

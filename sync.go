@@ -1031,7 +1031,7 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	}
 	v.Name = loginName(v.Name)
 	v.Role = canonicalRole(v.Role)
-	if !validLoginName(v.Name) || len(v.Password) < 14 || len(v.Password) > 72 || !slices.Contains([]string{roleWrite, roleRead}, v.Role) {
+	if !validLoginName(v.Name) || reservedLogin(v.Name) || len(v.Password) < 14 || len(v.Password) > 72 || !slices.Contains([]string{roleWrite, roleRead}, v.Role) {
 		return nil, fail("Invalid name, role or password.")
 	}
 	digest, err := bcrypt.GenerateFromPassword([]byte(v.Password), 12)
