@@ -3,7 +3,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/domain.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs",
+    "test": "node --test tests/domain.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs tests/i18n.test.mjs",
     "lint": "eslint web/*.js tests/*.mjs ops/*.mjs build.mjs eslint.config.mjs --max-warnings=0"
   },
   "dependencies": {
@@ -20,6 +20,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
+    "acorn": "8.19.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "esbuild": "^0.28",

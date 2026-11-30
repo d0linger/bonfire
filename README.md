@@ -29,6 +29,7 @@ The interface follows the design preview described in the [design comparison](do
 - Group event wallets by bar, replenish change and settle individual wallets or the pooled balance. Track claims, partial payments, private advances and reimbursements.
 - Use the central contact directory on documents. The document library includes eleven standard profiles. Numbered originals, working copies and reprints have different purposes.
 - Review audit events, manage users, inspect system health and configure encrypted local or S3-compatible backups in the administration area.
+- Work in German or English. The interface opens in German; the language button next to the light and dark switch changes it and the browser remembers the choice. Descriptions, names and generated documents stay as written.
 
 **Status.** Development and acceptance testing are in progress. The application requires a reachable BONFIRE server. Offline capture, device queues and offline receipt issuance are deferred pending a new specification. Historical records that exist only on a device require separate reconciliation. See the [acceptance matrix](docs/AKZEPTANZ.csv), [implementation register](docs/IMPLEMENTIERUNGSSTATUS.csv) and [offline backlog](docs/offline-backlog.md).
 

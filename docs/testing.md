@@ -39,6 +39,14 @@ Donation reporting runs through the online session API with synthetic donors. Th
 Enter the year printed on the source when reviewing a historical workbook. Compare its opening date and closing date with the selected fiscal year. The preview excludes municipal budget worksheets and columns. A municipality named as the counterparty of a cashbook transaction remains visible. The browser regression in `tests/documents.mjs` covers this case using a fictional counterparty and a separate budget column.
 In the review dialog, select a source row to populate the supported booking type and date. Verify both values before submitting. Selecting a different row refreshes both fields. A missing date or unrecognized type requires manual input.
 
+## Interface language
+
+The interface is written in English and shown in German by default. `web/i18n.js` replaces interface wording where it reaches the page, using `web/i18n-de.json`. Stored values, exports and generated documents are not translated. Descriptions, names and notes carry `translate="no"` and stay as written. The language button in the top bar switches between German and English and keeps the choice in the browser.
+
+`tests/i18n.test.mjs` derives every interface text and server message from the sources with `ops/i18n-catalogue.mjs` and fails when one has no German wording. Add the wording to `web/i18n-de.json`, or list a string that is never shown in `ops/i18n-internal.json`. `tests/language.mjs` checks the German default, switching in place, the stored choice and the phone layout. The other browser suites import their browsers from `tests/english-browser.mjs`, which pins them to the English source wording.
+
+To find wording that only appears at run time, set `BONFIRE_TEXT_AUDIT` to a file path before a browser run and then run `node ops/i18n-catalogue.mjs --untranslated <file>`. The list also contains names and other data from the test fixtures.
+
 ## Cashbook and event settlement review
 
 To settle counted takings, first check whether the general cashbook already contains the receipt. In the event wallet settlement, select that receipt and assign the portion covered by the count. Post only the outstanding amount. The event result includes its assigned receipts. The treasury journal contains each actual receipt once. A return after the closing count changes the cash still held. The original closing observation remains available.

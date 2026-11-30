@@ -1,3 +1,5 @@
+import { sourceText } from "./i18n.js";
+
 // Only the current tab holds these values. Rebuild from the authorized form
 // after sign-in, so removed fields and revoked options cannot be restored.
 export function recordValues(form) {
@@ -26,8 +28,9 @@ export function correctionDifferences(form, original, proposed) {
     if (original.get(name) === value) continue;
     const input = form.elements.namedItem(name);
     if (!input?.labels?.length) continue;
-    const caption = input.labels[0].firstChild?.textContent.trim() || name;
-    const display = v => input.options ? [...input.options].find(o => o.value === v)?.text || "—" : String(v || "—");
+    // Captions and options are read as written, not as translated on the page.
+    const caption = sourceText(input.labels[0].firstChild).trim() || name;
+    const display = v => input.options ? sourceText([...input.options].find(o => o.value === v)).trim() || "—" : String(v || "—");
     changes.push({ caption, saved: display(input.value), proposed: display(value) });
   }
   return changes;

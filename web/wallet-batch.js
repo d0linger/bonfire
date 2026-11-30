@@ -1,5 +1,5 @@
 import { bookingDate, cents, denom, eur, totalPieces } from "./domain.js";
-import { esc } from "./workplace.js";
+import { esc, own } from "./workplace.js";
 import { denominationFields } from "./wallet-catalog.js";
 
 function activeWallets(entries) {
@@ -30,7 +30,7 @@ export function bulkWalletFields(event, entries, day, select, field) {
     '<p class="bulk-denominations" hidden></p></div>' +
     '<fieldset class="catalog-choices bulk-choices"><legend>Receiving wallets</legend>' +
     (wallets.length ? wallets.map((w) => '<label><input type="checkbox" name="wallet" value="' +
-      esc(w.ID) + '"><span>' + esc(w.Data.Label) + '<small class="catalog-note"></small></span></label>').join("") :
+      esc(w.ID) + '"><span>' + own(w.Data.Label) + '<small class="catalog-note"></small></span></label>').join("") :
       '<p>No wallets have been added to this event.</p>') +
     '</fieldset></fieldset><p class="bulk-retry" role="status" hidden></p>';
 }

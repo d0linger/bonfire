@@ -1,5 +1,5 @@
 import qrcode from "qrcode-generator";
-import { esc } from "./workplace.js";
+import { esc, own } from "./workplace.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 
 const date = (value) =>
@@ -90,7 +90,7 @@ export async function mountAccountSecurity(host, { api }) {
       "</li>";
     host.innerHTML =
       "<header><h1>Account and security</h1><p>" +
-      esc(account.login) +
+      own(account.login) +
       '</p></header><p role="status" class="security-message">' +
       esc(message) +
       "</p>" +

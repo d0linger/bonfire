@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
 import { unzipSync, strFromU8 } from "fflate";
 import { admin } from "./local-api.mjs";

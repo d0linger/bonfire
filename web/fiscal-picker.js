@@ -1,4 +1,4 @@
-import { esc, icon } from "./workplace.js";
+import { esc, icon, own } from "./workplace.js";
 
 // A free-form name can contain no calendar year, or more than one.
 // In those cases both dates need the full year to be unambiguous.
@@ -23,7 +23,7 @@ export function fiscalPicker(years, selected, hasLegacy) {
   const current = options.find((y) => y.id === selected);
   const lines = (y) =>
     "<span><strong>" +
-    esc(y.name) +
+    (y.id && y.id !== "unassigned" ? own(y.name) : esc(y.name)) +
     "</strong>" +
     (y.range ? "<small>" + esc(y.range) + "</small>" : "") +
     "</span>";

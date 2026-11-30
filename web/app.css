@@ -700,6 +700,7 @@ main {
   border-left: 1px solid var(--line);
   padding-left: 6px;
 }
+#language-mode,
 #theme-mode {
   flex: none;
   width: 40px;
@@ -709,6 +710,12 @@ main {
   background: transparent;
   color: var(--muted);
 }
+#language-mode {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+#language-mode:hover,
 #theme-mode:hover {
   background: var(--soft);
   color: var(--ink);
@@ -2165,6 +2172,7 @@ body.auth-screen {
     color: var(--yellow);
   }
   #menu-toggle,
+  #language-mode,
   #theme-mode {
     display: inline-flex;
     width: 44px;
@@ -2174,10 +2182,12 @@ body.auth-screen {
     color: var(--nav-ink);
   }
   #menu-toggle:hover,
+  #language-mode:hover,
   #theme-mode:hover {
     background: #414852;
     color: #fff;
   }
+  .auth-screen #language-mode,
   .auth-screen #theme-mode {
     border-color: var(--line);
     background: transparent;

@@ -1,4 +1,4 @@
-import { esc } from "./workplace.js";
+import { esc, own } from "./workplace.js";
 import { eur, types } from "./domain.js";
 
 export function fireDirectory(catalog, spaces, years) {
@@ -8,7 +8,7 @@ export function fireDirectory(catalog, spaces, years) {
       .map(
         (a) =>
           '<section><div class="panel-head"><h2>' +
-          esc(a.Name) +
+          own(a.Name) +
           '</h2><div class="actions"><button data-master-edit="' +
           esc(a.ID) +
           '">Edit</button>' +
@@ -62,7 +62,7 @@ export function balanceTable(items, closed) {
       .map(
         (b) =>
           '<tr><th scope="row">' +
-          esc(b.Name) +
+          own(b.Name) +
           "</th>" +
           [
             b.Opening,

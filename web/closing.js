@@ -1,6 +1,6 @@
 import { closure } from "./context.js";
 import { eur } from "./domain.js";
-import { dat, esc, icon, route } from "./workplace.js";
+import { dat, esc, icon, route, own } from "./workplace.js";
 
 const amount = (cents, missing = "Pending") =>
   cents == null ? '<span class="unknown">' + missing + "</span>" : esc(eur(cents));
@@ -53,8 +53,8 @@ export function closingChecklist(s, entries, year, selected, writable, admin) {
     '<h3>Book balance, actual balance and difference</h3>' + reconciliation(balance) +
     '<h3>Blocking checks</h3><div id="closing-checks" role="status">Checking current records…</div>' +
     '<h3>Registered evidence</h3><p>' + (files.length ? (files.length - missing.length) + " of " + files.length + " registered documents have all files." : "No documents registered.") +
-    '</p><h3>Open source questions</h3>' + (questions.length ? '<ul>' + questions.map(r => '<li>' + esc(r.Data.Label) + ' · ' +
-      esc(r.Data.Reference) + (writable ? ' <button type="button" class="secondary" data-edit="' + esc(r.ID) + '">Review question</button>' : '') + '</li>').join("") + '</ul>' : '<p>None recorded in this workspace.</p>') +
+    '</p><h3>Open source questions</h3>' + (questions.length ? '<ul>' + questions.map(r => '<li>' + own(r.Data.Label) + ' · ' +
+      own(r.Data.Reference) + (writable ? ' <button type="button" class="secondary" data-edit="' + esc(r.ID) + '">Review question</button>' : '') + '</li>').join("") + '</ul>' : '<p>None recorded in this workspace.</p>') +
     (writable ? '<button type="button" class="secondary" data-act="sourceQuestion">Record source question</button>' : '') +
     '<h3>Independent review</h3><p>No independent approval recorded.</p>' +
     (admin ? '<h3>Review package</h3><p>' + scope + '</p><label>Export period<select name="reportPeriod"><option value="">Entire workspace</option>' +
@@ -76,7 +76,7 @@ export function closingIssues(issues, event, spaces, role) {
     if (issue.Area === "annual-accounts") link = '<button type="button" class="secondary" data-act="yearBalances">Review accounts</button>';
     if (issue.Area === "events") {
       const open = spaces.filter(e => e.Year === event.Year && !e.General && !e.Closed);
-      if (open.length) link = open.map(e => '<button type="button" class="secondary" data-space="' + esc(e.ID) + '">' + esc(e.Name) + '</button>').join("");
+      if (open.length) link = open.map(e => '<button type="button" class="secondary" data-space="' + esc(e.ID) + '">' + own(e.Name) + '</button>').join("");
     }
     return '<li tabindex="-1" data-closing-issue="' + esc(issue.Message) + '">' + esc(issue.Message) + '<div class="actions">' + link + '</div></li>';
   }).join("") + '</ul>';

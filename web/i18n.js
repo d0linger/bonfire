@@ -1,0 +1,246 @@
+// The interface is written in English and shown in German unless the user
+// chooses English. Translation happens where text reaches the page: text nodes
+// and the attributes that carry readable text are replaced with their German
+// counterpart from i18n-de.json. Values the application stores, sends, exports
+// or compares never pass through here, so finance rules and generated
+// documents keep working on the original strings.
+import german from "./i18n-de.json" with { type: "json" };
+
+const storageKey = "bonfire-language";
+const readable = ["aria-label", "placeholder", "title", "alt"];
+// Text inside these elements is data or code, never interface wording.
+const untranslated =
+  '[translate="no"], script, style, textarea, pre, code, svg, [contenteditable]';
+const cacheLimit = 4000;
+
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Time stamps are written as "3 May 2026"; German reads "3. Mai 2026".
+const months = {
+  Jan: "Jän.",
+  Feb: "Feb.",
+  Mar: "März",
+  Apr: "Apr.",
+  May: "Mai",
+  Jun: "Juni",
+  Jul: "Juli",
+  Aug: "Aug.",
+  Sep: "Sep.",
+  Oct: "Okt.",
+  Nov: "Nov.",
+  Dec: "Dez.",
+};
+const dated = (text) =>
+  text.replace(
+    /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g,
+    (match, day, month, year) => day + ". " + months[month] + " " + year,
+  );
+
+// Builds the lookup for one dictionary. A key is either a complete phrase or a
+// template whose "{}" stand for values inserted at run time.
+export function createTranslator(dictionary) {
+  const exact = new Map(Object.entries(dictionary));
+  const templates = [];
+  for (const [source, target] of exact) {
+    if (!source.includes("{}")) continue;
+    const literals = source.split("{}");
+    // A template without wording would match any text.
+    if (!literals.some((part) => /\p{L}/u.test(part))) continue;
+    templates.push({
+      weight: literals.join("").length,
+      needle: literals
+        .map((part) => part.trim())
+        .reduce((longest, part) => (part.length > longest.length ? part : longest), ""),
+      match: new RegExp("^" + literals.map(escapePattern).join("(.+?)") + "$", "s"),
+      target,
+    });
+  }
+  // The most specific template wins when several could match.
+  templates.sort((a, b) => b.weight - a.weight);
+  const cache = new Map();
+
+  // Inserted values and alternatives are only replaced when they are a known
+  // phrase as a whole, so a name is never matched against a template.
+  // "Payment method: Cash" – a known caption, a known value, or both.
+  function labelled(text) {
+    const colon = text.indexOf(": ");
+    if (colon < 1) return null;
+    const caption = text.slice(0, colon),
+      value = text.slice(colon + 2);
+    if (!exact.has(caption) && !exact.has(value)) return null;
+    return (exact.get(caption) ?? caption) + ": " + (exact.get(value) ?? dated(value));
+  }
+
+  function phrase(text) {
+    const known = exact.get(text);
+    if (known !== undefined) return known;
+    for (const template of templates) {
+      if (!text.includes(template.needle)) continue;
+      const found = template.match.exec(text);
+      if (!found) continue;
+      let index = 0;
+      return template.target.replace(/\{\}/g, () => {
+        const value = found[++index];
+        return exact.get(value) ?? labelled(value) ?? dated(value);
+      });
+    }
+    const pair = labelled(text);
+    if (pair !== null) return pair;
+    if (text.includes(" / ")) {
+      const parts = text.split(" / ");
+      if (parts.some((part) => exact.has(part)))
+        return parts.map((part) => exact.get(part) ?? part).join(" / ");
+    }
+    return null;
+  }
+
+  function piece(part) {
+    const body = part.trim();
+    if (!body) return part;
+    const found = phrase(body.replace(/\s+/g, " "));
+    if (found === null) return dated(part);
+    return /^\s*/.exec(part)[0] + found + /\s*$/.exec(part)[0];
+  }
+
+  // Returns the German text, or the text itself when no wording matches.
+  return function translate(text) {
+    if (!/\p{L}/u.test(text)) return text;
+    const cached = cache.get(text);
+    if (cached !== undefined) return cached;
+    // "·" joins independent statements, each of which is translated alone.
+    const result = text.split("·").map(piece).join("·");
+    if (cache.size >= cacheLimit) cache.clear();
+    cache.set(text, result);
+    return result;
+  };
+}
+
+// What the application wrote, kept so that switching back needs no re-render
+// and so that code reading text back from the page still sees the original.
+const texts = new WeakMap();
+const attributes = new WeakMap();
+let language = "en";
+let translate;
+
+function renderText(node) {
+  const record = texts.get(node);
+  if (!record && language === "en") return;
+  const current = node.data;
+  const source = record && record.shown === current ? record.source : current;
+  const shown = language === "de" ? translate(source) : source;
+  if (shown === source) texts.delete(node);
+  else texts.set(node, { source, shown });
+  if (shown !== current) node.data = shown;
+}
+
+function renderAttribute(element, name) {
+  const records = attributes.get(element);
+  const record = records?.get(name);
+  if (!record && language === "en") return;
+  const current = element.getAttribute(name);
+  if (current === null) {
+    records?.delete(name);
+    return;
+  }
+  const source = record && record.shown === current ? record.source : current;
+  const shown = language === "de" ? translate(source) : source;
+  if (shown === source) records?.delete(name);
+  else if (records) records.set(name, { source, shown });
+  else attributes.set(element, new Map([[name, { source, shown }]]));
+  if (shown !== current) element.setAttribute(name, shown);
+}
+
+function renderTree(node) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (!node.parentElement?.closest(untranslated)) renderText(node);
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE || node.closest(untranslated)) return;
+  const walker = document.createTreeWalker(
+    node,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode: (candidate) =>
+        candidate.nodeType === Node.ELEMENT_NODE && candidate.matches(untranslated)
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT,
+    },
+  );
+  for (let current = node; current; current = walker.nextNode()) {
+    if (current.nodeType === Node.TEXT_NODE) renderText(current);
+    else for (const name of readable) if (current.hasAttribute(name)) renderAttribute(current, name);
+  }
+}
+
+// The text the application wrote into a node, whatever language is shown.
+export function sourceText(node) {
+  if (!node) return "";
+  if (node.nodeType === 3) return texts.get(node)?.source ?? node.data;
+  let text = "";
+  for (const child of node.childNodes) text += sourceText(child);
+  return text;
+}
+
+function storedLanguage() {
+  try {
+    const value = localStorage.getItem(storageKey);
+    return value === "en" || value === "de" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// Shows the interface in the stored language, German by default, and keeps
+// later renders in that language. Returns the active language code.
+export function startLanguage() {
+  translate = createTranslator(german);
+  const root = document.documentElement;
+  const button = document.getElementById("language-mode");
+
+  function apply(next) {
+    language = next;
+    root.lang = language;
+    if (button) {
+      // The control names the language it switches to, in that language.
+      const target = language === "de" ? "en" : "de";
+      const label = target === "de" ? "DE – auf Deutsch umstellen" : "EN – switch to English";
+      button.lang = target;
+      button.textContent = target.toUpperCase();
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    }
+    renderTree(root);
+  }
+
+  new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === "characterData") renderTree(mutation.target);
+      else if (mutation.type === "attributes") {
+        if (!mutation.target.closest(untranslated))
+          renderAttribute(mutation.target, mutation.attributeName);
+      } else for (const node of mutation.addedNodes) renderTree(node);
+    }
+  }).observe(root, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: readable,
+  });
+
+  apply(storedLanguage() ?? "de");
+  button?.addEventListener("click", () => {
+    apply(language === "de" ? "en" : "de");
+    try {
+      localStorage.setItem(storageKey, language);
+    } catch {
+      // Browsers with storage disabled keep the choice for this page.
+    }
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key !== storageKey && event.key !== null) return;
+    const next = storedLanguage() ?? "de";
+    if (next !== language) apply(next);
+  });
+  return language;
+}

@@ -1,4 +1,4 @@
-import { esc } from "./workplace.js";
+import { esc, own } from "./workplace.js";
 
 const stamp = (time) =>
   time
@@ -144,7 +144,7 @@ export async function mountBackup(host, { api }) {
             .map(
               (f, i) =>
                 "<tr><td><b>" +
-                esc(f.name) +
+                own(f.name) +
                 "</b><small>" +
                 esc(stamp(f.at)) +
                 "</small></td><td>" +
@@ -395,7 +395,7 @@ export async function mountBackup(host, { api }) {
           open(
             "Replace the active database",
             "<p><b>Restore to this BONFIRE installation.</b> Restoring replaces changes made after this backup. The previous database is retained for recovery. Everyone will be signed out.</p><p>" +
-              esc(state.receipt.Name) +
+              own(state.receipt.Name) +
               " · " +
               esc(stamp(state.receipt.Manifest.Created)) +
               '</p><form data-bk-form="promote"><label>Current password<input name="password" type="password" autocomplete="current-password" required></label><label>Authenticator or recovery code (if enabled)<input name="otp" autocomplete="one-time-code"></label><label>Type RESTORE to confirm<input name="confirmation" autocomplete="off" required pattern="RESTORE"></label><button>Restore database</button></form>',

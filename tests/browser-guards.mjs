@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chromium, firefox, webkit } from "playwright";
+import { chromium, firefox, webkit } from "./english-browser.mjs";
 import AxeBuilder from "@axe-core/playwright";
 import { createServer } from "node:https";
 import { request } from "node:http";

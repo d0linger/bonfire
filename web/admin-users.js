@@ -2,7 +2,7 @@ function validatePassword(value) {
   const bytes = new TextEncoder().encode(value).length;
   if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
 }
-import { esc, icon } from "./workplace.js";
+import { esc, icon, own } from "./workplace.js";
 
 const roles = ["Admin", "Write", "Read"];
 const titles = {
@@ -95,7 +95,7 @@ function accessFields(events, allowed) {
                 '"' +
                 (allowed.includes(e.ID) ? " checked" : "") +
                 "> " +
-                esc(e.Name) +
+                own(e.Name) +
                 "</label>",
             )
             .join("") +
@@ -199,9 +199,9 @@ export async function mountUsers(host, { api }) {
               '<tr><td><button type="button" class="account-person" aria-haspopup="dialog" data-account-id="' +
               esc(u.ID) +
               '"><strong>' +
-              esc(person(u)) +
+              own(person(u)) +
               "</strong>" +
-              (u.Label ? "<small>" + esc(u.Login) + "</small>" : "") +
+              (u.Label ? "<small>" + own(u.Login) + "</small>" : "") +
               "</button></td><td>" +
               state(u.Role, false) +
               "</td><td>" +
@@ -224,7 +224,7 @@ export async function mountUsers(host, { api }) {
       state(user.Active ? "Active" : "Disabled", user.Active) +
       "</div>" +
       '<dl class="account-facts"><dt>Sign-in</dt><dd>' +
-      esc(user.Login) +
+      own(user.Login) +
       "</dd><dt>Workspaces</dt><dd>" +
       esc(
         user.Role === "Admin"

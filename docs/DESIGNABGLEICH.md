@@ -16,7 +16,7 @@ Grundlage sind die Designübergabe v1.0, die ursprüngliche Wortmarke, die Feuer
 
 ## Designvorschau vom 30.11.2026
 
-Die Oberfläche folgt seit Dezember 2026 der ausgewählten klickbaren Designvorschau `bonfire-designvorschau.html` in ihrer zweiten Fassung (SHA-256 `82b95d501a57dbb9fa34092bfecd66ffb63d98da3ce500deddea516a878cf861`). Die Vorschau enthielt ausschließlich Demodaten und simulierte Aktionen. Übernommen wurden Gestaltung und Bedienmuster. Daten, Summen und Aktionen stammen unverändert aus den vorhandenen Funktionen der Anwendung.
+Die Oberfläche folgt der ausgewählten klickbaren Designvorschau `bonfire-designvorschau.html` in ihrer zweiten Fassung (SHA-256 `82b95d501a57dbb9fa34092bfecd66ffb63d98da3ce500deddea516a878cf861`). Die Vorschau enthielt ausschließlich Demodaten und simulierte Aktionen. Übernommen wurden Gestaltung und Bedienmuster. Daten, Summen und Aktionen stammen unverändert aus den vorhandenen Funktionen der Anwendung.
 
 ### Regeln
 
@@ -48,7 +48,7 @@ Die Tokens stehen am Anfang von `web/app.css`. Der Dunkelmodus verwendet dieselb
 
 ### Notwendige Abweichungen
 
-- Die Anwendung bleibt englisch beschriftet. Die Vorschau war deutsch.
+- Die Oberfläche erscheint wie die Vorschau standardmäßig deutsch. Die Schaltfläche neben dem Hell-Dunkel-Umschalter wechselt zu Englisch; die Wahl bleibt im Browser gespeichert. Erzeugte Dokumente (PDF, DOCX, Exporte) behalten ihre bisherige Sprache und Form.
 - Am Handy bleibt das Menü statt einer Tableiste, weil die Anwendung mehr Bereiche hat als die Vorschau, darunter Spenden und Verwaltung.
 - Das Buchungsformular bleibt ein Dialog. Die Vorschau der Geldwirkung vor dem Speichern wurde nicht übernommen, weil sie eine zweite Rechenlogik neben dem Server erfordern würde.
 - Buchungsdetails öffnen als Seitenbereich über dem Journal und sind nicht dauerhaft angedockt.

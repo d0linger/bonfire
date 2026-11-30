@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import AxeBuilder from "@axe-core/playwright";
 import { admin, onlineClient } from "./local-api.mjs";
 

@@ -1,5 +1,5 @@
 import { counted, pooledRevenue, eur, summary } from "./domain.js";
-import { esc } from "./workplace.js";
+import { esc, own } from "./workplace.js";
 
 const amount = (rows) => rows.reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
 const settlement = (r) =>
@@ -102,7 +102,7 @@ export function festivalPanel(rows) {
                 "<p>" +
                 esc(r.Data.Date) +
                 " · " +
-                esc(r.Data.Label) +
+                own(r.Data.Label) +
                 " · " +
                 eur(r.Data.Amount ?? 0) +
                 "</p>",

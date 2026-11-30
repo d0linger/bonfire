@@ -108,6 +108,19 @@ export const esc = (v) =>
         c
       ],
   );
+// Labels the application writes itself. Unlike the user's own words they may
+// follow the interface language.
+const generatedLabel =
+  /^(?:General cashbook|Opening count|Change top-up|Verified import source|Issue original|Cash settlement for all wallets|Receipt \S+|Bar settlement .+|Carry-forward from closing balance \S+|Prior-year opening balance · .+)$/;
+// The user's own words — descriptions, names, notes — are shown exactly as
+// written: the mark keeps the interface language, and the browser's page
+// translation, from rewording them.
+export const own = (value) => {
+  const text = String(value ?? "");
+  return !text || generatedLabel.test(text)
+    ? esc(text)
+    : '<span translate="no">' + esc(text) + "</span>";
+};
 export const modules = [
   ["Übersicht", "Overview", "LayoutDashboard"],
   ["Journal", "Cashbook", "BookOpen"],
@@ -305,7 +318,7 @@ export function ledger(rows) {
           "<tr><td>" +
           dat(r.Data.Date) +
           "</td><td><span>" +
-          esc(r.Data.Label) +
+          own(r.Data.Label) +
           '</span><small class="mobile-kind">' +
           esc(types[r.Kind] || r.Kind) +
           "</small>" +
@@ -564,7 +577,7 @@ export function balanceStrip(e, rows) {
   const report = closure(rows, e.Accounts, false)["report.closing"];
   const { duplicate, start } = openingState(e, rows);
   const cell = (title, value, cl = "") =>
-    '<div class="' + cl + '"><dt>' + title + "</dt><dd>" + figure(value) + "</dd></div>";
+    "<div" + (cl ? ' class="' + cl + '"' : "") + "><dt>" + title + "</dt><dd>" + figure(value) + "</dd></div>";
   const lines = (start == null ? [] : report.account_lines || [])
     .map(
       (account) =>
@@ -722,9 +735,9 @@ export function overview(
     "</button>";
   return (
     '<div class="page-head"><div><h1>' +
-    (eventMode ? esc(e.Name) : "Financial overview") +
+    (eventMode ? own(e.Name) : "Financial overview") +
     "</h1><p>" +
-    esc(eventMode ? "Event settlement" : e.Name) +
+    (eventMode ? "Event settlement" : own(e.Name)) +
     " · " +
     dat(e.Starts) +
     " – " +
@@ -822,7 +835,7 @@ export function overview(
       : '<section class="event-strip">' +
         icon(e.General ? "BookOpen" : "CalendarDays") +
         "<div><small>Current workspace</small><h2>" +
-        esc(e.Name) +
+        own(e.Name) +
         "</h2></div>" +
         route(
           e.General ? "Journal" : "Veranstaltungen",

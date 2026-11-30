@@ -22,6 +22,7 @@
 
 ### Kassenalltag der beiden Kassiere
 
+- Die Oberfläche erscheint auf Deutsch. Die Sprachschaltfläche neben dem Hell-Dunkel-Umschalter wechselt zu Englisch und zurück; der Browser merkt sich die Wahl. Eigene Bezeichnungen, Namen und erzeugte Dokumente bleiben unverändert.
 - Im **Kassenbuch** oder unter **Veranstaltung → Zahlungen & Kosten** bei einer Ausgabe Rechnungssteller und Einkaufszweck erfassen. Im Filter findet die Suche auch den Rechnungssteller. Die zentrale Kontaktpflege führt Straße und Hausnummer sowie PLZ und Ort. Bestehende Anschriften lassen sich weiterhin verwenden.
 - Unter **Verwaltung → Feuerwehrkonten** legt ein Admin Handkassa, Bank- und Sparkonten an und ordnet ihnen die jeweiligen Konten der Arbeitsbereiche zu. Bei aktivierter Kontozuordnung erscheinen sie im Buchungsdialog. **Kassenbuch → Abschluss → Kontenabgleich** zeigt die Bewegungen je Konto und den Abgleich mit Kassensturz oder Kontoauszug. Unter **Bestände erfassen** lässt sich der bestätigte Vorjahresstand als Anfang übernehmen.
 - Unter **Geldtaschen** erscheint der Wechselgeldbedarf aus Plänen und erfassten Anfangsbeständen. Bei **Zahlungen & Kosten → Bargeld an Gast auszahlen** Geldtasche, Terminal-Verrechnungskonto und Anbieter wählen. Die spätere Anbieterauszahlung auf das Bankkonto und eine Gebühr getrennt erfassen. **Veranstaltung → Abschluss → Festabrechnung** verbindet die Zählungen mit Vorverkauf, bezahlten Forderungen, Spenden und Kosten. Jede Ergebniszeile zeigt ihre Quellen.

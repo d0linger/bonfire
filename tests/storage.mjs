@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 const content = await readFile("web/store.js");
 const server = http.createServer((req, res) => {
   res.setHeader(

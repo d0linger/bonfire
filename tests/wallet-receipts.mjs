@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { admin, api, basic, onlineClient } from "./local-api.mjs";
 
 const cashier=await onlineClient();

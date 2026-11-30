@@ -1,5 +1,5 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { build } from "esbuild";
 import {
   Document,

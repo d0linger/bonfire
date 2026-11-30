@@ -35,6 +35,7 @@ import {
   ledger,
   dat,
   balanceStrip,
+  own,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
@@ -80,6 +81,9 @@ import {
   snapshot,
   render as renderDocument,
 } from "./export.js";
+import { sourceText, startLanguage } from "./i18n.js";
+// Texts are written in English below and shown in the chosen language.
+startLanguage();
 const article = document.querySelector("article"),
   nav = document.querySelector("nav"),
   notice = document.querySelector("#notice"),
@@ -610,10 +614,10 @@ const entryType = (r) =>
 function entryDescription(r) {
   return (
     (!offlineEnabled && isBookingList() && monetary.has(r.Kind)
-      ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + esc(r.Data.Label) + "</button>"
-      : esc(r.Data.Label)) +
+      ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + own(r.Data.Label) + "</button>"
+      : own(r.Data.Label)) +
     (r.Kind === "expense" && r.Data.Fields?.issuer
-      ? " · " + esc(r.Data.Fields.issuer)
+      ? " · " + own(r.Data.Fields.issuer)
       : "") +
     (r.Data.Retired ? " · Archived" : "") +
     (r.Kind === "attachment"
@@ -656,20 +660,20 @@ function contactsTable(list, editable = []) {
     '<div class="list entry-list contact-list"><table><thead><tr><th scope="col">Person or company</th><th scope="col">Address</th><th scope="col" class="num">Pledged or invoiced</th><th scope="col" class="num">Outstanding</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     list
       .map((r) => {
-        const own = claims.filter((c) => c.claim.Data.Contact === r.ID),
-          pledged = own.reduce((n, c) => n + c.claim.Data.Amount, 0),
-          open = own.reduce((n, c) => n + c.outstanding, 0);
+        const related = claims.filter((c) => c.claim.Data.Contact === r.ID),
+          pledged = related.reduce((n, c) => n + c.claim.Data.Amount, 0),
+          open = related.reduce((n, c) => n + c.outstanding, 0);
         return (
           "<tr><td>" +
           entryDescription(r) +
           "</td><td>" +
           (r.Data.Address
-            ? esc(r.Data.Address)
+            ? own(r.Data.Address)
             : '<span class="st warn">' + icon("TriangleAlert") + "Address missing</span>") +
           '</td><td class="num" data-label="Pledged or invoiced">' +
-          (own.length ? eur(pledged) : "") +
+          (related.length ? eur(pledged) : "") +
           '</td><td class="num" data-label="Outstanding">' +
-          (own.length
+          (related.length
             ? open > 0
               ? '<span class="st warn">' + eur(open) + "</span>"
               : eur(open)
@@ -879,7 +883,7 @@ function incidentPanel() {
     .map(
       (d) =>
         "<p><strong>" +
-        esc(d.Name) +
+        own(d.Name) +
         "</strong> · " +
         esc(labels[d.IncidentState]) +
         " · Confirmed sequence " +
@@ -930,7 +934,7 @@ function copyForm() {
     "copy",
     "Copy event",
     "<p>Source <strong>" +
-      esc(s.event.Name) +
+      own(s.event.Name) +
       "</strong></p>" +
       field("name", "New event name", "text", true) +
       (years.length
@@ -1563,7 +1567,7 @@ function formFields(k, countPhase = "") {
   else extra += field("Note", "Note / text snippet");
   if (isImportedBooking(edit))
     f = sourceDetails(edit, rows()) +
-      '<p class="booking-current">Current booking · ' + esc(edit.Data.Label) + ' · ' +
+      '<p class="booking-current">Current booking · ' + own(edit.Data.Label) + ' · ' +
       esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + esc(edit.Data.Category || "No category") + "</p>" + f;
   if (extra)
     f +=
@@ -1749,7 +1753,7 @@ function records() {
             .map(
               (c) =>
                 "<tr><td>" +
-                esc(c.claim.Data.Label) +
+                own(c.claim.Data.Label) +
                 "</td><td>" +
                 esc(c.pledge) +
                 "</td><td>" +
@@ -2104,7 +2108,7 @@ function openRecord(trigger, item = null) {
     item
       ? types[kind] + " correct"
       : walletKind
-        ? trigger.textContent
+        ? sourceText(trigger)
         : entryLabel(page),
     recordForm(countPhase),
     (offlineEnabled
@@ -2365,7 +2369,7 @@ function addYearCarryChoice(manual) {
                         targetAccounts,
                       )
                     : lines.length > 1
-                      ? "<p>" + esc(l.Label) + " · " + eur(l.Amount) + "</p>"
+                      ? "<p>" + own(l.Label) + " · " + eur(l.Amount) + "</p>"
                       : "",
                 )
                 .join("") +
@@ -2629,7 +2633,7 @@ function installStudio() {
   const proof = document.createElement("section");
   proof.className = "proof";
   proof.innerHTML =
-    '<h2>Print preview</h2><p id="proof-status">Select a profile and transaction to review the draft.</p><div id="proof-sheet"></div>' +
+    '<h2>Print preview</h2><p id="proof-status">Select a profile and transaction to review the draft.</p><div id="proof-sheet" translate="no"></div>' +
     button("docProof", "Refresh preview", true);
   studio.append(proof);
   document
@@ -2766,10 +2770,10 @@ async function openRecordDocument(trigger) {
     '" value="' +
     esc(String(value)) +
     '">';
-  const name = trigger.textContent;
+  const name = sourceText(trigger);
   const content =
     "<p>" +
-    esc(row.Data.Label) +
+    own(row.Data.Label) +
     " · " +
     esc(row.Data.Date) +
     " · <strong>" +
@@ -2781,7 +2785,7 @@ async function openRecordDocument(trigger) {
     hidden("version", "active") +
     hidden("format", writableWorkspace() ? "Original" : "PDF") +
     (i === 12 && !writableWorkspace() ? refs("recipient", "Recipient", ["contact"]) : "") +
-    '<div class="document-preview" data-receipt-preview></div>';
+    '<div class="document-preview" data-receipt-preview translate="no"></div>';
   openEditor(
     trigger,
     name,
@@ -2846,8 +2850,8 @@ async function libraryDialog(trigger) {
       "plan",
     ]) +
     "<p>Destination · " +
-    esc(s.event.Name) +
-    '</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof></div>';
+    own(s.event.Name) +
+    '</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof translate="no"></div>';
   openEditor(
     trigger,
     "Template library",
@@ -2994,7 +2998,7 @@ function docs() {
           .map(
             (r) =>
               '<p class="actions"><span>' +
-              esc(r.Data.Label) +
+              own(r.Data.Label) +
               " · " +
               r.Data.Number +
               '</span><button class="secondary" data-file="' +
@@ -3178,7 +3182,7 @@ function yearSetup() {
                 '<div class="fiscal-year-row"><button type="button" class="secondary" data-year="' +
                 esc(y.ID) +
                 '">' +
-                esc(y.Name) +
+                own(y.Name) +
                 "</button><span>" +
                 dat(y.Starts) +
                 " – " +
@@ -3444,14 +3448,20 @@ function closingControls() {
   if (offlineEnabled || s.role !== "Admin") return "";
   const year = s.event.General && !!s.event.Year;
   if (!year && s.yearClosed) return "";
-  const title = year
-    ? "Fiscal year"
-    : s.event.General
-      ? "Cashbook"
-      : "Event";
   const name = year ? fiscalYear().Name : s.event.Name;
   const closed = year ? s.yearClosed : s.closed;
-  const verb = closed ? "Reopen" : "Close";
+  // Each wording is spelled out so that it can be translated as a whole.
+  const title = closed
+    ? year
+      ? "Reopen fiscal year"
+      : s.event.General
+        ? "Reopen cashbook"
+        : "Reopen event"
+    : year
+      ? "Close fiscal year"
+      : s.event.General
+        ? "Close cashbook"
+        : "Close event";
   const description = closed
     ? year
       ? "The general cashbook will be unlocked. Closed events can then be reopened individually."
@@ -3465,7 +3475,7 @@ function closingControls() {
       : "") +
     popupForm(
       "scope-closure",
-      verb + " " + title.toLowerCase(),
+      title,
       "<p>" +
         esc(name) +
         " · " +
@@ -3486,7 +3496,7 @@ function closingControls() {
             ? "Geschäftsjahr abschließen"
             : "Abschluss") +
         '">',
-      verb + " " + title.toLowerCase(),
+      title,
       !closed && page === "Perioden",
     ) +
     (year && !closed && s.closed
@@ -3517,7 +3527,7 @@ function eventListRow(e) {
     '<li class="event-row"><div class="event-info"><button type="button" class="event-name" data-space="' +
     esc(e.ID) +
     '">' +
-    esc(e.Name) +
+    own(e.Name) +
     '</button><span class="event-date">' +
     icon("CalendarDays") +
     date +
@@ -4134,7 +4144,7 @@ async function openWalletPicker(trigger) {
   const selectable = wallets.some((wallet) => wallet.Active && !wallet.Used);
   const fields = walletPicker(wallets) + '<div class="catalog-confirm"></div>';
   openEditor(trigger, "Add from wallet list",
-    '<p class="booking-target">Event <strong>' + esc(event.Name) + '</strong></p>' +
+    '<p class="booking-target">Event <strong>' + own(event.Name) + '</strong></p>' +
     (selectable ? form("assign-wallets", fields, "Add selected wallets", button("cancel", "Cancel", true))
       : fields + '<div class="actions">' + route("Wallet list", "Open wallet list") + button("cancel", "Close", true) + "</div>"));
   if (selectable) entryDialog.querySelector("form").dataset.event = event.ID;
@@ -4247,7 +4257,7 @@ function show() {
               '<button type="button" class="secondary" data-space="' +
               esc(e.ID) +
               '">' +
-              esc(e.Name) +
+              own(e.Name) +
               "</button>",
           )
           .join(" ") +
@@ -5669,7 +5679,7 @@ document.addEventListener("submit", (e) => {
     const inEditor = entryDialog.contains(e.target);
     if (inEditor) entryDialog.querySelector(".entry-error").replaceChildren();
     const saveButton = inEditor && e.target.id === "record" && e.submitter;
-    const label = saveButton?.textContent;
+    const label = saveButton ? sourceText(saveButton) : "";
     if (saveButton) {
       lockRecordForm(e.target, true);
       saveButton.textContent = "Saving…";
@@ -5683,7 +5693,7 @@ document.addEventListener("submit", (e) => {
         saveButton.textContent = label;
         lockRecordForm(e.target, unconfirmedWrites.has(entryDialog.dataset.recordWorkspace));
         const status = entryDialog.querySelector(".entry-status");
-        if (status?.textContent === "Saving…") status.textContent = "";
+        if (status && sourceText(status) === "Saving…") status.textContent = "";
       }
     }
   });
@@ -6020,7 +6030,7 @@ document.addEventListener("click", (e) => {
   }
   if (b.closest(".admin-console")) return;
   if (b.dataset.openForm) {
-    openEditor(b, b.textContent, b.nextElementSibling.innerHTML);
+    openEditor(b, sourceText(b), b.nextElementSibling.innerHTML);
     return;
   }
   if (b.dataset.act === "sourceQuestion") {
@@ -6181,7 +6191,7 @@ document.addEventListener("click", (e) => {
       if (offlineEnabled || s.event.General || page !== "Geldtaschen") return;
       const event = s.event, entries = rows();
       openEditor(b, "Bulk wallet entry",
-        '<p class="booking-target">Event <strong>' + esc(event.Name) + '</strong></p>' +
+        '<p class="booking-target">Event <strong>' + own(event.Name) + '</strong></p>' +
         form("bulk-wallets", bulkWalletFields(event, entries, defaultDay(event), select, field),
           "Save wallet entries", button("cancel", "Cancel", true)));
       bindWalletBatch(entryDialog.querySelector("form"), event, entries, onlineUser.user);
@@ -6270,7 +6280,7 @@ document.addEventListener("click", (e) => {
       if(state.countedCash==null || (state.countedCash<0 && !(b.dataset.linkWallet && state.linked>0))) throw Error("Review the counts first.");
       const walletName=rows().find(r=>r.ID===wallet)?.Data.Label || "All wallets";
       const countStatus=state.closing?.Status==="Bestätigt" ? "Confirmed closing count" : "Closing count has not been confirmed";
-      const context='<p>'+esc(s.event.Name)+' · '+esc(walletName)+' · '+countStatus+'</p><p>Counted takings '+eur(state.countedCash)+' · Linked '+eur(state.linked)+' · Posted '+eur(state.posting)+' · Remaining '+eur(state.remaining)+'</p>';
+      const context='<p>'+own(s.event.Name)+' · '+esc(walletName)+' · '+countStatus+'</p><p>Counted takings '+eur(state.countedCash)+' · Linked '+eur(state.linked)+' · Posted '+eur(state.posting)+' · Remaining '+eur(state.remaining)+'</p>';
       if (b.dataset.linkWallet) {
         const eventID=s.event.ID;
         const fetchReceipts=(search,page=0)=>api("events/wallet-links?"+new URLSearchParams({event:eventID,wallet,search,page}));

@@ -1,5 +1,5 @@
 import { cents, denom, eur, totalPieces } from "./domain.js";
-import { esc } from "./workplace.js";
+import { esc, own } from "./workplace.js";
 
 const floatDenominations = denom.filter((coin) => coin >= 10 && coin <= 10000);
 
@@ -10,9 +10,9 @@ export function walletDirectory(wallets, editable) {
   if (!wallets.length) return header + "<section><h2>No reusable wallets yet</h2><p>Add the physical wallets you use at events here.</p></section>";
   return header + '<section><div class="list"><table><thead><tr><th>Wallet</th><th>Usual bar</th><th>Suggested float</th><th>Status</th>' +
     (editable ? '<th>Actions</th>' : "") + "</tr></thead><tbody>" +
-    wallets.map((w) => '<tr><th scope="row">' + esc(w.Name) +
-      (w.Note ? '<small class="catalog-note">' + esc(w.Note) + '</small>' : '') +
-      '</th><td>' + esc(w.DefaultBar || "—") + '</td><td>' + (w.FloatCents == null ? "—" : eur(w.FloatCents)) +
+    wallets.map((w) => '<tr><th scope="row">' + own(w.Name) +
+      (w.Note ? '<small class="catalog-note">' + own(w.Note) + '</small>' : '') +
+      '</th><td>' + (w.DefaultBar ? own(w.DefaultBar) : "—") + '</td><td>' + (w.FloatCents == null ? "—" : eur(w.FloatCents)) +
       '</td><td>' + (w.Active ? "Active" : "Retired") + '</td>' +
       (editable ? '<td><button class="secondary" data-catalog-edit="' + esc(w.ID) +
         '" aria-haspopup="dialog">Edit</button></td>' : "") + '</tr>').join("") +
@@ -27,7 +27,7 @@ export function walletPicker(wallets) {
       const hints = [w.DefaultBar, w.FloatCents != null && "Suggested float " + eur(w.FloatCents),
         w.Used && "Already added"].filter(Boolean);
       return '<label><input type="checkbox" name="wallet" value="' + esc(w.ID) + '"' +
-        (w.Used ? " disabled" : "") + '><span>' + esc(w.Name) +
+        (w.Used ? " disabled" : "") + '><span>' + own(w.Name) +
         (hints.length ? '<small class="catalog-note">' + esc(hints.join(" · ")) + "</small>" : "") +
         "</span></label>";
     }).join("") + "</fieldset>";
