@@ -57,3 +57,20 @@ func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
+	for _, tc := range []struct{ url, env, override, want string }{
+		{"postgres://u@db/x?sslmode=disable", "", "", "PGSSLMODE=disable"},
+		{"postgres://u@db/x?sslmode=verify-full", "", "", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=/run/ca.pem", "", "", "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/ca.pem"},
+		{"postgres://u@db/x?sslmode=require&sslcert=/c&sslkey=/k", "", "", "PGSSLCERT=/c PGSSLKEY=/k PGSSLMODE=require"},
+		{"host=db sslmode=verify-full", "", "", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+		{"postgres://u@db/x", "require", "", "PGSSLMODE=require"},
+		{"postgres://u@db/x", "", "", "PGSSLMODE=prefer"},
+		{"postgres://u@db/x?sslmode=require", "", "verify-full", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+	} {
+		if got := strings.Join(backupTLSEnv(tc.url, tc.env, tc.override), " "); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.url, got, tc.want)
+		}
+	}
+}

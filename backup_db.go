@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,10 +100,8 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 	default:
 		return errors.New("unsupported PostgreSQL client")
 	}
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8", "PGSSLMODE=" + os.Getenv("BONFIRE_BACKUP_PGSSLMODE")}
-	if os.Getenv("BONFIRE_BACKUP_PGSSLMODE") == "" {
-		cmd.Env[len(cmd.Env)-1] = "PGSSLMODE=prefer"
-	}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
+	cmd.Env = append(cmd.Env, backupTLSEnv(os.Getenv("DATABASE_URL"), os.Getenv("PGSSLMODE"), os.Getenv("BONFIRE_BACKUP_PGSSLMODE"))...)
 	if err := cmd.Run(); err != nil {
 		return errors.New(name + " failed")
 	}
@@ -518,4 +518,46 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// backupTLSEnv gives pg_dump and pg_restore the TLS policy of DATABASE_URL,
+// so a URL that requires or verifies TLS cannot fall back to plaintext in
+// the child tools. BONFIRE_BACKUP_PGSSLMODE remains an explicit override.
+// Verification without a named root certificate uses the system roots, as
+// the Go connection does.
+func backupTLSEnv(databaseURL, envMode, override string) []string {
+	settings := map[string]string{}
+	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		for k, v := range u.Query() {
+			settings[k] = v[len(v)-1]
+		}
+	} else {
+		for _, field := range strings.Fields(databaseURL) {
+			if k, v, ok := strings.Cut(field, "="); ok {
+				settings[k] = strings.Trim(v, "'")
+			}
+		}
+	}
+	mode := settings["sslmode"]
+	if mode == "" {
+		mode = envMode
+	}
+	if override != "" {
+		mode = override
+	}
+	if mode == "" {
+		mode = "prefer"
+	}
+	env := []string{"PGSSLMODE=" + mode}
+	root := settings["sslrootcert"]
+	if root == "" && strings.HasPrefix(mode, "verify-") {
+		root = "system"
+	}
+	for name, value := range map[string]string{"PGSSLROOTCERT": root, "PGSSLCERT": settings["sslcert"], "PGSSLKEY": settings["sslkey"]} {
+		if value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	slices.Sort(env)
+	return env
 }
