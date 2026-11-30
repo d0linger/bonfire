@@ -48,6 +48,15 @@ func TestLoginSourceHonoursOnlyTrustedProxies(t *testing.T) {
 	if _, err := parseTrustedProxies("172.18.0.1,proxy.example"); err == nil {
 		t.Fatal("an invalid proxy entry was accepted")
 	}
+	if _, err := parseTrustedProxies("::ffff:0.0.0.0/80"); err == nil {
+		t.Fatal("a mapped prefix shorter than /96 was accepted")
+	}
+	if trustedProxies, err = parseTrustedProxies("::ffff:172.18.0.0/112"); err != nil {
+		t.Fatal(err)
+	}
+	if got := loginSource(request("172.18.0.1:5000", "198.51.100.7")); got != "198.51.100.7" {
+		t.Fatalf("a mapped proxy prefix did not match its IPv4 peer: %s", got)
+	}
 	trustedProxies = nil
 	a, b := request("[2001:db8:1:2::1]:443"), request("[2001:db8:1:2:ffff::9]:443")
 	if !bytes.Equal(passkeySource(a), passkeySource(b)) || bytes.Equal(passkeySource(a), passkeySource(request("[2001:db8:1:3::1]:443"))) {

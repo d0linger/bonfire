@@ -16,8 +16,9 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
     SELECT NOT EXISTS (SELECT FROM public.otp_failures WHERE identity=k AND locked_until>clock_timestamp())
 $$;
 
--- Returns the end of a lock that this failure started, otherwise NULL.
-CREATE FUNCTION record_otp_failure(k bytea) RETURNS timestamptz
+-- Returns the end of a lock that this failure started, otherwise NULL. The
+-- lock and its audit receipt commit together with the failure count.
+CREATE FUNCTION record_otp_failure(k bytea, account text) RETURNS timestamptz
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE
     n integer;
@@ -33,6 +34,8 @@ BEGIN
     END IF;
     until := clock_timestamp()+least(interval '1 hour', interval '1 minute'*power(2,(n-10)/5));
     UPDATE public.otp_failures SET locked_until=until WHERE identity=k;
+    INSERT INTO public.audit(username,action,subject)
+        VALUES (account,'Zweiter Faktor vorübergehend gesperrt',account);
     RETURN until;
 END
 $$;

@@ -44,8 +44,9 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	if err != nil || cookie.Value == "" {
 		return d, problem{401, "Sign in again."}
 	}
+	// clock_timestamp: a session that expired while waiting for a lock is refused.
 	err = tx.QueryRow(ctx, `SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username
- WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required`, hash(cookie.Value)).Scan(&d.User, &d.Role)
+ WHERE s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required`, hash(cookie.Value)).Scan(&d.User, &d.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, problem{401, "Sign in again."}
 	}

@@ -81,8 +81,18 @@ func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
 		{"postgres://u@db/x", "", "", "PGSSLMODE=prefer"},
 		{"postgres://u@db/x?sslmode=require", "", "verify-full", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
 	} {
-		if got := strings.Join(backupTLSEnv(tc.url, tc.env, tc.override), " "); got != tc.want {
+		env := map[string]string{"PGSSLMODE": tc.env, "BONFIRE_BACKUP_PGSSLMODE": tc.override}
+		if got := strings.Join(backupTLSEnv(tc.url, func(k string) string { return env[k] }), " "); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.url, got, tc.want)
 		}
+	}
+	// A private CA from the environment is kept, and the URL still wins.
+	env := map[string]string{"PGSSLROOTCERT": "/run/private-ca.pem", "PGSSLCERT": "/run/env.crt"}
+	getenv := func(k string) string { return env[k] }
+	if got := strings.Join(backupTLSEnv("postgres://u@db/x?sslmode=verify-full", getenv), " "); got != "PGSSLCERT=/run/env.crt PGSSLMODE=verify-full PGSSLROOTCERT=/run/private-ca.pem" {
+		t.Errorf("environment root certificate replaced: %q", got)
+	}
+	if got := strings.Join(backupTLSEnv("postgres://u@db/x?sslmode=verify-full&sslrootcert=/run/url-ca.pem", getenv), " "); got != "PGSSLCERT=/run/env.crt PGSSLMODE=verify-full PGSSLROOTCERT=/run/url-ca.pem" {
+		t.Errorf("connection string root certificate did not win: %q", got)
 	}
 }

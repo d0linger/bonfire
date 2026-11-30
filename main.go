@@ -134,6 +134,14 @@ func parseTrustedProxies(v string) ([]netip.Prefix, error) {
 				p, err = a.Unmap().Prefix(a.Unmap().BitLen())
 			}
 		}
+		if err == nil && p.Addr().Is4In6() {
+			// Peers are compared unmapped, so store mapped prefixes as IPv4.
+			if p.Bits() < 96 {
+				err = fmt.Errorf("mapped prefix shorter than /96")
+			} else {
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("BONFIRE_TRUSTED_PROXIES: %q is not an address or CIDR", s)
 		}

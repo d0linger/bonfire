@@ -101,7 +101,7 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 		return errors.New("unsupported PostgreSQL client")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
-	cmd.Env = append(cmd.Env, backupTLSEnv(os.Getenv("DATABASE_URL"), os.Getenv("PGSSLMODE"), os.Getenv("BONFIRE_BACKUP_PGSSLMODE"))...)
+	cmd.Env = append(cmd.Env, backupTLSEnv(os.Getenv("DATABASE_URL"), os.Getenv)...)
 	if err := cmd.Run(); err != nil {
 		return errors.New(name + " failed")
 	}
@@ -533,10 +533,11 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 
 // backupTLSEnv gives pg_dump and pg_restore the TLS policy of DATABASE_URL,
 // so a URL that requires or verifies TLS cannot fall back to plaintext in
-// the child tools. BONFIRE_BACKUP_PGSSLMODE remains an explicit override.
-// Verification without a named root certificate uses the system roots, as
-// the Go connection does.
-func backupTLSEnv(databaseURL, envMode, override string) []string {
+// the child tools. Values in the connection string win over the PGSSL*
+// environment, as in pgx. BONFIRE_BACKUP_PGSSLMODE remains an explicit
+// override. Verification without any root certificate uses the system roots,
+// as the Go connection does.
+func backupTLSEnv(databaseURL string, getenv func(string) string) []string {
 	settings := map[string]string{}
 	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
 		for k, v := range u.Query() {
@@ -545,18 +546,21 @@ func backupTLSEnv(databaseURL, envMode, override string) []string {
 	} else {
 		settings = keywordSettings(databaseURL)
 	}
-	mode := settings["sslmode"]
-	if mode == "" {
-		mode = envMode
+	setting := func(key, env string) string {
+		if v := settings[key]; v != "" {
+			return v
+		}
+		return getenv(env)
 	}
-	if override != "" {
+	mode := setting("sslmode", "PGSSLMODE")
+	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
 		mode = override
 	}
 	if mode == "" {
 		mode = "prefer"
 	}
 	env := []string{"PGSSLMODE=" + mode}
-	root := settings["sslrootcert"]
+	root := setting("sslrootcert", "PGSSLROOTCERT")
 	if root == "" && mode == "verify-full" {
 		root = "system"
 	}
@@ -570,7 +574,7 @@ func backupTLSEnv(databaseURL, envMode, override string) []string {
 			}
 		}
 	}
-	for name, value := range map[string]string{"PGSSLROOTCERT": root, "PGSSLCERT": settings["sslcert"], "PGSSLKEY": settings["sslkey"]} {
+	for name, value := range map[string]string{"PGSSLROOTCERT": root, "PGSSLCERT": setting("sslcert", "PGSSLCERT"), "PGSSLKEY": setting("sslkey", "PGSSLKEY")} {
 		if value != "" {
 			env = append(env, name+"="+value)
 		}

@@ -596,7 +596,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	defer tx.Rollback(ctx)
 	const closeYear = "Geschäftsjahr abschließen"
 	if q.Action == closeYear {
-		if err = requireSession(ctx, tx, r, false); err != nil {
+		// yearForClosure admits only administrators, also for an already
+		// closed cashbook, so the role is checked before the exclusive lock.
+		if err = requireSession(ctx, tx, r, true); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {

@@ -285,15 +285,12 @@ func (a *app) verifyCode(ctx context.Context, db factorExecutor, name, secret, c
 	var p problem
 	if errors.As(err, &p) && p.code == 401 {
 		var locked *time.Time
-		if e := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure($1)", key).Scan(&locked); e != nil {
+		// One statement records the failure and, on a lock, its audit receipt.
+		if e := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure($1,$2)", key, name).Scan(&locked); e != nil {
 			return e
 		}
 		if locked != nil {
-			// Administrators see the lock in the audit log. It commits on its own.
 			log.Printf("Second factor locked until %s after repeated failures", locked.UTC().Format(time.RFC3339))
-			if _, e := a.loginLimits.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Zweiter Faktor vorübergehend gesperrt',$1)", name); e != nil {
-				return e
-			}
 		}
 		return err
 	}
