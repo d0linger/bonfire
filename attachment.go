@@ -13,6 +13,9 @@ import (
 
 func attachmentValid(o op) error {
 	v := o.Data
+	if len(v.Filename) > 255 {
+		return fail("The file name is too long.")
+	}
 	size, err := strconv.Atoi(v.Fields["size"])
 	digest := v.Fields["sha256"]
 	if digest != "" || o.Kind == "attachment-file" || v.File == "" {

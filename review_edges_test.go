@@ -41,3 +41,19 @@ func TestLongLegacyCronStillRunsButCannotBeSubmitted(t *testing.T) {
 		t.Fatalf("Overlength command returned %d or modified the saved schedule", w.Code)
 	}
 }
+
+func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
+	for _, tc := range []struct{ name, kind, want string }{
+		{"Rechnung-2081.pdf.bat", "application/pdf", "Rechnung-2081.pdf.bat.pdf"},
+		{"Beleg.PDF", "application/pdf", "Beleg.PDF"},
+		{"photo.jpeg", "image/jpeg", "photo.jpeg"},
+		{"scan.hta", "image/png", "scan.hta.png"},
+		{"../..\x5cevil\r\n.png", "image/png", "....evil.png"},
+		{"   ", "image/jpeg", "Receipt.jpg"},
+		{strings.Repeat("ä", 200), "application/pdf", strings.Repeat("ä", 60) + ".pdf"},
+	} {
+		if got := evidenceFilename(tc.name, tc.kind); got != tc.want {
+			t.Errorf("evidenceFilename(%q, %s) = %q, want %q", tc.name, tc.kind, got, tc.want)
+		}
+	}
+}

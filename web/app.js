@@ -53,6 +53,7 @@ import {
   slots,
   recoverReadOnly,
   download,
+  evidenceName,
   b64,
   from64,
 } from "./store.js";
@@ -6060,7 +6061,7 @@ document.addEventListener("click", (e) => {
         : v.File.startsWith("/9j/")
           ? "image/jpeg"
           : "image/png";
-      download(from64(v.File, mime), v.Filename || "Receipt");
+      download(from64(v.File, mime), evidenceName(v.Filename, mime));
       return;
     }
     if (b.dataset.file) {

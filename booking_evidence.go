@@ -7,10 +7,43 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
+
+var evidenceExtensions = map[string][]string{
+	"application/pdf": {".pdf"},
+	"image/jpeg":      {".jpg", ".jpeg"},
+	"image/png":       {".png"},
+}
+
+// evidenceFilename keeps the stored name for recognition but always ends it in
+// an extension matching the detected type, so the name cannot choose a handler.
+func evidenceFilename(name, kind string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 || r == '/' || r == '\\' {
+			return -1
+		}
+		return r
+	}, name))
+	for len(name) > 120 || !utf8.ValidString(name) {
+		_, size := utf8.DecodeLastRuneInString(name)
+		name = name[:len(name)-max(size, 1)]
+	}
+	if name == "" {
+		name = "Receipt"
+	}
+	lower := strings.ToLower(name)
+	for _, ext := range evidenceExtensions[kind] {
+		if strings.HasSuffix(lower, ext) {
+			return name
+		}
+	}
+	return name + evidenceExtensions[kind][0]
+}
 
 // Each open or download rechecks the session, its workspace grant and the
 // explicit booking link. A matching filename, date or amount grants no access.
@@ -27,6 +60,7 @@ func (a *app) bookingEvidence(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "This file format cannot be opened.", http.StatusUnsupportedMediaType)
 		return
 	}
+	filename = evidenceFilename(filename, kind)
 	disposition := "inline"
 	if q.Get("download") == "1" {
 		disposition = "attachment"
