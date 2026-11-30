@@ -108,19 +108,33 @@ export const esc = (v) =>
         c
       ],
   );
-// Labels the application writes itself. Unlike the user's own words they may
-// follow the interface language.
-const generatedLabel =
-  /^(?:General cashbook|Opening count|Change top-up|Verified import source|Issue original|Cash settlement for all wallets|Receipt \S+|Bar settlement .+|Carry-forward from closing balance \S+|Prior-year opening balance · .+)$/;
+// Descriptions the application writes itself, by the kind of record it writes
+// them for.
+const written = {
+  count: /^(?:Opening|Closing|Interim) count$/,
+  supply: /^Change top-up$/,
+  income: /^(?:Cash settlement for all wallets|Bar settlement .+)$/,
+  opening: /^(?:Carry-forward from closing balance \S+|Prior-year opening balance · .+)$/,
+  dispatch: /^Receipt \S+$/,
+  "import-source": /^Verified import source$/,
+  original: /^Issue original$/,
+};
 // The user's own words — descriptions, names, notes — are shown exactly as
 // written: the mark keeps the interface language, and the browser's page
 // translation, from rewording them.
 export const own = (value) => {
   const text = String(value ?? "");
-  return !text || generatedLabel.test(text)
-    ? esc(text)
-    : '<span translate="no">' + esc(text) + "</span>";
+  return text ? '<span translate="no">' + esc(text) + "</span>" : "";
 };
+// A record's description is the user's wording unless the application wrote it
+// for that kind of record; only then does it follow the interface language.
+export const described = (row) =>
+  written[row.Kind]?.test(row.Data.Label) ? esc(row.Data.Label) : own(row.Data.Label);
+// The application names the general cashbook; every other workspace is named by its users.
+export const named = (workspace) =>
+  workspace.General && workspace.Name === "General cashbook"
+    ? esc(workspace.Name)
+    : own(workspace.Name);
 export const modules = [
   ["Übersicht", "Overview", "LayoutDashboard"],
   ["Journal", "Cashbook", "BookOpen"],
@@ -302,10 +316,12 @@ const outflow = new Set([
   "fee",
   "deposit-return",
 ]);
+// Money leaving the cashbook: shown with a minus sign and in the journal's Out column.
+export const outgoing = (r) => outflow.has(r.Kind);
 export function flowAmount(r) {
   return r.Data.Amount == null
     ? "—"
-    : (outflow.has(r.Kind) ? "−" : "") + eur(r.Data.Amount);
+    : (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
 }
 export function ledger(rows) {
   if (!rows.length)
@@ -318,7 +334,7 @@ export function ledger(rows) {
           "<tr><td>" +
           dat(r.Data.Date) +
           "</td><td><span>" +
-          own(r.Data.Label) +
+          described(r) +
           '</span><small class="mobile-kind">' +
           esc(types[r.Kind] || r.Kind) +
           "</small>" +
@@ -441,7 +457,8 @@ export function walletTable(rows, actions = "") {
   }
   // A value that is not known yet must not read like an amount.
   const open = (text) => '<span class="unknown">' + text + "</span>";
-  function subtotal(label, group, overall = false, level = "") {
+  // The heading is markup: interface wording, or a name marked as the user's.
+  function subtotal(heading, group, overall = false, level = "") {
     function balance(phase) {
       const status = (r) =>
         phase === "Ende" && r.Data.Status ? " · " + esc(financialLabel(r.Data.Status)) : "";
@@ -491,7 +508,7 @@ export function walletTable(rows, actions = "") {
     }
     return (
       '<tr><th scope="row">' +
-      esc(label) +
+      heading +
       '</th><td class="num' +
       (level ? " " + level : "") +
       '" data-label="Opening balance">' +
@@ -523,8 +540,8 @@ export function walletTable(rows, actions = "") {
         " of " +
         wallets.length +
         " wallets:</strong> " +
-        esc(uncounted.map((w) => w.Data.Label).join(", ")) +
-        ". Cash takings stay open until every closing count is recorded.</span></p>"
+        uncounted.map((w) => own(w.Data.Label)).join(", ") +
+        ". <span>Cash takings stay open until every closing count is recorded.</span></span></p>"
       : "";
   return (
     "<section>" +
@@ -539,13 +556,15 @@ export function walletTable(rows, actions = "") {
               (bar
                 ? subtotal(
                     "Bar · " +
-                      (rows.find((r) => r.Kind === "bar" && r.ID === bar)?.Data
-                        .Label || bar),
+                      own(
+                        rows.find((r) => r.Kind === "bar" && r.ID === bar)?.Data
+                          .Label || bar,
+                      ),
                     group,
                     false,
                     "group-row",
                   )
-                : "") + group.map((w) => subtotal(w.Data.Label, [w])).join(""),
+                : "") + group.map((w) => subtotal(own(w.Data.Label), [w])).join(""),
           )
           .join("") +
         "</tbody></table></div>"
@@ -582,7 +601,7 @@ export function balanceStrip(e, rows) {
     .map(
       (account) =>
         "<li><span>" +
-        esc(account.label) +
+        (account.account_id ? own(account.label) : esc(account.label)) +
         "</span><strong>" +
         (account.theoretical_cents == null
           ? '<span class="unknown">Account not assigned</span>'
@@ -735,9 +754,9 @@ export function overview(
     "</button>";
   return (
     '<div class="page-head"><div><h1>' +
-    (eventMode ? own(e.Name) : "Financial overview") +
+    (eventMode ? named(e) : "Financial overview") +
     "</h1><p>" +
-    (eventMode ? "Event settlement" : own(e.Name)) +
+    (eventMode ? "Event settlement" : named(e)) +
     " · " +
     dat(e.Starts) +
     " – " +
@@ -835,7 +854,7 @@ export function overview(
       : '<section class="event-strip">' +
         icon(e.General ? "BookOpen" : "CalendarDays") +
         "<div><small>Current workspace</small><h2>" +
-        own(e.Name) +
+        named(e) +
         "</h2></div>" +
         route(
           e.General ? "Journal" : "Veranstaltungen",

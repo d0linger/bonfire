@@ -395,7 +395,7 @@ test("the wallet table names wallets whose closing count is missing while others
   const closing = (id) => ({ Kind: "count", Data: { Wallet: id, Phase: "Ende", Amount: 5000, Date: "2026-06-01" } });
   assert.ok(
     walletTable([wallet("a"), wallet("b"), closing("a")]).includes(
-      "Closing count pending for 1 of 2 wallets:</strong> Wallet b.",
+      'Closing count pending for 1 of 2 wallets:</strong> <span translate="no">Wallet b</span>. <span>Cash takings',
     ),
   );
   assert.doesNotMatch(walletTable([wallet("a"), wallet("b")]), /Closing count pending/);

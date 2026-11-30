@@ -1,11 +1,12 @@
 import { eur, financialLabel, summary, types } from "./domain.js";
-import { dat, esc, flowAmount, own } from "./workplace.js";
+import { dat, described, esc, flowAmount, own } from "./workplace.js";
 
 export const isImportedBooking = (r) => r?.ID.startsWith("import:") && ["income", "expense"].includes(r.Kind);
 
 const pair = (title, value) => "<dt>" + esc(title) + "</dt><dd>" + esc(value || "Not assigned") + "</dd>";
 // A fact whose value is the user's own wording rather than interface text.
-const said = (title, value) => "<dt>" + esc(title) + "</dt><dd>" + (value ? own(value) : "Not assigned") + "</dd>";
+const fact = (title, markup) => "<dt>" + esc(title) + "</dt><dd>" + (markup || "Not assigned") + "</dd>";
+const said = (title, value) => fact(title, own(value));
 
 export function sourceDetails(row, entries) {
   if (!isImportedBooking(row)) return "";
@@ -38,13 +39,13 @@ export function bookingDetail(row, entries, event, workspace) {
         '">Open receipt</a><a download href="' + esc(url + "&download=1") + '">Download</a></div>' : " · File pending") + "</li>";
   });
   for (const item of related.filter(item => item.Kind === "original" && item.Data.PDF)) {
-    docs.push("<li><strong>" + own(item.Data.Label) + " · " + esc(item.Data.Number) +
+    docs.push("<li><strong>" + described(item) + " · " + esc(item.Data.Number) +
       '</strong> <button type="button" class="secondary" data-format="PDF" data-file="' + esc(item.ID) + '">Save original PDF</button></li>');
   }
   const linked = lookup.get(v.Reference);
   const allocations = Object.entries(v.Allocations || {}).map(([id, n]) =>
     (lookup.get(id)?.Data.Label || "Linked entry") + " · " + eur(n));
-  return "<p><strong>" + own(v.Label) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
+  return "<p><strong>" + described(row) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
     esc([types[row.Kind], v.Method && financialLabel(v.Method)].filter(Boolean).join(" · ")) + '</small></p><dl class="booking-facts">' +
     pair("Date", dat(v.Date)) + pair("Transaction", types[row.Kind]) + pair("Amount", eur(v.Amount)) +
     pair("Net receipts less payments", eur(effect.ear)) + pair("Effect on result", eur(effect.result)) +
@@ -56,7 +57,9 @@ export function bookingDetail(row, entries, event, workspace) {
     (hasEventAllocations ? "" : said("Event", event.General ? "" : event.Name)) +
     (v.Wallet ? said("Wallet", lookup.get(v.Wallet)?.Data.Label) : "") +
     (v.Bar ? said("Bar", lookup.get(v.Bar)?.Data.Label) : "") +
-    (v.Reference && !isImportedBooking(row) ? said("Reference", linked?.Data.Label || v.Reference) : "") +
+    (v.Reference && !isImportedBooking(row)
+      ? linked?.Data.Label ? fact("Reference", described(linked)) : said("Reference", v.Reference)
+      : "") +
     (allocations.length ? pair("Allocation", allocations.join(" · ")) : "") +
     (v.Note && (!isImportedBooking(row) || row.Revision > 1) ? said(row.Revision > 1 ? "Correction reason" : "Note", v.Note) : "") +
     "</dl>" + sourceDetails(row, entries) +

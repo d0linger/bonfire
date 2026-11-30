@@ -36,6 +36,9 @@ import {
   dat,
   balanceStrip,
   own,
+  described,
+  named,
+  outgoing,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
@@ -605,8 +608,9 @@ async function loadSponsorChoices(form) {
       entryDialog.querySelector(".entry-error").textContent = err.message;
   }
 }
+// The search term travels with the filter form; only the journal's own filters count here.
 const noEntries = () =>
-  filter || (isBookingList() && Object.values(journalFilters).some(Boolean))
+  filter || (isBookingList() && Object.keys(filterTitles).some((key) => journalFilters[key]))
     ? '<div class="empty-state"><p class="muted">No entries.</p><p class="muted">Nothing in this workspace matches the search and filters.</p><button type="button" class="secondary" data-clear-filter="*">Clear all filters</button></div>'
     : '<p class="muted">No entries.</p>';
 const entryType = (r) =>
@@ -614,8 +618,8 @@ const entryType = (r) =>
 function entryDescription(r) {
   return (
     (!offlineEnabled && isBookingList() && monetary.has(r.Kind)
-      ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + own(r.Data.Label) + "</button>"
-      : own(r.Data.Label)) +
+      ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
+      : described(r)) +
     (r.Kind === "expense" && r.Data.Fields?.issuer
       ? " · " + own(r.Data.Fields.issuer)
       : "") +
@@ -655,14 +659,19 @@ function table(list, editable = []) {
 // Contacts show what the directory is used for: the address for documents and open sponsorship.
 function contactsTable(list, editable = []) {
   if (!list.length) return noEntries();
-  const claims = sponsorshipStatus(rows());
+  // One pass over the claims; a contact without any keeps empty cells.
+  const totals = new Map();
+  for (const c of sponsorshipStatus(rows())) {
+    const sum = totals.get(c.claim.Data.Contact) || { pledged: 0, open: 0 };
+    sum.pledged += c.claim.Data.Amount;
+    sum.open += c.outstanding;
+    totals.set(c.claim.Data.Contact, sum);
+  }
   return (
     '<div class="list entry-list contact-list"><table><thead><tr><th scope="col">Person or company</th><th scope="col">Address</th><th scope="col" class="num">Pledged or invoiced</th><th scope="col" class="num">Outstanding</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     list
       .map((r) => {
-        const related = claims.filter((c) => c.claim.Data.Contact === r.ID),
-          pledged = related.reduce((n, c) => n + c.claim.Data.Amount, 0),
-          open = related.reduce((n, c) => n + c.outstanding, 0);
+        const sum = totals.get(r.ID);
         return (
           "<tr><td>" +
           entryDescription(r) +
@@ -671,12 +680,12 @@ function contactsTable(list, editable = []) {
             ? own(r.Data.Address)
             : '<span class="st warn">' + icon("TriangleAlert") + "Address missing</span>") +
           '</td><td class="num" data-label="Pledged or invoiced">' +
-          (related.length ? eur(pledged) : "") +
+          (sum ? eur(sum.pledged) : "") +
           '</td><td class="num" data-label="Outstanding">' +
-          (related.length
-            ? open > 0
-              ? '<span class="st warn">' + eur(open) + "</span>"
-              : eur(open)
+          (sum
+            ? sum.open > 0
+              ? '<span class="st warn">' + eur(sum.open) + "</span>"
+              : eur(sum.open)
             : "") +
           '</td><td><div class="entry-actions">' +
           entryActions(r, editable) +
@@ -789,7 +798,7 @@ function journalTable(list, editable = []) {
     sorted
       .map((r) => {
         const amount = r.Data.Amount == null ? "" : flowAmount(r),
-          out = amount.startsWith("−"),
+          out = amount !== "" && outgoing(r),
           counted = inTotals(r);
         const cell = (shown) =>
           '<td class="num amount' +
@@ -934,7 +943,7 @@ function copyForm() {
     "copy",
     "Copy event",
     "<p>Source <strong>" +
-      own(s.event.Name) +
+      named(s.event) +
       "</strong></p>" +
       field("name", "New event name", "text", true) +
       (years.length
@@ -1567,7 +1576,7 @@ function formFields(k, countPhase = "") {
   else extra += field("Note", "Note / text snippet");
   if (isImportedBooking(edit))
     f = sourceDetails(edit, rows()) +
-      '<p class="booking-current">Current booking · ' + own(edit.Data.Label) + ' · ' +
+      '<p class="booking-current">Current booking · ' + described(edit) + ' · ' +
       esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + esc(edit.Data.Category || "No category") + "</p>" + f;
   if (extra)
     f +=
@@ -2773,7 +2782,7 @@ async function openRecordDocument(trigger) {
   const name = sourceText(trigger);
   const content =
     "<p>" +
-    own(row.Data.Label) +
+    described(row) +
     " · " +
     esc(row.Data.Date) +
     " · <strong>" +
@@ -2850,7 +2859,7 @@ async function libraryDialog(trigger) {
       "plan",
     ]) +
     "<p>Destination · " +
-    own(s.event.Name) +
+    named(s.event) +
     '</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof translate="no"></div>';
   openEditor(
     trigger,
@@ -2998,7 +3007,7 @@ function docs() {
           .map(
             (r) =>
               '<p class="actions"><span>' +
-              own(r.Data.Label) +
+              described(r) +
               " · " +
               r.Data.Number +
               '</span><button class="secondary" data-file="' +
@@ -3527,7 +3536,7 @@ function eventListRow(e) {
     '<li class="event-row"><div class="event-info"><button type="button" class="event-name" data-space="' +
     esc(e.ID) +
     '">' +
-    own(e.Name) +
+    named(e) +
     '</button><span class="event-date">' +
     icon("CalendarDays") +
     date +
@@ -3935,7 +3944,9 @@ function paintConnection() {
   const network = document.querySelector("#connection");
   network.innerHTML =
     icon(online ? "Laptop" : "WifiOff") +
+    '<span class="connection-state">' +
     esc(status) +
+    "</span>" +
     (s && offlineEnabled
       ? '<span class="connection-queue">' + s.ops.length + " pending</span>"
       : "");
@@ -4144,7 +4155,7 @@ async function openWalletPicker(trigger) {
   const selectable = wallets.some((wallet) => wallet.Active && !wallet.Used);
   const fields = walletPicker(wallets) + '<div class="catalog-confirm"></div>';
   openEditor(trigger, "Add from wallet list",
-    '<p class="booking-target">Event <strong>' + own(event.Name) + '</strong></p>' +
+    '<p class="booking-target">Event <strong>' + named(event) + '</strong></p>' +
     (selectable ? form("assign-wallets", fields, "Add selected wallets", button("cancel", "Cancel", true))
       : fields + '<div class="actions">' + route("Wallet list", "Open wallet list") + button("cancel", "Close", true) + "</div>"));
   if (selectable) entryDialog.querySelector("form").dataset.event = event.ID;
@@ -4257,7 +4268,7 @@ function show() {
               '<button type="button" class="secondary" data-space="' +
               esc(e.ID) +
               '">' +
-              own(e.Name) +
+              named(e) +
               "</button>",
           )
           .join(" ") +
@@ -4404,12 +4415,14 @@ function show() {
   }
   if (checks) {
     const event = s.event;
+    // The verdict speaks about the balances in the table above it, so it uses the same ones.
+    const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
     api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(issues => {
       if (!checks.isConnected) return;
       checks.innerHTML = closingIssues(issues, event, events, s.role);
       const verdict = article.querySelector("#closing-verdict");
       if (verdict) {
-        verdict.innerHTML = closingVerdict(issues, closure(rows(), event.Accounts, s.closed)["report.closing"]);
+        verdict.innerHTML = closingVerdict(issues, balance);
         verdict.classList.toggle("ok", !issues.length);
         verdict.hidden = false;
       }
@@ -6191,7 +6204,7 @@ document.addEventListener("click", (e) => {
       if (offlineEnabled || s.event.General || page !== "Geldtaschen") return;
       const event = s.event, entries = rows();
       openEditor(b, "Bulk wallet entry",
-        '<p class="booking-target">Event <strong>' + own(event.Name) + '</strong></p>' +
+        '<p class="booking-target">Event <strong>' + named(event) + '</strong></p>' +
         form("bulk-wallets", bulkWalletFields(event, entries, defaultDay(event), select, field),
           "Save wallet entries", button("cancel", "Cancel", true)));
       bindWalletBatch(entryDialog.querySelector("form"), event, entries, onlineUser.user);
@@ -6278,9 +6291,9 @@ document.addEventListener("click", (e) => {
       const wallet=selected==="settlement-total" ? "" : selected;
       const state=cashSettlement(rows(),wallet);
       if(state.countedCash==null || (state.countedCash<0 && !(b.dataset.linkWallet && state.linked>0))) throw Error("Review the counts first.");
-      const walletName=rows().find(r=>r.ID===wallet)?.Data.Label || "All wallets";
+      const walletLabel=rows().find(r=>r.ID===wallet)?.Data.Label, walletName=walletLabel ? own(walletLabel) : "All wallets";
       const countStatus=state.closing?.Status==="Bestätigt" ? "Confirmed closing count" : "Closing count has not been confirmed";
-      const context='<p>'+own(s.event.Name)+' · '+esc(walletName)+' · '+countStatus+'</p><p>Counted takings '+eur(state.countedCash)+' · Linked '+eur(state.linked)+' · Posted '+eur(state.posting)+' · Remaining '+eur(state.remaining)+'</p>';
+      const context='<p>'+named(s.event)+' · '+walletName+' · '+countStatus+'</p><p>Counted takings '+eur(state.countedCash)+' · Linked '+eur(state.linked)+' · Posted '+eur(state.posting)+' · Remaining '+eur(state.remaining)+'</p>';
       if (b.dataset.linkWallet) {
         const eventID=s.event.ID;
         const fetchReceipts=(search,page=0)=>api("events/wallet-links?"+new URLSearchParams({event:eventID,wallet,search,page}));
@@ -6646,6 +6659,16 @@ if (!saved) {
   }
 }
 show();
+
+// On narrow screens the navigation opens below the bar, however many lines the bar takes.
+const topbar = document.querySelector(".topbar");
+if (topbar && "ResizeObserver" in window)
+  new ResizeObserver(() =>
+    document.documentElement.style.setProperty(
+      "--bar-height",
+      topbar.getBoundingClientRect().height + "px",
+    ),
+  ).observe(topbar);
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {
   const open = document.body.classList.toggle("menu-open");

@@ -2,7 +2,7 @@ function validatePassword(value) {
   const bytes = new TextEncoder().encode(value).length;
   if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
 }
-import { esc, icon, own } from "./workplace.js";
+import { esc, icon, named, own } from "./workplace.js";
 
 const roles = ["Admin", "Write", "Read"];
 const titles = {
@@ -95,7 +95,7 @@ function accessFields(events, allowed) {
                 '"' +
                 (allowed.includes(e.ID) ? " checked" : "") +
                 "> " +
-                own(e.Name) +
+                named(e) +
                 "</label>",
             )
             .join("") +

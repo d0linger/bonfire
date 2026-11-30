@@ -11,6 +11,8 @@ const first = "2831-04-06",
 const call = await onlineClient();
 const year = await call("years", { Name: "Language exercise", Starts: first, Ends: second });
 const ledger = (await call("events")).find((e) => e.Year === year.ID && e.General);
+// A second fiscal year without records shows the journal's empty state.
+const idle = await call("years", { Name: "Language exercise, idle", Starts: "2832-04-06", Ends: "2832-04-07" });
 assert.ok(ledger, "The fiscal year needs its general cashbook.");
 let seq = 0;
 const rec = (Kind, Label, Data = {}) => ({
@@ -22,12 +24,14 @@ const rec = (Kind, Label, Data = {}) => ({
   Data: { Date: first, Label, ...Data },
 });
 // These descriptions read like interface wording and must stay the user's own words.
-const ownWords = ["Version 7", "Save"];
+// The last one is what the application itself calls an opening count, written here by a person.
+const ownWords = ["Version 7", "Save", "Opening count"];
 await call("online?event=" + ledger.ID, {
   Ops: [
     rec("opening", "Opening balance", { Amount: 10000 }),
     rec("income", ownWords[0], { Date: second, Amount: 5000, Method: "Bar", Category: "Fest" }),
     rec("expense", ownWords[1], { Amount: 1250, Method: "Überweisung", Category: "Einkauf" }),
+    rec("income", ownWords[2], { Date: second, Amount: 300, Method: "Bar", Category: "Fest" }),
   ],
 });
 
@@ -91,7 +95,8 @@ try {
   assert.match(await row(ownWords[1]).innerText(), /Ausgabe[\s\S]*Überweisung/);
   assert.equal(await table.getByText("Speichern", { exact: true }).count(), 0, "A description was translated.");
   assert.equal(await table.getByText("Fassung 7", { exact: true }).count(), 0, "A description was translated.");
-  assert.match(await table.locator("tfoot").innerText(), /Summen der 2 angezeigten Einträge/);
+  assert.equal(await row(ownWords[2]).count(), 1, "A description was translated.");
+  assert.match(await table.locator("tfoot").innerText(), /Summen der 3 angezeigten Einträge/);
   await page.getByRole("button", { name: "Buchung erfassen", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("heading", { name: "Buchung erfassen", exact: true }).waitFor();
@@ -110,12 +115,19 @@ try {
   await control.click();
   await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
   assert.match(await row(ownWords[0]).innerText(), /Income[\s\S]*Cash/);
-  assert.match(await table.locator("tfoot").innerText(), /Totals of the 2 entries shown/);
+  assert.match(await table.locator("tfoot").innerText(), /Totals of the 3 entries shown/);
   await control.click();
   await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Navigation umschalten", exact: true }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "German cashbook at phone width");
+  // The date heading stays in view as the sort control once the other headings are hidden.
+  const sort = table.getByRole("button", { name: /^Datum, / });
+  assert.ok(await sort.isVisible(), "The journal needs a visible sort control at phone width.");
+  const dates = () => table.locator("tbody tr td:first-child").allInnerTexts();
+  const shown = await dates();
+  await sort.click();
+  assert.deepEqual(await dates(), [...shown].reverse());
   for (const [key, title] of [
     ["Übersicht", "Finanzübersicht"],
     ["Perioden", "Abschluss"],
@@ -126,6 +138,35 @@ try {
     await settled();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), title + " at phone width");
   }
+  // Stacked table cells take their caption from an attribute, which follows the language too.
+  const caption = (label) =>
+    page.locator('.recon td[data-label="' + label + '"]').first().evaluate((cell) => getComputedStyle(cell, "::before").content);
+  assert.equal(await caption("Buchbestand"), '"Buchbestand"');
+  // The narrowest phones wrap the bar; the navigation still opens below it and nothing scrolls sideways.
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.locator("#menu-toggle").click();
+  const [barEnd, drawerStart] = await page.evaluate(() => [
+    document.querySelector(".topbar").getBoundingClientRect().bottom,
+    document.querySelector("#sidebar").getBoundingClientRect().top,
+  ]);
+  assert.ok(Math.abs(drawerStart - barEnd) < 1, "The navigation opens " + (barEnd - drawerStart) + "px above the end of the bar.");
+  await page.locator("#menu-toggle").click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Closing at 320px");
+
+  // An empty journal offers to clear filters only while a search or filter is active.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator("#fiscal-switch summary").click();
+  await page.locator('#fiscal-switch [data-fiscal="' + idle.ID + '"]').click();
+  await settled();
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
+  const search = page.getByLabel("Nach Bezeichnung oder Kategorie suchen");
+  await search.fill("Miete");
+  await search.press("Enter");
+  await page.getByText("In diesem Arbeitsbereich passt nichts zu Suche und Filtern.", { exact: true }).waitFor();
+  await page.locator('[data-clear-filter="filter"]').click();
+  await page.getByText("Keine Einträge.", { exact: true }).waitFor();
+  assert.equal(await page.locator("[data-clear-filter]").count(), 0, "Nothing is left to clear once the search is removed.");
 
   assert.deepEqual(errors, []);
   console.log("PASS German by default, language switch in place, stored choice and untouched descriptions");

@@ -7,7 +7,8 @@
 import german from "./i18n-de.json" with { type: "json" };
 
 const storageKey = "bonfire-language";
-const readable = ["aria-label", "placeholder", "title", "alt"];
+// "data-label" is the caption a table cell shows once narrow screens stack the rows.
+const readable = ["aria-label", "placeholder", "title", "alt", "data-label"];
 // Text inside these elements is data or code, never interface wording.
 const untranslated =
   '[translate="no"], script, style, textarea, pre, code, svg, [contenteditable]';

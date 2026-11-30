@@ -12,14 +12,15 @@ function difference(cents) {
     icon("TriangleAlert") + (cents < 0 ? "Shortfall" : "Surplus") + "</span>";
 }
 function reconciliation(balance) {
-  const line = (label, book, actual, diff, tag = "td") =>
-    "<tr><th scope=\"row\">" + esc(label) + "</th><" + tag + ' class="num" data-label="Book balance">' + amount(book) + "</" + tag + "><" + tag +
+  // The heading is markup: interface wording, or an account name marked as the user's.
+  const line = (heading, book, actual, diff, tag = "td") =>
+    "<tr><th scope=\"row\">" + heading + "</th><" + tag + ' class="num" data-label="Book balance">' + amount(book) + "</" + tag + "><" + tag +
     ' class="num" data-label="Actual balance">' + amount(actual, "Not recorded") + "</" + tag + "><" + tag +
     ' class="num" data-label="Difference">' + difference(diff) + "</" + tag + "></tr>";
   const lines = balance.account_lines || [];
   return '<div class="recon"><table><thead><tr><th scope="col">' + (lines.length ? "Account" : "Scope") +
     '</th><th scope="col" class="num">Book balance</th><th scope="col" class="num">Actual balance</th><th scope="col" class="num">Difference</th></tr></thead><tbody>' +
-    lines.map(a => line(a.label, a.theoretical_cents, a.actual_cents, a.difference_cents)).join("") +
+    lines.map(a => line(a.account_id ? own(a.label) : esc(a.label), a.theoretical_cents, a.actual_cents, a.difference_cents)).join("") +
     (lines.length ? "</tbody><tfoot>" : "") +
     line(lines.length ? "Total" : "All balances", balance.book_balance_cents, balance.actual_closing_cents, balance.difference_cents) +
     (lines.length ? "</tfoot>" : "</tbody>") + "</table></div>";

@@ -2197,10 +2197,11 @@ body.auth-screen {
     display: none;
     position: fixed;
     z-index: 5;
-    top: 56px;
+    /* The bar grows when its trail wraps; the script keeps --bar-height at its real height. */
+    top: var(--bar-height, 59px);
     left: 0;
     width: min(288px, 86vw);
-    height: calc(100dvh - 56px);
+    height: calc(100dvh - var(--bar-height, 59px));
     box-shadow: 12px 10px 24px rgb(16 20 28 / 22%);
   }
   .menu-open aside {
@@ -2436,6 +2437,7 @@ body.auth-screen {
     flex-direction: column;
     align-items: flex-start;
     text-align: left;
+    white-space: normal;
   }
   .contact-list td.num:empty {
     display: none;
@@ -2444,6 +2446,37 @@ body.auth-screen {
     content: attr(data-label);
     color: var(--muted);
     font-size: 12.5px;
+  }
+  /* The date heading stays in view: it is the journal's only sort control. */
+  .journal thead {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .journal thead tr {
+    display: flex;
+    justify-content: flex-end;
+    border-bottom: 1px solid var(--line);
+  }
+  .journal thead th {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .journal thead th:not(:first-child) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .journal thead .sort {
+    min-height: 44px;
+    padding: 0 2px;
+    color: var(--link);
   }
   .journal tbody tr {
     grid-template-areas: "name amount" "date method" "kind kind" "actions actions";
@@ -2523,6 +2556,19 @@ body.auth-screen {
   }
   .wallet-table tr:has(.group-row) th[scope="row"] {
     font-size: 12.5px;
+  }
+}
+/* The narrowest phones: the bar keeps its room for the trail and the controls. */
+@media (max-width: 360px) {
+  .topbar .station {
+    display: none;
+  }
+  .topbar #connection .connection-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 @media (prefers-reduced-motion: no-preference) {

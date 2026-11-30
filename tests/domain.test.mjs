@@ -39,9 +39,11 @@ test("subtotal returns count cash leaving the group across distinct wallet cutof
   ]);
   const figures = label => html.split('scope="row">'+label+'</th>')[1].split('</tr>')[0]
     .match(/€\s*[\d,.]+/g).map(v=>v.replace(/\s/g,""));
-  assert.deepEqual(figures("a"),["€50,00","€15,00","€35,00"]);
-  assert.deepEqual(figures("b"),["€40,00","€0,00","€40,00"]);
-  for(const group of ["Bar · Main","All wallets"]) assert.deepEqual(figures(group),["€90,00","€5,00","€75,00"]);
+  // Names the brigade chose are marked as its own wording; the table's own headings are not.
+  const mine = name => '<span translate="no">'+name+'</span>';
+  assert.deepEqual(figures(mine("a")),["€50,00","€15,00","€35,00"]);
+  assert.deepEqual(figures(mine("b")),["€40,00","€0,00","€40,00"]);
+  for(const group of ["Bar · "+mine("Main"),"All wallets"]) assert.deepEqual(figures(group),["€90,00","€5,00","€75,00"]);
 });
 test("posting dates respect a cross-calendar workspace and balance boundaries", () => {
   const scope = {Starts: "2025-11-01", Ends: "2026-09-30"};
@@ -114,7 +116,7 @@ test("Börsen einer Bar ergeben nur bei vollständiger Zählung eine Barsumme", 
   ];
   const barRow = (rows) =>
     walletTable(rows).match(
-      /<tr><th scope="row">Bar · Getränke[\s\S]*?<\/tr>/,
+      /<tr><th scope="row">Bar · <span translate="no">Getränke<\/span>[\s\S]*?<\/tr>/,
     )[0];
   assert.match(barRow(entries), /55,00/);
   assert.match(barRow(entries), /Pending/);

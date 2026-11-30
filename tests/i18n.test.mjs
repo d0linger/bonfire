@@ -3,6 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { catalogue } from "../ops/i18n-catalogue.mjs";
 import { createTranslator } from "../web/i18n.js";
+import { described, named, own } from "../web/workplace.js";
 
 const read = async (path) => readFile(new URL(path, import.meta.url), "utf8");
 const german = JSON.parse(await read("../web/i18n-de.json"));
@@ -65,4 +66,23 @@ test("the user's own words and plain figures stay as written", () => {
   for (const text of ["Event Technik", "Event Technik Miete 2026", "Version neu", "Revision Feuerlöscher"])
     assert.equal(translate(text), text);
   assert.equal(translate("Version 7"), "Fassung 7");
+});
+
+test("names and descriptions are marked by where they come from, not by what they say", () => {
+  const mine = (text) => '<span translate="no">' + text + "</span>";
+  assert.equal(own("R&D <North>"), mine("R&amp;D &lt;North&gt;"));
+  assert.equal(own(""), "");
+  assert.equal(own(null), "");
+  // A wallet someone calls "Opening count" keeps that name in every language.
+  assert.equal(own("Opening count"), mine("Opening count"));
+  const row = (Kind, Label) => ({ Kind, Data: { Label } });
+  // Only the description the application itself writes for that kind of record follows the language.
+  assert.equal(described(row("count", "Opening count")), "Opening count");
+  assert.equal(described(row("income", "Opening count")), mine("Opening count"));
+  assert.equal(described(row("income", "Bar settlement Nord")), "Bar settlement Nord");
+  assert.equal(described(row("expense", "<b>Miete</b>")), mine("&lt;b&gt;Miete&lt;/b&gt;"));
+  assert.equal(described(row("contact", "Save")), mine("Save"));
+  assert.equal(named({ General: true, Name: "General cashbook" }), "General cashbook");
+  assert.equal(named({ General: false, Name: "General cashbook" }), mine("General cashbook"));
+  assert.equal(named({ General: true, Name: "Hauptkassa" }), mine("Hauptkassa"));
 });
