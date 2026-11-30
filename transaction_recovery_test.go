@@ -243,6 +243,14 @@ func TestTransactionalRecovery(t *testing.T) {
 	}
 	f.checkPeriodSource(prior.ID, true)
 	manage("period-open", period.Target, "Supplier invoice arrived late")
+	reopenID := f.value("SELECT id::text FROM audit WHERE event=$1 AND subject=$2 AND action LIKE 'Periode wieder geöffnet:%' ORDER BY id DESC LIMIT 1", ledger, period.Target)
+	detail, err := f.request(t.Context(), a.adminDecision, "/api/admin/audit/decision?id="+reopenID, nil)
+	if err != nil || detail.(map[string]string)["explanation"] != "Supplier invoice arrived late" {
+		t.Fatalf("Period reopening lost its protected explanation: %v", err)
+	}
+	if f.value("SELECT coalesce(reopened_reason,'') FROM period_closures WHERE id=$1", prior.ID) != "" {
+		t.Fatal("Period closure exposes a duplicate of the private explanation")
+	}
 	f.checkPeriodSource(prior.ID, false)
 	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"})
 	if got := f.value("SELECT closed::text FROM fiscal_years WHERE id=$1", year.ID); got != "true" {

@@ -94,13 +94,16 @@ func scheduleChanges(before, after backupSchedule) map[string]map[string]any {
 func parseBackupCron(spec string) (cron.Schedule, error) {
 	// A timezone prefix requires a following expression. Check the separator
 	// before handing settings from older workers to the cron parser.
-	if len(spec) > 256 || ((strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ")) {
+	if (strings.HasPrefix(spec, "TZ=") || strings.HasPrefix(spec, "CRON_TZ=")) && !strings.Contains(spec, " ") {
 		return nil, errors.New("invalid backup schedule")
 	}
 	return cron.ParseStandard(spec)
 }
 
 func auditCron(spec string) string {
+	if len(spec) > 256 {
+		return "***REDACTED***"
+	}
 	if spec != "" {
 		if _, err := parseBackupCron(spec); err != nil {
 			return "***REDACTED***"
@@ -139,7 +142,7 @@ func (b *backupWorker) writeScheduleAudit(ctx context.Context, change *scheduleC
 	}
 	defer c.Close(ctx)
 	_, err = c.Exec(ctx, `INSERT INTO audit(at,username,action,subject,entity_type,changes,request_id)
-		VALUES($1,$2,'UPDATE',$3,'backup_schedule',$4,$5)
+		VALUES($1,audit_stored_actor_id($2),'UPDATE',$3,'backup_schedule',$4,$5)
 		ON CONFLICT(request_id) WHERE request_id IS NOT NULL DO NOTHING`,
 		change.At, change.Actor, change.Target, change.Changes, change.ID)
 	return err
@@ -260,6 +263,10 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if q.Cron != "" {
+			if len(q.Cron) > 256 {
+				badBackup(w, "The schedule must fit in 256 bytes.")
+				return
+			}
 			schedule, err := parseBackupCron(q.Cron)
 			if err != nil || schedule.Next(backupNow().In(time.Local)).IsZero() {
 				badBackup(w, "Enter a valid schedule with a future occurrence.")
@@ -545,7 +552,7 @@ func (b *backupWorker) tick() {
 			}
 			q = backupCommand{Action: "probe", Target: "local", Name: files[0].Name}
 		}
-		_ = b.startIfDue(q, "System", target)
+		_ = b.startIfDue(q, "service/system", target)
 		return
 	}
 }

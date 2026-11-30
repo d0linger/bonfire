@@ -357,7 +357,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}
 		}
-		rows, err := tx.Query(ctx, `SELECT a.at::text,audit_actor_id(a.username) AS username,a.action,
+		rows, err := tx.Query(ctx, `SELECT a.at::text,audit_stored_actor_id(a.username) AS username,a.action,
 			CASE WHEN a.action='Nachdruck' THEN `+auditPrintSubject+` ELSE a.subject END AS subject,
 			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
 			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a

@@ -404,7 +404,7 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 			return errors.Join(errRestoreUnconfirmed, err)
 		}
 		defer dest.Close(ctx)
-		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", j.User, j.FallbackDB); err != nil {
+		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT audit_stored_actor_id($1),'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", j.User, j.FallbackDB); err != nil {
 			return errors.Join(errRestoredPending, err)
 		}
 	}
