@@ -1,7 +1,14 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,6 +147,7 @@ func TestJournalActorsMapToLegacyIdentities(t *testing.T) {
 // The derived mode must never be weaker than what pgx resolves for the same
 // connection string, whichever way it is written.
 func TestBackupTLSIsNeverWeakerThanTheWorker(t *testing.T) {
+	ca := writeSyntheticCA(t)
 	saved := systemCABundles
 	bundle := t.TempDir() + "/ca-bundle.crt"
 	if err := os.WriteFile(bundle, []byte("synthetic"), 0o600); err != nil {
@@ -159,6 +167,8 @@ func TestBackupTLSIsNeverWeakerThanTheWorker(t *testing.T) {
 		{"postgres://u@db/x?sslrootcert=system", "", true},
 		{"host=db sslmode=verify-full", "", true},
 		{"postgres://u@db/x?sslmode=require", "verify-full", true},
+		{"postgres://u@db/x?sslmode=require&sslrootcert=" + ca, "", true},
+		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=" + ca, "require", true},
 		{"postgres://u@db/x?sslmode=verify-full", "require", false},
 		{"postgres://u@db/x?sslmode=require", "disable", false},
 	} {
@@ -179,5 +189,59 @@ func TestBackupTLSIsNeverWeakerThanTheWorker(t *testing.T) {
 		if err = checkBackupTLS(cfg, env); (err == nil) != tc.ok {
 			t.Errorf("%s override %q: check returned %v", tc.url, tc.override, err)
 		}
+	}
+}
+
+// writeSyntheticCA creates a self-signed CA certificate that pgx can load.
+func writeSyntheticCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	if err = os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(path)
+}
+
+// The default certificate files come from $HOME, as in pgconn, and the client
+// pair is used only when both files exist.
+func TestBackupToolsUseHomeCertificateDefaults(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if clientHomeDir() != home {
+		t.Fatalf("home directory %q does not follow $HOME", clientHomeDir())
+	}
+	dir := filepath.Join(home, ".postgresql")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"root.crt", "postgresql.crt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := func(string) string { return "" }
+	env, err := backupClientTLS("postgres://u@db/x?sslmode=verify-full", home, none)
+	want := "PGSSLMODE=verify-full PGSSLROOTCERT=" + filepath.Join(dir, "root.crt")
+	if got := strings.Join(env, " "); err != nil || got != want {
+		t.Fatalf("a client certificate without its key was used: %q, %v", got, err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "postgresql.key"), []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, err = backupClientTLS("postgres://u@db/x?sslmode=verify-full", home, none)
+	if got := strings.Join(env, " "); err != nil || !strings.Contains(got, "PGSSLCERT="+filepath.Join(dir, "postgresql.crt")) || !strings.Contains(got, "PGSSLKEY="+filepath.Join(dir, "postgresql.key")) {
+		t.Fatalf("the default client pair was not used: %q, %v", got, err)
 	}
 }

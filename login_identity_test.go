@@ -148,7 +148,9 @@ func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := <-done; err == nil {
-		t.Fatal("a wrong password was accepted")
+	err := <-done
+	var p problem
+	if !errors.As(err, &p) || p.code != 401 {
+		t.Fatalf("wrong password returned %v", err)
 	}
 }

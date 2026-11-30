@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -605,11 +604,15 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) ([]st
 		_, err := os.Stat(path)
 		return path != "" && err == nil
 	}
+	// As pgconn's defaults: root.crt alone, the client pair only when both exist.
 	if home != "" {
-		for name, file := range map[string]string{"PGSSLROOTCERT": "root.crt", "PGSSLCERT": "postgresql.crt", "PGSSLKEY": "postgresql.key"} {
-			if path := filepath.Join(home, ".postgresql", file); values[name] == "" && exists(path) {
-				values[name] = path
-			}
+		dir := filepath.Join(home, ".postgresql")
+		if root := filepath.Join(dir, "root.crt"); values["PGSSLROOTCERT"] == "" && exists(root) {
+			values["PGSSLROOTCERT"] = root
+		}
+		cert, key := filepath.Join(dir, "postgresql.crt"), filepath.Join(dir, "postgresql.key")
+		if values["PGSSLCERT"] == "" && values["PGSSLKEY"] == "" && exists(cert) && exists(key) {
+			values["PGSSLCERT"], values["PGSSLKEY"] = cert, key
 		}
 	}
 	// libpq accepts "system" only with verify-full. For CA-only verification
@@ -644,11 +647,18 @@ var backupTLSStrength = map[string]int{"disable": 0, "allow": 1, "prefer": 2, "r
 // for the worker's own connection. Whatever way the connection string is
 // written, the tools must not be weaker than the worker.
 func checkBackupTLS(cfg *pgx.ConnConfig, env []string) error {
-	mode := ""
+	mode, root := "", ""
 	for _, v := range env {
 		if m, ok := strings.CutPrefix(v, "PGSSLMODE="); ok {
 			mode = m
 		}
+		if r, ok := strings.CutPrefix(v, "PGSSLROOTCERT="); ok {
+			root = r
+		}
+	}
+	// libpq and pgx both verify the CA for require when a root certificate is set.
+	if mode == "require" && root != "" {
+		mode = "verify-ca"
 	}
 	plainFallback, tlsFallback := false, false
 	for _, f := range cfg.Fallbacks {
@@ -679,12 +689,9 @@ func checkBackupTLS(cfg *pgx.ConnConfig, env []string) error {
 	return nil
 }
 
-// clientHomeDir finds the ~/.postgresql directory the way pgconn does: from the
-// account database first, then $HOME.
+// clientHomeDir finds the ~/.postgresql directory the way pgconn v5.13 does:
+// from $HOME through os.UserHomeDir, not from the account database.
 func clientHomeDir() string {
-	if u, err := user.Current(); err == nil && u.HomeDir != "" {
-		return u.HomeDir
-	}
 	home, _ := os.UserHomeDir()
 	return home
 }
