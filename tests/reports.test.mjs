@@ -5,7 +5,8 @@ import addFormats from "ajv-formats";
 import schemas from "../web/variants.json" with { type: "json" };
 import { closure, exportContext, invoiceReference } from "../web/context.js";
 import { denominationNeeds, eur, summary } from "../web/domain.js";
-import { overview } from "../web/workplace.js";
+import { balanceStrip, overview, walletTable } from "../web/workplace.js";
+import { closingChecklist, closingVerdict } from "../web/closing.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { tablesFor } from "../web/layouts.js";
@@ -350,4 +351,53 @@ test("equal and opposite postings require a new same-day observation", () => {
   values[2].Data.Date = "2026-06-10";
   delete values[2].Data.BalanceOrder;
   assert.equal(closure(values,false,true)["report.export_set"].completeness_status,"incomplete");
+});
+
+test("the cashbook strip repeats the overview figures and keeps an unknown balance apart from zero", () => {
+  const ledger = { Name: "Practice cashbook", General: true, Accounts: false, Starts: "2026-01-01", Ends: "2026-12-31" };
+  const records = [
+    row("opening", { Label: "Opening", Amount: 10000, Date: ledger.Starts }),
+    row("income", { Label: "Receipt", Amount: 5000, Date: "2026-02-01" }),
+    row("expense", { Label: "Purchase", Amount: 1250, Date: "2026-02-02" }),
+    row("sponsorship", { Label: "Receivable without cash effect", Amount: 7000, Date: "2026-02-03" }),
+  ];
+  const strip = balanceStrip(ledger, records);
+  for (const [title, cents] of [["Opening balance", 10000], ["Income", 5000], ["Expenses", 1250], ["Book balance", 13750]])
+    assert.ok(strip.includes("<dt>" + title + "</dt><dd>" + eur(cents) + "</dd>"), title);
+  assert.ok(overview(ledger, records, 0, 0, true).includes("<span>Book balance</span><strong>" + eur(13750) + "</strong>"));
+  const unopened = balanceStrip(ledger, records.slice(1));
+  assert.ok(unopened.includes('<dt>Book balance</dt><dd><span class="unknown">Pending</span></dd>'));
+  assert.ok(unopened.includes('<dt>Opening balance</dt><dd><span class="unknown">Pending</span></dd>'));
+  assert.ok(!unopened.includes(eur(0)));
+});
+
+test("the closing reconciliation calls only a recorded zero difference balanced", () => {
+  const event = { Name: "Practice cashbook", General: true, Accounts: false, Starts: "2026-01-01", Ends: "2026-12-31" };
+  const opening = row("opening", { Label: "Opening", Amount: 10000, Date: event.Starts, BalanceOrder: "1" });
+  const actual = (Amount) => row("actual", { Label: "Counted", Amount, Date: event.Ends, BalanceOrder: "2" });
+  const render = (entries) => closingChecklist({ event, closed: false }, entries, "2026", "", true, true);
+  const missing = render([opening]);
+  assert.ok(missing.includes('data-label="Actual balance"><span class="unknown">Not recorded</span>'));
+  assert.ok(missing.includes('data-label="Difference"><span class="unknown">Pending</span>'));
+  assert.ok(!missing.includes("Balanced"));
+  assert.match(render([opening, actual(10000)]), /data-label="Difference">[^<]*0,00 <span class="st ok">.*Balanced/);
+  const short = render([opening, actual(9000)]);
+  assert.ok(short.includes("Shortfall") && !short.includes("Balanced"));
+  const balanced = closure([opening, actual(10000)], false, false)["report.closing"];
+  assert.match(closingVerdict([], balanced), /No blocking checks/);
+  const blocked = closingVerdict([{ Area: "payments", Message: "Resolve outstanding receivables first." }], balanced);
+  assert.match(blocked, /Closing is not possible yet: 1 blocking check</);
+  assert.ok(blocked.includes("A balanced total does not replace the other checks."));
+});
+
+test("the wallet table names wallets whose closing count is missing while others are counted", () => {
+  const wallet = (id) => row("wallet", { Label: "Wallet " + id }, id);
+  const closing = (id) => ({ Kind: "count", Data: { Wallet: id, Phase: "Ende", Amount: 5000, Date: "2026-06-01" } });
+  assert.ok(
+    walletTable([wallet("a"), wallet("b"), closing("a")]).includes(
+      "Closing count pending for 1 of 2 wallets:</strong> Wallet b.",
+    ),
+  );
+  assert.doesNotMatch(walletTable([wallet("a"), wallet("b")]), /Closing count pending/);
+  assert.doesNotMatch(walletTable([wallet("a"), wallet("b"), closing("a"), closing("b")]), /Closing count pending/);
 });

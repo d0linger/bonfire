@@ -62,6 +62,17 @@ if (
 await mkdir("dist", { recursive: true });
 await writeFile("dist/logo-original.svg", svg);
 await copyFile("node_modules/lucide/LICENSE", "dist/lucide-license.txt");
+// IBM Plex Sans ships with the application so the interface needs no font host.
+const fontRoot = "node_modules/@fontsource/ibm-plex-sans/";
+const fontFiles = ["latin", "latin-ext"].flatMap((subset) =>
+  [400, 500, 600].map(
+    (weight) => "ibm-plex-sans-" + subset + "-" + weight + "-normal.woff2",
+  ),
+);
+await mkdir("dist/fonts", { recursive: true });
+for (const file of fontFiles)
+  await copyFile(fontRoot + "files/" + file, "dist/fonts/" + file);
+await copyFile(fontRoot + "LICENSE", "dist/ibm-plex-sans-license.txt");
 const iconSizes = [32, 192, 512];
 for (const size of iconSizes) {
   const inset = 5;
@@ -154,7 +165,8 @@ await build({
   outfile: "render-original.cjs",
 });
 const files = [...staticFiles, ...iconSizes.map((n) => "icon-" + n + ".png"),
-  "app.css", "app.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg"].sort();
+  "app.css", "app.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
+  "ibm-plex-sans-license.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(await readFile("dist/" + f));
 hash.update(await readFile("web/sw.js"));

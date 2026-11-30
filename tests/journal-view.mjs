@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chromium } from "playwright";
+import AxeBuilder from "@axe-core/playwright";
+import { admin, onlineClient } from "./local-api.mjs";
+
+// The cashbook and the closing view show totals, filters and details from the records the API returns.
+const first = "2817-03-09",
+  second = "2817-03-10";
+const call = await onlineClient();
+const year = await call("years", { Name: "Journal view exercise", Starts: first, Ends: second });
+const ledger = (await call("events")).find((e) => e.Year === year.ID && e.General);
+assert.ok(ledger, "The fiscal year needs its general cashbook.");
+const route = "online?event=" + ledger.ID;
+const tag = randomUUID().slice(0, 8);
+let seq = 0;
+const rec = (Kind, Label, Data = {}) => ({
+  ID: randomUUID(),
+  Seq: ++seq,
+  Target: randomUUID(),
+  Base: 0,
+  Kind,
+  Data: { Date: first, Label: Label + " " + tag, ...Data },
+});
+const contact = rec("contact", "Synthetic sponsor", {
+  Address: "Übungsweg 1, 1111 Probeort",
+  Fields: { distinct: "Journal view fixture" },
+});
+const receipt = rec("income", "Ticket sales", { Date: second, Amount: 5000, Method: "Bar", Category: "Fest" });
+const purchase = rec("expense", "Drinks purchase", { Amount: 1250, Method: "Überweisung", Category: "Einkauf" });
+const claim = rec("sponsorship", "Banner pledge", {
+  Amount: 7000,
+  Contact: contact.Target,
+  Fields: { due: second, service: "Banner" },
+});
+await call(route, { Ops: [rec("opening", "Opening balance", { Amount: 10000 }), contact, receipt, purchase, claim] });
+const stored = (await call(route, {})).entries.length;
+
+const compact = (text) => text.replace(/\s/g, "");
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const base = process.env.BONFIRE_URL;
+  const login = await context.request.post(base + "/api/login", { headers: { Authorization: admin } });
+  assert.equal(login.status(), 200);
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  async function audit(view) {
+    const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    assert.deepEqual(
+      report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })),
+      [],
+      view,
+    );
+  }
+  await page.goto(base);
+  await page.locator("#fiscal-switch summary").click();
+  await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').click();
+  await settled();
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
+
+  // The strip repeats the overview figures for the whole workspace.
+  const figure = async (title) =>
+    compact(
+      await page
+        .locator(".stock dl > div")
+        .filter({ has: page.getByText(title, { exact: true }) })
+        .locator("dd")
+        .innerText(),
+    );
+  assert.equal(await figure("Opening balance"), "€100,00");
+  assert.equal(await figure("Income"), "€50,00");
+  assert.equal(await figure("Expenses"), "€12,50");
+  assert.equal(await figure("Book balance"), "€137,50");
+  await audit("cashbook");
+
+  const sums = async () => (await page.locator(".sums dd").allInnerTexts()).map(compact);
+  const bodyRows = page.locator(".journal tbody tr");
+  const count = () => page.locator(".journal-basis strong").innerText();
+  assert.equal(await count(), "3 entries");
+  assert.deepEqual(await sums(), ["€50,00", "€12,50", "€37,50"]);
+  // A receivable is listed, but it is not cash and stays outside the totals.
+  const pledge = page.getByRole("row").filter({ hasText: claim.Data.Label });
+  assert.equal(compact(await pledge.locator("td.outside-totals").first().innerText()), "€70,00");
+  assert.equal(await page.getByRole("row").filter({ hasText: receipt.Data.Label }).locator("td.outside-totals").count(), 0);
+  assert.deepEqual((await page.locator(".journal tfoot td.num").allInnerTexts()).map(compact), ["€50,00", "€12,50"]);
+  await page.getByText("Muted amounts, such as receivables and transfers, are listed without entering the totals.").waitFor();
+
+  // Newest first by default. The date header reverses the order.
+  const sort = page.locator('[data-act="journalSort"]');
+  assert.equal(await page.locator(".journal thead th").first().getAttribute("aria-sort"), "descending");
+  assert.match(await bodyRows.first().innerText(), /10\/03\/2817/);
+  await sort.click();
+  assert.equal(await page.locator(".journal thead th").first().getAttribute("aria-sort"), "ascending");
+  assert.match(await bodyRows.first().innerText(), /09\/03\/2817/);
+  assert.match(await bodyRows.last().innerText(), /10\/03\/2817/);
+  assert.ok(await sort.evaluate((el) => el === document.activeElement));
+  await sort.click();
+
+  // Search and further filters show removable markers and change the totals with the list.
+  const filterButton = page.locator("#filter").getByRole("button", { name: "Filter", exact: true });
+  const searchMarker = page.getByRole("button", { name: /^Remove filter – Search/ });
+  await page.locator("#filter [name=filter]").fill(receipt.Data.Label);
+  await filterButton.click();
+  await searchMarker.waitFor();
+  assert.equal(await count(), "1 entry");
+  assert.deepEqual(await sums(), ["€50,00", "€0,00", "€50,00"]);
+  assert.equal(await page.locator(".journal-note").count(), 0);
+  await page.locator(".filter-box summary").click();
+  await page.locator("#filter [name=method]").selectOption("Überweisung");
+  await filterButton.click();
+  await page.getByText("No entries.", { exact: true }).waitFor();
+  assert.deepEqual(await sums(), ["€0,00", "€0,00", "€0,00"]);
+  assert.equal(await page.getByRole("button", { name: "Clear all filters", exact: true }).count(), 2);
+  await searchMarker.click();
+  await page.getByRole("button", { name: "Remove filter – Payment method: Bank transfer", exact: true }).waitFor();
+  assert.equal(await count(), "1 entry");
+  assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
+  assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
+  assert.deepEqual(await sums(), ["€0,00", "€12,50", "-€12,50"]);
+  await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
+  assert.equal(await count(), "3 entries");
+  assert.equal(await page.locator(".chips").count(), 0);
+
+  // Details open beside the journal. Entry forms keep their own dialog.
+  const editor = page.locator("#entry-dialog");
+  await page.locator('[data-booking-detail="' + receipt.Target + '"]').click();
+  const details = page.getByRole("dialog", { name: "Booking details" });
+  await details.waitFor();
+  assert.ok(await editor.evaluate((el) => el.classList.contains("detail-drawer")));
+  assert.equal(compact(await details.locator(".booking-amount").innerText()), "€50,00Income·Cash");
+  const panel = await editor.boundingBox();
+  assert.ok(Math.abs(panel.x + panel.width - 1440) < 2 && panel.height >= 899, "The details span the right edge.");
+  await audit("booking details");
+  await details.getByRole("button", { name: "Back to entries", exact: true }).click();
+  await details.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Record transaction", exact: true }).click();
+  await page.getByRole("dialog", { name: "Record transaction" }).waitFor();
+  assert.equal(await editor.evaluate((el) => el.classList.contains("detail-drawer")), false);
+  await page.keyboard.press("Escape");
+
+  // At phone width nothing scrolls sideways, amounts stay visible and the save action stays in view.
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  for (const [row, amount] of [[receipt, "€50,00"], [purchase, "−€12,50"], [claim, "€70,00"]]) {
+    const cell = page.getByRole("row").filter({ hasText: row.Data.Label }).locator("td.amount:not(:empty)");
+    assert.ok(await cell.isVisible());
+    assert.equal(compact(await cell.innerText()), amount);
+  }
+  await audit("cashbook at phone width");
+  await page.getByRole("button", { name: "Record transaction", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Record transaction" });
+  const save = await form.getByRole("button", { name: "Save", exact: true }).boundingBox();
+  assert.ok(save.y >= 0 && save.y + save.height <= 844, "The save action stays inside the viewport.");
+  const fields = await form.locator(".form-body").boundingBox();
+  assert.ok(fields.y + fields.height <= save.y + 1, "The fields end above the action bar.");
+  await page.keyboard.press("Escape");
+
+  assert.equal((await call(route, {})).entries.length, stored, "Viewing and filtering must not write records.");
+
+  // Closing: an unknown actual balance is not a zero difference, and a balanced total does not hide open checks.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.locator('nav [data-page="Perioden"]').click();
+  const verdict = page.locator("#closing-verdict");
+  await verdict.getByText(/Closing is not possible yet: \d+ blocking checks?/).waitFor();
+  const recon = page.locator(".recon");
+  const value = (label) => recon.locator('td[data-label="' + label + '"]').innerText();
+  assert.equal(compact(await value("Book balance")), "€137,50");
+  assert.equal(await value("Actual balance"), "Not recorded");
+  assert.equal(await value("Difference"), "Pending");
+  assert.equal(await recon.locator(".st").count(), 0, "No balance label without a recorded actual balance.");
+  await audit("closing");
+  await call(route, { Ops: [rec("actual", "Counted balance", { Date: second, Amount: 13750 })] });
+  await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
+  await recon.getByText("Balanced", { exact: true }).waitFor();
+  assert.equal(compact(await value("Actual balance")), "€137,50");
+  await verdict.getByText(/Closing is not possible yet/).waitFor();
+  await verdict
+    .getByText("Book balance and actual balance agree. A balanced total does not replace the other checks.")
+    .waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await audit("closing at phone width");
+
+  assert.deepEqual(errors, []);
+  console.log("PASS cashbook totals, filters, sorting, details, closing reconciliation and phone layouts match the stored records");
+} finally {
+  await browser.close();
+}

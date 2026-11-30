@@ -1,5 +1,5 @@
 import { eur, financialLabel, summary, types } from "./domain.js";
-import { dat, esc } from "./workplace.js";
+import { dat, esc, flowAmount } from "./workplace.js";
 
 export const isImportedBooking = (r) => r?.ID.startsWith("import:") && ["income", "expense"].includes(r.Kind);
 
@@ -42,7 +42,8 @@ export function bookingDetail(row, entries, event, workspace) {
   const linked = lookup.get(v.Reference);
   const allocations = Object.entries(v.Allocations || {}).map(([id, n]) =>
     (lookup.get(id)?.Data.Label || "Linked entry") + " · " + eur(n));
-  return "<p><strong>" + esc(v.Label) + '</strong></p><dl class="booking-facts">' +
+  return "<p><strong>" + esc(v.Label) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
+    esc([types[row.Kind], v.Method && financialLabel(v.Method)].filter(Boolean).join(" · ")) + '</small></p><dl class="booking-facts">' +
     pair("Date", dat(v.Date)) + pair("Transaction", types[row.Kind]) + pair("Amount", eur(v.Amount)) +
     pair("Net receipts less payments", eur(effect.ear)) + pair("Effect on result", eur(effect.result)) +
     pair("Source workspace", workspace) + pair("Category", v.Category) +

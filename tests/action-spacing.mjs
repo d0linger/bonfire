@@ -162,7 +162,8 @@ try {
   );
   await nav("Kontakte");
   const label = "Prüfkontakt " + randomUUID().slice(0, 8);
-  await page.locator(".filter-box summary").click();
+  // The search field is part of the toolbar. Only booking lists have further filters.
+  assert.equal(await page.locator(".filter-box").count(), 0);
   await page.locator("#filter input").fill(label);
   await page.locator("#filter button").click();
   await page.getByText("No entries.", { exact: true }).waitFor();

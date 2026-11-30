@@ -28,6 +28,10 @@ import {
   Activity,
   ChevronDown,
   Check,
+  X,
+  ArrowDown,
+  ArrowUp,
+  TriangleAlert,
 } from "lucide";
 import { closure } from "./context.js";
 import {
@@ -73,6 +77,10 @@ const shapes = {
   Activity,
   ChevronDown,
   Check,
+  X,
+  ArrowDown,
+  ArrowUp,
+  TriangleAlert,
 };
 export function icon(name) {
   return (
@@ -418,7 +426,9 @@ export function walletTable(rows, actions = "") {
     if (!groupsByBar.has(bar)) groupsByBar.set(bar, []);
     groupsByBar.get(bar).push(w);
   }
-  function subtotal(label, group, overall = false) {
+  // A value that is not known yet must not read like an amount.
+  const open = (text) => '<span class="unknown">' + text + "</span>";
+  function subtotal(label, group, overall = false, level = "") {
     function balance(phase) {
       const status = (r) =>
         phase === "Ende" && r.Data.Status ? " · " + esc(financialLabel(r.Data.Status)) : "";
@@ -426,7 +436,7 @@ export function walletTable(rows, actions = "") {
       if (pooled)
         return overall
           ? eur(pooled.Data.Amount) + status(pooled)
-          : "Combined count only";
+          : open("Combined count only");
       const counts = group.map((w) =>
         rowsByWallet.get(w.ID).find(
           (r) =>
@@ -435,7 +445,7 @@ export function walletTable(rows, actions = "") {
             r.Data.Phase === phase,
         ),
       );
-      if (!counts.length || !counts.every(Boolean)) return "Pending";
+      if (!counts.length || !counts.every(Boolean)) return open("Pending");
       return (
         eur(counts.reduce((sum, r) => sum + r.Data.Amount, 0)) +
         (counts.length === 1 ? status(counts[0]) : "")
@@ -456,10 +466,10 @@ export function walletTable(rows, actions = "") {
         custody.returned += item.returned;
       }
     }
-    const unknown = allEnd && !overall ? "Combined count only" : "Pending";
-    let revenue = "Pending";
+    const unknown = open(allEnd && !overall ? "Combined count only" : "Pending");
+    let revenue = open("Pending");
     if (allEnd || allStart) {
-      if (!overall) revenue = "Combined count only";
+      if (!overall) revenue = open("Combined count only");
       else revenue = eur(combinedRevenue);
     } else {
       const values = group.map((w) => individualRevenue.get(w.ID));
@@ -469,23 +479,47 @@ export function walletTable(rows, actions = "") {
     return (
       '<tr><th scope="row">' +
       esc(label) +
-      '</th><td class="num">' +
+      '</th><td class="num' +
+      (level ? " " + level : "") +
+      '" data-label="Opening balance">' +
       balance("Anfang") +
-      '</td><td class="num">' +
+      '</td><td class="num" data-label="Closing count">' +
       balance("Ende") +
-      '</td><td class="num">' + (custody ? eur(custody.returned) : unknown) +
-      '</td><td class="num">' + (custody ? eur(custody.held) : unknown) +
-      '</td><td class="num">' +
+      '</td><td class="num" data-label="Returned since count">' + (custody ? eur(custody.returned) : unknown) +
+      '</td><td class="num" data-label="Still held">' + (custody ? eur(custody.held) : unknown) +
+      '</td><td class="num" data-label="Cash takings">' +
       revenue +
       "</td></tr>"
     );
   }
+  // While a settlement is in progress, name the wallets whose closing count is still missing.
+  const uncounted = allEnd
+    ? []
+    : wallets.filter(
+        (w) =>
+          !rowsByWallet
+            .get(w.ID)
+            .some((r) => r.Kind === "count" && r.Data.Wallet === w.ID && r.Data.Phase === "Ende"),
+      );
+  const pendingNote =
+    uncounted.length && uncounted.length < wallets.length
+      ? '<p class="note warn">' +
+        icon("TriangleAlert") +
+        "<span><strong>Closing count pending for " +
+        uncounted.length +
+        " of " +
+        wallets.length +
+        " wallets:</strong> " +
+        esc(uncounted.map((w) => w.Data.Label).join(", ")) +
+        ". Cash takings stay open until every closing count is recorded.</span></p>"
+      : "";
   return (
     "<section>" +
     head("Wallets") +
     (wallets.length || allStart || allEnd
-      ? '<div class="list"><table><thead><tr><th>Area</th><th class="num">Opening balance</th><th class="num">Closing count</th><th class="num">Returned since count</th><th class="num">Still held</th><th class="num">Cash takings</th></tr></thead><tbody>' +
-        subtotal("All wallets", wallets, true) +
+      ? pendingNote +
+        '<div class="list wallet-table"><table><thead><tr><th scope="col">Area</th><th scope="col" class="num">Opening balance</th><th scope="col" class="num">Closing count</th><th scope="col" class="num">Returned since count</th><th scope="col" class="num">Still held</th><th scope="col" class="num">Cash takings</th></tr></thead><tbody>' +
+        subtotal("All wallets", wallets, true, "total-row") +
         [...groupsByBar]
           .map(
             ([bar, group]) =>
@@ -495,6 +529,8 @@ export function walletTable(rows, actions = "") {
                       (rows.find((r) => r.Kind === "bar" && r.ID === bar)?.Data
                         .Label || bar),
                     group,
+                    false,
+                    "group-row",
                   )
                 : "") + group.map((w) => subtotal(w.Data.Label, [w])).join(""),
           )
@@ -502,6 +538,55 @@ export function walletTable(rows, actions = "") {
         "</tbody></table></div>"
       : '<p class="empty">No wallets recorded yet.</p>') +
     actions +
+    "</section>"
+  );
+}
+// One opening balance per account (or one in total) makes the book balance usable.
+function openingState(e, rows) {
+  const opening = rows.filter((r) => r.Kind === "opening");
+  const duplicate =
+    new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
+      .size < opening.length;
+  return {
+    opening,
+    duplicate,
+    start:
+      opening.length && !duplicate
+        ? opening.reduce((n, r) => n + r.Data.Amount, 0)
+        : null,
+  };
+}
+const figure = (value) =>
+  value == null ? '<span class="unknown">Pending</span>' : esc(eur(value));
+// The same figures as the overview, shown above the journal independent of its filters.
+export function balanceStrip(e, rows) {
+  const money = summary(rows);
+  const report = closure(rows, e.Accounts, false)["report.closing"];
+  const { duplicate, start } = openingState(e, rows);
+  const cell = (title, value, cl = "") =>
+    '<div class="' + cl + '"><dt>' + title + "</dt><dd>" + figure(value) + "</dd></div>";
+  const lines = (start == null ? [] : report.account_lines || [])
+    .map(
+      (account) =>
+        "<li><span>" +
+        esc(account.label) +
+        "</span><strong>" +
+        (account.theoretical_cents == null
+          ? '<span class="unknown">Account not assigned</span>'
+          : esc(eur(account.theoretical_cents))) +
+        "</strong></li>",
+    )
+    .join("");
+  return (
+    '<section class="stock featured" aria-label="Book balance of this workspace">' +
+    '<div class="panel-head"><h2>Book balance</h2><p class="muted">Entire workspace, independent of search and filters</p></div>' +
+    '<dl class="figures">' +
+    cell("Opening balance", start) +
+    cell("Income", money.receipts) +
+    cell("Expenses", money.paid) +
+    cell("Book balance", duplicate ? null : report.book_balance_cents, "total") +
+    "</dl>" +
+    (lines ? '<ul class="account-lines" aria-label="Book balance by account">' + lines + "</ul>" : "") +
     "</section>"
   );
 }
@@ -592,9 +677,7 @@ export function overview(
   const money = eventMode ? eventStatementSummary(rows) : summary(rows);
   const result = eventMode ? money.result : money.ear;
   const reconciliation = closure(rows, e.Accounts, false)["report.closing"];
-  const opening = rows.filter(r => r.Kind === "opening");
-  const duplicateOpening = new Set(opening.map(r => e.Accounts ? r.Data.Account || "" : "total")).size < opening.length;
-  const start = opening.length && !duplicateOpening ? opening.reduce((n, r) => n + r.Data.Amount, 0) : null;
+  const { opening, duplicate: duplicateOpening, start } = openingState(e, rows);
   let openingText = "Opening balance recorded";
   if (duplicateOpening) openingText = "Multiple opening balances · Check the period";
   else if (!opening.length) openingText = canAddOpening
