@@ -248,6 +248,8 @@ func (f *transactionFixture) checkBackupDB() {
 		if _, err = dest.Exec(ctx, "CREATE TABLE audit(username text,action text,subject text)"); err != nil {
 			t.Fatal(err)
 		}
+		// A journal from an older worker names its operational actor directly.
+		j.User = "Operator"
 		for i := 0; i < 2; i++ {
 			writeJournal(j)
 			if err = w.recoverSwap(ctx, frozen); err != nil {
@@ -258,7 +260,7 @@ func (f *transactionFixture) checkBackupDB() {
 			}
 		}
 		var audits int
-		if err = dest.QueryRow(ctx, "SELECT count(*) FROM audit WHERE username='exercise' AND subject='old_test'").Scan(&audits); err != nil || audits != 1 {
+		if err = dest.QueryRow(ctx, "SELECT count(*) FROM audit WHERE username='legacy/Operator' AND subject='old_test'").Scan(&audits); err != nil || audits != 1 {
 			t.Fatalf("recovery audit must be idempotent: %d, %v", audits, err)
 		}
 	})

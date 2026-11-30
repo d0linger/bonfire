@@ -367,6 +367,15 @@ func retainIssuedNumbers(ctx context.Context, frozen *pgx.Conn, staged factorExe
 var errRestoreUnconfirmed = errors.New("restored database connection unconfirmed")
 var errRestoredPending = errors.New("restore committed with pending recovery bookkeeping")
 
+// storedJournalActor maps the operational names that older workers wrote to
+// swap journals to their legacy audit identities.
+func storedJournalActor(actor string) string {
+	if actor == "System" || actor == "Operator" {
+		return "legacy/" + actor
+	}
+	return actor
+}
+
 func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 	// Startup and replacement connections must serialize journal recovery with live jobs.
 	var locked bool
@@ -404,7 +413,9 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 			return errors.Join(errRestoreUnconfirmed, err)
 		}
 		defer dest.Close(ctx)
-		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT audit_stored_actor_id($1),'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", j.User, j.FallbackDB); err != nil {
+		// The restored database may predate migration 041, so map journal
+		// actors from older workers here instead of in a database function.
+		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", storedJournalActor(j.User), j.FallbackDB); err != nil {
 			return errors.Join(errRestoredPending, err)
 		}
 	}
