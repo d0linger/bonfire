@@ -62,4 +62,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT UPDATE(outcome) ON operations TO bonfire_runtime;
  GRANT UPDATE(reopened_at,reopened_by,reopened_reason) ON period_closures TO bonfire_runtime;
  GRANT INSERT ON entry_removals TO bonfire_runtime;
- GRANT DELETE ON sessions,recovery_codes,grants_event TO bonfire_runtime;`
+ GRANT DELETE ON sessions,recovery_codes,grants_event TO bonfire_runtime;
+ REVOKE SELECT ON decision_evidence FROM bonfire_runtime;
+ GRANT SELECT(audit_id) ON decision_evidence TO bonfire_runtime;
+ GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) TO bonfire_runtime;`

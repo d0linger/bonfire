@@ -272,6 +272,11 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		"SELECT NOT has_any_column_privilege('bonfire_runtime','public.audit','UPDATE') AND NOT has_table_privilege('bonfire_runtime','public.audit','DELETE')")
 	check("Runtime role can directly create a trusted field diff",
 		"SELECT NOT has_column_privilege('bonfire_runtime','public.audit','changes','INSERT') AND NOT has_column_privilege('bonfire_runtime','public.audit','entity_type','INSERT')")
+	check("Runtime role can read plaintext decision evidence outside the audited disclosure",
+		`SELECT NOT has_column_privilege('bonfire_runtime','public.decision_evidence','explanation','SELECT')
+		    AND has_column_privilege('bonfire_runtime','public.decision_evidence','audit_id','SELECT')
+		    AND has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')`)
 	// Hash modified in-memory records. Never edit an existing audit row to
 	// verify that its structured evidence participates in the seal.
 	exec("SET CONSTRAINTS audit_seal IMMEDIATE")
