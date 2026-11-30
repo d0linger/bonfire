@@ -47,6 +47,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT UPDATE ON entries,events,devices,directory TO bonfire_runtime;
  GRANT UPDATE(name,starts,ends,closed) ON fiscal_years TO bonfire_runtime;
  GRANT INSERT,UPDATE,DELETE ON login_attempt_windows TO bonfire_runtime;
+ GRANT INSERT,UPDATE,DELETE ON otp_failures TO bonfire_runtime;
  GRANT INSERT,UPDATE ON fire_accounts,fire_year_counts TO bonfire_runtime;
  GRANT INSERT ON fire_account_links TO bonfire_runtime;
  GRANT INSERT,UPDATE ON wallet_catalog TO bonfire_runtime;

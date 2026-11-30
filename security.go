@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -258,7 +259,40 @@ type factorExecutor interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
+// verifyCode checks a code under the account's second-factor failure budget.
+// The budget lives in the limiter pool, so it survives the caller's rollback.
 func (a *app) verifyCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
+	key := hash("otp|" + name)
+	var allowed bool
+	if err := a.loginLimits.QueryRow(ctx, "SELECT otp_attempt_allowed($1)", key).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return problem{429, "Too many second-factor attempts. Try again later."}
+	}
+	err := a.checkCode(ctx, db, name, secret, code)
+	var p problem
+	if errors.As(err, &p) && p.code == 401 {
+		var locked *time.Time
+		if e := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure($1)", key).Scan(&locked); e != nil {
+			return e
+		}
+		if locked != nil {
+			// Administrators see the lock in the audit log. It commits on its own.
+			log.Printf("Second factor locked until %s after repeated failures", locked.UTC().Format(time.RFC3339))
+			if _, e := a.loginLimits.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Zweiter Faktor vorübergehend gesperrt',$1)", name); e != nil {
+				return e
+			}
+		}
+		return err
+	}
+	if err == nil {
+		_, err = a.loginLimits.Exec(ctx, "SELECT clear_otp_failures($1)", key)
+	}
+	return err
+}
+
+func (a *app) checkCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
 	secret, err := a.totp.open(name, "active", secret)
 	if err != nil {
 		return err

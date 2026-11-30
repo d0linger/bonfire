@@ -222,7 +222,7 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		      AND t.tgtype=29 AND t.tgenabled IN ('O','A'))`, []string{
 		"audit", "audit_seals", "audit_chain_heads", "migrations", "backup_installation",
 		"journal_history", "price_history", "decision_evidence", // Append-only evidence, covered by its parent's seal.
-		"login_attempt_windows", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",
+		"login_attempt_windows", "otp_failures", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",
 	}).Scan(&uncovered)
 	if err != nil || len(uncovered) != 0 {
 		t.Fatalf("Tables without classified audit coverage: %v (query error: %v)", uncovered, err)

@@ -163,7 +163,7 @@ func (a *app) verifySelfPassword(ctx context.Context, tx pgx.Tx, u selfAccount, 
 	if u.OTP != nil {
 		if err := a.verifyCode(ctx, tx, u.ID, *u.OTP, strings.TrimSpace(code)); err != nil {
 			var p problem
-			if errors.As(err, &p) {
+			if errors.As(err, &p) && p.code != 429 {
 				return problem{403, "The second factor is invalid or has already been used."}
 			}
 			return err
