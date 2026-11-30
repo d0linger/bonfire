@@ -61,4 +61,8 @@ test("the user's own words and plain figures stay as written", () => {
   // An inserted name is never read as a template of its own.
   assert.equal(translate("Move to Event Technik"), "Nach Event Technik verschieben");
   assert.equal(translate("Event 4711"), "Ereignis 4711");
+  // "Event" and "Version" are German words too; only a number or code makes them interface wording.
+  for (const text of ["Event Technik", "Event Technik Miete 2026", "Version neu", "Revision Feuerlöscher"])
+    assert.equal(translate(text), text);
+  assert.equal(translate("Version 7"), "Fassung 7");
 });

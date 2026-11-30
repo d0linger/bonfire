@@ -88,8 +88,13 @@ function pinned(type) {
       const browser = await type.launch(options);
       const newContext = browser.newContext.bind(browser);
       browser.newContext = async (contextOptions) => prepare(await newContext(contextOptions));
-      // A page opened straight from the browser owns its context.
-      browser.newPage = async (contextOptions) => (await browser.newContext(contextOptions)).newPage();
+      // A page opened straight from the browser owns its context and takes it along when it closes.
+      browser.newPage = async (contextOptions) => {
+        const context = await browser.newContext(contextOptions);
+        const page = await context.newPage();
+        page.once("close", () => context.close().catch(() => {}));
+        return page;
+      };
       return browser;
     },
     async launchPersistentContext(directory, options) {

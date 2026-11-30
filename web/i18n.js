@@ -36,6 +36,8 @@ const dated = (text) =>
     (match, day, month, year) => day + ". " + months[month] + " " + year,
   );
 
+const sharedWord = /^(?:Event|Version|Revision) \{\}$/;
+
 // Builds the lookup for one dictionary. A key is either a complete phrase or a
 // template whose "{}" stand for values inserted at run time.
 export function createTranslator(dictionary) {
@@ -51,7 +53,12 @@ export function createTranslator(dictionary) {
       needle: literals
         .map((part) => part.trim())
         .reduce((longest, part) => (part.length > longest.length ? part : longest), ""),
-      match: new RegExp("^" + literals.map(escapePattern).join("(.+?)") + "$", "s"),
+      // After a word German shares with English only a number or code counts as
+      // the inserted value, so "Event Technik" stays what the person wrote.
+      match: new RegExp(
+        "^" + literals.map(escapePattern).join(sharedWord.test(source) ? "(\\S*\\d\\S*)" : "(.+?)") + "$",
+        "s",
+      ),
       target,
     });
   }
