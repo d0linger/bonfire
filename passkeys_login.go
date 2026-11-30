@@ -91,7 +91,12 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 	}
 	if change {
 		// An administrator-forced change needs the issued temporary password.
-		// A passkey alone must not choose the account's next password.
+		// A passkey alone must not choose the account's next password. The
+		// verified assertion still advances the stored counter, so clone
+		// detection keeps up with the authenticator; no session is created.
+		if err = tx.Commit(ctx); err != nil {
+			return nil, err
+		}
 		return nil, problem{403, "Sign in with the temporary password to set a new password."}
 	}
 	token, err := createAccountSession(ctx, tx, r, u.id)

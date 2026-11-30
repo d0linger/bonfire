@@ -66,4 +66,6 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT DELETE ON sessions,recovery_codes,grants_event TO bonfire_runtime;
  REVOKE SELECT ON decision_evidence FROM bonfire_runtime;
  GRANT SELECT(audit_id) ON decision_evidence TO bonfire_runtime;
- GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) TO bonfire_runtime;`
+ GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) TO bonfire_runtime;
+ REVOKE ALL ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) TO bonfire_runtime;`

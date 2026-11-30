@@ -32,7 +32,9 @@ BEGIN
     IF n < 10 THEN
         RETURN NULL;
     END IF;
-    until := clock_timestamp()+least(interval '1 hour', interval '1 minute'*power(2,(n-10)/5));
+    -- Cap the exponent first: a large count must not overflow the interval
+    -- and roll back the failure it records.
+    until := clock_timestamp()+least(interval '1 hour', interval '1 minute'*power(2,least((n-10)/5,6)));
     UPDATE public.otp_failures SET locked_until=until WHERE identity=k;
     INSERT INTO public.audit(username,action,subject)
         VALUES (account,'Zweiter Faktor vorübergehend gesperrt',account);

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -27,6 +28,12 @@ func syntheticTOTP(seed string, step int64) string {
 func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	f := newTxFixture(t)
 	a, ctx := f.app, t.Context()
+	// The shared test database keeps running later tests as leitung, also
+	// after a failed assertion.
+	t.Cleanup(func() {
+		f.value("UPDATE users SET otp_last=-1 WHERE name='leitung' RETURNING name")
+		f.value("WITH gone AS (DELETE FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)) SELECT 'x'")
+	})
 	seed := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("synthetic-otp-seed-20"))
 	sealed, err := a.totp.seal("leitung", "active", seed)
 	if err != nil {
@@ -42,20 +49,44 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 		wrong = fmt.Sprintf("%06d", (len(wrong)*7919+int(now))%1000000)
 	}
 	status := func(code string) int {
-		err := a.verifyCode(ctx, a.db, "leitung", sealed, code)
+		tx, err := a.db.Begin(ctx)
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		defer tx.Rollback(ctx)
+		if err = a.verifyCode(ctx, tx, "leitung", sealed, code); err == nil {
+			err = tx.Commit(ctx)
+		}
 		var p problem
 		if errors.As(err, &p) {
 			return p.code
 		}
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return 0
 		}
 		return 200
 	}
-	for i := 1; i <= 10; i++ {
-		if got := status(wrong); got != 401 {
-			t.Fatalf("failure %d returned %d", i, got)
-		}
+	// Parallel wrong codes: exactly the ten budgeted failures are evaluated,
+	// every other attempt is refused by the lock.
+	results := make(chan int, 30)
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- status(wrong)
+		}()
+	}
+	wg.Wait()
+	close(results)
+	counts := map[int]int{}
+	for code := range results {
+		counts[code]++
+	}
+	if counts[401] != 10 || counts[429] != 20 {
+		t.Fatalf("parallel wrong codes: %v, want 10 evaluated and 20 refused", counts)
 	}
 	if got := status(syntheticTOTP(seed, time.Now().Unix()/30)); got != 429 {
 		t.Fatalf("correct code during the lock returned %d, want 429", got)
@@ -76,6 +107,14 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	if f.value("SELECT count(*)::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "0" {
 		t.Fatal("a successful code did not clear the failure budget")
 	}
-	// The shared test database keeps running later tests as leitung.
-	f.value("UPDATE users SET otp_last=-1 WHERE name='leitung' RETURNING name")
+	// A very long failure history still records the next failure and keeps
+	// the lock at one hour instead of overflowing the interval.
+	f.value("INSERT INTO otp_failures(identity,failures,updated_at) VALUES (sha256('otp|leitung'::bytea),500,clock_timestamp()) RETURNING 'x'")
+	var until time.Time
+	if err := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure(sha256('otp|leitung'::bytea),'leitung')").Scan(&until); err != nil {
+		t.Fatalf("failure 501 was not recorded: %v", err)
+	}
+	if d := time.Until(until); d <= 59*time.Minute || d > time.Hour {
+		t.Fatalf("lock after 501 failures lasts %s, want one hour", d)
+	}
 }

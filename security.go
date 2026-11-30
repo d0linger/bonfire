@@ -252,9 +252,9 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	}
 	return codes, tx.Commit(ctx)
 }
-func (a *app) factor(ctx context.Context, db authDB, name, code string) error {
+func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 	var secret *string
-	if err := db.QueryRow(ctx, "SELECT otp_secret FROM users WHERE name=$1", name).Scan(&secret); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT otp_secret FROM users WHERE name=$1", name).Scan(&secret); err != nil {
 		return err
 	}
 	if secret == nil {
@@ -263,7 +263,7 @@ func (a *app) factor(ctx context.Context, db authDB, name, code string) error {
 	if code == "" {
 		return factorRequired
 	}
-	return a.verifyCode(ctx, db, name, *secret, code)
+	return a.verifyCode(ctx, tx, name, *secret, code)
 }
 
 type factorExecutor interface {
@@ -272,7 +272,14 @@ type factorExecutor interface {
 
 // verifyCode checks a code under the account's second-factor failure budget.
 // The budget lives in the limiter pool, so it survives the caller's rollback.
-func (a *app) verifyCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
+// A per-account lock held until the caller's transaction ends serializes the
+// budget check, the code check and the failure record, so parallel guesses
+// cannot all pass the check before the first failure is counted. It does not
+// rely on the caller's row locks.
+func (a *app) verifyCode(ctx context.Context, tx pgx.Tx, name, secret, code string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751044, hashtext('otp|'||$1))", name); err != nil {
+		return err
+	}
 	key := hash("otp|" + name)
 	var allowed bool
 	if err := a.loginLimits.QueryRow(ctx, "SELECT otp_attempt_allowed($1)", key).Scan(&allowed); err != nil {
@@ -281,7 +288,7 @@ func (a *app) verifyCode(ctx context.Context, db factorExecutor, name, secret, c
 	if !allowed {
 		return problem{429, "Too many second-factor attempts. Try again later."}
 	}
-	err := a.checkCode(ctx, db, name, secret, code)
+	err := a.checkCode(ctx, tx, name, secret, code)
 	var p problem
 	if errors.As(err, &p) && p.code == 401 {
 		var locked *time.Time

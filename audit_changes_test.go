@@ -276,7 +276,18 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		`SELECT NOT has_column_privilege('bonfire_runtime','public.decision_evidence','explanation','SELECT')
 		    AND has_column_privilege('bonfire_runtime','public.decision_evidence','audit_id','SELECT')
 		    AND has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,text)','EXECUTE')
-		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')`)
+		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
+		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
+	// The disclosure receipt cannot name anyone but the transaction's actor.
+	for _, setup := range []string{"SELECT set_config('bonfire.actor','leitung',true)", "SELECT set_config('bonfire.actor','',true)"} {
+		exec("SAVEPOINT forged_viewer")
+		exec(setup)
+		if _, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,'mallory@example.invalid')"); err == nil {
+			t.Fatalf("a disclosure for another viewer was accepted after %s", setup)
+		}
+		exec("ROLLBACK TO SAVEPOINT forged_viewer")
+	}
 	// Hash modified in-memory records. Never edit an existing audit row to
 	// verify that its structured evidence participates in the seal.
 	exec("SET CONSTRAINTS audit_seal IMMEDIATE")
