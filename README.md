@@ -14,6 +14,12 @@
 
 ![BONFIRE sign-in screen from an isolated test installation](docs/login-light.png)
 
+![Cashbook with book balance, search, filters and totals, showing synthetic records](docs/cashbook-light.png)
+
+<img src="docs/cashbook-mobile.png" width="320" alt="Cashbook on a phone, showing synthetic records">
+
+The interface follows the design preview described in the [design comparison](docs/DESIGNABGLEICH.md). It bundles IBM Plex Sans (SIL Open Font License 1.1) and loads no font from another host.
+
 ## Features
 
 - Define fiscal years with arbitrary start and end dates. Choose a year in the sidebar and open its general cashbook or a specific event before posting.
