@@ -74,3 +74,56 @@ func TestReservedAccountNames(t *testing.T) {
 		}
 	}
 }
+
+// A legacy Basic administrator call is verified before its transaction and
+// still completes under the installation lock.
+func TestLegacyBasicAdministratorAccess(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	year, err := f.request(t.Context(), a.years, "/api/years", fiscalYear{Name: "Basic year", Starts: "2078-01-01", Ends: "2078-12-31"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
+	raw, _ := json.Marshal(map[string]string{"Name": "leitung", "Event": ledger, "Action": "grant", "Reason": "Legacy client"})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/access", bytes.NewReader(raw))
+	r.SetBasicAuth("leitung", os.Getenv("BONFIRE_ADMIN_PASSWORD"))
+	if _, err := a.access(t.Context(), httptest.NewRecorder(), r); err != nil {
+		t.Fatalf("legacy Basic access call failed: %v", err)
+	}
+	if f.value("SELECT count(*)::text FROM grants_event WHERE username='leitung' AND event=$1", ledger) != "1" {
+		t.Fatal("the legacy grant was not stored")
+	}
+	r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/access", bytes.NewReader(raw))
+	r.SetBasicAuth("leitung", "wrong-password")
+	if _, err := a.access(t.Context(), httptest.NewRecorder(), r); err == nil {
+		t.Fatal("a wrong Basic password was accepted")
+	}
+}
+
+// Administrative recovery removes standing passkeys; session revocation and
+// re-enabling keep them.
+func TestAdminRecoveryRemovesPasskeys(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	user := "passkey-holder@example.invalid"
+	q := changeAccount{Action: "create", Login: user, Label: "Passkey holder", Role: roleRead, Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Synthetic account"}
+	if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", q); err != nil {
+		t.Fatal(err)
+	}
+	q.ID, q.Version = user, 1
+	for _, action := range []string{"password", "mfa", "disable", "enable", "sessions"} {
+		credential := f.value(`INSERT INTO passkeys(id,username,rp_id,name,credential_id,credential)
+			VALUES(gen_random_uuid(),$1,'localhost','Synthetic key',convert_to(gen_random_uuid()::text,'UTF8'),'{}'::jsonb) RETURNING id::text`, user)
+		q.Action = action
+		if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", q); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+		q.Version++
+		want := map[bool]string{true: "1", false: "0"}[action == "enable" || action == "sessions"]
+		if kept := f.value("SELECT count(*)::text FROM passkeys WHERE id=$1::uuid", credential); kept != want {
+			t.Fatalf("passkey count after %s: got %s, want %s", action, kept, want)
+		}
+		f.value("WITH d AS (DELETE FROM passkeys WHERE username=$1 RETURNING 1) SELECT count(*)::text FROM d", user)
+	}
+}

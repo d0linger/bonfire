@@ -1013,14 +1013,19 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	if err := read(r, &v); err != nil {
 		return nil, err
 	}
+	basicName, err := a.basicAdministrator(ctx, r)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	basicName, err := a.preLockAdministrator(ctx, tx, r)
-	if err != nil {
-		return nil, err
+	if basicName == "" {
+		if err = requireSession(ctx, tx, r, true); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err

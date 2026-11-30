@@ -62,22 +62,23 @@ func requireSession(ctx context.Context, tx pgx.Tx, r *http.Request, admin bool)
 	return nil
 }
 
-// preLockAdministrator rejects a non-administrator before the installation
-// lock. Older callers may send Basic credentials. They are verified once here
-// on the pool, so password hashing and the second factor never run while the
-// lock is held. It returns the Basic account, or "" for a session caller.
-func (a *app) preLockAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request) (string, error) {
-	if _, _, basic := r.BasicAuth(); basic {
-		name, role, err := a.auth(ctx, r)
-		if err != nil {
-			return "", err
-		}
-		if role != roleAdmin {
-			return "", problem{403, "Administrator access required."}
-		}
-		return name, nil
+// basicAdministrator verifies legacy Basic credentials once, before the
+// caller opens its transaction, so hashing and the second factor never run
+// under the installation lock and a request never holds two pool connections.
+// It returns "" for a session caller, which the handler checks with
+// requireSession inside its transaction.
+func (a *app) basicAdministrator(ctx context.Context, r *http.Request) (string, error) {
+	if _, _, basic := r.BasicAuth(); !basic {
+		return "", nil
 	}
-	return "", requireSession(ctx, tx, r, true)
+	name, role, err := a.auth(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	if role != roleAdmin {
+		return "", problem{403, "Administrator access required."}
+	}
+	return name, nil
 }
 
 // authenticatedAdministrator re-validates the caller under the lock. A Basic
