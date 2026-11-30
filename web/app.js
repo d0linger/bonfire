@@ -828,40 +828,40 @@ function journalTable(list, editable = []) {
 }
 function entryActions(r, editable) {
   return (
-          (["sponsorship", "donation", "payment"].includes(r.Kind) &&
-          (r.Kind !== "donation" || s.role === "Admin" || s.donorAccess)
-            ? '<button type="button" class="secondary" data-record-document="' +
-              esc(r.ID) +
-              '">' +
-              {
-                donation: "Donation receipt",
-                sponsorship: "Invoice",
-                payment: "Confirm payment",
-              }[r.Kind] +
-              "</button>"
-            : "") +
-          (r.Kind === "attachment" && r.Data.File
-            ? '<button type="button" data-attachment="' +
-              esc(r.ID) +
-              '">Download file</button>'
-            : "") +
-          (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || s.role === "Admin")
-            ? '<button class="secondary" data-edit="' +
-              esc(r.ID) +
-              '">Edit</button>'
-            : "") +
-          (editable.includes(r.Kind) &&
-          s.role === "Admin" &&
-          !s.closed &&
-          !s.sealed &&
-          (r.Kind === "contact" ||
-            (r.Kind === "price" && r.Data.Status !== "Freigegeben"))
-            ? '<button type="button" class="secondary" data-lifecycle="' +
-              esc(r.ID) +
-              '">' +
-              (r.Data.Retired ? "Restore" : "Archive") +
-              "</button>"
-            : "")
+    (["sponsorship", "donation", "payment"].includes(r.Kind) &&
+    (r.Kind !== "donation" || s.role === "Admin" || s.donorAccess)
+      ? '<button type="button" class="secondary" data-record-document="' +
+        esc(r.ID) +
+        '">' +
+        {
+          donation: "Donation receipt",
+          sponsorship: "Invoice",
+          payment: "Confirm payment",
+        }[r.Kind] +
+        "</button>"
+      : "") +
+    (r.Kind === "attachment" && r.Data.File
+      ? '<button type="button" class="secondary" data-attachment="' +
+        esc(r.ID) +
+        '">Download file</button>'
+      : "") +
+    (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || s.role === "Admin")
+      ? '<button class="secondary" data-edit="' +
+        esc(r.ID) +
+        '">Edit</button>'
+      : "") +
+    (editable.includes(r.Kind) &&
+    s.role === "Admin" &&
+    !s.closed &&
+    !s.sealed &&
+    (r.Kind === "contact" ||
+      (r.Kind === "price" && r.Data.Status !== "Freigegeben"))
+      ? '<button type="button" class="secondary" data-lifecycle="' +
+        esc(r.ID) +
+        '">' +
+        (r.Data.Retired ? "Restore" : "Archive") +
+        "</button>"
+      : "")
   );
 }
 let readiness = [];
@@ -1940,6 +1940,7 @@ function records() {
     '<label class="search">Search by description or category<input name="filter" type="search" value="' +
     esc(filter) +
     '"></label>' +
+    '<div class="actions"><button class="strong">Filter</button></div>' +
     (isBookingList()
       ? '<details class="filter-box"' +
         (moreFilters ? " open" : "") +
@@ -1949,7 +1950,7 @@ function records() {
         journalFilterFields() +
         "</div></details>"
       : "") +
-    '<div class="actions"><button class="strong">Filter</button></div></form>' +
+    "</form>" +
     (isBookingList()
       ? journalTable(set, editableKinds())
       : page === "Kontakte"

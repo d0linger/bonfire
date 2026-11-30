@@ -104,6 +104,12 @@ try {
   // Search and further filters show removable markers and change the totals with the list.
   const filterButton = page.locator("#filter").getByRole("button", { name: "Filter", exact: true });
   const searchMarker = page.getByRole("button", { name: /^Remove filter – Search/ });
+  // The keyboard reaches the toolbar in its visual order: search, filter action, further filters.
+  await page.locator("#filter [name=filter]").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await filterButton.evaluate((el) => el === document.activeElement));
+  await page.keyboard.press("Tab");
+  assert.ok(await page.locator(".filter-box summary").evaluate((el) => el === document.activeElement));
   await page.locator("#filter [name=filter]").fill(receipt.Data.Label);
   await filterButton.click();
   await searchMarker.waitFor();

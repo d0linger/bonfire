@@ -1060,7 +1060,6 @@ tbody tr:last-child > * {
   margin: 0;
 }
 .tools .filter-box {
-  order: 3;
   flex: 1 1 100%;
   margin: 0;
 }
