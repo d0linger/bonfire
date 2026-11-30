@@ -142,9 +142,9 @@ func (b *backupWorker) writeScheduleAudit(ctx context.Context, change *scheduleC
 	}
 	defer c.Close(ctx)
 	_, err = c.Exec(ctx, `INSERT INTO audit(at,username,action,subject,entity_type,changes,request_id)
-		VALUES($1,audit_stored_actor_id($2),'UPDATE',$3,'backup_schedule',$4,$5)
+		VALUES($1,$2,'UPDATE',$3,'backup_schedule',$4,$5)
 		ON CONFLICT(request_id) WHERE request_id IS NOT NULL DO NOTHING`,
-		change.At, change.Actor, change.Target, change.Changes, change.ID)
+		change.At, storedJournalActor(change.Actor), change.Target, change.Changes, change.ID)
 	return err
 }
 
@@ -697,6 +697,7 @@ func runBackupWorker() error {
 	if len(b.key) != 32 {
 		return errors.New("Invalid backup key.")
 	}
+	removeStaleServiceFiles(backupKeyDirectory)
 	b.s3, b.bucket, b.prefix, err = newS3()
 	if err != nil {
 		return errors.New("Invalid S3 configuration.")

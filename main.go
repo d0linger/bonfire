@@ -242,8 +242,10 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 		}
 		defer tx.Rollback(ctx)
 	}
+	// No row lock yet: an unauthenticated request must not hold the account
+	// row while the limiter and the password hash run.
 	var role, account string
-	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active FOR UPDATE", name).Scan(&role, &account)
+	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active", name).Scan(&role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", err
 	}
@@ -271,6 +273,17 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	}
 	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
 		return "", "", "", deny
+	}
+	// Lock the account only after the password matched. The second factor
+	// and any recovery code then run under the lock, against the same
+	// password, role and status that were verified.
+	err = tx.QueryRow(ctx, `SELECT role FROM users WHERE name=$1 AND active AND password=$2
+		AND (NOT password_change_required OR $3) FOR UPDATE`, account, digest, r.URL.Path == "/api/login").Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", "", deny
+	}
+	if err != nil {
+		return "", "", "", err
 	}
 	if err := setAuditActor(ctx, tx, account); err != nil {
 		return "", "", "", err

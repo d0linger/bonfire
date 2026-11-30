@@ -112,3 +112,22 @@ func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
 		t.Error("a line break in sslpassword was accepted")
 	}
 }
+
+func TestStaleBackupServiceFilesAreRemoved(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{".pgservice-123", "backup.key"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeStaleServiceFiles(dir)
+	if _, err := os.Stat(filepath.Join(dir, ".pgservice-123")); !os.IsNotExist(err) {
+		t.Fatal("a stale passphrase file survived worker start")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "backup.key")); err != nil {
+		t.Fatal("the backup key was removed")
+	}
+	if storedJournalActor("Operator") != "legacy/Operator" || storedJournalActor("service/system") != "service/system" {
+		t.Fatal("journal actors are not mapped to their legacy identities")
+	}
+}

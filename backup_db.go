@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -101,8 +102,7 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 		return errors.New("unsupported PostgreSQL client")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
-	home, _ := os.UserHomeDir()
-	tlsEnv, service, err := backupClientTLS(os.Getenv("DATABASE_URL"), home, os.Getenv)
+	tlsEnv, service, err := backupClientTLS(os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -386,7 +386,8 @@ var errRestoreUnconfirmed = errors.New("restored database connection unconfirmed
 var errRestoredPending = errors.New("restore committed with pending recovery bookkeeping")
 
 // storedJournalActor maps the operational names that older workers wrote to
-// swap journals to their legacy audit identities.
+// swap journals and pending receipts to their legacy audit identities. It
+// runs in Go because a restored database may predate migration 041.
 func storedJournalActor(actor string) string {
 	if actor == "System" || actor == "Operator" {
 		return "legacy/" + actor
@@ -627,6 +628,26 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) (env 
 		service = "[bonfire]\nsslpassword=" + password + "\n"
 	}
 	return env, service, nil
+}
+
+// clientHomeDir finds the ~/.postgresql directory the way pgconn does: from the
+// account database first, then $HOME.
+func clientHomeDir() string {
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		return u.HomeDir
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+// removeStaleServiceFiles deletes passphrase files left by an interrupted run.
+func removeStaleServiceFiles(dir string) {
+	stale, _ := filepath.Glob(filepath.Join(dir, ".pgservice-*"))
+	for _, path := range stale {
+		if err := os.Remove(path); err != nil {
+			log.Print("Could not remove a stale backup connection file")
+		}
+	}
 }
 
 var systemCABundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}

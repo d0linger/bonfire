@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoginSourceHonoursOnlyTrustedProxies(t *testing.T) {
@@ -111,5 +112,43 @@ func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
 	}
 	if after := f.value("SELECT count(*)::text FROM audit WHERE action='Anmeldung abgewiesen'"); after != before {
 		t.Fatalf("over-long passwords added denied-login rows: %s -> %s", before, after)
+	}
+}
+
+// A wrong Basic password must not hold the account row while bcrypt runs, so
+// account writes are not delayed by unauthenticated sign-in attempts.
+func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	done := make(chan error, 1)
+	go func() {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/access", nil)
+		r.RemoteAddr = "192.0.2.77:1000"
+		r.SetBasicAuth("leitung", "wrong-password")
+		_, _, err := a.authenticate(ctx, a.db, r)
+		done <- err
+	}()
+	for range 50 {
+		var locked bool
+		if err := f.owner.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks l JOIN pg_class c ON c.oid=l.relation
+			WHERE c.relname='users' AND l.mode='RowShareLock' AND l.granted AND l.pid<>pg_backend_pid())`).Scan(&locked); err != nil {
+			t.Fatal(err)
+		}
+		if locked {
+			t.Fatal("an unauthenticated Basic attempt holds a row lock on users")
+		}
+		select {
+		case err := <-done:
+			var p problem
+			if !errors.As(err, &p) || p.code != 401 {
+				t.Fatalf("wrong password returned %v", err)
+			}
+			return
+		default:
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("a wrong password was accepted")
 	}
 }
