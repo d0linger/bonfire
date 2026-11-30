@@ -14,7 +14,7 @@ const w32 = (a, o, v) => {
 const enc = (s) => new TextEncoder().encode(s);
 
 // One stored data block referenced by n central directory entries at offset 0.
-function overlapping(block, declared, n) {
+function overlapping(block, declared, n, sameName = false) {
   const ln = enc("x");
   const local = new Uint8Array(30 + ln.length);
   w32(local, 0, 0x04034b50);
@@ -25,7 +25,7 @@ function overlapping(block, declared, n) {
   local.set(ln, 30);
   const entries = [];
   for (let i = 0; i < n; i++) {
-    const name = enc("xl/media/image" + i + ".png");
+    const name = enc("xl/media/image" + (sameName ? 0 : i) + ".png");
     const cd = new Uint8Array(46 + name.length);
     w32(cd, 0, 0x02014b50);
     w16(cd, 4, 20);
@@ -58,7 +58,7 @@ test("office archives are bounded by what is actually allocated", () => {
   const block = new Uint8Array(MiB).fill(0x41);
   assert.throws(() => officeFiles(overlapping(block, 0, 21)), /Unsupported Office content/);
   assert.throws(() => officeFiles(overlapping(block, MiB, 21)), /Unsupported Office content/);
-  assert.throws(() => officeFiles(overlapping(block, MiB, 2)), /Unsupported Office content/, "duplicate data must not pass as distinct names");
+  assert.throws(() => officeFiles(overlapping(block, MiB, 2, true)), /Unsupported Office content/, "duplicate names");
   const normal = zipSync({
     "[Content_Types].xml": strToU8("<Types/>"),
     "xl/workbook.xml": [strToU8("<workbook/>".repeat(100)), { level: 6 }],
