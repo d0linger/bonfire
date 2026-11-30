@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base32"
@@ -30,9 +31,13 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	a, ctx := f.app, t.Context()
 	// The shared test database keeps running later tests as leitung, also
 	// after a failed assertion.
+	// t.Context is already cancelled when cleanups run.
 	t.Cleanup(func() {
-		f.value("UPDATE users SET otp_last=-1 WHERE name='leitung' RETURNING name")
-		f.value("WITH gone AS (DELETE FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)) SELECT 'x'")
+		for _, sql := range []string{"UPDATE users SET otp_last=-1 WHERE name='leitung'", "DELETE FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)"} {
+			if _, err := f.owner.Exec(context.Background(), sql); err != nil {
+				t.Error(err)
+			}
+		}
 	})
 	seed := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("synthetic-otp-seed-20"))
 	sealed, err := a.totp.seal("leitung", "active", seed)

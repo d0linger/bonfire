@@ -130,7 +130,16 @@ func newTxFixture(t *testing.T) *transactionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: db, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
+	// As in main: the limiter commits on its own small pool, so a request
+	// waiting on an account lock can never starve the limiter it needs.
+	limitConfig := db.Config()
+	limitConfig.MaxConns = 2
+	loginLimits, err := pgxpool.NewWithConfig(t.Context(), limitConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loginLimits.Close)
+	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
 }
 
 func (f *transactionFixture) request(ctx context.Context, fn endpoint, path string, body any) (any, error) {
