@@ -89,6 +89,19 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 	if got != "1" {
 		t.Fatalf("expected one attributed schedule change, got %s", got)
 	}
+	// A journal written before the namespaced identities names the operator
+	// plainly. It is delivered once, as the legacy operational identity.
+	legacy := *restart.PendingSchedule
+	legacy.ID, legacy.Actor = uuid(), "Operator"
+	for i := 0; i < 2; i++ {
+		b.state.PendingSchedule = &legacy
+		if err := b.deliverScheduleAudit(t.Context()); err != nil && !errors.Is(err, errBackupStatePublished) {
+			t.Fatal(err)
+		}
+	}
+	if f.value("SELECT count(*)::text FROM audit WHERE request_id=$1 AND username='legacy/Operator'", legacy.ID) != "1" {
+		t.Fatal("a pre-upgrade schedule journal was not delivered as legacy/Operator")
+	}
 	if errors.Is(err, errBackupStatePublished) {
 		t.Log("Host cannot confirm directory fsync; verified retained journal and idempotent PostgreSQL delivery")
 	} else {

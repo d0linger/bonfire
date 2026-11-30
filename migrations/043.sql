@@ -15,6 +15,11 @@ BEGIN
     IF viewer IS NULL OR viewer IS DISTINCT FROM nullif(current_setting('bonfire.actor',true),'') THEN
         RAISE EXCEPTION 'disclosure viewer does not match the transaction actor';
     END IF;
+    -- Explanations belong to the installation-wide audit log, which only
+    -- active administrators read.
+    IF NOT EXISTS (SELECT FROM public.users u WHERE u.name=viewer AND u.role='Admin' AND u.active) THEN
+        RAISE EXCEPTION 'only an active administrator can view decision explanations';
+    END IF;
     SELECT e.explanation INTO text_out FROM public.decision_evidence e WHERE e.audit_id=decision;
     IF text_out IS NULL THEN RETURN NULL; END IF;
     INSERT INTO public.audit(event,username,action,subject)

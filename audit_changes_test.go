@@ -279,12 +279,14 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')
 		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
-	// The disclosure receipt cannot name anyone but the transaction's actor.
-	for _, setup := range []string{"SELECT set_config('bonfire.actor','leitung',true)", "SELECT set_config('bonfire.actor','',true)"} {
+	// The disclosure receipt cannot name anyone but the transaction's actor,
+	// and that actor must be an active administrator.
+	for _, setup := range []string{"SELECT set_config('bonfire.actor','leitung',true)", "SELECT set_config('bonfire.actor','',true)",
+		"SELECT set_config('bonfire.actor','mallory@example.invalid',true)"} {
 		exec("SAVEPOINT forged_viewer")
 		exec(setup)
 		if _, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,'mallory@example.invalid')"); err == nil {
-			t.Fatalf("a disclosure for another viewer was accepted after %s", setup)
+			t.Fatalf("a disclosure for a non-administrator or another viewer was accepted after %s", setup)
 		}
 		exec("ROLLBACK TO SAVEPOINT forged_viewer")
 	}

@@ -2,8 +2,9 @@
 -- requests and source addresses. The limiter pool commits the counter apart
 -- from the refused sign-in, so a rollback does not erase it. From the tenth
 -- failure on, every failure locks the factor, starting at one minute and
--- doubling every five failures up to one hour. Failures older than one day
--- no longer count toward the lock.
+-- doubling every five failures up to one hour. The count starts over only
+-- after a full day without failures; a slow, steady guesser keeps the count
+-- and stays at the one-hour lock.
 CREATE TABLE otp_failures (
     identity bytea PRIMARY KEY,
     failures integer NOT NULL CHECK (failures > 0),

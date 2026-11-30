@@ -117,4 +117,20 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	if d := time.Until(until); d <= 59*time.Minute || d > time.Hour {
 		t.Fatalf("lock after 501 failures lasts %s, want one hour", d)
 	}
+	// The count starts over only after a full day without failures.
+	record := func() bool {
+		var locked *time.Time
+		if err := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure(sha256('otp|leitung'::bytea),'leitung')").Scan(&locked); err != nil {
+			t.Fatal(err)
+		}
+		return locked != nil
+	}
+	f.value("UPDATE otp_failures SET failures=12,locked_until=NULL,updated_at=clock_timestamp()-interval '23 hours' WHERE identity=sha256('otp|leitung'::bytea) RETURNING 'x'")
+	if !record() {
+		t.Fatal("a failure within a day of the last one did not keep the count")
+	}
+	f.value("UPDATE otp_failures SET failures=12,locked_until=NULL,updated_at=clock_timestamp()-interval '25 hours' WHERE identity=sha256('otp|leitung'::bytea) RETURNING 'x'")
+	if record() || f.value("SELECT failures::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "1" {
+		t.Fatal("a day without failures did not start the count over")
+	}
 }
