@@ -22,10 +22,14 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	basicName, err := a.preLockAdministrator(ctx, tx, r)
+	if err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	actor, err := a.authenticatedAdministrator(ctx, tx, r, q.CurrentPassword, q.Code)
+	actor, err := a.authenticatedAdministrator(ctx, tx, r, basicName, q.CurrentPassword, q.Code)
 	if err != nil {
 		return nil, err
 	}

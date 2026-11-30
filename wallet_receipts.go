@@ -124,6 +124,9 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	defer tx.Rollback(ctx)
 	// Other financial writes hold at least the shared counterpart. This rare two-workspace
 	// operation must verify counts, the source and all competing allocations in one snapshot.
+	if err = requireSession(ctx, tx, r, false); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}

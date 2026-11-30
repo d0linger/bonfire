@@ -75,6 +75,9 @@ func (a *app) walletCatalog(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 	defer tx.Rollback(ctx)
 	if r.Method == http.MethodPost {
+		if err = requireSession(ctx, tx, r, false); err != nil {
+			return nil, err
+		}
 		// Event closure, event setup changes and other assignments share this lock.
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 			return nil, err

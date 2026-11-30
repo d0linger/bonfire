@@ -596,6 +596,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	defer tx.Rollback(ctx)
 	const closeYear = "Geschäftsjahr abschließen"
 	if q.Action == closeYear {
+		if err = requireSession(ctx, tx, r, false); err != nil {
+			return nil, err
+		}
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 			return nil, err
 		}
@@ -1015,10 +1018,14 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	basicName, err := a.preLockAdministrator(ctx, tx, r)
+	if err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	admin, err := a.authenticatedAdministrator(ctx, tx, r, v.CurrentPassword, v.Code)
+	admin, err := a.authenticatedAdministrator(ctx, tx, r, basicName, v.CurrentPassword, v.Code)
 	if err != nil {
 		return nil, err
 	}

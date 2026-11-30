@@ -39,10 +39,36 @@ func (a *app) verifyAdminProof(ctx context.Context, tx pgx.Tx, r *http.Request, 
 	return a.verifySelfPassword(ctx, tx, actor, password, code)
 }
 
-// Older callers may supply Basic credentials instead of a session and proof.
-func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, password, code string) (string, error) {
+// requireSession rejects a request without a live session, or without the
+// Admin role when admin is set, before it can queue for the installation lock.
+// It takes no row locks. Handlers re-validate the caller under the lock.
+func requireSession(ctx context.Context, tx pgx.Tx, r *http.Request, admin bool) error {
+	c, err := r.Cookie("bonfire_session")
+	if err != nil || c.Value == "" {
+		return problem{401, "Sign in to continue."}
+	}
+	var role string
+	err = tx.QueryRow(ctx, `SELECT u.role FROM sessions s JOIN users u ON u.name=s.username
+		WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required`, hash(c.Value)).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem{401, "Your session has expired."}
+	}
+	if err != nil {
+		return err
+	}
+	if admin && role != roleAdmin {
+		return problem{403, "Administrator access is required."}
+	}
+	return nil
+}
+
+// preLockAdministrator rejects a non-administrator before the installation
+// lock. Older callers may send Basic credentials. They are verified once here
+// on the pool, so password hashing and the second factor never run while the
+// lock is held. It returns the Basic account, or "" for a session caller.
+func (a *app) preLockAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request) (string, error) {
 	if _, _, basic := r.BasicAuth(); basic {
-		name, role, err := a.authenticate(ctx, tx, r)
+		name, role, err := a.auth(ctx, r)
 		if err != nil {
 			return "", err
 		}
@@ -50,6 +76,24 @@ func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http
 			return "", problem{403, "Administrator access required."}
 		}
 		return name, nil
+	}
+	return "", requireSession(ctx, tx, r, true)
+}
+
+// authenticatedAdministrator re-validates the caller under the lock. A Basic
+// caller was verified by preLockAdministrator; only its account row is checked
+// again, because a second code check would fail the replay guard.
+func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, basicName, password, code string) (string, error) {
+	if _, _, basic := r.BasicAuth(); basic {
+		var actor string
+		err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND active AND role='Admin' AND NOT password_change_required FOR UPDATE", basicName).Scan(&actor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", problem{401, "Sign-in failed."}
+		}
+		if err != nil {
+			return "", err
+		}
+		return actor, setAuditActor(ctx, tx, actor)
 	}
 	name, err := accountManager(ctx, tx, r, true)
 	if err != nil {
@@ -151,6 +195,9 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	defer tx.Rollback(ctx)
 	// Also serializes checks for the last active administrator with concurrent edits.
 	// The existing access endpoint takes the shared form of this lock.
+	if err = requireSession(ctx, tx, r, true); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
