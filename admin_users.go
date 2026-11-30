@@ -26,7 +26,7 @@ type accountSummary struct {
 	LastLogin               *time.Time
 	Version                 int64
 	Events                  []string
-	Sessions                int
+	Sessions, Passkeys      int
 }
 
 type accountEvent struct{ ID, Name, Year string }
@@ -103,7 +103,8 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 	rows, err := tx.Query(ctx, `SELECT name,coalesce(login_alias,name),display_name,role,active,otp_secret IS NOT NULL,
 		password_change_required,last_login_at,account_revision,
 		ARRAY(SELECT event::text FROM grants_event WHERE username=u.name ORDER BY event),
-		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now())
+		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now()),
+		(SELECT count(*) FROM passkeys WHERE username=u.name)
 		FROM users u ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`)
 	if err != nil {
 		return nil, err
@@ -217,7 +218,8 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 	}
 	action := ""
-	revoke := false
+	// Session revocation needs no re-proof, so it leaves passkeys in place.
+	revoke, dropPasskeys := false, false
 	switch q.Action {
 	case "create", "edit":
 		if creating {
@@ -265,7 +267,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if q.MustChange {
 			action += " · Wechsel bei nächster Anmeldung"
 		}
-		revoke = true
+		revoke, dropPasskeys = true, true
 	case "mfa":
 		if _, err = tx.Exec(ctx, "UPDATE users SET otp_secret=NULL,otp_last=-1 WHERE name=$1", q.ID); err != nil {
 			return nil, err
@@ -274,7 +276,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			return nil, err
 		}
 		action = "Zweiter Faktor und Recoverycodes zurückgesetzt"
-		revoke = true
+		revoke, dropPasskeys = true, true
 	case "disable", "enable":
 		next := q.Action == "enable"
 		if active == next {
@@ -287,7 +289,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if next {
 			action = "Benutzer wieder aktiviert"
 		}
-		revoke = true
+		revoke, dropPasskeys = true, !next
 	case "sessions":
 		action = "Sitzungen widerrufen"
 		revoke = true
@@ -304,6 +306,17 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			return nil, err
 		}
 		action += " · Zugänge widerrufen"
+	}
+	// Administrative recovery also removes standing passkeys. Otherwise a
+	// holder of a registered passkey keeps access after the reset.
+	if dropPasskeys {
+		tag, err := tx.Exec(ctx, "DELETE FROM passkeys WHERE username=$1", q.ID)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() > 0 {
+			action += " · Passkeys entfernt"
+		}
 	}
 	if err = auditDecision(ctx, tx, "", self, action, q.ID, q.Reason); err != nil {
 		return nil, err

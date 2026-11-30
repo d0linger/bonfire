@@ -333,9 +333,17 @@ func (f *transactionFixture) checkAccessChanges(ledger string) {
 	access("revoke")
 	q.Version = 4
 	for _, action := range []string{"password", "mfa", "disable", "enable", "sessions"} {
+		// A registered passkey must not survive an administrative recovery.
+		credential := f.value(`INSERT INTO passkeys(id,username,rp_id,name,credential_id,credential)
+			VALUES(gen_random_uuid(),$1,'localhost','Synthetic key',convert_to(gen_random_uuid()::text,'UTF8'),'{}'::jsonb) RETURNING id::text`, user)
 		q.Action = action
 		edit()
 		q.Version++
+		kept := f.value("SELECT count(*)::text FROM passkeys WHERE id=$1::uuid", credential)
+		if want := map[bool]string{true: "1", false: "0"}[action == "enable" || action == "sessions"]; kept != want {
+			t.Fatalf("passkey count after %s: got %s, want %s", action, kept, want)
+		}
+		f.value("WITH d AS (DELETE FROM passkeys WHERE username=$1 RETURNING 1) SELECT count(*)::text FROM d", user)
 	}
 	if f.value("SELECT role FROM users WHERE name=$1", user) != roleRead || f.value("SELECT count(*)::text FROM grants_event WHERE username=$1", user) != "0" {
 		t.Fatal("revoked permissions survived retry")

@@ -235,6 +235,8 @@ export async function mountUsers(host, { api }) {
       esc(late(user.LastLogin)) +
       "</dd><dt>Active sessions</dt><dd>" +
       user.Sessions +
+      "</dd><dt>Passkeys</dt><dd>" +
+      user.Passkeys +
       "</dd>" +
       (user.MustChange
         ? "<dt>Password change</dt><dd>Required at next sign-in</dd>"
