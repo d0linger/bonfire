@@ -45,6 +45,29 @@ Normal browser writes acknowledge the committed transaction before refreshing th
 | F11–F14 | Cross-workspace resource locks are acquired before audit sealing, database conflicts return a retryable response, the Go dependency is updated, new closures exclude unrelated binary payloads, and exported evidence paths preserve distinct document identities. |
 | G01–G03 | The repository supplies release attestation, an off-host checkpoint export, and operator procedures. Configure independent checkpoint custody and alert routing, protected release review, and the applicable data-rights and retention policies in the actual installation. |
 
+## November 2026 audit follow-up
+
+Operator-visible changes:
+
+- Password reset, second-factor reset and account suspension now also delete the account's passkeys. Affected users register their passkeys again after signing in. "Revoke sessions" keeps passkeys. A passkey can no longer complete an administrator-forced password change; the temporary password is required. The user list shows each account's passkey count.
+- Each account allows ten wrong authenticator or recovery codes. After that, every further wrong code locks the second factor, starting at one minute and doubling up to one hour. The lock applies across all sign-in paths and is recorded in the audit log as "Zweiter Faktor vorübergehend gesperrt". Someone who knows an account's password can therefore keep its second factor locked; reset the password if that happens.
+- Sign-in limits use the client address. Behind a reverse proxy, set `BONFIRE_TRUSTED_PROXIES` to the proxy's address or CIDR as the app sees it (comma-separated). With the shipped Compose file and a proxy on the host, this is the gateway of the Compose network: `docker network inspect <project>_default --format '{{(index .IPAM.Config 0).Gateway}}'`. The app then uses the rightmost `X-Forwarded-For` entry that is not a trusted proxy. Without the setting, all clients behind the proxy share one limit, as before. Invalid entries stop the app at start.
+- Limits now key on the submitted sign-in name for known and unknown names alike. Over-long passwords and invalid names are refused without an audit row.
+- Requests without a live session are refused before they wait for the installation-wide write lock. Legacy Basic administrator calls to `/api/access` and `/api/users` verify the password and code before taking that lock.
+- New accounts and renamed sign-ins cannot use `System`, `Operator` or `leitung`. `/api/manage` reprints refuse an explanation text.
+- Downloaded supporting documents always end in `.pdf`, `.jpg` or `.png` according to their detected type. New attachment names are limited to 255 bytes.
+- `pg_dump` and `pg_restore` in the backup worker follow the `sslmode`, `sslrootcert`, `sslcert` and `sslkey` of `DATABASE_URL` (or `PGSSLMODE`) instead of always using `prefer`. With the shipped `sslmode=disable` URL the tools no longer attempt TLS. A `verify-*` mode without `sslrootcert` uses the system roots. `BONFIRE_BACKUP_PGSSLMODE` still overrides the mode.
+- Migrations 040 to 044 run on deploy. Operational audit actors move to `service/system` and `service/operator`; older rows by `System` and `Operator` are shown as `legacy/System` and `legacy/Operator`. The runtime role can no longer read decision explanations directly. Administrators still open them through the audited detail view. Migration 044 adds the second-factor failure counter.
+
+Verify a downloaded release artifact against the approved commit before loading it. Replace `<commit>` with the full SHA approved for release:
+
+```sh
+gh attestation verify image.tar   --repo d0linger/bonfire   --signer-workflow d0linger/bonfire/.github/workflows/release-candidate.yml   --source-ref refs/heads/main   --source-digest <commit>   --deny-self-hosted-runners
+gh attestation verify image.tar   --repo d0linger/bonfire   --signer-workflow d0linger/bonfire/.github/workflows/release-candidate.yml   --source-ref refs/heads/main   --source-digest <commit>   --predicate-type https://cyclonedx.org/bom
+```
+
+Also compare the image label `org.opencontainers.image.revision` with the same commit after `docker load`.
+
 ## Local verification
 
 Go vet and the PostgreSQL transaction suite passed. The JavaScript build, lint, 29 domain tests, script and service-worker smoke check, and document pagination check passed. Disposable browser and Docker runs covered desktop and mobile layouts, account security, all eleven PDF and DOCX profiles, encrypted local and S3-compatible backups, and isolated restore. The production backup overlay was tested for a healthy app, an absent worker socket on the app, a saved operator schedule and an encrypted local backup. The separately signed recovery rehearsal replayed a synthetic financial record on an independent PostgreSQL server. Production data reconciliation and the hosted release attestation remain deployment checks.
