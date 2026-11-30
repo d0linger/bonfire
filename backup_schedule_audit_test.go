@@ -17,11 +17,11 @@ func TestBackupScheduleAuditChanges(t *testing.T) {
 		Schedules: map[string]backupSchedule{"local": initial},
 	}}
 	q := backupCommand{Action: "schedule", Target: "local", Cron: initial.Cron, Days: initial.Days}
-	if err := b.setSchedule(t.Context(), q, "Operator"); err != nil || b.state.Schedules["local"] != initial {
+	if err := b.setSchedule(t.Context(), q, "service/operator"); err != nil || b.state.Schedules["local"] != initial {
 		t.Fatal("saving the same schedule should preserve its next-run basis and need no audit write", err)
 	}
 	q.Days = 14
-	if err := b.setSchedule(t.Context(), q, "Operator"); err == nil || b.state.PendingSchedule != nil || b.state.Schedules["local"] != initial {
+	if err := b.setSchedule(t.Context(), q, "service/operator"); err == nil || b.state.PendingSchedule != nil || b.state.Schedules["local"] != initial {
 		t.Fatal("failure before publication should leave both settings and audit unchanged", err)
 	}
 	next := backupSchedule{Cron: initial.Cron, Days: q.Days}
@@ -47,7 +47,7 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	q := backupCommand{Action: "schedule", Target: "local", Cron: "0 4 * * *", Days: initial.Days}
-	err := b.setSchedule(ctx, q, "Operator")
+	err := b.setSchedule(ctx, q, "service/operator")
 	if err == nil || b.state.PendingSchedule == nil {
 		t.Fatal("unconfirmed schedule lost its pending audit receipt", err)
 	}
@@ -60,7 +60,7 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 		restart.Schedules["local"].Cron != q.Cron || restart.PendingSchedule.Changes["cron"]["old_value"] != initial.Cron {
 		t.Fatalf("incomplete journal after publication: %v", err)
 	}
-	if err := b.start(backupCommand{Action: "backup", Target: "local"}, "Operator"); err == nil {
+	if err := b.start(backupCommand{Action: "backup", Target: "local"}, "service/operator"); err == nil {
 		t.Fatal("job started before audit confirmation")
 	}
 	request := restart.PendingSchedule.ID
@@ -84,7 +84,7 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 			t.Fatal("acknowledged receipt still pending")
 		}
 	}
-	got := f.value(`SELECT count(*)::text FROM audit WHERE request_id=$1 AND username='Operator' AND action='UPDATE'
+	got := f.value(`SELECT count(*)::text FROM audit WHERE request_id=$1 AND username='service/operator' AND action='UPDATE'
 		AND entity_type='backup_schedule' AND subject='local' AND changes='{"cron":{"old_value":"0 2 * * *","new_value":"0 4 * * *"}}'::jsonb`, request)
 	if got != "1" {
 		t.Fatalf("expected one attributed schedule change, got %s", got)
