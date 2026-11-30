@@ -49,7 +49,7 @@ function table(rows, version = "1") {
 }
 // Spreadsheets skip leading whitespace before a formula, so a guard on the
 // first character alone is not enough. The import strips the same prefix.
-const formulaLike = /^(['=+@\-\t\r\n]|\s+[=+@\-])/;
+const formulaLike = /^(['=+@\-\t\r\n]|\s+[=+@-])/;
 export function csv(rows) {
   const safe = (s) =>
     '"' + (formulaLike.test(s) ? "'" : "") + s.replaceAll('"', '""') + '"';
