@@ -1,4 +1,4 @@
-import { esc, own } from "./workplace.js";
+import { appNamed, esc, own } from "./workplace.js";
 import { eur, types } from "./domain.js";
 
 export function fireDirectory(catalog, spaces, years) {
@@ -23,15 +23,17 @@ export function fireDirectory(catalog, spaces, years) {
             .map(
               (l) =>
                 "<p>" +
-                esc(
-                  (years.find(
+                own(
+                  years.find(
                     (y) => y.ID === spaces.find((e) => e.ID === l.Event)?.Year,
-                  )?.Name || "") +
-                    " · " +
-                    l.Space +
-                    " · " +
-                    l.Name,
+                  )?.Name,
                 ) +
+                " · " +
+                (spaces.some((e) => e.ID === l.Event && appNamed(e))
+                  ? esc(l.Space)
+                  : own(l.Space)) +
+                " · " +
+                own(l.Name) +
                 "</p>",
             )
             .join("") +

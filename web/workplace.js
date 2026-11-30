@@ -34,6 +34,7 @@ import {
   TriangleAlert,
 } from "lucide";
 import { closure } from "./context.js";
+import { verbatim } from "./i18n.js";
 import {
   financialLabel,
   eur,
@@ -140,6 +141,16 @@ export const appNamed = (workspace) =>
   Boolean(workspace.General) && workspace.Name === "General cashbook";
 export const named = (workspace) =>
   appNamed(workspace) ? esc(workspace.Name) : own(workspace.Name);
+// The same decisions as plain text, for places that cannot take markup: a
+// sentence, a dialog title, a list entry or an attribute. verbatim() frames
+// the name so that the wording around it is translated and the name is not.
+export const describedText = (row) => {
+  const found = written[row.Kind]?.exec(row.Data.Label);
+  if (!found) return verbatim(row.Data.Label);
+  return found[2] === undefined ? found[0] : found[1] + verbatim(found[2]);
+};
+export const namedText = (workspace) =>
+  appNamed(workspace) ? workspace.Name : verbatim(workspace.Name);
 export const modules = [
   ["Übersicht", "Overview", "LayoutDashboard"],
   ["Journal", "Cashbook", "BookOpen"],
@@ -381,21 +392,24 @@ export function moduleList(page, all) {
   const formats = {
     Kontakte: [
       ["Person or company", "Address"],
-      (r) => [r.Data.Label, r.Data.Address || "Pending"],
+      (r) => [verbatim(r.Data.Label), verbatim(r.Data.Address) || "Pending"],
     ],
     Preise: [
       ["Item", "Category", "Unit", "Price", "Approval"],
       (r) => [
-        r.Data.Label,
-        financialLabel(r.Data.Category) || "—",
-        r.Data.Unit || "—",
+        verbatim(r.Data.Label),
+        // Price lists allow free categories next to the two the application names.
+        r.Data.Category === "Getränk" || r.Data.Category === "Essen"
+          ? financialLabel(r.Data.Category)
+          : verbatim(r.Data.Category) || "—",
+        verbatim(r.Data.Unit) || "—",
         eur(r.Data.Amount),
         financialLabel(r.Data.Status || "Entwurf"),
       ],
     ],
     Perioden: [
       ["Description", "From", "To"],
-      (r) => [r.Data.Label, dat(r.Data.Date), dat(r.Data.To)],
+      (r) => [verbatim(r.Data.Label), dat(r.Data.Date), dat(r.Data.To)],
     ],
     Sponsoring: [
       ["Receivable", "Pledged or invoiced", "Paid", "Outstanding"],
@@ -404,7 +418,7 @@ export function moduleList(page, all) {
           .filter((p) => p.Kind === "payment" && p.Data.Reference === r.ID)
           .reduce((n, p) => n + p.Data.Amount, 0);
         return [
-          r.Data.Label,
+          verbatim(r.Data.Label),
           eur(r.Data.Amount),
           eur(paid),
           eur(r.Data.Amount - paid),

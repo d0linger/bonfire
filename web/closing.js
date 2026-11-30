@@ -1,6 +1,6 @@
 import { closure } from "./context.js";
 import { eur } from "./domain.js";
-import { dat, esc, icon, route, own } from "./workplace.js";
+import { dat, esc, icon, named, route, own } from "./workplace.js";
 
 const amount = (cents, missing = "Pending") =>
   cents == null ? '<span class="unknown">' + missing + "</span>" : esc(eur(cents));
@@ -37,7 +37,7 @@ export function closingVerdict(issues, balance) {
     (issues.length
       ? "Closing is not possible yet: " + issues.length + (issues.length === 1 ? " blocking check" : " blocking checks")
       : "No blocking checks") +
-    "</strong><p>" + esc(balances) + (issues.length ? " A balanced total does not replace the other checks." : "") + "</p></div>";
+    "</strong><p>" + esc(balances) + (issues.length ? " <span>A balanced total does not replace the other checks.</span>" : "") + "</p></div>";
 }
 
 export function closingChecklist(s, entries, year, selected, writable, admin) {
@@ -46,7 +46,8 @@ export function closingChecklist(s, entries, year, selected, writable, admin) {
   const questions = entries.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
   const files = entries.filter(r => ["attachment", "original"].includes(r.Kind));
   const missing = files.filter(r => r.Kind === "attachment" ? !r.Data.File || r.Data.uploadPending : !r.Data.PDF || !r.Data.DOCX);
-  const scope = [e.Name, year, dat(e.Starts) + " – " + dat(e.Ends)].filter(Boolean).map(esc).join(" · ");
+  // The workspace and the fiscal year carry names the user chose.
+  const scope = [named(e), own(year), esc(dat(e.Starts) + " – " + dat(e.Ends))].filter(Boolean).join(" · ");
   const periods = entries.filter(r => r.Kind === "period");
   return '<section aria-labelledby="closing-title"><h2 id="closing-title" tabindex="-1">Closing checklist</h2><p>' + scope +
     ' · ' + (e.Accounts ? "Per-account reconciliation" : "Combined reconciliation") + '</p>' +

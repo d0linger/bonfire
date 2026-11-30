@@ -1,5 +1,5 @@
 import { eur, financialLabel, summary, types } from "./domain.js";
-import { dat, described, esc, flowAmount, own } from "./workplace.js";
+import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
 
 export const isImportedBooking = (r) => r?.ID.startsWith("import:") && ["income", "expense"].includes(r.Kind);
 
@@ -15,13 +15,15 @@ export function sourceDetails(row, entries) {
   const position = row.ID.split(":").at(-1);
   const workbook = /^(\d+)-[A-Z]+(\d+)$/.exec(position);
   const locator = workbook ? "Sheet " + (Number(workbook[1]) + 1) + " · row " + workbook[2] : "Row " + position;
+  // What the source file says is the user's wording. The date source is a remark the import writes.
+  const note = v.ImportNote ?? (row.Revision === 1 ? v.Note : null);
   return '<section class="booking-source"><h3>Import evidence</h3><dl class="booking-facts">' +
-    pair("Journal position", locator) + pair("Sheet / cell", [fields.sheet, fields.cell].filter(Boolean).join(" · ")) +
-    (source?.Data.Filename ? pair("Source file", source.Data.Filename) : "") +
-    (fields.original ? pair("Original value", fields.original) : "") +
-    (fields.sourceColumn ? pair("Source column", fields.sourceColumn) : "") +
+    pair("Journal position", locator) + fact("Sheet / cell", [fields.sheet, fields.cell].filter(Boolean).map(own).join(" · ")) +
+    (source?.Data.Filename ? said("Source file", source.Data.Filename) : "") +
+    (fields.original ? said("Original value", fields.original) : "") +
+    (fields.sourceColumn ? said("Source column", fields.sourceColumn) : "") +
     (fields.dateOrigin ? pair("Date source", fields.dateOrigin) : "") +
-    pair("Original import note", v.ImportNote ?? (row.Revision === 1 ? v.Note : "Original note unavailable")) +
+    (note == null ? pair("Original import note", "Original note unavailable") : said("Original import note", note)) +
     "</dl></section>";
 }
 
@@ -34,7 +36,7 @@ export function bookingDetail(row, entries, event, workspace) {
   const docs = related.filter(item => item.Kind === "attachment").map(item => {
     const file = item.Data;
     const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID});
-    return "<li><strong>" + esc(file.Filename || file.Label) + "</strong>" +
+    return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" +
       (file.File ? '<div class="actions"><a target="_blank" rel="noopener" href="' + esc(url) +
         '">Open receipt</a><a download href="' + esc(url + "&download=1") + '">Download</a></div>' : " · File pending") + "</li>";
   });
@@ -44,7 +46,7 @@ export function bookingDetail(row, entries, event, workspace) {
   }
   const linked = lookup.get(v.Reference);
   const allocations = Object.entries(v.Allocations || {}).map(([id, n]) =>
-    (lookup.get(id)?.Data.Label || "Linked entry") + " · " + eur(n));
+    (lookup.get(id)?.Data.Label ? describedText(lookup.get(id)) : "Linked entry") + " · " + eur(n));
   return "<p><strong>" + described(row) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
     esc([types[row.Kind], v.Method && financialLabel(v.Method)].filter(Boolean).join(" · ")) + '</small></p><dl class="booking-facts">' +
     pair("Date", dat(v.Date)) + pair("Transaction", types[row.Kind]) + pair("Amount", eur(v.Amount)) +

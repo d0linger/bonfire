@@ -2,7 +2,8 @@ function validatePassword(value) {
   const bytes = new TextEncoder().encode(value).length;
   if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
 }
-import { esc, icon, named, own } from "./workplace.js";
+import { esc, icon, named, namedText, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 
 const roles = ["Admin", "Write", "Read"];
 const titles = {
@@ -217,7 +218,7 @@ export async function mountUsers(host, { api }) {
   function accountDetails(user) {
     const spaces = data.events
       .filter((e) => user.Events.includes(e.ID))
-      .map((e) => e.Year + " · " + e.Name);
+      .map((e) => verbatim(e.Year) + " · " + namedText(e));
     return (
       '<div class="account-summary">' +
       state(user.Role, false) +

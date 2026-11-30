@@ -38,6 +38,8 @@ import {
   own,
   described,
   named,
+  describedText,
+  namedText,
   appNamed,
   appWorded,
   outgoing,
@@ -87,7 +89,7 @@ import {
   snapshot,
   render as renderDocument,
 } from "./export.js";
-import { sourceText, startLanguage } from "./i18n.js";
+import { sourceText, startLanguage, verbatim } from "./i18n.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
 const article = document.querySelector("article"),
@@ -719,7 +721,7 @@ const filterTitles = {
   bar: "Bar",
 };
 function activeFilters() {
-  const active = filter ? [["filter", "Search: “" + filter + "”"]] : [];
+  const active = filter ? [["filter", "Search: “" + verbatim(filter) + "”"]] : [];
   if (!isBookingList()) return active;
   const labels = new Map(rows().map((r) => [r.ID, r.Data.Label]));
   for (const [key, title] of Object.entries(filterTitles)) {
@@ -732,7 +734,7 @@ function activeFilters() {
           ? financialLabel(value)
           : key === "from" || key === "until"
             ? dat(value)
-            : labels.get(value) || value;
+            : verbatim(labels.get(value) || value);
     active.push([key, title + ": " + text]);
   }
   return active;
@@ -771,7 +773,7 @@ function journalTable(list, editable = []) {
     '</strong> <span class="muted">of ' +
     all +
     " in " +
-    esc(s.event.Name) +
+    esc(namedText(s.event)) +
     (chips ? "" : " · no filters active") +
     "</span></p>" +
     chips +
@@ -997,7 +999,7 @@ function devicePage() {
       const cur = s.entries.find((r) => r.ID === c.Target);
       const sameName = c.Kind === "contact" && !cur && c.Base === 0;
       return panel(
-        "Conflict · " + c.Data.Label,
+        "Conflict · " + describedText(c),
         (sameName
           ? "<p>Review the new contact. If another person or company has the same name, explain how to distinguish them. Existing addresses are preserved.</p>"
           : "") +
@@ -1006,11 +1008,11 @@ function devicePage() {
           " · Saved revision " +
           esc(cur?.Revision ?? 0) +
           "</p><p>Saved: " +
-          esc(cur?.Data.Label || "Missing") +
+          esc(cur?.Data.Label ? describedText(cur) : "Missing") +
           " · " +
           eur(cur?.Data.Amount) +
           "</p><p>Suggested: " +
-          esc(c.Data.Label) +
+          esc(describedText(c)) +
           " · " +
           eur(c.Data.Amount) +
           "</p><details><summary>View both versions</summary><pre>" +
@@ -1320,7 +1322,7 @@ function formFields(k, countPhase = "") {
       (r) => r.Kind === "contact" && r.ID === edit.Data.Contact,
     );
     if (contact)
-      f += "<p>Linked contact: " + esc(contact.Data.Label) + "</p>";
+      f += "<p>Linked contact: " + esc(verbatim(contact.Data.Label)) + "</p>";
   }
   if (k === "organization")
     f +=
@@ -1500,7 +1502,7 @@ function formFields(k, countPhase = "") {
           .map((r) =>
             field(
               "alloc_" + r.ID,
-              r.Data.Label + " · maximum " + eur(r.Data.Amount),
+              describedText(r) + " · maximum " + eur(r.Data.Amount),
             ),
           )
           .join("") +
@@ -1591,7 +1593,7 @@ function formFields(k, countPhase = "") {
   if (isImportedBooking(edit))
     f = sourceDetails(edit, rows()) +
       '<p class="booking-current">Current booking · ' + described(edit) + ' · ' +
-      esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + esc(edit.Data.Category || "No category") + "</p>" + f;
+      esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + (edit.Data.Category ? own(edit.Data.Category) : "No category") + "</p>" + f;
   if (extra)
     f +=
       '<details class="record-extra"><summary>' +
@@ -1700,8 +1702,8 @@ function walletSettlementSummary(entries) {
   function actionRow(wallet) {
     const id = wallet?.ID || "";
     const a = cashSettlement(entries,id);
-    if (a.countedCash==null) return "<p>Opening and closing counts are needed to settle "+esc(wallet?.Data.Label || "all wallets")+".</p>";
-    const name=esc(wallet?.Data.Label || "All wallets");
+    if (a.countedCash==null) return "<p>Opening and closing counts are needed to settle "+esc(wallet?.Data.Label ? verbatim(wallet.Data.Label) : "all wallets")+".</p>";
+    const name=wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets";
     const key=esc(id || "settlement-total");
     const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
@@ -1768,7 +1770,7 @@ function records() {
       const originals = claims.flatMap((c) =>
         c.originals.map((doc) => [
           doc.id,
-          c.claim.Data.Label + " · No. " + doc.number,
+          describedText(c.claim) + " · No. " + doc.number,
         ]),
       );
       detail += panel(
@@ -2528,7 +2530,7 @@ function exchange() {
         ],
         ...periods.map((r) => [
           r.ID,
-          r.Data.Label + " · " + r.Data.Date + " to " + r.Data.To,
+          verbatim(r.Data.Label) + " · " + r.Data.Date + " to " + r.Data.To,
         ]),
       ]) +
         '<div class="actions">' +
@@ -2765,7 +2767,7 @@ async function openRecordDocument(trigger) {
     const key = esc(existing.ID);
     openEditor(
       trigger,
-      existing.Data.Label + " · No. " + existing.Data.Number,
+      describedText(existing) + " · No. " + existing.Data.Number,
       '<div class="actions">' +
         ["PDF", "DOCX"]
           .map(
@@ -3000,7 +3002,7 @@ function docs() {
           .filter((r) => r.Kind === "donation" && r.Data.Contact)
           .map((r) =>
             label(
-              r.Data.Label,
+              describedText(r),
               '<input type="checkbox" name="recipients" value="' +
                 esc(r.ID) +
                 '">',
@@ -3217,7 +3219,7 @@ function yearSetup() {
                   ? '<button type="button" class="secondary" data-year-edit="' +
                     esc(y.ID) +
                     '" aria-haspopup="dialog" aria-label="Edit fiscal year ' +
-                    esc(y.Name) +
+                    esc(verbatim(y.Name)) +
                     '">Edit</button>'
                   : "") +
                 "</div>",
@@ -3239,12 +3241,12 @@ function yearSetup() {
                   select(
                     "Event",
                     "Workspace",
-                    old.map((e) => [e.ID, e.Name]),
+                    old.map((e) => [e.ID, namedText(e)]),
                   ) +
                     select(
                       "Year",
                       "Fiscal year",
-                      years.map((y) => [y.ID, y.Name]),
+                      years.map((y) => [y.ID, verbatim(y.Name)]),
                     ),
                   "Assign fiscal year",
                 )
@@ -3305,7 +3307,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
       select("Destination", "Action or destination", [
         ["", "Choose an option"],
         ["remove", "Remove entry or reverse booking"],
-        ...targets.map((e) => [e.ID, "Move to " + e.Name]),
+        ...targets.map((e) => [e.ID, "Move to " + namedText(e)]),
       ]) +
       '<div class="form cleanup-mapping" hidden></div>' +
       field("Reason", "Reason", "text", true)
@@ -3317,7 +3319,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
     : "This event is empty. Delete it from the fiscal year?";
   openEditor(
     trigger,
-    workspace.Name,
+    namedText(workspace),
     (message ? '<p role="status">' + esc(message) + "</p>" : "") +
       "<p>" +
       esc(description) +
@@ -3443,7 +3445,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
         page = "Veranstaltungsliste";
         show();
         closeEditor();
-        notice.textContent = workspace.Name + " was deleted.";
+        notice.textContent = namedText(workspace) + " was deleted.";
         return;
       }
       const values = Object.fromEntries(new FormData(editor));
@@ -3474,7 +3476,7 @@ function closingControls() {
   if (offlineEnabled || s.role !== "Admin") return "";
   const year = s.event.General && !!s.event.Year;
   if (!year && s.yearClosed) return "";
-  const name = year ? fiscalYear().Name : s.event.Name;
+  const name = year ? verbatim(fiscalYear().Name) : namedText(s.event);
   const closed = year ? s.yearClosed : s.closed;
   // Each wording is spelled out so that it can be translated as a whole.
   const title = closed
@@ -3594,7 +3596,7 @@ async function showEventsOfYear() {
     pageHead(
       "Events",
       fiscalYear()
-        ? "Fiscal year " + fiscalYear().Name
+        ? "Fiscal year " + verbatim(fiscalYear().Name)
         : "Existing workspaces",
       fiscalYear() && !fiscalYear().Closed && onlineUser.role === "Admin"
         ? eventForm()
@@ -3630,13 +3632,13 @@ function defaultLedger(spaces) {
 }
 function workspaceLabel() {
   const label = s.event.General
-    ? s.event.Name
-    : "Event · " + s.event.Name;
+    ? namedText(s.event)
+    : "Event · " + namedText(s.event);
   return (
     label +
     " · " +
     (fiscalYear()
-      ? "Fiscal year " + fiscalYear().Name
+      ? "Fiscal year " + verbatim(fiscalYear().Name)
       : "No fiscal year assigned")
   );
 }
@@ -4112,8 +4114,8 @@ function onlineView() {
         : moduleList(page, list);
   return (
     pageHead(
-      isEvent ? e.Name : titleOf(page),
-      pageDescriptions[page] || e.Name,
+      isEvent ? namedText(e) : titleOf(page),
+      pageDescriptions[page] || namedText(e),
       e.Closed
         ? ""
         : route(
@@ -4185,7 +4187,7 @@ async function openBalances(trigger) {
   );
   openEditor(
     trigger,
-    "Account reconciliation · " + fiscalYear().Name,
+    "Account reconciliation · " + verbatim(fiscalYear().Name),
     balanceTable(balanceItems, s.yearClosed),
   );
 }
@@ -4306,7 +4308,7 @@ function show() {
     return;
   }
   state.textContent =
-    s.event.Name +
+    namedText(s.event) +
     "   /   " +
     (s.closed
       ? "Closed"
@@ -4359,13 +4361,13 @@ function show() {
       : pageHead(
           isEvent
             ? offlineEnabled
-              ? s.event.Name
+              ? namedText(s.event)
               : onlineEventTabs.find(([key]) => key === page)?.[1] ||
-                s.event.Name
+                namedText(s.event)
             : titleOf(page),
           isOnlineEventPage()
-            ? s.event.Name
-            : pageDescriptions[page] || s.event.Name,
+            ? namedText(s.event)
+            : pageDescriptions[page] || namedText(s.event),
           page !== "Geldtaschen" && editableKinds().length
             ? button("focusEntry", entryLabel(page), page === "Perioden")
             : "",
@@ -4559,7 +4561,7 @@ async function submit(f) {
     if (result.overlaps?.length) {
       f.dataset.overlapSelection = selection;
       f.querySelector(".catalog-confirm").innerHTML = '<label><input type="checkbox" name="confirmOverlap"> Add these wallets despite the date overlap</label>';
-      throw Error("Already allocated to another event on these dates: " + result.overlaps.map((w) => w.Name).join(", ") + ".");
+      throw Error("Already allocated to another event on these dates: " + result.overlaps.map((w) => verbatim(w.Name)).join(", ") + ".");
     }
     await sync();
   }
@@ -5950,7 +5952,7 @@ document.addEventListener("click", (e) => {
       }
       openEditor(
         b,
-        "Link treasury account · " + master.Name,
+        "Link treasury account · " + verbatim(master.Name),
         form(
           "fire-link",
           select(
@@ -6008,7 +6010,7 @@ document.addEventListener("click", (e) => {
     if (b.dataset.balanceLines) {
       openEditor(
         b,
-        v.Name,
+        verbatim(v.Name),
         balanceLines(v) +
           '<button type="button" data-act="yearBalances">Back to account reconciliation</button>',
       );
@@ -6017,7 +6019,7 @@ document.addEventListener("click", (e) => {
     const val = (n) => (n == null ? "" : (n / 100).toFixed(2));
     openEditor(
       b,
-      "Fiscal year balances · " + v.Name,
+      "Fiscal year balances · " + verbatim(v.Name),
       form(
         "fire-count",
         select("Action", "Opening balance", [
@@ -6292,7 +6294,7 @@ document.addEventListener("click", (e) => {
       openReasonEditor(
         b,
         row.Data.Retired ? "Restore entry" : "Archive entry",
-        row.Data.Label,
+        describedText(row),
         async (reason) => {
           if (reason.length < 3) throw Error("Enter a reason.");
           await queue(
@@ -6657,7 +6659,7 @@ async function tryAutoSync() {
       if (page === "Übersicht") show();
     } catch {
       state.textContent =
-        s.event.Name + " · Local copy, server sync pending";
+        namedText(s.event) + " · Local copy, server sync pending";
     }
   })();
   try {

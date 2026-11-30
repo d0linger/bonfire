@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { catalogue } from "../ops/i18n-catalogue.mjs";
-import { createTranslator, translateLead } from "../web/i18n.js";
-import { appNamed, appWorded, described, named, own } from "../web/workplace.js";
+import { createTranslator, translateLead, unframed, verbatim } from "../web/i18n.js";
+import { appNamed, appWorded, described, describedText, moduleList, named, namedText, own } from "../web/workplace.js";
+import { closingChecklist, closingVerdict } from "../web/closing.js";
+import { sourceDetails } from "../web/booking-detail.js";
+import { eur } from "../web/domain.js";
 
 const read = async (path) => readFile(new URL(path, import.meta.url), "utf8");
 const german = JSON.parse(await read("../web/i18n-de.json"));
@@ -101,4 +104,79 @@ test("a list entry marked as leading wording keeps the name after the first midd
   assert.equal(translateLead(translate, "Save"), "Speichern");
   // Without the mark every statement is reworded, which is right for interface lists only.
   assert.equal(translate("Wallet · Cash"), "Geldtasche · Bar");
+});
+
+test("a name framed by verbatim stays as written inside translated wording", () => {
+  const invisible = /[⁢⁣-]/;
+  const shown = (text) => {
+    const result = translate(text);
+    assert.ok(!invisible.test(result), "A frame stayed in: " + unframed(text));
+    return result;
+  };
+  // Unframed, an inserted name that reads like interface wording is reworded.
+  assert.equal(translate("Move to Cash"), "Nach Bar verschieben");
+  assert.equal(shown("Move to " + verbatim("Cash")), "Nach Cash verschieben");
+  assert.equal(shown(verbatim("Save") + " was deleted."), "Save wurde gelöscht.");
+  assert.equal(shown("Edit fiscal year " + verbatim("Cash")), "Geschäftsjahr Cash bearbeiten");
+  assert.equal(
+    shown("Event · " + verbatim("Cash") + " · Fiscal year " + verbatim("Open")),
+    "Veranstaltung · Cash · Geschäftsjahr Open",
+  );
+  assert.equal(shown("Search: “" + verbatim("Cash") + "”"), "Suche: „Cash“");
+  assert.equal(shown("Remove filter – Category: " + verbatim("Cash")), "Filter entfernen – Kategorie: Cash");
+  assert.equal(shown(verbatim("Cash") + ", " + verbatim("Save")), "Cash, Save");
+  assert.equal(shown(verbatim("Cash")), "Cash");
+  assert.equal(translateLead(translate, "Wallet · " + verbatim("Cash")), "Geldtasche · Cash");
+  // English shows the same text without the frame.
+  assert.equal(unframed("Move to " + verbatim("Cash")), "Move to Cash");
+  assert.equal(unframed("Move to Cash"), "Move to Cash");
+  assert.equal(verbatim(""), "");
+  assert.equal(verbatim(null), "");
+  assert.equal(verbatim(12), "⁢12⁣");
+  // A frame character inside a name cannot end the frame early.
+  assert.equal(shown("Move to " + verbatim("Ca⁣sh")), "Nach Cash verschieben");
+
+  const row = (Kind, Label) => ({ Kind, Data: { Label } });
+  assert.equal(shown(describedText(row("count", "Opening count"))), german["Opening count"]);
+  assert.equal(shown(describedText(row("income", "Opening count"))), "Opening count");
+  assert.equal(shown(describedText(row("income", "Bar settlement Cash"))), "Barabrechnung Cash");
+  assert.equal(shown(namedText({ General: true, Name: "General cashbook" })), german["General cashbook"]);
+  assert.equal(shown(namedText({ General: false, Name: "General cashbook" })), "General cashbook");
+  assert.equal(shown("Conflict · " + describedText(row("contact", "Save"))), "Konflikt · Save");
+});
+
+test("tables, the closing scope and import evidence mark the names they show", () => {
+  const mine = (text) => '<span translate="no">' + text + "</span>";
+  const contact = { ID: "c", Kind: "contact", Data: { Label: "Cash", Address: "Save" } };
+  const contacts = moduleList("Kontakte", [contact]);
+  assert.ok(contacts.includes("<td>" + verbatim("Cash") + "</td><td>" + verbatim("Save") + "</td>"));
+  assert.ok(moduleList("Kontakte", [{ ...contact, Data: { Label: "Cash" } }]).includes("<td>Pending</td>"));
+  const price = { ID: "p", Kind: "price", Data: { Label: "Open", Category: "Cash", Unit: "Bar", Amount: 250 } };
+  const prices = moduleList("Preise", [price]);
+  for (const name of ["Open", "Cash", "Bar"]) assert.ok(prices.includes("<td>" + verbatim(name) + "</td>"), name);
+
+  const event = { Name: "Cash", General: false, Accounts: false, Starts: "2026-01-01", Ends: "2026-12-31" };
+  const checklist = closingChecklist({ event, closed: false }, [], "Save", "", true, true);
+  assert.ok(checklist.includes("<p>" + mine("Cash") + " · " + mine("Save") + " · "));
+  assert.ok(closingChecklist({ event, closed: false }, [], undefined, "", true, false).includes("<p>" + mine("Cash") + " · 01/01/2026"));
+  // The balance sentence and the reminder are separate texts, so each finds its wording.
+  const verdict = closingVerdict([{ Area: "payments", Message: "Open" }], { difference_cents: 1200 });
+  const sentence = "Book balance and actual balance differ by " + eur(1200) + ".";
+  assert.ok(verdict.includes("<p>" + sentence + " <span>A balanced total does not replace the other checks.</span></p>"));
+  assert.notEqual(translate(sentence), sentence);
+  assert.notEqual(translate("A balanced total does not replace the other checks."), "A balanced total does not replace the other checks.");
+
+  const imported = {
+    ID: "import:source:3",
+    Kind: "income",
+    Revision: 1,
+    Data: { Label: "Cash", Note: "Paid", Reference: "source", Fields: { sheet: "Cash", cell: "B2", original: "Open", sourceColumn: "Save", dateOrigin: "Source date" } },
+  };
+  const evidence = sourceDetails(imported, [{ ID: "source", Kind: "import-source", Data: { Filename: "Cash.xlsx" } }]);
+  for (const value of [mine("Cash") + " · " + mine("B2"), mine("Cash.xlsx"), mine("Open"), mine("Save"), mine("Paid")])
+    assert.ok(evidence.includes("<dd>" + value + "</dd>"), value);
+  // What the import itself wrote follows the language.
+  assert.ok(evidence.includes("<dd>Source date</dd>"));
+  const corrected = sourceDetails({ ...imported, Revision: 2 }, []);
+  assert.ok(corrected.includes("<dd>Original note unavailable</dd>"));
 });

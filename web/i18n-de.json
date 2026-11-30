@@ -1,6 +1,5 @@
 {
   "{} → Destination account": "{} → Zielkonto",
-  "{} A balanced total does not replace the other checks.": "{} Ein ausgeglichener Bestand ersetzt die übrigen Prüfungen nicht.",
   "{} active / {} open / {} maximum": "{} aktiv / {} offen / {} maximal",
   "{} Cases to resolve": "{} Fälle zu klären",
   "{} conflicts at the last sync": "{} Konflikte bei der letzten Synchronisierung",
@@ -32,6 +31,7 @@
   "7 per page": "7 pro Seite",
   "A backup job is already running.": "Ein Backup-Auftrag läuft bereits.",
   "A backup schedule change is awaiting audit confirmation.": "Eine Änderung des Backup-Zeitplans wartet auf die Bestätigung im Prüfprotokoll.",
+  "A balanced total does not replace the other checks.": "Ein ausgeglichener Bestand ersetzt die übrigen Prüfungen nicht.",
   "A cash receipt requires a recorded cash payment.": "Eine Barquittung setzt eine erfasste Barzahlung voraus.",
   "A combined wallet count applies to the entire event.": "Eine gemeinsame Geldtaschenzählung gilt für die gesamte Veranstaltung.",
   "A concurrent change interrupted this request. Refresh and try again.": "Eine gleichzeitige Änderung hat diese Anfrage unterbrochen. Aktualisieren und erneut versuchen.",

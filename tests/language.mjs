@@ -44,6 +44,27 @@ try {
   const errors = [];
   page.on("pageerror", (err) => errors.push(err.message));
   const language = () => page.evaluate(() => [document.documentElement.lang, localStorage.getItem("bonfire-language")]);
+  // Names inside sentences travel in an invisible frame that must never stay in a text or an attribute
+  // of the page. A form that still waits in a <template> keeps it until the form is opened.
+  const unframed = async (where) =>
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const frame = /[⁢⁣]/;
+        const left = [];
+        const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+        for (let node = walker.currentNode; node; node = walker.nextNode()) {
+          if (node.nodeType === Node.TEXT_NODE) {
+            if (frame.test(node.data)) left.push(node.data);
+          } else {
+            for (const attribute of node.attributes) if (frame.test(attribute.value)) left.push(attribute.name + "=" + attribute.value);
+            if (typeof node.value === "string" && frame.test(node.value)) left.push("value of " + node.name);
+          }
+        }
+        return left;
+      }),
+      [],
+      "A name frame stayed on the page: " + where,
+    );
   const control = page.locator("#language-mode");
 
   // A first visit opens in German and stores nothing until the person chooses.
@@ -97,11 +118,15 @@ try {
   assert.equal(await table.getByText("Fassung 7", { exact: true }).count(), 0, "A description was translated.");
   assert.equal(await row(ownWords[2]).count(), 1, "A description was translated.");
   assert.match(await table.locator("tfoot").innerText(), /Summen der 3 angezeigten Einträge/);
+  await unframed("German cashbook");
   await page.getByRole("button", { name: "Buchung erfassen", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("heading", { name: "Buchung erfassen", exact: true }).waitFor();
   assert.equal(await dialog.getByRole("button", { name: "Speichern", exact: true }).count(), 1);
   assert.ok((await dialog.locator("[name=type] option").allInnerTexts()).includes("Ausgabe"));
+  // The destination names the fiscal year inside a sentence; the name stays, the wording follows.
+  assert.match(await dialog.locator(".booking-target").innerText(), /Allgemeines Kassenbuch · Geschäftsjahr Language exercise/);
+  await unframed("German record dialog");
   await dialog.getByRole("button", { name: "Abbrechen", exact: true }).click();
 
   const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -116,6 +141,7 @@ try {
   await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
   assert.match(await row(ownWords[0]).innerText(), /Income[\s\S]*Cash/);
   assert.match(await table.locator("tfoot").innerText(), /Totals of the 3 entries shown/);
+  await unframed("English cashbook");
   await control.click();
   await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -137,7 +163,13 @@ try {
     await page.getByRole("heading", { name: title, exact: true }).first().waitFor();
     await settled();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), title + " at phone width");
+    await unframed(title);
   }
+  // The closing form waits in a template and names the fiscal year once it opens.
+  await page.getByRole("button", { name: "Geschäftsjahr abschließen", exact: true }).click();
+  await dialog.getByText(/^Language exercise · /).waitFor();
+  await unframed("closing form");
+  await dialog.getByRole("button", { name: "Abbrechen", exact: true }).click();
   // Stacked table cells take their caption from an attribute, which follows the language too.
   const caption = (label) =>
     page.locator('.recon td[data-label="' + label + '"]').first().evaluate((cell) => getComputedStyle(cell, "::before").content);
@@ -167,6 +199,22 @@ try {
   await page.locator('[data-clear-filter="filter"]').click();
   await page.getByText("Keine Einträge.", { exact: true }).waitFor();
   assert.equal(await page.locator("[data-clear-filter]").count(), 0, "Nothing is left to clear once the search is removed.");
+  // A search term that reads like interface wording stays what the person typed, in the marker and its label.
+  await search.fill("Cash");
+  await search.press("Enter");
+  const marker = page.locator('[data-clear-filter="filter"]');
+  assert.equal((await marker.innerText()).trim(), "Suche: „Cash“");
+  assert.equal(await marker.getAttribute("aria-label"), "Filter entfernen – Suche: “Cash”");
+  await unframed("German search marker");
+  await control.click();
+  await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
+  assert.equal((await marker.innerText()).trim(), "Search: “Cash”");
+  assert.equal(await marker.getAttribute("aria-label"), "Remove filter – Search: “Cash”");
+  await unframed("English search marker");
+  await control.click();
+  await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
+  await marker.click();
+  await page.getByText("Keine Einträge.", { exact: true }).waitFor();
 
   assert.deepEqual(errors, []);
   console.log("PASS German by default, language switch in place, stored choice and untouched descriptions");

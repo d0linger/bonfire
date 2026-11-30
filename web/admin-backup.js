@@ -329,7 +329,7 @@ export async function mountBackup(host, { api }) {
         '<form data-bk-form="upload"><label>Encrypted archive from this computer<input type="file" required name="archive" accept=".enc"></label><button class="secondary">Upload for verification</button></form>' +
         (receipt
           ? "<h3>Successful restore test</h3><p>" +
-            esc(names[receipt.Target] + " · " + receipt.Name) +
+            esc(names[receipt.Target]) + " · " + own(receipt.Name) +
             "</p><p>" +
             esc(stamp(receipt.At)) +
             " · " +

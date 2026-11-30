@@ -39,6 +39,25 @@ const dated = (text) =>
 
 const sharedWord = /^(?:Event|Version|Revision) \{\}$/;
 
+// A name inside a sentence, a list entry or an attribute cannot carry markup.
+// verbatim() frames it with two invisible characters instead. The translator
+// keeps a framed part as written, wherever the German wording puts it, and the
+// frame never stays on the page: it is removed in either language.
+const frameStart = "⁢";
+const frameEnd = "⁣";
+const frame = /[⁢⁣]/g;
+const framed = /⁢([^⁢⁣]*)⁣/g;
+// While the wording around them is translated, private-use characters hold the
+// place of the framed parts. They are no letters, digits or spaces, so no
+// wording and no template rule can take them for text.
+const held = /([-])/g;
+const isFramed = (text) => text.includes(frameStart) || text.includes(frameEnd);
+export const unframed = (text) => (isFramed(text) ? text.replace(frame, "") : text);
+export const verbatim = (value) => {
+  const text = String(value ?? "").replace(frame, "");
+  return text ? frameStart + text + frameEnd : "";
+};
+
 // Builds the lookup for one dictionary. A key is either a complete phrase or a
 // template whose "{}" stand for values inserted at run time.
 export function createTranslator(dictionary) {
@@ -110,8 +129,7 @@ export function createTranslator(dictionary) {
     return /^\s*/.exec(part)[0] + found + /\s*$/.exec(part)[0];
   }
 
-  // Returns the German text, or the text itself when no wording matches.
-  return function translate(text) {
+  function worded(text) {
     if (!/\p{L}/u.test(text)) return text;
     const cached = cache.get(text);
     if (cached !== undefined) return cached;
@@ -120,6 +138,20 @@ export function createTranslator(dictionary) {
     if (cache.size >= cacheLimit) cache.clear();
     cache.set(text, result);
     return result;
+  }
+
+  // Returns the German text, or the text itself when no wording matches.
+  // Parts framed by verbatim() come back as written and without their frame.
+  return function translate(text) {
+    if (!isFramed(text)) return worded(text);
+    const kept = [];
+    const wording = text.replace(
+      framed,
+      (match, part) => "" + String.fromCharCode(0xe100 + kept.push(part) - 1) + "",
+    );
+    return unframed(
+      worded(wording).replace(held, (match, slot) => kept[slot.charCodeAt(0) - 0xe100] ?? match),
+    );
   };
 }
 
@@ -135,17 +167,17 @@ let translate;
 // a name or a figure and stays as written.
 export function translateLead(translate, text) {
   const cut = text.indexOf("·");
-  return cut < 0 ? translate(text) : translate(text.slice(0, cut)) + text.slice(cut);
+  return cut < 0 ? translate(text) : translate(text.slice(0, cut)) + unframed(text.slice(cut));
 }
 
 function renderText(node) {
   const record = texts.get(node);
-  if (!record && language === "en") return;
   const current = node.data;
+  if (!record && language === "en" && !isFramed(current)) return;
   const source = record && record.shown === current ? record.source : current;
   const shown =
     language !== "de"
-      ? source
+      ? unframed(source)
       : node.parentElement?.dataset.wording === "lead"
         ? translateLead(translate, source)
         : translate(source);
@@ -157,14 +189,14 @@ function renderText(node) {
 function renderAttribute(element, name) {
   const records = attributes.get(element);
   const record = records?.get(name);
-  if (!record && language === "en") return;
   const current = element.getAttribute(name);
   if (current === null) {
     records?.delete(name);
     return;
   }
+  if (!record && language === "en" && !isFramed(current)) return;
   const source = record && record.shown === current ? record.source : current;
-  const shown = language === "de" ? translate(source) : source;
+  const shown = language === "de" ? translate(source) : unframed(source);
   if (shown === source) records?.delete(name);
   else if (records) records.set(name, { source, shown });
   else attributes.set(element, new Map([[name, { source, shown }]]));
@@ -193,10 +225,11 @@ function renderTree(node) {
   }
 }
 
-// The text the application wrote into a node, whatever language is shown.
+// The text the application wrote into a node, whatever language is shown and
+// without the frames of verbatim().
 export function sourceText(node) {
   if (!node) return "";
-  if (node.nodeType === 3) return texts.get(node)?.source ?? node.data;
+  if (node.nodeType === 3) return unframed(texts.get(node)?.source ?? node.data);
   let text = "";
   for (const child of node.childNodes) text += sourceText(child);
   return text;
