@@ -130,7 +130,16 @@ func newTxFixture(t *testing.T) *transactionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: db, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
+	// As in main: the limiter commits on its own small pool, so a request
+	// waiting on an account lock can never starve the limiter it needs.
+	limitConfig := db.Config()
+	limitConfig.MaxConns = 2
+	loginLimits, err := pgxpool.NewWithConfig(t.Context(), limitConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loginLimits.Close)
+	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
 }
 
 func (f *transactionFixture) request(ctx context.Context, fn endpoint, path string, body any) (any, error) {
@@ -243,6 +252,14 @@ func TestTransactionalRecovery(t *testing.T) {
 	}
 	f.checkPeriodSource(prior.ID, true)
 	manage("period-open", period.Target, "Supplier invoice arrived late")
+	reopenID := f.value("SELECT id::text FROM audit WHERE event=$1 AND subject=$2 AND action LIKE 'Periode wieder geöffnet:%' ORDER BY id DESC LIMIT 1", ledger, period.Target)
+	detail, err := f.request(t.Context(), a.adminDecision, "/api/admin/audit/decision?id="+reopenID, nil)
+	if err != nil || detail.(map[string]string)["explanation"] != "Supplier invoice arrived late" {
+		t.Fatalf("Period reopening lost its protected explanation: %v", err)
+	}
+	if f.value("SELECT coalesce(reopened_reason,'') FROM period_closures WHERE id=$1", prior.ID) != "" {
+		t.Fatal("Period closure exposes a duplicate of the private explanation")
+	}
 	f.checkPeriodSource(prior.ID, false)
 	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"})
 	if got := f.value("SELECT closed::text FROM fiscal_years WHERE id=$1", year.ID); got != "true" {
@@ -325,9 +342,17 @@ func (f *transactionFixture) checkAccessChanges(ledger string) {
 	access("revoke")
 	q.Version = 4
 	for _, action := range []string{"password", "mfa", "disable", "enable", "sessions"} {
+		// A registered passkey must not survive an administrative recovery.
+		credential := f.value(`INSERT INTO passkeys(id,username,rp_id,name,credential_id,credential)
+			VALUES(gen_random_uuid(),$1,'localhost','Synthetic key',convert_to(gen_random_uuid()::text,'UTF8'),'{}'::jsonb) RETURNING id::text`, user)
 		q.Action = action
 		edit()
 		q.Version++
+		kept := f.value("SELECT count(*)::text FROM passkeys WHERE id=$1::uuid", credential)
+		if want := map[bool]string{true: "1", false: "0"}[action == "enable" || action == "sessions"]; kept != want {
+			t.Fatalf("passkey count after %s: got %s, want %s", action, kept, want)
+		}
+		f.value("WITH d AS (DELETE FROM passkeys WHERE username=$1 RETURNING 1) SELECT count(*)::text FROM d", user)
 	}
 	if f.value("SELECT role FROM users WHERE name=$1", user) != roleRead || f.value("SELECT count(*)::text FROM grants_event WHERE username=$1", user) != "0" {
 		t.Fatal("revoked permissions survived retry")

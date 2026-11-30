@@ -222,7 +222,7 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		      AND t.tgtype=29 AND t.tgenabled IN ('O','A'))`, []string{
 		"audit", "audit_seals", "audit_chain_heads", "migrations", "backup_installation",
 		"journal_history", "price_history", "decision_evidence", // Append-only evidence, covered by its parent's seal.
-		"login_attempt_windows", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",
+		"login_attempt_windows", "otp_failures", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",
 	}).Scan(&uncovered)
 	if err != nil || len(uncovered) != 0 {
 		t.Fatalf("Tables without classified audit coverage: %v (query error: %v)", uncovered, err)
@@ -272,6 +272,31 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		"SELECT NOT has_any_column_privilege('bonfire_runtime','public.audit','UPDATE') AND NOT has_table_privilege('bonfire_runtime','public.audit','DELETE')")
 	check("Runtime role can directly create a trusted field diff",
 		"SELECT NOT has_column_privilege('bonfire_runtime','public.audit','changes','INSERT') AND NOT has_column_privilege('bonfire_runtime','public.audit','entity_type','INSERT')")
+	check("Runtime role can read plaintext decision evidence outside the audited disclosure",
+		`SELECT NOT has_column_privilege('bonfire_runtime','public.decision_evidence','explanation','SELECT')
+		    AND has_column_privilege('bonfire_runtime','public.decision_evidence','audit_id','SELECT')
+		    AND has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
+		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
+	// The disclosure receipt cannot name anyone but the transaction's actor,
+	// and that actor must be an active administrator.
+	for _, tc := range []struct{ actor, want string }{
+		{"leitung", "disclosure viewer does not match the transaction actor"},
+		{"", "disclosure viewer does not match the transaction actor"},
+		{"mallory@example.invalid", "only an active administrator can view decision explanations"},
+	} {
+		exec("SAVEPOINT forged_viewer")
+		if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.actor',$1,true)", tc.actor); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,'mallory@example.invalid')")
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) || refused.Message != tc.want {
+			t.Fatalf("actor %q: disclosure gave %v, want %q", tc.actor, err, tc.want)
+		}
+		exec("ROLLBACK TO SAVEPOINT forged_viewer")
+	}
 	// Hash modified in-memory records. Never edit an existing audit row to
 	// verify that its structured evidence participates in the seal.
 	exec("SET CONSTRAINTS audit_seal IMMEDIATE")

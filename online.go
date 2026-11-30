@@ -24,14 +24,30 @@ func lockOnlineEvent(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	return onlineWorkspace(ctx, tx, r, eventID, false)
 }
 
+// ensureOnlineDevice commits the caller's online device before a Repeatable
+// Read snapshot begins. An existing device is only read, not locked.
+func (a *app) ensureOnlineDevice(ctx context.Context, r *http.Request, eventID string) error {
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = onlineWorkspace(ctx, tx, r, eventID, true); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID string, snapshot bool) (device, error) {
 	var d device
 	cookie, err := r.Cookie("bonfire_session")
 	if err != nil || cookie.Value == "" {
 		return d, problem{401, "Sign in again."}
 	}
+	// clock_timestamp: a session that has expired by now is refused. A write
+	// rechecks it after the event lock below.
 	err = tx.QueryRow(ctx, `SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username
- WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required`, hash(cookie.Value)).Scan(&d.User, &d.Role)
+ WHERE s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required`, hash(cookie.Value)).Scan(&d.User, &d.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, problem{401, "Sign in again."}
 	}
@@ -56,6 +72,18 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	}
 	if err != nil {
 		return d, err
+	}
+	if !snapshot {
+		// The event lock may have waited. The session must still be valid
+		// when the write is accepted, and FOR SHARE keeps a revocation from
+		// committing until this transaction ends.
+		_, valid, err := lockLiveSession(ctx, tx, hash(cookie.Value), d.User, "SHARE")
+		if err != nil {
+			return d, err
+		}
+		if !valid {
+			return d, problem{401, "Sign in again."}
+		}
 	}
 	d.Online = true
 	d.Donor = r.Header.Get("X-Bonfire-Donor") == "true"

@@ -53,6 +53,7 @@ import { background } from "./lfk.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence } from "./exchange.js";
+import { evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
   readVault,
@@ -6353,12 +6354,8 @@ document.addEventListener("click", (e) => {
     if (b.dataset.attachment) {
       const v = rows().find((r) => r.ID === b.dataset.attachment)?.Data;
       if (!v?.File) throw Error("File pending.");
-      const mime = v.File.startsWith("JVBER")
-        ? "application/pdf"
-        : v.File.startsWith("/9j/")
-          ? "image/jpeg"
-          : "image/png";
-      download(from64(v.File, mime), v.Filename || "Receipt");
+      const mime = evidenceMime(v.File);
+      download(from64(v.File, mime), evidenceName(v.Filename, mime));
       return;
     }
     if (b.dataset.file) {

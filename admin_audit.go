@@ -58,6 +58,13 @@ func logDeniedLogin(ctx context.Context, db factorExecutor, r *http.Request) err
 func (a *app) registerAdminAudit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/audit", route(a.adminAudit))
 	mux.HandleFunc("GET /api/admin/audit/decision", route(a.adminDecision))
+	// ServeMux also matches HEAD on a GET route. Only an actual detail read
+	// should create a decision-disclosure event.
+	mux.HandleFunc("HEAD /api/admin/audit/decision", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", http.MethodGet)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
 	mux.HandleFunc("POST /api/admin/audit/export", route(a.adminAudit))
 	mux.HandleFunc("GET /api/admin/audit/integrity", route(a.adminIntegrity))
 	mux.HandleFunc("GET /api/admin/status", route(a.adminStatus))
@@ -110,7 +117,7 @@ const auditJoins = ` FROM audit a
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.
 const auditProjection = `WITH projected AS (
- SELECT a.id,a.at,audit_actor_id(a.username) AS "user",coalesce(a.entity_type,'') AS entity_type,a.changes,
+ SELECT a.id,a.at,audit_stored_actor_id(a.username) AS "user",coalesce(a.entity_type,'') AS entity_type,a.changes,
  CASE WHEN a.action LIKE 'Storno und Ersatz · %' THEN 'Geldbewegung berichtigt'
       WHEN a.action LIKE 'Backup · %' OR a.action LIKE 'Spendenprüflauf · %' THEN left(a.action,180)
       WHEN a.action IN ('Übernommen','Konflikt') AND o.kind IS NOT NULL THEN
@@ -132,7 +139,7 @@ const auditProjection = `WITH projected AS (
       WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
       ELSE left(a.subject,256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
  CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN 'Device '||d.id::text
-      WHEN a.username='System' THEN 'System' ELSE 'Server' END AS source,
+      WHEN a.username='service/system' THEN 'System' ELSE 'Server' END AS source,
  coalesce(o.kind,'') AS kind,
  CASE WHEN a.action IN ('Übernommen','Konflikt') THEN a.action
       WHEN a.action LIKE 'Backup · % failed' THEN 'Fehlgeschlagen'
@@ -156,7 +163,8 @@ const auditProjection = `WITH projected AS (
  ) management ON true
  WHERE ($1='Admin' OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
  AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
- AND ($5='' OR audit_actor_id(a.username)=audit_actor_id($5))
+ AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5)
+      OR ($5 IN ('System','Operator') AND audit_stored_actor_id(a.username)='legacy/'||$5))
  AND ($6='' OR a.at >= (nullif($6,'')::date::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($7='' OR a.at < ((nullif($7,'')::date+1)::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($8::bigint=0 OR a.id<$8)

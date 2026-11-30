@@ -52,7 +52,7 @@ func runOperatorBackup(args []string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Bonfire-Actor", "Operator")
+	req.Header.Set("X-Bonfire-Actor", "service/operator")
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/run/bonfire-backup/worker.sock")
 	}}

@@ -45,6 +45,9 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	defer tx.Rollback(ctx)
 	if r.Method == "POST" {
+		if err = requireSession(ctx, tx, r, true); err != nil {
+			return nil, err
+		}
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 			return nil, err
 		}

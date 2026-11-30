@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLoginSourceHonoursOnlyTrustedProxies(t *testing.T) {
+	request := func(peer string, forwarded ...string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/login", nil)
+		r.RemoteAddr = peer
+		for _, v := range forwarded {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		return r
+	}
+	saved := trustedProxies
+	t.Cleanup(func() { trustedProxies = saved })
+	trustedProxies = nil
+	if got := loginSource(request("172.18.0.1:5000", "198.51.100.7")); got != "172.18.0.1" {
+		t.Fatalf("untrusted deployment used the forwarded header: %s", got)
+	}
+	var err error
+	if trustedProxies, err = parseTrustedProxies(" 172.18.0.1, 10.0.0.0/8 "); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		peer      string
+		forwarded []string
+		want      string
+	}{
+		{"172.18.0.1:5000", []string{"203.0.113.9, 198.51.100.7"}, "198.51.100.7"},
+		{"172.18.0.1:5000", []string{"198.51.100.7", "10.1.2.3"}, "198.51.100.7"},
+		{"172.18.0.1:5000", []string{"not-an-address"}, "172.18.0.1"},
+		{"172.18.0.1:5000", nil, "172.18.0.1"},
+		{"192.0.2.44:5000", []string{"198.51.100.7"}, "192.0.2.44"},
+		{"[::ffff:172.18.0.1]:5000", []string{"198.51.100.7"}, "198.51.100.7"},
+	} {
+		if got := loginSource(request(tc.peer, tc.forwarded...)); got != tc.want {
+			t.Errorf("peer %s with %q: got %s, want %s", tc.peer, tc.forwarded, got, tc.want)
+		}
+	}
+	if _, err := parseTrustedProxies("172.18.0.1,proxy.example"); err == nil {
+		t.Fatal("an invalid proxy entry was accepted")
+	}
+	if _, err := parseTrustedProxies("::ffff:0.0.0.0/80"); err == nil {
+		t.Fatal("a mapped prefix shorter than /96 was accepted")
+	}
+	if trustedProxies, err = parseTrustedProxies("::ffff:172.18.0.0/112"); err != nil {
+		t.Fatal(err)
+	}
+	if got := loginSource(request("172.18.0.1:5000", "198.51.100.7")); got != "198.51.100.7" {
+		t.Fatalf("a mapped proxy prefix did not match its IPv4 peer: %s", got)
+	}
+	trustedProxies = nil
+	a, b := request("[2001:db8:1:2::1]:443"), request("[2001:db8:1:2:ffff::9]:443")
+	if !bytes.Equal(passkeySource(a), passkeySource(b)) || bytes.Equal(passkeySource(a), passkeySource(request("[2001:db8:1:3::1]:443"))) {
+		t.Fatal("passkey sources are not keyed by IPv6 /64")
+	}
+}
+
+// From one source, a real and an invented identifier must exhaust their
+// limits identically, and over-long passwords must not reach the audit log.
+func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	attempt := func(peer, name, password string) int {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/login", nil)
+		r.RemoteAddr = peer
+		r.SetBasicAuth(name, password)
+		_, _, err := a.authenticate(ctx, a.db, r)
+		var p problem
+		if !errors.As(err, &p) {
+			t.Fatalf("unexpected result: %v", err)
+		}
+		return p.code
+	}
+	sequence := func(peer, name string) string {
+		var out []string
+		for range 13 {
+			out = append(out, http.StatusText(attempt(peer, name, "wrong-password")))
+		}
+		return strings.Join(out, ",")
+	}
+	// Windows are per minute. A run that crosses a boundary is repeated once
+	// from fresh sources.
+	for try := 0; ; try++ {
+		peer := fmt.Sprintf("192.0.2.%d:1000", 10+2*try)
+		other := fmt.Sprintf("192.0.2.%d:1000", 11+2*try)
+		known, unknown := sequence(peer, "leitung"), sequence(other, "nobody-here")
+		if known == unknown && strings.HasSuffix(known, http.StatusText(429)) {
+			break
+		}
+		if try == 1 {
+			t.Fatalf("limiter responses differ:\nknown   %s\nunknown %s", known, unknown)
+		}
+	}
+	before := f.value("SELECT count(*)::text FROM audit WHERE action='Anmeldung abgewiesen'")
+	for range 5 {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/login", nil)
+		r.RemoteAddr = "192.0.2.42:1000"
+		r.SetBasicAuth("leitung", strings.Repeat("x", 73))
+		if _, err := a.login(ctx, httptest.NewRecorder(), r); err == nil {
+			t.Fatal("an over-long password was accepted")
+		}
+	}
+	if after := f.value("SELECT count(*)::text FROM audit WHERE action='Anmeldung abgewiesen'"); after != before {
+		t.Fatalf("over-long passwords added denied-login rows: %s -> %s", before, after)
+	}
+}
+
+// A wrong Basic password must not hold the account row while bcrypt runs, so
+// account writes are not delayed by unauthenticated sign-in attempts.
+func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	done := make(chan error, 1)
+	go func() {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/access", nil)
+		r.RemoteAddr = "192.0.2.77:1000"
+		r.SetBasicAuth("leitung", "wrong-password")
+		_, _, err := a.authenticate(ctx, a.db, r)
+		done <- err
+	}()
+	for range 50 {
+		var locked bool
+		if err := f.owner.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks l JOIN pg_class c ON c.oid=l.relation
+			WHERE c.relname='users' AND l.mode='RowShareLock' AND l.granted AND l.pid<>pg_backend_pid())`).Scan(&locked); err != nil {
+			t.Fatal(err)
+		}
+		if locked {
+			t.Fatal("an unauthenticated Basic attempt holds a row lock on users")
+		}
+		select {
+		case err := <-done:
+			var p problem
+			if !errors.As(err, &p) || p.code != 401 {
+				t.Fatalf("wrong password returned %v", err)
+			}
+			return
+		default:
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	err := <-done
+	var p problem
+	if !errors.As(err, &p) || p.code != 401 {
+		t.Fatalf("wrong password returned %v", err)
+	}
+}

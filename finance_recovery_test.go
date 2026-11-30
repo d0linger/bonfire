@@ -125,6 +125,13 @@ func (f *transactionFixture) checkDocumentsAndImport(year, day string) {
 		t.Fatal("Copied shift lost its link to the copied wallet and bar")
 	}
 	f.atomic(a.manage, "/api/manage", map[string]string{"Action": "reprint", "Target": sponsor.Target})
+	evidence := f.value("SELECT count(*)::text FROM decision_evidence")
+	if _, err := f.request(t.Context(), a.manage, "/api/manage", map[string]string{"Action": "reprint", "Target": sponsor.Target, "Reason": "Free text"}); err != fail("Reprints are recorded without an explanation.") {
+		t.Fatalf("a reprint accepted free text: %v", err)
+	}
+	if f.value("SELECT count(*)::text FROM decision_evidence") != evidence {
+		t.Fatal("a refused reprint stored decision evidence")
+	}
 }
 
 func (f *transactionFixture) checkSelfService() {
