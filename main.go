@@ -277,9 +277,12 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	}
 	// Lock the account only after the password matched. The second factor
 	// and any recovery code then run under the lock, against the same
-	// password, role, status and revision that were verified; the revision
+	// password, role, status and revision that were verified. The revision
 	// in the returned proof is read here, before the factor check, and the
-	// lock keeps it current until commit.
+	// row lock keeps the account unchanged until commit, so the proof always
+	// describes the state the factor was checked against. Consuming a TOTP
+	// step or a recovery code changes otp_last or recovery_codes only, never
+	// account_revision, so a successful sign-in never voids its own proof.
 	var revision int64
 	err = tx.QueryRow(ctx, `SELECT role,account_revision FROM users WHERE name=$1 AND active AND password=$2
 		AND (NOT password_change_required OR $3) FOR UPDATE`, account, digest, r.URL.Path == "/api/login").Scan(&role, &revision)

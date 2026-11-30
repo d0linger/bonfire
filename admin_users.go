@@ -369,7 +369,11 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		action += " · Zugänge widerrufen"
 	}
 	// Administrative recovery also removes standing passkeys. Otherwise a
-	// holder of a registered passkey keeps access after the reset.
+	// holder of a registered passkey keeps access after the reset. A passkey
+	// login already in progress cannot finish afterwards: finishPasskeyLogin
+	// locks the account row, requires passkey_revision_at (stamped by the
+	// account_revision update below) to predate its challenge, and re-reads
+	// the credential under that lock.
 	if dropPasskeys {
 		tag, err := tx.Exec(ctx, "DELETE FROM passkeys WHERE username=$1", q.ID)
 		if err != nil {
