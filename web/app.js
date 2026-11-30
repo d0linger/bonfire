@@ -807,6 +807,8 @@ function journalTable(list, editable = []) {
           (shown && amount && !counted ? ' title="Not part of the totals"' : "") +
           ">" +
           (shown ? esc(amount) : "") +
+          // The note below the table explains the mark; colour alone would not say it.
+          (shown && amount && !counted ? '<span class="outside-mark">*</span>' : "") +
           "</td>";
         return (
           "<tr><td>" +
@@ -835,7 +837,7 @@ function journalTable(list, editable = []) {
     eur(totals.paid) +
     "</td><td></td></tr></tfoot></table></div>" +
     (outside
-      ? '<p class="journal-note muted">Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
+      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
       : "")
   );
 }
@@ -3942,6 +3944,8 @@ function paintConnection() {
         ? "Server online"
         : "Server unavailable";
   const network = document.querySelector("#connection");
+  // The narrowest phones show the wording only when there is something to act on.
+  network.classList.toggle("steady", online || (navigator.onLine && serverReachable === null));
   network.innerHTML =
     icon(online ? "Laptop" : "WifiOff") +
     '<span class="connection-state">' +
@@ -5882,7 +5886,17 @@ document.addEventListener("click", (e) => {
   }
   if (b.dataset.act === "journalSort") {
     journalSort = journalSort === "desc" ? "asc" : "desc";
+    // Reordering redraws the page; what is typed into the filter form but not applied yet stays.
+    const drafted = article.querySelector("#filter");
+    const draft = drafted ? [...new FormData(drafted)] : [];
+    const expanded = drafted?.querySelector("details")?.open;
     show();
+    const form = article.querySelector("#filter");
+    for (const [name, value] of draft) {
+      const field = form?.elements.namedItem(name);
+      if (field && "value" in field) field.value = value;
+    }
+    if (expanded && form?.querySelector("details")) form.querySelector("details").open = true;
     article.querySelector('[data-act="journalSort"]')?.focus();
     return;
   }

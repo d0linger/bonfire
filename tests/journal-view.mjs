@@ -85,7 +85,8 @@ try {
   assert.deepEqual(await sums(), ["€50,00", "€12,50", "€37,50"]);
   // A receivable is listed, but it is not cash and stays outside the totals.
   const pledge = page.getByRole("row").filter({ hasText: claim.Data.Label });
-  assert.equal(compact(await pledge.locator("td.outside-totals").first().innerText()), "€70,00");
+  // The mark ties the amount to the note below the table without relying on its colour.
+  assert.equal(compact(await pledge.locator("td.outside-totals").first().innerText()), "€70,00*");
   assert.equal(await page.getByRole("row").filter({ hasText: receipt.Data.Label }).locator("td.outside-totals").count(), 0);
   assert.deepEqual((await page.locator(".journal tfoot td.num").allInnerTexts()).map(compact), ["€50,00", "€12,50"]);
   await page.getByText("Muted amounts, such as receivables and transfers, are listed without entering the totals.").waitFor();
@@ -152,7 +153,7 @@ try {
   // At phone width nothing scrolls sideways, amounts stay visible and the save action stays in view.
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  for (const [row, amount] of [[receipt, "€50,00"], [purchase, "−€12,50"], [claim, "€70,00"]]) {
+  for (const [row, amount] of [[receipt, "€50,00"], [purchase, "−€12,50"], [claim, "€70,00*"]]) {
     const cell = page.getByRole("row").filter({ hasText: row.Data.Label }).locator("td.amount:not(:empty)");
     assert.ok(await cell.isVisible());
     assert.equal(compact(await cell.innerText()), amount);

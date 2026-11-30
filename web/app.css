@@ -1226,6 +1226,9 @@ tbody tr:last-child > * {
   margin: 8px 0 0;
   font-size: 13px;
 }
+.journal td .outside-mark {
+  margin-left: 1px;
+}
 .empty-state {
   display: grid;
   justify-items: center;
@@ -1984,6 +1987,19 @@ dialog.entry-modal > #record {
 #record > .actions {
   margin-top: 0;
 }
+/* A short screen has no room for a fixed title and action bar: the whole dialog scrolls instead. */
+@media (max-height: 520px) {
+  dialog.entry-modal[open]:has(#record) {
+    display: block;
+    overflow: auto;
+  }
+  dialog.entry-modal > #record {
+    display: block;
+  }
+  #record > .form-body {
+    overflow: visible;
+  }
+}
 .record-editor > .panel-head {
   align-items: center;
   padding-bottom: 12px;
@@ -2280,9 +2296,18 @@ body.auth-screen {
   .sums-caption {
     text-align: left;
   }
-  .sums > div {
-    flex: 1;
+  /* Three figures do not always fit side by side; one that wraps keeps its separating lines. */
+  .sums {
+    flex-wrap: wrap;
+    overflow: hidden;
+  }
+  .sums > div,
+  .sums > div:first-child {
+    flex: 1 1 auto;
+    margin: -1px 0 0 -1px;
     padding: 7px 10px;
+    border-top: 1px solid var(--line);
+    border-left: 1px solid var(--line);
   }
   .sums dd {
     font-size: 15px;
@@ -2563,7 +2588,7 @@ body.auth-screen {
   .topbar .station {
     display: none;
   }
-  .topbar #connection .connection-state {
+  .topbar #connection.steady .connection-state {
     position: absolute;
     width: 1px;
     height: 1px;
