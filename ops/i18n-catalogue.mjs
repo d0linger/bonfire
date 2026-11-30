@@ -232,7 +232,7 @@ export async function catalogue() {
   const found = new Map();
   for (const name of (await readdir(webRoot)).sort()) {
     if (name.endsWith(".js") && !documentModules.has(name)) readModule(found, name, await readFile(new URL(name, webRoot), "utf8"));
-    if (name === "index.html") addTemplate(found, (await readFile(new URL(name, webRoot), "utf8")).replace(/<script[\s\S]*?<\/script>|<!doctype[^>]*>/gi, ""), name);
+    if (name === "index.html") addTemplate(found, await readFile(new URL(name, webRoot), "utf8"), name);
   }
   for (const name of (await readdir(root)).sort()) {
     if (name.endsWith(".go") && !name.endsWith("_test.go")) readServer(found, name, await readFile(new URL(name, root), "utf8"));
@@ -249,7 +249,9 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "
     const translate = createTranslator(german);
     const internal = new Set(JSON.parse(await readFile(new URL("ops/i18n-internal.json", root), "utf8")));
     const missing = new Set();
-    for (const text of JSON.parse(await readFile(process.argv[flag + 1], "utf8"))) {
+    // The collected file holds one JSON string per line.
+    const collected = (await readFile(process.argv[flag + 1], "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    for (const text of new Set(collected)) {
       for (const part of text.split("·").map((piece) => piece.replace(/\s+/g, " ").trim())) {
         // A wording equal to its source, such as "Status", is translated all the same.
         const covered = internal.has(part) || Object.hasOwn(german, part) || translate(part) !== part;

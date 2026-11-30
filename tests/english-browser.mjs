@@ -5,7 +5,7 @@
 // With BONFIRE_TEXT_AUDIT set to a file path, every text a suite brings on
 // screen is also collected there. ops/i18n-catalogue.mjs --untranslated then
 // lists the ones the German dictionary does not cover.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import * as playwright from "playwright";
 
 const auditFile = process.env.BONFIRE_TEXT_AUDIT;
@@ -105,8 +105,8 @@ function pinned(type) {
 
 if (auditFile)
   process.on("exit", () => {
-    const earlier = existsSync(auditFile) ? JSON.parse(readFileSync(auditFile, "utf8")) : [];
-    writeFileSync(auditFile, JSON.stringify([...new Set([...earlier, ...seen])].sort(), null, 1));
+    // One JSON string per line, so every suite of a run can add to the same file.
+    if (seen.size) appendFileSync(auditFile, [...seen].map((text) => JSON.stringify(text) + "\n").join(""));
   });
 
 export const chromium = pinned(playwright.chromium);
