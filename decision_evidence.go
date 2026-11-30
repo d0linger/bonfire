@@ -25,6 +25,11 @@ func auditDecision(ctx context.Context, tx pgx.Tx, event, user, action, subject,
 }
 
 func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
+	// The GET route also answers HEAD, which would record a disclosure
+	// without returning the explanation.
+	if r.Method != http.MethodGet {
+		return nil, problem{405, "Open the decision with GET."}
+	}
 	if r.Header.Get("Authorization") != "" {
 		return nil, problem{401, "Sign in with your personal account."}
 	}
