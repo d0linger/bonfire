@@ -69,148 +69,187 @@ func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
 	}
 }
 
-func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
-	bundle := t.TempDir() + "/ca-bundle.crt"
-	if err := os.WriteFile(bundle, []byte("synthetic"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	saved := systemCABundles
-	systemCABundles = []string{t.TempDir() + "/missing.crt", bundle}
-	t.Cleanup(func() { systemCABundles = saved })
-	emptyHome := t.TempDir()
-	privateHome := t.TempDir()
-	if err := os.MkdirAll(privateHome+"/.postgresql", 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(privateHome+"/.postgresql/root.crt", []byte("synthetic"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	homeRoot := "PGSSLROOTCERT=" + filepath.Join(privateHome, ".postgresql", "root.crt")
-	for _, tc := range []struct {
-		url, home string
-		env       map[string]string
-		want      string
-	}{
-		{"postgres://u@db/x?sslmode=disable", emptyHome, nil, "PGSSLMODE=disable"},
-		{"postgres://u@db/x?sslmode=disable&pool_max_conns=8&statement_timeout=30000", emptyHome, nil, "PGSSLMODE=disable"},
-		{"postgres://u@db/x?sslmode=verify-full", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
-		{"postgres://u@db/x?sslmode=verify-ca", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=" + bundle},
-		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=/run/ca.pem", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/ca.pem"},
-		{"postgres://u@db/x?sslmode=require&sslcert=/c&sslkey=/k", emptyHome, nil, "PGSSLCERT=/c PGSSLKEY=/k PGSSLMODE=require"},
-		{"postgres://u@db/x?ssl=true", emptyHome, nil, "PGSSLMODE=require"},
-		{"postgres://u@db/x?sslrootcert=system", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
-		{"postgres://u@db/x?sslmode=verify-full", privateHome, nil, "PGSSLMODE=verify-full " + homeRoot},
-		{"postgres://u@db/x?sslmode=verify-full", emptyHome, map[string]string{"PGSSLROOTCERT": "/run/private-ca.pem"}, "PGSSLMODE=verify-full PGSSLROOTCERT=/run/private-ca.pem"},
-		{"postgres://u@db/x?sslmode=verify-full&sslrootcert=/run/url-ca.pem", privateHome, map[string]string{"PGSSLROOTCERT": "/run/env-ca.pem"}, "PGSSLMODE=verify-full PGSSLROOTCERT=/run/url-ca.pem"},
-		{"host=db sslmode = verify-full", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
-		{"host=db sslmode=verify-ca sslrootcert='/run/my certs/ca\\'s.pem'", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/my certs/ca's.pem"},
-		{"host = db  password='a b' sslmode= require", emptyHome, nil, "PGSSLMODE=require"},
-		{"postgres://u@db/x", emptyHome, map[string]string{"PGSSLMODE": "require"}, "PGSSLMODE=require"},
-		{"postgres://u@db/x", emptyHome, nil, "PGSSLMODE=prefer"},
-		{"postgres://u@db/x?sslmode=require", emptyHome, map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "verify-full"}, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
-	} {
-		env, err := backupClientTLS(tc.url, tc.home, func(k string) string { return tc.env[k] })
-		if got := strings.Join(env, " "); err != nil || got != tc.want {
-			t.Errorf("%s: got %q (%v), want %q", tc.url, got, err, tc.want)
-		}
-	}
-	// Settings the backup tools cannot reproduce stop the worker instead of
-	// silently connecting with a weaker policy.
-	for _, tc := range []struct {
-		url string
-		env map[string]string
-	}{
-		{"postgres://u@db/x?service=prod", nil},
-		{"postgres://u@db/x", map[string]string{"PGSERVICE": "prod"}},
-		{"postgres://u@db/x?sslmode=verify-full&sslkey=/k&sslpassword=secret", nil},
-		{"postgres://u@db/x?sslmode=verify-full", map[string]string{"PGSSLPASSWORD": "secret"}},
-		{"postgres://u@db/x?sslmode=require&sslcrl=/crl.pem", nil},
-		{"postgres://u@db/x?sslmode=require&sslrootcert=system", nil},
-		{"postgres://u@db/x?sslmode=sometimes", nil},
-	} {
-		if env, err := backupClientTLS(tc.url, emptyHome, func(k string) string { return tc.env[k] }); err == nil {
-			t.Errorf("%s %v: accepted as %q", tc.url, tc.env, env)
-		}
-	}
-	systemCABundles = []string{t.TempDir() + "/missing.crt"}
-	if _, err := backupClientTLS("postgres://u@db/x?sslmode=verify-ca", emptyHome, func(string) string { return "" }); err == nil {
-		t.Error("verify-ca without any root certificate was accepted")
-	}
-}
-
 func TestJournalActorsMapToLegacyIdentities(t *testing.T) {
 	if storedJournalActor("Operator") != "legacy/Operator" || storedJournalActor("System") != "legacy/System" || storedJournalActor("service/system") != "service/system" {
 		t.Fatal("journal actors are not mapped to their legacy identities")
 	}
 }
 
-// The derived mode must never be weaker than what pgx resolves for the same
-// connection string, whichever way it is written.
-func TestBackupTLSIsNeverWeakerThanTheWorker(t *testing.T) {
-	ca := writeSyntheticCA(t)
-	saved := systemCABundles
-	bundle := t.TempDir() + "/ca-bundle.crt"
-	if err := os.WriteFile(bundle, []byte("synthetic"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	systemCABundles = []string{bundle}
-	t.Cleanup(func() { systemCABundles = saved })
-	for _, tc := range []struct {
-		url, override string
-		ok            bool
-	}{
-		{"postgres://u@db/x?sslmode=disable", "", true},
-		{"postgres://u@db/x?sslmode=prefer", "", true},
-		{"postgres://u@db/x?sslmode=allow", "", true},
-		{"postgres://u@db/x?sslmode=require", "", true},
-		{"postgres://u@db/x?sslmode=verify-full", "", true},
-		{"postgres://u@db/x?sslrootcert=system", "", true},
-		{"host=db sslmode=verify-full", "", true},
-		{"postgres://u@db/x?sslmode=require", "verify-full", true},
-		{"postgres://u@db/x?sslmode=require&sslrootcert=" + ca, "", true},
-		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=" + ca, "require", true},
-		{"postgres://u@db/x?sslmode=verify-full", "require", false},
-		{"postgres://u@db/x?sslmode=require", "disable", false},
-	} {
-		t.Setenv("PGSSLMODE", "")
-		cfg, err := pgx.ParseConfig(tc.url)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.url, err)
-		}
-		env, err := backupClientTLS(tc.url, t.TempDir(), func(k string) string {
-			if k == "BONFIRE_BACKUP_PGSSLMODE" {
-				return tc.override
-			}
-			return ""
-		})
-		if err != nil {
-			t.Fatalf("%s: %v", tc.url, err)
-		}
-		if err = checkBackupTLS(cfg, env); (err == nil) != tc.ok {
-			t.Errorf("%s override %q: check returned %v", tc.url, tc.override, err)
-		}
-	}
-}
-
-// writeSyntheticCA creates a self-signed CA certificate that pgx can load.
-func writeSyntheticCA(t *testing.T) string {
+// writeSyntheticPEM writes a self-signed certificate and its key that pgx can
+// load, as a CA or as a client certificate pair.
+func writeSyntheticPEM(t *testing.T, dir, certName, keyName string) (string, string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic CA"},
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
-		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "ca.pem")
-	if err = os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.ToSlash(path)
+	certPath, keyPath := filepath.Join(dir, certName), filepath.Join(dir, keyName)
+	if err = os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(certPath), filepath.ToSlash(keyPath)
+}
+
+func backupEnvValue(env []string, name string) string {
+	for _, v := range env {
+		if value, ok := strings.CutPrefix(v, name+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+// Every combination pgx accepts must give the backup tools exactly the mode
+// pgx resolved, with the certificate inputs that mode needs. pgx itself is
+// the reference, not a hand-written table.
+func TestBackupToolsMatchPgxPolicy(t *testing.T) {
+	files := t.TempDir()
+	ca, _ := writeSyntheticPEM(t, files, "ca.pem", "ca.key")
+	cert, key := writeSyntheticPEM(t, files, "client.pem", "client.key")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	saved := systemCABundles
+	systemCABundles = []string{ca}
+	t.Cleanup(func() { systemCABundles = saved })
+	checked := 0
+	for _, mode := range []string{"", "sslmode=disable", "sslmode=allow", "sslmode=prefer", "sslmode=require", "sslmode=verify-ca", "sslmode=verify-full", "ssl=true"} {
+		for _, rootParam := range []string{"", "sslrootcert=" + ca, "sslrootcert=system"} {
+			for _, client := range []string{"", "sslcert=" + cert + "&sslkey=" + key} {
+				for _, environment := range []map[string]string{{}, {"PGSSLMODE": "verify-ca"}, {"PGSSLROOTCERT": ca}} {
+					for _, name := range []string{"PGSSLMODE", "PGSSLROOTCERT"} {
+						t.Setenv(name, environment[name])
+					}
+					query := strings.Trim(strings.Join([]string{mode, rootParam, client}, "&"), "&")
+					for strings.Contains(query, "&&") {
+						query = strings.ReplaceAll(query, "&&", "&")
+					}
+					url := "postgres://u@db.example/x?" + query
+					cfg, err := pgx.ParseConfig(url)
+					if err != nil {
+						continue // pgx refuses it, so the worker does not start either
+					}
+					env, err := backupClientTLS(cfg, url, home, os.Getenv)
+					if err != nil {
+						t.Errorf("%s %v: refused: %v", url, environment, err)
+						continue
+					}
+					checked++
+					want := pgxTLSMode(cfg)
+					if got := backupEnvValue(env, "PGSSLMODE"); got != want {
+						t.Errorf("%s %v: tools use %s, pgx %s", url, environment, got, want)
+					}
+					root := backupEnvValue(env, "PGSSLROOTCERT")
+					if (want == "verify-ca" || want == "verify-full") && root == "" {
+						t.Errorf("%s %v: %s without a root certificate", url, environment, want)
+					}
+					if root == "system" && want != "verify-full" {
+						t.Errorf("%s %v: system roots with %s", url, environment, want)
+					}
+					if want != "disable" && client != "" && backupEnvValue(env, "PGSSLCERT") != cert {
+						t.Errorf("%s %v: client certificate not passed on", url, environment)
+					}
+				}
+			}
+		}
+	}
+	if checked < 60 {
+		t.Fatalf("only %d combinations reached the comparison", checked)
+	}
+	// Keyword/value strings: spaces around '=' and a quoted path with a space.
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PGSSLROOTCERT", "")
+	spaced := filepath.Join(t.TempDir(), "my certs")
+	if err := os.MkdirAll(spaced, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spacedCA, _ := writeSyntheticPEM(t, spaced, "ca.pem", "ca.key")
+	for _, dsn := range []string{
+		"host=db.example sslmode = verify-full",
+		"host=db.example sslmode=verify-ca sslrootcert='" + spacedCA + "'",
+		"host = db.example  password='a b' sslmode= require",
+		"host=db.example sslmode=require sslrootcert='" + spacedCA + "'",
+	} {
+		cfg, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			t.Fatalf("%s: %v", dsn, err)
+		}
+		env, err := backupClientTLS(cfg, dsn, home, os.Getenv)
+		if err != nil || backupEnvValue(env, "PGSSLMODE") != pgxTLSMode(cfg) {
+			t.Errorf("%s: tools %q (%v), pgx %s", dsn, env, err, pgxTLSMode(cfg))
+		}
+		if strings.Contains(dsn, spacedCA) && backupEnvValue(env, "PGSSLROOTCERT") != spacedCA {
+			t.Errorf("%s: root certificate path %q", dsn, backupEnvValue(env, "PGSSLROOTCERT"))
+		}
+	}
+	// The classification itself agrees with each explicit pgx mode.
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PGSSLROOTCERT", "")
+	for _, mode := range []string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"} {
+		cfg, err := pgx.ParseConfig("postgres://u@db.example/x?sslmode=" + mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pgxTLSMode(cfg); got != mode {
+			t.Errorf("sslmode=%s read back as %s", mode, got)
+		}
+	}
+}
+
+// Settings libpq cannot receive the same way stop the worker, and the
+// override can only strengthen the mode.
+func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfg, err := pgx.ParseConfig("postgres://u@db/x?sslmode=require")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		url string
+		env map[string]string
+	}{
+		{"postgres://u@db/x?sslmode=require&service=prod", nil},
+		{"postgres://u@db/x?sslmode=require", map[string]string{"PGSERVICE": "prod"}},
+		{"postgres://u@db/x?sslmode=require&sslpassword=secret", nil},
+		{"postgres://u@db/x?sslmode=require", map[string]string{"PGSSLPASSWORD": "secret"}},
+		{"postgres://u@db/x?sslmode=require&sslcrl=/crl.pem", nil},
+		{"postgres://u@db/x?sslmode=require", map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "prefer"}},
+		{"postgres://u@db/x?sslmode=require", map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "sometimes"}},
+	} {
+		if env, err := backupClientTLS(cfg, tc.url, home, func(k string) string { return tc.env[k] }); err == nil {
+			t.Errorf("%s %v: accepted as %q", tc.url, tc.env, env)
+		}
+	}
+	env, err := backupClientTLS(cfg, "postgres://u@db/x?sslmode=require", home, func(k string) string {
+		return map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "verify-full"}[k]
+	})
+	if err != nil || strings.Join(env, " ") != "PGSSLMODE=verify-full PGSSLROOTCERT=system" {
+		t.Errorf("a stronger override was not applied: %q, %v", env, err)
+	}
+	saved := systemCABundles
+	systemCABundles = []string{filepath.Join(home, "missing.crt")}
+	t.Cleanup(func() { systemCABundles = saved })
+	if env, err := backupClientTLS(cfg, "postgres://u@db/x?sslmode=require", home, func(k string) string {
+		return map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "verify-ca"}[k]
+	}); err == nil {
+		t.Errorf("verify-ca without any root certificate was accepted: %q", env)
+	}
 }
 
 // The default certificate files come from $HOME, as in pgconn, and the client
@@ -222,26 +261,30 @@ func TestBackupToolsUseHomeCertificateDefaults(t *testing.T) {
 	if clientHomeDir() != home {
 		t.Fatalf("home directory %q does not follow $HOME", clientHomeDir())
 	}
+	cfg, err := pgx.ParseConfig("postgres://u@db/x?sslmode=verify-full")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(home, ".postgresql")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"root.crt", "postgresql.crt"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeSyntheticPEM(t, dir, "root.crt", "root.key")
+	writeSyntheticPEM(t, dir, "postgresql.crt", "unused.key")
 	none := func(string) string { return "" }
-	env, err := backupClientTLS("postgres://u@db/x?sslmode=verify-full", home, none)
-	want := "PGSSLMODE=verify-full PGSSLROOTCERT=" + filepath.Join(dir, "root.crt")
-	if got := strings.Join(env, " "); err != nil || got != want {
+	env, err := backupClientTLS(cfg, "postgres://u@db/x?sslmode=verify-full", home, none)
+	if got := strings.Join(env, " "); err != nil || got != "PGSSLMODE=verify-full PGSSLROOTCERT="+filepath.Join(dir, "root.crt") {
 		t.Fatalf("a client certificate without its key was used: %q, %v", got, err)
 	}
-	if err = os.WriteFile(filepath.Join(dir, "postgresql.key"), []byte("synthetic"), 0o600); err != nil {
-		t.Fatal(err)
+	writeSyntheticPEM(t, dir, "postgresql.crt", "postgresql.key")
+	env, err = backupClientTLS(cfg, "postgres://u@db/x?sslmode=verify-full", home, none)
+	if err != nil || backupEnvValue(env, "PGSSLCERT") != filepath.Join(dir, "postgresql.crt") || backupEnvValue(env, "PGSSLKEY") != filepath.Join(dir, "postgresql.key") {
+		t.Fatalf("the default client pair was not used: %q, %v", env, err)
 	}
-	env, err = backupClientTLS("postgres://u@db/x?sslmode=verify-full", home, none)
-	if got := strings.Join(env, " "); err != nil || !strings.Contains(got, "PGSSLCERT="+filepath.Join(dir, "postgresql.crt")) || !strings.Contains(got, "PGSSLKEY="+filepath.Join(dir, "postgresql.key")) {
-		t.Fatalf("the default client pair was not used: %q, %v", got, err)
+	// As in pgconn, each key is overridden on its own: a URL certificate
+	// keeps the default key.
+	env, err = backupClientTLS(cfg, "postgres://u@db/x?sslmode=verify-full&sslcert=/run/url.crt", home, none)
+	if err != nil || backupEnvValue(env, "PGSSLCERT") != "/run/url.crt" || backupEnvValue(env, "PGSSLKEY") != filepath.Join(dir, "postgresql.key") {
+		t.Fatalf("per-key precedence differs from pgx: %q, %v", env, err)
 	}
 }

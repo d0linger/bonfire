@@ -101,7 +101,7 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 		return errors.New("unsupported PostgreSQL client")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
-	tlsEnv, err := backupClientTLS(os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv)
+	tlsEnv, err := backupClientTLS(b.db, os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -537,15 +537,16 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 }
 
 // backupClientTLS gives pg_dump and pg_restore the TLS policy that pgx
-// resolves for DATABASE_URL, so the backup tools never connect less securely
-// than the worker. pgx and libpq resolve connection settings differently, so
-// only a defined set is translated, completely: sslmode (or ssl=true),
-// sslrootcert (including system), sslcert and sslkey from the connection
-// string, then the matching PGSSL* variables, then the ~/.postgresql files.
-// Any other TLS source, such as a connection service or a key passphrase,
-// is refused, so a mismatch stops the worker instead of weakening backups.
-// BONFIRE_BACKUP_PGSSLMODE remains an explicit override.
-func backupClientTLS(databaseURL, home string, getenv func(string) string) ([]string, error) {
+// resolved for the worker's own connection. The mode comes from the parsed
+// pgx configuration itself (see pgxTLSMode), so the tools cannot use a
+// different mode than the worker. Certificate paths follow pgx's precedence
+// (pgconn/config.go, pgconn/defaults.go in v5.13): connection string, then the
+// PGSSL* environment, then the ~/.postgresql files under $HOME.
+// Settings libpq cannot receive in the same way, such as a connection
+// service or a key passphrase, are refused, so the worker stops instead of
+// backing up with a weaker or different policy. BONFIRE_BACKUP_PGSSLMODE may
+// only strengthen the mode.
+func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, home string, getenv func(string) string) ([]string, error) {
 	settings := map[string]string{}
 	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
 		for k, v := range u.Query() {
@@ -557,7 +558,7 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) ([]st
 	unsupported := func(source string) error {
 		return fmt.Errorf("DATABASE_URL or the environment sets %s, which the backup tools cannot apply. Use only sslmode, sslrootcert, sslcert and sslkey.", source)
 	}
-	for _, key := range []string{"service", "sslpassword", "sslcrl", "sslcrldir", "sslsni", "sslnegotiation", "sslcertmode", "sslkeylogfile", "requiressl"} {
+	for _, key := range []string{"service", "servicefile", "sslpassword", "sslcrl", "sslcrldir", "sslsni", "sslnegotiation", "sslcertmode", "sslkeylogfile", "requiressl"} {
 		if _, ok := settings[key]; ok {
 			return nil, unsupported(key)
 		}
@@ -567,56 +568,55 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) ([]st
 			return nil, unsupported(name)
 		}
 	}
-	if settings["sslmode"] == "" && strings.EqualFold(settings["ssl"], "true") {
-		settings["sslmode"] = "require"
+	mode := pgxTLSMode(cfg)
+	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
+		strength, known := backupTLSStrength[override]
+		if !known {
+			return nil, fmt.Errorf("The sslmode %q is not supported for backups.", override)
+		}
+		if strength < backupTLSStrength[mode] {
+			return nil, fmt.Errorf("BONFIRE_BACKUP_PGSSLMODE=%s is weaker than the worker's %s.", override, mode)
+		}
+		mode = override
+	}
+	exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return path != "" && err == nil
+	}
+	// Same order as pgconn: defaults from ~/.postgresql (root.crt alone, the
+	// client pair only when both exist), then the environment, then the
+	// connection string, each key on its own.
+	defaults := map[string]string{}
+	if home != "" {
+		dir := filepath.Join(home, ".postgresql")
+		if root := filepath.Join(dir, "root.crt"); exists(root) {
+			defaults["sslrootcert"] = root
+		}
+		cert, key := filepath.Join(dir, "postgresql.crt"), filepath.Join(dir, "postgresql.key")
+		if exists(cert) && exists(key) {
+			defaults["sslcert"], defaults["sslkey"] = cert, key
+		}
 	}
 	setting := func(key, name string) string {
 		if v := settings[key]; v != "" {
 			return v
 		}
-		return getenv(name)
-	}
-	mode := setting("sslmode", "PGSSLMODE")
-	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
-		mode = override
+		if v := getenv(name); v != "" {
+			return v
+		}
+		return defaults[key]
 	}
 	values := map[string]string{
 		"PGSSLROOTCERT": setting("sslrootcert", "PGSSLROOTCERT"),
 		"PGSSLCERT":     setting("sslcert", "PGSSLCERT"),
 		"PGSSLKEY":      setting("sslkey", "PGSSLKEY"),
 	}
-	// System roots imply full verification in pgx and libpq alike.
-	if values["PGSSLROOTCERT"] == "system" {
-		if mode == "" {
-			mode = "verify-full"
-		}
-		if mode != "verify-full" {
-			return nil, errors.New("sslrootcert=system requires sslmode=verify-full.")
-		}
+	if mode == "disable" {
+		return []string{"PGSSLMODE=disable"}, nil
 	}
-	if mode == "" {
-		mode = "prefer"
-	}
-	if !slices.Contains([]string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}, mode) {
-		return nil, fmt.Errorf("The sslmode %q is not supported for backups.", mode)
-	}
-	exists := func(path string) bool {
-		_, err := os.Stat(path)
-		return path != "" && err == nil
-	}
-	// As pgconn's defaults: root.crt alone, the client pair only when both exist.
-	if home != "" {
-		dir := filepath.Join(home, ".postgresql")
-		if root := filepath.Join(dir, "root.crt"); values["PGSSLROOTCERT"] == "" && exists(root) {
-			values["PGSSLROOTCERT"] = root
-		}
-		cert, key := filepath.Join(dir, "postgresql.crt"), filepath.Join(dir, "postgresql.key")
-		if values["PGSSLCERT"] == "" && values["PGSSLKEY"] == "" && exists(cert) && exists(key) {
-			values["PGSSLCERT"], values["PGSSLKEY"] = cert, key
-		}
-	}
-	// libpq accepts "system" only with verify-full. For CA-only verification
-	// use the system bundle file, without adding hostname verification.
+	// pgx verifies against system roots when no root certificate is named.
+	// libpq takes "system" only with verify-full; for verify-ca use the
+	// system bundle file, without adding hostname verification.
 	if values["PGSSLROOTCERT"] == "" && mode == "verify-full" {
 		values["PGSSLROOTCERT"] = "system"
 	}
@@ -631,6 +631,11 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) ([]st
 			return nil, errors.New("sslmode=verify-ca needs sslrootcert or a system CA bundle file.")
 		}
 	}
+	// Neither pgx nor libpq verifies the server in allow or prefer, so a root
+	// certificate has no effect there and is left out.
+	if mode == "allow" || mode == "prefer" {
+		delete(values, "PGSSLROOTCERT")
+	}
 	env := []string{"PGSSLMODE=" + mode}
 	for name, value := range values {
 		if value != "" {
@@ -643,23 +648,10 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) ([]st
 
 var backupTLSStrength = map[string]int{"disable": 0, "allow": 1, "prefer": 2, "require": 3, "verify-ca": 4, "verify-full": 5}
 
-// checkBackupTLS compares the backup tools' mode with the policy pgx resolved
-// for the worker's own connection. Whatever way the connection string is
-// written, the tools must not be weaker than the worker.
-func checkBackupTLS(cfg *pgx.ConnConfig, env []string) error {
-	mode, root := "", ""
-	for _, v := range env {
-		if m, ok := strings.CutPrefix(v, "PGSSLMODE="); ok {
-			mode = m
-		}
-		if r, ok := strings.CutPrefix(v, "PGSSLROOTCERT="); ok {
-			root = r
-		}
-	}
-	// libpq and pgx both verify the CA for require when a root certificate is set.
-	if mode == "require" && root != "" {
-		mode = "verify-ca"
-	}
+// pgxTLSMode reads the effective sslmode back from a parsed pgx configuration
+// (pgconn/config.go configTLS in v5.13). sslsni sets ServerName in every mode,
+// so only InsecureSkipVerify and VerifyPeerCertificate mark verification.
+func pgxTLSMode(cfg *pgx.ConnConfig) string {
 	plainFallback, tlsFallback := false, false
 	for _, f := range cfg.Fallbacks {
 		if f.TLSConfig == nil {
@@ -668,25 +660,20 @@ func checkBackupTLS(cfg *pgx.ConnConfig, env []string) error {
 			tlsFallback = true
 		}
 	}
-	worker := "prefer"
 	switch {
 	case cfg.TLSConfig == nil && !tlsFallback:
-		worker = "disable"
+		return "disable"
 	case cfg.TLSConfig == nil:
-		worker = "allow"
+		return "allow"
 	case plainFallback:
-		worker = "prefer"
+		return "prefer"
 	case !cfg.TLSConfig.InsecureSkipVerify:
-		worker = "verify-full"
+		return "verify-full"
 	case cfg.TLSConfig.VerifyPeerCertificate != nil:
-		worker = "verify-ca"
+		return "verify-ca"
 	default:
-		worker = "require"
+		return "require"
 	}
-	if backupTLSStrength[mode] < backupTLSStrength[worker] {
-		return fmt.Errorf("The backup tools would connect with sslmode=%s, weaker than the worker's %s. Check DATABASE_URL and BONFIRE_BACKUP_PGSSLMODE.", mode, worker)
-	}
-	return nil
 }
 
 // clientHomeDir finds the ~/.postgresql directory the way pgconn v5.13 does:
