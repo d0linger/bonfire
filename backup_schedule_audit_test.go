@@ -95,7 +95,13 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 	legacy.ID, legacy.Actor = uuid(), "Operator"
 	for i := 0; i < 2; i++ {
 		b.state.PendingSchedule = &legacy
-		if err := b.deliverScheduleAudit(t.Context()); err != nil && !errors.Is(err, errBackupStatePublished) {
+		err := b.deliverScheduleAudit(t.Context())
+		if errors.Is(err, errBackupStatePublished) {
+			// As above: without a confirmed directory fsync the journal stays
+			// pending, so exercise the SQL delivery directly.
+			err = b.writeScheduleAudit(t.Context(), &legacy)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}

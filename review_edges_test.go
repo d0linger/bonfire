@@ -112,7 +112,7 @@ func writeSyntheticPEM(t *testing.T, dir, certName, keyName string) (string, str
 // change a test, and returns an empty default certificate directory.
 func isolateBackupTLS(t *testing.T) string {
 	t.Helper()
-	for _, name := range append([]string{"PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGHOST", "PGPORT", "BONFIRE_BACKUP_PGSSLMODE"}, backupRefusedEnv...) {
+	for _, name := range append([]string{"PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGHOST", "PGPORT", "BONFIRE_BACKUP_PGSSLMODE", "SSL_CERT_FILE", "SSL_CERT_DIR"}, backupRefusedEnv...) {
 		t.Setenv(name, "") // restores the operator's value after the test
 		os.Unsetenv(name)  // pgx treats an empty PGSSLCERTMODE as set
 	}
@@ -234,6 +234,39 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 	}
 	if env, err := backupClientTLS(cfg, "postgres://u@db.example/x?sslmode=verify-ca", home, os.Getenv); err == nil {
 		t.Errorf("tools with other root certificates than pgx were accepted: %q", env)
+	}
+	// The system trust store chosen through SSL_CERT_FILE or SSL_CERT_DIR is
+	// passed on; verify-ca cannot use a certificate directory.
+	trustStore := func(env map[string]string) func(string) string {
+		return func(k string) string { return env[k] }
+	}
+	for _, mode := range []string{"verify-full", "verify-ca"} {
+		dsn := "host=db.example sslmode=" + mode
+		cfg, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := backupClientTLS(cfg, dsn, home, trustStore(map[string]string{"SSL_CERT_FILE": plusCA}))
+		if err != nil || backupEnvValue(env, "SSL_CERT_FILE") != plusCA {
+			t.Errorf("%s: SSL_CERT_FILE not passed on: %q, %v", mode, env, err)
+		}
+		if mode == "verify-ca" && backupEnvValue(env, "PGSSLROOTCERT") != plusCA {
+			t.Errorf("verify-ca did not use SSL_CERT_FILE as its bundle: %q", env)
+		}
+		env, err = backupClientTLS(cfg, dsn, home, trustStore(map[string]string{"SSL_CERT_DIR": files}))
+		if mode == "verify-full" && (err != nil || backupEnvValue(env, "SSL_CERT_DIR") != files || backupEnvValue(env, "PGSSLROOTCERT") != "system") {
+			t.Errorf("verify-full did not pass SSL_CERT_DIR on: %q, %v", env, err)
+		}
+		if mode == "verify-ca" && err == nil {
+			t.Errorf("verify-ca with only SSL_CERT_DIR was accepted: %q", env)
+		}
+	}
+	// pgx's connection-string whitespace includes vertical tab and form feed.
+	spacedDSN := "host=db.example\fsslmode=verify-ca\vsslrootcert=" + ca
+	if cfg, err := pgx.ParseConfig(spacedDSN); err != nil {
+		t.Fatal(err)
+	} else if env, err := backupClientTLS(cfg, spacedDSN, home, os.Getenv); err != nil || backupEnvValue(env, "PGSSLROOTCERT") != ca {
+		t.Errorf("form feed or vertical tab separated settings were misread: %q, %v", env, err)
 	}
 	// The tools receive only the first host, so a host list stops the worker.
 	for _, dsn := range []string{"host=db.example,/var/run/postgresql sslmode=verify-full", "postgres://u@db1.example,db2.example/x?sslmode=verify-full"} {

@@ -668,8 +668,15 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv fu
 	if values["PGSSLROOTCERT"] == "" && mode == "verify-full" {
 		values["PGSSLROOTCERT"] = "system"
 	}
+	// SSL_CERT_FILE and SSL_CERT_DIR choose the system trust store for Go
+	// and OpenSSL alike, so they are passed on. libpq takes only a file for
+	// verify-ca, which cannot reproduce a certificate directory.
+	certFile, certDir := getenv("SSL_CERT_FILE"), getenv("SSL_CERT_DIR")
+	if values["PGSSLROOTCERT"] == "" && mode == "verify-ca" && certDir != "" {
+		return nil, errors.New("sslmode=verify-ca with SSL_CERT_DIR needs sslrootcert or PGSSLROOTCERT for the backup tools.")
+	}
 	if values["PGSSLROOTCERT"] == "" && mode == "verify-ca" {
-		for _, bundle := range systemCABundles {
+		for _, bundle := range append([]string{certFile}, systemCABundles...) {
 			if exists(bundle) {
 				values["PGSSLROOTCERT"] = bundle
 				break
@@ -684,6 +691,7 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv fu
 	if mode == "allow" || mode == "prefer" {
 		delete(values, "PGSSLROOTCERT")
 	}
+	values["SSL_CERT_FILE"], values["SSL_CERT_DIR"] = certFile, certDir
 	env := []string{"PGSSLMODE=" + mode}
 	for name, value := range values {
 		if value != "" {
@@ -774,13 +782,16 @@ func clientCertDir() string {
 
 var systemCABundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}
 
+// connStringSpace is pgconn's asciiSpace set (config.go, v5.13).
+const connStringSpace = " \t\n\v\f\r"
+
 // keywordSettings parses a libpq keyword/value connection string: spaces may
 // surround "=", and a value may be single-quoted with backslash escapes.
 func keywordSettings(s string) map[string]string {
 	out := map[string]string{}
 	i := 0
 	skip := func() {
-		for i < len(s) && strings.ContainsRune(" \t\r\n", rune(s[i])) {
+		for i < len(s) && strings.ContainsRune(connStringSpace, rune(s[i])) {
 			i++
 		}
 	}
@@ -790,7 +801,7 @@ func keywordSettings(s string) map[string]string {
 			return out
 		}
 		start := i
-		for i < len(s) && s[i] != '=' && !strings.ContainsRune(" \t\r\n", rune(s[i])) {
+		for i < len(s) && s[i] != '=' && !strings.ContainsRune(connStringSpace, rune(s[i])) {
 			i++
 		}
 		key := s[start:i]
@@ -810,7 +821,7 @@ func keywordSettings(s string) map[string]string {
 			}
 			i++
 		} else {
-			for ; i < len(s) && !strings.ContainsRune(" \t\r\n", rune(s[i])); i++ {
+			for ; i < len(s) && !strings.ContainsRune(connStringSpace, rune(s[i])); i++ {
 				if s[i] == '\\' && i+1 < len(s) {
 					i++
 				}
