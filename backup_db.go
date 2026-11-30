@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -709,7 +710,7 @@ func samePgxRoots(cfg *pgx.ConnConfig, root string) error {
 	quote := func(v string) string {
 		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 	}
-	probe, err := pgx.ParseConfig("host=" + quote(cfg.Host) + " sslmode=require sslcert='' sslkey='' sslrootcert=" + quote(root))
+	probe, err := pgx.ParseConfig("host=" + quote(cfg.Host) + " port=" + strconv.Itoa(int(cfg.Port)) + " sslmode=require sslcert='' sslkey='' sslrootcert=" + quote(root))
 	if err != nil {
 		return fmt.Errorf("The backup tools cannot load the root certificate %q: %w", root, err)
 	}

@@ -279,6 +279,18 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 	} else if env, err := backupClientTLS(cfg, spacedDSN, home, os.Getenv); err != nil || backupEnvValue(env, "PGSSLROOTCERT") != ca {
 		t.Errorf("form feed or vertical tab separated settings were misread: %q, %v", env, err)
 	}
+	// A host and port list in the environment does not disturb the probe
+	// when DATABASE_URL names one endpoint.
+	t.Setenv("PGHOST", "db-a.example,db-b.example")
+	t.Setenv("PGPORT", "5432,5433")
+	portDSN := "postgres://u@db-a.example:5432/x?sslmode=verify-full&sslrootcert=" + ca
+	if cfg, err := pgx.ParseConfig(portDSN); err != nil {
+		t.Fatal(err)
+	} else if env, err := backupClientTLS(cfg, portDSN, home, os.Getenv); err != nil {
+		t.Errorf("a single-endpoint DATABASE_URL was refused under PGPORT=5432,5433: %q, %v", env, err)
+	}
+	t.Setenv("PGHOST", "")
+	t.Setenv("PGPORT", "")
 	// The tools receive only the first host, so a host list stops the worker.
 	for _, dsn := range []string{"host=db.example,/var/run/postgresql sslmode=verify-full", "postgres://u@db1.example,db2.example/x?sslmode=verify-full"} {
 		cfg, err := pgx.ParseConfig(dsn)
