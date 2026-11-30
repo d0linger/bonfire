@@ -94,6 +94,18 @@ func TestLegacyBasicAdministratorAccess(t *testing.T) {
 	if f.value("SELECT count(*)::text FROM grants_event WHERE username='leitung' AND event=$1", ledger) != "1" {
 		t.Fatal("the legacy grant was not stored")
 	}
+	// A password reset between verification and the lock voids the proof.
+	tx, err := a.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/access", nil)
+	r.SetBasicAuth("leitung", os.Getenv("BONFIRE_ADMIN_PASSWORD"))
+	stale := basicProof{"leitung", "$2a$12$replaced-before-the-lock"}
+	if _, err := a.authenticatedAdministrator(t.Context(), tx, r, stale, "", ""); err != (problem{401, "Sign-in failed."}) {
+		t.Fatalf("a proof for a replaced password was accepted: %v", err)
+	}
 	r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/access", bytes.NewReader(raw))
 	r.SetBasicAuth("leitung", "wrong-password")
 	if _, err := a.access(t.Context(), httptest.NewRecorder(), r); err == nil {

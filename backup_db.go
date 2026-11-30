@@ -532,11 +532,7 @@ func backupTLSEnv(databaseURL, envMode, override string) []string {
 			settings[k] = v[len(v)-1]
 		}
 	} else {
-		for _, field := range strings.Fields(databaseURL) {
-			if k, v, ok := strings.Cut(field, "="); ok {
-				settings[k] = strings.Trim(v, "'")
-			}
-		}
+		settings = keywordSettings(databaseURL)
 	}
 	mode := settings["sslmode"]
 	if mode == "" {
@@ -550,8 +546,18 @@ func backupTLSEnv(databaseURL, envMode, override string) []string {
 	}
 	env := []string{"PGSSLMODE=" + mode}
 	root := settings["sslrootcert"]
-	if root == "" && strings.HasPrefix(mode, "verify-") {
+	if root == "" && mode == "verify-full" {
 		root = "system"
+	}
+	// libpq accepts "system" only with verify-full. For CA-only verification
+	// use the system bundle file, without adding hostname verification.
+	if root == "" && mode == "verify-ca" {
+		for _, bundle := range systemCABundles {
+			if _, err := os.Stat(bundle); err == nil {
+				root = bundle
+				break
+			}
+		}
 	}
 	for name, value := range map[string]string{"PGSSLROOTCERT": root, "PGSSLCERT": settings["sslcert"], "PGSSLKEY": settings["sslkey"]} {
 		if value != "" {
@@ -560,4 +566,53 @@ func backupTLSEnv(databaseURL, envMode, override string) []string {
 	}
 	slices.Sort(env)
 	return env
+}
+
+var systemCABundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}
+
+// keywordSettings parses a libpq keyword/value connection string: spaces may
+// surround "=", and a value may be single-quoted with backslash escapes.
+func keywordSettings(s string) map[string]string {
+	out := map[string]string{}
+	i := 0
+	skip := func() {
+		for i < len(s) && strings.ContainsRune(" \t\r\n", rune(s[i])) {
+			i++
+		}
+	}
+	for {
+		skip()
+		if i >= len(s) {
+			return out
+		}
+		start := i
+		for i < len(s) && s[i] != '=' && !strings.ContainsRune(" \t\r\n", rune(s[i])) {
+			i++
+		}
+		key := s[start:i]
+		skip()
+		if i >= len(s) || s[i] != '=' {
+			return out
+		}
+		i++
+		skip()
+		var value strings.Builder
+		if i < len(s) && s[i] == '\'' {
+			for i++; i < len(s) && s[i] != '\''; i++ {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+				value.WriteByte(s[i])
+			}
+			i++
+		} else {
+			for ; i < len(s) && !strings.ContainsRune(" \t\r\n", rune(s[i])); i++ {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+				value.WriteByte(s[i])
+			}
+		}
+		out[key] = value.String()
+	}
 }

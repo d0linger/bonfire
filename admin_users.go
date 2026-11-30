@@ -62,32 +62,37 @@ func requireSession(ctx context.Context, tx pgx.Tx, r *http.Request, admin bool)
 	return nil
 }
 
+// basicProof is a legacy Basic administrator verified before the lock, with
+// the password digest the credentials matched.
+type basicProof struct{ name, digest string }
+
 // basicAdministrator verifies legacy Basic credentials once, before the
 // caller opens its transaction, so hashing and the second factor never run
 // under the installation lock and a request never holds two pool connections.
-// It returns "" for a session caller, which the handler checks with
-// requireSession inside its transaction.
-func (a *app) basicAdministrator(ctx context.Context, r *http.Request) (string, error) {
+// It returns an empty proof for a session caller, which the handler checks
+// with requireSession inside its transaction.
+func (a *app) basicAdministrator(ctx context.Context, r *http.Request) (basicProof, error) {
 	if _, _, basic := r.BasicAuth(); !basic {
-		return "", nil
+		return basicProof{}, nil
 	}
-	name, role, err := a.auth(ctx, r)
+	name, role, digest, err := a.authenticateDigest(ctx, a.db, r)
 	if err != nil {
-		return "", err
+		return basicProof{}, err
 	}
 	if role != roleAdmin {
-		return "", problem{403, "Administrator access required."}
+		return basicProof{}, problem{403, "Administrator access required."}
 	}
-	return name, nil
+	return basicProof{name, digest}, nil
 }
 
 // authenticatedAdministrator re-validates the caller under the lock. A Basic
-// caller was verified by preLockAdministrator; only its account row is checked
-// again, because a second code check would fail the replay guard.
-func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, basicName, password, code string) (string, error) {
-	if _, _, basic := r.BasicAuth(); basic {
+// caller was verified by basicAdministrator; only its account row is checked
+// again, because a second code check would fail the replay guard. The stored
+// password must still be the one the credentials matched.
+func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, basic basicProof, password, code string) (string, error) {
+	if _, _, ok := r.BasicAuth(); ok {
 		var actor string
-		err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND active AND role='Admin' AND NOT password_change_required FOR UPDATE", basicName).Scan(&actor)
+		err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND password=$2 AND active AND role='Admin' AND NOT password_change_required FOR UPDATE", basic.name, basic.digest).Scan(&actor)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", problem{401, "Sign-in failed."}
 		}

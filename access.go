@@ -17,7 +17,7 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if !validLoginName(q.Name) || !idPattern.MatchString(q.Event) || len(strings.TrimSpace(q.Reason)) < 3 {
 		return nil, fail("Enter a name, event and reason.")
 	}
-	basicName, err := a.basicAdministrator(ctx, r)
+	basic, err := a.basicAdministrator(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +26,7 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if basicName == "" {
+	if basic.name == "" {
 		if err = requireSession(ctx, tx, r, true); err != nil {
 			return nil, err
 		}
@@ -34,7 +34,7 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	actor, err := a.authenticatedAdministrator(ctx, tx, r, basicName, q.CurrentPassword, q.Code)
+	actor, err := a.authenticatedAdministrator(ctx, tx, r, basic, q.CurrentPassword, q.Code)
 	if err != nil {
 		return nil, err
 	}

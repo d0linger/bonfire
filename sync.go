@@ -1013,7 +1013,7 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	if err := read(r, &v); err != nil {
 		return nil, err
 	}
-	basicName, err := a.basicAdministrator(ctx, r)
+	basic, err := a.basicAdministrator(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -1022,7 +1022,7 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if basicName == "" {
+	if basic.name == "" {
 		if err = requireSession(ctx, tx, r, true); err != nil {
 			return nil, err
 		}
@@ -1030,7 +1030,7 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	admin, err := a.authenticatedAdministrator(ctx, tx, r, basicName, v.CurrentPassword, v.Code)
+	admin, err := a.authenticatedAdministrator(ctx, tx, r, basic, v.CurrentPassword, v.Code)
 	if err != nil {
 		return nil, err
 	}

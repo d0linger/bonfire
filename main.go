@@ -189,7 +189,16 @@ func (a *app) resetAttemptWindow() {
 	}
 }
 
+// authenticate verifies a session or Basic credentials and returns the account and role.
 func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (string, string, error) {
+	name, role, _, err := a.authenticateDigest(ctx, db, r)
+	return name, role, err
+}
+
+// authenticateDigest also returns the password digest that Basic credentials
+// were verified against, or "" for a session, so a caller can detect a later
+// password change without verifying the one-use factor again.
+func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request) (string, string, string, error) {
 	name, pw, ok := r.BasicAuth()
 	name = loginName(name)
 	deny := problem{401, "Sign-in failed."}
@@ -198,21 +207,21 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 			var role string
 			err = db.QueryRow(ctx, "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required", hash(c.Value)).Scan(&name, &role)
 			if err == nil {
-				return name, role, nil
+				return name, role, "", nil
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
-				return "", "", err
+				return "", "", "", err
 			}
 		}
 	}
 	if !ok || !validLoginName(name) || len(pw) > 72 {
-		return "", "", deny
+		return "", "", "", deny
 	}
 	select {
 	case a.verificationSlots <- struct{}{}:
 		defer func() { <-a.verificationSlots }()
 	default:
-		return "", "", problem{429, "Sign-in is busy. Try again shortly."}
+		return "", "", "", problem{429, "Sign-in is busy. Try again shortly."}
 	}
 	// Basic authentication can consume a recovery code. Keep verification, the
 	// account lock and its audit actor on the same connection until commit.
@@ -221,14 +230,14 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 		var err error
 		tx, err = db.Begin(ctx)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		defer tx.Rollback(ctx)
 	}
 	var role, account string
 	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active FOR UPDATE", name).Scan(&role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", "", err
+		return "", "", "", err
 	}
 	knownAccount := err == nil
 	// Every limiter dimension uses the submitted identifier, known or not, so
@@ -238,10 +247,10 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	pair, source, accountKey := loginIdentities(loginSource(r), name)
 	var slot *time.Time
 	if limitErr := a.loginLimits.QueryRow(ctx, "SELECT reserve_login_attempt($1,$2,$3)", pair, source, accountKey).Scan(&slot); limitErr != nil {
-		return "", "", limitErr
+		return "", "", "", limitErr
 	}
 	if slot == nil {
-		return "", "", problem{429, "Too many sign-in attempts. Try again shortly."}
+		return "", "", "", problem{429, "Too many sign-in attempts. Try again shortly."}
 	}
 	// Only fetch the password digest after rate limiting. Both real accounts
 	// and unknown names perform the same cost-12 bcrypt verification.
@@ -249,27 +258,27 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	var changeRequired bool
 	if knownAccount {
 		if err := tx.QueryRow(ctx, "SELECT password,password_change_required FROM users WHERE name=$1", account).Scan(&digest, &changeRequired); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 	}
 	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
-		return "", "", deny
+		return "", "", "", deny
 	}
 	if err := setAuditActor(ctx, tx, account); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if err := a.factor(ctx, tx, account, r.Header.Get("X-Bonfire-OTP")); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt($1,$2,$3,$4)", *slot, pair, source, accountKey); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if !callerOwnsTx {
 		if err := tx.Commit(ctx); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 	}
-	return account, role, nil
+	return account, role, digest, nil
 }
 
 type event struct {

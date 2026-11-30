@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,18 @@ func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
 }
 
 func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
+	bundle := t.TempDir() + "/ca-bundle.crt"
+	if err := os.WriteFile(bundle, []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := systemCABundles
+	systemCABundles = []string{t.TempDir() + "/missing.crt", bundle}
+	t.Cleanup(func() { systemCABundles = saved })
 	for _, tc := range []struct{ url, env, override, want string }{
+		{"host=db sslmode = verify-full", "", "", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+		{"host=db sslmode=verify-ca sslrootcert='/run/my certs/ca\\'s.pem'", "", "", "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/my certs/ca's.pem"},
+		{"postgres://u@db/x?sslmode=verify-ca", "", "", "PGSSLMODE=verify-ca PGSSLROOTCERT=" + bundle},
+		{"host = db  password='a b' sslmode= require", "", "", "PGSSLMODE=require"},
 		{"postgres://u@db/x?sslmode=disable", "", "", "PGSSLMODE=disable"},
 		{"postgres://u@db/x?sslmode=verify-full", "", "", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
 		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=/run/ca.pem", "", "", "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/ca.pem"},
