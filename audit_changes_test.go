@@ -281,12 +281,19 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
 	// The disclosure receipt cannot name anyone but the transaction's actor,
 	// and that actor must be an active administrator.
-	for _, setup := range []string{"SELECT set_config('bonfire.actor','leitung',true)", "SELECT set_config('bonfire.actor','',true)",
-		"SELECT set_config('bonfire.actor','mallory@example.invalid',true)"} {
+	for _, tc := range []struct{ actor, want string }{
+		{"leitung", "disclosure viewer does not match the transaction actor"},
+		{"", "disclosure viewer does not match the transaction actor"},
+		{"mallory@example.invalid", "only an active administrator can view decision explanations"},
+	} {
 		exec("SAVEPOINT forged_viewer")
-		exec(setup)
-		if _, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,'mallory@example.invalid')"); err == nil {
-			t.Fatalf("a disclosure for a non-administrator or another viewer was accepted after %s", setup)
+		if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.actor',$1,true)", tc.actor); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,'mallory@example.invalid')")
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) || refused.Message != tc.want {
+			t.Fatalf("actor %q: disclosure gave %v, want %q", tc.actor, err, tc.want)
 		}
 		exec("ROLLBACK TO SAVEPOINT forged_viewer")
 	}

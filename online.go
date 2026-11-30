@@ -44,7 +44,8 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	if err != nil || cookie.Value == "" {
 		return d, problem{401, "Sign in again."}
 	}
-	// clock_timestamp: a session that expired while waiting for a lock is refused.
+	// clock_timestamp: a session that has expired by now is refused. A write
+	// rechecks it after the event lock below.
 	err = tx.QueryRow(ctx, `SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username
  WHERE s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required`, hash(cookie.Value)).Scan(&d.User, &d.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -71,6 +72,19 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	}
 	if err != nil {
 		return d, err
+	}
+	if !snapshot {
+		// The event lock may have waited. The session must still be valid
+		// when the write is accepted, and FOR SHARE keeps a revocation from
+		// committing until this transaction ends.
+		var valid bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE token=$1 AND username=$2 AND expires>clock_timestamp() FOR SHARE)",
+			hash(cookie.Value), d.User).Scan(&valid); err != nil {
+			return d, err
+		}
+		if !valid {
+			return d, problem{401, "Sign in again."}
+		}
 	}
 	d.Online = true
 	d.Donor = r.Header.Get("X-Bonfire-Donor") == "true"

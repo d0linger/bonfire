@@ -662,36 +662,26 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv fu
 	if mode == "disable" {
 		return []string{"PGSSLMODE=disable"}, nil
 	}
-	// pgx verifies against system roots when no root certificate is named.
-	// libpq takes "system" only with verify-full; for verify-ca use the
-	// system bundle file, without adding hostname verification.
+	// Without a named root, pgx verifies against Go's system pool and libpq
+	// against OpenSSL's default store (sslrootcert=system, verify-full only).
+	// Both read the distribution's store. SSL_CERT_FILE and SSL_CERT_DIR
+	// redirect them in different ways (OpenSSL reads only hashed directory
+	// entries), and libpq has no system store for verify-ca. Those cases
+	// need a named root, so the tools never trust other CAs than the worker.
+	if values["PGSSLROOTCERT"] == "" && mode == "verify-ca" {
+		return nil, errors.New("sslmode=verify-ca needs sslrootcert or PGSSLROOTCERT for the backup tools.")
+	}
 	if values["PGSSLROOTCERT"] == "" && mode == "verify-full" {
 		values["PGSSLROOTCERT"] = "system"
 	}
-	// SSL_CERT_FILE and SSL_CERT_DIR choose the system trust store for Go
-	// and OpenSSL alike, so they are passed on. libpq takes only a file for
-	// verify-ca, which cannot reproduce a certificate directory.
-	certFile, certDir := getenv("SSL_CERT_FILE"), getenv("SSL_CERT_DIR")
-	if values["PGSSLROOTCERT"] == "" && mode == "verify-ca" && certDir != "" {
-		return nil, errors.New("sslmode=verify-ca with SSL_CERT_DIR needs sslrootcert or PGSSLROOTCERT for the backup tools.")
-	}
-	if values["PGSSLROOTCERT"] == "" && mode == "verify-ca" {
-		for _, bundle := range append([]string{certFile}, systemCABundles...) {
-			if exists(bundle) {
-				values["PGSSLROOTCERT"] = bundle
-				break
-			}
-		}
-		if values["PGSSLROOTCERT"] == "" {
-			return nil, errors.New("sslmode=verify-ca needs sslrootcert or a system CA bundle file.")
-		}
+	if values["PGSSLROOTCERT"] == "system" && (getenv("SSL_CERT_FILE") != "" || getenv("SSL_CERT_DIR") != "") {
+		return nil, errors.New("SSL_CERT_FILE or SSL_CERT_DIR change the system trust store. Name the root certificate with PGSSLROOTCERT for the backup tools.")
 	}
 	// Neither pgx nor libpq verifies the server in allow or prefer, so a root
 	// certificate has no effect there and is left out.
 	if mode == "allow" || mode == "prefer" {
 		delete(values, "PGSSLROOTCERT")
 	}
-	values["SSL_CERT_FILE"], values["SSL_CERT_DIR"] = certFile, certDir
 	env := []string{"PGSSLMODE=" + mode}
 	for name, value := range values {
 		if value != "" {
@@ -779,8 +769,6 @@ func clientCertDir() string {
 	}
 	return ""
 }
-
-var systemCABundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}
 
 // connStringSpace is pgconn's asciiSpace set (config.go, v5.13).
 const connStringSpace = " \t\n\v\f\r"

@@ -126,6 +126,61 @@ func TestLegacyBasicAdministratorAccess(t *testing.T) {
 	}
 }
 
+// A session that expires while an online write waits for the event lock
+// cannot create the device or accept the write.
+func TestOnlineWriteRechecksSessionAfterEventLock(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	year, err := f.request(ctx, a.years, "/api/years", fiscalYear{Name: "Session expiry year", Starts: "2094-01-01", Ends: "2094-12-31"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
+	holder, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if _, err = holder.Exec(ctx, "SELECT 1 FROM events WHERE id=$1 FOR UPDATE", ledger); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		tx, err := a.db.Begin(ctx)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer tx.Rollback(ctx)
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/online", nil)
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
+		_, err = onlineWorkspace(ctx, tx, r, ledger, false)
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		done <- err
+	}()
+	for i := 0; f.value("SELECT count(*)::text FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%FROM events e WHERE e.id=%FOR UPDATE%'") == "0"; i++ {
+		if i > 200 {
+			t.Fatal("the online write never waited for the event lock")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	f.value("UPDATE sessions SET expires=clock_timestamp()-interval '1 second' WHERE token=$1 RETURNING 'x'", hash(f.cookie))
+	t.Cleanup(func() {
+		_, _ = f.owner.Exec(context.Background(), "UPDATE sessions SET expires=now()+interval '1 hour' WHERE token=$1", hash(f.cookie))
+	})
+	if err = holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != (problem{401, "Sign in again."}) {
+		t.Fatalf("an online write continued after its session expired: %v", err)
+	}
+	if f.value("SELECT count(*)::text FROM devices WHERE event=$1 AND online_actor", ledger) != "0" {
+		t.Fatal("an expired session created an online device")
+	}
+}
+
 // Administrative recovery removes standing passkeys; session revocation and
 // re-enabling keep them.
 func TestAdminRecoveryRemovesPasskeys(t *testing.T) {
