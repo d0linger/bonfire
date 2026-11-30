@@ -76,4 +76,6 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	if f.value("SELECT count(*)::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "0" {
 		t.Fatal("a successful code did not clear the failure budget")
 	}
+	// The shared test database keeps running later tests as leitung.
+	f.value("UPDATE users SET otp_last=-1 WHERE name='leitung' RETURNING name")
 }
