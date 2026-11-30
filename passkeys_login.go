@@ -90,14 +90,14 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 		return nil, err
 	}
 	if change {
-		token := secret()
-		if _, err = tx.Exec(ctx, "DELETE FROM password_changes WHERE expires<=now()"); err != nil {
+		// An administrator-forced change needs the issued temporary password.
+		// A passkey alone must not choose the account's next password. The
+		// verified assertion still advances the stored counter, so clone
+		// detection keeps up with the authenticator; no session is created.
+		if err = tx.Commit(ctx); err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO password_changes(token,username) VALUES($1,$2)", hash(token), u.id); err != nil {
-			return nil, err
-		}
-		return map[string]string{"passwordChange": token}, tx.Commit(ctx)
+		return nil, problem{403, "Sign in with the temporary password to set a new password."}
 	}
 	token, err := createAccountSession(ctx, tx, r, u.id)
 	if err != nil {

@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base32"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+)
+
+func syntheticTOTP(seed string, step int64) string {
+	key, _ := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(seed)
+	var msg [8]byte
+	binary.BigEndian.PutUint64(msg[:], uint64(step))
+	h := hmac.New(sha1.New, key)
+	h.Write(msg[:])
+	b := h.Sum(nil)
+	off := b[len(b)-1] & 15
+	return fmt.Sprintf("%06d", (binary.BigEndian.Uint32(b[off:off+4])&0x7fffffff)%1000000)
+}
+
+// Failures across separate challenges and transactions share one budget, and
+// a lock refuses even the correct code until it expires.
+func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	// The shared test database keeps running later tests as leitung, also
+	// after a failed assertion.
+	// t.Context is already cancelled when cleanups run.
+	t.Cleanup(func() {
+		for _, sql := range []string{"UPDATE users SET otp_last=-1 WHERE name='leitung'", "DELETE FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)"} {
+			if _, err := f.owner.Exec(context.Background(), sql); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	seed := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("synthetic-otp-seed-20"))
+	sealed, err := a.totp.seal("leitung", "active", seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix() / 30
+	valid := map[string]bool{}
+	for step := now - 1; step <= now+2; step++ {
+		valid[syntheticTOTP(seed, step)] = true
+	}
+	wrong := "000000"
+	for valid[wrong] {
+		wrong = fmt.Sprintf("%06d", (len(wrong)*7919+int(now))%1000000)
+	}
+	status := func(code string) int {
+		tx, err := a.db.Begin(ctx)
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		defer tx.Rollback(ctx)
+		if err = a.verifyCode(ctx, tx, "leitung", sealed, code); err == nil {
+			err = tx.Commit(ctx)
+		}
+		var p problem
+		if errors.As(err, &p) {
+			return p.code
+		}
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		return 200
+	}
+	// Parallel wrong codes: exactly the ten budgeted failures are evaluated,
+	// every other attempt is refused by the lock.
+	results := make(chan int, 30)
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- status(wrong)
+		}()
+	}
+	wg.Wait()
+	close(results)
+	counts := map[int]int{}
+	for code := range results {
+		counts[code]++
+	}
+	if counts[401] != 10 || counts[429] != 20 {
+		t.Fatalf("parallel wrong codes: %v, want 10 evaluated and 20 refused", counts)
+	}
+	if f.value("SELECT (locked_until-updated_at BETWEEN interval '59 seconds' AND interval '61 seconds')::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "true" {
+		t.Fatal("the first lock does not last one minute")
+	}
+	if got := status(syntheticTOTP(seed, time.Now().Unix()/30)); got != 429 {
+		t.Fatalf("correct code during the lock returned %d, want 429", got)
+	}
+	if f.value("SELECT count(*)::text FROM audit WHERE username='leitung' AND action='Zweiter Faktor vorübergehend gesperrt'") != "1" {
+		t.Fatal("the lock left no audit receipt")
+	}
+	if f.value("SELECT count(*)::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "1" {
+		t.Fatal("failures were not recorded for the account")
+	}
+	if f.value("SELECT (locked_until<=clock_timestamp()+interval '1 hour')::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "true" {
+		t.Fatal("the lock exceeds one hour")
+	}
+	f.value("UPDATE otp_failures SET locked_until=clock_timestamp()-interval '1 second' WHERE identity=sha256('otp|leitung'::bytea) RETURNING 'x'")
+	if got := status(syntheticTOTP(seed, time.Now().Unix()/30)); got != 200 {
+		t.Fatalf("correct code after the lock returned %d", got)
+	}
+	if f.value("SELECT count(*)::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "0" {
+		t.Fatal("a successful code did not clear the failure budget")
+	}
+	// A very long failure history still records the next failure and keeps
+	// the lock at one hour instead of overflowing the interval.
+	f.value("INSERT INTO otp_failures(identity,failures,updated_at) VALUES (sha256('otp|leitung'::bytea),500,clock_timestamp()) RETURNING 'x'")
+	var until time.Time
+	if err := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure(sha256('otp|leitung'::bytea),'leitung')").Scan(&until); err != nil {
+		t.Fatalf("failure 501 was not recorded: %v", err)
+	}
+	if d := time.Until(until); d <= 59*time.Minute || d > time.Hour {
+		t.Fatalf("lock after 501 failures lasts %s, want one hour", d)
+	}
+	// The count starts over only after a full day without failures.
+	record := func() bool {
+		var locked *time.Time
+		if err := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure(sha256('otp|leitung'::bytea),'leitung')").Scan(&locked); err != nil {
+			t.Fatal(err)
+		}
+		return locked != nil
+	}
+	f.value("UPDATE otp_failures SET failures=12,locked_until=NULL,updated_at=clock_timestamp()-interval '23 hours' WHERE identity=sha256('otp|leitung'::bytea) RETURNING 'x'")
+	if !record() {
+		t.Fatal("a failure within a day of the last one did not keep the count")
+	}
+	f.value("UPDATE otp_failures SET failures=12,locked_until=NULL,updated_at=clock_timestamp()-interval '25 hours' WHERE identity=sha256('otp|leitung'::bytea) RETURNING 'x'")
+	if record() || f.value("SELECT failures::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "1" {
+		t.Fatal("a day without failures did not start the count over")
+	}
+}

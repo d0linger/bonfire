@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,14 +41,14 @@ func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.
 	if err != nil || id < 1 {
 		return nil, fail("Invalid decision reference.")
 	}
-	var reason string
-	if err = tx.QueryRow(ctx, "SELECT explanation FROM decision_evidence WHERE audit_id=$1", id).Scan(&reason); errors.Is(err, pgx.ErrNoRows) {
+	// The runtime role cannot read explanations directly. The definer function
+	// returns the text and records the disclosure in the same statement.
+	var reason *string
+	if err = tx.QueryRow(ctx, "SELECT disclose_decision_explanation($1,$2)", id, user).Scan(&reason); err != nil {
+		return nil, err
+	}
+	if reason == nil {
 		return nil, problem{404, "No protected explanation exists for this decision."}
-	} else if err != nil {
-		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO audit(event,username,action,subject) SELECT event,$2,'Decision explanation viewed',id::text FROM audit WHERE id=$1", id, user); err != nil {
-		return nil, err
-	}
-	return map[string]string{"explanation": reason}, tx.Commit(ctx)
+	return map[string]string{"explanation": *reason}, tx.Commit(ctx)
 }

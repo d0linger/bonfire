@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -64,6 +65,12 @@ func loginName(value string) string {
 	return value
 }
 
+// Operational audit identities and the bootstrap account cannot be taken by
+// a new or renamed sign-in, so audit rows stay attributable.
+var reservedLogins = map[string]bool{"system": true, "operator": true, "leitung": true}
+
+func reservedLogin(name string) bool { return reservedLogins[strings.ToLower(name)] }
+
 func validLoginName(name string) bool {
 	if !strings.Contains(name, "@") {
 		return key.MatchString(name)
@@ -103,7 +110,11 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	pendingFactor := errors.Is(err, factorRequired) && r.Header.Get("X-Bonfire-Login") == "staged"
 	if err != nil && !pendingFactor {
 		var p problem
-		if errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired) {
+		// Requests refused by the syntax check never reach the limiter, so
+		// they leave no audit row either. Only budgeted attempts are recorded.
+		name, pw, basic := r.BasicAuth()
+		prechecked := basic && (!validLoginName(loginName(name)) || len(pw) > 72)
+		if errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired) && !prechecked {
 			if logErr := logDeniedLogin(ctx, tx, r); logErr != nil {
 				return nil, logErr
 			}
@@ -134,7 +145,8 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		return map[string]string{"challenge": token}, tx.Commit(ctx)
 	}
 	if completing {
-		pair, source, accountKey := loginIdentities(loginSource(r), candidate)
+		// Clear the identifier key that authenticate charged in the first step.
+		pair, source, accountKey := loginIdentities(loginSource(r), alias)
 		if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt(date_trunc('minute',clock_timestamp()),$1,$2,$3)", pair, source, accountKey); err != nil {
 			return nil, err
 		}
@@ -240,9 +252,9 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	}
 	return codes, tx.Commit(ctx)
 }
-func (a *app) factor(ctx context.Context, db authDB, name, code string) error {
+func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 	var secret *string
-	if err := db.QueryRow(ctx, "SELECT otp_secret FROM users WHERE name=$1", name).Scan(&secret); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT otp_secret FROM users WHERE name=$1", name).Scan(&secret); err != nil {
 		return err
 	}
 	if secret == nil {
@@ -251,14 +263,51 @@ func (a *app) factor(ctx context.Context, db authDB, name, code string) error {
 	if code == "" {
 		return factorRequired
 	}
-	return a.verifyCode(ctx, db, name, *secret, code)
+	return a.verifyCode(ctx, tx, name, *secret, code)
 }
 
 type factorExecutor interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-func (a *app) verifyCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
+// verifyCode checks a code under the account's second-factor failure budget.
+// The budget lives in the limiter pool, so it survives the caller's rollback.
+// A per-account lock held until the caller's transaction ends serializes the
+// budget check, the code check and the failure record, so parallel guesses
+// cannot all pass the check before the first failure is counted. It does not
+// rely on the caller's row locks.
+func (a *app) verifyCode(ctx context.Context, tx pgx.Tx, name, secret, code string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751044, hashtext('otp|'||$1))", name); err != nil {
+		return err
+	}
+	key := hash("otp|" + name)
+	var allowed bool
+	if err := a.loginLimits.QueryRow(ctx, "SELECT otp_attempt_allowed($1)", key).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return problem{429, "Too many second-factor attempts. Try again later."}
+	}
+	err := a.checkCode(ctx, tx, name, secret, code)
+	var p problem
+	if errors.As(err, &p) && p.code == 401 {
+		var locked *time.Time
+		// One statement records the failure and, on a lock, its audit receipt.
+		if e := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure($1,$2)", key, name).Scan(&locked); e != nil {
+			return e
+		}
+		if locked != nil {
+			log.Printf("Second factor locked until %s after repeated failures", locked.UTC().Format(time.RFC3339))
+		}
+		return err
+	}
+	if err == nil {
+		_, err = a.loginLimits.Exec(ctx, "SELECT clear_otp_failures($1)", key)
+	}
+	return err
+}
+
+func (a *app) checkCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
 	secret, err := a.totp.open(name, "active", secret)
 	if err != nil {
 		return err
@@ -298,6 +347,9 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = requireSession(ctx, tx, r, false); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
@@ -357,7 +409,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}
 		}
-		rows, err := tx.Query(ctx, `SELECT a.at::text,audit_actor_id(a.username) AS username,a.action,
+		rows, err := tx.Query(ctx, `SELECT a.at::text,audit_stored_actor_id(a.username) AS username,a.action,
 			CASE WHEN a.action='Nachdruck' THEN `+auditPrintSubject+` ELSE a.subject END AS subject,
 			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
 			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a
@@ -458,6 +510,11 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		}
 		_, err = tx.Exec(ctx, "UPDATE events SET closed=false WHERE id=$1", d.Event)
 	case "reprint":
+		// A reprint is a receipt, not a decision. Free text would let any
+		// granted reader append to the sealed decision evidence.
+		if strings.TrimSpace(q.Reason) != "" {
+			return nil, fail("Reprints are recorded without an explanation.")
+		}
 		var exists bool
 		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM originals WHERE event=$1 AND subject=$2)", d.Event, q.Target).Scan(&exists)
 		if err == nil && !exists {

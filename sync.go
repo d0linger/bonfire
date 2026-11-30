@@ -583,6 +583,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 		// Journal, allocations, close status and originals must describe one point in time.
 		opts.IsoLevel = pgx.RepeatableRead
+		// A first online device is created under the event lock in its own short
+		// transaction, so the snapshot itself never locks or writes.
+		if err := a.ensureOnlineDevice(ctx, r, r.URL.Query().Get("event")); err != nil {
+			return nil, err
+		}
 	}
 	tx, err := a.db.BeginTx(ctx, opts)
 	if err != nil {
@@ -591,6 +596,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	defer tx.Rollback(ctx)
 	const closeYear = "Geschäftsjahr abschließen"
 	if q.Action == closeYear {
+		// yearForClosure admits only administrators, also for an already
+		// closed cashbook, so the role is checked before the exclusive lock.
+		if err = requireSession(ctx, tx, r, true); err != nil {
+			return nil, err
+		}
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 			return nil, err
 		}
@@ -1005,21 +1015,30 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	if err := read(r, &v); err != nil {
 		return nil, err
 	}
+	basic, err := a.basicAdministrator(ctx, r)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if basic.name == "" {
+		if err = requireSession(ctx, tx, r, true); err != nil {
+			return nil, err
+		}
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	admin, err := a.authenticatedAdministrator(ctx, tx, r, v.CurrentPassword, v.Code)
+	admin, err := a.authenticatedAdministrator(ctx, tx, r, basic, v.CurrentPassword, v.Code)
 	if err != nil {
 		return nil, err
 	}
 	v.Name = loginName(v.Name)
 	v.Role = canonicalRole(v.Role)
-	if !validLoginName(v.Name) || len(v.Password) < 14 || len(v.Password) > 72 || !slices.Contains([]string{roleWrite, roleRead}, v.Role) {
+	if !validLoginName(v.Name) || reservedLogin(v.Name) || len(v.Password) < 14 || len(v.Password) > 72 || !slices.Contains([]string{roleWrite, roleRead}, v.Role) {
 		return nil, fail("Invalid name, role or password.")
 	}
 	digest, err := bcrypt.GenerateFromPassword([]byte(v.Password), 12)

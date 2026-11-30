@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -117,10 +118,70 @@ type authDB interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// trustedProxies comes from BONFIRE_TRUSTED_PROXIES (comma-separated CIDRs).
+// Empty means no proxy is trusted and the TCP peer is the client identity.
+var trustedProxies []netip.Prefix
+
+func parseTrustedProxies(v string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, s := range strings.Split(v, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			if a, aerr := netip.ParseAddr(s); aerr == nil {
+				p, err = a.Unmap().Prefix(a.Unmap().BitLen())
+			}
+		}
+		if err == nil && p.Addr().Is4In6() {
+			// Peers are compared unmapped, so store mapped prefixes as IPv4.
+			if p.Bits() < 96 {
+				err = fmt.Errorf("mapped prefix shorter than /96")
+			} else {
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("BONFIRE_TRUSTED_PROXIES: %q is not an address or CIDR", s)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
+func trustedPeer(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range trustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// loginSource is the client identity for every per-source limiter. Forwarded
+// addresses count only from a configured trusted proxy, and only the rightmost
+// address that is not itself a trusted proxy is used. A client cannot rotate
+// the identity by sending its own X-Forwarded-For header.
 func loginSource(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !trustedPeer(peer) {
+		return host
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			return host
+		}
+		if !trustedPeer(a) {
+			return a.Unmap().String()
+		}
 	}
 	return host
 }
@@ -136,7 +197,17 @@ func (a *app) resetAttemptWindow() {
 	}
 }
 
+// authenticate verifies a session or Basic credentials and returns the account and role.
 func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (string, string, error) {
+	name, role, _, err := a.authenticateDigest(ctx, db, r)
+	return name, role, err
+}
+
+// authenticateDigest also returns, for Basic credentials, the account state
+// they were verified against (password digest and account revision), or an
+// empty proof for a session. A caller can then detect a later password or
+// second-factor change without verifying the one-use factor again.
+func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request) (string, string, basicProof, error) {
 	name, pw, ok := r.BasicAuth()
 	name = loginName(name)
 	deny := problem{401, "Sign-in failed."}
@@ -145,21 +216,21 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 			var role string
 			err = db.QueryRow(ctx, "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required", hash(c.Value)).Scan(&name, &role)
 			if err == nil {
-				return name, role, nil
+				return name, role, basicProof{}, nil
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
-				return "", "", err
+				return "", "", basicProof{}, err
 			}
 		}
 	}
 	if !ok || !validLoginName(name) || len(pw) > 72 {
-		return "", "", deny
+		return "", "", basicProof{}, deny
 	}
 	select {
 	case a.verificationSlots <- struct{}{}:
 		defer func() { <-a.verificationSlots }()
 	default:
-		return "", "", problem{429, "Sign-in is busy. Try again shortly."}
+		return "", "", basicProof{}, problem{429, "Sign-in is busy. Try again shortly."}
 	}
 	// Basic authentication can consume a recovery code. Keep verification, the
 	// account lock and its audit actor on the same connection until commit.
@@ -168,29 +239,29 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 		var err error
 		tx, err = db.Begin(ctx)
 		if err != nil {
-			return "", "", err
+			return "", "", basicProof{}, err
 		}
 		defer tx.Rollback(ctx)
 	}
+	// No row lock yet: an unauthenticated request must not hold the account
+	// row while the limiter and the password hash run.
 	var role, account string
-	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active FOR UPDATE", name).Scan(&role, &account)
+	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active", name).Scan(&role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", "", err
+		return "", "", basicProof{}, err
 	}
-	// Unknown names share a single bucket for each source instead of allocating a
-	// separate counter for every invented name. Authentication always fails for them.
-	limiterName := account
 	knownAccount := err == nil
-	if !knownAccount {
-		limiterName = "<unknown>"
-	}
-	pair, source, accountKey := loginIdentities(loginSource(r), limiterName)
+	// Every limiter dimension uses the submitted identifier, known or not, so
+	// a full bucket looks the same for real and invented names. Each active
+	// account has exactly one login identifier, which keeps the per-account
+	// limit. Rows stay bounded by the per-source cap and expire with the window.
+	pair, source, accountKey := loginIdentities(loginSource(r), name)
 	var slot *time.Time
 	if limitErr := a.loginLimits.QueryRow(ctx, "SELECT reserve_login_attempt($1,$2,$3)", pair, source, accountKey).Scan(&slot); limitErr != nil {
-		return "", "", limitErr
+		return "", "", basicProof{}, limitErr
 	}
 	if slot == nil {
-		return "", "", problem{429, "Too many sign-in attempts. Try again shortly."}
+		return "", "", basicProof{}, problem{429, "Too many sign-in attempts. Try again shortly."}
 	}
 	// Only fetch the password digest after rate limiting. Both real accounts
 	// and unknown names perform the same cost-12 bcrypt verification.
@@ -198,27 +269,44 @@ func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (str
 	var changeRequired bool
 	if knownAccount {
 		if err := tx.QueryRow(ctx, "SELECT password,password_change_required FROM users WHERE name=$1", account).Scan(&digest, &changeRequired); err != nil {
-			return "", "", err
+			return "", "", basicProof{}, err
 		}
 	}
 	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
-		return "", "", deny
+		return "", "", basicProof{}, deny
+	}
+	// Lock the account only after the password matched. The second factor
+	// and any recovery code then run under the lock, against the same
+	// password, role, status and revision that were verified. The revision
+	// in the returned proof is read here, before the factor check, and the
+	// row lock keeps the account unchanged until commit, so the proof always
+	// describes the state the factor was checked against. Consuming a TOTP
+	// step or a recovery code changes otp_last or recovery_codes only, never
+	// account_revision, so a successful sign-in never voids its own proof.
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT role,account_revision FROM users WHERE name=$1 AND active AND password=$2
+		AND (NOT password_change_required OR $3) FOR UPDATE`, account, digest, r.URL.Path == "/api/login").Scan(&role, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", basicProof{}, deny
+	}
+	if err != nil {
+		return "", "", basicProof{}, err
 	}
 	if err := setAuditActor(ctx, tx, account); err != nil {
-		return "", "", err
+		return "", "", basicProof{}, err
 	}
 	if err := a.factor(ctx, tx, account, r.Header.Get("X-Bonfire-OTP")); err != nil {
-		return "", "", err
+		return "", "", basicProof{}, err
 	}
 	if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt($1,$2,$3,$4)", *slot, pair, source, accountKey); err != nil {
-		return "", "", err
+		return "", "", basicProof{}, err
 	}
 	if !callerOwnsTx {
 		if err := tx.Commit(ctx); err != nil {
-			return "", "", err
+			return "", "", basicProof{}, err
 		}
 	}
-	return account, role, nil
+	return account, role, basicProof{account, digest, revision}, nil
 }
 
 type event struct {
@@ -534,6 +622,9 @@ func main() {
 	}
 	if err = db.Ping(ctx); err != nil {
 		log.Fatal("Datenbank nicht bereit")
+	}
+	if trustedProxies, err = parseTrustedProxies(os.Getenv("BONFIRE_TRUSTED_PROXIES")); err != nil {
+		log.Fatal(err)
 	}
 	totp, err := loadTOTPStorage(os.Getenv("BONFIRE_TOTP_KEY_FILE"), false)
 	if err != nil {
