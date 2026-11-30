@@ -102,24 +102,11 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 		return errors.New("unsupported PostgreSQL client")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
-	tlsEnv, service, err := backupClientTLS(os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv)
+	tlsEnv, err := backupClientTLS(os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv)
 	if err != nil {
 		return err
 	}
 	cmd.Env = append(cmd.Env, tlsEnv...)
-	if service != "" {
-		// A private service file carries the client key passphrase for this run only.
-		f, err := os.CreateTemp(backupKeyDirectory, ".pgservice-")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(f.Name())
-		_, werr := f.WriteString(service)
-		if err = errors.Join(werr, f.Close()); err != nil {
-			return err
-		}
-		cmd.Env = append(cmd.Env, "PGSERVICEFILE="+f.Name(), "PGSERVICE=bonfire")
-	}
 	if err := cmd.Run(); err != nil {
 		return errors.New(name + " failed")
 	}
@@ -551,14 +538,15 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 }
 
 // backupClientTLS gives pg_dump and pg_restore the TLS policy that pgx
-// applies to DATABASE_URL, so a URL that requires or verifies TLS cannot fall
-// back to plaintext in the child tools. As in pgx, connection-string values
-// win over the PGSSL* environment, ssl=true means sslmode=require, and the
-// ~/.postgresql root certificate and client key are used when present.
-// BONFIRE_BACKUP_PGSSLMODE remains an explicit override. sslpassword has no
-// libpq environment variable, so it is returned as private service file
-// content instead.
-func backupClientTLS(databaseURL, home string, getenv func(string) string) (env []string, service string, err error) {
+// resolves for DATABASE_URL, so the backup tools never connect less securely
+// than the worker. pgx and libpq resolve connection settings differently, so
+// only a defined set is translated, completely: sslmode (or ssl=true),
+// sslrootcert (including system), sslcert and sslkey from the connection
+// string, then the matching PGSSL* variables, then the ~/.postgresql files.
+// Any other TLS source, such as a connection service or a key passphrase,
+// is refused, so a mismatch stops the worker instead of weakening backups.
+// BONFIRE_BACKUP_PGSSLMODE remains an explicit override.
+func backupClientTLS(databaseURL, home string, getenv func(string) string) ([]string, error) {
 	settings := map[string]string{}
 	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
 		for k, v := range u.Query() {
@@ -566,6 +554,19 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) (env 
 		}
 	} else {
 		settings = keywordSettings(databaseURL)
+	}
+	unsupported := func(source string) error {
+		return fmt.Errorf("DATABASE_URL or the environment sets %s, which the backup tools cannot apply. Use only sslmode, sslrootcert, sslcert and sslkey.", source)
+	}
+	for _, key := range []string{"service", "sslpassword", "sslcrl", "sslcrldir", "sslsni", "sslnegotiation", "sslcertmode", "sslkeylogfile", "requiressl"} {
+		if _, ok := settings[key]; ok {
+			return nil, unsupported(key)
+		}
+	}
+	for _, name := range []string{"PGSERVICE", "PGSERVICEFILE", "PGSSLPASSWORD", "PGSSLCRL", "PGSSLCRLDIR", "PGSSLSNI", "PGSSLNEGOTIATION", "PGSSLCERTMODE", "PGREQUIRESSL"} {
+		if getenv(name) != "" {
+			return nil, unsupported(name)
+		}
 	}
 	if settings["sslmode"] == "" && strings.EqualFold(settings["ssl"], "true") {
 		settings["sslmode"] = "require"
@@ -576,21 +577,29 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) (env 
 		}
 		return getenv(name)
 	}
-	values := map[string]string{}
-	for key, name := range map[string]string{
-		"sslmode": "PGSSLMODE", "sslrootcert": "PGSSLROOTCERT", "sslcert": "PGSSLCERT", "sslkey": "PGSSLKEY",
-		"sslcrl": "PGSSLCRL", "sslcrldir": "PGSSLCRLDIR", "sslsni": "PGSSLSNI",
-		"sslcertmode": "PGSSLCERTMODE", "sslnegotiation": "PGSSLNEGOTIATION",
-	} {
-		if v := setting(key, name); v != "" {
-			values[name] = v
+	mode := setting("sslmode", "PGSSLMODE")
+	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
+		mode = override
+	}
+	values := map[string]string{
+		"PGSSLROOTCERT": setting("sslrootcert", "PGSSLROOTCERT"),
+		"PGSSLCERT":     setting("sslcert", "PGSSLCERT"),
+		"PGSSLKEY":      setting("sslkey", "PGSSLKEY"),
+	}
+	// System roots imply full verification in pgx and libpq alike.
+	if values["PGSSLROOTCERT"] == "system" {
+		if mode == "" {
+			mode = "verify-full"
+		}
+		if mode != "verify-full" {
+			return nil, errors.New("sslrootcert=system requires sslmode=verify-full.")
 		}
 	}
-	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
-		values["PGSSLMODE"] = override
+	if mode == "" {
+		mode = "prefer"
 	}
-	if values["PGSSLMODE"] == "" {
-		values["PGSSLMODE"] = "prefer"
+	if !slices.Contains([]string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}, mode) {
+		return nil, fmt.Errorf("The sslmode %q is not supported for backups.", mode)
 	}
 	exists := func(path string) bool {
 		_, err := os.Stat(path)
@@ -605,29 +614,69 @@ func backupClientTLS(databaseURL, home string, getenv func(string) string) (env 
 	}
 	// libpq accepts "system" only with verify-full. For CA-only verification
 	// use the system bundle file, without adding hostname verification.
-	switch mode := values["PGSSLMODE"]; {
-	case values["PGSSLROOTCERT"] != "":
-	case mode == "verify-full":
+	if values["PGSSLROOTCERT"] == "" && mode == "verify-full" {
 		values["PGSSLROOTCERT"] = "system"
-	case mode == "verify-ca":
+	}
+	if values["PGSSLROOTCERT"] == "" && mode == "verify-ca" {
 		for _, bundle := range systemCABundles {
 			if exists(bundle) {
 				values["PGSSLROOTCERT"] = bundle
 				break
 			}
 		}
+		if values["PGSSLROOTCERT"] == "" {
+			return nil, errors.New("sslmode=verify-ca needs sslrootcert or a system CA bundle file.")
+		}
 	}
+	env := []string{"PGSSLMODE=" + mode}
 	for name, value := range values {
-		env = append(env, name+"="+value)
+		if value != "" {
+			env = append(env, name+"="+value)
+		}
 	}
 	slices.Sort(env)
-	if password := settings["sslpassword"]; password != "" {
-		if strings.ContainsAny(password, "\r\n") {
-			return nil, "", errors.New("The sslpassword in DATABASE_URL cannot contain a line break.")
+	return env, nil
+}
+
+var backupTLSStrength = map[string]int{"disable": 0, "allow": 1, "prefer": 2, "require": 3, "verify-ca": 4, "verify-full": 5}
+
+// checkBackupTLS compares the backup tools' mode with the policy pgx resolved
+// for the worker's own connection. Whatever way the connection string is
+// written, the tools must not be weaker than the worker.
+func checkBackupTLS(cfg *pgx.ConnConfig, env []string) error {
+	mode := ""
+	for _, v := range env {
+		if m, ok := strings.CutPrefix(v, "PGSSLMODE="); ok {
+			mode = m
 		}
-		service = "[bonfire]\nsslpassword=" + password + "\n"
 	}
-	return env, service, nil
+	plainFallback, tlsFallback := false, false
+	for _, f := range cfg.Fallbacks {
+		if f.TLSConfig == nil {
+			plainFallback = true
+		} else {
+			tlsFallback = true
+		}
+	}
+	worker := "prefer"
+	switch {
+	case cfg.TLSConfig == nil && !tlsFallback:
+		worker = "disable"
+	case cfg.TLSConfig == nil:
+		worker = "allow"
+	case plainFallback:
+		worker = "prefer"
+	case !cfg.TLSConfig.InsecureSkipVerify:
+		worker = "verify-full"
+	case cfg.TLSConfig.VerifyPeerCertificate != nil:
+		worker = "verify-ca"
+	default:
+		worker = "require"
+	}
+	if backupTLSStrength[mode] < backupTLSStrength[worker] {
+		return fmt.Errorf("The backup tools would connect with sslmode=%s, weaker than the worker's %s. Check DATABASE_URL and BONFIRE_BACKUP_PGSSLMODE.", mode, worker)
+	}
+	return nil
 }
 
 // clientHomeDir finds the ~/.postgresql directory the way pgconn does: from the
@@ -638,16 +687,6 @@ func clientHomeDir() string {
 	}
 	home, _ := os.UserHomeDir()
 	return home
-}
-
-// removeStaleServiceFiles deletes passphrase files left by an interrupted run.
-func removeStaleServiceFiles(dir string) {
-	stale, _ := filepath.Glob(filepath.Join(dir, ".pgservice-*"))
-	for _, path := range stale {
-		if err := os.Remove(path); err != nil {
-			log.Print("Could not remove a stale backup connection file")
-		}
-	}
 }
 
 var systemCABundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}

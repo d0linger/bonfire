@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestDecisionHeadDoesNotStartDisclosure(t *testing.T) {
@@ -83,12 +85,13 @@ func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
 		want      string
 	}{
 		{"postgres://u@db/x?sslmode=disable", emptyHome, nil, "PGSSLMODE=disable"},
+		{"postgres://u@db/x?sslmode=disable&pool_max_conns=8&statement_timeout=30000", emptyHome, nil, "PGSSLMODE=disable"},
 		{"postgres://u@db/x?sslmode=verify-full", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
 		{"postgres://u@db/x?sslmode=verify-ca", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=" + bundle},
 		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=/run/ca.pem", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/ca.pem"},
 		{"postgres://u@db/x?sslmode=require&sslcert=/c&sslkey=/k", emptyHome, nil, "PGSSLCERT=/c PGSSLKEY=/k PGSSLMODE=require"},
 		{"postgres://u@db/x?ssl=true", emptyHome, nil, "PGSSLMODE=require"},
-		{"postgres://u@db/x?ssl=true&sslmode=verify-full", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+		{"postgres://u@db/x?sslrootcert=system", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
 		{"postgres://u@db/x?sslmode=verify-full", privateHome, nil, "PGSSLMODE=verify-full " + homeRoot},
 		{"postgres://u@db/x?sslmode=verify-full", emptyHome, map[string]string{"PGSSLROOTCERT": "/run/private-ca.pem"}, "PGSSLMODE=verify-full PGSSLROOTCERT=/run/private-ca.pem"},
 		{"postgres://u@db/x?sslmode=verify-full&sslrootcert=/run/url-ca.pem", privateHome, map[string]string{"PGSSLROOTCERT": "/run/env-ca.pem"}, "PGSSLMODE=verify-full PGSSLROOTCERT=/run/url-ca.pem"},
@@ -99,35 +102,82 @@ func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
 		{"postgres://u@db/x", emptyHome, nil, "PGSSLMODE=prefer"},
 		{"postgres://u@db/x?sslmode=require", emptyHome, map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "verify-full"}, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
 	} {
-		env, service, err := backupClientTLS(tc.url, tc.home, func(k string) string { return tc.env[k] })
-		if got := strings.Join(env, " "); err != nil || service != "" || got != tc.want {
-			t.Errorf("%s: got %q (service %q, %v), want %q", tc.url, got, service, err, tc.want)
+		env, err := backupClientTLS(tc.url, tc.home, func(k string) string { return tc.env[k] })
+		if got := strings.Join(env, " "); err != nil || got != tc.want {
+			t.Errorf("%s: got %q (%v), want %q", tc.url, got, err, tc.want)
 		}
 	}
-	_, service, err := backupClientTLS("postgres://u@db/x?sslmode=verify-full&sslkey=/k&sslpassword=key%20pass", emptyHome, func(string) string { return "" })
-	if err != nil || service != "[bonfire]\nsslpassword=key pass\n" {
-		t.Errorf("sslpassword was not kept for the service file: %q, %v", service, err)
+	// Settings the backup tools cannot reproduce stop the worker instead of
+	// silently connecting with a weaker policy.
+	for _, tc := range []struct {
+		url string
+		env map[string]string
+	}{
+		{"postgres://u@db/x?service=prod", nil},
+		{"postgres://u@db/x", map[string]string{"PGSERVICE": "prod"}},
+		{"postgres://u@db/x?sslmode=verify-full&sslkey=/k&sslpassword=secret", nil},
+		{"postgres://u@db/x?sslmode=verify-full", map[string]string{"PGSSLPASSWORD": "secret"}},
+		{"postgres://u@db/x?sslmode=require&sslcrl=/crl.pem", nil},
+		{"postgres://u@db/x?sslmode=require&sslrootcert=system", nil},
+		{"postgres://u@db/x?sslmode=sometimes", nil},
+	} {
+		if env, err := backupClientTLS(tc.url, emptyHome, func(k string) string { return tc.env[k] }); err == nil {
+			t.Errorf("%s %v: accepted as %q", tc.url, tc.env, env)
+		}
 	}
-	if _, _, err = backupClientTLS("postgres://u@db/x?sslpassword=a%0Ab", emptyHome, func(string) string { return "" }); err == nil {
-		t.Error("a line break in sslpassword was accepted")
+	systemCABundles = []string{t.TempDir() + "/missing.crt"}
+	if _, err := backupClientTLS("postgres://u@db/x?sslmode=verify-ca", emptyHome, func(string) string { return "" }); err == nil {
+		t.Error("verify-ca without any root certificate was accepted")
 	}
 }
 
-func TestStaleBackupServiceFilesAreRemoved(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{".pgservice-123", "backup.key"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	removeStaleServiceFiles(dir)
-	if _, err := os.Stat(filepath.Join(dir, ".pgservice-123")); !os.IsNotExist(err) {
-		t.Fatal("a stale passphrase file survived worker start")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "backup.key")); err != nil {
-		t.Fatal("the backup key was removed")
-	}
-	if storedJournalActor("Operator") != "legacy/Operator" || storedJournalActor("service/system") != "service/system" {
+func TestJournalActorsMapToLegacyIdentities(t *testing.T) {
+	if storedJournalActor("Operator") != "legacy/Operator" || storedJournalActor("System") != "legacy/System" || storedJournalActor("service/system") != "service/system" {
 		t.Fatal("journal actors are not mapped to their legacy identities")
+	}
+}
+
+// The derived mode must never be weaker than what pgx resolves for the same
+// connection string, whichever way it is written.
+func TestBackupTLSIsNeverWeakerThanTheWorker(t *testing.T) {
+	saved := systemCABundles
+	bundle := t.TempDir() + "/ca-bundle.crt"
+	if err := os.WriteFile(bundle, []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	systemCABundles = []string{bundle}
+	t.Cleanup(func() { systemCABundles = saved })
+	for _, tc := range []struct {
+		url, override string
+		ok            bool
+	}{
+		{"postgres://u@db/x?sslmode=disable", "", true},
+		{"postgres://u@db/x?sslmode=prefer", "", true},
+		{"postgres://u@db/x?sslmode=allow", "", true},
+		{"postgres://u@db/x?sslmode=require", "", true},
+		{"postgres://u@db/x?sslmode=verify-full", "", true},
+		{"postgres://u@db/x?sslrootcert=system", "", true},
+		{"host=db sslmode=verify-full", "", true},
+		{"postgres://u@db/x?sslmode=require", "verify-full", true},
+		{"postgres://u@db/x?sslmode=verify-full", "require", false},
+		{"postgres://u@db/x?sslmode=require", "disable", false},
+	} {
+		t.Setenv("PGSSLMODE", "")
+		cfg, err := pgx.ParseConfig(tc.url)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.url, err)
+		}
+		env, err := backupClientTLS(tc.url, t.TempDir(), func(k string) string {
+			if k == "BONFIRE_BACKUP_PGSSLMODE" {
+				return tc.override
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.url, err)
+		}
+		if err = checkBackupTLS(cfg, env); (err == nil) != tc.ok {
+			t.Errorf("%s override %q: check returned %v", tc.url, tc.override, err)
+		}
 	}
 }

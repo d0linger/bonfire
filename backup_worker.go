@@ -652,6 +652,15 @@ func runBackupWorker() error {
 	if err != nil {
 		return errors.New("Invalid database configuration.")
 	}
+	// Refuse at start, not at the first scheduled backup, when the backup
+	// tools could not apply the worker's TLS settings.
+	tlsEnv, err := backupClientTLS(os.Getenv("DATABASE_URL"), clientHomeDir(), os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err = checkBackupTLS(cfg, tlsEnv); err != nil {
+		return err
+	}
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	b := &backupWorker{db: cfg, service: service}
@@ -697,7 +706,6 @@ func runBackupWorker() error {
 	if len(b.key) != 32 {
 		return errors.New("Invalid backup key.")
 	}
-	removeStaleServiceFiles(backupKeyDirectory)
 	b.s3, b.bucket, b.prefix, err = newS3()
 	if err != nil {
 		return errors.New("Invalid S3 configuration.")
