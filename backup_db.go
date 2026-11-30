@@ -101,7 +101,25 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 		return errors.New("unsupported PostgreSQL client")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
-	cmd.Env = append(cmd.Env, backupTLSEnv(os.Getenv("DATABASE_URL"), os.Getenv)...)
+	home, _ := os.UserHomeDir()
+	tlsEnv, service, err := backupClientTLS(os.Getenv("DATABASE_URL"), home, os.Getenv)
+	if err != nil {
+		return err
+	}
+	cmd.Env = append(cmd.Env, tlsEnv...)
+	if service != "" {
+		// A private service file carries the client key passphrase for this run only.
+		f, err := os.CreateTemp(backupKeyDirectory, ".pgservice-")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f.Name())
+		_, werr := f.WriteString(service)
+		if err = errors.Join(werr, f.Close()); err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, "PGSERVICEFILE="+f.Name(), "PGSERVICE=bonfire")
+	}
 	if err := cmd.Run(); err != nil {
 		return errors.New(name + " failed")
 	}
@@ -531,13 +549,15 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	return tx.Commit(ctx)
 }
 
-// backupTLSEnv gives pg_dump and pg_restore the TLS policy of DATABASE_URL,
-// so a URL that requires or verifies TLS cannot fall back to plaintext in
-// the child tools. Values in the connection string win over the PGSSL*
-// environment, as in pgx. BONFIRE_BACKUP_PGSSLMODE remains an explicit
-// override. Verification without any root certificate uses the system roots,
-// as the Go connection does.
-func backupTLSEnv(databaseURL string, getenv func(string) string) []string {
+// backupClientTLS gives pg_dump and pg_restore the TLS policy that pgx
+// applies to DATABASE_URL, so a URL that requires or verifies TLS cannot fall
+// back to plaintext in the child tools. As in pgx, connection-string values
+// win over the PGSSL* environment, ssl=true means sslmode=require, and the
+// ~/.postgresql root certificate and client key are used when present.
+// BONFIRE_BACKUP_PGSSLMODE remains an explicit override. sslpassword has no
+// libpq environment variable, so it is returned as private service file
+// content instead.
+func backupClientTLS(databaseURL, home string, getenv func(string) string) (env []string, service string, err error) {
 	settings := map[string]string{}
 	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
 		for k, v := range u.Query() {
@@ -546,41 +566,67 @@ func backupTLSEnv(databaseURL string, getenv func(string) string) []string {
 	} else {
 		settings = keywordSettings(databaseURL)
 	}
-	setting := func(key, env string) string {
+	if settings["sslmode"] == "" && strings.EqualFold(settings["ssl"], "true") {
+		settings["sslmode"] = "require"
+	}
+	setting := func(key, name string) string {
 		if v := settings[key]; v != "" {
 			return v
 		}
-		return getenv(env)
+		return getenv(name)
 	}
-	mode := setting("sslmode", "PGSSLMODE")
+	values := map[string]string{}
+	for key, name := range map[string]string{
+		"sslmode": "PGSSLMODE", "sslrootcert": "PGSSLROOTCERT", "sslcert": "PGSSLCERT", "sslkey": "PGSSLKEY",
+		"sslcrl": "PGSSLCRL", "sslcrldir": "PGSSLCRLDIR", "sslsni": "PGSSLSNI",
+		"sslcertmode": "PGSSLCERTMODE", "sslnegotiation": "PGSSLNEGOTIATION",
+	} {
+		if v := setting(key, name); v != "" {
+			values[name] = v
+		}
+	}
 	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
-		mode = override
+		values["PGSSLMODE"] = override
 	}
-	if mode == "" {
-		mode = "prefer"
+	if values["PGSSLMODE"] == "" {
+		values["PGSSLMODE"] = "prefer"
 	}
-	env := []string{"PGSSLMODE=" + mode}
-	root := setting("sslrootcert", "PGSSLROOTCERT")
-	if root == "" && mode == "verify-full" {
-		root = "system"
+	exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return path != "" && err == nil
+	}
+	if home != "" {
+		for name, file := range map[string]string{"PGSSLROOTCERT": "root.crt", "PGSSLCERT": "postgresql.crt", "PGSSLKEY": "postgresql.key"} {
+			if path := filepath.Join(home, ".postgresql", file); values[name] == "" && exists(path) {
+				values[name] = path
+			}
+		}
 	}
 	// libpq accepts "system" only with verify-full. For CA-only verification
 	// use the system bundle file, without adding hostname verification.
-	if root == "" && mode == "verify-ca" {
+	switch mode := values["PGSSLMODE"]; {
+	case values["PGSSLROOTCERT"] != "":
+	case mode == "verify-full":
+		values["PGSSLROOTCERT"] = "system"
+	case mode == "verify-ca":
 		for _, bundle := range systemCABundles {
-			if _, err := os.Stat(bundle); err == nil {
-				root = bundle
+			if exists(bundle) {
+				values["PGSSLROOTCERT"] = bundle
 				break
 			}
 		}
 	}
-	for name, value := range map[string]string{"PGSSLROOTCERT": root, "PGSSLCERT": setting("sslcert", "PGSSLCERT"), "PGSSLKEY": setting("sslkey", "PGSSLKEY")} {
-		if value != "" {
-			env = append(env, name+"="+value)
-		}
+	for name, value := range values {
+		env = append(env, name+"="+value)
 	}
 	slices.Sort(env)
-	return env
+	if password := settings["sslpassword"]; password != "" {
+		if strings.ContainsAny(password, "\r\n") {
+			return nil, "", errors.New("The sslpassword in DATABASE_URL cannot contain a line break.")
+		}
+		service = "[bonfire]\nsslpassword=" + password + "\n"
+	}
+	return env, service, nil
 }
 
 var systemCABundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -67,32 +68,47 @@ func TestBackupToolsInheritDatabaseTLSPolicy(t *testing.T) {
 	saved := systemCABundles
 	systemCABundles = []string{t.TempDir() + "/missing.crt", bundle}
 	t.Cleanup(func() { systemCABundles = saved })
-	for _, tc := range []struct{ url, env, override, want string }{
-		{"host=db sslmode = verify-full", "", "", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
-		{"host=db sslmode=verify-ca sslrootcert='/run/my certs/ca\\'s.pem'", "", "", "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/my certs/ca's.pem"},
-		{"postgres://u@db/x?sslmode=verify-ca", "", "", "PGSSLMODE=verify-ca PGSSLROOTCERT=" + bundle},
-		{"host = db  password='a b' sslmode= require", "", "", "PGSSLMODE=require"},
-		{"postgres://u@db/x?sslmode=disable", "", "", "PGSSLMODE=disable"},
-		{"postgres://u@db/x?sslmode=verify-full", "", "", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
-		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=/run/ca.pem", "", "", "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/ca.pem"},
-		{"postgres://u@db/x?sslmode=require&sslcert=/c&sslkey=/k", "", "", "PGSSLCERT=/c PGSSLKEY=/k PGSSLMODE=require"},
-		{"host=db sslmode=verify-full", "", "", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
-		{"postgres://u@db/x", "require", "", "PGSSLMODE=require"},
-		{"postgres://u@db/x", "", "", "PGSSLMODE=prefer"},
-		{"postgres://u@db/x?sslmode=require", "", "verify-full", "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+	emptyHome := t.TempDir()
+	privateHome := t.TempDir()
+	if err := os.MkdirAll(privateHome+"/.postgresql", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(privateHome+"/.postgresql/root.crt", []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	homeRoot := "PGSSLROOTCERT=" + filepath.Join(privateHome, ".postgresql", "root.crt")
+	for _, tc := range []struct {
+		url, home string
+		env       map[string]string
+		want      string
+	}{
+		{"postgres://u@db/x?sslmode=disable", emptyHome, nil, "PGSSLMODE=disable"},
+		{"postgres://u@db/x?sslmode=verify-full", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+		{"postgres://u@db/x?sslmode=verify-ca", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=" + bundle},
+		{"postgres://u@db/x?sslmode=verify-ca&sslrootcert=/run/ca.pem", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/ca.pem"},
+		{"postgres://u@db/x?sslmode=require&sslcert=/c&sslkey=/k", emptyHome, nil, "PGSSLCERT=/c PGSSLKEY=/k PGSSLMODE=require"},
+		{"postgres://u@db/x?ssl=true", emptyHome, nil, "PGSSLMODE=require"},
+		{"postgres://u@db/x?ssl=true&sslmode=verify-full", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+		{"postgres://u@db/x?sslmode=verify-full", privateHome, nil, "PGSSLMODE=verify-full " + homeRoot},
+		{"postgres://u@db/x?sslmode=verify-full", emptyHome, map[string]string{"PGSSLROOTCERT": "/run/private-ca.pem"}, "PGSSLMODE=verify-full PGSSLROOTCERT=/run/private-ca.pem"},
+		{"postgres://u@db/x?sslmode=verify-full&sslrootcert=/run/url-ca.pem", privateHome, map[string]string{"PGSSLROOTCERT": "/run/env-ca.pem"}, "PGSSLMODE=verify-full PGSSLROOTCERT=/run/url-ca.pem"},
+		{"host=db sslmode = verify-full", emptyHome, nil, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
+		{"host=db sslmode=verify-ca sslrootcert='/run/my certs/ca\\'s.pem'", emptyHome, nil, "PGSSLMODE=verify-ca PGSSLROOTCERT=/run/my certs/ca's.pem"},
+		{"host = db  password='a b' sslmode= require", emptyHome, nil, "PGSSLMODE=require"},
+		{"postgres://u@db/x", emptyHome, map[string]string{"PGSSLMODE": "require"}, "PGSSLMODE=require"},
+		{"postgres://u@db/x", emptyHome, nil, "PGSSLMODE=prefer"},
+		{"postgres://u@db/x?sslmode=require", emptyHome, map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "verify-full"}, "PGSSLMODE=verify-full PGSSLROOTCERT=system"},
 	} {
-		env := map[string]string{"PGSSLMODE": tc.env, "BONFIRE_BACKUP_PGSSLMODE": tc.override}
-		if got := strings.Join(backupTLSEnv(tc.url, func(k string) string { return env[k] }), " "); got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.url, got, tc.want)
+		env, service, err := backupClientTLS(tc.url, tc.home, func(k string) string { return tc.env[k] })
+		if got := strings.Join(env, " "); err != nil || service != "" || got != tc.want {
+			t.Errorf("%s: got %q (service %q, %v), want %q", tc.url, got, service, err, tc.want)
 		}
 	}
-	// A private CA from the environment is kept, and the URL still wins.
-	env := map[string]string{"PGSSLROOTCERT": "/run/private-ca.pem", "PGSSLCERT": "/run/env.crt"}
-	getenv := func(k string) string { return env[k] }
-	if got := strings.Join(backupTLSEnv("postgres://u@db/x?sslmode=verify-full", getenv), " "); got != "PGSSLCERT=/run/env.crt PGSSLMODE=verify-full PGSSLROOTCERT=/run/private-ca.pem" {
-		t.Errorf("environment root certificate replaced: %q", got)
+	_, service, err := backupClientTLS("postgres://u@db/x?sslmode=verify-full&sslkey=/k&sslpassword=key%20pass", emptyHome, func(string) string { return "" })
+	if err != nil || service != "[bonfire]\nsslpassword=key pass\n" {
+		t.Errorf("sslpassword was not kept for the service file: %q, %v", service, err)
 	}
-	if got := strings.Join(backupTLSEnv("postgres://u@db/x?sslmode=verify-full&sslrootcert=/run/url-ca.pem", getenv), " "); got != "PGSSLCERT=/run/env.crt PGSSLMODE=verify-full PGSSLROOTCERT=/run/url-ca.pem" {
-		t.Errorf("connection string root certificate did not win: %q", got)
+	if _, _, err = backupClientTLS("postgres://u@db/x?sslpassword=a%0Ab", emptyHome, func(string) string { return "" }); err == nil {
+		t.Error("a line break in sslpassword was accepted")
 	}
 }
