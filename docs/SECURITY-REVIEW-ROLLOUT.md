@@ -27,7 +27,7 @@ In PowerShell or a shell with the existing installation configuration loaded:
 docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --build --wait
 ```
 
-For signed release artifacts, use the attestation workflow, verify the approved commit and archive digest, load and tag the verified images according to the Compose configuration, then run Compose with `--no-build`. Configure the protected GitHub `release` environment before relying on its approval gate.
+For released images, pull them from the container registry by digest and verify their attestation against the approved commit first (see the commands below), then run Compose with `--no-build`. Promotion waits for an approval only while the GitHub `release` environment is protected; configure that before relying on its gate.
 
 Rollback to an older binary requires the pre-upgrade database when TOTP enrollment ciphertext has been written. A binary-only rollback would affect configured MFA accounts. Follow the independent recovery runbook and retain the pre-upgrade PostgreSQL volume until reconciliation is complete.
 
@@ -68,20 +68,16 @@ Operator-visible changes:
 - `pg_dump` and `pg_restore` in the backup worker use the TLS mode that pgx resolves for the worker's own connection instead of always using `prefer`, decided once at worker start. The backup worker's `DATABASE_URL` may only set `host`, `port`, `user`, `password`, `dbname`, `sslmode`, `application_name`, `connect_timeout`, `statement_timeout` and `lock_timeout`; pgx itself enforces this list. Name certificate files with `PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` (otherwise the files in `~/.postgresql`, or `%APPDATA%\postgresql` on Windows, apply, as in pgx). `verify-ca` and `verify-full` need `PGSSLROOTCERT` naming a CA file, because the worker and the tools have separate system trust stores; for a public CA use `PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt`. The tools get a private copy of that file as the worker loaded it, so replacing the file takes effect at the next worker start. The connection timeout and application name reach the tools as pgx resolved them (`DATABASE_URL` before the environment), and GSS encryption is turned off for them, because pgx cannot use it. `PGREQUIREAUTH` and `PGCHANNELBINDING` are passed on unchanged; any other `PG*` variable (for example `PGTZ` or `PGOPTIONS`) stops the worker. **Upgrade check:** move `sslrootcert`, `sslcert`, `sslkey` and other settings out of the backup worker's `DATABASE_URL` into these variables, and set `PGSSLROOTCERT` for verifying modes, otherwise the worker does not start. A restore creates both application roles if they are missing and gives both `CONNECT` on promotion. After a promotion the worker records the schedules that stay in effect in the restored audit history, retrying until it succeeds. `BONFIRE_BACKUP_PGSSLMODE` can only make the mode stricter (`require` with a named root counts as `verify-ca`). Every certificate input reaches libpq explicitly, which needs libpq 16 or later; the backup image ships `postgresql18-client`.
 - Migrations 040 to 044 run on deploy. Operational audit actors move to `service/system` and `service/operator`; older rows by `System` and `Operator` are shown as `legacy/System` and `legacy/Operator`. The runtime role can no longer read decision explanations directly. Administrators still open them through the audited detail view. Migration 044 adds the second-factor failure counter.
 
-Verify a downloaded release artifact against the approved commit before loading it. Replace `<commit>` with the full SHA approved for release:
+The CI workflow publishes the images of a commit on `main` once its required checks have passed (`.github/workflows/release-candidate.yml`; a manual run on `main` does the same). The run pushes `ghcr.io/d0linger/bonfire-app` and `ghcr.io/d0linger/bonfire-backup-worker` for linux/amd64 as candidates, scans exactly those digests, and attests provenance and the image inventory for them. Only then do `latest`, `main` and `sha-<commit>` move to the two digests, without a rebuild, and only while `main` still points at that commit. The run summary names the digests.
 
-```sh
-gh attestation verify image.tar   --repo d0linger/bonfire   --signer-workflow d0linger/bonfire/.github/workflows/release-candidate.yml   --source-ref refs/heads/main   --source-digest <commit>   --deny-self-hosted-runners
-gh attestation verify image.tar   --repo d0linger/bonfire   --signer-workflow d0linger/bonfire/.github/workflows/release-candidate.yml   --source-ref refs/heads/main   --source-digest <commit>   --predicate-type https://cyclonedx.org/bom
-```
-
-Also compare the image label `org.opencontainers.image.revision` with the same commit after `docker load`.
-
-The same run publishes the checked images to GitHub's container registry as `ghcr.io/d0linger/bonfire-app` and `ghcr.io/d0linger/bonfire-backup-worker`, each under the commit, and lists their digests in the run summary. Provenance and the image inventory are attested for the published digest as well. No `latest` tag is published: a host names the commit of the release it wants. Pin an image by that digest, and verify it first:
+Tags can move, so pin a deployment by digest and verify the digest against the approved commit first. Replace `<digest>` with the image's digest and `<commit>` with the full SHA approved for release:
 
 ```sh
 gh attestation verify oci://ghcr.io/d0linger/bonfire-app@sha256:<digest>   --repo d0linger/bonfire   --signer-workflow d0linger/bonfire/.github/workflows/release-candidate.yml   --source-ref refs/heads/main   --source-digest <commit>   --deny-self-hosted-runners
+gh attestation verify oci://ghcr.io/d0linger/bonfire-app@sha256:<digest>   --repo d0linger/bonfire   --signer-workflow d0linger/bonfire/.github/workflows/release-candidate.yml   --source-ref refs/heads/main   --source-digest <commit>   --predicate-type https://cyclonedx.org/bom
 ```
+
+Do the same for `bonfire-backup-worker`. Also compare the image label `org.opencontainers.image.revision` with the same commit after the pull.
 
 A package starts private when it is first published. Its owner decides in the package settings whether it becomes public. A host pulls a private package after `docker login ghcr.io` with a token limited to `read:packages`.
 

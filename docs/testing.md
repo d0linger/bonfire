@@ -23,7 +23,7 @@ Install Node.js dependencies with `npm ci`, then run `./ops/test-transactions.ps
 
 ## GitHub checks
 
-The pull request gate waits for online acceptance, coverage collection, source analysis, browser checks, container inspection, dependency and secret checks, and extended recovery. The `unit-coverage` artifact contains the standalone Go unit report and browser-domain LCOV. The `integration-coverage` artifact includes both the Compose-only profile and the combined profile used by the 80% gate.
+The pull request gate waits for online acceptance, coverage collection, source analysis, browser checks, container inspection, dependency and secret checks, and extended recovery. On `main`, the same run publishes the release images to the container registry once that gate has passed. The `unit-coverage` artifact contains the standalone Go unit report and browser-domain LCOV. The `integration-coverage` artifact includes both the Compose-only profile and the combined profile used by the 80% gate.
 
 CodeQL analyzes Go, JavaScript and Python. Each language supplies a SARIF report and the required job checks it for findings. The source workflow also runs gosec with SARIF upload, deadcode, actionlint and zizmor. Chromium, Firefox and WebKit exercise login, session persistence, CSP response headers and axe accessibility checks on sign-in, workspace, password change and expanded audit events in desktop light and mobile dark views over TLS. Each container image has its own Trivy scan and CycloneDX SBOM. Dependency Review evaluates PR changes, govulncheck and npm audit inspect dependencies, and Gitleaks checks Git history. Weekly runs on the default branch repeat source analysis, image and dependency scans, fuzz tests and recovery tests against newer advisory data.
 

@@ -134,3 +134,14 @@ jobs:
     steps:
       - name: Require every prerequisite to pass
         run: jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOB_RESULTS"
+  # A commit on main is published only after every required check has passed.
+  images:
+    name: Release images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: gate
+    uses: $/.github/workflows/release-candidate.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
