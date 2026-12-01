@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestAuditChangesForEventBookings(t *testing.T) {
@@ -298,6 +300,15 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
 		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
+	for name, pool := range map[string]*pgxpool.Pool{"runtime": f.app.db, "disclosure": f.app.disclosure} {
+		var logging string
+		if err := pool.QueryRow(t.Context(), "SELECT current_setting('log_parameter_max_length')||'/'||current_setting('log_parameter_max_length_on_error')").Scan(&logging); err != nil || logging != "0/0" {
+			t.Fatalf("the %s role logs bind values: %q, %v", name, logging, err)
+		}
+	}
+	if f.app.disclosure.Config().ConnConfig.DefaultQueryExecMode != pgx.QueryExecModeExec {
+		t.Fatal("the disclosure pool may send the session digest as statement text")
+	}
 	// The function itself requires a live administrator session token; a
 	// forged or a reader's token is refused whatever the transaction says.
 	exec("INSERT INTO users(name,password,role) VALUES('forged-reader','unused','Read')")

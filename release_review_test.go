@@ -231,8 +231,28 @@ func TestTypedDeltaKeepsInvoiceQuantities(t *testing.T) {
 	}
 }
 
+// A price approval shows its two fixed states; the same words under another
+// kind, or in an untyped payload, stay masked like any other status.
+func TestPriceStatusIsReadableOnlyForPrices(t *testing.T) {
+	f := newTxFixture(t)
+	status := func(oldKind, newKind any) string {
+		return f.value(`SELECT coalesce((audit_typed_payload_delta('{"Status":"Entwurf"}','{"Status":"Freigegeben"}',$1,$2)->'data.Status')::text,'')`, oldKind, newKind)
+	}
+	if got := status("price", "price"); got != `{"new_value": "Freigegeben", "old_value": "Entwurf"}` {
+		t.Fatalf("a price approval is not readable: %s", got)
+	}
+	masked := `"***REDACTED***"`
+	for _, kinds := range [][2]any{{"income", "income"}, {nil, nil}, {"income", "price"}} {
+		got := status(kinds[0], kinds[1])
+		if !strings.Contains(got, `"old_value": `+masked) || (kinds[1] != "price") != strings.Contains(got, `"new_value": `+masked) {
+			t.Fatalf("kinds %v exposed a status: %s", kinds, got)
+		}
+	}
+}
+
 // Workspace edits go through the events view to event_records, whose audit
-// trigger records the changed fields with the workspace as scope.
+// trigger records the changed fields with the workspace as scope: the dates
+// in clear and the free-text name as a change whose values stay withheld.
 func TestWorkspaceEditsAreCaptured(t *testing.T) {
 	f := newTxFixture(t)
 	a, ctx := f.app, t.Context()
@@ -240,20 +260,42 @@ func TestWorkspaceEditsAreCaptured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
-	tx, err := f.owner.Begin(ctx)
+	before := eventDetails{Name: "Private workspace " + uuid()[:8], Starts: "2099-03-01", Ends: "2099-03-31"}
+	created, err := f.request(ctx, a.events, "/api/events", event{Name: before.Name, Starts: before.Starts, Ends: before.Ends, Year: year.(fiscalYear).ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "UPDATE events SET ends='2099-12-30' WHERE id=$1", ledger); err != nil {
+	workspace := created.(event).ID
+	after := eventDetails{Name: "Renamed workspace " + uuid()[:8], Starts: "2099-03-02", Ends: "2099-03-30"}
+	if _, err = f.request(ctx, a.editEvent, "/api/events/edit", map[string]any{"Event": workspace, "Previous": before, "Updated": after}); err != nil {
 		t.Fatal(err)
 	}
-	var changes string
-	if err = tx.QueryRow(ctx, "SELECT changes::text FROM audit WHERE entity_type='event_records' AND event=$1 AND action='UPDATE' ORDER BY id DESC LIMIT 1", ledger).Scan(&changes); err != nil ||
-		!strings.Contains(changes, "2099-12-31") || !strings.Contains(changes, "2099-12-30") {
-		t.Fatalf("the workspace edit left no field change: %q, %v", changes, err)
+	out, err := f.request(ctx, a.adminAudit, "/api/admin/audit?event="+workspace, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	type change struct {
+		Old json.RawMessage `json:"old_value"`
+		New json.RawMessage `json:"new_value"`
+	}
+	for _, entry := range out.(map[string]any)["rows"].([]auditEntry) {
+		if entry.EntityType != "event_records" || entry.Action != "UPDATE" {
+			continue
+		}
+		var changes map[string]change
+		if err := json.Unmarshal(entry.Changes, &changes); err != nil {
+			t.Fatal(err)
+		}
+		masked := `"***REDACTED***"`
+		if string(changes["starts"].Old) != `"2099-03-01"` || string(changes["starts"].New) != `"2099-03-02"` ||
+			string(changes["ends"].Old) != `"2099-03-31"` || string(changes["ends"].New) != `"2099-03-30"` ||
+			string(changes["name"].Old) != masked || string(changes["name"].New) != masked ||
+			strings.Contains(string(entry.Changes), before.Name) || strings.Contains(string(entry.Changes), after.Name) {
+			t.Fatalf("the workspace edit was not recorded as dates in clear and a withheld name: %s", entry.Changes)
+		}
+		return
+	}
+	t.Fatal("the scoped audit holds no field change for the workspace edit")
 }
 
 // A full table of passkey ceremonies refuses a new one and never removes an

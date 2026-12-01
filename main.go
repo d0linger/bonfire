@@ -695,11 +695,7 @@ func main() {
 	}
 	defer loginLimits.Close()
 	// Decision explanations are read only through the dedicated role.
-	disclosureConfig := db.Config()
-	disclosureConfig.MaxConns = 2
-	disclosureConfig.ConnConfig.User = "bonfire_disclosure"
-	disclosureConfig.ConnConfig.Password = disclosurePassword(db.Config().ConnConfig.Password)
-	disclosure, err := pgxpool.NewWithConfig(ctx, disclosureConfig)
+	disclosure, err := pgxpool.NewWithConfig(ctx, disclosurePoolConfig(db.Config(), db.Config().ConnConfig.Password))
 	if err != nil {
 		log.Fatal("Could not initialize decision disclosure")
 	}

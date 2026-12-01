@@ -84,6 +84,38 @@ func setRolePassword(ctx context.Context, tx pgx.Tx, role, password string) erro
 	return nil
 }
 
+// appRoleLogging pins parameter logging off for both application roles, so
+// bind values (personal data, session digests) never reach the server log,
+// whatever the server-wide settings. log_parameter_max_length needs superuser
+// or the SET privilege on it (PostgreSQL 15+); without either, the operator
+// sets it (rollout notes).
+const appRoleLogging = `DO $$
+DECLARE
+    r text;
+BEGIN
+    FOREACH r IN ARRAY ARRAY['bonfire_runtime','bonfire_disclosure'] LOOP
+        EXECUTE format('ALTER ROLE %I SET log_parameter_max_length_on_error = 0', r);
+        IF current_setting('server_version_num')::int >= 150000 THEN
+            IF has_parameter_privilege('log_parameter_max_length','SET') THEN
+                EXECUTE format('ALTER ROLE %I SET log_parameter_max_length = 0', r);
+            END IF;
+        END IF;
+    END LOOP;
+END $$`
+
+// disclosurePoolConfig derives the disclosure pool from the runtime pool's
+// configuration. Its statements use the extended protocol (QueryExecModeExec,
+// one round trip, also behind a transaction pooler), so the session digest
+// always travels as a bind value and never as statement text, whatever
+// default_query_exec_mode DATABASE_URL selects.
+func disclosurePoolConfig(runtime *pgxpool.Config, runtimePassword string) *pgxpool.Config {
+	runtime.MaxConns = 2
+	runtime.ConnConfig.User = "bonfire_disclosure"
+	runtime.ConnConfig.Password = disclosurePassword(runtimePassword)
+	runtime.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	return runtime
+}
+
 func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
 	password := os.Getenv("BONFIRE_RUNTIME_PASSWORD")
 	if len(password) < 24 {
@@ -114,6 +146,9 @@ func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	if err = setRolePassword(ctx, tx, "bonfire_disclosure", disclosurePassword(password)); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, appRoleLogging); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, runtimeGrants); err != nil {

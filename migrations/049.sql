@@ -1,56 +1,35 @@
--- 1. Price approval states are fixed values, kept readable in audit diffs.
-CREATE OR REPLACE FUNCTION audit_safe_value(field text,v jsonb) RETURNS jsonb
-LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
+-- 1. Price approval states are fixed values. They stay readable in audit
+--    diffs only for price entries, each side by its own kind; for every other
+--    kind and for untyped payloads a status stays masked, as audit_safe_value
+--    (which has no kind) masks it.
+CREATE OR REPLACE FUNCTION audit_typed_payload_delta(a jsonb,b jsonb,old_kind text,new_kind text) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE
-    t text;
+    result jsonb := public.audit_payload_delta(a,b);
+    old_to jsonb := nullif(a->'To','null');
+    new_to jsonb := nullif(b->'To','null');
 BEGIN
-    IF v IS NULL OR v='null' THEN RETURN NULL; END IF;
-    IF field IN ('pieces','data.Pieces') AND jsonb_typeof(v)='object' THEN
-        IF NOT EXISTS (SELECT FROM jsonb_each(v) e WHERE
-            e.key NOT IN ('1','2','5','10','20','50','100','200','500','1000','2000','5000','10000','20000')
-            OR jsonb_typeof(e.value)<>'number' OR e.value::text !~ '^[0-9]{1,12}$') THEN RETURN v; END IF;
+    IF result ? 'data.To' THEN
+        result := result || jsonb_build_object('data.To',jsonb_build_object(
+            'old_value',CASE WHEN old_to IS NULL THEN NULL
+                WHEN coalesce(old_kind,'')='period' THEN public.audit_safe_value('data.To',old_to)
+                WHEN jsonb_typeof(old_to) IN ('string','number') AND old_to #>> '{}'<>'' THEN to_jsonb(public.audit_object_key('object',old_to))
+                WHEN old_to #>> '{}'='' THEN old_to ELSE '"***REDACTED***"' END,
+            'new_value',CASE WHEN new_to IS NULL THEN NULL
+                WHEN coalesce(new_kind,'')='period' THEN public.audit_safe_value('data.To',new_to)
+                WHEN jsonb_typeof(new_to) IN ('string','number') AND new_to #>> '{}'<>'' THEN to_jsonb(public.audit_object_key('object',new_to))
+                WHEN new_to #>> '{}'='' THEN new_to ELSE '"***REDACTED***"' END));
     END IF;
-    -- Do not stringify document blobs, nested objects or unconstrained text.
-    IF jsonb_typeof(v) IN ('array','object') OR pg_column_size(v)>256 THEN RETURN '"***REDACTED***"'; END IF;
-    t := v #>> '{}';
-    IF field IN ('QuantityMilli','UnitCents','AllocationCents') AND jsonb_typeof(v)='number' AND t ~ '^[0-9]{1,12}$' THEN
-        IF (field='QuantityMilli' AND t::bigint BETWEEN 1 AND 10000000) OR
-            (field='UnitCents' AND t::bigint<=999999999) OR
-            (field='AllocationCents' AND t::bigint BETWEEN 1 AND 999999999999) THEN RETURN v; END IF;
+    IF result ? 'data.Status' THEN
+        result := result || jsonb_build_object('data.Status',jsonb_build_object(
+            'old_value',CASE WHEN coalesce(old_kind,'')='price' AND jsonb_typeof(a)='object'
+                AND a->'Status' IN ('"Entwurf"'::jsonb,'"Freigegeben"'::jsonb) THEN a->'Status'
+                ELSE result->'data.Status'->'old_value' END,
+            'new_value',CASE WHEN coalesce(new_kind,'')='price' AND jsonb_typeof(b)='object'
+                AND b->'Status' IN ('"Entwurf"'::jsonb,'"Freigegeben"'::jsonb) THEN b->'Status'
+                ELSE result->'data.Status'->'new_value' END));
     END IF;
-    IF field IN ('amount','actual','opening','float_cents','revision','version','base','seq','cash_order',
-        'balance_order','source_revision','opening_source_revision','number','previous_number','direction',
-        'account_revision','online_number_floor','digital_count','block','data.Amount','data.Number')
-        AND jsonb_typeof(v)='number' AND t ~ '^-?[0-9]{1,19}$' THEN RETURN v; END IF;
-    IF field IN ('active','closed','accounts','general_ledger','account_mode','sealed','online_actor',
-        'donor_access','password_change_required','data.Retired') AND jsonb_typeof(v)='boolean' THEN RETURN v; END IF;
-    IF field IN ('starts','ends','counted_on','data.Date','data.To','data.Fields.due') AND
-        t ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN RETURN v; END IF;
-    IF field IN ('at','recorded_at','local_time','created_at','reopened_at','deleted_at','started_at',
-        'expires','completed_at','received_at','last_used_at','passkey_revision_at') AND
-        t ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)?$' THEN RETURN v; END IF;
-    IF field IN ('id','event','source_event','fiscal_year','year','opening_source_year','device','actor',
-        'account','wallet','request','report','request_id','previous','operation','destination_operation',
-        'public_id','local_id','entry_id','subject','receipt','target','period_id','period',
-        'data.Bar','data.Wallet','data.Account','data.Contact','data.To') AND jsonb_typeof(v) IN ('string','number') THEN
-        IF t='' THEN RETURN v; END IF;
-        RETURN to_jsonb(public.audit_object_key('object',v));
-    END IF;
-    IF field='role' AND t IN ('Admin','Write','Read') THEN RETURN v; END IF;
-    IF field='kind' AND t=ANY(string_to_array('income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question',' ')) THEN RETURN v; END IF;
-    IF (field='data.Fields.countScope' AND t IN ('all','wallet')) OR
-       (field='data.Fields.countMode' AND t IN ('amount','pieces')) OR
-       (field='data.Phase' AND t IN ('Anfang','Ende','Zwischenstand')) OR
-       (field='data.Fields.lifecycle' AND t IN ('Archiviert','Wiederhergestellt')) OR
-       (field='data.Status' AND t IN ('Entwurf','Freigegeben')) OR
-       (field='status' AND t IN ('Geprüft','Exportiert','Übermittelt','Bestätigt','Korrektur')) OR
-       (field='incident_state' AND t IN ('','missing','incomplete','returning')) OR
-       (field='data.Method' AND t IN ('Bar','Bank','Überweisung','Karte','Cash','Card','Transfer')) OR
-       (field='outcome' AND t IN ('Übernommen','Konflikt','Geklärt','Eintrag entfernt','Buchung storniert','Eintrag umgebucht')) THEN RETURN v; END IF;
-    IF field IN ('data.Fields.saleQuantity','data.Fields.unitCents','data.Fields.suggestedFloatCents',
-        'data.Fields.revision','data.PostingOrder','data.BalanceOrder') AND
-        jsonb_typeof(v)='string' AND t ~ '^[0-9]{1,19}$' THEN RETURN v; END IF;
-    RETURN '"***REDACTED***"';
+    RETURN result;
 END
 $$;
 
@@ -100,9 +79,9 @@ $$;
 -- 4. The disclosure function receives the session's stored SHA-256 digest,
 --    never the session cookie, so a logged parameter cannot sign anyone in.
 --    While the session lives, the digest still lets a bonfire_disclosure
---    caller read explanations: where statements or durations are logged,
---    keep log_parameter_max_length and log_parameter_max_length_on_error at
---    0. Only bonfire_disclosure may call it.
+--    caller read explanations, so the app sends it only as a bind value and
+--    migrate pins parameter logging off for the app roles (permissions.go).
+--    Only bonfire_disclosure may call it.
 DROP FUNCTION disclose_decision_explanation(bigint,text);
 CREATE FUNCTION disclose_decision_explanation(decision bigint, session_digest bytea) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$

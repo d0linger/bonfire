@@ -58,7 +58,7 @@ func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.
 		return nil, problem{401, "Sign in to continue."}
 	}
 	var reason *string
-	if err = a.disclosure.QueryRow(ctx, "SELECT public.disclose_decision_explanation($1,$2)", id, hash(c.Value)).Scan(&reason); err != nil {
+	if err = a.disclosure.QueryRow(ctx, "SELECT public.disclose_decision_explanation($1::bigint,$2::bytea)", id, hash(c.Value)).Scan(&reason); err != nil {
 		var refused *pgconn.PgError
 		var unreachable *pgconn.ConnectError
 		switch {

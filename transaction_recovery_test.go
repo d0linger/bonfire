@@ -139,11 +139,7 @@ func newTxFixture(t *testing.T) *transactionFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(loginLimits.Close)
-	disclosureConfig := db.Config()
-	disclosureConfig.MaxConns = 2
-	disclosureConfig.ConnConfig.User = "bonfire_disclosure"
-	disclosureConfig.ConnConfig.Password = disclosurePassword(os.Getenv("BONFIRE_RUNTIME_PASSWORD"))
-	disclosure, err := pgxpool.NewWithConfig(t.Context(), disclosureConfig)
+	disclosure, err := pgxpool.NewWithConfig(t.Context(), disclosurePoolConfig(db.Config(), os.Getenv("BONFIRE_RUNTIME_PASSWORD")))
 	if err != nil {
 		t.Fatal(err)
 	}
