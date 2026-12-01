@@ -52,12 +52,18 @@ for (const path of shell) {
 // The interface font ships with the application and is available from the precache.
 const css = await readFile(new URL("app.css", dist), "utf8");
 const fonts = [...css.matchAll(/url\("\/(fonts\/[\w.-]+\.woff2)"\)/g)].map((match) => match[1]);
-assert.ok(fonts.length >= 6, "The stylesheet does not reference the bundled font files");
+// Each face is named, so one file standing in for another weight or subset does not pass.
+for (const subset of ["latin", "latin-ext"])
+  for (const weight of [400, 500, 600]) {
+    const font = `fonts/ibm-plex-sans-${subset}-${weight}-normal.woff2`;
+    assert.ok(fonts.includes(font), `The stylesheet does not reference ${font}`);
+  }
 for (const font of fonts) {
   assert.ok(files.includes(font), `Missing font file ${font}`);
   assert.ok(shell.includes("/" + font), `Uncached font file ${font}`);
 }
 assert.doesNotMatch(css, /url\(\s*["']?(?:https?:)?\/\//, "The stylesheet must not load remote resources");
+assert.doesNotMatch(css, /@import\s+["'](?:https?:)?\/\//i, "The stylesheet must not import a remote stylesheet");
 assert.ok(files.includes("ibm-plex-sans-license.txt"), "Missing font license");
 for (const script of scripts.filter((file) => file !== "sw.js")) {
   assert.ok(shell.includes("/" + script.replaceAll("\\", "/")), `Uncached script ${script}`);

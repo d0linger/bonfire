@@ -1,4 +1,5 @@
 import { esc, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 
 const stamp = (time) =>
   time
@@ -314,7 +315,7 @@ export async function mountBackup(host, { api }) {
           '" ' +
           (i === index ? "selected" : "") +
           ">" +
-          esc(names[f.target] + " · " + f.name) +
+          esc(names[f.target] + " · " + verbatim(f.name)) +
           "</option>",
       )
       .join("");

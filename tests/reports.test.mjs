@@ -390,6 +390,36 @@ test("the closing reconciliation calls only a recorded zero difference balanced"
   assert.ok(blocked.includes("A balanced total does not replace the other checks."));
 });
 
+test("the closing reconciliation withholds the book balance while two openings compete", () => {
+  const event = { Name: "Practice cashbook", General: true, Accounts: false, Starts: "2026-01-01", Ends: "2026-12-31" };
+  const opening = (Amount, ID) => row("opening", { Label: "Opening", Amount, Date: event.Starts, BalanceOrder: "1" }, ID);
+  const render = (entries) => closingChecklist({ event, closed: false }, entries, "2026", "", true, true);
+  // One opening is the book balance; the cashbook strip and the closing table agree on it.
+  assert.ok(render([opening(10000, "a")]).includes('data-label="Book balance">' + eur(10000)));
+  const doubled = [opening(10000, "a"), opening(2500, "b")];
+  const table = render(doubled);
+  assert.ok(table.includes('data-label="Book balance"><span class="unknown">Pending</span>'));
+  assert.ok(!table.includes(eur(12500)), "The sum of two openings is not a book balance.");
+  assert.ok(balanceStrip(event, doubled).includes('<dt>Book balance</dt><dd><span class="unknown">Pending</span></dd>'));
+
+  // With accounts, every line waits as well: the strip hides its lines in the same state.
+  const ledger = { ...event, Accounts: true };
+  const perAccount = closingChecklist(
+    { event: ledger, closed: false },
+    [
+      row("account", { Label: "Cash till", Date: "2025-12-15" }, "till"),
+      row("opening", { Label: "Opening", Account: "till", Amount: 10000, Date: ledger.Starts, BalanceOrder: "1" }, "a"),
+      row("opening", { Label: "Opening", Account: "till", Amount: 2500, Date: ledger.Starts, BalanceOrder: "2" }, "b"),
+    ],
+    "2026",
+    "",
+    true,
+    true,
+  );
+  assert.ok(!perAccount.includes(eur(12500)));
+  assert.ok(!perAccount.includes('data-label="Book balance">' + eur(0)));
+});
+
 test("the wallet table names wallets whose closing count is missing while others are counted", () => {
   const wallet = (id) => row("wallet", { Label: "Wallet " + id }, id);
   const closing = (id) => ({ Kind: "count", Data: { Wallet: id, Phase: "Ende", Amount: 5000, Date: "2026-06-01" } });

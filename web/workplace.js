@@ -593,7 +593,7 @@ export function walletTable(rows, actions = "") {
   );
 }
 // One opening balance per account (or one in total) makes the book balance usable.
-function openingState(e, rows) {
+export function openingState(e, rows) {
   const opening = rows.filter((r) => r.Kind === "opening");
   const duplicate =
     new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))

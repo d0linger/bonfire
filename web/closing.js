@@ -1,6 +1,6 @@
 import { closure } from "./context.js";
 import { eur } from "./domain.js";
-import { dat, esc, icon, named, route, own } from "./workplace.js";
+import { dat, esc, icon, named, openingState, route, own } from "./workplace.js";
 
 const amount = (cents, missing = "Pending") =>
   cents == null ? '<span class="unknown">' + missing + "</span>" : esc(eur(cents));
@@ -42,7 +42,15 @@ export function closingVerdict(issues, balance) {
 
 export function closingChecklist(s, entries, year, selected, writable, admin) {
   const e = s.event;
-  const balance = closure(entries, e.Accounts, s.closed)["report.closing"];
+  const report = closure(entries, e.Accounts, s.closed)["report.closing"];
+  // Two opening balances for one account leave the book balance open, as the cashbook shows it.
+  const balance = openingState(e, entries).duplicate
+    ? {
+        ...report,
+        book_balance_cents: null,
+        account_lines: report.account_lines?.map((a) => ({ ...a, theoretical_cents: null, difference_cents: null })) ?? null,
+      }
+    : report;
   const questions = entries.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
   const files = entries.filter(r => ["attachment", "original"].includes(r.Kind));
   const missing = files.filter(r => r.Kind === "attachment" ? !r.Data.File || r.Data.uploadPending : !r.Data.PDF || !r.Data.DOCX);

@@ -138,6 +138,9 @@ test("a name framed by verbatim stays as written inside translated wording", () 
   assert.equal(verbatim(null), "");
   assert.equal(verbatim(undefined), "");
   assert.equal(verbatim(12), "⁢12⁣");
+  // A file name keeps a date written in it; unframed, the date would be reworded.
+  assert.equal(translate("Export 3 May 2026.enc"), "Export 3. Mai 2026.enc");
+  assert.equal(shown("S3 · " + verbatim("Export 3 May 2026.enc")), "S3 · Export 3 May 2026.enc");
   // A frame character inside a name cannot end the frame early.
   assert.equal(shown("Move to " + verbatim("Ca⁣sh")), "Nach Cash verschieben");
 
