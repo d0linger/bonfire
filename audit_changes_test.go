@@ -23,6 +23,9 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	}
 	const day = "2319-08-04"
 	const private = "synthetic-private-audit-canary"
+	// The removal reason is its own value, so the explanation invariant
+	// (checkExplanationsConfined) can tell it apart from the entry's text.
+	const reason = "synthetic-private-removal-reason"
 	year := call(f.app.years, "/api/years", fiscalYear{Name: "Change audit fixture", Starts: day, Ends: day}).(fiscalYear)
 	f.event = call(f.app.events, "/api/events", event{Name: "Audit test event", Starts: day, Ends: day, Year: year.ID}).(event).ID
 	path := "/api/online?event=" + f.event
@@ -55,7 +58,7 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	}
 	remove := map[string]any{
 		"Action": "remove", "Event": f.event, "Target": first.Target, "Revision": 1,
-		"Request": uuid(), "Reason": private,
+		"Request": uuid(), "Reason": reason,
 	}
 	call(f.app.changeEventEntry, "/api/events/entries", remove)
 	call(f.app.changeEventEntry, "/api/events/entries", remove)
@@ -71,6 +74,9 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	}
 	if v := changes["data.Amount"]; string(v.Old) != "1000" || string(v.New) != "null" {
 		t.Fatal("Deletion lost the old amount or the absent new value")
+	}
+	if f.value("SELECT EXISTS(SELECT FROM audit a WHERE a.event=$1 AND strpos(to_jsonb(a)::text,$2)>0)::text", f.event, reason) == "true" {
+		t.Fatal("The audit row exposed the removal reason")
 	}
 	if f.value("SELECT EXISTS(SELECT FROM audit a WHERE a.event=$1 AND strpos(to_jsonb(a)::text,$2)>0)::text", f.event, private) == "true" {
 		t.Fatal("Private booking text persisted in the audit log")
@@ -105,7 +111,7 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 		t.Fatal("The removal lost its protected explanation")
 	}
 	reviewPath := "/api/admin/audit/decision?id=" + strconv.FormatInt(decisionID, 10)
-	if got := call(f.app.adminDecision, reviewPath, nil).(map[string]string)["explanation"]; got != private {
+	if got := call(f.app.adminDecision, reviewPath, nil).(map[string]string)["explanation"]; got != reason {
 		t.Fatal("The authorised reviewer did not receive the removal explanation")
 	}
 	checkPrivateDecisionAccess(t, f, reviewPath, decisionID)
