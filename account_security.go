@@ -292,11 +292,7 @@ func (a *app) changeAccountSecurity(ctx context.Context, w http.ResponseWriter, 
 		if err != nil {
 			return nil, err
 		}
-		if err = tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-		a.clearOTPBudget(ctx, u.ID)
-		return map[string]any{"codes": codes}, nil
+		return map[string]any{"codes": codes}, tx.Commit(ctx)
 	case "revoke", "revoke-others":
 		if q.Action == "revoke" {
 			if !idPattern.MatchString(q.SessionID) || q.SessionID == u.SessionID {
@@ -389,9 +385,6 @@ func (a *app) changeAccountSecurity(ctx context.Context, w http.ResponseWriter, 
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
-	}
-	if q.Action == "mfa-disable" {
-		a.clearOTPBudget(ctx, u.ID)
 	}
 	if rotated != "" {
 		setAccountSessionCookie(w, r, rotated)

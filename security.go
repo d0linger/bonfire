@@ -258,11 +258,7 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	a.clearOTPBudget(ctx, u.ID)
-	return codes, nil
+	return codes, tx.Commit(ctx)
 }
 func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 	var secret *string
@@ -278,14 +274,11 @@ func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 	return a.verifyCode(ctx, tx, name, *secret, code)
 }
 
-// clearOTPBudget forgets the failure count of a second factor that was just
-// replaced or removed, so a lock earned against the old factor cannot block
-// the new one. It runs after the change commits; if it fails, the lock only
-// expires on its own.
-func (a *app) clearOTPBudget(ctx context.Context, name string) {
-	if _, err := a.loginLimits.Exec(ctx, "SELECT clear_otp_failures($1)", hash("otp|"+name)); err != nil {
-		log.Print("Could not clear the second-factor failure count")
-	}
+// otpBudgetKey names the failure count of one second factor: the account
+// and the factor's stored value. A new or reset factor therefore starts with
+// a fresh count, and a lock never outlives the factor it protected.
+func otpBudgetKey(name, storedFactor string) []byte {
+	return hash("otp|" + name + "|" + storedFactor)
 }
 
 type factorExecutor interface {
@@ -302,7 +295,7 @@ func (a *app) verifyCode(ctx context.Context, tx pgx.Tx, name, secret, code stri
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751044, hashtext('otp|'||$1))", name); err != nil {
 		return err
 	}
-	key := hash("otp|" + name)
+	key := otpBudgetKey(name, secret)
 	var allowed bool
 	if err := a.loginLimits.QueryRow(ctx, "SELECT otp_attempt_allowed($1)", key).Scan(&allowed); err != nil {
 		return err

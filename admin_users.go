@@ -410,13 +410,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	if err = auditDecision(ctx, tx, "", self, action, q.ID, q.Reason); err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	if q.Action == "mfa" {
-		a.clearOTPBudget(ctx, q.ID)
-	}
-	return map[string]bool{"signedOut": revoke && self == q.ID}, nil
+	return map[string]bool{"signedOut": revoke && self == q.ID}, tx.Commit(ctx)
 }
 
 func replaceAccountGrants(ctx context.Context, tx pgx.Tx, user string, desired []string) (string, error) {

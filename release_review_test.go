@@ -1,33 +1,56 @@
 package main
 
 import (
+	"context"
+	"encoding/base32"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// An administrator's second-factor reset forgets the failure count of the
-// removed factor, so the replacement is not blocked by the old lock.
-func TestMFAResetClearsSecondFactorLock(t *testing.T) {
+// The failure count belongs to the factor it protects: a lock earned
+// against one authenticator does not block its replacement.
+func TestSecondFactorLockFollowsTheFactor(t *testing.T) {
 	f := newTxFixture(t)
 	a, ctx := f.app, t.Context()
-	login := "mfa-reset-" + strings.ReplaceAll(uuid(), "-", "")[:8] + "@example.invalid"
-	if _, err := f.request(ctx, a.editAdminUser, "/api/admin/users", changeAccount{Action: "create", Login: login, Label: "MFA reset", Role: roleRead,
-		Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Synthetic account"}); err != nil {
-		t.Fatal(err)
+	seal := func(seed string) string {
+		sealed, err := a.totp.seal("leitung", "active", base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte(seed)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sealed
 	}
-	name := f.value("SELECT name FROM users WHERE coalesce(login_alias,name)=$1", login)
+	old, replacement := seal("synthetic-old-factor-1"), seal("synthetic-new-factor-2")
+	t.Cleanup(func() {
+		for _, sql := range []string{"UPDATE users SET otp_last=-1 WHERE name='leitung'", "DELETE FROM otp_failures WHERE identity=$1 OR identity=$2"} {
+			args := []any{}
+			if strings.Contains(sql, "$1") {
+				args = []any{otpBudgetKey("leitung", old), otpBudgetKey("leitung", replacement)}
+			}
+			if _, err := f.owner.Exec(context.Background(), sql, args...); err != nil {
+				t.Error(err)
+			}
+		}
+	})
 	f.value(`INSERT INTO otp_failures(identity,failures,locked_until,updated_at)
-		VALUES (sha256(convert_to('otp|'||$1,'UTF8')),12,clock_timestamp()+interval '1 hour',clock_timestamp()) RETURNING 'x'`, name)
-	if _, err := f.request(ctx, a.editAdminUser, "/api/admin/users", changeAccount{Action: "mfa", ID: name,
-		CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Lost the authenticator"}); err != nil {
-		t.Fatal(err)
+		VALUES ($1,12,clock_timestamp()+interval '1 hour',clock_timestamp()) RETURNING 'x'`, otpBudgetKey("leitung", old))
+	verify := func(factor string) error {
+		tx, err := a.db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		return a.verifyCode(ctx, tx, "leitung", factor, "000000")
 	}
-	if f.value("SELECT count(*)::text FROM otp_failures WHERE identity=sha256(convert_to('otp|'||$1,'UTF8'))", name) != "0" {
-		t.Fatal("the reset kept the lock of the removed factor")
+	if err := verify(old); err != (problem{429, "Too many second-factor attempts. Try again later."}) {
+		t.Fatalf("the locked factor returned %v, want 429", err)
+	}
+	var p problem
+	if err := verify(replacement); !errors.As(err, &p) || p.code != 401 {
+		t.Fatalf("the replacement factor inherited the lock: %v", err)
 	}
 }
 
