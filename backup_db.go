@@ -384,6 +384,11 @@ func retainIssuedNumbers(ctx context.Context, frozen *pgx.Conn, staged factorExe
 var errRestoreUnconfirmed = errors.New("restored database connection unconfirmed")
 var errRestoredPending = errors.New("restore committed with pending recovery bookkeeping")
 
+// errEarlierRestorePending refuses a promotion while an earlier one's journal
+// cannot be finished. It is distinct from errRestoredPending, which reports
+// that the requested restore itself is live.
+var errEarlierRestorePending = errors.New("An earlier restore is still being completed. Try again shortly.")
+
 // storedJournalActor maps the operational names that older workers wrote to
 // swap journals and pending receipts to their legacy audit identities. It
 // runs in Go because a restored database may predate migration 041.
@@ -481,7 +486,8 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	// An earlier promotion's journal may hold the only copy of its receipts:
 	// finish it first, and refuse this promotion while that fails.
 	if err := b.recoverSwap(ctx, c); err != nil {
-		return err
+		log.Print("A new restore waits for an earlier restore's journal")
+		return errEarlierRestorePending
 	}
 	live := b.db.Database
 	before, err := b.connect(ctx, live)

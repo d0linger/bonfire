@@ -339,8 +339,10 @@ func (f *transactionFixture) checkBackupDB() {
 	if err := os.WriteFile(journal, []byte(`{"Original":1,"Staged":2,"User":"exercise","FallbackDB":"old_test"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}); err == nil || strings.Contains(err.Error(), "installation") {
-		t.Fatalf("a promotion went ahead over an unresolved journal: %v", err)
+	// It is refused as blocked, never reported as the requested restore being live.
+	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}); !errors.Is(err, errEarlierRestorePending) ||
+		errors.Is(err, errRestoredPending) || safeBackupError(err) != errEarlierRestorePending.Error() {
+		t.Fatalf("a promotion over an unresolved journal was not refused as blocked: %v", err)
 	}
 	if raw, err := os.ReadFile(journal); err != nil || !strings.Contains(string(raw), `"Staged":2`) {
 		t.Fatalf("the unresolved journal was replaced: %v", err)

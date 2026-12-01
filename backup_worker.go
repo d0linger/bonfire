@@ -609,6 +609,7 @@ func safeBackupError(err error) string {
 		"This backup belongs to another installation or uses a legacy format. Restore is blocked.", "The file has changed since verification.",
 		"The S3 bucket is unreachable.", "Legacy archive unreadable or larger than 128 MiB. Use the external restore procedure.",
 		"pg_dump failed", "pg_restore failed", "Another backup job is active.", "The backup exceeds the size limit.",
+		errEarlierRestorePending.Error(),
 	} {
 		if err.Error() == message {
 			return err.Error()
