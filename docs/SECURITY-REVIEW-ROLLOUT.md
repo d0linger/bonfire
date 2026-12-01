@@ -77,6 +77,14 @@ gh attestation verify image.tar   --repo d0linger/bonfire   --signer-workflow d0
 
 Also compare the image label `org.opencontainers.image.revision` with the same commit after `docker load`.
 
+The same run publishes the checked images to GitHub's container registry as `ghcr.io/d0linger/bonfire-app` and `ghcr.io/d0linger/bonfire-backup-worker`, each under the commit, and lists their digests in the run summary. Provenance and the image inventory are attested for the published digest as well. No `latest` tag is published: a host names the commit of the release it wants. Pin an image by that digest, and verify it first:
+
+```sh
+gh attestation verify oci://ghcr.io/d0linger/bonfire-app@sha256:<digest>   --repo d0linger/bonfire   --signer-workflow d0linger/bonfire/.github/workflows/release-candidate.yml   --source-ref refs/heads/main   --source-digest <commit>   --deny-self-hosted-runners
+```
+
+A package starts private when it is first published. Its owner decides in the package settings whether it becomes public. A host pulls a private package after `docker login ghcr.io` with a token limited to `read:packages`.
+
 ## Local verification
 
 Go vet and the PostgreSQL transaction suite passed. The JavaScript build, lint, 29 domain tests, script and service-worker smoke check, and document pagination check passed. Disposable browser and Docker runs covered desktop and mobile layouts, account security, all eleven PDF and DOCX profiles, encrypted local and S3-compatible backups, and isolated restore. The production backup overlay was tested for a healthy app, an absent worker socket on the app, a saved operator schedule and an encrypted local backup. The separately signed recovery rehearsal replayed a synthetic financial record on an independent PostgreSQL server. Production data reconciliation and the hosted release attestation remain deployment checks.

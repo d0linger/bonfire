@@ -2,6 +2,11 @@ name: Attested release images
 on:
   workflow_dispatch:
 permissions: {}
+# One run at a time: two runs for the same commit must not push to its tag in
+# an order nobody chose.
+concurrency:
+  group: attested-release-images
+  cancel-in-progress: false
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
@@ -12,6 +17,7 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+      packages: write
     strategy:
       matrix:
         target: [app, backup-worker]
@@ -25,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           image="bonfire-$TARGET:$GITHUB_SHA"
-          docker build --target "$TARGET" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
+          docker build --target "$TARGET" --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$image" .
           curl --fail --silent --show-error --location -o "$RUNNER_TEMP/trivy.tgz" https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
           echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $RUNNER_TEMP/trivy.tgz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP" trivy
@@ -48,3 +54,44 @@ jobs:
             image.tar
             sbom.json
           if-no-files-found: error
+      # The registry receives the image that was scanned and saved above, under
+      # its commit. A Compose host pins the digest printed here.
+      - name: Publish the checked image to the container registry
+        id: publish
+        env:
+          TARGET: ${{ matrix.target }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bonfire-$TARGET"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag "bonfire-$TARGET:$GITHUB_SHA" "$repository:$GITHUB_SHA"
+          docker push "$repository:$GITHUB_SHA"
+          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repository:$GITHUB_SHA" | grep -F "$repository@sha256:" | head -n 1)
+          digest=${digest#*@}
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          # The registry must serve exactly this digest for the commit tag.
+          docker pull "$repository:$GITHUB_SHA" | grep -F "Digest: $digest"
+          {
+            echo "repository=$repository"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+          echo "Published \`$repository@$digest\` for commit \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign build provenance for the published image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.publish.outputs.repository }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the image inventory against the published image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.publish.outputs.repository }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          sbom-path: sbom.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Sign out of the container registry
+        if: always()
+        run: docker logout ghcr.io
