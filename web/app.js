@@ -1066,7 +1066,7 @@ function devicePage() {
   return (
     (offlineEnabled
       ? "<p>" +
-        esc(s.user) +
+        own(s.user) +
         " · " +
         esc(s.role) +
         " · Device access expires " +
@@ -1137,14 +1137,14 @@ function devicePage() {
               "<p>" +
               esc(r.at) +
               " · " +
-              esc(r.username) +
+              esc(verbatim(r.username)) +
               " · " +
               esc(r.action) +
-              (r.device ? "<br>Recording device " + esc(r.device) : "") +
+              (r.device ? "<br>Recording device " + esc(verbatim(r.device)) : "") +
               (r.local_time ? " · Device time " + esc(r.local_time) : "") +
               (r.source_device
                 ? " · Source device " +
-                  esc(r.source_device) +
+                  esc(verbatim(r.source_device)) +
                   " · Original revision " +
                   esc(r.base_revision)
                 : "") +
@@ -1691,7 +1691,7 @@ function inspectBooking(trigger) {
   api("events/wallet-links?" + new URLSearchParams({event: s.event.ID, receipt: row.ID})).then(links => {
     if (!host.isConnected) return;
     host.textContent = links.length ? links.map(link =>
-      [link.EventName, link.WalletName, dat(link.Date), eur(link.Amount)].filter(Boolean).join(" · ")
+      [verbatim(link.EventName), verbatim(link.WalletName), dat(link.Date), eur(link.Amount)].filter(Boolean).join(" · ")
     ).join(" / ") : empty;
   }).catch(err => {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
@@ -1760,7 +1760,7 @@ function records() {
     detail = [...balances]
       .map(
         ([name, balance]) =>
-          "<p>Provider balance " + esc(name) + " · " + eur(balance) + "</p>",
+          "<p>Provider balance " + esc(verbatim(name)) + " · " + eur(balance) + "</p>",
       )
       .join("");
   }
@@ -1848,16 +1848,16 @@ function records() {
             "<p>" +
             esc(r.datum) +
             " · " +
-            esc(r.veranstaltung) +
+            esc(verbatim(r.veranstaltung)) +
             " · " +
-            esc(r.bezeichnung) +
+            esc(verbatim(r.bezeichnung)) +
             (r.revision
               ? " · " +
                 esc(r.richtung) +
                 " · Revision " +
                 esc(r.revision) +
                 " · " +
-                esc(r.akteur)
+                esc(verbatim(r.akteur))
               : "") +
             " · " +
             eur(r.cent) +
@@ -1944,7 +1944,7 @@ function records() {
         select(
           "to",
           "Receiving device",
-          (s.devices || []).filter((d) => !d.Sealed).map((d) => [d.ID, d.Name]),
+          (s.devices || []).filter((d) => !d.Sealed).map((d) => [d.ID, d.Name, true]),
         ) +
         select("status", "Handover", [
           ["Angeboten", "Offer handover"],
@@ -2392,7 +2392,7 @@ function addYearCarryChoice(manual) {
                   workspace.Accounts
                     ? select(
                         "account:" + l.Account,
-                        l.Label + " · " + eur(l.Amount) + " → Destination account",
+                        verbatim(l.Label) + " · " + eur(l.Amount) + " → Destination account",
                         targetAccounts,
                       )
                     : lines.length > 1
@@ -2478,7 +2478,7 @@ function donationPanel() {
           (h) =>
             "<li>" +
             esc(
-              h.at + " · " + h.actor + " · " + financialLabel(h.status) + " · " + h.evidence,
+              h.at + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence),
             ) +
             "</li>",
         )
@@ -2581,11 +2581,11 @@ function exchange() {
                       "<tr>" +
                       [
                         importRole,
-                        r.sheet ? r.sheet + "!" + r.cell : r.row,
+                        r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
                         r.date || "Pending",
                         r.yearOrigin || "Source date",
                         r.cached != null
-                          ? r.raw +
+                          ? verbatim(r.raw) +
                             " · Cache " +
                             (r.cached || "missing") +
                             (r.calculatedCent != null
@@ -2594,9 +2594,12 @@ function exchange() {
                             (r.differenceCent
                               ? " · Difference " + eur(r.differenceCent)
                               : "")
-                          : (r.raw ??
-                            (r.amount == null ? "Pending" : String(r.amount))),
-                        r.label,
+                          : r.raw != null
+                            ? verbatim(r.raw)
+                            : r.amount == null
+                              ? "Pending"
+                              : String(r.amount),
+                        verbatim(r.label),
                         types[r.kind] || "Allocation pending",
                         eur(r.amount),
                         r.status,
@@ -2615,9 +2618,9 @@ function exchange() {
                     "Individually reviewed row",
                     [["", "Select a source row"], ...imported.map((r, i) => [
                       i,
-                      (r.sheet ? r.sheet + "!" + r.cell : r.row) +
+                      (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) +
                         " · " +
-                        r.label,
+                        verbatim(r.label),
                     ])],
                   ) +
                     select("kind", "Booking type", [
@@ -2830,8 +2833,8 @@ async function openRecordDocument(trigger) {
     const vals = Object.fromEntries(new FormData(f)),
       snap = snapshot(i, s, rows(), vals);
     f.querySelector("[data-receipt-preview]").textContent = [
-      ...(snap.tables?.address || []),
-      snap.tables?.intro || snap.title,
+      ...(snap.tables?.address || []).map(verbatim),
+      verbatim(snap.tables?.intro || snap.title),
     ].join(" · ");
   };
   f.addEventListener("change", preview);
@@ -2861,9 +2864,10 @@ async function libraryDialog(trigger) {
   const releases = [...list, ...builtin],
     opts = releases.map((t) => [
       String(t.id),
-      t.source +
+      // The built-in layouts carry interface names; an uploaded layout is named by its author.
+      (String(t.id).startsWith("standard-") ? t.source : verbatim(t.source)) +
         " · " +
-        t.label +
+        (String(t.id).startsWith("standard-") ? t.label : verbatim(t.label)) +
         " · " +
         (t.revision ? "Version " + t.revision : "Standard"),
     ]);
@@ -3138,7 +3142,7 @@ function preparePanel() {
           select(
             "event",
             "Event",
-            events.filter((e) => !e.Closed).map((e) => [e.ID, e.Name]),
+            events.filter((e) => !e.Closed).map((e) => [e.ID, namedText(e)]),
           ) +
             field("name", "Device name", "text", true) +
             (onlineUser?.role === "Read"
@@ -3409,7 +3413,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
                   ["", "Choose an option"],
                   ...rows
                     .filter((r) => kinds.includes(r.Kind))
-                    .map((r) => [r.ID, r.Label]),
+                    .map((r) => [r.ID, r.Label, true]),
                 ]),
               )
               .join("");
@@ -3467,7 +3471,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
       await openEventCleanup(
         trigger,
         workspace,
-        item.Label + (removing ? " was removed." : " was moved."),
+        verbatim(item.Label) + (removing ? " was removed." : " was moved."),
       );
     });
   });
@@ -3810,7 +3814,7 @@ function authSurface() {
     title = useRecoveryCode ? "Enter recovery code" : "Verify sign-in";
     content =
       '<p class="auth-hint">' +
-      esc(loginIdentity) +
+      own(loginIdentity) +
       "</p>" +
       form(
         "loginFactor",
@@ -3841,7 +3845,7 @@ function authSurface() {
       label(
         "Email or username",
         '<input name="user" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" value="' +
-          esc(loginIdentity) +
+          own(loginIdentity) +
           '" required>',
       ) +
         label(
@@ -4011,7 +4015,7 @@ function shell() {
     ? rows().find((r) => r.Kind === "organization")?.Data
     : onlineData?.entries.find((r) => r.Kind === "organization")?.Data;
   document.querySelector("#crumb").textContent =
-    (org?.Label || "Fire Brigade Finance") +
+    (org?.Label ? verbatim(org.Label) : "Fire Brigade Finance") +
     "   /   " +
     (active
       ? page === "Einrichtung"
