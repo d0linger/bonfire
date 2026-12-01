@@ -378,7 +378,16 @@ func TestBackupRootIsPinnedAtStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pinDir := t.TempDir()
+	// Without a root nothing is written: the worker's root file system is
+	// read-only, so even creating the pin directory must wait for a root.
+	untouched := filepath.Join(t.TempDir(), "tls")
+	if _, err = pinBackupRoot(cfg, []string{"PGSSLMODE=disable"}, untouched); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(untouched); !os.IsNotExist(err) {
+		t.Fatalf("the pin directory was created without a root: %v", err)
+	}
+	pinDir := filepath.Join(t.TempDir(), "tls")
 	pinned, err := pinBackupRoot(cfg, env, pinDir)
 	if err != nil {
 		t.Fatal(err)

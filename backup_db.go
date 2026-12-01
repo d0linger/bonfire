@@ -804,6 +804,9 @@ func pinBackupRoot(cfg *pgx.ConnConfig, env []string, dir string) ([]string, err
 		if err != nil {
 			return nil, err
 		}
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
 		pinned := filepath.Join(dir, "root.crt")
 		if err = os.WriteFile(pinned, raw, 0o600); err != nil { // #nosec G703 -- fixed name in the worker's private temporary directory
 			return nil, err

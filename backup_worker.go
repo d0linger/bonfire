@@ -742,11 +742,9 @@ func runBackupWorker() error {
 	if err != nil {
 		return err
 	}
-	pinDir, err := os.MkdirTemp("", "bonfire-backup-tls-")
-	if err != nil {
-		return err
-	}
-	if toolTLS, err = pinBackupRoot(cfg, toolTLS, pinDir); err != nil {
+	// The pinned copy lives with the worker's state: the container's root
+	// file system is read-only, and without a root nothing is written.
+	if toolTLS, err = pinBackupRoot(cfg, toolTLS, filepath.Join(backupHome, "tls")); err != nil {
 		return err
 	}
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
