@@ -76,6 +76,14 @@ func TestLegacyReasonsMoveToProtectedEvidence(t *testing.T) {
 			WHERE a.subject=$1 AND e.explanation=$2 AND a.username='legacy/System'`, subject, reason)
 		check("0", "SELECT count(*)::text FROM audit a WHERE strpos(to_jsonb(a)::text,$1)>0", reason)
 	}
+	// The seal is deferred to commit: fire it now and recompute both moved
+	// rows' seals the way chainChecks does, explanation included.
+	if _, err = tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	check("2", `SELECT count(*)::text FROM audit a JOIN decision_evidence e ON e.audit_id=a.id JOIN audit_seals s ON s.audit_id=a.id
+		WHERE a.subject IN ($1,'legacy-2095-01') AND s.digest=audit_row_hash(coalesce((SELECT p.digest FROM audit_seals p
+		WHERE p.lane=s.lane AND p.position=s.position-1),''::bytea),s.lane,s.position,a,s.history_limit,s.has_operation)`, device)
 }
 
 // An incident from before migration 039 keeps its snapshot reference after

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoginSourceHonoursOnlyTrustedProxies(t *testing.T) {
@@ -115,11 +116,20 @@ func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
 	}
 }
 
-// A wrong Basic password must not hold the account row while bcrypt runs, so
-// account writes are not delayed by unauthenticated sign-in attempts.
+// A wrong Basic password must not take the account row while bcrypt runs, so
+// account writes are not delayed by unauthenticated sign-in attempts. The
+// row is held for the whole attempt: the refusal must not wait for it.
 func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
 	f := newTxFixture(t)
 	a, ctx := f.app, t.Context()
+	tx, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/access", nil)
@@ -128,31 +138,13 @@ func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
 		_, _, err := a.authenticate(ctx, a.db, r)
 		done <- err
 	}()
-	// While the password check runs, another transaction can lock the same
-	// account row at once: the attempt holds no row lock and no transaction.
-	probes := 0
-	for {
-		select {
-		case err := <-done:
-			var p problem
-			if !errors.As(err, &p) || p.code != 401 {
-				t.Fatalf("wrong password returned %v", err)
-			}
-			if probes == 0 {
-				t.Fatal("the password check finished before the row could be probed")
-			}
-			return
-		default:
+	select {
+	case err := <-done:
+		var p problem
+		if !errors.As(err, &p) || p.code != 401 {
+			t.Fatalf("wrong password returned %v", err)
 		}
-		tx, err := f.owner.Begin(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = tx.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE NOWAIT")
-		_ = tx.Rollback(ctx)
-		if err != nil {
-			t.Fatalf("an unauthenticated Basic attempt holds the account row: %v", err)
-		}
-		probes++
+	case <-time.After(20 * time.Second):
+		t.Fatal("a wrong Basic password waited for the account row")
 	}
 }

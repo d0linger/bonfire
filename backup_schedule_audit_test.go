@@ -131,22 +131,30 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 	}
 }
 
-// The receipts for the schedules in effect after a promotion are journaled
-// before delivery; a failed delivery is retried and then clears the journal.
+// A promotion's swap journal carries receipts for the schedules in effect.
+// Recovery adopts them once per request ID into the durable state, and
+// delivery then records them and clears that journal.
 func TestEffectiveSchedulesAfterRestoreAreRetried(t *testing.T) {
 	f := newTxFixture(t)
 	cfg := f.owner.Config().ConnConfig.Copy()
 	dir := t.TempDir()
-	stopped, cancel := context.WithCancel(t.Context())
-	cancel()
-	b := backupWorker{db: cfg, storageDir: dir, service: stopped, state: backupState{
+	b := backupWorker{db: cfg, storageDir: dir, service: t.Context(), state: backupState{
 		Schedules: map[string]backupSchedule{"local": {Cron: "0 3 * * *", Days: 14, Since: time.Now().UTC()}},
 	}}
-	b.recordEffectiveSchedules("service/operator")
+	receipts := b.effectiveReceipts("service/operator")
+	if len(receipts) != 1 {
+		t.Fatalf("got %d receipts for one effective schedule", len(receipts))
+	}
+	// A stop before the swap journal is removed repeats the adoption.
+	for range 2 {
+		if err := b.adoptEffectiveSchedules(receipts); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var saved backupState
 	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
-	if err != nil || json.Unmarshal(raw, &saved) != nil || len(saved.PendingEffective) != 1 {
-		t.Fatalf("an undelivered receipt was not journaled: %v", err)
+	if err != nil || json.Unmarshal(raw, &saved) != nil || len(saved.PendingEffective) != 1 || saved.PendingEffective[0].ID != receipts[0].ID {
+		t.Fatalf("the adopted receipt was not journaled exactly once: %v", err)
 	}
 	request := saved.PendingEffective[0].ID
 	err = b.deliverScheduleAudit(t.Context())

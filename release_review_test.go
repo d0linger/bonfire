@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base32"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -140,7 +141,9 @@ func TestAuditFilterAndRecoveryFacts(t *testing.T) {
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	seen := map[string]bool{}
 	for _, entry := range rows("event=" + ledger) {
+		seen[strconv.FormatInt(entry.ID, 10)] = true
 		switch strconv.FormatInt(entry.ID, 10) {
 		case reprint:
 			if strings.Contains(entry.Action+entry.Reason+entry.Subject, "customer") || entry.Reason != "Sensitive detail withheld." {
@@ -154,6 +157,11 @@ func TestAuditFilterAndRecoveryFacts(t *testing.T) {
 			if entry.Source != "System" {
 				t.Fatalf("a legacy System event lost its source: %+v", entry)
 			}
+		}
+	}
+	for _, id := range []string{reprint, edit, system} {
+		if !seen[id] {
+			t.Fatalf("legacy row %s is missing from the feed", id)
 		}
 	}
 	if legacyAuditAction("reprint the customer called about it") != "reprint" {
@@ -210,8 +218,16 @@ func TestTypedDeltaKeepsInvoiceQuantities(t *testing.T) {
 	delta := f.value(`SELECT audit_typed_payload_delta(
 		'{"Lines":[{"QuantityMilli":1000,"UnitCents":250,"Description":"private line"}]}'::jsonb,
 		'{"Lines":[{"QuantityMilli":2000,"UnitCents":250,"Description":"private line"}]}'::jsonb,'invoice','invoice')::text`)
-	if !strings.Contains(delta, "QuantityMilli") || !strings.Contains(delta, "1000") || !strings.Contains(delta, "2000") || strings.Contains(delta, "private line") {
-		t.Fatalf("the invoice quantity change was lost or the description exposed: %s", delta)
+	var change map[string]struct {
+		Old json.RawMessage `json:"old_value"`
+		New json.RawMessage `json:"new_value"`
+	}
+	if err := json.Unmarshal([]byte(delta), &change); err != nil {
+		t.Fatal(err)
+	}
+	quantity := change["data.Lines[0].QuantityMilli"]
+	if string(quantity.Old) != "1000" || string(quantity.New) != "2000" || strings.Contains(delta, "private line") {
+		t.Fatalf("the invoice quantity change was lost, reversed or the description exposed: %s", delta)
 	}
 }
 

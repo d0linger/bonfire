@@ -384,13 +384,16 @@ func TestBackupRootIsPinnedAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyPath := backupEnvValue(pinned, "PGSSLROOTCERT")
-	original, _ := os.ReadFile(ca)
+	original, err := os.ReadFile(ca)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if copyPath == ca || !strings.HasPrefix(copyPath, pinDir) {
 		t.Fatalf("the root was not copied: %q", pinned)
 	}
 	writeSyntheticPEM(t, files, "ca.pem", "ca.key") // rotation after start
-	if got, _ := os.ReadFile(copyPath); string(got) != string(original) {
-		t.Fatal("the tools' root changed with the configured file")
+	if got, err := os.ReadFile(copyPath); err != nil || string(got) != string(original) {
+		t.Fatalf("the tools' root changed with the configured file: %v", err)
 	}
 	// A root replaced between pgx's load and the copy stops the worker.
 	if _, err = pinBackupRoot(cfg, env, t.TempDir()); err == nil {

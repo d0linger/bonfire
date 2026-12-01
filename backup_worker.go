@@ -146,26 +146,44 @@ func (b *backupWorker) deliverScheduleAudit(ctx context.Context) error {
 	return nil
 }
 
-// recordEffectiveSchedules journals receipts for the schedules that stay in
-// effect after a promotion, because the restored database's audit history
-// ends at the archive. The journal is persisted first and delivered like a
-// schedule change (deliverEffectiveSchedules), so a failure is retried.
-func (b *backupWorker) recordEffectiveSchedules(actor string) {
+// effectiveReceipts lists receipts for the schedules in effect. A promotion
+// stores them in its swap journal before the cutover, because the restored
+// database's audit history ends at the archive while the schedules
+// (state.json) stay. Call under mu.
+func (b *backupWorker) effectiveReceipts(actor string) []scheduleChange {
+	var receipts []scheduleChange
 	for _, target := range slices.Sorted(maps.Keys(b.state.Schedules)) {
 		change := scheduleChange{uuid(), actor, target, backupNow(), scheduleChanges(backupSchedule{}, b.state.Schedules[target])}
 		if len(change.Changes) > 0 {
-			b.state.PendingEffective = append(b.state.PendingEffective, change)
+			receipts = append(receipts, change)
 		}
 	}
-	// errBackupStatePublished: the journal is written, only the directory
-	// sync is unconfirmed; delivery can go ahead and stays idempotent.
+	return receipts
+}
+
+// adoptEffectiveSchedules moves the receipts of a swap that went live into
+// the worker state (recoverSwap, before it removes the swap journal), so a
+// stop at any point leaves them in one of the two journals. A repeated
+// recovery adds no request ID twice. Receipts stay in memory only once the
+// state file is published, so delivery never writes one without a durable
+// copy. errBackupStatePublished means only the directory sync is unconfirmed.
+func (b *backupWorker) adoptEffectiveSchedules(receipts []scheduleChange) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	kept := len(b.state.PendingEffective)
+	for _, receipt := range receipts {
+		if !slices.ContainsFunc(b.state.PendingEffective, func(p scheduleChange) bool { return p.ID == receipt.ID }) {
+			b.state.PendingEffective = append(b.state.PendingEffective, receipt)
+		}
+	}
+	if len(b.state.PendingEffective) == kept {
+		return nil
+	}
 	if err := b.persist(); err != nil && !errors.Is(err, errBackupStatePublished) {
-		log.Print("Could not journal the effective backup schedules after the restore")
-		return
+		b.state.PendingEffective = b.state.PendingEffective[:kept]
+		return err
 	}
-	if err := b.deliverEffectiveSchedules(b.service); err != nil {
-		log.Print("The effective backup schedules are not recorded yet; the worker retries")
-	}
+	return nil
 }
 
 // deliverEffectiveSchedules writes the journaled receipts (idempotent by
@@ -488,7 +506,6 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 				if err = b.promote(ctx, ctl, db, actor, m); err != nil {
 					return err
 				}
-				b.recordEffectiveSchedules(actor)
 				result.Message = "Restore complete. Sign in again."
 				return nil
 			}
@@ -512,6 +529,13 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// A live swap journaled its effective schedule receipts (recoverSwap);
+	// deliver them now instead of at the next tick.
+	if q.Action == "promote" {
+		if deliveryErr := b.deliverEffectiveSchedules(b.service); deliveryErr != nil {
+			log.Print("The effective backup schedules are not recorded yet; the worker retries")
+		}
+	}
 	at := backupNow()
 	previousSuccess := b.state.Last[key].LastSuccess
 	if q.Action == "backup" || q.Action == "probe" {

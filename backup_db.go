@@ -349,6 +349,10 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 type swapJournal struct {
 	Original, Staged uint32
 	FallbackDB, User string
+	// Effective are the schedule receipts that recovery journals once the
+	// staged database is live (adoptEffectiveSchedules); an aborted swap
+	// drops them.
+	Effective []scheduleChange `json:"Effective,omitempty"`
 }
 
 func retainIssuedNumbers(ctx context.Context, frozen *pgx.Conn, staged factorExecutor) error {
@@ -445,6 +449,11 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 		return err
 	}
 	if oid == j.Staged {
+		// The staged database is live: journal its effective schedules first,
+		// so neither a failed receipt below nor a stop loses them.
+		if err := b.adoptEffectiveSchedules(j.Effective); err != nil {
+			return errors.Join(errRestoredPending, err)
+		}
 		dest, err := b.connect(ctx, b.db.Database)
 		if err != nil {
 			return errors.Join(errRestoreUnconfirmed, err)
@@ -500,6 +509,11 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	}
 	prev := "bf_rollback_" + strings.ReplaceAll(uuid(), "-", "")
 	j := swapJournal{User: user, FallbackDB: prev}
+	// The command handler refuses schedule changes while promoting, so these
+	// are the schedules in effect after the cutover.
+	b.mu.Lock()
+	j.Effective = b.effectiveReceipts(user)
+	b.mu.Unlock()
 	err = c.QueryRow(ctx, "SELECT a.oid,b.oid FROM pg_database a,pg_database b WHERE a.datname=$1 AND b.datname=$2", live, stage).Scan(&j.Original, &j.Staged)
 	if err != nil {
 		return err

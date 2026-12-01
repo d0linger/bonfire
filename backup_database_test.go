@@ -232,10 +232,20 @@ func (f *transactionFixture) checkBackupDB() {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("uncertain journal lost: %v", err)
 		}
-		j := swapJournal{Staged: oid, User: "exercise", FallbackDB: "old_test"}
+		// Effective schedule receipts become pending only for a swap that went live.
+		receipt := scheduleChange{uuid(), "service/operator", "local", backupNow(),
+			scheduleChanges(backupSchedule{}, backupSchedule{Cron: "0 3 * * *", Days: 14})}
+		writeJournal(swapJournal{Original: oid, Staged: oid + 1, User: "exercise", FallbackDB: "old_test", Effective: []scheduleChange{receipt}})
+		if err := w.recoverSwap(ctx, frozen); err != nil || len(w.state.PendingEffective) != 0 {
+			t.Fatalf("an aborted swap journaled its schedule receipts: %v", err)
+		}
+		j := swapJournal{Staged: oid, User: "exercise", FallbackDB: "old_test", Effective: []scheduleChange{receipt}}
 		writeJournal(j)
 		if err := w.recoverSwap(ctx, frozen); !errors.Is(err, errRestoredPending) {
 			t.Fatalf("missing audit did not leave a pending committed swap: %v", err)
+		}
+		if len(w.state.PendingEffective) != 1 || w.state.PendingEffective[0].ID != receipt.ID {
+			t.Fatal("a live swap whose restore receipt failed lost its schedule receipts")
 		}
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("failed audit lost its journal: %v", err)

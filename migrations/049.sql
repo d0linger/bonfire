@@ -98,8 +98,11 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
 $$;
 
 -- 4. The disclosure function receives the session's stored SHA-256 digest,
---    never the session cookie itself, so no reusable token can reach
---    database logs. Only bonfire_disclosure may call it.
+--    never the session cookie, so a logged parameter cannot sign anyone in.
+--    While the session lives, the digest still lets a bonfire_disclosure
+--    caller read explanations: where statements or durations are logged,
+--    keep log_parameter_max_length and log_parameter_max_length_on_error at
+--    0. Only bonfire_disclosure may call it.
 DROP FUNCTION disclose_decision_explanation(bigint,text);
 CREATE FUNCTION disclose_decision_explanation(decision bigint, session_digest bytea) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
