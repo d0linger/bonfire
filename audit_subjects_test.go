@@ -83,8 +83,13 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 	if err = check.QueryRow(ctx, "INSERT INTO audit(username,action,subject) VALUES('4712','Eigenes Passwort geändert','4712') RETURNING subject").Scan(&subject); err != nil || subject != f.value("SELECT audit_actor_id('4712')") {
 		t.Fatalf("a number-named account's self-service row kept its raw name: %q, %v", subject, err)
 	}
-	if err = check.QueryRow(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1,$1,'Veranstaltung bearbeitet',$1) RETURNING subject", ledger).Scan(&subject); err != nil || subject != ledger {
+	if err = check.QueryRow(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1::uuid,$2,'Veranstaltung bearbeitet',$2) RETURNING subject", ledger, ledger).Scan(&subject); err != nil || subject != ledger {
 		t.Fatalf("a workspace edit lost its workspace reference: %q, %v", subject, err)
+	}
+	// An account named exactly like its workspace is still an account in its
+	// own self-service rows; only workspace actions keep the reference.
+	if err = check.QueryRow(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1::uuid,$2,'Eigenes Passwort geändert',$2) RETURNING subject", ledger, ledger).Scan(&subject); err != nil || subject != f.value("SELECT audit_actor_id($1)", ledger) {
+		t.Fatalf("a self-service row of an account named like its workspace kept the raw name: %q, %v", subject, err)
 	}
 
 	// HEAD matches the GET route but must not record a disclosure; GET on
@@ -108,11 +113,12 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 
 	// Object-shaped subjects are never accounts by equality with the login,
 	// and device bookkeeping produces no audit diff.
-	if f.value(`SELECT (NOT audit_subject_is_account('Veranstaltung bearbeitet',$1,$1,NULL,$1::uuid)
+	if f.value(`SELECT (NOT audit_subject_is_account('Veranstaltung bearbeitet',$1,$1,NULL,$3::uuid)
 		AND NOT audit_subject_is_account('Decision explanation viewed','42','42',NULL,NULL)
 		AND audit_subject_is_account('Eigenes Passwort geändert','4711','4711',NULL,NULL)
 		AND audit_subject_is_account('Eigenes Passwort geändert',$2,$2,NULL,NULL)
-		AND audit_subject_is_account('Eigenes Passwort geändert','kasse','kasse',NULL,NULL))::text`, ledger, uuid()) != "true" {
+		AND audit_subject_is_account('Eigenes Passwort geändert',$1,$1,NULL,$3::uuid)
+		AND audit_subject_is_account('Eigenes Passwort geändert','kasse','kasse',NULL,NULL))::text`, ledger, uuid(), ledger) != "true" {
 		t.Fatal("account subjects are not classified by the row's own data")
 	}
 	heartbeat, err := f.owner.Begin(ctx)
