@@ -388,9 +388,20 @@ func TestBackupRootIsPinnedAtStart(t *testing.T) {
 		t.Fatalf("the pin directory was created without a root: %v", err)
 	}
 	pinDir := filepath.Join(t.TempDir(), "tls")
+	// A leftover from an earlier start is replaced, never reused.
+	if err = os.Mkdir(pinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(pinDir, "root.crt"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	pinned, err := pinBackupRoot(cfg, env, pinDir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// A configured root inside the pin directory would be its own copy.
+	if _, err = pinBackupRoot(cfg, []string{"PGSSLROOTCERT=" + filepath.Join(pinDir, "root.crt")}, pinDir); err == nil {
+		t.Fatal("a root inside the pin directory was accepted")
 	}
 	copyPath := backupEnvValue(pinned, "PGSSLROOTCERT")
 	original, err := os.ReadFile(ca)

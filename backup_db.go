@@ -800,15 +800,24 @@ func pinBackupRoot(cfg *pgx.ConnConfig, env []string, dir string) ([]string, err
 		if !ok || root == libpqNoFile || root == "system" {
 			continue
 		}
+		// The copy must stay apart from what the operator configures.
+		if rel, err := filepath.Rel(dir, root); err == nil && !strings.HasPrefix(rel, "..") {
+			return nil, errors.New("PGSSLROOTCERT must name a file outside the backup worker's own tls directory.")
+		}
 		raw, err := os.ReadFile(root) // #nosec G304 G703 -- the operator's own PGSSLROOTCERT, not request input
 		if err != nil {
 			return nil, err
 		}
-		if err = os.MkdirAll(dir, 0o700); err != nil {
+		// A fresh private directory on every start: nothing an earlier start
+		// left (a file, a symbolic link, other permissions) is reused.
+		if err = os.RemoveAll(dir); err != nil {
+			return nil, err
+		}
+		if err = os.Mkdir(dir, 0o700); err != nil {
 			return nil, err
 		}
 		pinned := filepath.Join(dir, "root.crt")
-		if err = os.WriteFile(pinned, raw, 0o600); err != nil { // #nosec G703 -- fixed name in the worker's private temporary directory
+		if err = os.WriteFile(pinned, raw, 0o600); err != nil { // #nosec G703 -- fixed name in the directory created just above
 			return nil, err
 		}
 		if err = samePgxRoots(cfg, pinned); err != nil {
