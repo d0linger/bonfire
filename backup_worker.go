@@ -623,7 +623,9 @@ func safeBackupError(err error) string {
 // catches up without a restart. It runs outside mu, which adoption takes,
 // and not while a job runs; recoverSwap takes the recovery lock itself.
 func (b *backupWorker) retryPendingSwap() {
-	if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); err != nil {
+	// Only a missing journal means there is nothing to finish; any other
+	// error reaches recoverSwap, which reports it.
+	if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); os.IsNotExist(err) {
 		return
 	}
 	b.mu.Lock()

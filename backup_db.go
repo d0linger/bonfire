@@ -484,10 +484,16 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 
 func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user string, m backupManifest) (result error) {
 	// An earlier promotion's journal may hold the only copy of its receipts:
-	// finish it first, and refuse this promotion while that fails.
+	// finish it first, and refuse this promotion while that fails. Only an
+	// existing journal is reported as an earlier restore; any other failure
+	// keeps its cause.
+	_, journalErr := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
 	if err := b.recoverSwap(ctx, c); err != nil {
-		log.Print("A new restore waits for an earlier restore's journal")
-		return errEarlierRestorePending
+		if journalErr == nil {
+			log.Print("A new restore waits for an earlier restore's journal")
+			return errEarlierRestorePending
+		}
+		return err
 	}
 	live := b.db.Database
 	before, err := b.connect(ctx, live)
