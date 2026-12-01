@@ -56,5 +56,6 @@ Die Tokens stehen am Anfang von `web/app.css`. Der Dunkelmodus verwendet dieselb
 - Datumsangaben behalten das bisherige Format der Anwendung.
 - Zählung und Rückgabe verwenden die vorhandenen Formulare und sind kein eigener zweistufiger Ablauf.
 - Der Dunkelmodus bleibt erhalten. Die Vorschau zeigte nur das helle Thema.
+- Eingabefelder haben einen dunkleren Rand als in der Vorschau. Deren Rand erreichte auf weißem Grund nur 1,6:1; ein Feld ist aber allein an seinem Rand erkennbar und braucht dafür 3:1 (WCAG 1.4.11).
 
 Die [Einzelkriterien](AKZEPTANZ.csv) und die [49 Arbeitspakete](IMPLEMENTIERUNGSSTATUS.csv) führen den fachlichen Stand. Der historische Gesamtfall verband beide Offlinegeräte mit Konfliktklärung, manueller Istzählung, Abschluss, Prüfpaket und Restore. Für die Gesamtfreigabe fehlen unter anderem die vollständige Feld- und Seitenprüfung der Vorlagen sowie die Geräte- und Druckabnahme. Der [Abnahmebericht](ABNAHME.md) enthält die ausführbaren Nachweise.

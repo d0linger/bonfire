@@ -65,6 +65,8 @@
   --muted: light-dark(#5c6470, #bbc2ce);
   --line: light-dark(#dfe2e7, #3b424d);
   --line-strong: light-dark(#c6cbd3, #56606e);
+  /* A field is found by its border alone, which therefore keeps 3:1 against the surface around it. */
+  --field-line: light-dark(#868d98, #7a8594);
   /* Brand and meaning */
   --brand: #b91c24;
   --brand-hover: #99151c;
@@ -271,7 +273,7 @@ textarea {
   min-width: 0;
   width: 100%;
   min-height: var(--control);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--field-line);
   border-radius: var(--radius);
   padding: 8px 10px;
   color: var(--ink);
