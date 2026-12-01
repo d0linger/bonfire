@@ -145,9 +145,11 @@ func TestEffectiveSchedulesAfterRestoreAreRetried(t *testing.T) {
 	if len(receipts) != 1 {
 		t.Fatalf("got %d receipts for one effective schedule", len(receipts))
 	}
-	// A stop before the swap journal is removed repeats the adoption.
+	// A stop before the swap journal is removed repeats the adoption. On a
+	// host that cannot confirm directory syncs, adoption reports it (so the
+	// swap journal stays) and keeps the published receipts.
 	for range 2 {
-		if err := b.adoptEffectiveSchedules(receipts); err != nil {
+		if err := b.adoptEffectiveSchedules(receipts); err != nil && !errors.Is(err, errBackupStatePublished) {
 			t.Fatal(err)
 		}
 	}

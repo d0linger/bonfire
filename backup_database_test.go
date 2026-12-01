@@ -247,6 +247,9 @@ func (f *transactionFixture) checkBackupDB() {
 		if len(w.state.PendingEffective) != 1 || w.state.PendingEffective[0].ID != receipt.ID {
 			t.Fatal("a live swap whose restore receipt failed lost its schedule receipts")
 		}
+		// The receipt-actor checks below need no schedule receipts; with them,
+		// a host that cannot confirm directory syncs keeps every journal.
+		j.Effective = nil
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("failed audit lost its journal: %v", err)
 		}

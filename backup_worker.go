@@ -162,12 +162,17 @@ func (b *backupWorker) effectiveReceipts(actor string) []scheduleChange {
 }
 
 // adoptEffectiveSchedules moves the receipts of a swap that went live into
-// the worker state (recoverSwap, before it removes the swap journal), so a
-// stop at any point leaves them in one of the two journals. A repeated
-// recovery adds no request ID twice. Receipts stay in memory only once the
-// state file is published, so delivery never writes one without a durable
-// copy. errBackupStatePublished means only the directory sync is unconfirmed.
+// the worker state (recoverSwap, before it removes the swap journal). A
+// repeated recovery adds no request ID twice. Any error keeps the swap
+// journal, so its receipts always have a durable copy: the state file is
+// published again even when every receipt is already pending, and an
+// unconfirmed directory sync (errBackupStatePublished) is an error too. The
+// receipts then stay in memory, because the renamed file holds them; a later
+// recovery adopts the same IDs again.
 func (b *backupWorker) adoptEffectiveSchedules(receipts []scheduleChange) error {
+	if len(receipts) == 0 {
+		return nil
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	kept := len(b.state.PendingEffective)
@@ -176,14 +181,11 @@ func (b *backupWorker) adoptEffectiveSchedules(receipts []scheduleChange) error 
 			b.state.PendingEffective = append(b.state.PendingEffective, receipt)
 		}
 	}
-	if len(b.state.PendingEffective) == kept {
-		return nil
-	}
-	if err := b.persist(); err != nil && !errors.Is(err, errBackupStatePublished) {
+	err := b.persist()
+	if err != nil && !errors.Is(err, errBackupStatePublished) {
 		b.state.PendingEffective = b.state.PendingEffective[:kept]
-		return err
 	}
-	return nil
+	return err
 }
 
 // deliverEffectiveSchedules writes the journaled receipts (idempotent by
