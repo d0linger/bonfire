@@ -199,6 +199,29 @@ func (a *app) resetAttemptWindow() {
 	}
 }
 
+// beginSignInTx starts a sign-in transaction that may wait for an account
+// lock. It takes a lock slot first and refuses at once when the bound is
+// full, so such transactions never occupy more than half the pool. The
+// transaction stays the caller's: factor checks, recovery codes and the
+// session it creates commit together. release ends it (a no-op after
+// Commit) and frees the slot.
+func (a *app) beginSignInTx(ctx context.Context) (pgx.Tx, func(), error) {
+	select {
+	case a.lockSlots <- struct{}{}:
+	default:
+		return nil, nil, problem{429, "Sign-in is busy. Try again shortly."}
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		<-a.lockSlots
+		return nil, nil, err
+	}
+	return tx, func() {
+		_ = tx.Rollback(ctx)
+		<-a.lockSlots
+	}, nil
+}
+
 // lockSlotCount bounds the sign-ins that may wait for an account lock to half
 // of the pool, so the other half keeps serving every other request. A pool of
 // a single connection has nothing to keep free and gets one slot.
@@ -291,19 +314,15 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	// waits so they never take every connection; a full bound refuses at once.
 	// Basic authentication can consume a recovery code, so verification, the
 	// account lock and its audit actor stay on one transaction until commit.
+	// A caller that passes its own transaction took its slot through
+	// beginSignInTx (login, mfa) or is an authenticated request.
 	tx, callerOwnsTx := db.(pgx.Tx)
 	if !callerOwnsTx {
-		select {
-		case a.lockSlots <- struct{}{}:
-			defer func() { <-a.lockSlots }()
-		default:
-			return "", "", basicProof{}, problem{429, "Sign-in is busy. Try again shortly."}
-		}
-		tx, err = db.Begin(ctx)
-		if err != nil {
+		var release func()
+		if tx, release, err = a.beginSignInTx(ctx); err != nil {
 			return "", "", basicProof{}, err
 		}
-		defer tx.Rollback(ctx)
+		defer release()
 	}
 	// Lock the account only after the password matched. The second factor
 	// and any recovery code then run under the lock, against the same

@@ -19,7 +19,9 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 	}
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
 
-	// A grant row as older releases wrote it: action "grant <event>", raw login.
+	// Rows as older releases wrote them: a grant with action "grant <event>"
+	// and a raw login, and self-service rows of number- and UUID-named accounts.
+	legacyUUIDName := uuid()
 	tx, err := f.owner.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +30,10 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 	for _, sql := range []string{
 		"ALTER TABLE audit DISABLE TRIGGER audit_normalize",
 		"INSERT INTO audit(event,username,action,subject) VALUES('" + ledger + "','leitung','grant " + ledger + "','cashier@example.invalid')",
+		// Self-service rows of accounts named like a number or a UUID, which
+		// older releases allowed.
+		"INSERT INTO audit(event,username,action,subject) VALUES('" + ledger + "','4711','Eigenes Passwort geändert','4711')",
+		"INSERT INTO audit(event,username,action,subject) VALUES('" + ledger + "','" + legacyUUIDName + "','Eigenes Passwort geändert','" + legacyUUIDName + "')",
 		// Seal the row now; ALTER TABLE refuses pending trigger events.
 		"SET CONSTRAINTS audit_seal IMMEDIATE",
 		"ALTER TABLE audit ENABLE TRIGGER audit_normalize",
@@ -44,15 +50,19 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := f.value("SELECT audit_actor_id('cashier@example.invalid')")
-	found := false
+	pseudonyms := map[string]bool{want: false, f.value("SELECT audit_actor_id('4711')"): false, f.value("SELECT audit_actor_id($1)", legacyUUIDName): false}
 	for _, row := range feed.(map[string]any)["rows"].([]auditEntry) {
-		if strings.Contains(row.Subject, "@") {
+		if strings.Contains(row.Subject, "@") || row.Subject == "4711" || row.Subject == legacyUUIDName {
 			t.Fatalf("the feed shows a raw login: %+v", row)
 		}
-		found = found || row.Subject == want
+		if _, ok := pseudonyms[row.Subject]; ok {
+			pseudonyms[row.Subject] = true
+		}
 	}
-	if !found {
-		t.Fatal("the historical grant row is missing its pseudonymized subject")
+	for pseudonym, seen := range pseudonyms {
+		if !seen {
+			t.Fatalf("a historical account row is missing its pseudonym %s", pseudonym)
+		}
 	}
 
 	// A disclosure by a login that equals the decision ID keeps the decision.
@@ -67,6 +77,14 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 	}
 	if err = check.QueryRow(ctx, "INSERT INTO audit(username,action,subject) VALUES('leitung','Passwort zurückgesetzt','cashier@example.invalid') RETURNING subject").Scan(&subject); err != nil || subject != want {
 		t.Fatalf("an account subject was not pseudonymized on insert: %q, %v", subject, err)
+	}
+	// New rows: a number-named account's self-service row is pseudonymized,
+	// a workspace edit by a login equal to the workspace keeps the workspace.
+	if err = check.QueryRow(ctx, "INSERT INTO audit(username,action,subject) VALUES('4712','Eigenes Passwort geändert','4712') RETURNING subject").Scan(&subject); err != nil || subject != f.value("SELECT audit_actor_id('4712')") {
+		t.Fatalf("a number-named account's self-service row kept its raw name: %q, %v", subject, err)
+	}
+	if err = check.QueryRow(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1,$1,'Veranstaltung bearbeitet',$1) RETURNING subject", ledger).Scan(&subject); err != nil || subject != ledger {
+		t.Fatalf("a workspace edit lost its workspace reference: %q, %v", subject, err)
 	}
 
 	// HEAD matches the GET route but must not record a disclosure; GET on
@@ -90,10 +108,12 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 
 	// Object-shaped subjects are never accounts by equality with the login,
 	// and device bookkeeping produces no audit diff.
-	if f.value(`SELECT (NOT audit_subject_is_account('Veranstaltung bearbeitet','0c6e7f4e-9b1d-4b8f-a1d2-3f5e6a7b8c9d','0c6e7f4e-9b1d-4b8f-a1d2-3f5e6a7b8c9d',NULL)
-		AND NOT audit_subject_is_account('Nachdruck','42','42',NULL)
-		AND audit_subject_is_account('Eigenes Passwort geändert','kasse','kasse',NULL))::text`) != "true" {
-		t.Fatal("object-shaped subjects are classified as accounts")
+	if f.value(`SELECT (NOT audit_subject_is_account('Veranstaltung bearbeitet',$1,$1,NULL,$1::uuid)
+		AND NOT audit_subject_is_account('Decision explanation viewed','42','42',NULL,NULL)
+		AND audit_subject_is_account('Eigenes Passwort geändert','4711','4711',NULL,NULL)
+		AND audit_subject_is_account('Eigenes Passwort geändert',$2,$2,NULL,NULL)
+		AND audit_subject_is_account('Eigenes Passwort geändert','kasse','kasse',NULL,NULL))::text`, ledger, uuid()) != "true" {
+		t.Fatal("account subjects are not classified by the row's own data")
 	}
 	heartbeat, err := f.owner.Begin(ctx)
 	if err != nil {

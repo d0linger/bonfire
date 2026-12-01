@@ -138,7 +138,7 @@ const auditProjection = `WITH projected AS (
       WHEN a.action='Nachdruck' THEN ` + auditPrintSubject + `
       WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
       -- Rows sealed before migration 038 may still name a raw login.
-      WHEN audit_subject_is_account(a.action,a.subject,a.username,a.entity_type) THEN audit_actor_id(a.subject)
+      WHEN audit_subject_is_account(a.action,a.subject,a.username,a.entity_type,a.event) THEN audit_actor_id(a.subject)
       ELSE left(a.subject,256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
  CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN 'Device '||d.id::text
       WHEN a.username='service/system' THEN 'System' ELSE 'Server' END AS source,

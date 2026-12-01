@@ -92,11 +92,11 @@ var factorRequired = problem{401, "A second factor is required."}
 func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	// Bind the entire password/MFA exchange to the version checked before verification.
 	// A concurrent reset or session revocation cannot mint a fresh session afterwards.
-	tx, err := a.db.Begin(ctx)
+	tx, release, err := a.beginSignInTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer release()
 	var candidate, alias string
 	var revision int64
 	token, completing := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire-Challenge ")
@@ -219,11 +219,11 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	tx, err := a.db.Begin(ctx)
+	tx, release, err := a.beginSignInTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer release()
 	var u selfAccount
 	if _, _, ok := r.BasicAuth(); ok {
 		name, _, authErr := a.authenticate(ctx, tx, r)
