@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { admin, auditFixture, onlineClient } from "./local-api.mjs";
 
 const auditEvent = await auditFixture("2745-05-02");

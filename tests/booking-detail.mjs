@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { jsPDF } from "jspdf";
 import { admin, api, onlineClient } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";

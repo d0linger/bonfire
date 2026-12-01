@@ -1,5 +1,5 @@
 import { counted, pooledRevenue, eur, summary } from "./domain.js";
-import { esc } from "./workplace.js";
+import { described, esc } from "./workplace.js";
 
 const amount = (rows) => rows.reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
 const settlement = (r) =>
@@ -79,6 +79,9 @@ export function festivalStatement(rows) {
   return { cash, result, total, together };
 }
 
+// An amount that depends on a missing count is shown as outstanding, never as zero.
+const statementAmount = (value) =>
+  value == null ? '<span class="unknown">Count outstanding</span>' : esc(eur(value));
 export function festivalPanel(rows) {
   const f = festivalStatement(rows);
   const block = (title, lines) =>
@@ -88,18 +91,18 @@ export function festivalPanel(rows) {
     lines
       .map(
         (l) =>
-          '<details class="filter-box"><summary>' +
+          '<details class="statement-line"><summary><span class="statement-row"><span>' +
           esc(l.title) +
-          " · " +
-          (l.value == null ? "Count outstanding" : eur(l.value)) +
-          "</summary>" +
+          '</span><span class="num">' +
+          statementAmount(l.value) +
+          "</span></span></summary>" +
           (l.details
             .map(
               (r) =>
                 "<p>" +
                 esc(r.Data.Date) +
                 " · " +
-                esc(r.Data.Label) +
+                described(r) +
                 " · " +
                 eur(r.Data.Amount ?? 0) +
                 "</p>",
@@ -112,8 +115,10 @@ export function festivalPanel(rows) {
     "<section><h2>Event financial statement</h2>" +
     block("Cash", f.cash) +
     block("Event result", f.result) +
-    "<p><strong>Result · " +
-    (f.total == null ? "Count outstanding" : eur(f.total)) +
-    "</strong></p></section>"
+    '<p class="statement-total"><span>Result</span><span class="num' +
+    (f.total < 0 ? " negative" : "") +
+    '">' +
+    statementAmount(f.total) +
+    "</span></p></section>"
   );
 }

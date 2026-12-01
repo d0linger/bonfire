@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { api, admin, auth, basic } from "./local-api.mjs";
 const url = process.env.BONFIRE_URL;
 if (!url || !["127.0.0.1", "localhost"].includes(new URL(url).hostname))

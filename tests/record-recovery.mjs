@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { admin, api, onlineClient } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 

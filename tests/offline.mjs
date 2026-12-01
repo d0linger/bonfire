@@ -1,5 +1,5 @@
 import { testPassword } from "./test-password.mjs";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { api, admin, auth } from "./local-api.mjs";
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";

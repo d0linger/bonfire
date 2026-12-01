@@ -1,7 +1,8 @@
 import { cashSettlement, allocationFields, bindReceiptChoices } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { fiscalPicker } from "./fiscal-picker.js";
-import { closingChecklist, closingIssues } from "./closing.js";
+import { closingChecklist, closingIssues, closingVerdict } from "./closing.js";
+import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
@@ -33,6 +34,14 @@ import {
   walletTable,
   ledger,
   dat,
+  balanceStrip,
+  own,
+  described,
+  named,
+  describedText,
+  namedText,
+  appNamed,
+  outgoing,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
@@ -71,6 +80,7 @@ import {
   bookingDate,
   today,
   eur,
+  summary,
 } from "./domain.js";
 import {
   profiles,
@@ -78,12 +88,20 @@ import {
   snapshot,
   render as renderDocument,
 } from "./export.js";
+import { sourceText, startLanguage, verbatim } from "./i18n.js";
+// Texts are written in English below and shown in the chosen language.
+startLanguage();
 const article = document.querySelector("article"),
   nav = document.querySelector("nav"),
   notice = document.querySelector("#notice"),
   state = document.querySelector("#state");
-const option = (v, t) =>
-  '<option value="' + esc(v) + '">' + esc(t) + "</option>";
+// A list entry may say whose wording it is: true for a name the user chose,
+// which no language rewords, "lead" when only the statement before the first
+// middle dot is interface wording.
+const wording = (mine) =>
+  mine === "lead" ? ' data-wording="lead"' : mine ? ' translate="no"' : "";
+const option = (v, t, mine) =>
+  "<option" + wording(mine) + ' value="' + esc(v) + '">' + esc(t) + "</option>";
 const label = (t, c) => "<label>" + esc(t) + c + "</label>";
 const field = (n, t, type = "text", req = false, value = "") =>
   label(
@@ -105,10 +123,10 @@ const select = (n, t, choices, selected) =>
       esc(n) +
       '" aria-label="' + esc(t) + '">' +
       choices
-        .map(([v, l]) =>
+        .map(([v, l, mine]) =>
           selected !== undefined && v === selected
-            ? '<option selected value="' + esc(v) + '">' + esc(l) + "</option>"
-            : option(v, l),
+            ? "<option selected" + wording(mine) + ' value="' + esc(v) + '">' + esc(l) + "</option>"
+            : option(v, l, mine),
         )
         .join("") +
       "</select>",
@@ -121,20 +139,24 @@ const button = (act, t, secondary = false) =>
   '">' +
   esc(t) +
   "</button>";
-const form = (id, inner, submit, secondaryAction = "") =>
+const form = (id, inner, submit, secondaryAction = "", tone = "") =>
   '<form id="' +
   id +
   '"><div class="form">' +
   inner +
-  '</div><div class="actions"><button>' +
+  '</div><div class="actions"><button' +
+  (tone ? ' class="' + tone + '"' : "") +
+  ">" +
   esc(submit) +
   "</button>" +
   secondaryAction +
   "</div></form>";
 const panel = (t, c) => "<section><h2>" + esc(t) + "</h2>" + c + "</section>";
-function popupForm(id, title, fields, submitLabel) {
+function popupForm(id, title, fields, submitLabel, primary = false) {
   return (
-    '<button type="button" data-open-form="' +
+    '<button type="button"' +
+    (primary ? "" : ' class="secondary"') +
+    ' data-open-form="' +
     esc(id) +
     '" aria-haspopup="dialog">' +
     esc(title) +
@@ -147,6 +169,7 @@ const entryDialog = document.querySelector("#entry-dialog");
 let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
+  entryDialog.classList.remove("detail-drawer");
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
@@ -188,6 +211,7 @@ function openReasonEditor(trigger, title, subject, saveReason) {
 function closeEditor() {
   if (!entryDialog.open) return;
   entryDialog.close();
+  entryDialog.classList.remove("detail-drawer");
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
@@ -547,7 +571,9 @@ function choices(kinds, name) {
           ? [r.Data.Label, r.Data.Address, r.Data.Fields?.distinct]
               .filter(Boolean)
               .join(" · ")
-          : r.Data.Label,
+          : // Keeps a name inside a description the application wrote, such as "Bar settlement Nord".
+            describedText(r),
+        r.Kind === "contact",
       ]),
   ];
 }
@@ -583,7 +609,10 @@ async function loadSponsorChoices(form) {
     if (!form.isConnected) return;
     const available = new Set([...picker.options].map((opt) => opt.value));
     for (const { id, caption } of contacts) {
-      if (!available.has(id)) picker.add(new Option(caption, id));
+      if (available.has(id)) continue;
+      const entry = new Option(caption, id);
+      entry.translate = false;
+      picker.add(entry);
     }
     form
       .querySelector("[data-contact-filter]")
@@ -593,77 +622,275 @@ async function loadSponsorChoices(form) {
       entryDialog.querySelector(".entry-error").textContent = err.message;
   }
 }
-function table(list, editable = []) {
-  if (!list.length) return '<p class="muted">No entries.</p>';
+// The search term travels with the filter form; only the journal's own filters count here.
+const noEntries = () =>
+  filter || (isBookingList() && Object.keys(filterTitles).some((key) => journalFilters[key]))
+    ? '<div class="empty-state"><p class="muted">No entries.</p><p class="muted">Nothing in this workspace matches the search and filters.</p><button type="button" class="secondary" data-clear-filter="*">Clear all filters</button></div>'
+    : '<p class="muted">No entries.</p>';
+const entryType = (r) =>
+  esc(r.Data.Fields?.claimType === "invoice" ? "Outgoing invoice" : types[r.Kind]);
+function entryDescription(r) {
   return (
-    '<div class="list entry-list"><table><thead><tr><th>Date</th><th>Transaction</th><th>Description</th><th>Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    (!offlineEnabled && isBookingList() && monetary.has(r.Kind)
+      ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
+      : described(r)) +
+    (r.Kind === "expense" && r.Data.Fields?.issuer
+      ? " · " + own(r.Data.Fields.issuer)
+      : "") +
+    (r.Data.Retired ? " · Archived" : "") +
+    (r.Kind === "attachment"
+      ? r.Data.uploadPending
+        ? " · File on this device, upload pending"
+        : r.Data.File
+          ? " · File available"
+          : " · Metadata saved, file pending"
+      : "")
+  );
+}
+function table(list, editable = []) {
+  if (!list.length) return noEntries();
+  return (
+    '<div class="list entry-list"><table><thead><tr><th scope="col">Date</th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     list
       .map(
         (r) =>
           "<tr><td>" +
-          esc(r.Data.Date) +
+          dat(r.Data.Date) +
           "</td><td>" +
-          esc(
-            r.Data.Fields?.claimType === "invoice"
-              ? "Outgoing invoice"
-              : types[r.Kind],
-          ) +
+          entryType(r) +
           "</td><td>" +
-          (!offlineEnabled && isBookingList() && monetary.has(r.Kind)
-            ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + esc(r.Data.Label) + "</button>"
-            : esc(r.Data.Label)) +
-          (r.Kind === "expense" && r.Data.Fields?.issuer
-            ? " · " + esc(r.Data.Fields.issuer)
-            : "") +
-          (r.Data.Retired ? " · Archived" : "") +
-          (r.Kind === "attachment"
-            ? r.Data.uploadPending
-              ? " · File on this device, upload pending"
-              : r.Data.File
-                ? " · File available"
-                : " · Metadata saved, file pending"
-            : "") +
-          "</td><td>" +
+          entryDescription(r) +
+          '</td><td class="num">' +
           esc(flowAmount(r)) +
           '</td><td><div class="entry-actions">' +
-          (["sponsorship", "donation", "payment"].includes(r.Kind) &&
-          (r.Kind !== "donation" || s.role === "Admin" || s.donorAccess)
-            ? '<button type="button" class="secondary" data-record-document="' +
-              esc(r.ID) +
-              '">' +
-              {
-                donation: "Donation receipt",
-                sponsorship: "Invoice",
-                payment: "Confirm payment",
-              }[r.Kind] +
-              "</button>"
-            : "") +
-          (r.Kind === "attachment" && r.Data.File
-            ? '<button type="button" data-attachment="' +
-              esc(r.ID) +
-              '">Download file</button>'
-            : "") +
-          (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || s.role === "Admin")
-            ? '<button class="secondary" data-edit="' +
-              esc(r.ID) +
-              '">Edit</button>'
-            : "") +
-          (editable.includes(r.Kind) &&
-          s.role === "Admin" &&
-          !s.closed &&
-          !s.sealed &&
-          (r.Kind === "contact" ||
-            (r.Kind === "price" && r.Data.Status !== "Freigegeben"))
-            ? '<button type="button" class="secondary" data-lifecycle="' +
-              esc(r.ID) +
-              '">' +
-              (r.Data.Retired ? "Restore" : "Archive") +
-              "</button>"
-            : "") +
+          entryActions(r, editable) +
           "</div></td></tr>",
       )
       .join("") +
     "</tbody></table></div>"
+  );
+}
+// Contacts show what the directory is used for: the address for documents and open sponsorship.
+function contactsTable(list, editable = []) {
+  if (!list.length) return noEntries();
+  // One pass over the claims; a contact without any keeps empty cells.
+  const totals = new Map();
+  for (const c of sponsorshipStatus(rows())) {
+    const sum = totals.get(c.claim.Data.Contact) || { pledged: 0, open: 0 };
+    sum.pledged += c.claim.Data.Amount;
+    sum.open += c.outstanding;
+    totals.set(c.claim.Data.Contact, sum);
+  }
+  return (
+    '<div class="list entry-list contact-list"><table><thead><tr><th scope="col">Person or company</th><th scope="col">Address</th><th scope="col" class="num">Pledged or invoiced</th><th scope="col" class="num">Outstanding</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    list
+      .map((r) => {
+        const sum = totals.get(r.ID);
+        return (
+          "<tr><td>" +
+          entryDescription(r) +
+          "</td><td>" +
+          (r.Data.Address
+            ? own(r.Data.Address)
+            : '<span class="st warn">' + icon("TriangleAlert") + "Address missing</span>") +
+          '</td><td class="num" data-label="Pledged or invoiced">' +
+          (sum ? eur(sum.pledged) : "") +
+          '</td><td class="num" data-label="Outstanding">' +
+          (sum
+            ? sum.open > 0
+              ? '<span class="st warn">' + eur(sum.open) + "</span>"
+              : eur(sum.open)
+            : "") +
+          '</td><td><div class="entry-actions">' +
+          entryActions(r, editable) +
+          "</div></td></tr>"
+        );
+      })
+      .join("") +
+    "</tbody></table></div>"
+  );
+}
+let journalSort = "desc";
+const filterTitles = {
+  from: "From",
+  until: "To",
+  kind: "Transaction type",
+  category: "Category",
+  method: "Payment method",
+  account: "Account",
+  bar: "Bar",
+};
+function activeFilters() {
+  const active = filter ? [["filter", "Search: “" + verbatim(filter) + "”"]] : [];
+  if (!isBookingList()) return active;
+  const labels = new Map(rows().map((r) => [r.ID, r.Data.Label]));
+  for (const [key, title] of Object.entries(filterTitles)) {
+    const value = journalFilters[key];
+    if (!value) continue;
+    const text =
+      key === "kind"
+        ? types[value]
+        : key === "method"
+          ? financialLabel(value)
+          : key === "from" || key === "until"
+            ? dat(value)
+            : verbatim(labels.get(value) || value);
+    active.push([key, title + ": " + text]);
+  }
+  return active;
+}
+function filterChips() {
+  const active = activeFilters();
+  if (!active.length) return "";
+  return (
+    '<ul class="chips" aria-label="Active filters">' +
+    active
+      .map(
+        ([key, text]) =>
+          '<li><button type="button" class="chip" data-clear-filter="' +
+          key +
+          '" aria-label="Remove filter – ' +
+          esc(text) +
+          '">' +
+          esc(text) +
+          icon("X") +
+          "</button></li>",
+      )
+      .join("") +
+    '<li><button type="button" class="text-button" data-clear-filter="*">Clear all filters</button></li></ul>'
+  );
+}
+// The journal totals reuse summary(), the calculation behind the overview figures.
+function journalTable(list, editable = []) {
+  const kinds = recordKinds(page, !offlineEnabled),
+    all = rows().filter((r) => kinds.includes(r.Kind)).length,
+    totals = summary(list),
+    chips = filterChips();
+  const basis =
+    '<div class="journal-basis"><div><p><strong>' +
+    list.length +
+    (list.length === 1 ? " entry" : " entries") +
+    '</strong> <span class="muted">of ' +
+    all +
+    " in " +
+    esc(namedText(s.event)) +
+    (chips ? "" : " · no filters active") +
+    "</span></p>" +
+    chips +
+    '</div><div><p class="sums-caption">Totals of the entries shown</p><dl class="sums"><div><dt>Income</dt><dd>' +
+    eur(totals.receipts) +
+    "</dd></div><div><dt>Expenses</dt><dd>" +
+    eur(totals.paid) +
+    "</dd></div><div><dt>Net receipts</dt><dd" +
+    (totals.ear < 0 ? ' class="negative"' : "") +
+    ">" +
+    eur(totals.ear) +
+    "</dd></div></dl></div></div>";
+  if (!list.length) return basis + noEntries();
+  // An entry counts when summary() adds it to receipts or payments.
+  const inTotals = (r) => {
+    const effect = summary([r]);
+    return effect.receipts !== 0 || effect.paid !== 0;
+  };
+  const outside = list.some((r) => r.Data.Amount && !inTotals(r));
+  const order = new Map(list.map((r, i) => [r, i]));
+  const sorted = [...list].sort(
+    (a, b) =>
+      (a.Data.Date || "").localeCompare(b.Data.Date || "") ||
+      order.get(a) - order.get(b),
+  );
+  if (journalSort === "desc") sorted.reverse();
+  return (
+    basis +
+    '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
+    (journalSort === "desc" ? "descending" : "ascending") +
+    '"><button type="button" class="sort" data-act="journalSort" aria-label="Date, ' +
+    (journalSort === "desc" ? "newest first" : "oldest first") +
+    '. Reverse the order">Date' +
+    icon(journalSort === "desc" ? "ArrowDown" : "ArrowUp") +
+    '</button></th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col">Payment method</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    sorted
+      .map((r) => {
+        const amount = r.Data.Amount == null ? "" : flowAmount(r),
+          out = amount !== "" && outgoing(r),
+          counted = inTotals(r);
+        const cell = (shown) =>
+          '<td class="num amount' +
+          (counted ? "" : " outside-totals") +
+          '"' +
+          (shown && amount && !counted ? ' title="Not part of the totals"' : "") +
+          ">" +
+          (shown ? esc(amount) : "") +
+          // The note below the table explains the mark; colour alone would not say it.
+          (shown && amount && !counted ? '<span class="outside-mark">*</span>' : "") +
+          "</td>";
+        return (
+          "<tr><td>" +
+          dat(r.Data.Date) +
+          "</td><td>" +
+          entryType(r) +
+          "</td><td>" +
+          entryDescription(r) +
+          "</td><td>" +
+          esc(r.Data.Method ? financialLabel(r.Data.Method) : "") +
+          "</td>" +
+          cell(!out) +
+          cell(out) +
+          '<td><div class="entry-actions">' +
+          entryActions(r, editable) +
+          "</div></td></tr>"
+        );
+      })
+      .join("") +
+    '</tbody><tfoot><tr><th scope="row" colspan="4">Totals of the ' +
+    list.length +
+    (list.length === 1 ? " entry" : " entries") +
+    ' shown</th><td class="num">' +
+    eur(totals.receipts) +
+    '</td><td class="num">' +
+    eur(totals.paid) +
+    "</td><td></td></tr></tfoot></table></div>" +
+    (outside
+      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
+      : "")
+  );
+}
+function entryActions(r, editable) {
+  return (
+    (["sponsorship", "donation", "payment"].includes(r.Kind) &&
+    (r.Kind !== "donation" || s.role === "Admin" || s.donorAccess)
+      ? '<button type="button" class="secondary" data-record-document="' +
+        esc(r.ID) +
+        '">' +
+        {
+          donation: "Donation receipt",
+          sponsorship: "Invoice",
+          payment: "Confirm payment",
+        }[r.Kind] +
+        "</button>"
+      : "") +
+    (r.Kind === "attachment" && r.Data.File
+      ? '<button type="button" class="secondary" data-attachment="' +
+        esc(r.ID) +
+        '">Download file</button>'
+      : "") +
+    (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || s.role === "Admin")
+      ? '<button class="secondary" data-edit="' +
+        esc(r.ID) +
+        '">Edit</button>'
+      : "") +
+    (editable.includes(r.Kind) &&
+    s.role === "Admin" &&
+    !s.closed &&
+    !s.sealed &&
+    (r.Kind === "contact" ||
+      (r.Kind === "price" && r.Data.Status !== "Freigegeben"))
+      ? '<button type="button" class="secondary" data-lifecycle="' +
+        esc(r.ID) +
+        '">' +
+        (r.Data.Retired ? "Restore" : "Archive") +
+        "</button>"
+      : "")
   );
 }
 let readiness = [];
@@ -681,7 +908,7 @@ function incidentPanel() {
     .map(
       (d) =>
         "<p><strong>" +
-        esc(d.Name) +
+        own(d.Name) +
         "</strong> · " +
         esc(labels[d.IncidentState]) +
         " · Confirmed sequence " +
@@ -720,7 +947,7 @@ function incidentPanel() {
         select(
           "device",
           "Affected device",
-          choices.map((d) => [d.ID, d.Name]),
+          choices.map((d) => [d.ID, d.Name, true]),
         ) + field("reason", reason, "text", true),
         label,
       );
@@ -732,14 +959,14 @@ function copyForm() {
     "copy",
     "Copy event",
     "<p>Source <strong>" +
-      esc(s.event.Name) +
+      named(s.event) +
       "</strong></p>" +
       field("name", "New event name", "text", true) +
       (years.length
         ? select(
             "year",
             "Destination fiscal year",
-            years.filter((y) => !y.Closed).map((y) => [y.ID, y.Name]),
+            years.filter((y) => !y.Closed).map((y) => [y.ID, y.Name, true]),
             s.event.Year,
           )
         : "") +
@@ -772,7 +999,7 @@ function devicePage() {
       const cur = s.entries.find((r) => r.ID === c.Target);
       const sameName = c.Kind === "contact" && !cur && c.Base === 0;
       return panel(
-        "Conflict · " + c.Data.Label,
+        "Conflict · " + describedText(c),
         (sameName
           ? "<p>Review the new contact. If another person or company has the same name, explain how to distinguish them. Existing addresses are preserved.</p>"
           : "") +
@@ -781,11 +1008,11 @@ function devicePage() {
           " · Saved revision " +
           esc(cur?.Revision ?? 0) +
           "</p><p>Saved: " +
-          esc(cur?.Data.Label || "Missing") +
+          esc(cur?.Data.Label ? describedText(cur) : "Missing") +
           " · " +
           eur(cur?.Data.Amount) +
           "</p><p>Suggested: " +
-          esc(c.Data.Label) +
+          esc(describedText(c)) +
           " · " +
           eur(c.Data.Amount) +
           "</p><details><summary>View both versions</summary><pre>" +
@@ -839,7 +1066,7 @@ function devicePage() {
   return (
     (offlineEnabled
       ? "<p>" +
-        esc(s.user) +
+        own(s.user) +
         " · " +
         esc(s.role) +
         " · Device access expires " +
@@ -910,14 +1137,14 @@ function devicePage() {
               "<p>" +
               esc(r.at) +
               " · " +
-              esc(r.username) +
+              esc(verbatim(r.username)) +
               " · " +
               esc(r.action) +
-              (r.device ? "<br>Recording device " + esc(r.device) : "") +
+              (r.device ? "<br>Recording device " + esc(verbatim(r.device)) : "") +
               (r.local_time ? " · Device time " + esc(r.local_time) : "") +
               (r.source_device
                 ? " · Source device " +
-                  esc(r.source_device) +
+                  esc(verbatim(r.source_device)) +
                   " · Original revision " +
                   esc(r.base_revision)
                 : "") +
@@ -1027,7 +1254,7 @@ function formFields(k, countPhase = "") {
     f += label(
       "Invoice issuer",
       '<input name="field_issuer" list="expense-issuers" maxlength="200"><datalist id="expense-issuers">' +
-        issuers.map((v) => option(v, v)).join("") +
+        issuers.map((v) => option(v, v, true)).join("") +
         "</datalist>",
     );
   }
@@ -1095,7 +1322,7 @@ function formFields(k, countPhase = "") {
       (r) => r.Kind === "contact" && r.ID === edit.Data.Contact,
     );
     if (contact)
-      f += "<p>Linked contact: " + esc(contact.Data.Label) + "</p>";
+      f += "<p>Linked contact: " + esc(verbatim(contact.Data.Label)) + "</p>";
   }
   if (k === "organization")
     f +=
@@ -1275,7 +1502,7 @@ function formFields(k, countPhase = "") {
           .map((r) =>
             field(
               "alloc_" + r.ID,
-              r.Data.Label + " · maximum " + eur(r.Data.Amount),
+              describedText(r) + " · maximum " + eur(r.Data.Amount),
             ),
           )
           .join("") +
@@ -1365,8 +1592,8 @@ function formFields(k, countPhase = "") {
   else extra += field("Note", "Note / text snippet");
   if (isImportedBooking(edit))
     f = sourceDetails(edit, rows()) +
-      '<p class="booking-current">Current booking · ' + esc(edit.Data.Label) + ' · ' +
-      esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + esc(edit.Data.Category || "No category") + "</p>" + f;
+      '<p class="booking-current">Current booking · ' + described(edit) + ' · ' +
+      esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + (edit.Data.Category ? own(edit.Data.Category) : "No category") + "</p>" + f;
   if (extra)
     f +=
       '<details class="record-extra"><summary>' +
@@ -1414,7 +1641,7 @@ function journalFilterFields() {
       title,
       [...new Set(all.map((r) => r.Data[attr]).filter(Boolean))]
         .sort()
-        .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v)]),
+        .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]),
     ]),
   ]) {
     fields += label(
@@ -1424,8 +1651,10 @@ function journalFilterFields() {
         '"><option value="">All</option>' +
         values
           .map(
-            ([v, t]) =>
-              '<option value="' +
+            ([v, t, mine]) =>
+              "<option" +
+              wording(mine) +
+              ' value="' +
               esc(v) +
               '"' +
               (journalFilters[key] === v ? " selected" : "") +
@@ -1454,14 +1683,15 @@ function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
   lastBookingRow = row.ID;
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel()) + button("cancel", "Back to entries", true));
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel()) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
+  entryDialog.classList.add("detail-drawer");
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
   const empty = s.role === "Admin" ? "Not assigned" : "No allocations in your available events.";
   api("events/wallet-links?" + new URLSearchParams({event: s.event.ID, receipt: row.ID})).then(links => {
     if (!host.isConnected) return;
     host.textContent = links.length ? links.map(link =>
-      [link.EventName, link.WalletName, dat(link.Date), eur(link.Amount)].filter(Boolean).join(" · ")
+      [verbatim(link.EventName), verbatim(link.WalletName), dat(link.Date), eur(link.Amount)].filter(Boolean).join(" · ")
     ).join(" / ") : empty;
   }).catch(err => {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
@@ -1472,17 +1702,17 @@ function walletSettlementSummary(entries) {
   function actionRow(wallet) {
     const id = wallet?.ID || "";
     const a = cashSettlement(entries,id);
-    if (a.countedCash==null) return "<p>Opening and closing counts are needed to settle "+esc(wallet?.Data.Label || "all wallets")+".</p>";
-    const name=esc(wallet?.Data.Label || "All wallets");
+    if (a.countedCash==null) return "<p>Opening and closing counts are needed to settle "+esc(wallet?.Data.Label ? verbatim(wallet.Data.Label) : "all wallets")+".</p>";
+    const name=wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets";
     const key=esc(id || "settlement-total");
     const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
-    const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
+    const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
     const adjustment = a.countedCash - (a.closing.Amount - a.opening);
     const calculation = '<details><summary>How the count was calculated</summary><p>Closing count '+
       eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
       eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
-    return '<section><h3>'+name+'</h3><p>Counted takings '+eur(a.countedCash)+' · Linked cashbook receipts '+eur(a.linked)+' · Posted here '+eur(a.posting)+' · Remaining '+eur(a.remaining)+'</p>'+calculation+'<div class="actions">'+link+post+'</div></section>';
+    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+link+post+'</div></section>';
   }
   const actions = pooled
     ? actionRow(null)
@@ -1513,6 +1743,9 @@ function records() {
           .includes(filter.toLowerCase())),
   );
   let detail = "";
+  const moreFilters = isBookingList()
+    ? Object.keys(filterTitles).filter((key) => journalFilters[key]).length
+    : 0;
   if (isBookingList()) {
     const balances = new Map();
     for (const r of rows()) {
@@ -1527,7 +1760,7 @@ function records() {
     detail = [...balances]
       .map(
         ([name, balance]) =>
-          "<p>Provider balance " + esc(name) + " · " + eur(balance) + "</p>",
+          "<p>Provider balance " + esc(verbatim(name)) + " · " + eur(balance) + "</p>",
       )
       .join("");
   }
@@ -1537,7 +1770,7 @@ function records() {
       const originals = claims.flatMap((c) =>
         c.originals.map((doc) => [
           doc.id,
-          c.claim.Data.Label + " · No. " + doc.number,
+          describedText(c.claim) + " · No. " + doc.number,
         ]),
       );
       detail += panel(
@@ -1547,7 +1780,7 @@ function records() {
             .map(
               (c) =>
                 "<tr><td>" +
-                esc(c.claim.Data.Label) +
+                own(c.claim.Data.Label) +
                 "</td><td>" +
                 esc(c.pledge) +
                 "</td><td>" +
@@ -1606,6 +1839,8 @@ function records() {
             ["journal-period", "Bookings including reversals and replacements"],
           ]),
         "Analyze assigned events",
+        "",
+        "secondary",
       ) +
       globalRows
         .map(
@@ -1613,16 +1848,16 @@ function records() {
             "<p>" +
             esc(r.datum) +
             " · " +
-            esc(r.veranstaltung) +
+            esc(verbatim(r.veranstaltung)) +
             " · " +
-            esc(r.bezeichnung) +
+            esc(verbatim(r.bezeichnung)) +
             (r.revision
               ? " · " +
                 esc(r.richtung) +
                 " · Revision " +
                 esc(r.revision) +
                 " · " +
-                esc(r.akteur)
+                esc(verbatim(r.akteur))
               : "") +
             " · " +
             eur(r.cent) +
@@ -1709,7 +1944,7 @@ function records() {
         select(
           "to",
           "Receiving device",
-          (s.devices || []).filter((d) => !d.Sealed).map((d) => [d.ID, d.Name]),
+          (s.devices || []).filter((d) => !d.Sealed).map((d) => [d.ID, d.Name, true]),
         ) +
         select("status", "Handover", [
           ["Angeboten", "Offer handover"],
@@ -1726,41 +1961,46 @@ function records() {
       ? festivalPanel(rows()) + walletSettlementSummary(rows())
       : "") +
     (page === "Geldtaschen" ? walletSettlementSummary(rows()) : "") +
+    (page === "Journal" && !offlineEnabled ? balanceStrip(s.event, rows()) : "") +
     (page === "Perioden" ? '<section id="closing-records" tabindex="-1">' : "<section>") +
     panelHeading(
       "Entries",
       !offlineEnabled ? button("sync", "Refresh entries", true) : "",
     ) +
-    '<details class="filter-box"' +
-    (filter || Object.values(journalFilters).some(Boolean) ? " open" : "") +
-    "><summary>Filter entries</summary>" +
-    form(
-      "filter",
-      field(
-        "filter",
-        "Search by description or category",
-        "search",
-        false,
-        filter,
-      ) + (isBookingList() ? journalFilterFields() : ""),
-      "Filter",
-    ) +
-    "</details>" +
-    table(set, editableKinds()) +
+    '<form id="filter" class="tools" role="search">' +
+    '<label class="search">Search by description or category<input name="filter" type="search" value="' +
+    esc(filter) +
+    '"></label>' +
+    '<div class="actions"><button class="strong">Filter</button></div>' +
+    (isBookingList()
+      ? '<details class="filter-box"' +
+        (moreFilters ? " open" : "") +
+        "><summary>More filters" +
+        (moreFilters ? " (" + moreFilters + ")" : "") +
+        '</summary><div class="form">' +
+        journalFilterFields() +
+        "</div></details>"
+      : "") +
+    "</form>" +
+    (isBookingList()
+      ? journalTable(set, editableKinds())
+      : page === "Kontakte"
+        ? contactsTable(set, editableKinds())
+        : table(set, editableKinds())) +
     detail +
     "</section>"
   );
 }
+// The fields scroll inside .form-body so the action bar stays reachable without covering a control.
 function recordForm(countPhase = "") {
-  return form(
-    "record",
-    formFields(kind, countPhase),
-    edit
-      ? "Save correction"
-      : offlineEnabled
-        ? "Save locally"
-        : "Save",
-    button("cancel", "Cancel", true),
+  return (
+    '<form id="record"><div class="form-body"><div class="form">' +
+    formFields(kind, countPhase) +
+    '</div></div><div class="actions"><button>' +
+    (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
+    "</button>" +
+    button("cancel", "Cancel", true) +
+    "</div></form>"
   );
 }
 function entryLabel(page) {
@@ -1895,7 +2135,7 @@ function openRecord(trigger, item = null) {
     item
       ? types[kind] + " correct"
       : walletKind
-        ? trigger.textContent
+        ? sourceText(trigger)
         : entryLabel(page),
     recordForm(countPhase),
     (offlineEnabled
@@ -2118,7 +2358,7 @@ function addYearCarryChoice(manual) {
       preview.innerHTML =
         select("source", "Source in prior year", [
           ["", "Select an option"],
-          ...sourceOptions,
+          ...[...sourceOptions].map(([id, text]) => [id, text, true]),
         ]) + '<div class="year-carry-preview"></div>';
       const picker = preview.querySelector("select");
       if (workspace.General && sourceOptions.size === 1)
@@ -2152,11 +2392,11 @@ function addYearCarryChoice(manual) {
                   workspace.Accounts
                     ? select(
                         "account:" + l.Account,
-                        l.Label + " · " + eur(l.Amount) + " → Destination account",
+                        verbatim(l.Label) + " · " + eur(l.Amount) + " → Destination account",
                         targetAccounts,
                       )
                     : lines.length > 1
-                      ? "<p>" + esc(l.Label) + " · " + eur(l.Amount) + "</p>"
+                      ? "<p>" + own(l.Label) + " · " + eur(l.Amount) + "</p>"
                       : "",
                 )
                 .join("") +
@@ -2238,7 +2478,7 @@ function donationPanel() {
           (h) =>
             "<li>" +
             esc(
-              h.at + " · " + h.actor + " · " + financialLabel(h.status) + " · " + h.evidence,
+              h.at + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence),
             ) +
             "</li>",
         )
@@ -2290,7 +2530,7 @@ function exchange() {
         ],
         ...periods.map((r) => [
           r.ID,
-          r.Data.Label + " · " + r.Data.Date + " to " + r.Data.To,
+          verbatim(r.Data.Label) + " · " + r.Data.Date + " to " + r.Data.To,
         ]),
       ]) +
         '<div class="actions">' +
@@ -2341,11 +2581,11 @@ function exchange() {
                       "<tr>" +
                       [
                         importRole,
-                        r.sheet ? r.sheet + "!" + r.cell : r.row,
+                        r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
                         r.date || "Pending",
                         r.yearOrigin || "Source date",
                         r.cached != null
-                          ? r.raw +
+                          ? verbatim(r.raw) +
                             " · Cache " +
                             (r.cached || "missing") +
                             (r.calculatedCent != null
@@ -2354,9 +2594,12 @@ function exchange() {
                             (r.differenceCent
                               ? " · Difference " + eur(r.differenceCent)
                               : "")
-                          : (r.raw ??
-                            (r.amount == null ? "Pending" : String(r.amount))),
-                        r.label,
+                          : r.raw != null
+                            ? verbatim(r.raw)
+                            : r.amount == null
+                              ? "Pending"
+                              : String(r.amount),
+                        verbatim(r.label),
                         types[r.kind] || "Allocation pending",
                         eur(r.amount),
                         r.status,
@@ -2375,9 +2618,9 @@ function exchange() {
                     "Individually reviewed row",
                     [["", "Select a source row"], ...imported.map((r, i) => [
                       i,
-                      (r.sheet ? r.sheet + "!" + r.cell : r.row) +
+                      (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) +
                         " · " +
-                        r.label,
+                        verbatim(r.label),
                     ])],
                   ) +
                     select("kind", "Booking type", [
@@ -2420,7 +2663,7 @@ function installStudio() {
   const proof = document.createElement("section");
   proof.className = "proof";
   proof.innerHTML =
-    '<h2>Print preview</h2><p id="proof-status">Select a profile and transaction to review the draft.</p><div id="proof-sheet"></div>' +
+    '<h2>Print preview</h2><p id="proof-status">Select a profile and transaction to review the draft.</p><div id="proof-sheet" translate="no"></div>' +
     button("docProof", "Refresh preview", true);
   studio.append(proof);
   document
@@ -2527,7 +2770,7 @@ async function openRecordDocument(trigger) {
     const key = esc(existing.ID);
     openEditor(
       trigger,
-      existing.Data.Label + " · No. " + existing.Data.Number,
+      describedText(existing) + " · No. " + existing.Data.Number,
       '<div class="actions">' +
         ["PDF", "DOCX"]
           .map(
@@ -2557,10 +2800,10 @@ async function openRecordDocument(trigger) {
     '" value="' +
     esc(String(value)) +
     '">';
-  const name = trigger.textContent;
+  const name = sourceText(trigger);
   const content =
     "<p>" +
-    esc(row.Data.Label) +
+    described(row) +
     " · " +
     esc(row.Data.Date) +
     " · <strong>" +
@@ -2572,7 +2815,7 @@ async function openRecordDocument(trigger) {
     hidden("version", "active") +
     hidden("format", writableWorkspace() ? "Original" : "PDF") +
     (i === 12 && !writableWorkspace() ? refs("recipient", "Recipient", ["contact"]) : "") +
-    '<div class="document-preview" data-receipt-preview></div>';
+    '<div class="document-preview" data-receipt-preview translate="no"></div>';
   openEditor(
     trigger,
     name,
@@ -2590,8 +2833,8 @@ async function openRecordDocument(trigger) {
     const vals = Object.fromEntries(new FormData(f)),
       snap = snapshot(i, s, rows(), vals);
     f.querySelector("[data-receipt-preview]").textContent = [
-      ...(snap.tables?.address || []),
-      snap.tables?.intro || snap.title,
+      ...(snap.tables?.address || []).map(verbatim),
+      verbatim(snap.tables?.intro || snap.title),
     ].join(" · ");
   };
   f.addEventListener("change", preview);
@@ -2621,9 +2864,10 @@ async function libraryDialog(trigger) {
   const releases = [...list, ...builtin],
     opts = releases.map((t) => [
       String(t.id),
-      t.source +
+      // The built-in layouts carry interface names; an uploaded layout is named by its author.
+      (String(t.id).startsWith("standard-") ? t.source : verbatim(t.source)) +
         " · " +
-        t.label +
+        (String(t.id).startsWith("standard-") ? t.label : verbatim(t.label)) +
         " · " +
         (t.revision ? "Version " + t.revision : "Standard"),
     ]);
@@ -2637,8 +2881,8 @@ async function libraryDialog(trigger) {
       "plan",
     ]) +
     "<p>Destination · " +
-    esc(s.event.Name) +
-    '</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof></div>';
+    named(s.event) +
+    '</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof translate="no"></div>';
   openEditor(
     trigger,
     "Template library",
@@ -2762,7 +3006,7 @@ function docs() {
           .filter((r) => r.Kind === "donation" && r.Data.Contact)
           .map((r) =>
             label(
-              r.Data.Label,
+              describedText(r),
               '<input type="checkbox" name="recipients" value="' +
                 esc(r.ID) +
                 '">',
@@ -2770,6 +3014,8 @@ function docs() {
           )
           .join(""),
         "Download selected letters as ZIP",
+        "",
+        "secondary",
       ),
     ) +
     panel(
@@ -2783,12 +3029,12 @@ function docs() {
           .map(
             (r) =>
               '<p class="actions"><span>' +
-              esc(r.Data.Label) +
+              described(r) +
               " · " +
               r.Data.Number +
-              '</span><button data-file="' +
+              '</span><button class="secondary" data-file="' +
               esc(r.ID) +
-              '" data-format="PDF">PDF</button><button data-file="' +
+              '" data-format="PDF">PDF</button><button class="secondary" data-file="' +
               esc(r.ID) +
               '" data-format="DOCX">DOCX</button></p>',
           )
@@ -2844,8 +3090,9 @@ function docs() {
                 ? "Save draft locally"
                 : "Use draft for this session",
               (s.role === "Admin"
-                ? '<button data-release="true">Approve version</button>'
+                ? '<button class="secondary" data-release="true">Approve version</button>'
                 : "") + button("draftProof", "View changes", true),
+              "strong",
             ) +
             form(
               "wordLayout",
@@ -2854,6 +3101,8 @@ function docs() {
                 '<input type="file" name="file" accept=".docx" required>',
               ),
               "Use Word layout as draft letter",
+              "",
+              "secondary",
             ) +
             (s.drafts?.[profileID(6)]?.File
               ? "<p>Word layout available in the draft</p>"
@@ -2865,6 +3114,8 @@ function docs() {
                 '<input type="file" name="file" accept=".docx" required>',
               ),
               "Use text and fields",
+              "",
+              "secondary",
             ) +
             (s.role === "Admin"
               ? form(
@@ -2874,6 +3125,8 @@ function docs() {
                     '<input type="file" name="file" accept=".pdf" required>',
                   ),
                   "Prepare A6 form",
+                  "",
+                  "secondary",
                 )
               : ""),
         )
@@ -2889,7 +3142,7 @@ function preparePanel() {
           select(
             "event",
             "Event",
-            events.filter((e) => !e.Closed).map((e) => [e.ID, e.Name]),
+            events.filter((e) => !e.Closed).map((e) => [e.ID, namedText(e)]),
           ) +
             field("name", "Device name", "text", true) +
             (onlineUser?.role === "Read"
@@ -2940,6 +3193,7 @@ function yearForm() {
     "Create fiscal year",
     yearFields(),
     "Save fiscal year",
+    true,
   );
 }
 function yearSetup() {
@@ -2959,7 +3213,7 @@ function yearSetup() {
                 '<div class="fiscal-year-row"><button type="button" class="secondary" data-year="' +
                 esc(y.ID) +
                 '">' +
-                esc(y.Name) +
+                own(y.Name) +
                 "</button><span>" +
                 dat(y.Starts) +
                 " – " +
@@ -2969,7 +3223,7 @@ function yearSetup() {
                   ? '<button type="button" class="secondary" data-year-edit="' +
                     esc(y.ID) +
                     '" aria-haspopup="dialog" aria-label="Edit fiscal year ' +
-                    esc(y.Name) +
+                    esc(verbatim(y.Name)) +
                     '">Edit</button>'
                   : "") +
                 "</div>",
@@ -2991,12 +3245,12 @@ function yearSetup() {
                   select(
                     "Event",
                     "Workspace",
-                    old.map((e) => [e.ID, e.Name]),
+                    old.map((e) => [e.ID, namedText(e)]),
                   ) +
                     select(
                       "Year",
                       "Fiscal year",
-                      years.map((y) => [y.ID, y.Name]),
+                      years.map((y) => [y.ID, verbatim(y.Name)]),
                     ),
                   "Assign fiscal year",
                 )
@@ -3025,6 +3279,7 @@ function eventForm() {
         ["ja", "On"],
       ]),
     "Save event",
+    true,
   );
 }
 async function openEventCleanup(trigger, workspace, message = "") {
@@ -3049,13 +3304,14 @@ async function openEventCleanup(trigger, workspace, message = "") {
     ]
       .filter(Boolean)
       .join(" · "),
+    "lead",
   ]);
   const fields = items.length
     ? select("Target", "Entry", choices) +
       select("Destination", "Action or destination", [
         ["", "Choose an option"],
         ["remove", "Remove entry or reverse booking"],
-        ...targets.map((e) => [e.ID, "Move to " + e.Name]),
+        ...targets.map((e) => [e.ID, "Move to " + namedText(e)]),
       ]) +
       '<div class="form cleanup-mapping" hidden></div>' +
       field("Reason", "Reason", "text", true)
@@ -3067,7 +3323,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
     : "This event is empty. Delete it from the fiscal year?";
   openEditor(
     trigger,
-    workspace.Name,
+    namedText(workspace),
     (message ? '<p role="status">' + esc(message) + "</p>" : "") +
       "<p>" +
       esc(description) +
@@ -3157,7 +3413,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
                   ["", "Choose an option"],
                   ...rows
                     .filter((r) => kinds.includes(r.Kind))
-                    .map((r) => [r.ID, r.Label]),
+                    .map((r) => [r.ID, r.Label, true]),
                 ]),
               )
               .join("");
@@ -3193,7 +3449,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
         page = "Veranstaltungsliste";
         show();
         closeEditor();
-        notice.textContent = workspace.Name + " was deleted.";
+        notice.textContent = namedText(workspace) + " was deleted.";
         return;
       }
       const values = Object.fromEntries(new FormData(editor));
@@ -3215,7 +3471,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
       await openEventCleanup(
         trigger,
         workspace,
-        item.Label + (removing ? " was removed." : " was moved."),
+        verbatim(item.Label) + (removing ? " was removed." : " was moved."),
       );
     });
   });
@@ -3224,14 +3480,20 @@ function closingControls() {
   if (offlineEnabled || s.role !== "Admin") return "";
   const year = s.event.General && !!s.event.Year;
   if (!year && s.yearClosed) return "";
-  const title = year
-    ? "Fiscal year"
-    : s.event.General
-      ? "Cashbook"
-      : "Event";
-  const name = year ? fiscalYear().Name : s.event.Name;
+  const name = year ? verbatim(fiscalYear().Name) : namedText(s.event);
   const closed = year ? s.yearClosed : s.closed;
-  const verb = closed ? "Reopen" : "Close";
+  // Each wording is spelled out so that it can be translated as a whole.
+  const title = closed
+    ? year
+      ? "Reopen fiscal year"
+      : s.event.General
+        ? "Reopen cashbook"
+        : "Reopen event"
+    : year
+      ? "Close fiscal year"
+      : s.event.General
+        ? "Close cashbook"
+        : "Close event";
   const description = closed
     ? year
       ? "The general cashbook will be unlocked. Closed events can then be reopened individually."
@@ -3245,7 +3507,7 @@ function closingControls() {
       : "") +
     popupForm(
       "scope-closure",
-      verb + " " + title.toLowerCase(),
+      title,
       "<p>" +
         esc(name) +
         " · " +
@@ -3266,7 +3528,8 @@ function closingControls() {
             ? "Geschäftsjahr abschließen"
             : "Abschluss") +
         '">',
-      verb + " " + title.toLowerCase(),
+      title,
+      !closed && page === "Perioden",
     ) +
     (year && !closed && s.closed
       ? popupForm(
@@ -3296,7 +3559,7 @@ function eventListRow(e) {
     '<li class="event-row"><div class="event-info"><button type="button" class="event-name" data-space="' +
     esc(e.ID) +
     '">' +
-    esc(e.Name) +
+    named(e) +
     '</button><span class="event-date">' +
     icon("CalendarDays") +
     date +
@@ -3337,7 +3600,7 @@ async function showEventsOfYear() {
     pageHead(
       "Events",
       fiscalYear()
-        ? "Fiscal year " + fiscalYear().Name
+        ? "Fiscal year " + verbatim(fiscalYear().Name)
         : "Existing workspaces",
       fiscalYear() && !fiscalYear().Closed && onlineUser.role === "Admin"
         ? eventForm()
@@ -3373,13 +3636,13 @@ function defaultLedger(spaces) {
 }
 function workspaceLabel() {
   const label = s.event.General
-    ? s.event.Name
-    : "Event · " + s.event.Name;
+    ? namedText(s.event)
+    : "Event · " + namedText(s.event);
   return (
     label +
     " · " +
     (fiscalYear()
-      ? "Fiscal year " + fiscalYear().Name
+      ? "Fiscal year " + verbatim(fiscalYear().Name)
       : "No fiscal year assigned")
   );
 }
@@ -3463,7 +3726,7 @@ function onlineAdmin() {
               select(
                 "Event",
                 "Event",
-                events.map((e) => [e.ID, e.Name]),
+                events.map((e) => [e.ID, e.Name, !appNamed(e)]),
               ),
             "Create user",
           ),
@@ -3477,7 +3740,7 @@ function onlineAdmin() {
               select(
                 "Event",
                 "Event",
-                events.map((e) => [e.ID, e.Name]),
+                events.map((e) => [e.ID, e.Name, !appNamed(e)]),
               ) +
               select("Action", "Access", [
                 ["grant", "Assign"],
@@ -3551,7 +3814,7 @@ function authSurface() {
     title = useRecoveryCode ? "Enter recovery code" : "Verify sign-in";
     content =
       '<p class="auth-hint">' +
-      esc(loginIdentity) +
+      own(loginIdentity) +
       "</p>" +
       form(
         "loginFactor",
@@ -3702,9 +3965,13 @@ function paintConnection() {
         ? "Server online"
         : "Server unavailable";
   const network = document.querySelector("#connection");
+  // The narrowest phones show the wording only when there is something to act on.
+  network.classList.toggle("steady", online || (navigator.onLine && serverReachable === null));
   network.innerHTML =
     icon(online ? "Laptop" : "WifiOff") +
+    '<span class="connection-state">' +
     esc(status) +
+    "</span>" +
     (s && offlineEnabled
       ? '<span class="connection-queue">' + s.ops.length + " pending</span>"
       : "");
@@ -3748,7 +4015,7 @@ function shell() {
     ? rows().find((r) => r.Kind === "organization")?.Data
     : onlineData?.entries.find((r) => r.Kind === "organization")?.Data;
   document.querySelector("#crumb").textContent =
-    (org?.Label || "Fire Brigade Finance") +
+    (org?.Label ? verbatim(org.Label) : "Fire Brigade Finance") +
     "   /   " +
     (active
       ? page === "Einrichtung"
@@ -3772,7 +4039,7 @@ function shell() {
       ? select(
           "workspace",
           "Workspace",
-          events.map((e) => [e.ID, e.Name]),
+          events.map((e) => [e.ID, e.Name, !appNamed(e)]),
         )
       : "";
   if (!offlineEnabled && logged) {
@@ -3851,8 +4118,8 @@ function onlineView() {
         : moduleList(page, list);
   return (
     pageHead(
-      isEvent ? e.Name : titleOf(page),
-      pageDescriptions[page] || e.Name,
+      isEvent ? namedText(e) : titleOf(page),
+      pageDescriptions[page] || namedText(e),
       e.Closed
         ? ""
         : route(
@@ -3913,7 +4180,7 @@ async function openWalletPicker(trigger) {
   const selectable = wallets.some((wallet) => wallet.Active && !wallet.Used);
   const fields = walletPicker(wallets) + '<div class="catalog-confirm"></div>';
   openEditor(trigger, "Add from wallet list",
-    '<p class="booking-target">Event <strong>' + esc(event.Name) + '</strong></p>' +
+    '<p class="booking-target">Event <strong>' + named(event) + '</strong></p>' +
     (selectable ? form("assign-wallets", fields, "Add selected wallets", button("cancel", "Cancel", true))
       : fields + '<div class="actions">' + route("Wallet list", "Open wallet list") + button("cancel", "Close", true) + "</div>"));
   if (selectable) entryDialog.querySelector("form").dataset.event = event.ID;
@@ -3924,7 +4191,7 @@ async function openBalances(trigger) {
   );
   openEditor(
     trigger,
-    "Account reconciliation · " + fiscalYear().Name,
+    "Account reconciliation · " + verbatim(fiscalYear().Name),
     balanceTable(balanceItems, s.yearClosed),
   );
 }
@@ -4026,7 +4293,7 @@ function show() {
               '<button type="button" class="secondary" data-space="' +
               esc(e.ID) +
               '">' +
-              esc(e.Name) +
+              named(e) +
               "</button>",
           )
           .join(" ") +
@@ -4045,7 +4312,7 @@ function show() {
     return;
   }
   state.textContent =
-    s.event.Name +
+    namedText(s.event) +
     "   /   " +
     (s.closed
       ? "Closed"
@@ -4098,15 +4365,15 @@ function show() {
       : pageHead(
           isEvent
             ? offlineEnabled
-              ? s.event.Name
+              ? namedText(s.event)
               : onlineEventTabs.find(([key]) => key === page)?.[1] ||
-                s.event.Name
+                namedText(s.event)
             : titleOf(page),
           isOnlineEventPage()
-            ? s.event.Name
-            : pageDescriptions[page] || s.event.Name,
+            ? namedText(s.event)
+            : pageDescriptions[page] || namedText(s.event),
           page !== "Geldtaschen" && editableKinds().length
-            ? button("focusEntry", entryLabel(page))
+            ? button("focusEntry", entryLabel(page), page === "Perioden")
             : "",
         ) +
         (isEvent
@@ -4173,9 +4440,17 @@ function show() {
   }
   if (checks) {
     const event = s.event;
+    // The verdict speaks about the balances in the table above it, so it uses the same ones.
+    const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
     api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(issues => {
       if (!checks.isConnected) return;
       checks.innerHTML = closingIssues(issues, event, events, s.role);
+      const verdict = article.querySelector("#closing-verdict");
+      if (verdict) {
+        verdict.innerHTML = closingVerdict(issues, balance);
+        verdict.classList.toggle("ok", !issues.length);
+        verdict.hidden = false;
+      }
       if (closingReturn?.restore && closingReturn.workspace === event.ID) {
         const target = [...checks.querySelectorAll("[data-closing-issue]")].find(el => el.dataset.closingIssue === closingReturn.issue);
         (target || article.querySelector("#closing-title"))?.focus();
@@ -4290,7 +4565,7 @@ async function submit(f) {
     if (result.overlaps?.length) {
       f.dataset.overlapSelection = selection;
       f.querySelector(".catalog-confirm").innerHTML = '<label><input type="checkbox" name="confirmOverlap"> Add these wallets despite the date overlap</label>';
-      throw Error("Already allocated to another event on these dates: " + result.overlaps.map((w) => w.Name).join(", ") + ".");
+      throw Error("Already allocated to another event on these dates: " + result.overlaps.map((w) => verbatim(w.Name)).join(", ") + ".");
     }
     await sync();
   }
@@ -5444,7 +5719,7 @@ document.addEventListener("submit", (e) => {
     const inEditor = entryDialog.contains(e.target);
     if (inEditor) entryDialog.querySelector(".entry-error").replaceChildren();
     const saveButton = inEditor && e.target.id === "record" && e.submitter;
-    const label = saveButton?.textContent;
+    const label = saveButton ? sourceText(saveButton) : "";
     if (saveButton) {
       lockRecordForm(e.target, true);
       saveButton.textContent = "Saving…";
@@ -5458,7 +5733,7 @@ document.addEventListener("submit", (e) => {
         saveButton.textContent = label;
         lockRecordForm(e.target, unconfirmedWrites.has(entryDialog.dataset.recordWorkspace));
         const status = entryDialog.querySelector(".entry-status");
-        if (status?.textContent === "Saving…") status.textContent = "";
+        if (status && sourceText(status) === "Saving…") status.textContent = "";
       }
     }
   });
@@ -5620,6 +5895,36 @@ document.addEventListener("click", (e) => {
   )
     return;
   if (busy) return;
+  if (b.dataset.clearFilter) {
+    const key = b.dataset.clearFilter;
+    if (key === "*") {
+      filter = "";
+      journalFilters = {};
+    } else if (key === "filter") filter = "";
+    else journalFilters = { ...journalFilters, [key]: "" };
+    lastBookingRow = "";
+    show();
+    article.querySelector("#filter [name=filter]")?.focus();
+    return;
+  }
+  if (b.dataset.act === "journalSort") {
+    journalSort = journalSort === "desc" ? "asc" : "desc";
+    // Reordering redraws the page; what is typed into the filter form but not applied yet stays.
+    const drafted = article.querySelector("#filter");
+    const draft = drafted ? [...new FormData(drafted)] : [];
+    const expanded = drafted?.querySelector("details")?.open;
+    show();
+    const form = article.querySelector("#filter");
+    for (const [name, value] of draft) {
+      const field = form?.elements.namedItem(name);
+      if (field && "value" in field) field.value = value;
+    }
+    // An active filter opens the further filters on redraw; a person who closed them keeps them closed.
+    const further = form?.querySelector("details");
+    if (further && expanded !== undefined) further.open = expanded;
+    article.querySelector('[data-act="journalSort"]')?.focus();
+    return;
+  }
   if (b.dataset.decision) {
     action(() => toggleDecision(b, api));
     return;
@@ -5655,7 +5960,7 @@ document.addEventListener("click", (e) => {
       }
       openEditor(
         b,
-        "Link treasury account · " + master.Name,
+        "Link treasury account · " + verbatim(master.Name),
         form(
           "fire-link",
           select(
@@ -5664,6 +5969,7 @@ document.addEventListener("click", (e) => {
             spaces.map((e) => [
               e.ID,
               (years.find((y) => y.ID === e.Year)?.Name || "") + " · " + e.Name,
+              !appNamed(e),
             ]),
           ) + select("Local", "Local account", []),
           "Assign",
@@ -5676,7 +5982,7 @@ document.addEventListener("click", (e) => {
           option("", "Create workspace account") +
           accountCatalog.locals
             .filter((l) => l.Event === f.elements.Event.value && !l.Master)
-            .map((l) => option(l.ID, l.Name))
+            .map((l) => option(l.ID, l.Name, true))
             .join("");
       };
       f.elements.Event.onchange = refresh;
@@ -5712,8 +6018,8 @@ document.addEventListener("click", (e) => {
     if (b.dataset.balanceLines) {
       openEditor(
         b,
-        v.Name,
-        balanceLines(v) +
+        verbatim(v.Name),
+        balanceLines(v, allSpaces) +
           '<button type="button" data-act="yearBalances">Back to account reconciliation</button>',
       );
       return;
@@ -5721,7 +6027,7 @@ document.addEventListener("click", (e) => {
     const val = (n) => (n == null ? "" : (n / 100).toFixed(2));
     openEditor(
       b,
-      "Fiscal year balances · " + v.Name,
+      "Fiscal year balances · " + verbatim(v.Name),
       form(
         "fire-count",
         select("Action", "Opening balance", [
@@ -5777,7 +6083,7 @@ document.addEventListener("click", (e) => {
   }
   if (b.closest(".admin-console")) return;
   if (b.dataset.openForm) {
-    openEditor(b, b.textContent, b.nextElementSibling.innerHTML);
+    openEditor(b, sourceText(b), b.nextElementSibling.innerHTML);
     return;
   }
   if (b.dataset.act === "sourceQuestion") {
@@ -5938,7 +6244,7 @@ document.addEventListener("click", (e) => {
       if (offlineEnabled || s.event.General || page !== "Geldtaschen") return;
       const event = s.event, entries = rows();
       openEditor(b, "Bulk wallet entry",
-        '<p class="booking-target">Event <strong>' + esc(event.Name) + '</strong></p>' +
+        '<p class="booking-target">Event <strong>' + named(event) + '</strong></p>' +
         form("bulk-wallets", bulkWalletFields(event, entries, defaultDay(event), select, field),
           "Save wallet entries", button("cancel", "Cancel", true)));
       bindWalletBatch(entryDialog.querySelector("form"), event, entries, onlineUser.user);
@@ -5996,7 +6302,7 @@ document.addEventListener("click", (e) => {
       openReasonEditor(
         b,
         row.Data.Retired ? "Restore entry" : "Archive entry",
-        row.Data.Label,
+        describedText(row),
         async (reason) => {
           if (reason.length < 3) throw Error("Enter a reason.");
           await queue(
@@ -6025,9 +6331,9 @@ document.addEventListener("click", (e) => {
       const wallet=selected==="settlement-total" ? "" : selected;
       const state=cashSettlement(rows(),wallet);
       if(state.countedCash==null || (state.countedCash<0 && !(b.dataset.linkWallet && state.linked>0))) throw Error("Review the counts first.");
-      const walletName=rows().find(r=>r.ID===wallet)?.Data.Label || "All wallets";
+      const walletLabel=rows().find(r=>r.ID===wallet)?.Data.Label, walletName=walletLabel ? own(walletLabel) : "All wallets";
       const countStatus=state.closing?.Status==="Bestätigt" ? "Confirmed closing count" : "Closing count has not been confirmed";
-      const context='<p>'+esc(s.event.Name)+' · '+esc(walletName)+' · '+countStatus+'</p><p>Counted takings '+eur(state.countedCash)+' · Linked '+eur(state.linked)+' · Posted '+eur(state.posting)+' · Remaining '+eur(state.remaining)+'</p>';
+      const context='<p>'+named(s.event)+' · '+walletName+' · '+countStatus+'</p><p>Counted takings '+eur(state.countedCash)+' · Linked '+eur(state.linked)+' · Posted '+eur(state.posting)+' · Remaining '+eur(state.remaining)+'</p>';
       if (b.dataset.linkWallet) {
         const eventID=s.event.ID;
         const fetchReceipts=(search,page=0)=>api("events/wallet-links?"+new URLSearchParams({event:eventID,wallet,search,page}));
@@ -6361,7 +6667,7 @@ async function tryAutoSync() {
       if (page === "Übersicht") show();
     } catch {
       state.textContent =
-        s.event.Name + " · Local copy, server sync pending";
+        namedText(s.event) + " · Local copy, server sync pending";
     }
   })();
   try {
@@ -6389,6 +6695,16 @@ if (!saved) {
   }
 }
 show();
+
+// On narrow screens the navigation opens below the bar, however many lines the bar takes.
+const topbar = document.querySelector(".topbar");
+if (topbar && "ResizeObserver" in window)
+  new ResizeObserver(() =>
+    document.documentElement.style.setProperty(
+      "--bar-height",
+      topbar.getBoundingClientRect().height + "px",
+    ),
+  ).observe(topbar);
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {
   const open = document.body.classList.toggle("menu-open");

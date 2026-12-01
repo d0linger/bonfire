@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { totp as code } from "./totp.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { api, admin, basic } from "./local-api.mjs";
 
 const base = process.env.BONFIRE_URL;

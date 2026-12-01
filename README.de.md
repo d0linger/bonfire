@@ -14,10 +14,15 @@
 
 ![BONFIRE-Anmeldung im Hellmodus](docs/login-light.png)
 
+![Kassenbuch mit Buchbestand, Suche, Filtern und Summen, synthetische Buchungen](docs/cashbook-light.png)
+
+<img src="docs/cashbook-mobile.png" width="320" alt="Kassenbuch am Handy, synthetische Buchungen">
+
 ## Features
 
 ### Kassenalltag der beiden Kassiere
 
+- Die Oberfläche erscheint auf Deutsch. Die Sprachschaltfläche neben dem Hell-Dunkel-Umschalter wechselt zu Englisch und zurück; der Browser merkt sich die Wahl. Eigene Bezeichnungen, Namen und erzeugte Dokumente bleiben unverändert.
 - Im **Kassenbuch** oder unter **Veranstaltung → Zahlungen & Kosten** bei einer Ausgabe Rechnungssteller und Einkaufszweck erfassen. Im Filter findet die Suche auch den Rechnungssteller. Die zentrale Kontaktpflege führt Straße und Hausnummer sowie PLZ und Ort. Bestehende Anschriften lassen sich weiterhin verwenden.
 - Unter **Verwaltung → Feuerwehrkonten** legt ein Admin Handkassa, Bank- und Sparkonten an und ordnet ihnen die jeweiligen Konten der Arbeitsbereiche zu. Bei aktivierter Kontozuordnung erscheinen sie im Buchungsdialog. **Kassenbuch → Abschluss → Kontenabgleich** zeigt die Bewegungen je Konto und den Abgleich mit Kassensturz oder Kontoauszug. Unter **Bestände erfassen** lässt sich der bestätigte Vorjahresstand als Anfang übernehmen.
 - Unter **Geldtaschen** erscheint der Wechselgeldbedarf aus Plänen und erfassten Anfangsbeständen. Bei **Zahlungen & Kosten → Bargeld an Gast auszahlen** Geldtasche, Terminal-Verrechnungskonto und Anbieter wählen. Die spätere Anbieterauszahlung auf das Bankkonto und eine Gebühr getrennt erfassen. **Veranstaltung → Abschluss → Festabrechnung** verbindet die Zählungen mit Vorverkauf, bezahlten Forderungen, Spenden und Kosten. Jede Ergebniszeile zeigt ihre Quellen.
@@ -142,6 +147,6 @@ Die [Betriebsanleitung](docs/BETRIEB.md) beschreibt Rollen, Sicherungsprüfung u
 
 Der Browserclient sendet Buchungen über das Go-Backend an PostgreSQL. Beim Abgleich serialisiert eine Zeilensperre die Vorgänge derselben Veranstaltung. Der Server prüft Gerätefolge, Operationsidentität, Digest, erwartete Revision und fachliche Grenzen. Eine ID mit geändertem Inhalt wird abgelehnt. Gleich hohe Beträge verschiedener Vorgänge behalten eigene Identitäten.
 
-Die produktbezogene Marke kommt ausschließlich aus `lucide@1.17.0` (Flame), mit dokumentierten Farben, Abmessungen und Strichstärke 1,7. Der Build erzeugt das transparente SVG und Raster-Icons in 32, 192 und 512 Pixeln. SHA-256 des SVG ist `f12b47ae30d1c088420b3407eae7ad912218208440d851c8c848772ec7f46119`. Die Wortmarke nutzt die übergebenen HTML-Schriftparameter. Renderer und Marke werden lokal gebündelt.
+Die produktbezogene Marke kommt ausschließlich aus `lucide@1.17.0` (Flame), mit dokumentierten Farben, Abmessungen und Strichstärke 1,7. Der Build erzeugt das transparente SVG und Raster-Icons in 32, 192 und 512 Pixeln. SHA-256 des SVG ist `f12b47ae30d1c088420b3407eae7ad912218208440d851c8c848772ec7f46119`. Die Wortmarke nutzt die übergebenen HTML-Schriftparameter. Renderer und Marke werden lokal gebündelt. Die Oberfläche verwendet IBM Plex Sans (SIL Open Font License 1.1) aus `@fontsource/ibm-plex-sans`, ebenfalls lokal gebündelt. Farben, Schrift und Komponenten beschreibt der [Designabgleich](docs/DESIGNABGLEICH.md).
 
 Die installierte PWA benötigt für die Finanzfunktionen ein erreichbares Backend. Offline-Erfassung, automatische Nachbuchung und Offline-Belegausgabe sind zurückgestellt.
