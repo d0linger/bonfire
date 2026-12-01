@@ -2166,6 +2166,13 @@ body.auth-screen {
     background: var(--nav) var(--stripe) left bottom / 100% 3px no-repeat;
     color: #f7f7f1;
   }
+  /* The page's focus colour is too dark on the anthracite bar; the navigation's lighter one reads there. */
+  .topbar :is(button, a, summary):focus-visible {
+    outline-color: #9cc2ff;
+  }
+  .auth-screen .topbar :is(button, a, summary):focus-visible {
+    outline-color: var(--focus);
+  }
   .topbar #crumb {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -2600,4 +2607,8 @@ body.auth-screen {
   .ui-icon {
     transition: transform 0.12s ease;
   }
+}
+/* A contact's street and locality are stored on two lines and shown that way. */
+.contact-list td:nth-child(2) [translate="no"] {
+  white-space: pre-line;
 }

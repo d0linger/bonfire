@@ -124,7 +124,10 @@ function editFields(action, user, events) {
       roles
         .map(
           (role) =>
-            "<option" +
+            // The value is fixed: the text of an entry follows the language, what is saved must not.
+            '<option value="' +
+            role +
+            '"' +
             (role === (user?.Role || "Write") ? " selected" : "") +
             ">" +
             role +

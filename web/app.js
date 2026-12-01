@@ -3845,7 +3845,7 @@ function authSurface() {
       label(
         "Email or username",
         '<input name="user" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" value="' +
-          own(loginIdentity) +
+          esc(loginIdentity) +
           '" required>',
       ) +
         label(
@@ -5919,7 +5919,9 @@ document.addEventListener("click", (e) => {
       const field = form?.elements.namedItem(name);
       if (field && "value" in field) field.value = value;
     }
-    if (expanded && form?.querySelector("details")) form.querySelector("details").open = true;
+    // An active filter opens the further filters on redraw; a person who closed them keeps them closed.
+    const further = form?.querySelector("details");
+    if (further && expanded !== undefined) further.open = expanded;
     article.querySelector('[data-act="journalSort"]')?.focus();
     return;
   }

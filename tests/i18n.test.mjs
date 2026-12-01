@@ -134,6 +134,7 @@ test("a name framed by verbatim stays as written inside translated wording", () 
   assert.equal(unframed("Move to Cash"), "Move to Cash");
   assert.equal(verbatim(""), "");
   assert.equal(verbatim(null), "");
+  assert.equal(verbatim(undefined), "");
   assert.equal(verbatim(12), "⁢12⁣");
   // A frame character inside a name cannot end the frame early.
   assert.equal(shown("Move to " + verbatim("Ca⁣sh")), "Nach Cash verschieben");

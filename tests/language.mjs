@@ -58,6 +58,8 @@ try {
           } else {
             for (const attribute of node.attributes) if (frame.test(attribute.value)) left.push(attribute.name + "=" + attribute.value);
             if (typeof node.value === "string" && frame.test(node.value)) left.push("value of " + node.name);
+            // Without a value attribute a list entry would submit its text, which follows the language.
+            if (node.tagName === "OPTION" && !node.hasAttribute("value")) left.push("option without a value: " + node.textContent);
           }
         }
         return left;
@@ -217,6 +219,15 @@ try {
   await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
   await marker.click();
   await page.getByText("Keine Einträge.", { exact: true }).waitFor();
+
+  // The role list reads German and still submits the roles the server knows.
+  await page.evaluate(() => document.querySelector('[data-page="Benutzer"]').click());
+  await page.locator('[data-account-action="create"]').click();
+  const roles = page.locator('dialog[open] select[name="Role"] option');
+  assert.deepEqual(await roles.evaluateAll((options) => options.map((option) => option.value)), ["Admin", "Write", "Read"]);
+  assert.deepEqual(await roles.allInnerTexts(), ["Admin", "Schreiben", "Lesen"]);
+  await unframed("German account form");
+  await page.locator("dialog[open] [data-account-cancel]").click();
 
   assert.deepEqual(errors, []);
   console.log("PASS German by default, language switch in place, stored choice and untouched descriptions");
