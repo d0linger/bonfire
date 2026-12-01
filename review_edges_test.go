@@ -365,6 +365,29 @@ func TestBackupEnvironmentPolicy(t *testing.T) {
 
 // The tools get a private copy of the root certificate as pgx loaded it at
 // start; replacing the configured file afterwards changes nothing for them.
+// The pin directory check compares whole path elements of absolute paths.
+func TestWithinDirComparesWholeElements(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "state", "tls")
+	t.Chdir(base)
+	for _, c := range []struct {
+		path   string
+		inside bool
+	}{
+		{filepath.Join(dir, "root.crt"), true},
+		{filepath.Join(dir, "..ca.pem"), true},
+		{dir, true},
+		{filepath.Join("state", "tls", "operator-ca.pem"), true},
+		{filepath.Join(base, "state", "ca.pem"), false},
+		{filepath.Join(base, "state", "tls2", "ca.pem"), false},
+		{filepath.Join("state", "ca.pem"), false},
+	} {
+		if got := withinDir(dir, c.path); got != c.inside {
+			t.Errorf("withinDir(%q) = %v, want %v", c.path, got, c.inside)
+		}
+	}
+}
+
 func TestBackupRootIsPinnedAtStart(t *testing.T) {
 	files := t.TempDir()
 	ca, _ := writeSyntheticPEM(t, files, "ca.pem", "ca.key")

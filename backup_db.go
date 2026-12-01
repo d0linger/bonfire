@@ -801,7 +801,7 @@ func pinBackupRoot(cfg *pgx.ConnConfig, env []string, dir string) ([]string, err
 			continue
 		}
 		// The copy must stay apart from what the operator configures.
-		if rel, err := filepath.Rel(dir, root); err == nil && !strings.HasPrefix(rel, "..") {
+		if withinDir(dir, root) {
 			return nil, errors.New("PGSSLROOTCERT must name a file outside the backup worker's own tls directory.")
 		}
 		raw, err := os.ReadFile(root) // #nosec G304 G703 -- the operator's own PGSSLROOTCERT, not request input
@@ -811,6 +811,9 @@ func pinBackupRoot(cfg *pgx.ConnConfig, env []string, dir string) ([]string, err
 		// A fresh private directory on every start: nothing an earlier start
 		// left (a file, a symbolic link, other permissions) is reused.
 		if err = os.RemoveAll(dir); err != nil {
+			return nil, err
+		}
+		if err = os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 			return nil, err
 		}
 		if err = os.Mkdir(dir, 0o700); err != nil {
@@ -826,6 +829,44 @@ func pinBackupRoot(cfg *pgx.ConnConfig, env []string, dir string) ([]string, err
 		out[i] = "PGSSLROOTCERT=" + pinned
 	}
 	return out, nil
+}
+
+// withinDir reports whether path lies inside dir, or cannot be shown to lie
+// outside it. Both are compared as absolute paths with symbolic links in
+// their existing part resolved, and ".." counts only as a whole element.
+func withinDir(dir, path string) bool {
+	resolve := func(p string) (string, error) {
+		p, err := filepath.Abs(p)
+		if err != nil {
+			return "", err
+		}
+		// Resolve the deepest existing ancestor and append the rest.
+		rest := ""
+		for {
+			if resolved, err := filepath.EvalSymlinks(p); err == nil {
+				return filepath.Join(resolved, rest), nil
+			}
+			parent := filepath.Dir(p)
+			if parent == p {
+				return filepath.Join(p, rest), nil
+			}
+			rest = filepath.Join(filepath.Base(p), rest)
+			p = parent
+		}
+	}
+	d, err := resolve(dir)
+	if err != nil {
+		return true
+	}
+	q, err := resolve(path)
+	if err != nil {
+		return true
+	}
+	rel, err := filepath.Rel(d, q)
+	if err != nil {
+		return false // another volume
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // backupAppRoles are the application's database roles. A restore needs both
