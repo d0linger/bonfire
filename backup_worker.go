@@ -628,12 +628,21 @@ func (b *backupWorker) retryPendingSwap() {
 	if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); os.IsNotExist(err) {
 		return
 	}
+	// Reserve the job slot like a job does, so a command meanwhile is refused
+	// at once instead of being accepted and then failing on the recovery
+	// lock. mu is not held during recovery, because adoption takes it.
 	b.mu.Lock()
-	active := b.active
-	b.mu.Unlock()
-	if active {
+	if b.active {
+		b.mu.Unlock()
 		return
 	}
+	b.active = true
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.active = false
+		b.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(b.service, 30*time.Second)
 	defer cancel()
 	c, err := b.connect(ctx, "postgres")

@@ -327,6 +327,9 @@ func (f *transactionFixture) checkBackupDB() {
 		j.Effective = []scheduleChange{receipt}
 		writeJournal(j)
 		w.retryPendingSwap()
+		if w.active {
+			t.Fatal("the recovery kept its job reservation")
+		}
 		_, statErr := os.Stat(path)
 		if len(w.state.PendingEffective) != 1 || unconfirmed == os.IsNotExist(statErr) {
 			t.Fatalf("a tick did not finish the pending journal: %d receipts, %v", len(w.state.PendingEffective), statErr)
