@@ -25,7 +25,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # A release build takes nothing from a cache that another run filled.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -78,10 +81,14 @@ jobs:
       REPOSITORY: ${{ needs.build.outputs.registry }}/bonfire-${{ matrix.target }}
       DIGEST: ${{ needs.build.outputs[matrix.target] }}
     steps:
+      # The scanner and the attestations read the registry sign-in from here,
+      # so the token is offered to ghcr.io only.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify the scanner, gate the candidate digest and list its contents
-        env:
-          TRIVY_USERNAME: ${{ github.actor }}
-          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -92,14 +99,10 @@ jobs:
           "$RUNNER_TEMP/trivy" image --image-src remote --format cyclonedx --output sbom.json "$REPOSITORY@$DIGEST"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sbom-${{ matrix.target }}-${{ github.sha }}
+          # The container inspection of the same run already uploads sbom-<target>-<commit>.
+          name: release-sbom-${{ matrix.target }}-${{ github.sha }}
           path: sbom.json
           if-no-files-found: error
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Sign build provenance for the candidate digest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -131,6 +134,8 @@ jobs:
       packages: write
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
