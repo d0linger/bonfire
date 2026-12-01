@@ -157,7 +157,9 @@ func (b *backupWorker) recordEffectiveSchedules(actor string) {
 			b.state.PendingEffective = append(b.state.PendingEffective, change)
 		}
 	}
-	if err := b.persist(); err != nil {
+	// errBackupStatePublished: the journal is written, only the directory
+	// sync is unconfirmed; delivery can go ahead and stays idempotent.
+	if err := b.persist(); err != nil && !errors.Is(err, errBackupStatePublished) {
 		log.Print("Could not journal the effective backup schedules after the restore")
 		return
 	}

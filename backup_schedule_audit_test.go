@@ -149,10 +149,21 @@ func TestEffectiveSchedulesAfterRestoreAreRetried(t *testing.T) {
 		t.Fatalf("an undelivered receipt was not journaled: %v", err)
 	}
 	request := saved.PendingEffective[0].ID
-	if err = b.deliverScheduleAudit(t.Context()); err != nil {
+	err = b.deliverScheduleAudit(t.Context())
+	if err != nil && !errors.Is(err, errBackupStatePublished) {
 		t.Fatal(err)
 	}
-	if len(b.state.PendingEffective) != 0 || f.value("SELECT count(*)::text FROM audit WHERE request_id=$1 AND entity_type='backup_schedule'", request) != "1" {
+	if f.value("SELECT count(*)::text FROM audit WHERE request_id=$1 AND entity_type='backup_schedule'", request) != "1" {
 		t.Fatal("the journaled receipt was not delivered")
+	}
+	if errors.Is(err, errBackupStatePublished) {
+		// Windows cannot confirm a directory sync: the receipt stays journaled
+		// and is delivered again idempotently.
+		if len(b.state.PendingEffective) != 1 {
+			t.Fatal("an unconfirmed journal update dropped the receipt")
+		}
+		t.Log("Host cannot confirm directory fsync; verified delivery and the retained journal")
+	} else if len(b.state.PendingEffective) != 0 {
+		t.Fatal("a delivered receipt is still journaled")
 	}
 }
