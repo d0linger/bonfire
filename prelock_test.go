@@ -209,6 +209,19 @@ func TestAdminRecoveryRemovesPasskeys(t *testing.T) {
 	}
 }
 
+// The lock bound always leaves part of any pool of two or more connections
+// free, whatever pool_max_conns sets.
+func TestLockSlotsLeavePoolCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		pool int32
+		want int
+	}{{1, 1}, {2, 1}, {3, 1}, {4, 2}, {8, 4}, {10, 5}} {
+		if got := lockSlotCount(tc.pool); got != tc.want || (tc.pool >= 2 && got >= int(tc.pool)) {
+			t.Errorf("pool %d: %d lock slots, want %d", tc.pool, got, tc.want)
+		}
+	}
+}
+
 // A sign-in waiting for another sign-in's account lock holds a connection
 // only within the small lock bound. Beyond it, sign-ins are refused at once,
 // and the pool keeps serving other requests while the bounded ones wait.
@@ -223,7 +236,11 @@ func TestSignInLockWaitsAreBounded(t *testing.T) {
 	if _, err = holder.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
+	// Explicit bounds keep the test independent of the host's CPU count (the
+	// fixture pool size): every attempt hashes, two may wait for the lock.
 	const attempts = 6
+	a.verificationSlots = make(chan struct{}, attempts)
+	a.lockSlots = make(chan struct{}, 2)
 	results := make(chan error, attempts)
 	for i := range attempts {
 		go func() {

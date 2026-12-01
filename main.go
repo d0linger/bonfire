@@ -199,6 +199,13 @@ func (a *app) resetAttemptWindow() {
 	}
 }
 
+// lockSlotCount bounds the sign-ins that may wait for an account lock to half
+// of the pool, so the other half keeps serving every other request. A pool of
+// a single connection has nothing to keep free and gets one slot.
+func lockSlotCount(poolSize int32) int {
+	return max(1, int(poolSize)/2)
+}
+
 // authenticate verifies a session or Basic credentials and returns the account and role.
 func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (string, string, error) {
 	name, role, _, err := a.authenticateDigest(ctx, db, r)
@@ -280,8 +287,8 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 		return "", "", basicProof{}, deny
 	}
 	// Phase 2 holds a connection and may wait for another sign-in of the
-	// same account. lockSlots, smaller than the pool, bounds such waits so
-	// they never take every connection; a full bound refuses at once.
+	// same account. lockSlots (half the pool, see lockSlotCount) bounds such
+	// waits so they never take every connection; a full bound refuses at once.
 	// Basic authentication can consume a recovery code, so verification, the
 	// account lock and its audit actor stay on one transaction until commit.
 	tx, callerOwnsTx := db.(pgx.Tx)
@@ -682,7 +689,7 @@ func main() {
 		log.Print("Decision explanations are unavailable: the bonfire_disclosure database role cannot connect. Run migrate with this version and allow that role in the database authentication.")
 	}
 	cancelPing()
-	a := &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 8), lockSlots: make(chan struct{}, 4)}
+	a := &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 8), lockSlots: make(chan struct{}, lockSlotCount(db.Config().MaxConns))}
 	mux := http.NewServeMux()
 	a.registerBackup(mux)
 	a.registerUsers(mux)

@@ -148,7 +148,7 @@ func newTxFixture(t *testing.T) *transactionFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(disclosure.Close)
-	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4), lockSlots: make(chan struct{}, 2)}, cookie: cookie}
+	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4), lockSlots: make(chan struct{}, lockSlotCount(db.Config().MaxConns))}, cookie: cookie}
 }
 
 func (f *transactionFixture) request(ctx context.Context, fn endpoint, path string, body any) (any, error) {
