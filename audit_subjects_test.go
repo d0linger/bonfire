@@ -69,15 +69,56 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 		t.Fatalf("an account subject was not pseudonymized on insert: %q, %v", subject, err)
 	}
 
-	// HEAD matches the GET route but must not record a disclosure.
-	decision := f.value("SELECT coalesce(max(audit_id),0)::text FROM decision_evidence")
+	// HEAD matches the GET route but must not record a disclosure; GET on
+	// the same decision returns it and records exactly one receipt.
+	explanation := "Synthetic decision " + secret()
+	decision := f.value(`WITH d AS (SELECT record_audit_decision($1::uuid,'leitung','Test decision · Sensitive detail withheld.','subject-test',$2))
+		SELECT max(e.audit_id)::text FROM d, decision_evidence e WHERE e.explanation=$2`, ledger, explanation)
 	disclosures := func() string {
-		return f.value("SELECT count(*)::text FROM audit WHERE action='Decision explanation viewed'")
+		return f.value("SELECT count(*)::text FROM audit WHERE action='Decision explanation viewed' AND subject=$1", decision)
 	}
-	before := disclosures()
 	head := httptest.NewRequestWithContext(ctx, http.MethodHead, "/api/admin/audit/decision?id="+decision, nil)
 	head.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
-	if _, err = a.adminDecision(ctx, httptest.NewRecorder(), head); err != (problem{405, "Open the decision with GET."}) || disclosures() != before {
-		t.Fatalf("HEAD returned %v and changed the disclosures from %s to %s", err, before, disclosures())
+	if _, err = a.adminDecision(ctx, httptest.NewRecorder(), head); err != (problem{405, "Open the decision with GET."}) || disclosures() != "0" {
+		t.Fatalf("HEAD returned %v and left %s disclosures", err, disclosures())
+	}
+	got, err := f.request(ctx, a.adminDecision, "/api/admin/audit/decision?id="+decision, nil)
+	if err != nil || got.(map[string]string)["explanation"] != explanation || disclosures() != "1" {
+		t.Fatalf("GET returned %v (%v) with %s disclosures", got, err, disclosures())
+	}
+
+	// Object-shaped subjects are never accounts by equality with the login,
+	// and device bookkeeping produces no audit diff.
+	if f.value(`SELECT (NOT audit_subject_is_account('Veranstaltung bearbeitet','0c6e7f4e-9b1d-4b8f-a1d2-3f5e6a7b8c9d','0c6e7f4e-9b1d-4b8f-a1d2-3f5e6a7b8c9d',NULL)
+		AND NOT audit_subject_is_account('Nachdruck','42','42',NULL)
+		AND audit_subject_is_account('Eigenes Passwort geändert','kasse','kasse',NULL))::text`) != "true" {
+		t.Fatal("object-shaped subjects are classified as accounts")
+	}
+	heartbeat, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer heartbeat.Rollback(ctx)
+	device := uuid()
+	diffs := func() string {
+		var n string
+		if err := heartbeat.QueryRow(ctx, "SELECT count(*)::text FROM audit WHERE entity_type='devices' AND action='UPDATE' AND event=$1", ledger).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err = heartbeat.Exec(ctx, "INSERT INTO devices(id,username,event,name,secret,expires) VALUES($1,'leitung',$2,'Heartbeat device',''::bytea,now()+interval '1 day')", device, ledger); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = heartbeat.Exec(ctx, "UPDATE devices SET last_seen=clock_timestamp(),last_seq=last_seq+1 WHERE id=$1", device); err != nil || diffs() != "0" {
+		t.Fatalf("a heartbeat produced an audit diff (%v)", err)
+	}
+	var changes string
+	if _, err = heartbeat.Exec(ctx, "UPDATE devices SET sealed=true,last_seen=clock_timestamp(),last_seq=last_seq+1 WHERE id=$1", device); err != nil {
+		t.Fatal(err)
+	}
+	if err = heartbeat.QueryRow(ctx, "SELECT changes::text FROM audit WHERE entity_type='devices' AND action='UPDATE' AND event=$1", ledger).Scan(&changes); err != nil ||
+		!strings.Contains(changes, `"sealed"`) || strings.Contains(changes, "last_seen") || strings.Contains(changes, "last_seq") {
+		t.Fatalf("sealing recorded %q (%v), want only the lifecycle change", changes, err)
 	}
 }

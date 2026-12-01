@@ -69,20 +69,27 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 		if err := json.Unmarshal(durable, &b.state); err != nil {
 			t.Fatal(err)
 		}
-		if errors.Is(err, errBackupStatePublished) {
+		pending := b.state.PendingSchedule
+		delivered := b.deliverScheduleAudit(t.Context())
+		if errors.Is(delivered, errBackupStatePublished) {
 			// Windows can expose the journal while declining to fsync a directory.
-			// Exercise SQL replay directly; delivery must keep this journal pending.
-			if err := b.writeScheduleAudit(t.Context(), b.state.PendingSchedule); err != nil {
+			// Delivery must then keep this receipt pending; replay its SQL directly.
+			if b.state.PendingSchedule == nil || b.state.PendingSchedule.ID != pending.ID {
+				t.Fatal("unconfirmed delivery dropped its pending receipt")
+			}
+			if err := b.writeScheduleAudit(t.Context(), pending); err != nil {
 				t.Fatal(err)
 			}
+			err = delivered
 			continue
 		}
-		if err := b.deliverScheduleAudit(t.Context()); err != nil {
-			t.Fatal(err)
+		if delivered != nil {
+			t.Fatal(delivered)
 		}
 		if b.state.PendingSchedule != nil {
 			t.Fatal("acknowledged receipt still pending")
 		}
+		err = nil // the final log reports the delivery result
 	}
 	got := f.value(`SELECT count(*)::text FROM audit WHERE request_id=$1 AND username='service/operator' AND action='UPDATE'
 		AND entity_type='backup_schedule' AND subject='local' AND changes='{"cron":{"old_value":"0 2 * * *","new_value":"0 4 * * *"}}'::jsonb`, request)
@@ -99,6 +106,9 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 		if errors.Is(err, errBackupStatePublished) {
 			// As above: without a confirmed directory fsync the journal stays
 			// pending, so exercise the SQL delivery directly.
+			if b.state.PendingSchedule == nil || b.state.PendingSchedule.ID != legacy.ID {
+				t.Fatal("unconfirmed delivery dropped the legacy receipt")
+			}
 			err = b.writeScheduleAudit(t.Context(), &legacy)
 		}
 		if err != nil {

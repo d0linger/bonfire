@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -69,7 +70,14 @@ func loginName(value string) string {
 // a new or renamed sign-in, so audit rows stay attributable.
 var reservedLogins = map[string]bool{"system": true, "operator": true, "leitung": true}
 
-func reservedLogin(name string) bool { return reservedLogins[strings.ToLower(name)] }
+// reservedLogin also refuses new logins shaped like object references (only
+// digits, such as a decision ID, or a UUID, such as a workspace), so an
+// audit subject can never be mistaken for an account by its spelling.
+func reservedLogin(name string) bool {
+	return reservedLogins[strings.ToLower(name)] || objectShapedLogin.MatchString(name)
+}
+
+var objectShapedLogin = regexp.MustCompile(`^([0-9]+|(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 
 func validLoginName(name string) bool {
 	if !strings.Contains(name, "@") {

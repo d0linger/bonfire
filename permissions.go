@@ -2,10 +2,23 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 )
+
+// disclosurePassword derives the bonfire_disclosure password from the
+// runtime password. PostgreSQL keeps only SCRAM verifiers of both, so SQL run
+// through the runtime connection cannot obtain it, while migrate and the app
+// derive it from the secret they already hold.
+func disclosurePassword(runtime string) string {
+	mac := hmac.New(sha256.New, []byte(runtime))
+	mac.Write([]byte("bonfire disclosure role v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
 
 func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
 	password := os.Getenv("BONFIRE_RUNTIME_PASSWORD")
@@ -29,6 +42,17 @@ func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	if _, err = tx.Exec(ctx, sql); err != nil {
 		return errors.New("Could not set the runtime password.")
+	}
+	// Decision explanations are disclosed only through this role, which can
+	// do nothing but call the disclosure function.
+	if _, err = tx.Exec(ctx, "DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='bonfire_disclosure') THEN CREATE ROLE bonfire_disclosure LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT; END IF; END $$"); err != nil {
+		return err
+	}
+	if err = tx.QueryRow(ctx, "SELECT format('ALTER ROLE bonfire_disclosure PASSWORD %L',$1::text)", disclosurePassword(password)).Scan(&sql); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, sql); err != nil {
+		return errors.New("Could not set the disclosure password.")
 	}
 	if _, err = tx.Exec(ctx, runtimeGrants); err != nil {
 		return err
@@ -66,6 +90,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT DELETE ON sessions,recovery_codes,grants_event TO bonfire_runtime;
  REVOKE SELECT ON decision_evidence FROM bonfire_runtime;
  GRANT SELECT(audit_id) ON decision_evidence TO bonfire_runtime;
- GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) TO bonfire_runtime;
+ REVOKE EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) FROM bonfire_runtime;
+ GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) TO bonfire_disclosure;
  REVOKE ALL ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) FROM PUBLIC;
  GRANT EXECUTE ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) TO bonfire_runtime;`

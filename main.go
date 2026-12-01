@@ -38,6 +38,7 @@ type app struct {
 	mu                sync.Mutex
 	attempts          map[string]int
 	loginLimits       *pgxpool.Pool
+	disclosure        *pgxpool.Pool
 	verificationSlots chan struct{}
 	reset             time.Time
 }
@@ -228,12 +229,21 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	if !ok || !validLoginName(name) || len(pw) > 72 {
 		return "", "", basicProof{}, deny
 	}
+	// A slot bounds concurrent password hashing. It is released before the
+	// request can wait for an account lock, so waiters never hold slots.
 	select {
 	case a.verificationSlots <- struct{}{}:
-		defer func() { <-a.verificationSlots }()
 	default:
 		return "", "", basicProof{}, problem{429, "Sign-in is busy. Try again shortly."}
 	}
+	slotHeld := true
+	releaseSlot := func() {
+		if slotHeld {
+			slotHeld = false
+			<-a.verificationSlots
+		}
+	}
+	defer releaseSlot()
 	// Basic authentication can consume a recovery code. Keep verification, the
 	// account lock and its audit actor on the same connection until commit.
 	tx, callerOwnsTx := db.(pgx.Tx)
@@ -274,7 +284,9 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 			return "", "", basicProof{}, err
 		}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
+	passwordOK := bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) == nil
+	releaseSlot()
+	if !passwordOK || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
 		return "", "", basicProof{}, deny
 	}
 	// Lock the account only after the password matched. The second factor
@@ -644,7 +656,17 @@ func main() {
 		log.Fatal("Could not initialize login rate limits")
 	}
 	defer loginLimits.Close()
-	a := &app{db: db, loginLimits: loginLimits, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 8)}
+	// Decision explanations are read only through the dedicated role.
+	disclosureConfig := db.Config()
+	disclosureConfig.MaxConns = 2
+	disclosureConfig.ConnConfig.User = "bonfire_disclosure"
+	disclosureConfig.ConnConfig.Password = disclosurePassword(db.Config().ConnConfig.Password)
+	disclosure, err := pgxpool.NewWithConfig(ctx, disclosureConfig)
+	if err != nil {
+		log.Fatal("Could not initialize decision disclosure")
+	}
+	defer disclosure.Close()
+	a := &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 8)}
 	mux := http.NewServeMux()
 	a.registerBackup(mux)
 	a.registerUsers(mux)

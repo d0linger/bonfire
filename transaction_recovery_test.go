@@ -139,7 +139,16 @@ func newTxFixture(t *testing.T) *transactionFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(loginLimits.Close)
-	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
+	disclosureConfig := db.Config()
+	disclosureConfig.MaxConns = 2
+	disclosureConfig.ConnConfig.User = "bonfire_disclosure"
+	disclosureConfig.ConnConfig.Password = disclosurePassword(os.Getenv("BONFIRE_RUNTIME_PASSWORD"))
+	disclosure, err := pgxpool.NewWithConfig(t.Context(), disclosureConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(disclosure.Close)
+	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
 }
 
 func (f *transactionFixture) request(ctx context.Context, fn endpoint, path string, body any) (any, error) {

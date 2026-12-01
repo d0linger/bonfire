@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const backupHome = "/var/lib/bonfire-backup"
@@ -564,44 +564,29 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	return tx.Commit(ctx)
 }
 
+// backupAllowedKeys are the only DATABASE_URL settings the backup worker
+// accepts. pgx itself enforces the list (ConnStringAllowedKeys), so the
+// worker never parses the connection string on its own. Certificate files
+// come from PGSSLROOTCERT, PGSSLCERT and PGSSLKEY, which pgx and libpq read
+// the same way.
+var backupAllowedKeys = []string{"host", "port", "user", "password", "dbname", "sslmode",
+	"application_name", "connect_timeout", "statement_timeout", "lock_timeout"}
+
 // backupClientTLS gives pg_dump and pg_restore the TLS policy that pgx
 // resolved for the worker's own connection. The mode comes from the parsed
-// pgx configuration itself (see pgxTLSMode), so the tools cannot use a
-// different mode than the worker. Certificate paths follow pgx's precedence
-// (pgconn/config.go, pgconn/defaults.go in v5.13): connection string, then the
-// PGSSL* environment, then the ~/.postgresql files under $HOME.
-// Settings libpq cannot receive in the same way, such as a connection
-// service or a key passphrase, are refused, so the worker stops instead of
-// backing up with a weaker or different policy. BONFIRE_BACKUP_PGSSLMODE may
-// only strengthen the mode.
+// pgx configuration itself (pgxTLSMode), and pgx confirms the root
+// certificate input (samePgxRoots). Certificate paths come only from the
+// environment and the default certificate directory, in pgx's order.
+// Anything the tools could not apply in the same way stops the worker.
+// BONFIRE_BACKUP_PGSSLMODE may only strengthen the mode.
 func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv func(string) string) ([]string, error) {
-	settings := map[string]string{}
-	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
-		// Like pgconn's parseURLQueryParams: '&'-separated pairs, percent
-		// decoding without '+' as space, the last occurrence wins.
-		for _, pair := range strings.Split(u.RawQuery, "&") {
-			rawKey, rawValue, found := strings.Cut(pair, "=")
-			key, keyErr := url.PathUnescape(rawKey)
-			value, valueErr := url.PathUnescape(rawValue)
-			if !found || keyErr != nil || valueErr != nil {
-				continue // pgx refuses it, so the worker never got here
-			}
-			settings[key] = value
-		}
-	} else {
-		settings = keywordSettings(databaseURL)
-	}
-	unsupported := func(source string) error {
-		return fmt.Errorf("DATABASE_URL or the environment sets %s, which the backup tools cannot apply. Use only sslmode, sslrootcert, sslcert and sslkey.", source)
-	}
-	for _, key := range []string{"service", "servicefile", "sslpassword", "sslcrl", "sslcrldir", "sslsni", "sslnegotiation", "sslcertmode", "sslkeylogfile", "requiressl"} {
-		if _, ok := settings[key]; ok {
-			return nil, unsupported(key)
-		}
+	allowed := pgx.ParseConfigOptions{ParseConfigOptions: pgconn.ParseConfigOptions{ConnStringAllowedKeys: backupAllowedKeys}}
+	if _, err := pgx.ParseConfigWithOptions(databaseURL, allowed); err != nil {
+		return nil, fmt.Errorf("DATABASE_URL may only set %s for the backup worker. Name certificate files with PGSSLROOTCERT, PGSSLCERT and PGSSLKEY.", strings.Join(backupAllowedKeys, ", "))
 	}
 	for _, name := range backupRefusedEnv {
 		if getenv(name) != "" {
-			return nil, unsupported(name)
+			return nil, fmt.Errorf("The environment sets %s, which the backup tools cannot apply in the same way.", name)
 		}
 	}
 	// pg_dump and pg_restore receive only the first host (PGHOST). Another
@@ -612,53 +597,47 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv fu
 			return nil, errors.New("DATABASE_URL lists several hosts, but the backup tools connect only to the first. Use a single host.")
 		}
 	}
+	exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return path != "" && err == nil
+	}
+	// pgconn's order: defaults from the client certificate directory (root.crt
+	// alone, the client pair only when both exist), then the environment,
+	// each key on its own. The connection string cannot name certificates.
+	defaults := map[string]string{}
+	if certDir != "" {
+		if root := filepath.Join(certDir, "root.crt"); exists(root) {
+			defaults["PGSSLROOTCERT"] = root
+		}
+		cert, key := filepath.Join(certDir, "postgresql.crt"), filepath.Join(certDir, "postgresql.key")
+		if exists(cert) && exists(key) {
+			defaults["PGSSLCERT"], defaults["PGSSLKEY"] = cert, key
+		}
+	}
+	values := map[string]string{}
+	for _, name := range []string{"PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY"} {
+		values[name] = getenv(name)
+		if values[name] == "" {
+			values[name] = defaults[name]
+		}
+	}
+	if err := samePgxRoots(cfg, values["PGSSLROOTCERT"]); err != nil {
+		return nil, err
+	}
 	mode := pgxTLSMode(cfg)
 	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
 		strength, known := backupTLSStrength[override]
 		if !known {
 			return nil, fmt.Errorf("The sslmode %q is not supported for backups.", override)
 		}
+		// With a named root, require verifies the CA in pgx and libpq alike.
+		if override == "require" && values["PGSSLROOTCERT"] != "" && values["PGSSLROOTCERT"] != "system" {
+			override, strength = "verify-ca", backupTLSStrength["verify-ca"]
+		}
 		if strength < backupTLSStrength[mode] {
 			return nil, fmt.Errorf("BONFIRE_BACKUP_PGSSLMODE=%s is weaker than the worker's %s.", override, mode)
 		}
 		mode = override
-	}
-	exists := func(path string) bool {
-		_, err := os.Stat(path)
-		return path != "" && err == nil
-	}
-	// Same order as pgconn: defaults from the client certificate directory
-	// (root.crt alone, the client pair only when both exist), then the
-	// environment, then the connection string, each key on its own.
-	defaults := map[string]string{}
-	if certDir != "" {
-		dir := certDir
-		if root := filepath.Join(dir, "root.crt"); exists(root) {
-			defaults["sslrootcert"] = root
-		}
-		cert, key := filepath.Join(dir, "postgresql.crt"), filepath.Join(dir, "postgresql.key")
-		if exists(cert) && exists(key) {
-			defaults["sslcert"], defaults["sslkey"] = cert, key
-		}
-	}
-	setting := func(key, name string) string {
-		// pgconn merges defaults, environment and connection string in that
-		// order; an explicitly empty connection-string value still wins.
-		if v, ok := settings[key]; ok {
-			return v
-		}
-		if v := getenv(name); v != "" {
-			return v
-		}
-		return defaults[key]
-	}
-	values := map[string]string{
-		"PGSSLROOTCERT": setting("sslrootcert", "PGSSLROOTCERT"),
-		"PGSSLCERT":     setting("sslcert", "PGSSLCERT"),
-		"PGSSLKEY":      setting("sslkey", "PGSSLKEY"),
-	}
-	if err := samePgxRoots(cfg, values["PGSSLROOTCERT"]); err != nil {
-		return nil, err
 	}
 	if mode == "disable" {
 		return []string{"PGSSLMODE=disable"}, nil
@@ -670,7 +649,7 @@ func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv fu
 	// entries), and libpq has no system store for verify-ca. Those cases
 	// need a named root, so the tools never trust other CAs than the worker.
 	if values["PGSSLROOTCERT"] == "" && mode == "verify-ca" {
-		return nil, errors.New("sslmode=verify-ca needs sslrootcert or PGSSLROOTCERT for the backup tools.")
+		return nil, errors.New("sslmode=verify-ca needs PGSSLROOTCERT for the backup tools.")
 	}
 	if values["PGSSLROOTCERT"] == "" && mode == "verify-full" {
 		values["PGSSLROOTCERT"] = "system"
@@ -780,54 +759,4 @@ func clientCertDir() string {
 		return filepath.Join(home, ".postgresql")
 	}
 	return ""
-}
-
-// connStringSpace is pgconn's asciiSpace set (config.go, v5.13).
-const connStringSpace = " \t\n\v\f\r"
-
-// keywordSettings parses a libpq keyword/value connection string: spaces may
-// surround "=", and a value may be single-quoted with backslash escapes.
-func keywordSettings(s string) map[string]string {
-	out := map[string]string{}
-	i := 0
-	skip := func() {
-		for i < len(s) && strings.ContainsRune(connStringSpace, rune(s[i])) {
-			i++
-		}
-	}
-	for {
-		skip()
-		if i >= len(s) {
-			return out
-		}
-		start := i
-		for i < len(s) && s[i] != '=' && !strings.ContainsRune(connStringSpace, rune(s[i])) {
-			i++
-		}
-		key := s[start:i]
-		skip()
-		if i >= len(s) || s[i] != '=' {
-			return out
-		}
-		i++
-		skip()
-		var value strings.Builder
-		if i < len(s) && s[i] == '\'' {
-			for i++; i < len(s) && s[i] != '\''; i++ {
-				if s[i] == '\\' && i+1 < len(s) {
-					i++
-				}
-				value.WriteByte(s[i])
-			}
-			i++
-		} else {
-			for ; i < len(s) && !strings.ContainsRune(connStringSpace, rune(s[i])); i++ {
-				if s[i] == '\\' && i+1 < len(s) {
-					i++
-				}
-				value.WriteByte(s[i])
-			}
-		}
-		out[key] = value.String()
-	}
 }

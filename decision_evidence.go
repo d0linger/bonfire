@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Only the fixed action and object reference enter the shared audit feed.
@@ -37,8 +39,8 @@ func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
-	user, err := accountManager(ctx, tx, r, true)
+	_, err = accountManager(ctx, tx, r, false)
+	tx.Rollback(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -46,14 +48,23 @@ func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.
 	if err != nil || id < 1 {
 		return nil, fail("Invalid decision reference.")
 	}
-	// The runtime role cannot read explanations directly. The definer function
-	// returns the text and records the disclosure in the same statement.
+	// Only the dedicated disclosure role may call the definer function. It
+	// proves the administrator session itself and commits the receipt in the
+	// same statement, before the text reaches this process.
+	c, err := r.Cookie("bonfire_session")
+	if err != nil {
+		return nil, problem{401, "Sign in to continue."}
+	}
 	var reason *string
-	if err = tx.QueryRow(ctx, "SELECT disclose_decision_explanation($1,$2)", id, user).Scan(&reason); err != nil {
+	if err = a.disclosure.QueryRow(ctx, "SELECT public.disclose_decision_explanation($1,$2)", id, c.Value).Scan(&reason); err != nil {
+		var refused *pgconn.PgError
+		if errors.As(err, &refused) && refused.Code == "P0001" {
+			return nil, problem{401, "Your session has expired."}
+		}
 		return nil, err
 	}
 	if reason == nil {
 		return nil, problem{404, "No protected explanation exists for this decision."}
 	}
-	return map[string]string{"explanation": *reason}, tx.Commit(ctx)
+	return map[string]string{"explanation": *reason}, nil
 }

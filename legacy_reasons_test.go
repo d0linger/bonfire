@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
 
 // Reasons that older releases kept as plaintext move into the protected
 // decision store; only a marker remains in the runtime-readable columns and
@@ -53,5 +59,68 @@ func TestLegacyReasonsMoveToProtectedEvidence(t *testing.T) {
 		check("1", `SELECT count(*)::text FROM audit a JOIN decision_evidence e ON e.audit_id=a.id
 			WHERE a.subject=$1 AND e.explanation=$2 AND a.username='legacy/System'`, subject, reason)
 		check("0", "SELECT count(*)::text FROM audit a WHERE strpos(to_jsonb(a)::text,$1)>0", reason)
+	}
+}
+
+// An incident from before migration 039 keeps its snapshot reference after
+// 045 moved the reason: the administrator snapshot links the moved evidence,
+// a reader sees only the state, and the disclosure returns the reason.
+func TestMovedIncidentReasonStaysLinkedInSnapshots(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	year, err := f.request(ctx, a.years, "/api/years", fiscalYear{Name: "Moved reason year", Starts: "2097-01-01", Ends: "2097-12-31"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
+	f.event = ledger // auditReaderSession grants the reader this workspace
+	migration, err := migrations.ReadFile("migrations/045.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, reason := uuid(), "Lost at the gate "+secret()
+	// Committed, as an upgraded installation would have it: the incident row
+	// of an older release has no evidence, the reason sits in the column.
+	for _, step := range []struct {
+		query string
+		args  []any
+	}{
+		{"INSERT INTO devices(id,username,event,name,secret,expires,incident,incident_state) VALUES($1,'leitung',$2,'Moved device',''::bytea,now(),$3,'missing')", []any{device, ledger, reason}},
+		{"INSERT INTO audit(event,username,action,subject) VALUES($1,'leitung','Gerät vermisst · Sensitive detail withheld.',$2)", []any{ledger, device}},
+		{string(migration), nil},
+	} {
+		if _, err = f.owner.Exec(ctx, step.query, step.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func(cookie string) deviceInfo {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/online?event="+ledger, strings.NewReader("{}"))
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: cookie})
+		out, err := a.syncEvent(ctx, httptest.NewRecorder(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw, _ := json.Marshal(out); strings.Contains(string(raw), reason) {
+			t.Fatal("a snapshot exposed the moved reason")
+		}
+		for _, item := range out.(map[string]any)["devices"].([]deviceInfo) {
+			if item.ID == device {
+				return item
+			}
+		}
+		t.Fatal("the incident device is missing from the snapshot")
+		return deviceInfo{}
+	}
+	if reader := snapshot(auditReaderSession(t, f)); reader.InitialDecision != "" {
+		t.Fatal("a reader received a decision reference")
+	}
+	admin := snapshot(f.cookie)
+	if admin.InitialDecision == "" {
+		t.Fatal("the moved reason is not linked to the incident")
+	}
+	got, err := f.request(ctx, a.adminDecision, "/api/admin/audit/decision?id="+admin.InitialDecision, nil)
+	if err != nil || got.(map[string]string)["explanation"] != reason {
+		t.Fatalf("the linked decision does not disclose the moved reason: %v, %v", got, err)
 	}
 }

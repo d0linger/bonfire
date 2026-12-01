@@ -811,7 +811,16 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
  LEFT JOIN LATERAL (SELECT a.id FROM audit a WHERE $2 AND d.incident_state<>''
    AND a.event=d.event AND a.subject=d.id::text AND split_part(a.action,' · ',1)='Gerät vermisst'
    ORDER BY a.id DESC LIMIT 1) initial ON true
- LEFT JOIN decision_evidence initial_evidence ON initial_evidence.audit_id=initial.id
+ LEFT JOIN LATERAL (SELECT ref.audit_id FROM (
+     SELECT e.audit_id, 0 AS preference FROM decision_evidence e WHERE e.audit_id=initial.id
+     UNION ALL
+     -- Migration 045 moved the reason of an incident recorded before 039 into
+     -- a later decision for the same device. Only a reason protected after
+     -- this incident row can belong to it.
+     SELECT m.id, 1 FROM audit m JOIN decision_evidence e ON e.audit_id=m.id
+     WHERE m.event=d.event AND m.subject=d.id::text AND m.id>initial.id
+       AND m.action LIKE 'Begründung geschützt · Vorfall · %') ref
+   ORDER BY ref.preference, ref.audit_id DESC LIMIT 1) initial_evidence ON true
  LEFT JOIN LATERAL (SELECT a.id FROM audit a WHERE $2 AND d.incident_state IN ('incomplete','returning')
    AND a.event=d.event AND a.subject=d.id::text AND a.id>coalesce(initial.id,0)
    AND split_part(a.action,' · ',1)=CASE d.incident_state

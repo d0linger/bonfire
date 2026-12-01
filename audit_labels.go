@@ -31,7 +31,7 @@ var auditLabels = func() map[string]string {
 		"Spendenprüfliste eingesehen": "Donation review list viewed", "Spendenexport abgerufen": "Donation export retrieved",
 		"Wiederherstellung übernommen": "Restore applied", "Gerät vorbereitet": "Device prepared", "Gerätefreigabe erneuert": "Device authorization renewed",
 		"Rückkehr abgeglichen und bestätigt": "Returning device reconciled and confirmed", "Erfassungsende": "Entry completed",
-		"Gerät vermisst": "Device reported missing", "Ausnahmeentscheid – Abschluss unvollständig": "Exception recorded – closing incomplete",
+		"Gerät vermisst": "Device reported missing", "Begründung geschützt": "Earlier reason protected", "Ausnahmeentscheid – Abschluss unvollständig": "Exception recorded – closing incomplete",
 		"Gerät zurück – ausstehende Vorgänge einzeln prüfen": "Device returned – review pending entries",
 		"Backup · Zeitplan geändert":                         "Backup schedule changed", "Backup · Datei zur Probe hochgeladen": "Backup uploaded for verification",
 	}

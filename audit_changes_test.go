@@ -275,25 +275,20 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 	check("Runtime role can read plaintext decision evidence outside the audited disclosure",
 		`SELECT NOT has_column_privilege('bonfire_runtime','public.decision_evidence','explanation','SELECT')
 		    AND has_column_privilege('bonfire_runtime','public.decision_evidence','audit_id','SELECT')
-		    AND has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND NOT has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND has_function_privilege('bonfire_disclosure','public.disclose_decision_explanation(bigint,text)','EXECUTE')
 		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')
 		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
-	// The disclosure receipt cannot name anyone but the transaction's actor,
-	// and that actor must be an active administrator.
-	for _, tc := range []struct{ actor, want string }{
-		{"leitung", "disclosure viewer does not match the transaction actor"},
-		{"", "disclosure viewer does not match the transaction actor"},
-		{"mallory@example.invalid", "only an active administrator can view decision explanations"},
-	} {
+	// The function itself requires a live administrator session token; a
+	// forged or a reader's token is refused whatever the transaction says.
+	for _, token := range []string{"not-a-session", auditReaderSession(t, f)} {
 		exec("SAVEPOINT forged_viewer")
-		if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.actor',$1,true)", tc.actor); err != nil {
-			t.Fatal(err)
-		}
-		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,'mallory@example.invalid')")
+		exec("SELECT set_config('bonfire.actor','leitung',true)")
+		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,$1)", token)
 		var refused *pgconn.PgError
-		if !errors.As(err, &refused) || refused.Message != tc.want {
-			t.Fatalf("actor %q: disclosure gave %v, want %q", tc.actor, err, tc.want)
+		if !errors.As(err, &refused) || refused.Message != "only an active administrator session can view decision explanations" {
+			t.Fatalf("token %q: disclosure gave %v", token, err)
 		}
 		exec("ROLLBACK TO SAVEPOINT forged_viewer")
 	}

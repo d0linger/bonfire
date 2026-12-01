@@ -65,7 +65,7 @@ func TestAnonymousRequestsDoNotQueueForInstallationLock(t *testing.T) {
 func TestReservedAccountNames(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	for _, name := range []string{"System", "operator", "LEITUNG"} {
+	for _, name := range []string{"System", "operator", "LEITUNG", "4711", "0c6e7f4e-9b1d-4b8f-a1d2-3f5e6a7b8c9d"} {
 		if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", changeAccount{Action: "create", Login: name, Label: name, Role: roleRead, Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Reserved name"}); err != fail("Invalid sign-in name, display name or role.") {
 			t.Fatalf("account creation accepted reserved name %s: %v", name, err)
 		}
