@@ -3,7 +3,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/domain.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs",
+    "test": "node --test tests/domain.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs tests/office-bounds.test.mjs tests/evidence.test.mjs",
     "lint": "eslint web/*.js tests/*.mjs ops/*.mjs build.mjs eslint.config.mjs --max-warnings=0"
   },
   "dependencies": {
@@ -12,7 +12,7 @@
     "fflate": "^0.8.2",
     "html2canvas": "1.4.1",
     "jspdf": "^4",
-    "lucide": "1.76.0",
+    "lucide": "1.78.0",
     "pdf-lib": "^1.17.1",
     "qrcode-generator": "2.0.4"
   },

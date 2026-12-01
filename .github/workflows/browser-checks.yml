@@ -26,7 +26,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps "$BONFIRE_ENGINE"
+      - run: sh ops/playwright-install.sh "$BONFIRE_ENGINE"
       - shell: pwsh
         run: ./ops/init.ps1
       - name: Start disposable browser installation

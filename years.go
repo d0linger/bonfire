@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -65,6 +64,9 @@ func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = setAuditActor(ctx, tx, user); err != nil {
+		return nil, err
+	}
 	y.ID = uuid()
 	if _, err = tx.Exec(ctx, "INSERT INTO fiscal_years(id,name,starts,ends) VALUES($1,$2,$3,$4)", y.ID, y.Name, y.Starts, y.Ends); err != nil {
 		return nil, yearWriteError(err)
@@ -99,6 +101,9 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = requireSession(ctx, tx, r, true); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
@@ -153,8 +158,7 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	if _, err = tx.Exec(ctx, "UPDATE events SET starts=$2,ends=$3 WHERE id=$1", ledger, next.Starts, next.Ends); err != nil {
 		return nil, err
 	}
-	change := fmt.Sprintf("%s (%s – %s) → %s (%s – %s)", current.Name, current.Starts, current.Ends, next.Name, next.Starts, next.Ends)
-	if err = audit(ctx, tx, ledger, user, "Geschäftsjahr bearbeitet", change); err != nil {
+	if err = audit(ctx, tx, ledger, user, "Geschäftsjahr bearbeitet", in.Year); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)
@@ -162,10 +166,20 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 
 func (a *app) createEvent(ctx context.Context, user string, e event) (event, error) {
 	e.ID, e.Closed = uuid(), false
-	if e.Year == "" && offlineEnabled() {
-		// Compatibility for the explicitly enabled legacy device workflow.
-		_, err := a.db.Exec(ctx, "INSERT INTO events(id,name,starts,ends,accounts,general_ledger) VALUES($1,$2,$3,$4,$5,$6)", e.ID, e.Name, e.Starts, e.Ends, e.Accounts, e.General)
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
 		return e, err
+	}
+	defer tx.Rollback(ctx)
+	if err = setAuditActor(ctx, tx, user); err != nil {
+		return e, err
+	}
+	if e.Year == "" && offlineEnabled() {
+		_, err = tx.Exec(ctx, "INSERT INTO events(id,name,starts,ends,accounts,general_ledger) VALUES($1,$2,$3,$4,$5,$6)", e.ID, e.Name, e.Starts, e.Ends, e.Accounts, e.General)
+		if err != nil {
+			return e, err
+		}
+		return e, tx.Commit(ctx)
 	}
 	if !idPattern.MatchString(e.Year) {
 		return e, fail("Select a fiscal year.")
@@ -173,11 +187,6 @@ func (a *app) createEvent(ctx context.Context, user string, e event) (event, err
 	if e.General {
 		return e, fail("The general cashbook is created with the fiscal year.")
 	}
-	tx, err := a.db.Begin(ctx)
-	if err != nil {
-		return e, err
-	}
-	defer tx.Rollback(ctx)
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
 		return e, err
 	}
@@ -260,6 +269,9 @@ func (a *app) assignYear(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = setAuditActor(ctx, tx, user); err != nil {
+		return nil, err
+	}
 	// Writers hold the same event row lock while accepting entries. After acquiring it,
 	// validation sees all previously committed entries in a fresh statement snapshot.
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {

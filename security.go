@@ -9,8 +9,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -43,7 +45,11 @@ func otpMatch(secret, code string, at time.Time) (int64, bool) {
 }
 func (a *app) logout(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	if c, err := r.Cookie("bonfire_session"); err == nil {
-		_, err = a.db.Exec(ctx, `WITH ended AS (DELETE FROM sessions WHERE token=$1 RETURNING username)
+		_, err = a.db.Exec(ctx, `WITH actor AS MATERIALIZED (
+			SELECT token,set_config('bonfire.actor',username,true) AS name FROM sessions WHERE token=$1
+		), ended AS (
+			DELETE FROM sessions s USING actor WHERE s.token=actor.token AND s.username=actor.name RETURNING s.username
+		)
 			INSERT INTO audit(username,action,subject) SELECT username,'Abmeldung','Sitzung' FROM ended`, hash(c.Value))
 		if err != nil {
 			return nil, err
@@ -60,6 +66,19 @@ func loginName(value string) string {
 	return value
 }
 
+// Operational audit identities and the bootstrap account cannot be taken by
+// a new or renamed sign-in, so audit rows stay attributable.
+var reservedLogins = map[string]bool{"system": true, "operator": true, "leitung": true}
+
+// reservedLogin also refuses new logins shaped like object references (only
+// digits, such as a decision ID, or a UUID, such as a workspace), so an
+// audit subject can never be mistaken for an account by its spelling.
+func reservedLogin(name string) bool {
+	return reservedLogins[strings.ToLower(name)] || objectShapedLogin.MatchString(name)
+}
+
+var objectShapedLogin = regexp.MustCompile(`^([0-9]+|(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+
 func validLoginName(name string) bool {
 	if !strings.Contains(name, "@") {
 		return key.MatchString(name)
@@ -73,11 +92,11 @@ var factorRequired = problem{401, "A second factor is required."}
 func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	// Bind the entire password/MFA exchange to the version checked before verification.
 	// A concurrent reset or session revocation cannot mint a fresh session afterwards.
-	tx, err := a.db.Begin(ctx)
+	tx, release, err := a.beginSignInTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer release()
 	var candidate, alias string
 	var revision int64
 	token, completing := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire-Challenge ")
@@ -99,7 +118,11 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	pendingFactor := errors.Is(err, factorRequired) && r.Header.Get("X-Bonfire-Login") == "staged"
 	if err != nil && !pendingFactor {
 		var p problem
-		if errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired) {
+		// Requests refused by the syntax check never reach the limiter, so
+		// they leave no audit row either. Only budgeted attempts are recorded.
+		name, pw, basic := r.BasicAuth()
+		prechecked := basic && (!validLoginName(loginName(name)) || len(pw) > 72)
+		if errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired) && !prechecked {
 			if logErr := logDeniedLogin(ctx, tx, r); logErr != nil {
 				return nil, logErr
 			}
@@ -130,7 +153,8 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		return map[string]string{"challenge": token}, tx.Commit(ctx)
 	}
 	if completing {
-		pair, source, accountKey := loginIdentities(loginSource(r), candidate)
+		// Clear the identifier key that authenticate charged in the first step.
+		pair, source, accountKey := loginIdentities(loginSource(r), alias)
 		if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt(date_trunc('minute',clock_timestamp()),$1,$2,$3)", pair, source, accountKey); err != nil {
 			return nil, err
 		}
@@ -176,6 +200,9 @@ func (a *app) completeLogin(ctx context.Context, tx pgx.Tx, token, code string) 
 	if tag.RowsAffected() != 1 {
 		return "", "", expired
 	}
+	if err = setAuditActor(ctx, tx, name); err != nil {
+		return "", "", err
+	}
 	if err = a.verifyCode(ctx, tx, name, otpSecret, code); err != nil {
 		return "", "", err
 	}
@@ -192,11 +219,11 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	tx, err := a.db.Begin(ctx)
+	tx, release, err := a.beginSignInTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer release()
 	var u selfAccount
 	if _, _, ok := r.BasicAuth(); ok {
 		name, _, authErr := a.authenticate(ctx, tx, r)
@@ -233,9 +260,9 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	}
 	return codes, tx.Commit(ctx)
 }
-func (a *app) factor(ctx context.Context, db authDB, name, code string) error {
+func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 	var secret *string
-	if err := db.QueryRow(ctx, "SELECT otp_secret FROM users WHERE name=$1", name).Scan(&secret); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT otp_secret FROM users WHERE name=$1", name).Scan(&secret); err != nil {
 		return err
 	}
 	if secret == nil {
@@ -244,14 +271,73 @@ func (a *app) factor(ctx context.Context, db authDB, name, code string) error {
 	if code == "" {
 		return factorRequired
 	}
-	return a.verifyCode(ctx, db, name, *secret, code)
+	return a.verifyCode(ctx, tx, name, *secret, code)
+}
+
+// otpBudgetKey names the failure count of one second factor: the account
+// and the factor's stored value. A new or reset factor therefore starts with
+// a fresh count, and a lock never outlives the factor it protected.
+func otpBudgetKey(name, storedFactor string) []byte {
+	return hash("otp|" + name + "|" + storedFactor)
+}
+
+// legacyAuditActions are the action names that earlier releases wrote as
+// "<action> <free text>" (access changes and manage's generic audit line).
+var legacyAuditActions = []string{"grant ", "revoke ", "reopen ", "reprint ", "Arbeitsbereich wieder geöffnet ",
+	"Geschäftsjahr wieder geöffnet ", "Kontozuordnung aktiviert ", "Kontozuordnung deaktiviert "}
+
+// legacyAuditAction keeps the action of such a row and drops its free text.
+func legacyAuditAction(action string) string {
+	for _, prefix := range legacyAuditActions {
+		if strings.HasPrefix(action, prefix) {
+			return strings.TrimSpace(prefix)
+		}
+	}
+	return action
 }
 
 type factorExecutor interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-func (a *app) verifyCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
+// verifyCode checks a code under the account's second-factor failure budget.
+// The budget lives in the limiter pool, so it survives the caller's rollback.
+// A per-account lock held until the caller's transaction ends serializes the
+// budget check, the code check and the failure record, so parallel guesses
+// cannot all pass the check before the first failure is counted. It does not
+// rely on the caller's row locks.
+func (a *app) verifyCode(ctx context.Context, tx pgx.Tx, name, secret, code string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751044, hashtext('otp|'||$1))", name); err != nil {
+		return err
+	}
+	key := otpBudgetKey(name, secret)
+	var allowed bool
+	if err := a.loginLimits.QueryRow(ctx, "SELECT otp_attempt_allowed($1)", key).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return problem{429, "Too many second-factor attempts. Try again later."}
+	}
+	err := a.checkCode(ctx, tx, name, secret, code)
+	var p problem
+	if errors.As(err, &p) && p.code == 401 {
+		var locked *time.Time
+		// One statement records the failure and, on a lock, its audit receipt.
+		if e := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure($1,$2)", key, name).Scan(&locked); e != nil {
+			return e
+		}
+		if locked != nil {
+			log.Printf("Second factor locked until %s after repeated failures", locked.UTC().Format(time.RFC3339))
+		}
+		return err
+	}
+	if err == nil {
+		_, err = a.loginLimits.Exec(ctx, "SELECT clear_otp_failures($1)", key)
+	}
+	return err
+}
+
+func (a *app) checkCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
 	secret, err := a.totp.open(name, "active", secret)
 	if err != nil {
 		return err
@@ -291,6 +377,9 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = requireSession(ctx, tx, r, false); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
@@ -350,7 +439,12 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}
 		}
-		rows, err := tx.Query(ctx, "SELECT a.at::text,a.username,a.action,a.subject,a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000", d.Event)
+		rows, err := tx.Query(ctx, `SELECT a.at::text,audit_stored_actor_id(a.username) AS username,a.action,
+			CASE WHEN a.action='Nachdruck' THEN `+auditPrintSubject+` ELSE a.subject END AS subject,
+			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
+			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a
+			LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event `+auditPrintJoins+`
+			WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000`, d.Event)
 		if err != nil {
 			return nil, err
 		}
@@ -364,11 +458,20 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			kind, _ := item["kind"].(string)
 			action, _ := item["action"].(string)
 			subject, _ := item["subject"].(string)
+			// Earlier releases appended unrestricted reasons to these labels.
+			// Legacy callers need the action, never its attached free text.
+			action = legacyAuditAction(action)
+			action, _, _ = strings.Cut(action, " · ")
+			action, _, _ = strings.Cut(action, ": ")
+			item["action"] = action
+			if (action == "Veranstaltung bearbeitet" || action == "Geschäftsjahr bearbeitet") && !idPattern.MatchString(subject) {
+				item["subject"] = auditWithheld
+			}
 			if kind == "donation" || sensitiveReason.MatchString(action) {
 				item["action"] = "Sensitive detail withheld."
 			}
 			// Linked operation UUIDs are technical identifiers, even when they resemble an IBAN fragment.
-			if (kind == "" || !idPattern.MatchString(subject)) && sensitiveReason.MatchString(subject) {
+			if action != "Nachdruck" && !idPattern.MatchString(subject) && sensitiveReason.MatchString(subject) {
 				item["subject"] = ""
 			}
 			delete(item, "kind")
@@ -378,6 +481,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Role != roleAdmin || d.Closed {
 			return nil, problem{403, "Administrator access and an open event are required."}
 		}
+		q.Target = d.Event
 		_, err = tx.Exec(ctx, "UPDATE events SET accounts=$1 WHERE id=$2", q.Accounts, d.Event)
 		if q.Accounts {
 			q.Action = "Kontozuordnung aktiviert"
@@ -431,6 +535,11 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		}
 		_, err = tx.Exec(ctx, "UPDATE events SET closed=false WHERE id=$1", d.Event)
 	case "reprint":
+		// A reprint is a receipt, not a decision. Free text would let any
+		// granted reader append to the sealed decision evidence.
+		if strings.TrimSpace(q.Reason) != "" {
+			return nil, fail("Reprints are recorded without an explanation.")
+		}
 		var exists bool
 		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM originals WHERE event=$1 AND subject=$2)", d.Event, q.Target).Scan(&exists)
 		if err == nil && !exists {
@@ -442,7 +551,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return nil, err
 	}
-	if err = audit(ctx, tx, d.Event, d.User, q.Action+" "+q.Reason, q.Target); err != nil {
+	if err = auditDecision(ctx, tx, d.Event, d.User, q.Action+" "+auditWithheld, q.Target, q.Reason); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

@@ -26,7 +26,7 @@ type accountSummary struct {
 	LastLogin               *time.Time
 	Version                 int64
 	Events                  []string
-	Sessions                int
+	Sessions, Passkeys      int
 }
 
 type accountEvent struct{ ID, Name, Year string }
@@ -39,23 +39,102 @@ func (a *app) verifyAdminProof(ctx context.Context, tx pgx.Tx, r *http.Request, 
 	return a.verifySelfPassword(ctx, tx, actor, password, code)
 }
 
-// Older callers may supply Basic credentials instead of a session and proof.
-func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, password, code string) (string, error) {
-	if _, _, basic := r.BasicAuth(); basic {
-		name, role, err := a.authenticate(ctx, tx, r)
+// requireSession rejects a request without a live session, or without the
+// Admin role when admin is set, before it can queue for the installation lock.
+// It takes no row locks. Handlers re-validate the caller under the lock.
+func requireSession(ctx context.Context, tx pgx.Tx, r *http.Request, admin bool) error {
+	c, err := r.Cookie("bonfire_session")
+	if err != nil || c.Value == "" {
+		return problem{401, "Sign in to continue."}
+	}
+	var role string
+	err = tx.QueryRow(ctx, `SELECT u.role FROM sessions s JOIN users u ON u.name=s.username
+		WHERE s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required`, hash(c.Value)).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem{401, "Your session has expired."}
+	}
+	if err != nil {
+		return err
+	}
+	if admin && role != roleAdmin {
+		return problem{403, "Administrator access is required."}
+	}
+	return nil
+}
+
+// basicProof is a Basic caller verified before the lock: the password digest
+// the credentials matched and the account revision at that moment. Every
+// password, second-factor, status or grant change raises the revision.
+type basicProof struct {
+	name, digest string
+	revision     int64
+}
+
+// basicAdministrator verifies legacy Basic credentials once, before the
+// caller opens its transaction, so hashing and the second factor never run
+// under the installation lock and a request never holds two pool connections.
+// It returns an empty proof for a session caller, which the handler checks
+// with requireSession inside its transaction.
+func (a *app) basicAdministrator(ctx context.Context, r *http.Request) (basicProof, error) {
+	if _, _, basic := r.BasicAuth(); !basic {
+		return basicProof{}, nil
+	}
+	_, role, proof, err := a.authenticateDigest(ctx, a.db, r)
+	if err != nil {
+		return basicProof{}, err
+	}
+	if role != roleAdmin {
+		return basicProof{}, problem{403, "Administrator access required."}
+	}
+	return proof, nil
+}
+
+// authenticatedAdministrator re-validates the caller under the lock. A Basic
+// caller was verified by basicAdministrator; only its account row is checked
+// again, because a second code check would fail the replay guard. The account
+// must still have the password and revision the credentials were verified
+// against, so a password or second-factor change in between voids the proof.
+func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, basic basicProof, password, code string) (string, error) {
+	if _, _, ok := r.BasicAuth(); ok {
+		var actor string
+		err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND password=$2 AND account_revision=$3 AND active AND role='Admin' AND NOT password_change_required FOR UPDATE", basic.name, basic.digest, basic.revision).Scan(&actor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", problem{401, "Sign-in failed."}
+		}
 		if err != nil {
 			return "", err
 		}
-		if role != roleAdmin {
-			return "", problem{403, "Administrator access required."}
-		}
-		return name, nil
+		return actor, setAuditActor(ctx, tx, actor)
 	}
 	name, err := accountManager(ctx, tx, r, true)
 	if err != nil {
 		return "", err
 	}
 	return name, a.verifyAdminProof(ctx, tx, r, password, code)
+}
+
+// lockLiveSession locks the caller's session row (FOR SHARE or FOR UPDATE)
+// and only then compares its expiry with the current time. A predicate in
+// the locking statement itself is not re-evaluated when PostgreSQL waited
+// for an unchanged row, so a session that expired during that wait would
+// pass. It returns the session's public ID, or ok=false when the session is
+// gone or expired.
+func lockLiveSession(ctx context.Context, tx pgx.Tx, digest []byte, user, strength string) (publicID string, ok bool, err error) {
+	// The user row first, then the session: the order every account path
+	// uses, so session and account locks cannot form a cycle.
+	if _, err = tx.Exec(ctx, "SELECT 1 FROM users WHERE name=$1 FOR KEY SHARE", user); err != nil {
+		return "", false, err
+	}
+	var expires time.Time
+	err = tx.QueryRow(ctx, "SELECT public_id::text,expires FROM sessions WHERE token=$1 AND username=$2 FOR "+strength, digest, user).Scan(&publicID, &expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	err = tx.QueryRow(ctx, "SELECT $1::timestamptz>clock_timestamp()", expires).Scan(&ok)
+	return publicID, ok, err
 }
 
 func accountManager(ctx context.Context, tx pgx.Tx, r *http.Request, write bool) (string, error) {
@@ -76,8 +155,8 @@ func accountManager(ctx context.Context, tx pgx.Tx, r *http.Request, write bool)
 		return "", err
 	}
 	if write {
-		var valid bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE token=$1 AND username=$2 AND expires>clock_timestamp() FOR SHARE)", hash(c.Value), name).Scan(&valid); err != nil {
+		_, valid, err := lockLiveSession(ctx, tx, hash(c.Value), name, "SHARE")
+		if err != nil {
 			return "", err
 		}
 		if !valid {
@@ -87,7 +166,7 @@ func accountManager(ctx context.Context, tx pgx.Tx, r *http.Request, write bool)
 	if role != roleAdmin {
 		return "", problem{403, "Administrator access is required to manage users."}
 	}
-	return name, nil
+	return name, setAuditActor(ctx, tx, name)
 }
 
 func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -103,7 +182,8 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 	rows, err := tx.Query(ctx, `SELECT name,coalesce(login_alias,name),display_name,role,active,otp_secret IS NOT NULL,
 		password_change_required,last_login_at,account_revision,
 		ARRAY(SELECT event::text FROM grants_event WHERE username=u.name ORDER BY event),
-		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now())
+		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now()),
+		(SELECT count(*) FROM passkeys WHERE username=u.name)
 		FROM users u ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`)
 	if err != nil {
 		return nil, err
@@ -150,6 +230,9 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	defer tx.Rollback(ctx)
 	// Also serializes checks for the last active administrator with concurrent edits.
 	// The existing access endpoint takes the shared form of this lock.
+	if err = requireSession(ctx, tx, r, true); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
@@ -166,7 +249,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	creating := q.Action == "create"
 	if creating || q.Action == "edit" {
 		q.Role = canonicalRole(q.Role)
-		if !validLoginName(q.Login) || len(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
+		if !validLoginName(q.Login) || (creating && reservedLogin(q.Login)) || len(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
 			return nil, fail("Invalid sign-in name, display name or role.")
 		}
 		slices.Sort(q.Events)
@@ -198,6 +281,9 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if err != nil {
 			return nil, err
 		}
+		if q.Action == "edit" && q.Login != oldLogin && reservedLogin(q.Login) {
+			return nil, fail("Invalid sign-in name, display name or role.")
+		}
 		if current != q.Version {
 			return nil, problem{409, "This account has changed. Refresh the list."}
 		}
@@ -217,7 +303,8 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 	}
 	action := ""
-	revoke := false
+	// Session revocation needs no re-proof, so it leaves passkeys in place.
+	revoke, dropPasskeys := false, false
 	switch q.Action {
 	case "create", "edit":
 		if creating {
@@ -265,7 +352,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if q.MustChange {
 			action += " · Wechsel bei nächster Anmeldung"
 		}
-		revoke = true
+		revoke, dropPasskeys = true, true
 	case "mfa":
 		if _, err = tx.Exec(ctx, "UPDATE users SET otp_secret=NULL,otp_last=-1 WHERE name=$1", q.ID); err != nil {
 			return nil, err
@@ -274,7 +361,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			return nil, err
 		}
 		action = "Zweiter Faktor und Recoverycodes zurückgesetzt"
-		revoke = true
+		revoke, dropPasskeys = true, true
 	case "disable", "enable":
 		next := q.Action == "enable"
 		if active == next {
@@ -287,7 +374,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if next {
 			action = "Benutzer wieder aktiviert"
 		}
-		revoke = true
+		revoke, dropPasskeys = true, !next
 	case "sessions":
 		action = "Sitzungen widerrufen"
 		revoke = true
@@ -305,7 +392,22 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 		action += " · Zugänge widerrufen"
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", self, action+" · "+q.Reason, q.ID); err != nil {
+	// Administrative recovery also removes standing passkeys. Otherwise a
+	// holder of a registered passkey keeps access after the reset. A passkey
+	// login already in progress cannot finish afterwards: finishPasskeyLogin
+	// locks the account row, requires passkey_revision_at (stamped by the
+	// account_revision update below) to predate its challenge, and re-reads
+	// the credential under that lock.
+	if dropPasskeys {
+		tag, err := tx.Exec(ctx, "DELETE FROM passkeys WHERE username=$1", q.ID)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() > 0 {
+			action += " · Passkeys entfernt"
+		}
+	}
+	if err = auditDecision(ctx, tx, "", self, action, q.ID, q.Reason); err != nil {
 		return nil, err
 	}
 	return map[string]bool{"signedOut": revoke && self == q.ID}, tx.Commit(ctx)
@@ -391,6 +493,9 @@ func (a *app) changeRequiredPassword(ctx context.Context, w http.ResponseWriter,
 	}
 	digest, err := accountPassword(q.Password)
 	if err != nil {
+		return nil, err
+	}
+	if err = setAuditActor(ctx, tx, id); err != nil {
 		return nil, err
 	}
 	if err = revokeAccountAccess(ctx, tx, id); err != nil {

@@ -17,15 +17,24 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if !validLoginName(q.Name) || !idPattern.MatchString(q.Event) || len(strings.TrimSpace(q.Reason)) < 3 {
 		return nil, fail("Enter a name, event and reason.")
 	}
+	basic, err := a.basicAdministrator(ctx, r)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if basic.name == "" {
+		if err = requireSession(ctx, tx, r, true); err != nil {
+			return nil, err
+		}
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	actor, err := a.authenticatedAdministrator(ctx, tx, r, q.CurrentPassword, q.Code)
+	actor, err := a.authenticatedAdministrator(ctx, tx, r, basic, q.CurrentPassword, q.Code)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +67,7 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if _, err = tx.Exec(ctx, "UPDATE users SET account_revision=account_revision+1 WHERE name=$1", target); err != nil {
 		return nil, err
 	}
-	if err = audit(ctx, tx, q.Event, actor, q.Action+" "+q.Reason, target); err != nil {
+	if err = auditDecision(ctx, tx, q.Event, actor, q.Action+" "+auditWithheld, target, q.Reason); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

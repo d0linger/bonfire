@@ -24,18 +24,37 @@ func lockOnlineEvent(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	return onlineWorkspace(ctx, tx, r, eventID, false)
 }
 
+// ensureOnlineDevice commits the caller's online device before a Repeatable
+// Read snapshot begins. An existing device is only read, not locked.
+func (a *app) ensureOnlineDevice(ctx context.Context, r *http.Request, eventID string) error {
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = onlineWorkspace(ctx, tx, r, eventID, true); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID string, snapshot bool) (device, error) {
 	var d device
 	cookie, err := r.Cookie("bonfire_session")
 	if err != nil || cookie.Value == "" {
 		return d, problem{401, "Sign in again."}
 	}
+	// clock_timestamp: a session that has expired by now is refused. A write
+	// rechecks it after the event lock below.
 	err = tx.QueryRow(ctx, `SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username
- WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required`, hash(cookie.Value)).Scan(&d.User, &d.Role)
+ WHERE s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required`, hash(cookie.Value)).Scan(&d.User, &d.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, problem{401, "Sign in again."}
 	}
 	if err != nil {
+		return d, err
+	}
+	if err = setAuditActor(ctx, tx, d.User); err != nil {
 		return d, err
 	}
 	d.Event = eventID
@@ -54,6 +73,18 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	if err != nil {
 		return d, err
 	}
+	if !snapshot {
+		// The event lock may have waited. The session must still be valid
+		// when the write is accepted, and FOR SHARE keeps a revocation from
+		// committing until this transaction ends.
+		_, valid, err := lockLiveSession(ctx, tx, hash(cookie.Value), d.User, "SHARE")
+		if err != nil {
+			return d, err
+		}
+		if !valid {
+			return d, problem{401, "Sign in again."}
+		}
+	}
 	d.Online = true
 	d.Donor = r.Header.Get("X-Bonfire-Donor") == "true"
 	if d.Donor && d.Role != roleAdmin {
@@ -63,6 +94,12 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
  WHERE event=$1 AND username=$2 AND online_actor`, d.Event, d.User).Scan(&d.ID, &d.Block, &d.Last, &d.DigitalCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if snapshot {
+			// Creating the device: take the shared installation lock first,
+			// as every writer does, so a concurrent grant revocation has
+			// either committed before the access check runs or waits for it.
+			if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
+				return d, err
+			}
 			return onlineWorkspace(ctx, tx, r, eventID, false)
 		}
 		// The event lock serializes creation across tabs and concurrent requests.

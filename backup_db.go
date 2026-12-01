@@ -12,10 +12,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const backupHome = "/var/lib/bonfire-backup"
@@ -50,6 +54,12 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	}
 	if schema >= 35 {
 		tables = append(tables, "wallet_batch_receipts")
+	}
+	if schema >= 38 {
+		tables = append(tables, "audit", "audit_seals")
+	}
+	if schema >= 39 {
+		tables = append(tables, "decision_evidence")
 	}
 	if schema >= 37 {
 		tables = append(tables, "wallet_receipt_revisions")
@@ -92,10 +102,17 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 	default:
 		return errors.New("unsupported PostgreSQL client")
 	}
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8", "PGSSLMODE=" + os.Getenv("BONFIRE_BACKUP_PGSSLMODE")}
-	if os.Getenv("BONFIRE_BACKUP_PGSSLMODE") == "" {
-		cmd.Env[len(cmd.Env)-1] = "PGSSLMODE=prefer"
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
+	// Decided once at worker start (runBackupWorker); computed here only
+	// for workers built without that step.
+	tlsEnv := b.toolTLS
+	if tlsEnv == nil {
+		var err error
+		if tlsEnv, err = backupToolEnv(b.db, os.Getenv("DATABASE_URL"), clientCertDir(), os.Getenv, environmentNames()); err != nil {
+			return err
+		}
 	}
+	cmd.Env = append(cmd.Env, tlsEnv...)
 	if err := cmd.Run(); err != nil {
 		return errors.New(name + " failed")
 	}
@@ -228,8 +245,10 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		return "", m, "", err
 	}
 	defer admin.Close(ctx)
-	if authorization != nil {
-		if _, err = admin.Exec(ctx, "DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='bonfire_runtime') THEN CREATE ROLE bonfire_runtime NOLOGIN; END IF; END $$"); err != nil {
+	// The archive's grants and runtimeGrants name both application roles; a
+	// fresh cluster gets them without login, which configureRuntime adds.
+	for _, role := range backupAppRoles {
+		if _, err = admin.Exec(ctx, "DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='"+role+"') THEN CREATE ROLE "+pgx.Identifier{role}.Sanitize()+" NOLOGIN; END IF; END $$"); err != nil {
 			return "", m, "", err
 		}
 	}
@@ -330,9 +349,13 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 type swapJournal struct {
 	Original, Staged uint32
 	FallbackDB, User string
+	// Effective are the schedule receipts that recovery journals once the
+	// staged database is live (adoptEffectiveSchedules); an aborted swap
+	// drops them.
+	Effective []scheduleChange `json:"Effective,omitempty"`
 }
 
-func retainIssuedNumbers(ctx context.Context, frozen, staged *pgx.Conn) error {
+func retainIssuedNumbers(ctx context.Context, frozen *pgx.Conn, staged factorExecutor) error {
 	var block int64
 	if err := frozen.QueryRow(ctx, "SELECT last_value FROM number_blocks").Scan(&block); err != nil {
 		return err
@@ -360,6 +383,44 @@ func retainIssuedNumbers(ctx context.Context, frozen, staged *pgx.Conn) error {
 
 var errRestoreUnconfirmed = errors.New("restored database connection unconfirmed")
 var errRestoredPending = errors.New("restore committed with pending recovery bookkeeping")
+
+// errEarlierRestorePending refuses a promotion while an earlier one's journal
+// cannot be finished. It is distinct from errRestoredPending, which reports
+// that the requested restore itself is live.
+var errEarlierRestorePending = errors.New("An earlier restore is still being completed. Try again shortly.")
+
+// storedJournalActor maps the operational names that older workers wrote to
+// swap journals and pending receipts to their legacy audit identities. It
+// runs in Go because a restored database may predate migration 041.
+func storedJournalActor(actor string) string {
+	if actor == "System" || actor == "Operator" {
+		return "legacy/" + actor
+	}
+	return actor
+}
+
+// receiptActor spells a journal actor the way the restored database's own
+// audit schema stores it. From migration 041 on, operational identities are
+// namespaced (storedJournalActor). Older schemas keep the plain names System
+// and Operator, which their 038 trigger preserves and audit_stored_actor_id
+// later reads as the legacy identities; a namespaced name would be hashed
+// into a personal pseudonym there.
+func receiptActor(ctx context.Context, dest *pgx.Conn, actor string) (string, error) {
+	var namespaced bool
+	if err := dest.QueryRow(ctx, "SELECT to_regprocedure('public.audit_stored_actor_id(text)') IS NOT NULL").Scan(&namespaced); err != nil {
+		return "", err
+	}
+	if namespaced {
+		return storedJournalActor(actor), nil
+	}
+	switch actor {
+	case "service/system", "legacy/System":
+		return "System", nil
+	case "service/operator", "legacy/Operator":
+		return "Operator", nil
+	}
+	return actor, nil
+}
 
 func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 	// Startup and replacement connections must serialize journal recovery with live jobs.
@@ -393,12 +454,22 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 		return err
 	}
 	if oid == j.Staged {
+		// The staged database is live: journal its effective schedules first,
+		// so neither a failed receipt below nor a stop loses them.
+		if err := b.adoptEffectiveSchedules(j.Effective); err != nil {
+			return errors.Join(errRestoredPending, err)
+		}
 		dest, err := b.connect(ctx, b.db.Database)
 		if err != nil {
 			return errors.Join(errRestoreUnconfirmed, err)
 		}
 		defer dest.Close(ctx)
-		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", j.User, j.FallbackDB); err != nil {
+		// The restored database may predate migration 041 or 038.
+		actor, err := receiptActor(ctx, dest, j.User)
+		if err != nil {
+			return errors.Join(errRestoredPending, err)
+		}
+		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", actor, j.FallbackDB); err != nil {
 			return errors.Join(errRestoredPending, err)
 		}
 	}
@@ -412,6 +483,18 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 }
 
 func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user string, m backupManifest) (result error) {
+	// An earlier promotion's journal may hold the only copy of its receipts:
+	// finish it first, and refuse this promotion while that fails. Only an
+	// existing journal is reported as an earlier restore; any other failure
+	// keeps its cause.
+	_, journalErr := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
+	if err := b.recoverSwap(ctx, c); err != nil {
+		if journalErr == nil {
+			log.Print("A new restore waits for an earlier restore's journal")
+			return errEarlierRestorePending
+		}
+		return err
+	}
 	live := b.db.Database
 	before, err := b.connect(ctx, live)
 	if err != nil {
@@ -430,13 +513,24 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if err != nil {
 		return err
 	}
-	_, err = dest.Exec(ctx, "DELETE FROM sessions; DELETE FROM password_changes; DELETE FROM login_challenges; DELETE FROM mfa_enrollments; DELETE FROM passkey_challenges; UPDATE devices SET secret=sha256(uuid_send(gen_random_uuid())) WHERE NOT online_actor")
+	err = pgx.BeginFunc(ctx, dest, func(tx pgx.Tx) error {
+		if err := setAuditActor(ctx, tx, user); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM sessions; DELETE FROM password_changes; DELETE FROM login_challenges; DELETE FROM mfa_enrollments; DELETE FROM passkey_challenges; UPDATE devices SET secret=sha256(uuid_send(gen_random_uuid())) WHERE NOT online_actor")
+		return err
+	})
 	err = errors.Join(err, dest.Close(ctx))
 	if err != nil {
 		return err
 	}
 	prev := "bf_rollback_" + strings.ReplaceAll(uuid(), "-", "")
 	j := swapJournal{User: user, FallbackDB: prev}
+	// The command handler refuses schedule changes while promoting, so these
+	// are the schedules in effect after the cutover.
+	b.mu.Lock()
+	j.Effective = b.effectiveReceipts(user)
+	b.mu.Unlock()
 	err = c.QueryRow(ctx, "SELECT a.oid,b.oid FROM pg_database a,pg_database b WHERE a.datname=$1 AND b.datname=$2", live, stage).Scan(&j.Original, &j.Staged)
 	if err != nil {
 		return err
@@ -472,7 +566,13 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if err != nil {
 		return err
 	}
-	if err = retainIssuedNumbers(ctx, before, staged); err != nil {
+	err = pgx.BeginFunc(ctx, staged, func(tx pgx.Tx) error {
+		if err := setAuditActor(ctx, tx, user); err != nil {
+			return err
+		}
+		return retainIssuedNumbers(ctx, before, tx)
+	})
+	if err != nil {
 		return errors.Join(err, staged.Close(ctx))
 	}
 	if err = staged.Close(ctx); err != nil {
@@ -493,11 +593,304 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if _, err = tx.Exec(ctx, "ALTER DATABASE "+dbIdent(stage)+" RENAME TO "+dbIdent(live)); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "GRANT CONNECT ON DATABASE "+dbIdent(live)+" TO bonfire_runtime"); err != nil {
-		return err
+	for _, role := range backupAppRoles {
+		if _, err = tx.Exec(ctx, "GRANT CONNECT ON DATABASE "+dbIdent(live)+" TO "+pgx.Identifier{role}.Sanitize()); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec(ctx, "ALTER DATABASE "+dbIdent(live)+" CONNECTION LIMIT -1"); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// backupAllowedKeys are the only DATABASE_URL settings the backup worker
+// accepts. pgx itself enforces the list (ConnStringAllowedKeys), so the
+// worker never parses the connection string on its own. Certificate files
+// come from PGSSLROOTCERT, PGSSLCERT and PGSSLKEY, which pgx and libpq read
+// the same way.
+var backupAllowedKeys = []string{"host", "port", "user", "password", "dbname", "sslmode",
+	"application_name", "connect_timeout", "statement_timeout", "lock_timeout"}
+
+// backupClientTLS gives pg_dump and pg_restore the TLS policy that pgx
+// resolved for the worker's own connection. The mode comes from the parsed
+// pgx configuration itself (pgxTLSMode), and pgx confirms the root
+// certificate input (samePgxRoots). Certificate paths come only from the
+// environment and the default certificate directory, in pgx's order.
+// Anything the tools could not apply in the same way stops the worker.
+// BONFIRE_BACKUP_PGSSLMODE may only strengthen the mode.
+func backupClientTLS(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv func(string) string) ([]string, error) {
+	allowed := pgx.ParseConfigOptions{ParseConfigOptions: pgconn.ParseConfigOptions{ConnStringAllowedKeys: backupAllowedKeys}}
+	if _, err := pgx.ParseConfigWithOptions(databaseURL, allowed); err != nil {
+		return nil, fmt.Errorf("DATABASE_URL may only set %s for the backup worker. Name certificate files with PGSSLROOTCERT, PGSSLCERT and PGSSLKEY.", strings.Join(backupAllowedKeys, ", "))
+	}
+	// pg_dump and pg_restore receive only the first host (PGHOST). Another
+	// host in the list would be a server the tools never try, under a policy
+	// pgx may have resolved differently.
+	for _, f := range cfg.Fallbacks {
+		if f.Host != cfg.Host || f.Port != cfg.Port {
+			return nil, errors.New("DATABASE_URL lists several hosts, but the backup tools connect only to the first. Use a single host.")
+		}
+	}
+	exists := func(path string) bool {
+		_, err := os.Stat(path)
+		return path != "" && err == nil
+	}
+	// pgconn's order: defaults from the client certificate directory (root.crt
+	// alone, the client pair only when both exist), then the environment,
+	// each key on its own. The connection string cannot name certificates.
+	defaults := map[string]string{}
+	if certDir != "" {
+		if root := filepath.Join(certDir, "root.crt"); exists(root) {
+			defaults["PGSSLROOTCERT"] = root
+		}
+		cert, key := filepath.Join(certDir, "postgresql.crt"), filepath.Join(certDir, "postgresql.key")
+		if exists(cert) && exists(key) {
+			defaults["PGSSLCERT"], defaults["PGSSLKEY"] = cert, key
+		}
+	}
+	values := map[string]string{}
+	for _, name := range []string{"PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY"} {
+		values[name] = getenv(name)
+		if values[name] == "" {
+			values[name] = defaults[name]
+		}
+	}
+	if err := samePgxRoots(cfg, values["PGSSLROOTCERT"]); err != nil {
+		return nil, err
+	}
+	mode := pgxTLSMode(cfg)
+	if override := getenv("BONFIRE_BACKUP_PGSSLMODE"); override != "" {
+		strength, known := backupTLSStrength[override]
+		if !known {
+			return nil, fmt.Errorf("The sslmode %q is not supported for backups.", override)
+		}
+		// With a named root, require verifies the CA in pgx and libpq alike.
+		if override == "require" && values["PGSSLROOTCERT"] != "" && values["PGSSLROOTCERT"] != "system" {
+			override, strength = "verify-ca", backupTLSStrength["verify-ca"]
+		}
+		if strength < backupTLSStrength[mode] {
+			return nil, fmt.Errorf("BONFIRE_BACKUP_PGSSLMODE=%s is weaker than the worker's %s.", override, mode)
+		}
+		mode = override
+	}
+	if mode == "disable" {
+		return []string{"PGSSLMODE=disable"}, nil
+	}
+	// The worker (Go) and libpq (OpenSSL) each have their own system trust
+	// store, and nothing shows that both hold the same CAs, so verify-ca and
+	// verify-full need a named CA file, which both read.
+	if (mode == "verify-ca" || mode == "verify-full") && (values["PGSSLROOTCERT"] == "" || values["PGSSLROOTCERT"] == "system") {
+		return nil, fmt.Errorf("sslmode=%s needs PGSSLROOTCERT naming a CA certificate file for the backup tools.", mode)
+	}
+	// Every TLS file input reaches libpq explicitly, so it never falls back
+	// to its own ~/.postgresql defaults where pgx used none. pgx does not
+	// verify the server in allow or prefer, nor in require without a root;
+	// libpq treats a root file that does not exist the same way. Without a
+	// client pair, sslcertmode=disable sends no client certificate.
+	if mode == "allow" || mode == "prefer" || values["PGSSLROOTCERT"] == "" {
+		values["PGSSLROOTCERT"] = libpqNoFile
+	}
+	if values["PGSSLCERT"] == "" {
+		delete(values, "PGSSLKEY")
+		values["PGSSLCERTMODE"] = "disable"
+	}
+	env := []string{"PGSSLMODE=" + mode}
+	for name, value := range values {
+		if value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	slices.Sort(env)
+	return env, nil
+}
+
+// samePgxRoots lets pgx itself confirm the root certificate input the tools
+// will use: parsed on its own, it must give exactly the trust pool pgx built
+// for the worker's connection. Any difference in parsing stops the worker
+// instead of letting the tools verify the server against something else.
+func samePgxRoots(cfg *pgx.ConnConfig, root string) error {
+	want := cfg.TLSConfig
+	for _, f := range cfg.Fallbacks {
+		if want == nil {
+			want = f.TLSConfig
+		}
+	}
+	if want == nil {
+		return nil // no TLS at all, nothing to verify against
+	}
+	quote := func(v string) string {
+		return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
+	}
+	probe, err := pgx.ParseConfig("host=" + quote(cfg.Host) + " port=" + strconv.Itoa(int(cfg.Port)) + " sslmode=require sslcert='' sslkey='' sslrootcert=" + quote(root))
+	if err != nil {
+		return fmt.Errorf("The backup tools cannot load the root certificate %q: %w", root, err)
+	}
+	got := probe.TLSConfig.RootCAs
+	if (got == nil) != (want.RootCAs == nil) || (got != nil && !got.Equal(want.RootCAs)) {
+		return errors.New("The backup tools would verify the server against other root certificates than the worker. Set PGSSLROOTCERT instead of sslrootcert in DATABASE_URL.")
+	}
+	return nil
+}
+
+// libpqNoFile is a path that cannot exist (its parent is not a directory),
+// which libpq reads as "no root certificate".
+const libpqNoFile = "/dev/null/bonfire-no-root.crt"
+
+// Every PG* variable the backup worker sees is either applied through pgx
+// (connection and certificate settings, passed to the tools explicitly),
+// passed on unchanged because libpq reads it the same way, or refused.
+// Unknown PG* names are refused too, so no setting can reach only one side.
+var (
+	backupAppliedEnv = []string{"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGSSLMODE", "PGSSLROOTCERT",
+		"PGSSLCERT", "PGSSLKEY", "PGCONNECT_TIMEOUT", "PGAPPNAME"}
+	// Only settings DATABASE_URL cannot carry (see backupAllowedKeys), so the
+	// environment is their single source for pgx and libpq alike.
+	backupForwardedEnv = []string{"PGREQUIREAUTH", "PGCHANNELBINDING"}
+)
+
+// backupEnvironment applies that policy to the given variable names and
+// returns the settings passed on to pg_dump and pg_restore.
+func backupEnvironment(names []string, getenv func(string) string) ([]string, error) {
+	var forwarded []string
+	for _, name := range names {
+		if !strings.HasPrefix(name, "PG") || getenv(name) == "" {
+			continue
+		}
+		switch {
+		case slices.Contains(backupAppliedEnv, name):
+		case slices.Contains(backupForwardedEnv, name):
+			forwarded = append(forwarded, name+"="+getenv(name))
+		default:
+			return nil, fmt.Errorf("The environment sets %s, which the backup tools cannot apply in the same way as the worker.", name)
+		}
+	}
+	return forwarded, nil
+}
+
+// backupToolEnv is everything pg_dump and pg_restore receive besides the
+// connection target: the passed-on variables and the TLS settings.
+func backupToolEnv(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv func(string) string, names []string) ([]string, error) {
+	forwarded, err := backupEnvironment(names, getenv)
+	if err != nil {
+		return nil, err
+	}
+	tlsEnv, err := backupClientTLS(cfg, databaseURL, certDir, getenv)
+	if err != nil {
+		return nil, err
+	}
+	env := append(forwarded, tlsEnv...)
+	// pgx has no GSS encryption; libpq would prefer it whenever a Kerberos
+	// credential is available, bypassing the TLS policy above.
+	env = append(env, "PGGSSENCMODE=disable")
+	// Values as pgx resolved them, where DATABASE_URL overrides the
+	// environment; libpq would only see the environment.
+	if cfg.ConnectTimeout > 0 {
+		env = append(env, fmt.Sprintf("PGCONNECT_TIMEOUT=%d", max(1, int(cfg.ConnectTimeout.Round(time.Second).Seconds()))))
+	}
+	if name := cfg.RuntimeParams["application_name"]; name != "" {
+		env = append(env, "PGAPPNAME="+name)
+	}
+	slices.Sort(env)
+	return env, nil
+}
+
+// environmentNames lists the process's environment variable names.
+func environmentNames() []string {
+	var names []string
+	for _, kv := range os.Environ() {
+		if name, _, ok := strings.Cut(kv, "="); ok && name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// pinBackupRoot gives the tools a private copy of the root certificate as
+// pgx loaded it at start, and pgx confirms the copy. The tools then trust the
+// same CAs as the worker's connection until a restart, even if the
+// configured file is replaced meanwhile. The copy goes into a new directory
+// with a random name under parent (the worker's state: its root file system
+// is read-only), made only when there is a root, so nothing an earlier start
+// or anyone else left is reused. The caller removes that directory at exit.
+func pinBackupRoot(cfg *pgx.ConnConfig, env []string, parent string) ([]string, string, error) {
+	out := slices.Clone(env)
+	dir := ""
+	for i, v := range out {
+		root, ok := strings.CutPrefix(v, "PGSSLROOTCERT=")
+		if !ok || root == libpqNoFile || root == "system" {
+			continue
+		}
+		raw, err := os.ReadFile(root) // #nosec G304 G703 -- the operator's own PGSSLROOTCERT, not request input
+		if err != nil {
+			return nil, "", err
+		}
+		if err = os.MkdirAll(parent, 0o700); err != nil {
+			return nil, "", err
+		}
+		if dir, err = os.MkdirTemp(parent, ".tls-"); err != nil {
+			return nil, "", err
+		}
+		pinned := filepath.Join(dir, "root.crt")
+		if err = os.WriteFile(pinned, raw, 0o600); err == nil && samePgxRoots(cfg, pinned) != nil { // #nosec G703 -- fixed name in the directory created just above
+			err = errors.New("The root certificate changed while the backup worker started. Start it again.")
+		}
+		if err != nil {
+			return nil, "", errors.Join(err, os.RemoveAll(dir))
+		}
+		out[i] = "PGSSLROOTCERT=" + pinned
+	}
+	return out, dir, nil
+}
+
+// backupAppRoles are the application's database roles. A restore needs both
+// before pg_restore applies the archive's grants, and promotion gives both
+// CONNECT; configureRuntime gives them their login.
+var backupAppRoles = []string{"bonfire_runtime", "bonfire_disclosure"}
+
+var backupTLSStrength = map[string]int{"disable": 0, "allow": 1, "prefer": 2, "require": 3, "verify-ca": 4, "verify-full": 5}
+
+// pgxTLSMode reads the effective sslmode back from a parsed pgx configuration
+// (pgconn/config.go configTLS in v5.13). sslsni sets ServerName in every mode,
+// so only InsecureSkipVerify and VerifyPeerCertificate mark verification.
+func pgxTLSMode(cfg *pgx.ConnConfig) string {
+	plainFallback, tlsFallback := false, false
+	for _, f := range cfg.Fallbacks {
+		if f.TLSConfig == nil {
+			plainFallback = true
+		} else {
+			tlsFallback = true
+		}
+	}
+	switch {
+	case cfg.TLSConfig == nil && !tlsFallback:
+		return "disable"
+	case cfg.TLSConfig == nil:
+		return "allow"
+	case plainFallback:
+		return "prefer"
+	case !cfg.TLSConfig.InsecureSkipVerify:
+		return "verify-full"
+	case cfg.TLSConfig.VerifyPeerCertificate != nil:
+		return "verify-ca"
+	default:
+		return "require"
+	}
+}
+
+// clientCertDir finds the default certificate directory the way pgconn v5.13
+// and libpq do: %APPDATA%\postgresql on Windows, otherwise ~/.postgresql
+// with the home directory from os.UserHomeDir, not the account database.
+// samePgxRoots confirms the result against pgx at run time.
+func clientCertDir() string {
+	if runtime.GOOS == "windows" {
+		if appData := os.Getenv("APPDATA"); appData != "" {
+			return filepath.Join(appData, "postgresql")
+		}
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".postgresql")
+	}
+	return ""
 }

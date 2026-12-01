@@ -16,6 +16,32 @@ const bytes = (value) =>
   ) + " MiB";
 const num = (value) => (Number.isFinite(value) ? String(value) : "–");
 const cash = (value) => (value == null ? "–" : money.format(value / 100));
+export function decisionControl(id, label = "private explanation") {
+  if (!/^[1-9]\d*$/.test(String(id))) return "";
+  return '<button type="button" class="secondary" aria-expanded="false" aria-controls="private-decision-' +
+    id + '" data-decision="' + id + '" data-label="' + esc(label) + '">View ' + esc(label) +
+    '</button><p id="private-decision-' + id + '" role="status"></p>';
+}
+
+export async function toggleDecision(b, api) {
+  const note = b.nextElementSibling;
+  if (b.getAttribute("aria-expanded") === "true") {
+    note.textContent = "";
+    b.setAttribute("aria-expanded", "false");
+    b.textContent = "View " + b.dataset.label;
+    return;
+  }
+  b.disabled = true;
+  try {
+    const result = await api("admin/audit/decision?id=" + encodeURIComponent(b.dataset.decision), undefined, "");
+    note.textContent = result.explanation;
+    b.setAttribute("aria-expanded", "true");
+    b.textContent = "Hide " + b.dataset.label;
+  } finally {
+    b.disabled = false;
+  }
+}
+
 const button = (key, label) =>
   '<button type="button" class="secondary" data-check="' +
   key +
@@ -205,10 +231,23 @@ export function mountAudit(host, { api, identity, search = "" }) {
         .join("")
     );
   }
+  function changeTable(changes) {
+    if (!changes || !Object.keys(changes).length) return "";
+    const value = (v) => {
+      if (v === null) return "—";
+      if (v === "***REDACTED***") return "Withheld";
+      return esc(typeof v === "string" ? v : JSON.stringify(v));
+    };
+    const fields = Object.entries(changes).sort(([a], [b]) => a.localeCompare(b));
+    return '<div class="list"><table><caption>Field changes</caption><thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>' +
+      fields.map(([key, change]) => '<tr><th scope="row">' + esc(key) + "</th><td>" +
+        value(change.old_value) + "</td><td>" + value(change.new_value) + "</td></tr>").join("") + "</tbody></table></div>";
+  }
   function details(e) {
     const cols = [
       ["Action", e.Action],
       ["User", e.User],
+      ["Entity type", e.EntityType],
       ["Reference", e.Subject],
       ["Workspace", e.Event || "Installation"],
       ["Fiscal year", e.Year],
@@ -229,7 +268,8 @@ export function mountAudit(host, { api, identity, search = "" }) {
       cols
         .filter(([, v]) => v != null && v !== "")
         .map(([k, v]) => row(k, v))
-        .join(""),
+        .join("") + changeTable(e.Changes) +
+        (isAdmin && e.HasDecision ? decisionControl(e.ID) : ""),
     );
   }
   const query = () =>
@@ -286,13 +326,17 @@ export function mountAudit(host, { api, identity, search = "" }) {
           detailRow.cells[0].innerHTML = details(
             items.find((item) => item.ID === id),
           );
-      } else expanded.delete(id);
+      } else {
+        expanded.delete(id);
+        detailRow.cells[0].replaceChildren();
+      }
       detailRow.hidden = !opening;
       entryRow.classList.toggle("ops-selected", opening);
       b.setAttribute("aria-expanded", String(opening));
       return;
     }
     run(async () => {
+      if (b.dataset.decision) return toggleDecision(b, api);
       switch (b.dataset.check) {
         case "clear":
           for (const k of Object.keys(filters)) filters[k] = "";

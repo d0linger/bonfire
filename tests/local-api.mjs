@@ -48,5 +48,5 @@ export async function auditFixture(day) {
   const year = years.find(y => y.Name === name) || await call("years", { Name: name, Starts: day, Ends: day });
   assert.equal(year.Starts, day);
   assert.equal(year.Ends, day);
-  await call("events", { Name: "Audit event " + randomUUID(), Year: year.ID, Starts: day, Ends: day });
+  return call("events", { Name: "Audit event " + randomUUID(), Year: year.ID, Starts: day, Ends: day });
 }

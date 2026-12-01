@@ -9,10 +9,14 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"strconv"
+	"unicode/utf8"
 )
 
 func attachmentValid(o op) error {
 	v := o.Data
+	if !attachmentNameFits(v.Filename) {
+		return fail("The file name is too long.")
+	}
 	size, err := strconv.Atoi(v.Fields["size"])
 	digest := v.Fields["sha256"]
 	if digest != "" || o.Kind == "attachment-file" || v.File == "" {
@@ -78,4 +82,11 @@ func completeAttachments(rows []row) error {
 		}
 	}
 	return nil
+}
+
+// attachmentNameFits limits a supporting document's file name to 255
+// characters, the limit of common file systems, whatever its UTF-8 length.
+// web/evidence.js applies the same limit before an upload is queued.
+func attachmentNameFits(name string) bool {
+	return utf8.RuneCountInString(name) <= 255
 }

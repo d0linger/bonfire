@@ -580,7 +580,7 @@ func retainPrior(ctx context.Context, tx pgx.Tx, d device, o op) error {
 		if err != nil {
 			return err
 		}
-		if err = audit(ctx, tx, d.Event, d.User, "Storno und Ersatz · "+o.Data.Note, o.ID); err != nil {
+		if err = audit(ctx, tx, d.Event, d.User, "Storno und Ersatz · "+auditWithheld, o.ID); err != nil {
 			return err
 		}
 	}

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -34,6 +33,9 @@ func (a *app) editEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = requireSession(ctx, tx, r, true); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
@@ -75,8 +77,7 @@ func (a *app) editEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err = checkYearSetup(ctx, tx, in.Event); err != nil {
 		return nil, err
 	}
-	change := fmt.Sprintf("%s (%s – %s) → %s (%s – %s)", current.Name, current.Starts, current.Ends, next.Name, next.Starts, next.Ends)
-	if err = audit(ctx, tx, in.Event, user, "Veranstaltung bearbeitet", change); err != nil {
+	if err = audit(ctx, tx, in.Event, user, "Veranstaltung bearbeitet", in.Event); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

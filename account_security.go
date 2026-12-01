@@ -49,11 +49,14 @@ func lockSelfAccount(ctx context.Context, tx pgx.Tx, r *http.Request) (selfAccou
 	if err != nil {
 		return u, err
 	}
-	err = tx.QueryRow(ctx, "SELECT public_id::text FROM sessions WHERE token=$1 AND username=$2 AND expires>clock_timestamp() FOR UPDATE", digest, u.ID).Scan(&u.SessionID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	var live bool
+	if u.SessionID, live, err = lockLiveSession(ctx, tx, digest, u.ID, "UPDATE"); err != nil {
+		return u, err
+	}
+	if !live {
 		return u, denied
 	}
-	return u, err
+	return u, setAuditActor(ctx, tx, u.ID)
 }
 
 func browserLabel(agent string) string {
@@ -160,7 +163,7 @@ func (a *app) verifySelfPassword(ctx context.Context, tx pgx.Tx, u selfAccount, 
 	if u.OTP != nil {
 		if err := a.verifyCode(ctx, tx, u.ID, *u.OTP, strings.TrimSpace(code)); err != nil {
 			var p problem
-			if errors.As(err, &p) {
+			if errors.As(err, &p) && p.code != 429 {
 				return problem{403, "The second factor is invalid or has already been used."}
 			}
 			return err

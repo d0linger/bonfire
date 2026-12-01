@@ -170,14 +170,14 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 	if downstream {
 		return nil, fail("Reopen the dependent subsequent closing first and give a reason.")
 	}
-	tag, err := tx.Exec(ctx, "UPDATE period_closures SET reopened_by=$1,reopened_reason=$2,reopened_at=now() WHERE id=$3 AND reopened_at IS NULL", d.User, reason, source)
+	tag, err := tx.Exec(ctx, "UPDATE period_closures SET reopened_by=$1,reopened_at=now() WHERE id=$2 AND reopened_at IS NULL", d.User, source)
 	if err != nil {
 		return nil, err
 	}
 	if tag.RowsAffected() != 1 {
 		return nil, fail("There is no active period closing.")
 	}
-	if err = audit(ctx, tx, d.Event, d.User, "Periode wieder geöffnet: "+reason, id); err != nil {
+	if err = auditDecision(ctx, tx, d.Event, d.User, "Periode wieder geöffnet: "+auditWithheld, id, reason); err != nil {
 		return nil, err
 	}
 	return true, tx.Commit(ctx)

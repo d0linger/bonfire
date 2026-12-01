@@ -232,11 +232,24 @@ func (f *transactionFixture) checkBackupDB() {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("uncertain journal lost: %v", err)
 		}
-		j := swapJournal{Staged: oid, User: "exercise", FallbackDB: "old_test"}
+		// Effective schedule receipts become pending only for a swap that went live.
+		receipt := scheduleChange{uuid(), "service/operator", "local", backupNow(),
+			scheduleChanges(backupSchedule{}, backupSchedule{Cron: "0 3 * * *", Days: 14})}
+		writeJournal(swapJournal{Original: oid, Staged: oid + 1, User: "exercise", FallbackDB: "old_test", Effective: []scheduleChange{receipt}})
+		if err := w.recoverSwap(ctx, frozen); err != nil || len(w.state.PendingEffective) != 0 {
+			t.Fatalf("an aborted swap journaled its schedule receipts: %v", err)
+		}
+		j := swapJournal{Staged: oid, User: "exercise", FallbackDB: "old_test", Effective: []scheduleChange{receipt}}
 		writeJournal(j)
 		if err := w.recoverSwap(ctx, frozen); !errors.Is(err, errRestoredPending) {
 			t.Fatalf("missing audit did not leave a pending committed swap: %v", err)
 		}
+		if len(w.state.PendingEffective) != 1 || w.state.PendingEffective[0].ID != receipt.ID {
+			t.Fatal("a live swap whose restore receipt failed lost its schedule receipts")
+		}
+		// The receipt-actor checks below need no schedule receipts; with them,
+		// a host that cannot confirm directory syncs keeps every journal.
+		j.Effective = nil
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("failed audit lost its journal: %v", err)
 		}
@@ -245,23 +258,98 @@ func (f *transactionFixture) checkBackupDB() {
 			t.Fatal(err)
 		}
 		defer dest.Close(ctx)
-		if _, err = dest.Exec(ctx, "CREATE TABLE audit(username text,action text,subject text)"); err != nil {
+		if _, err = dest.Exec(ctx, "CREATE TABLE audit(username text,action text,subject text,entity_type text)"); err != nil {
 			t.Fatal(err)
 		}
-		for i := 0; i < 2; i++ {
-			writeJournal(j)
-			if err = w.recoverSwap(ctx, frozen); err != nil {
-				t.Fatal(err)
+		// The receipt keeps the operational identity under each audit schema
+		// a restored database can have: none (up to 037), the 038 trigger, and
+		// the 041 namespaces. The schema pieces are the shipped migration SQL.
+		raw, err := migrations.ReadFile("migrations/038.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		from := strings.Index(string(raw), "CREATE FUNCTION audit_actor_id(")
+		to := strings.Index(string(raw), "EXECUTE FUNCTION audit_normalize_identity();")
+		if from < 0 || to < from {
+			t.Fatal("migration 038 no longer defines the audit normalization trigger")
+		}
+		normalize038 := string(raw[from:to]) + "EXECUTE FUNCTION audit_normalize_identity();"
+		namespaces041, err := migrations.ReadFile("migrations/041.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, schema := range []struct {
+			name, setup string
+			journal     []string
+			stored      string
+		}{
+			{"before 038", "", []string{"Operator", "service/operator"}, "Operator"},
+			{"038 trigger", normalize038, []string{"Operator", "service/operator"}, "Operator"},
+			{"041 namespaces", string(namespaces041), []string{"Operator", "service/operator"}, "legacy/Operator"},
+		} {
+			if schema.setup != "" {
+				if _, err = dest.Exec(ctx, schema.setup); err != nil {
+					t.Fatalf("%s: %v", schema.name, err)
+				}
 			}
-			if _, err = os.Stat(path); !os.IsNotExist(err) {
-				t.Fatalf("completed journal still present: %v", err)
+			for _, actor := range schema.journal {
+				if _, err = dest.Exec(ctx, "DELETE FROM audit"); err != nil {
+					t.Fatal(err)
+				}
+				j.User = actor
+				for i := 0; i < 2; i++ {
+					writeJournal(j)
+					if err = w.recoverSwap(ctx, frozen); err != nil {
+						t.Fatalf("%s, %s: %v", schema.name, actor, err)
+					}
+					if _, err = os.Stat(path); !os.IsNotExist(err) {
+						t.Fatalf("completed journal still present: %v", err)
+					}
+				}
+				want := schema.stored
+				if actor == "service/operator" && schema.name == "041 namespaces" {
+					want = "service/operator"
+				}
+				var stored string
+				var audits int
+				if err = dest.QueryRow(ctx, "SELECT min(username),count(*) FROM audit WHERE subject='old_test'").Scan(&stored, &audits); err != nil || audits != 1 || stored != want {
+					t.Fatalf("%s, journal %s: receipt %q x%d, want %q once (%v)", schema.name, actor, stored, audits, want, err)
+				}
 			}
 		}
-		var audits int
-		if err = dest.QueryRow(ctx, "SELECT count(*) FROM audit WHERE username='exercise' AND subject='old_test'").Scan(&audits); err != nil || audits != 1 {
-			t.Fatalf("recovery audit must be idempotent: %d, %v", audits, err)
+		// A running worker finishes a pending journal on its next tick. A
+		// host that cannot confirm directory syncs keeps the journal.
+		if _, err = frozen.Exec(ctx, "SELECT pg_advisory_unlock_all()"); err != nil {
+			t.Fatal(err)
+		}
+		w.service, w.state.PendingEffective = ctx, nil
+		unconfirmed := errors.Is(w.persist(), errBackupStatePublished)
+		j.Effective = []scheduleChange{receipt}
+		writeJournal(j)
+		w.retryPendingSwap()
+		if w.active {
+			t.Fatal("the recovery kept its job reservation")
+		}
+		_, statErr := os.Stat(path)
+		if len(w.state.PendingEffective) != 1 || unconfirmed == os.IsNotExist(statErr) {
+			t.Fatalf("a tick did not finish the pending journal: %d receipts, %v", len(w.state.PendingEffective), statErr)
 		}
 	})
+
+	// An unresolved journal of an earlier promotion is never replaced.
+	pending := backupWorker{db: cfg, storageDir: t.TempDir()}
+	journal := filepath.Join(pending.storageDir, ".swap.json")
+	if err := os.WriteFile(journal, []byte(`{"Original":1,"Staged":2,"User":"exercise","FallbackDB":"old_test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// It is refused as blocked, never reported as the requested restore being live.
+	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}); !errors.Is(err, errEarlierRestorePending) ||
+		errors.Is(err, errRestoredPending) || safeBackupError(err) != errEarlierRestorePending.Error() {
+		t.Fatalf("a promotion over an unresolved journal was not refused as blocked: %v", err)
+	}
+	if raw, err := os.ReadFile(journal); err != nil || !strings.Contains(string(raw), `"Staged":2`) {
+		t.Fatalf("the unresolved journal was replaced: %v", err)
+	}
 
 	b := backupWorker{db: cfg}
 	for _, manifest := range []backupManifest{{}, {Installation: "unrelated installation"}} {

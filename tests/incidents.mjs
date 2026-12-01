@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
-import { api, admin, auth, basic } from "./local-api.mjs";
+import { api, admin, auth, basic, onlineClient } from "./local-api.mjs";
 const year = randomInt(4000, 9000),
   day = year + "-03-17";
 const event = await api("events", admin, {
@@ -30,7 +30,7 @@ const decide = (d, Action, status) =>
     {
       Action,
       Target: b.device,
-      Reason: "Erfundene Übung zur Geräteklärung",
+      Reason: "Erfundene Übung zur Geräteklärung " + Action,
     },
     status,
   );
@@ -54,7 +54,18 @@ let out = await post(r, {});
 const info = out.devices.find((d) => d.ID === b.device);
 assert.equal(info.IncidentState, "incomplete");
 assert.equal(info.Sealed, false);
-assert.match(info.IncidentNote, /Ausnahmeentscheid/);
+assert.doesNotMatch(JSON.stringify(out), /Erfundene Übung/);
+assert.equal(info.InitialDecision, undefined);
+assert.equal(info.LatestDecision, undefined);
+const snapshot = await post(a, {});
+assert.doesNotMatch(JSON.stringify(snapshot), /Erfundene Übung/);
+const adminDevice = snapshot.devices.find((d) => d.ID === b.device);
+const personal = await onlineClient();
+for (const [reference, action] of [[adminDevice.InitialDecision, "incident"], [adminDevice.LatestDecision, "incomplete"]]) {
+  assert.match(reference, /^[1-9]\d*$/);
+  assert.equal((await personal("admin/audit/decision?id=" + reference)).explanation,
+    "Erfundene Übung zur Geräteklärung " + action);
+}
 await post(a, { Action: "Abschluss" }, 422);
 await decide(a, "return");
 await post(b, {}, 403);

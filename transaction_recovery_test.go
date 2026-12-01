@@ -130,7 +130,21 @@ func newTxFixture(t *testing.T) *transactionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: db, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
+	// As in main: the limiter commits on its own small pool, so a request
+	// waiting on an account lock can never starve the limiter it needs.
+	limitConfig := db.Config()
+	limitConfig.MaxConns = 2
+	loginLimits, err := pgxpool.NewWithConfig(t.Context(), limitConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loginLimits.Close)
+	disclosure, err := pgxpool.NewWithConfig(t.Context(), disclosurePoolConfig(db.Config(), os.Getenv("BONFIRE_RUNTIME_PASSWORD")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(disclosure.Close)
+	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4), lockSlots: make(chan struct{}, lockSlotCount(db.Config().MaxConns))}, cookie: cookie}
 }
 
 func (f *transactionFixture) request(ctx context.Context, fn endpoint, path string, body any) (any, error) {
@@ -243,6 +257,14 @@ func TestTransactionalRecovery(t *testing.T) {
 	}
 	f.checkPeriodSource(prior.ID, true)
 	manage("period-open", period.Target, "Supplier invoice arrived late")
+	reopenID := f.value("SELECT id::text FROM audit WHERE event=$1 AND subject=$2 AND action LIKE 'Periode wieder geöffnet:%' ORDER BY id DESC LIMIT 1", ledger, period.Target)
+	detail, err := f.request(t.Context(), a.adminDecision, "/api/admin/audit/decision?id="+reopenID, nil)
+	if err != nil || detail.(map[string]string)["explanation"] != "Supplier invoice arrived late" {
+		t.Fatalf("Period reopening lost its protected explanation: %v", err)
+	}
+	if f.value("SELECT coalesce(reopened_reason,'') FROM period_closures WHERE id=$1", prior.ID) != "" {
+		t.Fatal("Period closure exposes a duplicate of the private explanation")
+	}
 	f.checkPeriodSource(prior.ID, false)
 	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"})
 	if got := f.value("SELECT closed::text FROM fiscal_years WHERE id=$1", year.ID); got != "true" {
@@ -262,6 +284,42 @@ func TestTransactionalRecovery(t *testing.T) {
 	f.checkMigrationIntegrity()
 	f.checkBackupDB()
 	f.checkSelfService()
+	f.checkExplanationsConfined()
+}
+
+// Explanations recorded for decisions exist only in the protected store: no
+// other table holds their text, whichever path recorded them. This guards the
+// whole class of copies into shared data (entry notes, contact fields, ...).
+func (f *transactionFixture) checkExplanationsConfined() {
+	t := f.t
+	rows, err := f.owner.Query(t.Context(), "SELECT explanation FROM decision_evidence WHERE length(explanation)>=12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explanations, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(explanations) < 5 {
+		t.Fatalf("only %d recorded explanations to check", len(explanations))
+	}
+	tables, err := f.owner.Query(t.Context(), "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'decision_evidence'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := pgx.CollectRows(tables, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range names {
+		// The needle uses the same JSON escaping as the row text.
+		found := f.value(`SELECT coalesce(string_agg(e,' | '),'') FROM unnest($1::text[]) AS e
+			WHERE EXISTS (SELECT FROM `+pgx.Identifier{table}.Sanitize()+` r
+			WHERE strpos(to_jsonb(r)::text, trim(both '"' from to_jsonb(e)::text))>0)`, explanations)
+		if found != "" {
+			t.Errorf("table %s holds decision explanations: %s", table, found)
+		}
+	}
 }
 func (f *transactionFixture) checkFinanceAdministration(year, ledger string) {
 	t, a := f.t, f.app
@@ -325,14 +383,81 @@ func (f *transactionFixture) checkAccessChanges(ledger string) {
 	access("revoke")
 	q.Version = 4
 	for _, action := range []string{"password", "mfa", "disable", "enable", "sessions"} {
+		// A registered passkey must not survive an administrative recovery.
+		credential := f.value(`INSERT INTO passkeys(id,username,rp_id,name,credential_id,credential)
+			VALUES(gen_random_uuid(),$1,'localhost','Synthetic key',convert_to(gen_random_uuid()::text,'UTF8'),'{}'::jsonb) RETURNING id::text`, user)
 		q.Action = action
 		edit()
 		q.Version++
+		kept := f.value("SELECT count(*)::text FROM passkeys WHERE id=$1::uuid", credential)
+		if want := map[bool]string{true: "1", false: "0"}[action == "enable" || action == "sessions"]; kept != want {
+			t.Fatalf("passkey count after %s: got %s, want %s", action, kept, want)
+		}
+		f.value("WITH d AS (DELETE FROM passkeys WHERE username=$1 RETURNING 1) SELECT count(*)::text FROM d", user)
 	}
 	if f.value("SELECT role FROM users WHERE name=$1", user) != roleRead || f.value("SELECT count(*)::text FROM grants_event WHERE username=$1", user) != "0" {
 		t.Fatal("revoked permissions survived retry")
 	}
 }
+func (f *transactionFixture) checkIncidentDisclosure(target string) {
+	t := f.t
+	t.Helper()
+	readSnapshot := func(cookie string) deviceInfo {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/online?event="+f.event, strings.NewReader("{}"))
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: cookie})
+		out, err := f.app.syncEvent(t.Context(), httptest.NewRecorder(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(out)
+		if err != nil || bytes.Contains(raw, []byte("Archived statement:")) {
+			t.Fatal("A device snapshot exposed a private incident explanation")
+		}
+		for _, item := range out.(map[string]any)["devices"].([]deviceInfo) {
+			if item.ID == target {
+				return item
+			}
+		}
+		t.Fatal("The incident device is missing from the snapshot")
+		return deviceInfo{}
+	}
+	reader := readSnapshot(auditReaderSession(t, f))
+	admin := readSnapshot(f.cookie)
+	if reader.IncidentState != "returning" || reader.InitialDecision != "" || reader.LatestDecision != "" {
+		t.Fatal("Reader must receive only the incident state")
+	}
+	for _, item := range []struct{ id, reason string }{
+		{admin.InitialDecision, "Archived statement: incident"},
+		{admin.LatestDecision, "Archived statement: return"},
+	} {
+		if item.id == "" {
+			t.Fatal("Missing administrator decision reference")
+		}
+		const query = "SELECT count(*)::text FROM audit WHERE event=$1 AND subject=$2 AND action='Decision explanation viewed'"
+		if f.value(query, f.event, item.id) != "0" {
+			t.Fatal("Sync recorded a disclosure before the explicit request")
+		}
+		result, err := f.request(t.Context(), f.app.adminDecision, "/api/admin/audit/decision?id="+item.id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.(map[string]string)["explanation"] != item.reason || f.value(query, f.event, item.id) != "1" {
+			t.Fatal("The explicit read must return the matching explanation and record one disclosure")
+		}
+	}
+	// An older installation could store arbitrary text in the semantic action.
+	// A later unlinked legacy event must not point back to an earlier explanation.
+	if _, err := f.owner.Exec(t.Context(), "INSERT INTO audit(event,username,action,subject) VALUES($1,'leitung',$2,$3)",
+		f.event, "Gerät zurück – ausstehende Vorgänge einzeln prüfen · Archived statement: synthetic legacy suffix", target); err != nil {
+		t.Fatal(err)
+	}
+	legacy := readSnapshot(f.cookie)
+	if legacy.IncidentState != "returning" || legacy.LatestDecision != "" || legacy.InitialDecision != admin.InitialDecision {
+		t.Fatal("Legacy incident exposed stale evidence or lost its state")
+	}
+}
+
 func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	t, a := f.t, f.app
 	e := f.atomic(a.events, "/api/events", event{Name: "Migrated records", Starts: date, Ends: date, Year: year}).(event)
@@ -353,10 +478,14 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 		return f.atomic(a.manage, "/api/manage", map[string]string{"Action": action, "Target": target, "Reason": "Archived statement reconciliation"})
 	}
 	for _, action := range []string{"incident", "incomplete", "return"} {
-		manage(action, historical)
+		f.atomic(a.manage, "/api/manage", map[string]string{"Action": action, "Target": historical, "Reason": "Archived statement: " + action})
 	}
 	if got := f.value("SELECT incident_state FROM devices WHERE id=$1", historical); got != "returning" {
 		t.Fatal(got)
+	}
+	f.checkIncidentDisclosure(historical)
+	if got := f.value("SELECT count(*)::text FROM decision_evidence p JOIN audit a ON a.id=p.audit_id WHERE a.event=$1 AND a.subject=$2 AND p.explanation='Archived statement: incomplete'", e.ID, historical); got != "1" {
+		t.Fatal("The interim incomplete assessment lost its explanation")
 	}
 	file := manage("conflict-file", recorded).(map[string]any)
 	if file["pdf"] != historicalFile.PDF || file["docx"] != historicalFile.DOCX {
@@ -365,6 +494,9 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: recorded, Choice: "beibehalten", Reason: "Retain the existing original"})
 	if got := f.value("SELECT outcome FROM operations WHERE id=$1", recorded); got != "Geklärt" {
 		t.Fatalf("unexpected resolution outcome: %s", got)
+	}
+	if got := f.value("SELECT p.explanation FROM decision_evidence p JOIN audit a ON a.id=p.audit_id WHERE a.event=$1 AND a.subject=$2 AND a.action LIKE 'beibehalten:%'", e.ID, recorded); got != "Retain the existing original" {
+		t.Fatal("The kept conflict lost its explanation")
 	}
 	list := manage("conflict-originals", "").([]map[string]any)
 	if len(list) != 1 || list[0]["outcome"] != "Geklärt" {
@@ -385,6 +517,31 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	f.atomic(a.syncEvent, "/api/online?event="+e.ID, resolution)
 	if got := f.value("SELECT data->>'Amount' FROM entries WHERE event=$1 AND id=$2", e.ID, target); got != "1900" {
 		t.Fatal("Resolution lost the original financial statement")
+	}
+	// An accepted conflict keeps its explanation in the protected record only
+	// (checkExplanationsConfined): a correction without its own note gets a
+	// neutral note, and a new contact whose name is taken a neutral distinction.
+	correction := uuid()
+	_, err = f.owner.Exec(t.Context(), "INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,3,$4,$5,0,'income',$6,'Konflikt')",
+		correction, e.ID, historical, hash(correction), target, data{Label: "Historical correction", Amount: amount(2100), Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: correction, Choice: "übernehmen", Reason: "Synthetic private reason for an empty note", Last: 1})
+	if got := f.value("SELECT data->>'Note' FROM entries WHERE event=$1 AND id=$2", e.ID, target); got != "Konflikt übernommen" {
+		t.Fatalf("an accepted correction got the note %q", got)
+	}
+	taken := "Synthetic taken name " + uuid()[:8]
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Ops: []op{{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: taken, Date: date}}}})
+	duplicate, contact := uuid(), uuid()
+	_, err = f.owner.Exec(t.Context(), "INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,4,$4,$5,0,'contact',$6,'Konflikt')",
+		duplicate, e.ID, historical, hash(duplicate), contact, data{Label: taken, Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: duplicate, Choice: "übernehmen", Reason: "Synthetic private reason for a taken contact name"})
+	if got := f.value("SELECT data->'Fields'->>'distinct' FROM directory WHERE id=$1", contact); got != "Konflikt "+duplicate[:8] {
+		t.Fatalf("an accepted contact got the distinction %q", got)
 	}
 }
 

@@ -1,8 +1,33 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
-import { admin, auditFixture } from "./local-api.mjs";
+import { admin, auditFixture, onlineClient } from "./local-api.mjs";
 
-await auditFixture("2745-05-02");
+const auditEvent = await auditFixture("2745-05-02");
+const call = await onlineClient();
+const privateReason = "Reviewed synthetic workspace account allocation.";
+await call("manage", { Action: "accounts", Accounts: true, Reason: privateReason }, 200, {
+  "X-Bonfire-Event": auditEvent.ID,
+});
+const history = await call("admin/audit?event=" + auditEvent.ID);
+const decision = history.rows.find(row => row.HasDecision && row.Action === "Account assignment enabled");
+assert.ok(decision);
+assert.ok(!JSON.stringify(history).includes(privateReason));
+const oldDevice = randomUUID();
+const project = process.env.COMPOSE_PROJECT_NAME;
+assert.match(project, /^bonfire-online-[a-f0-9]{32}$/);
+execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+  "-U", "bonfire", "-d", "bonfire", "-v", "device=" + oldDevice, "-v", "event=" + auditEvent.ID], {
+  input: "INSERT INTO devices(id,username,event,name,secret,expires) VALUES(:'device','leitung',:'event','Synthetic legacy device','unused',now());",
+});
+const incidents = [
+  ["incident", "initial incident explanation", "Synthetic initial assessment."],
+  ["incomplete", "latest incident explanation", "Synthetic follow-up assessment."],
+];
+for (const [Action, , Reason] of incidents) {
+  await call("manage", { Action, Reason, Target: oldDevice }, 200, { "X-Bonfire-Event": auditEvent.ID });
+}
 const url = new URL(process.env.BONFIRE_URL);
 assert.ok(
   ["localhost", "127.0.0.1"].includes(url.hostname) && url.port !== "8137",
@@ -64,6 +89,22 @@ try {
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(password);
   await page.locator("#login button").click();
+  await page.locator("#fiscal-switch summary").click();
+  await page.locator('[data-fiscal="' + auditEvent.Year + '"]').click();
+  await page.locator('nav [data-page="Veranstaltungen"]').click();
+  await page.locator('[data-space="' + auditEvent.ID + '"]').click();
+  await page.locator('article button[data-page="Perioden"]').first().click();
+  const incidentPanel = page.locator("article").getByText("Synthetic legacy device", { exact: true });
+  await incidentPanel.waitFor();
+  for (const [index, [, label, reason]] of incidents.entries()) {
+    await page.setViewportSize({ width: index === 0 ? 1360 : 390, height: 900 });
+    assert.equal(await page.getByText(reason, { exact: true }).count(), 0);
+    await page.getByRole("button", { name: "View " + label, exact: true }).click();
+    await page.getByText(reason, { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Hide " + label, exact: true }).click();
+    assert.equal(await page.getByText(reason, { exact: true }).count(), 0);
+  }
+  await page.setViewportSize({ width: 1360, height: 900 });
   const group = page.locator("#admin-navigation");
   await group.locator("summary").click();
   const view = page.locator("article .admin-console").first();
@@ -91,6 +132,21 @@ try {
         .locator("button[data-entry]")
         .first()
         .waitFor();
+      const create = view.getByRole("button", { name: "CREATE", exact: true }).first();
+      await create.click();
+      const changeDetail = view.locator("#" + (await create.getAttribute("aria-controls")));
+      const changes = changeDetail.getByRole("table", { name: "Field changes" });
+      await changes.getByRole("columnheader", { name: "Before" }).waitFor();
+      await changes.getByRole("columnheader", { name: "After" }).waitFor();
+      assert.ok(await changes.locator("tbody tr").count() > 0);
+      await create.click();
+      const decisionRow = view.locator('[data-entry="' + decision.ID + '"]');
+      await decisionRow.click();
+      const privateDetail = view.locator("#audit-detail-" + decision.ID);
+      assert.equal(await privateDetail.getByText(privateReason, { exact: true }).count(), 0);
+      await privateDetail.getByRole("button", { name: /explanation/i }).click();
+      await privateDetail.getByText(privateReason, { exact: true }).waitFor();
+      await decisionRow.click();
       const panel = view.locator(".ops-panel").first();
       assert.equal(await background(panel), "rgb(34, 39, 48)");
       await appearance.click();

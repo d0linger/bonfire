@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci && npx playwright install --with-deps chromium
+      - run: npm ci && sh ops/playwright-install.sh chromium
       - run: npm run build
       - run: go test -race -count=5 ./...
       - name: Fuzz denominations, posting dates and online request decoding

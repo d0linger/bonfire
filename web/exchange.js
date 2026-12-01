@@ -47,9 +47,12 @@ function table(rows, version = "1") {
       ]),
   ];
 }
+// Spreadsheets skip leading whitespace before a formula, so a guard on the
+// first character alone is not enough. The import strips the same prefix.
+const formulaLike = /^(['=+@\-\t\r\n]|\s+[=+@-])/;
 export function csv(rows) {
   const safe = (s) =>
-    '"' + (/^['=+@\-\t\r]/.test(s) ? "'" : "") + s.replaceAll('"', '""') + '"';
+    '"' + (formulaLike.test(s) ? "'" : "") + s.replaceAll('"', '""') + '"';
   return new Blob(
     [
       "\ufeff" +
@@ -165,17 +168,29 @@ function xml(file) {
   if (doc.querySelector("parsererror")) throw Error("Invalid XML file.");
   return doc;
 }
+// Count what fflate will allocate, not only the declared size. Stored entries
+// may overlap in the archive, so each must declare its true size, and names
+// must be unique.
 export function officeFiles(buf) {
   let expanded = 0;
+  let count = 0;
+  const names = new Set();
   const files = unzipSync(buf, {
     filter(f) {
-      expanded += f.originalSize;
+      const size = Math.max(f.size, f.originalSize);
+      const name = f.name.toLowerCase();
+      expanded += size;
       if (
+        ++count > 2048 ||
+        names.has(name) ||
+        ![0, 8].includes(f.compression) ||
+        (f.compression === 0 && f.size !== f.originalSize) ||
         expanded > 20 << 20 ||
-        f.originalSize > 8 << 20 ||
+        size > 8 << 20 ||
         /vbaProject|activeX|embeddings|externalLinks|\.\.\//i.test(f.name)
       )
         throw Error("Unsupported Office content or file size.");
+      names.add(name);
       return true;
     },
   });
@@ -218,7 +233,8 @@ export async function preview(file, existing) {
     records = csvRows(new TextDecoder().decode(buf));
     for (const r of records) {
       if (r[8] === "2") {
-        for (let i = 0; i < 8; i++) if (/^'['=+@\-\t\r]/.test(r[i])) r[i] = r[i].slice(1);
+        for (let i = 0; i < 8; i++)
+          if (r[i]?.startsWith("'") && formulaLike.test(r[i].slice(1))) r[i] = r[i].slice(1);
       }
     }
   }

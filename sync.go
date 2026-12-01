@@ -583,6 +583,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 		// Journal, allocations, close status and originals must describe one point in time.
 		opts.IsoLevel = pgx.RepeatableRead
+		// A first online device is created under the event lock in its own short
+		// transaction, so the snapshot itself never locks or writes.
+		if err := a.ensureOnlineDevice(ctx, r, r.URL.Query().Get("event")); err != nil {
+			return nil, err
+		}
 	}
 	tx, err := a.db.BeginTx(ctx, opts)
 	if err != nil {
@@ -591,6 +596,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	defer tx.Rollback(ctx)
 	const closeYear = "Geschäftsjahr abschließen"
 	if q.Action == closeYear {
+		// yearForClosure admits only administrators, also for an already
+		// closed cashbook, so the role is checked before the exclusive lock.
+		if err = requireSession(ctx, tx, r, true); err != nil {
+			return nil, err
+		}
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 			return nil, err
 		}
@@ -679,7 +689,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 					if o.Data.Fields == nil {
 						o.Data.Fields = map[string]string{}
 					}
-					o.Data.Fields["distinct"] = q.Reason
+					// Shared with every device of the workspace: a neutral
+					// distinction, never the administrator's explanation.
+					o.Data.Fields["distinct"] = "Konflikt " + q.Resolve[:min(8, len(q.Resolve))]
 				}
 			}
 			if q.Account != "" || q.Destination != "" {
@@ -692,12 +704,14 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 				if q.Destination != "" {
 					o.Data.To = q.Destination
 				}
-				if err = audit(ctx, tx, d.Event, d.User, "Kontozuordnung geklärt · "+o.Data.Account+" · "+o.Data.To, o.ID); err != nil {
+				if err = auditDecision(ctx, tx, d.Event, d.User, "Kontozuordnung geklärt · "+auditWithheld, o.ID, q.Reason); err != nil {
 					return nil, err
 				}
 			}
 			if current > 0 && len(strings.TrimSpace(o.Data.Note)) < 3 {
-				o.Data.Note = q.Reason
+				// The entry note is shared data; the explanation stays in the
+				// protected decision record written below.
+				o.Data.Note = "Konflikt übernommen"
 			}
 			if err = validate(o, d.Accounts); err != nil {
 				return nil, err
@@ -716,7 +730,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
-		if err = audit(ctx, tx, d.Event, d.User, q.Choice+": "+q.Reason, q.Resolve); err != nil {
+		if err = auditDecision(ctx, tx, d.Event, d.User, q.Choice+": "+auditWithheld, q.Resolve, q.Reason); err != nil {
 			return nil, err
 		}
 	}
@@ -793,10 +807,32 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	for i := range conflicts {
 		projectData(&conflicts[i].Data, conflicts[i].Kind, d)
 	}
+	// Sync snapshots may be retained on devices. Only return the state and
+	// opaque references. Personal sessions must request the explanation separately.
 	deviceRows, err := tx.Query(ctx, `SELECT d.id::text,d.name,d.sealed,d.incident_state,d.last_seq,
- CASE WHEN d.incident_state<>'' THEN concat_ws(' · ',nullif(d.incident,''),(SELECT a.action FROM audit a
- WHERE a.event=d.event AND a.subject=d.id::text AND (a.action LIKE 'Ausnahmeentscheid%' OR a.action LIKE 'Gerät zurück%')
- ORDER BY a.id DESC LIMIT 1)) ELSE '' END FROM devices d WHERE d.event=$1 AND NOT d.online_actor ORDER BY d.name,d.id`, d.Event)
+ coalesce(initial_evidence.audit_id::text,''),coalesce(latest_evidence.audit_id::text,'')
+ FROM devices d
+ LEFT JOIN LATERAL (SELECT a.id FROM audit a WHERE $2 AND d.incident_state<>''
+   AND a.event=d.event AND a.subject=d.id::text AND split_part(a.action,' · ',1)='Gerät vermisst'
+   ORDER BY a.id DESC LIMIT 1) initial ON true
+ LEFT JOIN LATERAL (SELECT ref.audit_id FROM (
+     SELECT e.audit_id, 0 AS preference FROM decision_evidence e WHERE e.audit_id=initial.id
+     UNION ALL
+     -- Migration 045 moved the reason of an incident recorded before 039 into
+     -- a later decision for the same device. Only a reason protected after
+     -- this incident row can belong to it.
+     SELECT m.id, 1 FROM audit m JOIN decision_evidence e ON e.audit_id=m.id
+     WHERE m.event=d.event AND m.subject=d.id::text AND m.id>initial.id
+       AND m.action LIKE 'Begründung geschützt · Vorfall · %') ref
+   ORDER BY ref.preference, ref.audit_id DESC LIMIT 1) initial_evidence ON true
+ LEFT JOIN LATERAL (SELECT a.id FROM audit a WHERE $2 AND d.incident_state IN ('incomplete','returning')
+   AND a.event=d.event AND a.subject=d.id::text AND a.id>coalesce(initial.id,0)
+   AND split_part(a.action,' · ',1)=CASE d.incident_state
+     WHEN 'incomplete' THEN 'Ausnahmeentscheid – Abschluss unvollständig'
+     WHEN 'returning' THEN 'Gerät zurück – ausstehende Vorgänge einzeln prüfen' END
+   ORDER BY a.id DESC LIMIT 1) latest ON true
+ LEFT JOIN decision_evidence latest_evidence ON latest_evidence.audit_id=latest.id
+ WHERE d.event=$1 AND NOT d.online_actor ORDER BY d.name,d.id`, d.Event, d.Role == roleAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -992,21 +1028,30 @@ func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) 
 	if err := read(r, &v); err != nil {
 		return nil, err
 	}
+	basic, err := a.basicAdministrator(ctx, r)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if basic.name == "" {
+		if err = requireSession(ctx, tx, r, true); err != nil {
+			return nil, err
+		}
+	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	admin, err := a.authenticatedAdministrator(ctx, tx, r, v.CurrentPassword, v.Code)
+	admin, err := a.authenticatedAdministrator(ctx, tx, r, basic, v.CurrentPassword, v.Code)
 	if err != nil {
 		return nil, err
 	}
 	v.Name = loginName(v.Name)
 	v.Role = canonicalRole(v.Role)
-	if !validLoginName(v.Name) || len(v.Password) < 14 || len(v.Password) > 72 || !slices.Contains([]string{roleWrite, roleRead}, v.Role) {
+	if !validLoginName(v.Name) || reservedLogin(v.Name) || len(v.Password) < 14 || len(v.Password) > 72 || !slices.Contains([]string{roleWrite, roleRead}, v.Role) {
 		return nil, fail("Invalid name, role or password.")
 	}
 	digest, err := bcrypt.GenerateFromPassword([]byte(v.Password), 12)

@@ -10,7 +10,7 @@ import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { canOpenConsole } from "./workplace.js";
 import { mountBackup } from "./admin-backup.js";
 import { mountUsers, mountPasswordChange } from "./admin-users.js";
-import { mountAudit, mountStatus } from "./admin-audit.js";
+import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
 import contracts from "./contracts.json" with { type: "json" };
 import { displayProof } from "./document-preview.js";
 import {
@@ -45,6 +45,7 @@ import { background } from "./lfk.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence } from "./exchange.js";
+import { attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
   readVault,
@@ -675,6 +676,7 @@ function incidentPanel() {
     returning: "Returned · Individual review in progress",
   };
   const cases = devices.filter((d) => d.IncidentState);
+  const canReview = !offlineEnabled && logged && onlineUser?.role === "Admin";
   let content = cases
     .map(
       (d) =>
@@ -684,10 +686,12 @@ function incidentPanel() {
         esc(labels[d.IncidentState]) +
         " · Confirmed sequence " +
         esc(d.Last) +
-        (d.IncidentNote ? "<br>" + esc(d.IncidentNote) : "") +
-        "</p>",
+        "</p>" +
+        (canReview && d.InitialDecision ? decisionControl(d.InitialDecision, "initial incident explanation") : "") +
+        (canReview && d.LatestDecision ? decisionControl(d.LatestDecision, "latest incident explanation") : ""),
     )
     .join("");
+  if (!offlineEnabled) return content ? panel("Device incidents", content) : "";
   for (const [id, allowed, label, reason] of [
     ["incident", [""], "Report missing device", "Incident and known discrepancy"],
     [
@@ -948,9 +952,9 @@ function devicePage() {
           ),
         )
       : "") +
+    incidentPanel() +
     (offlineEnabled
-      ? incidentPanel() +
-        panel(
+      ? panel(
           "End of recording",
           "<p>Confirm to finish recording this event on this device.</p><p>Devices still recording at the last sync: " +
             esc(s.pending ?? "Unknown") +
@@ -4127,6 +4131,7 @@ function show() {
             : page === "Gerät & Sync" || page === "Prüfprotokoll"
               ? devicePage()
               : records()) +
+        (page === "Perioden" && !offlineEnabled ? incidentPanel() : "") +
         (page === "Verwaltung"
           ? !offlineEnabled
             ? onlineAdmin()
@@ -4938,6 +4943,8 @@ async function submit(f) {
         ).join(""),
         size: String(bytes.length),
       };
+      if (!attachmentNameFits(vals.file.name))
+        throw Error("The file name is too long (255 characters at most).");
       d.File = await b64(vals.file);
       d.Filename = vals.file.name;
     }
@@ -5613,6 +5620,10 @@ document.addEventListener("click", (e) => {
   )
     return;
   if (busy) return;
+  if (b.dataset.decision) {
+    action(() => toggleDecision(b, api));
+    return;
+  }
   if (b.dataset.act === "backToClosing" && closingReturn?.user === s?.user && closingReturn.year === selectedYear) {
     const origin = closingReturn;
     action(async () => {
@@ -6047,12 +6058,8 @@ document.addEventListener("click", (e) => {
     if (b.dataset.attachment) {
       const v = rows().find((r) => r.ID === b.dataset.attachment)?.Data;
       if (!v?.File) throw Error("File pending.");
-      const mime = v.File.startsWith("JVBER")
-        ? "application/pdf"
-        : v.File.startsWith("/9j/")
-          ? "image/jpeg"
-          : "image/png";
-      download(from64(v.File, mime), v.Filename || "Receipt");
+      const mime = evidenceMime(v.File);
+      download(from64(v.File, mime), evidenceName(v.Filename, mime));
       return;
     }
     if (b.dataset.file) {
