@@ -1,4 +1,5 @@
 import { appNamed, esc, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 import { eur, types } from "./domain.js";
 
 export function fireDirectory(catalog, spaces, years) {
@@ -124,14 +125,16 @@ export function balanceTable(items, closed) {
     "<td></td></tr></tfoot></table></div>"
   );
 }
-export function balanceLines(b) {
+// spaces tells which workspace is the general cashbook, the one name the application chose.
+export function balanceLines(b, spaces = []) {
+  const general = new Set(spaces.filter(appNamed).map((e) => e.ID));
   return (
     '<div class="list"><table><thead><tr><th>Date</th><th>Workspace</th><th>Transaction</th><th>Description</th><th>Amount</th></tr></thead><tbody>' +
     (b.Lines || [])
       .map(
         (l) =>
           "<tr>" +
-          [l.Date, l.Space, types[l.Kind], l.Label, eur(l.Amount)]
+          [l.Date, general.has(l.Event) ? l.Space : verbatim(l.Space), types[l.Kind], verbatim(l.Label), eur(l.Amount)]
             .map((v) => "<td>" + esc(v) + "</td>")
             .join("") +
           "</tr>",

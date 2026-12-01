@@ -105,7 +105,7 @@ const containsString = (node) => {
 
 const entities = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " " };
 // Attributes whose value is shown or announced to the person using the page.
-const textAttributes = /\b(?:aria-label|placeholder|title|alt|data-label)="([^"]*)"/g;
+const textAttributes = /\b(?:aria-label|placeholder|title|alt|data-label|label)="([^"]*)"/g;
 // The visible text of a markup template: text between tags plus the text attributes.
 // Facts are joined with a middle dot; each part is translated on its own.
 export function segments(template) {

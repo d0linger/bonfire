@@ -1,4 +1,4 @@
-import { sourceText } from "./i18n.js";
+import { sourceText, unframed, verbatim } from "./i18n.js";
 
 // Only the current tab holds these values. Rebuild from the authorized form
 // after sign-in, so removed fields and revoked options cannot be restored.
@@ -30,7 +30,13 @@ export function correctionDifferences(form, original, proposed) {
     if (!input?.labels?.length) continue;
     // Captions and options are read as written, not as translated on the page.
     const caption = sourceText(input.labels[0].firstChild).trim() || name;
-    const display = v => input.options ? sourceText([...input.options].find(o => o.value === v)).trim() || "—" : String(v || "—");
+    // What the person typed is shown as written. A list entry keeps the marking it has in its list.
+    const display = v => {
+      if (!input.options) return v ? verbatim(String(v)) : "—";
+      const option = [...input.options].find(o => o.value === v);
+      const text = sourceText(option, true).trim();
+      return !text ? "—" : option.getAttribute("translate") === "no" ? verbatim(unframed(text)) : text;
+    };
     changes.push({ caption, saved: display(input.value), proposed: display(value) });
   }
   return changes;

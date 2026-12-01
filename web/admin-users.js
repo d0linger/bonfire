@@ -86,7 +86,7 @@ function accessFields(events, allowed) {
           "<details" +
           (spaces.some((e) => allowed.includes(e.ID)) ? " open" : "") +
           "><summary>" +
-          esc(year) +
+          own(year) +
           "</summary>" +
           spaces
             .map(
@@ -260,16 +260,17 @@ export async function mountUsers(host, { api }) {
     function display(next) {
       action = next;
       const overview = action === "details";
-      const title = overview ? person(user) : titles[action];
+      // The account's name is the user's wording; the action titles are the interface's.
+      const title = overview ? own(person(user)) : esc(titles[action]);
       const header =
         '<div class="panel-head"><h2 id="account-editor-title">' +
-        esc(title) +
+        title +
         '</h2><button type="button" class="entry-close" data-account-close aria-label="Close">×</button></div>';
       dialog.innerHTML = overview
         ? header + accountDetails(user)
         : "<form>" +
           header +
-          (user ? "<p>" + esc(person(user)) + "</p>" : "") +
+          (user ? "<p>" + own(person(user)) + "</p>" : "") +
           (summaries[action] ? "<p>" + summaries[action] + "</p>" : "") +
           editFields(action, user, data.events) +
           (action === "sessions" ? "" :

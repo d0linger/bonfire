@@ -41,7 +41,6 @@ import {
   describedText,
   namedText,
   appNamed,
-  appWorded,
   outgoing,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
@@ -572,8 +571,9 @@ function choices(kinds, name) {
           ? [r.Data.Label, r.Data.Address, r.Data.Fields?.distinct]
               .filter(Boolean)
               .join(" · ")
-          : r.Data.Label,
-        r.Kind === "contact" || !appWorded(r),
+          : // Keeps a name inside a description the application wrote, such as "Bar settlement Nord".
+            describedText(r),
+        r.Kind === "contact",
       ]),
   ];
 }
@@ -6017,7 +6017,7 @@ document.addEventListener("click", (e) => {
       openEditor(
         b,
         verbatim(v.Name),
-        balanceLines(v) +
+        balanceLines(v, allSpaces) +
           '<button type="button" data-act="yearBalances">Back to account reconciliation</button>',
       );
       return;

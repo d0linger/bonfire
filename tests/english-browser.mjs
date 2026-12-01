@@ -21,7 +21,7 @@ function pinEnglish() {
 
 // Runs in the page: reports each text node and readable attribute once.
 function collectTexts() {
-  const readable = ["aria-label", "placeholder", "title", "alt", "data-label"];
+  const readable = ["aria-label", "placeholder", "title", "alt", "data-label", "label"];
   const skipped = '[translate="no"], script, style, textarea, pre, code, svg, [contenteditable]';
   const pending = new Set();
   const reported = new Set();

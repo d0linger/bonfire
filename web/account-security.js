@@ -1,5 +1,6 @@
 import qrcode from "qrcode-generator";
 import { esc, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 
 const date = (value) =>
@@ -80,9 +81,10 @@ export async function mountAccountSecurity(host, { api }) {
             "</a></p>"
           : "<p>Passkeys are unavailable at this address or in this browser.</p>";
     }
+    // A row is headed by a passkey's name or a browser's own description, neither of which is interface wording.
     const row = (label, meta, action) =>
       "<li><div><strong>" +
-      esc(label) +
+      own(label) +
       "</strong><small>" +
       esc(meta) +
       "</small></div>" +
@@ -224,7 +226,7 @@ export async function mountAccountSecurity(host, { api }) {
         proof,
       remove:
         "<p>Remove passkey “" +
-        esc(keys.items?.find((k) => k.id === id)?.name || "") +
+        esc(verbatim(keys.items?.find((k) => k.id === id)?.name)) +
         "” from your account?</p>" +
         proof,
       revoke: "<p>The selected session will be signed out.</p>",

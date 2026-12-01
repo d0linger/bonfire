@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { catalogue } from "../ops/i18n-catalogue.mjs";
-import { createTranslator, translateLead, unframed, verbatim } from "../web/i18n.js";
-import { appNamed, appWorded, described, describedText, moduleList, named, namedText, own } from "../web/workplace.js";
+import { createTranslator, sourceText, translateLead, unframed, verbatim } from "../web/i18n.js";
+import { appNamed, appWorded, described, describedText, moduleList, named, namedText, overview, own } from "../web/workplace.js";
 import { closingChecklist, closingVerdict } from "../web/closing.js";
 import { sourceDetails } from "../web/booking-detail.js";
-import { eur } from "../web/domain.js";
+import { balanceLines } from "../web/fire-accounts.js";
+import { walletPicker } from "../web/wallet-catalog.js";
+import { eur, types } from "../web/domain.js";
 
 const read = async (path) => readFile(new URL(path, import.meta.url), "utf8");
 const german = JSON.parse(await read("../web/i18n-de.json"));
@@ -179,4 +181,48 @@ test("tables, the closing scope and import evidence mark the names they show", (
   assert.ok(evidence.includes("<dd>Source date</dd>"));
   const corrected = sourceDetails({ ...imported, Revision: 2 }, []);
   assert.ok(corrected.includes("<dd>Original note unavailable</dd>"));
+});
+
+test("the default opening label follows the language, a name in an overview, a picker or a balance line does not", () => {
+  const mine = (text) => '<span translate="no">' + text + "</span>";
+  const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data });
+  // The form prefills "Opening balance" on an opening record; elsewhere the same words are a person's.
+  assert.equal(described(row("opening", { Label: "Opening balance" })), "Opening balance");
+  assert.equal(described(row("income", { Label: "Opening balance" })), mine("Opening balance"));
+
+  const ledger = { Name: "Practice cashbook", General: true, Accounts: true, Starts: "2026-01-01", Ends: "2026-12-31" };
+  const html = overview(
+    ledger,
+    [
+      row("account", { Label: "Income", Date: "2025-12-15" }, "till"),
+      row("opening", { Label: "Opening balance", Account: "till", Amount: 10000, Date: ledger.Starts, BalanceOrder: "1" }),
+    ],
+    0,
+    0,
+    true,
+  );
+  assert.ok(html.includes("<span>" + verbatim("Income") + "</span>"), "The account line must frame the account's name.");
+
+  const picker = walletPicker([{ ID: "w", Active: true, Name: "Nord", DefaultBar: "Pending", FloatCents: 5000 }]);
+  assert.ok(picker.includes(mine("Nord")));
+  assert.ok(picker.includes(">" + verbatim("Pending") + " · Suggested float "));
+  assert.equal(translate(verbatim("Pending") + " · Already added"), "Pending · " + german["Already added"]);
+
+  const lines = balanceLines(
+    { Lines: [{ Event: "g", Space: "General cashbook", Date: "2026-01-02", Kind: "income", Label: "Save", Amount: 500 },
+      { Event: "e", Space: "General cashbook", Date: "2026-01-03", Kind: "income", Label: "Cash", Amount: 700 }] },
+    [{ ID: "g", General: true, Name: "General cashbook" }, { ID: "e", General: false, Name: "General cashbook" }],
+  );
+  assert.ok(lines.includes("<td>General cashbook</td><td>" + types.income + "</td><td>" + verbatim("Save") + "</td>"));
+  assert.ok(lines.includes("<td>" + verbatim("General cashbook") + "</td><td>" + types.income + "</td><td>" + verbatim("Cash") + "</td>"));
+});
+
+test("the text read back from the page drops name frames unless they are asked for", () => {
+  assert.equal(sourceText(null), "");
+  assert.equal(sourceText(undefined), "");
+  const text = { nodeType: 3, data: "Move to " + verbatim("Cash") };
+  const element = { nodeType: 1, childNodes: [text, { nodeType: 3, data: " now" }] };
+  assert.equal(sourceText(text), "Move to Cash");
+  assert.equal(sourceText(element), "Move to Cash now");
+  assert.equal(sourceText(element, true), "Move to " + verbatim("Cash") + " now");
 });

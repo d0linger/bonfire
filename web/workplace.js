@@ -116,7 +116,7 @@ const written = {
   count: /^(?:Opening|Closing|Interim) count$/,
   supply: /^Change top-up$/,
   income: /^(?:Cash settlement for all wallets|(Bar settlement )(.+))$/,
-  opening: /^(?:Carry-forward from closing balance \S+|(Prior-year opening balance · )(.+))$/,
+  opening: /^(?:Opening balance|Carry-forward from closing balance \S+|(Prior-year opening balance · )(.+))$/,
   dispatch: /^Receipt \S+$/,
   "import-source": /^Verified import source$/,
   original: /^Issue original$/,
@@ -267,7 +267,7 @@ export function navigation(
     '<div class="identity"><span class="avatar">' +
     esc((user || "BF").slice(0, 2).toUpperCase()) +
     "</span><span>" +
-    esc(user || "BONFIRE") +
+    (user ? own(user) : "BONFIRE") +
     "<small>" +
     esc(role || "Local workspace") +
     "</small></span></div>" +
@@ -742,7 +742,8 @@ export function overview(
     .map((account) =>
       line(
         "Wallet",
-        account.label,
+        // An assigned account carries the name the user gave it.
+        account.account_id ? verbatim(account.label) : account.label,
         account.theoretical_cents == null
           ? "Account not assigned"
           : eur(account.theoretical_cents),

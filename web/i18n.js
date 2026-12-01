@@ -7,8 +7,9 @@
 import german from "./i18n-de.json" with { type: "json" };
 
 const storageKey = "bonfire-language";
-// "data-label" is the caption a table cell shows once narrow screens stack the rows.
-const readable = ["aria-label", "placeholder", "title", "alt", "data-label"];
+// "data-label" is the caption a table cell shows once narrow screens stack the
+// rows; "label" heads a group of list entries.
+const readable = ["aria-label", "placeholder", "title", "alt", "data-label", "label"];
 // Text inside these elements is data or code, never interface wording.
 const untranslated =
   '[translate="no"], script, style, textarea, pre, code, svg, [contenteditable]';
@@ -225,13 +226,17 @@ function renderTree(node) {
   }
 }
 
-// The text the application wrote into a node, whatever language is shown and
-// without the frames of verbatim().
-export function sourceText(node) {
+// The text the application wrote into a node, whatever language is shown.
+// The frames of verbatim() are left out unless the caller shows the text again
+// and wants the names in it to stay protected.
+export function sourceText(node, framed = false) {
   if (!node) return "";
-  if (node.nodeType === 3) return unframed(texts.get(node)?.source ?? node.data);
+  if (node.nodeType === 3) {
+    const source = texts.get(node)?.source ?? node.data;
+    return framed ? source : unframed(source);
+  }
   let text = "";
-  for (const child of node.childNodes) text += sourceText(child);
+  for (const child of node.childNodes) text += sourceText(child, framed);
   return text;
 }
 

@@ -1,5 +1,6 @@
 import { cents, denom, eur, totalPieces } from "./domain.js";
 import { esc, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 
 const floatDenominations = denom.filter((coin) => coin >= 10 && coin <= 10000);
 
@@ -24,7 +25,7 @@ export function walletPicker(wallets) {
   if (!active.length) return "<p>No active wallets in the wallet list.</p>";
   return '<fieldset class="catalog-choices"><legend>Choose wallets</legend>' +
     active.map((w) => {
-      const hints = [w.DefaultBar, w.FloatCents != null && "Suggested float " + eur(w.FloatCents),
+      const hints = [verbatim(w.DefaultBar), w.FloatCents != null && "Suggested float " + eur(w.FloatCents),
         w.Used && "Already added"].filter(Boolean);
       return '<label><input type="checkbox" name="wallet" value="' + esc(w.ID) + '"' +
         (w.Used ? " disabled" : "") + '><span>' + own(w.Name) +

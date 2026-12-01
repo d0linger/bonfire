@@ -1,4 +1,5 @@
-import { appNamed, esc } from "./workplace.js";
+import { appNamed, esc, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 
 const money = new Intl.NumberFormat("en-GB", {
   style: "currency",
@@ -34,7 +35,7 @@ export async function toggleDecision(b, api) {
   b.disabled = true;
   try {
     const result = await api("admin/audit/decision?id=" + encodeURIComponent(b.dataset.decision), undefined, "");
-    note.textContent = result.explanation;
+    note.textContent = verbatim(result.explanation);
     b.setAttribute("aria-expanded", "true");
     b.textContent = "Hide " + b.dataset.subject;
   } finally {
@@ -200,9 +201,9 @@ export function mountAudit(host, { api, identity, search = "" }) {
                     '">' +
                     esc(e.Action) +
                     "</button></td><td>" +
-                    esc(e.User) +
+                    own(e.User) +
                     "</td><td>" +
-                    esc(e.Event || "Installation") +
+                    (e.Event ? own(e.Event) : "Installation") +
                     '</td></tr><tr class="ops-detail" id="audit-detail-' +
                     e.ID +
                     '"' +
@@ -237,7 +238,8 @@ export function mountAudit(host, { api, identity, search = "" }) {
     const value = (v) => {
       if (v === null) return "—";
       if (v === "***REDACTED***") return "Withheld";
-      return esc(typeof v === "string" ? v : JSON.stringify(v));
+      // A stored value is shown as it was stored, in either language.
+      return own(typeof v === "string" ? v : JSON.stringify(v));
     };
     const fields = Object.entries(changes).sort(([a], [b]) => a.localeCompare(b));
     return '<div class="list"><table><caption>Field changes</caption><thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>' +
@@ -247,11 +249,11 @@ export function mountAudit(host, { api, identity, search = "" }) {
   function details(e) {
     const cols = [
       ["Action", e.Action],
-      ["User", e.User],
+      ["User", verbatim(e.User)],
       ["Entity type", e.EntityType],
-      ["Reference", e.Subject],
-      ["Workspace", e.Event || "Installation"],
-      ["Fiscal year", e.Year],
+      ["Reference", verbatim(e.Subject)],
+      ["Workspace", e.Event ? verbatim(e.Event) : "Installation"],
+      ["Fiscal year", verbatim(e.Year)],
       ["Source", e.Source],
       ["Received by server", when(e.At)],
       ["Entered locally", e.LocalTime ? when(e.LocalTime) : ""],
@@ -260,9 +262,9 @@ export function mountAudit(host, { api, identity, search = "" }) {
       ["New revision", e.Revision],
       ["Previous amount", e.PreviousCents != null ? cash(e.PreviousCents) : ""],
       ["New amount", e.Cents != null ? cash(e.Cents) : ""],
-      ["Source account", e.Origin],
-      ["Destination account", e.Destination],
-      ["Reason", e.Reason],
+      ["Source account", verbatim(e.Origin)],
+      ["Destination account", verbatim(e.Destination)],
+      ["Reason", verbatim(e.Reason)],
     ];
     return panel(
       "Event " + e.ID,
@@ -486,7 +488,7 @@ export function mountStatus(host, { api }) {
                     '</span><button type="button" class="ops-record" data-admin-route="Audit-Log" data-admin-search="#' +
                     e.ID +
                     '">' +
-                    esc(e.Action + " · " + e.Subject) +
+                    esc(e.Action + " · " + verbatim(e.Subject)) +
                     "</button></div>",
                 )
                 .join(""),

@@ -232,7 +232,7 @@ export async function mountBackup(host, { api }) {
                 "<small>" +
                 esc(j.message) +
                 "</small></td><td>" +
-                esc(j.actor) +
+                own(j.actor) +
                 "</td></tr>",
             )
             .join("") +

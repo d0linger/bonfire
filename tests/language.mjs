@@ -124,6 +124,8 @@ try {
   await dialog.getByRole("heading", { name: "Buchung erfassen", exact: true }).waitFor();
   assert.equal(await dialog.getByRole("button", { name: "Speichern", exact: true }).count(), 1);
   assert.ok((await dialog.locator("[name=type] option").allInnerTexts()).includes("Ausgabe"));
+  // The headings of the option groups are attributes and follow the language as well.
+  assert.equal(await dialog.locator("[name=type] optgroup").first().getAttribute("label"), "Einnahmen und Ausgaben");
   // The destination names the fiscal year inside a sentence; the name stays, the wording follows.
   assert.match(await dialog.locator(".booking-target").innerText(), /Allgemeines Kassenbuch · Geschäftsjahr Language exercise/);
   await unframed("German record dialog");
