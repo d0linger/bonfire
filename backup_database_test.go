@@ -317,7 +317,34 @@ func (f *transactionFixture) checkBackupDB() {
 				}
 			}
 		}
+		// A running worker finishes a pending journal on its next tick. A
+		// host that cannot confirm directory syncs keeps the journal.
+		if _, err = frozen.Exec(ctx, "SELECT pg_advisory_unlock_all()"); err != nil {
+			t.Fatal(err)
+		}
+		w.service, w.state.PendingEffective = ctx, nil
+		unconfirmed := errors.Is(w.persist(), errBackupStatePublished)
+		j.Effective = []scheduleChange{receipt}
+		writeJournal(j)
+		w.retryPendingSwap()
+		_, statErr := os.Stat(path)
+		if len(w.state.PendingEffective) != 1 || unconfirmed == os.IsNotExist(statErr) {
+			t.Fatalf("a tick did not finish the pending journal: %d receipts, %v", len(w.state.PendingEffective), statErr)
+		}
 	})
+
+	// An unresolved journal of an earlier promotion is never replaced.
+	pending := backupWorker{db: cfg, storageDir: t.TempDir()}
+	journal := filepath.Join(pending.storageDir, ".swap.json")
+	if err := os.WriteFile(journal, []byte(`{"Original":1,"Staged":2,"User":"exercise","FallbackDB":"old_test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}); err == nil || strings.Contains(err.Error(), "installation") {
+		t.Fatalf("a promotion went ahead over an unresolved journal: %v", err)
+	}
+	if raw, err := os.ReadFile(journal); err != nil || !strings.Contains(string(raw), `"Staged":2`) {
+		t.Fatalf("the unresolved journal was replaced: %v", err)
+	}
 
 	b := backupWorker{db: cfg}
 	for _, manifest := range []backupManifest{{}, {Installation: "unrelated installation"}} {

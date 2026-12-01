@@ -153,10 +153,15 @@ func (b *backupWorker) deliverScheduleAudit(ctx context.Context) error {
 func (b *backupWorker) effectiveReceipts(actor string) []scheduleChange {
 	var receipts []scheduleChange
 	for _, target := range slices.Sorted(maps.Keys(b.state.Schedules)) {
-		change := scheduleChange{uuid(), actor, target, backupNow(), scheduleChanges(backupSchedule{}, b.state.Schedules[target])}
-		if len(change.Changes) > 0 {
-			receipts = append(receipts, change)
+		s := b.state.Schedules[target]
+		// A snapshot of the values in effect: the value before the restore is
+		// unknown (null), not empty or zero, which would mean "no schedule"
+		// or unlimited retention.
+		changes := map[string]map[string]any{
+			"cron":           {"old_value": nil, "new_value": auditCron(s.Cron)},
+			"retention_days": {"old_value": nil, "new_value": s.Days},
 		}
+		receipts = append(receipts, scheduleChange{uuid(), actor, target, backupNow(), changes})
 	}
 	return receipts
 }
@@ -612,7 +617,34 @@ func safeBackupError(err error) string {
 	return "Backup job failed. Check the connection, encryption key and free disk space."
 }
 
+// retryPendingSwap finishes a swap journal that a committed promotion could
+// not complete (adoption or the restore receipt failed), so a running worker
+// catches up without a restart. It runs outside mu, which adoption takes,
+// and not while a job runs; recoverSwap takes the recovery lock itself.
+func (b *backupWorker) retryPendingSwap() {
+	if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); err != nil {
+		return
+	}
+	b.mu.Lock()
+	active := b.active
+	b.mu.Unlock()
+	if active {
+		return
+	}
+	ctx, cancel := context.WithTimeout(b.service, 30*time.Second)
+	defer cancel()
+	c, err := b.connect(ctx, "postgres")
+	if err != nil {
+		return
+	}
+	defer c.Close(ctx)
+	if err = b.recoverSwap(ctx, c); err != nil {
+		log.Print("The journal of a completed restore is still pending; the worker retries")
+	}
+}
+
 func (b *backupWorker) tick() {
+	b.retryPendingSwap()
 	b.mu.Lock()
 	err := b.deliverScheduleAudit(b.service)
 	b.mu.Unlock()

@@ -478,6 +478,11 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 }
 
 func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user string, m backupManifest) (result error) {
+	// An earlier promotion's journal may hold the only copy of its receipts:
+	// finish it first, and refuse this promotion while that fails.
+	if err := b.recoverSwap(ctx, c); err != nil {
+		return err
+	}
 	live := b.db.Database
 	before, err := b.connect(ctx, live)
 	if err != nil {

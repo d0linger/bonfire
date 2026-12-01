@@ -145,6 +145,10 @@ func TestEffectiveSchedulesAfterRestoreAreRetried(t *testing.T) {
 	if len(receipts) != 1 {
 		t.Fatalf("got %d receipts for one effective schedule", len(receipts))
 	}
+	// A snapshot: the value before the restore is unknown, not zero.
+	if days := receipts[0].Changes["retention_days"]; days["old_value"] != nil || days["new_value"] != 14 {
+		t.Fatalf("the receipt reports a change instead of the effective value: %v", receipts[0].Changes)
+	}
 	// A stop before the swap journal is removed repeats the adoption. On a
 	// host that cannot confirm directory syncs, adoption reports it (so the
 	// swap journal stays) and keeps the published receipts.
@@ -173,7 +177,11 @@ func TestEffectiveSchedulesAfterRestoreAreRetried(t *testing.T) {
 			t.Fatal("an unconfirmed journal update dropped the receipt")
 		}
 		t.Log("Host cannot confirm directory fsync; verified delivery and the retained journal")
-	} else if len(b.state.PendingEffective) != 0 {
-		t.Fatal("a delivered receipt is still journaled")
+	} else {
+		var after backupState
+		raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
+		if err != nil || json.Unmarshal(raw, &after) != nil || len(after.PendingEffective) != 0 || after.Schedules["local"].Days != 14 {
+			t.Fatalf("a delivered receipt is still journaled on disk: %v", err)
+		}
 	}
 }
