@@ -258,7 +258,11 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	if err != nil {
 		return nil, err
 	}
-	return codes, tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	a.clearOTPBudget(ctx, u.ID)
+	return codes, nil
 }
 func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 	var secret *string
@@ -272,6 +276,16 @@ func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 		return factorRequired
 	}
 	return a.verifyCode(ctx, tx, name, *secret, code)
+}
+
+// clearOTPBudget forgets the failure count of a second factor that was just
+// replaced or removed, so a lock earned against the old factor cannot block
+// the new one. It runs after the change commits; if it fails, the lock only
+// expires on its own.
+func (a *app) clearOTPBudget(ctx context.Context, name string) {
+	if _, err := a.loginLimits.Exec(ctx, "SELECT clear_otp_failures($1)", hash("otp|"+name)); err != nil {
+		log.Print("Could not clear the second-factor failure count")
+	}
 }
 
 type factorExecutor interface {

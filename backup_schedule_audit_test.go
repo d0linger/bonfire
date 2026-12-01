@@ -89,6 +89,12 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 		if b.state.PendingSchedule != nil {
 			t.Fatal("acknowledged receipt still pending")
 		}
+		// The cleared receipt is on disk too, so a restart does not replay it.
+		var saved backupState
+		if raw, readErr := os.ReadFile(filepath.Join(dir, "state.json")); readErr != nil || json.Unmarshal(raw, &saved) != nil ||
+			saved.PendingSchedule != nil || saved.Schedules["local"].Cron != q.Cron {
+			t.Fatalf("confirmed delivery is not durable: %v", readErr)
+		}
 		err = nil // the final log reports the delivery result
 	}
 	got := f.value(`SELECT count(*)::text FROM audit WHERE request_id=$1 AND username='service/operator' AND action='UPDATE'

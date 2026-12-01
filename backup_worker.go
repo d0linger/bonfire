@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -49,6 +51,8 @@ type backupHealth struct {
 	LastSuccess *time.Time `json:"lastSuccess,omitempty"`
 	LastAttempt *time.Time `json:"lastAttempt,omitempty"`
 	Outcome     string     `json:"outcome"`
+	// Blocked says why scheduled and manual jobs are held back.
+	Blocked string `json:"blocked,omitempty"`
 }
 type backupState struct {
 	Schedules       map[string]backupSchedule `json:"schedules"`
@@ -58,10 +62,13 @@ type backupState struct {
 	Probe           *backupReceipt            `json:"receipt"`
 }
 type backupWorker struct {
-	storageDir     string
-	service        context.Context
-	jobs           sync.WaitGroup
-	db             *pgx.ConnConfig
+	storageDir string
+	service    context.Context
+	jobs       sync.WaitGroup
+	db         *pgx.ConnConfig
+	// toolTLS is what pg_dump and pg_restore receive besides the target,
+	// decided once at start (runBackupWorker).
+	toolTLS        []string
 	key            []byte
 	s3             *minio.Client
 	bucket, prefix string
@@ -133,6 +140,22 @@ func (b *backupWorker) deliverScheduleAudit(ctx context.Context) error {
 	return nil
 }
 
+// recordEffectiveSchedules writes the schedules that stay in effect after a
+// promotion into the restored database, whose audit history ends at the
+// archive, so the active history matches them. Failures are logged; the
+// promotion itself has already completed.
+func (b *backupWorker) recordEffectiveSchedules(ctx context.Context, actor string) {
+	for _, target := range slices.Sorted(maps.Keys(b.state.Schedules)) {
+		change := &scheduleChange{uuid(), actor, target, backupNow(), scheduleChanges(backupSchedule{}, b.state.Schedules[target])}
+		if len(change.Changes) == 0 {
+			continue
+		}
+		if err := b.writeScheduleAudit(ctx, change); err != nil {
+			log.Print("Could not record the effective backup schedule after the restore")
+		}
+	}
+}
+
 func (b *backupWorker) writeScheduleAudit(ctx context.Context, change *scheduleChange) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -193,6 +216,10 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	h := b.state.Last[target]
 	h.Due = false
 	h.Next = nil
+	h.Blocked = ""
+	if b.state.PendingSchedule != nil {
+		h.Blocked = "The audit receipt of the last schedule change is not written yet."
+	}
 	h.Enabled = sched.Cron != "" && (target != "s3" || b.s3 != nil) && (target != "probe" || !operatorBackupsOnly())
 	if !h.Enabled {
 		return h
@@ -432,6 +459,7 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 				if err = b.promote(ctx, ctl, db, actor, m); err != nil {
 					return err
 				}
+				b.recordEffectiveSchedules(ctx, actor)
 				result.Message = "Restore complete. Sign in again."
 				return nil
 			}
@@ -652,14 +680,23 @@ func runBackupWorker() error {
 	if err != nil {
 		return errors.New("Invalid database configuration.")
 	}
-	// Refuse at start, not at the first scheduled backup, when the backup
-	// tools could not apply the worker's TLS settings.
-	if _, err = backupClientTLS(cfg, os.Getenv("DATABASE_URL"), clientCertDir(), os.Getenv); err != nil {
+	// Decide the tools' connection settings once, at start, from the same
+	// state pgx used for the worker's connection, and refuse to start when
+	// the tools could not apply them in the same way.
+	toolTLS, err := backupToolEnv(cfg, os.Getenv("DATABASE_URL"), clientCertDir(), os.Getenv, environmentNames())
+	if err != nil {
+		return err
+	}
+	pinDir, err := os.MkdirTemp("", "bonfire-backup-tls-")
+	if err != nil {
+		return err
+	}
+	if toolTLS, err = pinBackupRoot(cfg, toolTLS, pinDir); err != nil {
 		return err
 	}
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	b := &backupWorker{db: cfg, service: service}
+	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
 	b.key, err = os.ReadFile(backupKeyPath)
 	if os.IsNotExist(err) {
 		data := make([]byte, 32)

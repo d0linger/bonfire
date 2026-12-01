@@ -333,8 +333,10 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	// step or a recovery code changes otp_last or recovery_codes only, never
 	// account_revision, so a successful sign-in never voids its own proof.
 	var revision int64
+	// The submitted login must still name this account under the lock; an
+	// alias changed while the password was checked no longer signs in.
 	err = tx.QueryRow(ctx, `SELECT role,account_revision FROM users WHERE name=$1 AND active AND password=$2
-		AND (NOT password_change_required OR $3) FOR UPDATE`, account, digest, r.URL.Path == "/api/login").Scan(&role, &revision)
+		AND (NOT password_change_required OR $3) AND coalesce(login_alias,name)=$4 FOR UPDATE`, account, digest, r.URL.Path == "/api/login", name).Scan(&role, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", basicProof{}, deny
 	}

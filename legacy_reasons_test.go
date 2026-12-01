@@ -34,16 +34,29 @@ func TestLegacyReasonsMoveToProtectedEvidence(t *testing.T) {
 		args  []any
 	}{
 		{"INSERT INTO devices(id,username,event,name,secret,expires,incident,incident_state) VALUES($1,'leitung',$2,'Legacy device',''::bytea,now(),$3,'missing')", []any{device, ledger, incident}},
-		{"INSERT INTO period_closures(id,period_id,version,starts,ends,reviewer,snapshot,reopened_by,reopened_reason,reopened_at) VALUES($1,'legacy-2095-01',1,'2095-01-01','2095-01-31','leitung','{}','leitung',$2,now())", []any{uuid(), reopen}},
+		{"INSERT INTO period_closures(id,period_id,version,starts,ends,reviewer,snapshot,reopened_by,reopened_reason,reopened_at,source_event) VALUES($1,'legacy-2095-01',1,'2095-01-01','2095-01-31','leitung','{}','leitung',$2,now(),$3)", []any{uuid(), reopen, ledger}},
 	} {
 		if _, err = tx.Exec(ctx, sql.query, sql.args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Twice: the second run finds only markers and adds nothing.
-	for range 2 {
+	countRows := func() string {
+		var n string
+		if err := tx.QueryRow(ctx, "SELECT (SELECT count(*) FROM audit)::text||'/'||(SELECT count(*) FROM decision_evidence)::text").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var afterFirst string
+	for run := range 2 {
 		if _, err = tx.Exec(ctx, string(migration)); err != nil {
 			t.Fatal(err)
+		}
+		if run == 0 {
+			afterFirst = countRows()
+		} else if got := countRows(); got != afterFirst {
+			t.Fatalf("the second run added rows: %s, then %s", afterFirst, got)
 		}
 	}
 	check := func(want, query string, args ...any) {
@@ -54,6 +67,9 @@ func TestLegacyReasonsMoveToProtectedEvidence(t *testing.T) {
 		}
 	}
 	check(auditWithheld, "SELECT incident FROM devices WHERE id=$1", device)
+	// The moved period reason keeps its workspace (event_records, which
+	// also covers a workspace deleted later).
+	check(ledger, `SELECT a.event::text FROM audit a JOIN decision_evidence e ON e.audit_id=a.id WHERE a.subject='legacy-2095-01'`)
 	check("true", "SELECT (reopened_reason IS NULL)::text FROM period_closures WHERE period_id='legacy-2095-01'")
 	for subject, reason := range map[string]string{device: incident, "legacy-2095-01": reopen} {
 		check("1", `SELECT count(*)::text FROM audit a JOIN decision_evidence e ON e.audit_id=a.id
@@ -112,12 +128,12 @@ func TestMovedIncidentReasonStaysLinkedInSnapshots(t *testing.T) {
 		t.Fatal("the incident device is missing from the snapshot")
 		return deviceInfo{}
 	}
-	if reader := snapshot(auditReaderSession(t, f)); reader.InitialDecision != "" {
-		t.Fatal("a reader received a decision reference")
+	if reader := snapshot(auditReaderSession(t, f)); reader.InitialDecision != "" || reader.IncidentState != "missing" {
+		t.Fatalf("a reader received a decision reference or lost the state: %+v", reader)
 	}
 	admin := snapshot(f.cookie)
-	if admin.InitialDecision == "" {
-		t.Fatal("the moved reason is not linked to the incident")
+	if admin.InitialDecision == "" || admin.IncidentState != "missing" {
+		t.Fatalf("the moved reason is not linked to the incident: %+v", admin)
 	}
 	got, err := f.request(ctx, a.adminDecision, "/api/admin/audit/decision?id="+admin.InitialDecision, nil)
 	if err != nil || got.(map[string]string)["explanation"] != reason {

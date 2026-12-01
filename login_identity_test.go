@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestLoginSourceHonoursOnlyTrustedProxies(t *testing.T) {
@@ -94,7 +93,8 @@ func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
 		peer := fmt.Sprintf("192.0.2.%d:1000", 10+2*try)
 		other := fmt.Sprintf("192.0.2.%d:1000", 11+2*try)
 		known, unknown := sequence(peer, "leitung"), sequence(other, "nobody-here")
-		if known == unknown && strings.HasSuffix(known, http.StatusText(429)) {
+		// Both start with ordinary rejections and reach the limit together.
+		if known == unknown && strings.HasPrefix(known, http.StatusText(401)) && strings.HasSuffix(known, http.StatusText(429)) {
 			break
 		}
 		if try == 1 {
@@ -128,29 +128,31 @@ func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
 		_, _, err := a.authenticate(ctx, a.db, r)
 		done <- err
 	}()
-	for range 50 {
-		var locked bool
-		if err := f.owner.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks l JOIN pg_class c ON c.oid=l.relation
-			WHERE c.relname='users' AND l.mode='RowShareLock' AND l.granted AND l.pid<>pg_backend_pid())`).Scan(&locked); err != nil {
-			t.Fatal(err)
-		}
-		if locked {
-			t.Fatal("an unauthenticated Basic attempt holds a row lock on users")
-		}
+	// While the password check runs, another transaction can lock the same
+	// account row at once: the attempt holds no row lock and no transaction.
+	probes := 0
+	for {
 		select {
 		case err := <-done:
 			var p problem
 			if !errors.As(err, &p) || p.code != 401 {
 				t.Fatalf("wrong password returned %v", err)
 			}
+			if probes == 0 {
+				t.Fatal("the password check finished before the row could be probed")
+			}
 			return
 		default:
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	err := <-done
-	var p problem
-	if !errors.As(err, &p) || p.code != 401 {
-		t.Fatalf("wrong password returned %v", err)
+		tx, err := f.owner.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE NOWAIT")
+		_ = tx.Rollback(ctx)
+		if err != nil {
+			t.Fatalf("an unauthenticated Basic attempt holds the account row: %v", err)
+		}
+		probes++
 	}
 }

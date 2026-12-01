@@ -165,8 +165,7 @@ const auditProjection = `WITH projected AS (
  ) management ON true
  WHERE ($1='Admin' OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
  AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
- AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5)
-      OR ($5 IN ('System','Operator') AND audit_stored_actor_id(a.username)='legacy/'||$5))
+ AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5))
  AND ($6='' OR a.at >= (nullif($6,'')::date::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($7='' OR a.at < ((nullif($7,'')::date+1)::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($8::bigint=0 OR a.id<$8)
@@ -181,7 +180,12 @@ const auditProjection = `WITH projected AS (
  SELECT p.id,p.at,p."user",p.action_label,p.subject,p.event,p.year,p.source,p.kind,p.outcome_label,p.base,
  after.revision, (prior.data->>'Amount')::bigint AS previous_cents,(after.data->>'Amount')::bigint AS cents,p.local_time,
  coalesce(audit_object_key('object', nullif(after.data->'Account','""'::jsonb)),'') AS origin,
- coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason <> '' THEN 'Sensitive detail withheld.' ELSE '' END AS reason, p.entity_type,p.changes,
+ coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason = '' THEN '' ELSE concat_ws(' · ',
+   (SELECT string_agg(f.seg,' · ' ORDER BY f.n) FROM unnest(string_to_array(p.reason,' · ')) WITH ORDINALITY AS f(seg,n)
+     WHERE f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert') OR f.seg ~ '^Rolle (Admin|Write|Read) → (Admin|Write|Read)$'),
+   CASE WHEN EXISTS (SELECT FROM unnest(string_to_array(p.reason,' · ')) AS f(seg)
+     WHERE NOT (f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert') OR f.seg ~ '^Rolle (Admin|Write|Read) → (Admin|Write|Read)$'))
+     THEN 'Sensitive detail withheld.' END) END AS reason, p.entity_type,p.changes,
  ($1='Admin' AND EXISTS (SELECT FROM decision_evidence WHERE audit_id=p.id)) AS has_decision
  FROM page p LEFT JOIN LATERAL (SELECT revision,data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=1 ORDER BY id DESC LIMIT 1) after ON true
  LEFT JOIN LATERAL (SELECT data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=-1 ORDER BY id DESC LIMIT 1) prior ON true

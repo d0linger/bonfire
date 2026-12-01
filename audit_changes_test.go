@@ -108,7 +108,7 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	if got := call(f.app.adminDecision, reviewPath, nil).(map[string]string)["explanation"]; got != private {
 		t.Fatal("The authorised reviewer did not receive the removal explanation")
 	}
-	checkPrivateDecisionAccess(t, f, reviewPath)
+	checkPrivateDecisionAccess(t, f, reviewPath, decisionID)
 	checkDecisionSeal(t, f, decisionID)
 }
 
@@ -131,7 +131,7 @@ func auditReaderSession(t *testing.T, f *transactionFixture) string {
 	return readerCookie
 }
 
-func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath string) {
+func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath string, decisionID int64) {
 	t.Helper()
 	f.cookie = auditReaderSession(t, f)
 	if _, err := f.request(t.Context(), f.app.adminDecision, reviewPath, nil); err == nil {
@@ -147,10 +147,15 @@ func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath 
 		t.Fatal(err)
 	}
 	scoped := out.(map[string]any)["rows"].([]auditEntry)
+	seen := false
 	for _, item := range scoped {
 		if item.HasDecision {
 			t.Fatal("Reader received private decision metadata")
 		}
+		seen = seen || item.ID == decisionID
+	}
+	if !seen {
+		t.Fatal("Reader lost the public row of a decision in a granted workspace")
 	}
 }
 
@@ -275,9 +280,9 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 	check("Runtime role can read plaintext decision evidence outside the audited disclosure",
 		`SELECT NOT has_column_privilege('bonfire_runtime','public.decision_evidence','explanation','SELECT')
 		    AND has_column_privilege('bonfire_runtime','public.decision_evidence','audit_id','SELECT')
-		    AND NOT has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,text)','EXECUTE')
-		    AND has_function_privilege('bonfire_disclosure','public.disclose_decision_explanation(bigint,text)','EXECUTE')
-		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND NOT has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
+		    AND has_function_privilege('bonfire_disclosure','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
+		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
 		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
 	// The function itself requires a live administrator session token; a
@@ -287,7 +292,7 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 	for _, token := range []string{"not-a-session", "reader-token"} {
 		exec("SAVEPOINT forged_viewer")
 		exec("SELECT set_config('bonfire.actor','leitung',true)")
-		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,$1)", token)
+		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,sha256(convert_to($1,'UTF8')))", token)
 		var refused *pgconn.PgError
 		if !errors.As(err, &refused) || refused.Message != "only an active administrator session can view decision explanations" {
 			t.Fatalf("token %q: disclosure gave %v", token, err)

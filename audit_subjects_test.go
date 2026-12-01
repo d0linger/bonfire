@@ -101,14 +101,21 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 	disclosures := func() string {
 		return f.value("SELECT count(*)::text FROM audit WHERE action='Decision explanation viewed' AND subject=$1", decision)
 	}
-	head := httptest.NewRequestWithContext(ctx, http.MethodHead, "/api/admin/audit/decision?id="+decision, nil)
-	head.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
-	if _, err = a.adminDecision(ctx, httptest.NewRecorder(), head); err != (problem{405, "Open the decision with GET."}) || disclosures() != "0" {
-		t.Fatalf("HEAD returned %v and left %s disclosures", err, disclosures())
+	// Through the registered routes, as a browser reaches them.
+	mux := http.NewServeMux()
+	a.registerAdminAudit(mux)
+	serve := func(method string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(ctx, method, "/api/admin/audit/decision?id="+decision, nil)
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
 	}
-	got, err := f.request(ctx, a.adminDecision, "/api/admin/audit/decision?id="+decision, nil)
-	if err != nil || got.(map[string]string)["explanation"] != explanation || disclosures() != "1" {
-		t.Fatalf("GET returned %v (%v) with %s disclosures", got, err, disclosures())
+	if w := serve(http.MethodHead); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodGet || disclosures() != "0" {
+		t.Fatalf("HEAD returned %d (Allow %q) and left %s disclosures", w.Code, w.Header().Get("Allow"), disclosures())
+	}
+	if w := serve(http.MethodGet); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), explanation) || disclosures() != "1" {
+		t.Fatalf("GET returned %d %q with %s disclosures", w.Code, w.Body.String(), disclosures())
 	}
 
 	// Object-shaped subjects are never accounts by equality with the login,
@@ -118,6 +125,7 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 		AND audit_subject_is_account('Eigenes Passwort geändert','4711','4711',NULL,NULL)
 		AND audit_subject_is_account('Eigenes Passwort geändert',$2,$2,NULL,NULL)
 		AND audit_subject_is_account('Eigenes Passwort geändert',$1,$1,NULL,$3::uuid)
+		AND NOT audit_subject_is_account('Arbeitsbereich wieder geöffnet Sensitive detail withheld.',$1,$1,NULL,$3::uuid)
 		AND audit_subject_is_account('Eigenes Passwort geändert','kasse','kasse',NULL,NULL))::text`, ledger, uuid(), ledger) != "true" {
 		t.Fatal("account subjects are not classified by the row's own data")
 	}

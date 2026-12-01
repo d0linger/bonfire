@@ -13,17 +13,27 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
+	"strconv"
 )
+
+// disclosurePassword derives the bonfire_disclosure password from the
+// runtime password. PostgreSQL keeps only SCRAM verifiers of both, so SQL run
+// through the runtime connection cannot obtain it, while migrate and the app
+// derive it from the secret they already hold.
+func disclosurePassword(runtime string) string {
+	mac := hmac.New(sha256.New, []byte(runtime))
+	mac.Write([]byte("bonfire disclosure role v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
 
 // scramVerifier returns a PostgreSQL SCRAM-SHA-256 verifier (RFC 5802/7677
 // as stored in pg_authid), so ALTER ROLE never carries the password itself
 // and statement logs cannot keep it.
-func scramVerifier(password string) (string, error) {
+func scramVerifier(password string, iterations int) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	const iterations = 4096
 	salted, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
 	if err != nil {
 		return "", err
@@ -38,26 +48,34 @@ func scramVerifier(password string) (string, error) {
 	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", iterations, b64(salt), b64(stored[:]), b64(mac("Server Key"))), nil
 }
 
-// setRolePassword stores a role's password as a SCRAM verifier. PostgreSQL
-// normalizes non-ASCII passwords (SASLprep) before hashing, which this
-// client does not reproduce, so those keep the server-side hashing as before.
-func setRolePassword(ctx context.Context, tx pgx.Tx, role, password string) error {
-	secret := password
-	ascii := true
-	for _, c := range password {
+// printableASCII reports whether a password needs no SASLprep, so a
+// verifier computed here matches what PostgreSQL checks at login.
+func printableASCII(s string) bool {
+	for _, c := range s {
 		if c < 0x20 || c > 0x7e {
-			ascii = false
-			break
+			return false
 		}
 	}
-	if ascii {
-		var err error
-		if secret, err = scramVerifier(password); err != nil {
-			return err
-		}
+	return true
+}
+
+// setRolePassword stores a role's password as a SCRAM verifier with the
+// server's configured work factor (scram_iterations, 4096 by default).
+func setRolePassword(ctx context.Context, tx pgx.Tx, role, password string) error {
+	var setting string
+	if err := tx.QueryRow(ctx, "SELECT coalesce(current_setting('scram_iterations', true), '4096')").Scan(&setting); err != nil {
+		return err
+	}
+	iterations, err := strconv.Atoi(setting)
+	if err != nil || iterations < 1 {
+		iterations = 4096
+	}
+	verifier, err := scramVerifier(password, iterations)
+	if err != nil {
+		return err
 	}
 	var sql string
-	if err := tx.QueryRow(ctx, "SELECT format('ALTER ROLE %I PASSWORD %L',$1::text,$2::text)", role, secret).Scan(&sql); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT format('ALTER ROLE %I LOGIN PASSWORD %L',$1::text,$2::text)", role, verifier).Scan(&sql); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, sql); err != nil {
@@ -66,20 +84,15 @@ func setRolePassword(ctx context.Context, tx pgx.Tx, role, password string) erro
 	return nil
 }
 
-// disclosurePassword derives the bonfire_disclosure password from the
-// runtime password. PostgreSQL keeps only SCRAM verifiers of both, so SQL run
-// through the runtime connection cannot obtain it, while migrate and the app
-// derive it from the secret they already hold.
-func disclosurePassword(runtime string) string {
-	mac := hmac.New(sha256.New, []byte(runtime))
-	mac.Write([]byte("bonfire disclosure role v1"))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
 func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
 	password := os.Getenv("BONFIRE_RUNTIME_PASSWORD")
 	if len(password) < 24 {
 		return errors.New("A separate runtime password is required.")
+	}
+	// Role passwords are stored as verifiers computed here, which requires
+	// printable ASCII; the password then never appears in a SQL statement.
+	if !printableASCII(password) {
+		return errors.New("BONFIRE_RUNTIME_PASSWORD must use printable ASCII characters only.")
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -139,8 +152,8 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT DELETE ON sessions,recovery_codes,grants_event TO bonfire_runtime;
  REVOKE SELECT ON decision_evidence FROM bonfire_runtime;
  GRANT SELECT(audit_id) ON decision_evidence TO bonfire_runtime;
- REVOKE EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) FROM bonfire_runtime;
+ REVOKE EXECUTE ON FUNCTION disclose_decision_explanation(bigint,bytea) FROM bonfire_runtime;
  GRANT USAGE ON SCHEMA public TO bonfire_disclosure;
- GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) TO bonfire_disclosure;
+ GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,bytea) TO bonfire_disclosure;
  REVOKE ALL ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) FROM PUBLIC;
  GRANT EXECUTE ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) TO bonfire_runtime;`

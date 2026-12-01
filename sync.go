@@ -689,7 +689,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 					if o.Data.Fields == nil {
 						o.Data.Fields = map[string]string{}
 					}
-					o.Data.Fields["distinct"] = q.Reason
+					// Shared with every device of the workspace: a neutral
+					// distinction, never the administrator's explanation.
+					o.Data.Fields["distinct"] = "Konflikt " + q.Resolve[:min(8, len(q.Resolve))]
 				}
 			}
 			if q.Account != "" || q.Destination != "" {
@@ -707,7 +709,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 				}
 			}
 			if current > 0 && len(strings.TrimSpace(o.Data.Note)) < 3 {
-				o.Data.Note = q.Reason
+				// The entry note is shared data; the explanation stays in the
+				// protected decision record written below.
+				o.Data.Note = "Konflikt übernommen"
 			}
 			if err = validate(o, d.Accounts); err != nil {
 				return nil, err

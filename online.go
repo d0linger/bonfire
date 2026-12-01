@@ -94,6 +94,12 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
  WHERE event=$1 AND username=$2 AND online_actor`, d.Event, d.User).Scan(&d.ID, &d.Block, &d.Last, &d.DigitalCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if snapshot {
+			// Creating the device: take the shared installation lock first,
+			// as every writer does, so a concurrent grant revocation has
+			// either committed before the access check runs or waits for it.
+			if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
+				return d, err
+			}
 			return onlineWorkspace(ctx, tx, r, eventID, false)
 		}
 		// The event lock serializes creation across tabs and concurrent requests.

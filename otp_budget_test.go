@@ -50,8 +50,8 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 		valid[syntheticTOTP(seed, step)] = true
 	}
 	wrong := "000000"
-	for valid[wrong] {
-		wrong = fmt.Sprintf("%06d", (len(wrong)*7919+int(now))%1000000)
+	for candidate := 0; valid[wrong]; candidate++ {
+		wrong = fmt.Sprintf("%06d", candidate)
 	}
 	status := func(code string) int {
 		tx, err := a.db.Begin(ctx)
@@ -72,6 +72,10 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 			return 0
 		}
 		return 200
+	}
+	var receiptsBefore int
+	if err := f.owner.QueryRow(ctx, "SELECT count(*) FROM audit WHERE username='leitung' AND action='Zweiter Faktor vorübergehend gesperrt'").Scan(&receiptsBefore); err != nil {
+		t.Fatal(err)
 	}
 	// Parallel wrong codes: exactly the ten budgeted failures are evaluated,
 	// every other attempt is refused by the lock.
@@ -99,7 +103,7 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	if got := status(syntheticTOTP(seed, time.Now().Unix()/30)); got != 429 {
 		t.Fatalf("correct code during the lock returned %d, want 429", got)
 	}
-	if f.value("SELECT count(*)::text FROM audit WHERE username='leitung' AND action='Zweiter Faktor vorübergehend gesperrt'") != "1" {
+	if f.value("SELECT count(*)::text FROM audit WHERE username='leitung' AND action='Zweiter Faktor vorübergehend gesperrt'") != fmt.Sprint(receiptsBefore+1) {
 		t.Fatal("the lock left no audit receipt")
 	}
 	if f.value("SELECT count(*)::text FROM otp_failures WHERE identity=sha256('otp|leitung'::bytea)") != "1" {

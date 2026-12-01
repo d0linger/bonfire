@@ -288,6 +288,35 @@ func TestTransactionalRecovery(t *testing.T) {
 	f.checkMigrationIntegrity()
 	f.checkBackupDB()
 	f.checkSelfService()
+	f.checkExplanationsConfined()
+}
+
+// Explanations recorded for decisions exist only in the protected store: no
+// other table holds their text, whichever path recorded them. This guards the
+// whole class of copies into shared data (entry notes, contact fields, ...).
+func (f *transactionFixture) checkExplanationsConfined() {
+	t := f.t
+	rows, err := f.owner.Query(t.Context(), "SELECT explanation FROM decision_evidence WHERE length(explanation)>=12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explanations, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(explanations) < 5 {
+		t.Fatalf("only %d recorded explanations to check", len(explanations))
+	}
+	for table, contents := range f.snapshot() {
+		if table == "decision_evidence" {
+			continue
+		}
+		for _, explanation := range explanations {
+			if strings.Contains(contents, explanation) {
+				t.Errorf("table %s holds the decision explanation %q", table, explanation)
+			}
+		}
+	}
 }
 func (f *transactionFixture) checkFinanceAdministration(year, ledger string) {
 	t, a := f.t, f.app

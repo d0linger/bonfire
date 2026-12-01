@@ -74,6 +74,27 @@ func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
 	}
 }
 
+// The browser (web/evidence.js attachmentNameFits) checks the same vectors,
+// so a name the server refuses is never queued offline.
+func TestAttachmentNameLimitMatchesBrowser(t *testing.T) {
+	raw, err := os.ReadFile("tests/attachment-name-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors []struct {
+		Name string
+		Fits bool
+	}
+	if err = json.Unmarshal(raw, &vectors); err != nil || len(vectors) < 5 {
+		t.Fatalf("attachment name vectors: %d, %v", len(vectors), err)
+	}
+	for _, v := range vectors {
+		if attachmentNameFits(v.Name) != v.Fits {
+			t.Errorf("%d characters: fits=%t, want %t", len([]rune(v.Name)), !v.Fits, v.Fits)
+		}
+	}
+}
+
 func TestJournalActorsMapToLegacyIdentities(t *testing.T) {
 	if storedJournalActor("Operator") != "legacy/Operator" || storedJournalActor("System") != "legacy/System" || storedJournalActor("service/system") != "service/system" {
 		t.Fatal("journal actors are not mapped to their legacy identities")
@@ -114,7 +135,14 @@ func writeSyntheticPEM(t *testing.T, dir, certName, keyName string) (string, str
 // change a test, and returns an empty default certificate directory.
 func isolateBackupTLS(t *testing.T) string {
 	t.Helper()
-	for _, name := range append([]string{"PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGHOST", "PGPORT", "BONFIRE_BACKUP_PGSSLMODE", "SSL_CERT_FILE", "SSL_CERT_DIR"}, backupRefusedEnv...) {
+	names := append([]string{"BONFIRE_BACKUP_PGSSLMODE", "SSL_CERT_FILE", "SSL_CERT_DIR"}, backupAppliedEnv...)
+	names = append(names, backupForwardedEnv...)
+	for _, name := range environmentNames() {
+		if strings.HasPrefix(name, "PG") {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
 		t.Setenv(name, "") // restores the operator's value after the test
 		os.Unsetenv(name)  // pgx treats an empty PGSSLCERTMODE as set
 	}
@@ -146,13 +174,14 @@ func backupTLSFor(t *testing.T, databaseURL, certDir string, getenv func(string)
 }
 
 // Every combination pgx accepts gives the backup tools exactly the mode pgx
-// resolved, the same certificate files, and no room for libpq defaults.
+// resolved and the same certificate files, with no room for libpq defaults.
+// Verifying modes need a named CA file; neither side's system store is used.
 func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 	files := t.TempDir()
 	ca, _ := writeSyntheticPEM(t, files, "ca.pem", "ca.key")
 	cert, key := writeSyntheticPEM(t, files, "client.pem", "client.key")
 	certDir := isolateBackupTLS(t)
-	checked := 0
+	checked, refused := 0, 0
 	for _, query := range []string{"", "sslmode=disable", "sslmode=allow", "sslmode=prefer", "sslmode=require", "sslmode=verify-ca", "sslmode=verify-full", "ssl=true"} {
 		for _, root := range []string{"", ca, "system"} {
 			for _, client := range [][2]string{{"", ""}, {cert, key}} {
@@ -169,10 +198,11 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 					want := pgxTLSMode(cfg)
 					desc := fmt.Sprintf("%s root=%q client=%t PGSSLMODE=%q", url, root, client[0] != "", envMode)
 					env, err := backupClientTLS(cfg, url, certDir, os.Getenv)
-					if want == "verify-ca" && root == "" {
+					if (want == "verify-ca" || want == "verify-full") && (root == "" || root == "system") {
 						if err == nil {
-							t.Errorf("%s: verify-ca without a named root was accepted: %q", desc, env)
+							t.Errorf("%s: %s without a named CA file was accepted: %q", desc, want, env)
 						}
+						refused++
 						continue
 					}
 					if err != nil {
@@ -190,11 +220,8 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 						continue
 					}
 					wantRoot := root
-					switch {
-					case want == "allow" || want == "prefer" || want == "require" && root == "":
+					if want == "allow" || want == "prefer" || want == "require" && root == "" {
 						wantRoot = libpqNoFile
-					case want == "verify-full" && root == "":
-						wantRoot = "system"
 					}
 					if got := backupEnvValue(env, "PGSSLROOTCERT"); got != wantRoot {
 						t.Errorf("%s: root %q, want %q", desc, got, wantRoot)
@@ -209,27 +236,28 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 			}
 		}
 	}
-	if checked < 50 {
-		t.Fatalf("only %d combinations reached the comparison", checked)
+	if checked < 30 || refused < 20 {
+		t.Fatalf("only %d accepted and %d refused combinations reached the comparison", checked, refused)
 	}
-	for _, name := range []string{"PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGSSLMODE"} {
-		t.Setenv(name, "")
-	}
-	// Fixed expectations, independent of pgxTLSMode, for URL and environment
-	// combinations: an explicit URL mode wins over PGSSLMODE, a named root
-	// makes require verify the CA, and sslrootcert=system forces verify-full.
+	// Fixed expectations, independent of pgxTLSMode: an explicit URL mode wins
+	// over PGSSLMODE, a named root makes require verify the CA, and the system
+	// store (implied or sslrootcert=system) is never used.
 	for _, tc := range []struct{ query, envMode, root, mode, toolRoot string }{
 		{"sslmode=require", "verify-ca", "", "require", libpqNoFile},
-		{"", "verify-full", "", "verify-full", "system"},
 		{"", "", "", "prefer", libpqNoFile},
 		{"sslmode=prefer", "", ca, "prefer", libpqNoFile},
 		{"sslmode=require", "", ca, "verify-ca", ca},
-		{"sslmode=disable", "", "system", "verify-full", "system"},
+		{"sslmode=verify-full", "", ca, "verify-full", ca},
+		{"", "verify-full", "", "", ""},
+		{"sslmode=disable", "", "system", "", ""},
 	} {
 		t.Setenv("PGSSLMODE", tc.envMode)
 		t.Setenv("PGSSLROOTCERT", tc.root)
 		env, err := backupTLSFor(t, "postgres://u@db.example/x?"+tc.query, certDir, os.Getenv)
-		if err != nil || backupEnvValue(env, "PGSSLMODE") != tc.mode || backupEnvValue(env, "PGSSLROOTCERT") != tc.toolRoot {
+		switch {
+		case tc.mode == "" && err == nil:
+			t.Errorf("%q PGSSLMODE=%q root=%q: accepted as %q, want a refusal", tc.query, tc.envMode, tc.root, env)
+		case tc.mode != "" && (err != nil || backupEnvValue(env, "PGSSLMODE") != tc.mode || backupEnvValue(env, "PGSSLROOTCERT") != tc.toolRoot):
 			t.Errorf("%q PGSSLMODE=%q root=%q: %q, %v; want %s with root %s", tc.query, tc.envMode, tc.root, env, err, tc.mode, tc.toolRoot)
 		}
 	}
@@ -247,8 +275,8 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 	}
 }
 
-// pgx's own parser enforces which DATABASE_URL settings the worker accepts;
-// anything else the tools could not apply the same way stops the worker.
+// pgx's own parser enforces which DATABASE_URL settings the worker accepts,
+// the override can only strengthen the mode, and pgx confirms the root.
 func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
 	files := t.TempDir()
 	ca, _ := writeSyntheticPEM(t, files, "ca.pem", "ca.key")
@@ -257,7 +285,6 @@ func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
 	quote := func(v string) string { return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'" }
 	none := func(string) string { return "" }
 	with := func(env map[string]string) func(string) string { return func(k string) string { return env[k] } }
-	// Settings outside the allowlist, in URL and keyword form, pgx-parseable.
 	for _, dsn := range []string{
 		"postgres://u@db.example/x?sslmode=verify-ca&sslrootcert=" + url.QueryEscape(ca),
 		"postgres://u@db.example/x?sslmode=require&sslcert=" + url.QueryEscape(cert) + "&sslkey=" + url.QueryEscape(key),
@@ -281,22 +308,21 @@ func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
 		}
 	}
 	plain := "postgres://u@db.example/x?sslmode=require"
-	for _, env := range []map[string]string{{"PGSERVICE": "prod"}, {"PGSSLPASSWORD": "secret"}, {"PGSSLCRL": "/crl.pem"},
-		{"BONFIRE_BACKUP_PGSSLMODE": "prefer"}, {"BONFIRE_BACKUP_PGSSLMODE": "sometimes"}, {"BONFIRE_BACKUP_PGSSLMODE": "verify-ca"}} {
-		if got, err := backupTLSFor(t, plain, certDir, with(env)); err == nil {
-			t.Errorf("%v: accepted as %q", env, got)
+	for _, override := range []string{"prefer", "sometimes", "verify-ca", "verify-full"} {
+		if got, err := backupTLSFor(t, plain, certDir, with(map[string]string{"BONFIRE_BACKUP_PGSSLMODE": override})); err == nil {
+			t.Errorf("BONFIRE_BACKUP_PGSSLMODE=%s without a named root: accepted as %q", override, got)
 		}
 	}
-	if env, err := backupTLSFor(t, plain, certDir, with(map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "verify-full"})); err != nil ||
-		strings.Join(env, " ") != "PGSSLCERTMODE=disable PGSSLMODE=verify-full PGSSLROOTCERT=system" {
-		t.Errorf("a stronger override was not applied: %q, %v", env, err)
-	}
-	// require with a named root already verifies the CA (pgx and libpq), so
-	// an override of require is that same policy, not a weaker one.
+	// With a named root, a stronger override applies, and require is the
+	// same CA-verifying policy as verify-ca, not a weaker one.
 	t.Setenv("PGSSLROOTCERT", ca)
-	if env, err := backupTLSFor(t, plain, certDir, func(k string) string {
-		return map[string]string{"BONFIRE_BACKUP_PGSSLMODE": "require", "PGSSLROOTCERT": ca}[k]
-	}); err != nil || backupEnvValue(env, "PGSSLMODE") != "verify-ca" || backupEnvValue(env, "PGSSLROOTCERT") != ca {
+	withRoot := func(override string) func(string) string {
+		return with(map[string]string{"BONFIRE_BACKUP_PGSSLMODE": override, "PGSSLROOTCERT": ca})
+	}
+	if env, err := backupTLSFor(t, plain, certDir, withRoot("verify-full")); err != nil || backupEnvValue(env, "PGSSLMODE") != "verify-full" || backupEnvValue(env, "PGSSLROOTCERT") != ca {
+		t.Errorf("a stronger override with a named root was not applied: %q, %v", env, err)
+	}
+	if env, err := backupTLSFor(t, plain, certDir, withRoot("require")); err != nil || backupEnvValue(env, "PGSSLMODE") != "verify-ca" {
 		t.Errorf("require with a named root was refused or weakened: %q, %v", env, err)
 	}
 	// pgx confirms the root itself: tools that would get another root stop.
@@ -304,29 +330,71 @@ func TestBackupToolsRefuseUnreproducibleSettings(t *testing.T) {
 		t.Errorf("tools without the root pgx loaded were accepted: %q", env)
 	}
 	t.Setenv("PGSSLROOTCERT", "")
-	// The system store is used only as the distribution ships it.
-	full := "postgres://u@db.example/x?sslmode=verify-full"
-	for _, env := range []map[string]string{{"SSL_CERT_FILE": ca}, {"SSL_CERT_DIR": files}} {
-		if got, err := backupTLSFor(t, full, certDir, with(env)); err == nil {
-			t.Errorf("%v with system roots was accepted as %q", env, got)
-		}
-	}
-	t.Setenv("PGSSLROOTCERT", ca)
-	if env, err := backupTLSFor(t, full, certDir, with(map[string]string{"PGSSLROOTCERT": ca, "SSL_CERT_DIR": files})); err != nil || backupEnvValue(env, "PGSSLROOTCERT") != ca {
-		t.Errorf("a named root was refused because of SSL_CERT_DIR: %q, %v", env, err)
-	}
-	t.Setenv("PGSSLROOTCERT", "")
 	// The tools receive only the first host; a host list stops the worker,
 	// while a list in PGHOST/PGPORT does not disturb a single-endpoint URL.
-	for _, dsn := range []string{"host=db.example,/var/run/postgresql sslmode=verify-full", "postgres://u@db1.example,db2.example/x?sslmode=verify-full"} {
+	for _, dsn := range []string{"host=db.example,/var/run/postgresql sslmode=require", "postgres://u@db1.example,db2.example/x?sslmode=require"} {
 		if env, err := backupTLSFor(t, dsn, certDir, none); err == nil {
 			t.Errorf("%s: several hosts were accepted as %q", dsn, env)
 		}
 	}
 	t.Setenv("PGHOST", "db-a.example,db-b.example")
 	t.Setenv("PGPORT", "5432,5433")
-	if env, err := backupTLSFor(t, "postgres://u@db-a.example:5432/x?sslmode=verify-full", certDir, none); err != nil {
+	if env, err := backupTLSFor(t, "postgres://u@db-a.example:5432/x?sslmode=require", certDir, none); err != nil {
 		t.Errorf("a single-endpoint DATABASE_URL was refused under a PGPORT list: %q, %v", env, err)
+	}
+}
+
+// Every PG* variable is applied through pgx, passed on unchanged, or
+// refused; an unknown PG* name is refused as well.
+func TestBackupEnvironmentPolicy(t *testing.T) {
+	env := map[string]string{"PGHOST": "db", "PGPASSFILE": "/run/pass", "PGREQUIREAUTH": "scram-sha-256", "PGCHANNELBINDING": "require", "HOME": "/root"}
+	get := func(k string) string { return env[k] }
+	forwarded, err := backupEnvironment([]string{"HOME", "PGHOST", "PGPASSFILE", "PGREQUIREAUTH", "PGCHANNELBINDING"}, get)
+	if err != nil || strings.Join(forwarded, " ") != "PGREQUIREAUTH=scram-sha-256 PGCHANNELBINDING=require" && strings.Join(forwarded, " ") != "PGCHANNELBINDING=require PGREQUIREAUTH=scram-sha-256" {
+		t.Fatalf("authentication restrictions were not passed on: %q, %v", forwarded, err)
+	}
+	for _, name := range []string{"PGSERVICE", "PGSSLPASSWORD", "PGSSLCRL", "PGSSLCERTMODE", "PGSSLNEGOTIATION", "PGGSSENCMODE", "PGSOMETHINGNEW"} {
+		if _, err := backupEnvironment([]string{name}, func(string) string { return "x" }); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := backupEnvironment([]string{"PGSERVICE"}, func(string) string { return "" }); err != nil {
+		t.Errorf("an empty PGSERVICE was refused: %v", err)
+	}
+}
+
+// The tools get a private copy of the root certificate as pgx loaded it at
+// start; replacing the configured file afterwards changes nothing for them.
+func TestBackupRootIsPinnedAtStart(t *testing.T) {
+	files := t.TempDir()
+	ca, _ := writeSyntheticPEM(t, files, "ca.pem", "ca.key")
+	certDir := isolateBackupTLS(t)
+	t.Setenv("PGSSLROOTCERT", ca)
+	cfg, err := pgx.ParseConfig("postgres://u@db.example/x?sslmode=verify-ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := backupToolEnv(cfg, "postgres://u@db.example/x?sslmode=verify-ca", certDir, os.Getenv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinDir := t.TempDir()
+	pinned, err := pinBackupRoot(cfg, env, pinDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := backupEnvValue(pinned, "PGSSLROOTCERT")
+	original, _ := os.ReadFile(ca)
+	if copyPath == ca || !strings.HasPrefix(copyPath, pinDir) {
+		t.Fatalf("the root was not copied: %q", pinned)
+	}
+	writeSyntheticPEM(t, files, "ca.pem", "ca.key") // rotation after start
+	if got, _ := os.ReadFile(copyPath); string(got) != string(original) {
+		t.Fatal("the tools' root changed with the configured file")
+	}
+	// A root replaced between pgx's load and the copy stops the worker.
+	if _, err = pinBackupRoot(cfg, env, t.TempDir()); err == nil {
+		t.Fatal("a root that differs from pgx's was pinned")
 	}
 }
 

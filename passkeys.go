@@ -151,16 +151,9 @@ func issuePasskeyChallenge(ctx context.Context, tx pgx.Tx, w http.ResponseWriter
 		return busy
 	}
 	if total >= 512 {
-		if kind != "login" {
-			return busy
-		}
-		// When full, take the slot from the source holding the most pending
-		// ceremonies (oldest first), never from a lighter requester.
-		if _, err = tx.Exec(ctx, `DELETE FROM passkey_challenges WHERE token=(SELECT token FROM passkey_challenges
-			WHERE kind='login' AND source=(SELECT source FROM passkey_challenges WHERE kind='login'
-			GROUP BY source ORDER BY count(*) DESC, min(created_at) LIMIT 1) ORDER BY created_at LIMIT 1)`); err != nil {
-			return err
-		}
+		// Never take a slot from another browser's unexpired ceremony; a
+		// full table refuses new ones until challenges expire.
+		return busy
 	}
 	token := secret()
 	_, err = tx.Exec(ctx, `INSERT INTO passkey_challenges(token,kind,origin,source,username,session_id,revision,label,session_data)

@@ -50,14 +50,15 @@ func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.
 		return nil, fail("Invalid decision reference.")
 	}
 	// Only the dedicated disclosure role may call the definer function. It
-	// proves the administrator session itself and commits the receipt in the
-	// same statement, before the text reaches this process.
+	// checks the administrator session by its stored digest (the cookie never
+	// reaches the database) and writes the receipt in the same autocommitted
+	// statement, so it is committed before the text reaches this process.
 	c, err := r.Cookie("bonfire_session")
 	if err != nil {
 		return nil, problem{401, "Sign in to continue."}
 	}
 	var reason *string
-	if err = a.disclosure.QueryRow(ctx, "SELECT public.disclose_decision_explanation($1,$2)", id, c.Value).Scan(&reason); err != nil {
+	if err = a.disclosure.QueryRow(ctx, "SELECT public.disclose_decision_explanation($1,$2)", id, hash(c.Value)).Scan(&reason); err != nil {
 		var refused *pgconn.PgError
 		var unreachable *pgconn.ConnectError
 		switch {
