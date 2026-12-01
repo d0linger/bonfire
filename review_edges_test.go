@@ -215,6 +215,26 @@ func TestBackupToolsMatchPgxPolicy(t *testing.T) {
 	for _, name := range []string{"PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGSSLMODE"} {
 		t.Setenv(name, "")
 	}
+	// Fixed expectations, independent of pgxTLSMode, for URL and environment
+	// combinations: an explicit URL mode wins over PGSSLMODE, a named root
+	// makes require verify the CA, and sslrootcert=system forces verify-full.
+	for _, tc := range []struct{ query, envMode, root, mode, toolRoot string }{
+		{"sslmode=require", "verify-ca", "", "require", libpqNoFile},
+		{"", "verify-full", "", "verify-full", "system"},
+		{"", "", "", "prefer", libpqNoFile},
+		{"sslmode=prefer", "", ca, "prefer", libpqNoFile},
+		{"sslmode=require", "", ca, "verify-ca", ca},
+		{"sslmode=disable", "", "system", "verify-full", "system"},
+	} {
+		t.Setenv("PGSSLMODE", tc.envMode)
+		t.Setenv("PGSSLROOTCERT", tc.root)
+		env, err := backupTLSFor(t, "postgres://u@db.example/x?"+tc.query, certDir, os.Getenv)
+		if err != nil || backupEnvValue(env, "PGSSLMODE") != tc.mode || backupEnvValue(env, "PGSSLROOTCERT") != tc.toolRoot {
+			t.Errorf("%q PGSSLMODE=%q root=%q: %q, %v; want %s with root %s", tc.query, tc.envMode, tc.root, env, err, tc.mode, tc.toolRoot)
+		}
+	}
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PGSSLROOTCERT", "")
 	// The classification itself agrees with each explicit pgx mode.
 	for _, mode := range []string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"} {
 		cfg, err := pgx.ParseConfig("postgres://u@db.example/x?sslmode=" + mode)

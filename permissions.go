@@ -3,12 +3,68 @@ package main
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 )
+
+// scramVerifier returns a PostgreSQL SCRAM-SHA-256 verifier (RFC 5802/7677
+// as stored in pg_authid), so ALTER ROLE never carries the password itself
+// and statement logs cannot keep it.
+func scramVerifier(password string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	const iterations = 4096
+	salted, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
+	if err != nil {
+		return "", err
+	}
+	mac := func(message string) []byte {
+		h := hmac.New(sha256.New, salted)
+		h.Write([]byte(message))
+		return h.Sum(nil)
+	}
+	stored := sha256.Sum256(mac("Client Key"))
+	b64 := base64.StdEncoding.EncodeToString
+	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", iterations, b64(salt), b64(stored[:]), b64(mac("Server Key"))), nil
+}
+
+// setRolePassword stores a role's password as a SCRAM verifier. PostgreSQL
+// normalizes non-ASCII passwords (SASLprep) before hashing, which this
+// client does not reproduce, so those keep the server-side hashing as before.
+func setRolePassword(ctx context.Context, tx pgx.Tx, role, password string) error {
+	secret := password
+	ascii := true
+	for _, c := range password {
+		if c < 0x20 || c > 0x7e {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		var err error
+		if secret, err = scramVerifier(password); err != nil {
+			return err
+		}
+	}
+	var sql string
+	if err := tx.QueryRow(ctx, "SELECT format('ALTER ROLE %I PASSWORD %L',$1::text,$2::text)", role, secret).Scan(&sql); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, sql); err != nil {
+		return fmt.Errorf("Could not set the password of %s.", role)
+	}
+	return nil
+}
 
 // disclosurePassword derives the bonfire_disclosure password from the
 // runtime password. PostgreSQL keeps only SCRAM verifiers of both, so SQL run
@@ -36,23 +92,16 @@ func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
 	if _, err = tx.Exec(ctx, "DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='bonfire_runtime') THEN CREATE ROLE bonfire_runtime LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB; END IF; END $$"); err != nil {
 		return err
 	}
-	var sql string
-	if err = tx.QueryRow(ctx, "SELECT format('ALTER ROLE bonfire_runtime PASSWORD %L',$1::text)", password).Scan(&sql); err != nil {
+	if err = setRolePassword(ctx, tx, "bonfire_runtime", password); err != nil {
 		return err
-	}
-	if _, err = tx.Exec(ctx, sql); err != nil {
-		return errors.New("Could not set the runtime password.")
 	}
 	// Decision explanations are disclosed only through this role, which can
 	// do nothing but call the disclosure function.
 	if _, err = tx.Exec(ctx, "DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='bonfire_disclosure') THEN CREATE ROLE bonfire_disclosure LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOINHERIT; END IF; END $$"); err != nil {
 		return err
 	}
-	if err = tx.QueryRow(ctx, "SELECT format('ALTER ROLE bonfire_disclosure PASSWORD %L',$1::text)", disclosurePassword(password)).Scan(&sql); err != nil {
+	if err = setRolePassword(ctx, tx, "bonfire_disclosure", disclosurePassword(password)); err != nil {
 		return err
-	}
-	if _, err = tx.Exec(ctx, sql); err != nil {
-		return errors.New("Could not set the disclosure password.")
 	}
 	if _, err = tx.Exec(ctx, runtimeGrants); err != nil {
 		return err
@@ -91,6 +140,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  REVOKE SELECT ON decision_evidence FROM bonfire_runtime;
  GRANT SELECT(audit_id) ON decision_evidence TO bonfire_runtime;
  REVOKE EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) FROM bonfire_runtime;
+ GRANT USAGE ON SCHEMA public TO bonfire_disclosure;
  GRANT EXECUTE ON FUNCTION disclose_decision_explanation(bigint,text) TO bonfire_disclosure;
  REVOKE ALL ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) FROM PUBLIC;
  GRANT EXECUTE ON FUNCTION audit_row_hash(bytea,text,bigint,audit,bigint,boolean) TO bonfire_runtime;`

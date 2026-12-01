@@ -58,7 +58,11 @@ func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.
 	var reason *string
 	if err = a.disclosure.QueryRow(ctx, "SELECT public.disclose_decision_explanation($1,$2)", id, c.Value).Scan(&reason); err != nil {
 		var refused *pgconn.PgError
-		if errors.As(err, &refused) && refused.Code == "P0001" {
+		var unreachable *pgconn.ConnectError
+		switch {
+		case errors.As(err, &unreachable):
+			return nil, problem{503, "Decision review is unavailable. Ask the operator to check the bonfire_disclosure database role."}
+		case errors.As(err, &refused) && refused.Code == "P0001":
 			return nil, problem{401, "Your session has expired."}
 		}
 		return nil, err

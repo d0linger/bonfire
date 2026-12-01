@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -205,5 +206,62 @@ func TestAdminRecoveryRemovesPasskeys(t *testing.T) {
 			t.Fatalf("passkey count after %s: got %s, want %s", action, kept, want)
 		}
 		f.value("WITH d AS (DELETE FROM passkeys WHERE username=$1 RETURNING 1) SELECT count(*)::text FROM d", user)
+	}
+}
+
+// A sign-in waiting for another sign-in's account lock holds a connection
+// only within the small lock bound. Beyond it, sign-ins are refused at once,
+// and the pool keeps serving other requests while the bounded ones wait.
+func TestSignInLockWaitsAreBounded(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	holder, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if _, err = holder.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	const attempts = 6
+	results := make(chan error, attempts)
+	for i := range attempts {
+		go func() {
+			r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/events", nil)
+			r.RemoteAddr = fmt.Sprintf("198.51.100.%d:4000", 10+i)
+			r.SetBasicAuth("leitung", os.Getenv("BONFIRE_ADMIN_PASSWORD"))
+			_, _, _, err := a.authenticateDigest(ctx, a.db, r)
+			results <- err
+		}()
+	}
+	busy := problem{429, "Sign-in is busy. Try again shortly."}
+	for range attempts - cap(a.lockSlots) {
+		select {
+		case err := <-results:
+			if err != busy {
+				t.Fatalf("a sign-in beyond the lock bound returned %v, want %v", err, busy)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("sign-ins beyond the lock bound waited for the account lock")
+		}
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var one int
+	if err = a.db.QueryRow(pingCtx, "SELECT 1").Scan(&one); err != nil {
+		t.Fatalf("waiting sign-ins exhausted the pool: %v", err)
+	}
+	if err = holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range cap(a.lockSlots) {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("a bounded sign-in failed after the lock was released: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("a bounded sign-in never finished")
+		}
 	}
 }
