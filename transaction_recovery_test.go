@@ -522,6 +522,31 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	if got := f.value("SELECT data->>'Amount' FROM entries WHERE event=$1 AND id=$2", e.ID, target); got != "1900" {
 		t.Fatal("Resolution lost the original financial statement")
 	}
+	// An accepted conflict keeps its explanation in the protected record only
+	// (checkExplanationsConfined): a correction without its own note gets a
+	// neutral note, and a new contact whose name is taken a neutral distinction.
+	correction := uuid()
+	_, err = f.owner.Exec(t.Context(), "INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,3,$4,$5,0,'income',$6,'Konflikt')",
+		correction, e.ID, historical, hash(correction), target, data{Label: "Historical correction", Amount: amount(2100), Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: correction, Choice: "übernehmen", Reason: "Synthetic private reason for an empty note", Last: 1})
+	if got := f.value("SELECT data->>'Note' FROM entries WHERE event=$1 AND id=$2", e.ID, target); got != "Konflikt übernommen" {
+		t.Fatalf("an accepted correction got the note %q", got)
+	}
+	taken := "Synthetic taken name " + uuid()[:8]
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Ops: []op{{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: taken, Date: date}}}})
+	duplicate, contact := uuid(), uuid()
+	_, err = f.owner.Exec(t.Context(), "INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,4,$4,$5,0,'contact',$6,'Konflikt')",
+		duplicate, e.ID, historical, hash(duplicate), contact, data{Label: taken, Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: duplicate, Choice: "übernehmen", Reason: "Synthetic private reason for a taken contact name"})
+	if got := f.value("SELECT data->'Fields'->>'distinct' FROM directory WHERE id=$1", contact); got != "Konflikt "+duplicate[:8] {
+		t.Fatalf("an accepted contact got the distinction %q", got)
+	}
 }
 
 // Previously applied migrations are immutable. Refuse a database whose recorded

@@ -129,8 +129,9 @@ func TestSecondFactorFailuresLockAcrossAttempts(t *testing.T) {
 	if err := a.loginLimits.QueryRow(ctx, "SELECT record_otp_failure($1,'leitung')", key).Scan(&until); err != nil {
 		t.Fatalf("failure 501 was not recorded: %v", err)
 	}
-	// Both timestamps come from the database clock.
-	if f.value("SELECT (locked_until-updated_at BETWEEN interval '59 minutes' AND interval '1 hour')::text FROM otp_failures WHERE identity=$1", key) != "true" {
+	// Both timestamps come from the database clock; the lock is set an
+	// instant after the failure is counted.
+	if f.value("SELECT (locked_until-updated_at BETWEEN interval '1 hour' AND interval '1 hour 1 second')::text FROM otp_failures WHERE identity=$1", key) != "true" {
 		t.Fatalf("lock after 501 failures (until %s) does not last one hour", until)
 	}
 	// The count starts over only after a full day without failures.
