@@ -282,7 +282,9 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
 	// The function itself requires a live administrator session token; a
 	// forged or a reader's token is refused whatever the transaction says.
-	for _, token := range []string{"not-a-session", auditReaderSession(t, f)} {
+	exec("INSERT INTO users(name,password,role) VALUES('forged-reader','unused','Read')")
+	exec("INSERT INTO sessions(token,username,expires) VALUES(sha256(convert_to('reader-token','UTF8')),'forged-reader',now()+interval '1 hour')")
+	for _, token := range []string{"not-a-session", "reader-token"} {
 		exec("SAVEPOINT forged_viewer")
 		exec("SELECT set_config('bonfire.actor','leitung',true)")
 		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,$1)", token)

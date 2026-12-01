@@ -72,8 +72,9 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 	// HEAD matches the GET route but must not record a disclosure; GET on
 	// the same decision returns it and records exactly one receipt.
 	explanation := "Synthetic decision " + secret()
-	decision := f.value(`WITH d AS (SELECT record_audit_decision($1::uuid,'leitung','Test decision · Sensitive detail withheld.','subject-test',$2))
-		SELECT max(e.audit_id)::text FROM d, decision_evidence e WHERE e.explanation=$2`, ledger, explanation)
+	// Two statements: one statement's snapshot cannot see its own function's inserts.
+	f.value("SELECT (record_audit_decision($1::uuid,'leitung','Test decision · Sensitive detail withheld.','subject-test',$2) IS NULL)::text", ledger, explanation)
+	decision := f.value("SELECT max(audit_id)::text FROM decision_evidence WHERE explanation=$1", explanation)
 	disclosures := func() string {
 		return f.value("SELECT count(*)::text FROM audit WHERE action='Decision explanation viewed' AND subject=$1", decision)
 	}
