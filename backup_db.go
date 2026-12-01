@@ -792,81 +792,38 @@ func environmentNames() []string {
 // pinBackupRoot gives the tools a private copy of the root certificate as
 // pgx loaded it at start, and pgx confirms the copy. The tools then trust the
 // same CAs as the worker's connection until a restart, even if the
-// configured file is replaced meanwhile.
-func pinBackupRoot(cfg *pgx.ConnConfig, env []string, dir string) ([]string, error) {
+// configured file is replaced meanwhile. The copy goes into a new directory
+// with a random name under parent (the worker's state: its root file system
+// is read-only), made only when there is a root, so nothing an earlier start
+// or anyone else left is reused. The caller removes that directory at exit.
+func pinBackupRoot(cfg *pgx.ConnConfig, env []string, parent string) ([]string, string, error) {
 	out := slices.Clone(env)
+	dir := ""
 	for i, v := range out {
 		root, ok := strings.CutPrefix(v, "PGSSLROOTCERT=")
 		if !ok || root == libpqNoFile || root == "system" {
 			continue
 		}
-		// The copy must stay apart from what the operator configures.
-		if withinDir(dir, root) {
-			return nil, errors.New("PGSSLROOTCERT must name a file outside the backup worker's own tls directory.")
-		}
 		raw, err := os.ReadFile(root) // #nosec G304 G703 -- the operator's own PGSSLROOTCERT, not request input
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		// A fresh private directory on every start: nothing an earlier start
-		// left (a file, a symbolic link, other permissions) is reused.
-		if err = os.RemoveAll(dir); err != nil {
-			return nil, err
+		if err = os.MkdirAll(parent, 0o700); err != nil {
+			return nil, "", err
 		}
-		if err = os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-			return nil, err
-		}
-		if err = os.Mkdir(dir, 0o700); err != nil {
-			return nil, err
+		if dir, err = os.MkdirTemp(parent, ".tls-"); err != nil {
+			return nil, "", err
 		}
 		pinned := filepath.Join(dir, "root.crt")
-		if err = os.WriteFile(pinned, raw, 0o600); err != nil { // #nosec G703 -- fixed name in the directory created just above
-			return nil, err
+		if err = os.WriteFile(pinned, raw, 0o600); err == nil && samePgxRoots(cfg, pinned) != nil { // #nosec G703 -- fixed name in the directory created just above
+			err = errors.New("The root certificate changed while the backup worker started. Start it again.")
 		}
-		if err = samePgxRoots(cfg, pinned); err != nil {
-			return nil, errors.New("The root certificate changed while the backup worker started. Start it again.")
+		if err != nil {
+			return nil, "", errors.Join(err, os.RemoveAll(dir))
 		}
 		out[i] = "PGSSLROOTCERT=" + pinned
 	}
-	return out, nil
-}
-
-// withinDir reports whether path lies inside dir, or cannot be shown to lie
-// outside it. Both are compared as absolute paths with symbolic links in
-// their existing part resolved, and ".." counts only as a whole element.
-func withinDir(dir, path string) bool {
-	resolve := func(p string) (string, error) {
-		p, err := filepath.Abs(p)
-		if err != nil {
-			return "", err
-		}
-		// Resolve the deepest existing ancestor and append the rest.
-		rest := ""
-		for {
-			if resolved, err := filepath.EvalSymlinks(p); err == nil {
-				return filepath.Join(resolved, rest), nil
-			}
-			parent := filepath.Dir(p)
-			if parent == p {
-				return filepath.Join(p, rest), nil
-			}
-			rest = filepath.Join(filepath.Base(p), rest)
-			p = parent
-		}
-	}
-	d, err := resolve(dir)
-	if err != nil {
-		return true
-	}
-	q, err := resolve(path)
-	if err != nil {
-		return true
-	}
-	rel, err := filepath.Rel(d, q)
-	if err != nil {
-		return false // another volume
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return out, dir, nil
 }
 
 // backupAppRoles are the application's database roles. A restore needs both

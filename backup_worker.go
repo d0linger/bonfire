@@ -742,10 +742,16 @@ func runBackupWorker() error {
 	if err != nil {
 		return err
 	}
-	// The pinned copy lives with the worker's state: the container's root
-	// file system is read-only, and without a root nothing is written.
-	if toolTLS, err = pinBackupRoot(cfg, toolTLS, filepath.Join(backupHome, "tls")); err != nil {
+	toolTLS, pinDir, err := pinBackupRoot(cfg, toolTLS, backupHome)
+	if err != nil {
 		return err
+	}
+	if pinDir != "" {
+		defer func() {
+			if err := os.RemoveAll(pinDir); err != nil { // #nosec G703 -- the directory os.MkdirTemp created under backupHome for this run
+				log.Print("Could not remove the backup worker's pinned root certificate")
+			}
+		}()
 	}
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

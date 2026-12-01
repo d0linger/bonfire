@@ -365,29 +365,6 @@ func TestBackupEnvironmentPolicy(t *testing.T) {
 
 // The tools get a private copy of the root certificate as pgx loaded it at
 // start; replacing the configured file afterwards changes nothing for them.
-// The pin directory check compares whole path elements of absolute paths.
-func TestWithinDirComparesWholeElements(t *testing.T) {
-	base := t.TempDir()
-	dir := filepath.Join(base, "state", "tls")
-	t.Chdir(base)
-	for _, c := range []struct {
-		path   string
-		inside bool
-	}{
-		{filepath.Join(dir, "root.crt"), true},
-		{filepath.Join(dir, "..ca.pem"), true},
-		{dir, true},
-		{filepath.Join("state", "tls", "operator-ca.pem"), true},
-		{filepath.Join(base, "state", "ca.pem"), false},
-		{filepath.Join(base, "state", "tls2", "ca.pem"), false},
-		{filepath.Join("state", "ca.pem"), false},
-	} {
-		if got := withinDir(dir, c.path); got != c.inside {
-			t.Errorf("withinDir(%q) = %v, want %v", c.path, got, c.inside)
-		}
-	}
-}
-
 func TestBackupRootIsPinnedAtStart(t *testing.T) {
 	files := t.TempDir()
 	ca, _ := writeSyntheticPEM(t, files, "ca.pem", "ca.key")
@@ -402,45 +379,42 @@ func TestBackupRootIsPinnedAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Without a root nothing is written: the worker's root file system is
-	// read-only, so even creating the pin directory must wait for a root.
-	untouched := filepath.Join(t.TempDir(), "tls")
-	if _, err = pinBackupRoot(cfg, []string{"PGSSLMODE=disable"}, untouched); err != nil {
-		t.Fatal(err)
+	// read-only, so even the pin directory waits for a root.
+	parent := filepath.Join(t.TempDir(), "state")
+	if _, dir, err := pinBackupRoot(cfg, []string{"PGSSLMODE=disable"}, parent); err != nil || dir != "" {
+		t.Fatalf("a pin directory was made without a root: %q, %v", dir, err)
 	}
-	if _, err = os.Stat(untouched); !os.IsNotExist(err) {
-		t.Fatalf("the pin directory was created without a root: %v", err)
+	if _, err = os.Stat(parent); !os.IsNotExist(err) {
+		t.Fatalf("the state directory was touched without a root: %v", err)
 	}
-	pinDir := filepath.Join(t.TempDir(), "tls")
-	// A leftover from an earlier start is replaced, never reused.
-	if err = os.Mkdir(pinDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(pinDir, "root.crt"), []byte("stale"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	pinned, err := pinBackupRoot(cfg, env, pinDir)
+	pinned, dir, err := pinBackupRoot(cfg, env, parent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A configured root inside the pin directory would be its own copy.
-	if _, err = pinBackupRoot(cfg, []string{"PGSSLROOTCERT=" + filepath.Join(pinDir, "root.crt")}, pinDir); err == nil {
-		t.Fatal("a root inside the pin directory was accepted")
+	// Every start gets a new directory; an earlier one is never reused.
+	if _, again, err := pinBackupRoot(cfg, env, parent); err != nil || again == dir {
+		t.Fatalf("the pin directory was reused: %q, %v", again, err)
 	}
 	copyPath := backupEnvValue(pinned, "PGSSLROOTCERT")
 	original, err := os.ReadFile(ca)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if copyPath == ca || !strings.HasPrefix(copyPath, pinDir) {
-		t.Fatalf("the root was not copied: %q", pinned)
+	if copyPath == ca || filepath.Dir(copyPath) != dir {
+		t.Fatalf("the root was not copied into the new directory: %q", pinned)
 	}
 	writeSyntheticPEM(t, files, "ca.pem", "ca.key") // rotation after start
 	if got, err := os.ReadFile(copyPath); err != nil || string(got) != string(original) {
 		t.Fatalf("the tools' root changed with the configured file: %v", err)
 	}
-	// A root replaced between pgx's load and the copy stops the worker.
-	if _, err = pinBackupRoot(cfg, env, t.TempDir()); err == nil {
+	// A root replaced between pgx's load and the copy stops the worker and
+	// leaves no directory behind.
+	refused := t.TempDir()
+	if _, _, err = pinBackupRoot(cfg, env, refused); err == nil {
 		t.Fatal("a root that differs from pgx's was pinned")
+	}
+	if entries, err := os.ReadDir(refused); err != nil || len(entries) != 0 {
+		t.Fatalf("a refused pin left its directory: %v", err)
 	}
 }
 
