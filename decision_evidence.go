@@ -35,13 +35,14 @@ func (a *app) adminDecision(ctx context.Context, _ http.ResponseWriter, r *http.
 	if r.Header.Get("Authorization") != "" {
 		return nil, problem{401, "Sign in with your personal account."}
 	}
-	tx, err := a.db.Begin(ctx)
+	// A read-only check of the administrator session; it takes no row locks,
+	// so nothing is held while the disclosure role answers.
+	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
 	}
-	_, err = accountManager(ctx, tx, r, false)
-	tx.Rollback(ctx)
-	if err != nil {
+	defer tx.Rollback(ctx)
+	if _, err = accountManager(ctx, tx, r, false); err != nil {
 		return nil, err
 	}
 	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
