@@ -35,6 +35,13 @@ export function evidenceName(name, mime) {
     : base + ext[0];
 }
 
+// A supporting document's file name may have 255 characters, like on the
+// server (attachment.go attachmentNameFits); checked before the upload is
+// queued, so a refused name never blocks the offline outbox.
+export function attachmentNameFits(name) {
+  return [...String(name)].length <= 255;
+}
+
 // The server accepts base64 with line breaks (Go's decoder skips CR and LF),
 // so detect the type from the decoded leading bytes, as the server does.
 export function evidenceMime(file) {

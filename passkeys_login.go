@@ -42,11 +42,11 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 	if err != nil {
 		return nil, denied
 	}
-	tx, err := a.db.Begin(ctx)
+	tx, release, err := a.beginSignInTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer release()
 	u := &passkeyUser{}
 	var role string
 	var change bool

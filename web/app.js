@@ -55,7 +55,7 @@ import { background } from "./lfk.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence } from "./exchange.js";
-import { evidenceMime, evidenceName } from "./evidence.js";
+import { attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
   readVault,
@@ -5214,6 +5214,8 @@ async function submit(f) {
         ).join(""),
         size: String(bytes.length),
       };
+      if (!attachmentNameFits(vals.file.name))
+        throw Error("The file name is too long (255 characters at most).");
       d.File = await b64(vals.file);
       d.Filename = vals.file.name;
     }

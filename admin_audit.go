@@ -127,6 +127,7 @@ const auditProjection = `WITH projected AS (
       WHEN a.action LIKE 'grant %' THEN 'Zugriff zugewiesen'
       WHEN a.action LIKE 'revoke %' THEN 'Zugriff entzogen'
       WHEN a.action LIKE 'reopen %' THEN 'Arbeitsbereich wieder geöffnet'
+      WHEN a.action LIKE 'reprint %' THEN 'Nachdruck'
       WHEN management.prefix IS NOT NULL THEN management.prefix
       ELSE left(split_part(split_part(a.action,' · ',1),': ',1),160) END AS action,
  CASE WHEN a.action IN ('Anmeldung erfolgreich','Abmeldung') AND a.subject='Sitzung' THEN 'Session'
@@ -134,12 +135,14 @@ const auditProjection = `WITH projected AS (
       WHEN a.action='Anmeldung abgewiesen' AND a.subject='Zweiter Faktor' THEN 'Second factor'
       WHEN a.action IN ('Passkey eingerichtet','Passkey entfernt') AND a.subject='Konto' THEN 'Account'
       WHEN a.entity_type IS NULL AND a.action IN ('Geschäftsjahr bearbeitet','Veranstaltung bearbeitet')
-        AND a.subject NOT SIMILAR TO '[a-f0-9-]{36}' THEN 'Sensitive detail withheld.'
+        AND a.subject !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN 'Sensitive detail withheld.'
       WHEN a.action='Nachdruck' THEN ` + auditPrintSubject + `
       WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
+      -- Rows sealed before migration 038 may still name a raw login.
+      WHEN audit_subject_is_account(a.action,a.subject,a.username,a.entity_type,a.event) THEN audit_actor_id(a.subject)
       ELSE left(a.subject,256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
  CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN 'Device '||d.id::text
-      WHEN a.username='service/system' THEN 'System' ELSE 'Server' END AS source,
+      WHEN a.username='service/system' OR audit_stored_actor_id(a.username)='legacy/System' THEN 'System' ELSE 'Server' END AS source,
  coalesce(o.kind,'') AS kind,
  CASE WHEN a.action IN ('Übernommen','Konflikt') THEN a.action
       WHEN a.action LIKE 'Backup · % failed' THEN 'Fehlgeschlagen'
@@ -153,7 +156,7 @@ const auditProjection = `WITH projected AS (
       WHEN a.action LIKE 'Storno und Ersatz · %' THEN substr(a.action,length('Storno und Ersatz · ')+1)
       WHEN a.action LIKE 'beibehalten: %' OR a.action LIKE 'übernehmen: %' OR a.action LIKE 'Periode wieder geöffnet: %' THEN substr(a.action,strpos(a.action,': ')+2)
       WHEN a.event IS NULL AND a.action NOT LIKE 'Backup · %' AND strpos(a.action,' · ')>0 THEN substr(a.action,strpos(a.action,' · ')+3)
-      WHEN a.action LIKE 'grant %' OR a.action LIKE 'revoke %' OR a.action LIKE 'reopen %' THEN substr(a.action,strpos(a.action,' ')+1)
+      WHEN a.action LIKE 'grant %' OR a.action LIKE 'revoke %' OR a.action LIKE 'reopen %' OR a.action LIKE 'reprint %' THEN substr(a.action,strpos(a.action,' ')+1)
       ELSE '' END AS reason
  ` + auditJoins + `
  LEFT JOIN LATERAL (
@@ -163,8 +166,7 @@ const auditProjection = `WITH projected AS (
  ) management ON true
  WHERE ($1='Admin' OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
  AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
- AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5)
-      OR ($5 IN ('System','Operator') AND audit_stored_actor_id(a.username)='legacy/'||$5))
+ AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5))
  AND ($6='' OR a.at >= (nullif($6,'')::date::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($7='' OR a.at < ((nullif($7,'')::date+1)::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($8::bigint=0 OR a.id<$8)
@@ -179,7 +181,12 @@ const auditProjection = `WITH projected AS (
  SELECT p.id,p.at,p."user",p.action_label,p.subject,p.event,p.year,p.source,p.kind,p.outcome_label,p.base,
  after.revision, (prior.data->>'Amount')::bigint AS previous_cents,(after.data->>'Amount')::bigint AS cents,p.local_time,
  coalesce(audit_object_key('object', nullif(after.data->'Account','""'::jsonb)),'') AS origin,
- coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason <> '' THEN 'Sensitive detail withheld.' ELSE '' END AS reason, p.entity_type,p.changes,
+ coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason = '' THEN '' ELSE concat_ws(' · ',
+   (SELECT string_agg(f.seg,' · ' ORDER BY f.n) FROM unnest(string_to_array(p.reason,' · ')) WITH ORDINALITY AS f(seg,n)
+     WHERE f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert') OR f.seg ~ '^Rolle (Admin|Write|Read) → (Admin|Write|Read)$'),
+   CASE WHEN EXISTS (SELECT FROM unnest(string_to_array(p.reason,' · ')) AS f(seg)
+     WHERE NOT (f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert') OR f.seg ~ '^Rolle (Admin|Write|Read) → (Admin|Write|Read)$'))
+     THEN 'Sensitive detail withheld.' END) END AS reason, p.entity_type,p.changes,
  ($1='Admin' AND EXISTS (SELECT FROM decision_evidence WHERE audit_id=p.id)) AS has_decision
  FROM page p LEFT JOIN LATERAL (SELECT revision,data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=1 ORDER BY id DESC LIMIT 1) after ON true
  LEFT JOIN LATERAL (SELECT data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=-1 ORDER BY id DESC LIMIT 1) prior ON true

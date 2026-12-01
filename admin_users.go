@@ -49,7 +49,7 @@ func requireSession(ctx context.Context, tx pgx.Tx, r *http.Request, admin bool)
 	}
 	var role string
 	err = tx.QueryRow(ctx, `SELECT u.role FROM sessions s JOIN users u ON u.name=s.username
-		WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required`, hash(c.Value)).Scan(&role)
+		WHERE s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required`, hash(c.Value)).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem{401, "Your session has expired."}
 	}
@@ -120,6 +120,11 @@ func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http
 // pass. It returns the session's public ID, or ok=false when the session is
 // gone or expired.
 func lockLiveSession(ctx context.Context, tx pgx.Tx, digest []byte, user, strength string) (publicID string, ok bool, err error) {
+	// The user row first, then the session: the order every account path
+	// uses, so session and account locks cannot form a cycle.
+	if _, err = tx.Exec(ctx, "SELECT 1 FROM users WHERE name=$1 FOR KEY SHARE", user); err != nil {
+		return "", false, err
+	}
 	var expires time.Time
 	err = tx.QueryRow(ctx, "SELECT public_id::text,expires FROM sessions WHERE token=$1 AND username=$2 FOR "+strength, digest, user).Scan(&publicID, &expires)
 	if errors.Is(err, pgx.ErrNoRows) {

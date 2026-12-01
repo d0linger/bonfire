@@ -83,8 +83,8 @@ const exported = await api(
   manager,
   {},
 );
-assert.ok(!exported.csv.includes(correction.Data.Note));
 assert.ok(exported.csv.includes("4000;5000"));
+assert.ok(!exported.csv.includes(correction.Data.Note));
 const localizedExport = await api(
   "admin/audit/export?event=" + e.ID + "&action=corrected&outcome=Accepted",
   manager,

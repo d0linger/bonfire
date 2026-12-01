@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestAuditChangesForEventBookings(t *testing.T) {
@@ -23,6 +25,9 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	}
 	const day = "2319-08-04"
 	const private = "synthetic-private-audit-canary"
+	// The removal reason is its own value, so the explanation invariant
+	// (checkExplanationsConfined) can tell it apart from the entry's text.
+	const reason = "synthetic-private-removal-reason"
 	year := call(f.app.years, "/api/years", fiscalYear{Name: "Change audit fixture", Starts: day, Ends: day}).(fiscalYear)
 	f.event = call(f.app.events, "/api/events", event{Name: "Audit test event", Starts: day, Ends: day, Year: year.ID}).(event).ID
 	path := "/api/online?event=" + f.event
@@ -55,7 +60,7 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	}
 	remove := map[string]any{
 		"Action": "remove", "Event": f.event, "Target": first.Target, "Revision": 1,
-		"Request": uuid(), "Reason": private,
+		"Request": uuid(), "Reason": reason,
 	}
 	call(f.app.changeEventEntry, "/api/events/entries", remove)
 	call(f.app.changeEventEntry, "/api/events/entries", remove)
@@ -72,6 +77,9 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 	if v := changes["data.Amount"]; string(v.Old) != "1000" || string(v.New) != "null" {
 		t.Fatal("Deletion lost the old amount or the absent new value")
 	}
+	if f.value("SELECT EXISTS(SELECT FROM audit a WHERE a.event=$1 AND strpos(to_jsonb(a)::text,$2)>0)::text", f.event, reason) == "true" {
+		t.Fatal("The audit row exposed the removal reason")
+	}
 	if f.value("SELECT EXISTS(SELECT FROM audit a WHERE a.event=$1 AND strpos(to_jsonb(a)::text,$2)>0)::text", f.event, private) == "true" {
 		t.Fatal("Private booking text persisted in the audit log")
 	}
@@ -84,7 +92,14 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 		if item.EntityType == "" && (len(item.Changes) == 0 || string(item.Changes) == "null") {
 			legacy = true
 		}
-		if item.EntityType == "entries" && item.Subject == first.Target && len(item.Changes) > 0 {
+		if item.EntityType == "entries" && item.Subject == first.Target && item.Action == "DELETE" {
+			var deleted map[string]struct {
+				Old json.RawMessage `json:"old_value"`
+				New json.RawMessage `json:"new_value"`
+			}
+			if err := json.Unmarshal(item.Changes, &deleted); err != nil || string(deleted["data.Amount"].Old) != "1000" || string(deleted["data.Amount"].New) != "null" {
+				t.Fatalf("the feed lost the deletion diff: %s, %v", item.Changes, err)
+			}
 			structured = true
 		}
 		if item.HasDecision {
@@ -105,10 +120,10 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 		t.Fatal("The removal lost its protected explanation")
 	}
 	reviewPath := "/api/admin/audit/decision?id=" + strconv.FormatInt(decisionID, 10)
-	if got := call(f.app.adminDecision, reviewPath, nil).(map[string]string)["explanation"]; got != private {
+	if got := call(f.app.adminDecision, reviewPath, nil).(map[string]string)["explanation"]; got != reason {
 		t.Fatal("The authorised reviewer did not receive the removal explanation")
 	}
-	checkPrivateDecisionAccess(t, f, reviewPath)
+	checkPrivateDecisionAccess(t, f, reviewPath, decisionID)
 	checkDecisionSeal(t, f, decisionID)
 }
 
@@ -131,7 +146,7 @@ func auditReaderSession(t *testing.T, f *transactionFixture) string {
 	return readerCookie
 }
 
-func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath string) {
+func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath string, decisionID int64) {
 	t.Helper()
 	f.cookie = auditReaderSession(t, f)
 	if _, err := f.request(t.Context(), f.app.adminDecision, reviewPath, nil); err == nil {
@@ -147,10 +162,15 @@ func checkPrivateDecisionAccess(t *testing.T, f *transactionFixture, reviewPath 
 		t.Fatal(err)
 	}
 	scoped := out.(map[string]any)["rows"].([]auditEntry)
+	seen := false
 	for _, item := range scoped {
 		if item.HasDecision {
 			t.Fatal("Reader received private decision metadata")
 		}
+		seen = seen || item.ID == decisionID
+	}
+	if !seen {
+		t.Fatal("Reader lost the public row of a decision in a granted workspace")
 	}
 }
 
@@ -275,25 +295,31 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 	check("Runtime role can read plaintext decision evidence outside the audited disclosure",
 		`SELECT NOT has_column_privilege('bonfire_runtime','public.decision_evidence','explanation','SELECT')
 		    AND has_column_privilege('bonfire_runtime','public.decision_evidence','audit_id','SELECT')
-		    AND has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,text)','EXECUTE')
-		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,text)','EXECUTE')
+		    AND NOT has_function_privilege('bonfire_runtime','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
+		    AND has_function_privilege('bonfire_disclosure','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
+		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
 		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
-	// The disclosure receipt cannot name anyone but the transaction's actor,
-	// and that actor must be an active administrator.
-	for _, tc := range []struct{ actor, want string }{
-		{"leitung", "disclosure viewer does not match the transaction actor"},
-		{"", "disclosure viewer does not match the transaction actor"},
-		{"mallory@example.invalid", "only an active administrator can view decision explanations"},
-	} {
-		exec("SAVEPOINT forged_viewer")
-		if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.actor',$1,true)", tc.actor); err != nil {
-			t.Fatal(err)
+	for name, pool := range map[string]*pgxpool.Pool{"runtime": f.app.db, "disclosure": f.app.disclosure} {
+		var logging string
+		if err := pool.QueryRow(t.Context(), "SELECT current_setting('log_parameter_max_length')||'/'||current_setting('log_parameter_max_length_on_error')").Scan(&logging); err != nil || logging != "0/0" {
+			t.Fatalf("the %s role logs bind values: %q, %v", name, logging, err)
 		}
-		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,'mallory@example.invalid')")
+	}
+	if f.app.disclosure.Config().ConnConfig.DefaultQueryExecMode != pgx.QueryExecModeExec {
+		t.Fatal("the disclosure pool may send the session digest as statement text")
+	}
+	// The function itself requires a live administrator session token; a
+	// forged or a reader's token is refused whatever the transaction says.
+	exec("INSERT INTO users(name,password,role) VALUES('forged-reader','unused','Read')")
+	exec("INSERT INTO sessions(token,username,expires) VALUES(sha256(convert_to('reader-token','UTF8')),'forged-reader',now()+interval '1 hour')")
+	for _, token := range []string{"not-a-session", "reader-token"} {
+		exec("SAVEPOINT forged_viewer")
+		exec("SELECT set_config('bonfire.actor','leitung',true)")
+		_, err = tx.Exec(ctx, "SELECT disclose_decision_explanation(1,sha256(convert_to($1,'UTF8')))", token)
 		var refused *pgconn.PgError
-		if !errors.As(err, &refused) || refused.Message != tc.want {
-			t.Fatalf("actor %q: disclosure gave %v, want %q", tc.actor, err, tc.want)
+		if !errors.As(err, &refused) || refused.Message != "only an active administrator session can view decision explanations" {
+			t.Fatalf("token %q: disclosure gave %v", token, err)
 		}
 		exec("ROLLBACK TO SAVEPOINT forged_viewer")
 	}

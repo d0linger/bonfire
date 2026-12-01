@@ -232,11 +232,24 @@ func (f *transactionFixture) checkBackupDB() {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("uncertain journal lost: %v", err)
 		}
-		j := swapJournal{Staged: oid, User: "exercise", FallbackDB: "old_test"}
+		// Effective schedule receipts become pending only for a swap that went live.
+		receipt := scheduleChange{uuid(), "service/operator", "local", backupNow(),
+			scheduleChanges(backupSchedule{}, backupSchedule{Cron: "0 3 * * *", Days: 14})}
+		writeJournal(swapJournal{Original: oid, Staged: oid + 1, User: "exercise", FallbackDB: "old_test", Effective: []scheduleChange{receipt}})
+		if err := w.recoverSwap(ctx, frozen); err != nil || len(w.state.PendingEffective) != 0 {
+			t.Fatalf("an aborted swap journaled its schedule receipts: %v", err)
+		}
+		j := swapJournal{Staged: oid, User: "exercise", FallbackDB: "old_test", Effective: []scheduleChange{receipt}}
 		writeJournal(j)
 		if err := w.recoverSwap(ctx, frozen); !errors.Is(err, errRestoredPending) {
 			t.Fatalf("missing audit did not leave a pending committed swap: %v", err)
 		}
+		if len(w.state.PendingEffective) != 1 || w.state.PendingEffective[0].ID != receipt.ID {
+			t.Fatal("a live swap whose restore receipt failed lost its schedule receipts")
+		}
+		// The receipt-actor checks below need no schedule receipts; with them,
+		// a host that cannot confirm directory syncs keeps every journal.
+		j.Effective = nil
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("failed audit lost its journal: %v", err)
 		}
@@ -304,7 +317,39 @@ func (f *transactionFixture) checkBackupDB() {
 				}
 			}
 		}
+		// A running worker finishes a pending journal on its next tick. A
+		// host that cannot confirm directory syncs keeps the journal.
+		if _, err = frozen.Exec(ctx, "SELECT pg_advisory_unlock_all()"); err != nil {
+			t.Fatal(err)
+		}
+		w.service, w.state.PendingEffective = ctx, nil
+		unconfirmed := errors.Is(w.persist(), errBackupStatePublished)
+		j.Effective = []scheduleChange{receipt}
+		writeJournal(j)
+		w.retryPendingSwap()
+		if w.active {
+			t.Fatal("the recovery kept its job reservation")
+		}
+		_, statErr := os.Stat(path)
+		if len(w.state.PendingEffective) != 1 || unconfirmed == os.IsNotExist(statErr) {
+			t.Fatalf("a tick did not finish the pending journal: %d receipts, %v", len(w.state.PendingEffective), statErr)
+		}
 	})
+
+	// An unresolved journal of an earlier promotion is never replaced.
+	pending := backupWorker{db: cfg, storageDir: t.TempDir()}
+	journal := filepath.Join(pending.storageDir, ".swap.json")
+	if err := os.WriteFile(journal, []byte(`{"Original":1,"Staged":2,"User":"exercise","FallbackDB":"old_test"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// It is refused as blocked, never reported as the requested restore being live.
+	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}); !errors.Is(err, errEarlierRestorePending) ||
+		errors.Is(err, errRestoredPending) || safeBackupError(err) != errEarlierRestorePending.Error() {
+		t.Fatalf("a promotion over an unresolved journal was not refused as blocked: %v", err)
+	}
+	if raw, err := os.ReadFile(journal); err != nil || !strings.Contains(string(raw), `"Staged":2`) {
+		t.Fatalf("the unresolved journal was replaced: %v", err)
+	}
 
 	b := backupWorker{db: cfg}
 	for _, manifest := range []backupManifest{{}, {Installation: "unrelated installation"}} {

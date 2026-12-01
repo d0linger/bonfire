@@ -94,7 +94,8 @@ func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
 		peer := fmt.Sprintf("192.0.2.%d:1000", 10+2*try)
 		other := fmt.Sprintf("192.0.2.%d:1000", 11+2*try)
 		known, unknown := sequence(peer, "leitung"), sequence(other, "nobody-here")
-		if known == unknown && strings.HasSuffix(known, http.StatusText(429)) {
+		// Both start with ordinary rejections and reach the limit together.
+		if known == unknown && strings.HasPrefix(known, http.StatusText(401)) && strings.HasSuffix(known, http.StatusText(429)) {
 			break
 		}
 		if try == 1 {
@@ -115,11 +116,20 @@ func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
 	}
 }
 
-// A wrong Basic password must not hold the account row while bcrypt runs, so
-// account writes are not delayed by unauthenticated sign-in attempts.
+// A wrong Basic password must not take the account row while bcrypt runs, so
+// account writes are not delayed by unauthenticated sign-in attempts. The
+// row is held for the whole attempt: the refusal must not wait for it.
 func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
 	f := newTxFixture(t)
 	a, ctx := f.app, t.Context()
+	tx, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/access", nil)
@@ -128,29 +138,13 @@ func TestBasicSignInDoesNotLockTheAccountRow(t *testing.T) {
 		_, _, err := a.authenticate(ctx, a.db, r)
 		done <- err
 	}()
-	for range 50 {
-		var locked bool
-		if err := f.owner.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_locks l JOIN pg_class c ON c.oid=l.relation
-			WHERE c.relname='users' AND l.mode='RowShareLock' AND l.granted AND l.pid<>pg_backend_pid())`).Scan(&locked); err != nil {
-			t.Fatal(err)
+	select {
+	case err := <-done:
+		var p problem
+		if !errors.As(err, &p) || p.code != 401 {
+			t.Fatalf("wrong password returned %v", err)
 		}
-		if locked {
-			t.Fatal("an unauthenticated Basic attempt holds a row lock on users")
-		}
-		select {
-		case err := <-done:
-			var p problem
-			if !errors.As(err, &p) || p.code != 401 {
-				t.Fatalf("wrong password returned %v", err)
-			}
-			return
-		default:
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	err := <-done
-	var p problem
-	if !errors.As(err, &p) || p.code != 401 {
-		t.Fatalf("wrong password returned %v", err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("a wrong Basic password waited for the account row")
 	}
 }

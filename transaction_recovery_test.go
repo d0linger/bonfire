@@ -139,7 +139,12 @@ func newTxFixture(t *testing.T) *transactionFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(loginLimits.Close)
-	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4)}, cookie: cookie}
+	disclosure, err := pgxpool.NewWithConfig(t.Context(), disclosurePoolConfig(db.Config(), os.Getenv("BONFIRE_RUNTIME_PASSWORD")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(disclosure.Close)
+	return &transactionFixture{t: t, owner: owner, app: &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 4), lockSlots: make(chan struct{}, lockSlotCount(db.Config().MaxConns))}, cookie: cookie}
 }
 
 func (f *transactionFixture) request(ctx context.Context, fn endpoint, path string, body any) (any, error) {
@@ -279,6 +284,42 @@ func TestTransactionalRecovery(t *testing.T) {
 	f.checkMigrationIntegrity()
 	f.checkBackupDB()
 	f.checkSelfService()
+	f.checkExplanationsConfined()
+}
+
+// Explanations recorded for decisions exist only in the protected store: no
+// other table holds their text, whichever path recorded them. This guards the
+// whole class of copies into shared data (entry notes, contact fields, ...).
+func (f *transactionFixture) checkExplanationsConfined() {
+	t := f.t
+	rows, err := f.owner.Query(t.Context(), "SELECT explanation FROM decision_evidence WHERE length(explanation)>=12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explanations, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(explanations) < 5 {
+		t.Fatalf("only %d recorded explanations to check", len(explanations))
+	}
+	tables, err := f.owner.Query(t.Context(), "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'decision_evidence'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := pgx.CollectRows(tables, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range names {
+		// The needle uses the same JSON escaping as the row text.
+		found := f.value(`SELECT coalesce(string_agg(e,' | '),'') FROM unnest($1::text[]) AS e
+			WHERE EXISTS (SELECT FROM `+pgx.Identifier{table}.Sanitize()+` r
+			WHERE strpos(to_jsonb(r)::text, trim(both '"' from to_jsonb(e)::text))>0)`, explanations)
+		if found != "" {
+			t.Errorf("table %s holds decision explanations: %s", table, found)
+		}
+	}
 }
 func (f *transactionFixture) checkFinanceAdministration(year, ledger string) {
 	t, a := f.t, f.app
@@ -476,6 +517,31 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 	f.atomic(a.syncEvent, "/api/online?event="+e.ID, resolution)
 	if got := f.value("SELECT data->>'Amount' FROM entries WHERE event=$1 AND id=$2", e.ID, target); got != "1900" {
 		t.Fatal("Resolution lost the original financial statement")
+	}
+	// An accepted conflict keeps its explanation in the protected record only
+	// (checkExplanationsConfined): a correction without its own note gets a
+	// neutral note, and a new contact whose name is taken a neutral distinction.
+	correction := uuid()
+	_, err = f.owner.Exec(t.Context(), "INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,3,$4,$5,0,'income',$6,'Konflikt')",
+		correction, e.ID, historical, hash(correction), target, data{Label: "Historical correction", Amount: amount(2100), Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: correction, Choice: "übernehmen", Reason: "Synthetic private reason for an empty note", Last: 1})
+	if got := f.value("SELECT data->>'Note' FROM entries WHERE event=$1 AND id=$2", e.ID, target); got != "Konflikt übernommen" {
+		t.Fatalf("an accepted correction got the note %q", got)
+	}
+	taken := "Synthetic taken name " + uuid()[:8]
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Ops: []op{{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: taken, Date: date}}}})
+	duplicate, contact := uuid(), uuid()
+	_, err = f.owner.Exec(t.Context(), "INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,4,$4,$5,0,'contact',$6,'Konflikt')",
+		duplicate, e.ID, historical, hash(duplicate), contact, data{Label: taken, Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.atomic(a.syncEvent, "/api/online?event="+e.ID, request{Resolve: duplicate, Choice: "übernehmen", Reason: "Synthetic private reason for a taken contact name"})
+	if got := f.value("SELECT data->'Fields'->>'distinct' FROM directory WHERE id=$1", contact); got != "Konflikt "+duplicate[:8] {
+		t.Fatalf("an accepted contact got the distinction %q", got)
 	}
 }
 

@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -65,7 +67,7 @@ func TestAnonymousRequestsDoNotQueueForInstallationLock(t *testing.T) {
 func TestReservedAccountNames(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	for _, name := range []string{"System", "operator", "LEITUNG"} {
+	for _, name := range []string{"System", "operator", "LEITUNG", "4711", "0c6e7f4e-9b1d-4b8f-a1d2-3f5e6a7b8c9d"} {
 		if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", changeAccount{Action: "create", Login: name, Label: name, Role: roleRead, Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Reserved name"}); err != fail("Invalid sign-in name, display name or role.") {
 			t.Fatalf("account creation accepted reserved name %s: %v", name, err)
 		}
@@ -205,5 +207,138 @@ func TestAdminRecoveryRemovesPasskeys(t *testing.T) {
 			t.Fatalf("passkey count after %s: got %s, want %s", action, kept, want)
 		}
 		f.value("WITH d AS (DELETE FROM passkeys WHERE username=$1 RETURNING 1) SELECT count(*)::text FROM d", user)
+	}
+}
+
+// The lock bound always leaves part of any pool of two or more connections
+// free, whatever pool_max_conns sets.
+func TestLockSlotsLeavePoolCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		pool int32
+		want int
+	}{{1, 1}, {2, 1}, {3, 1}, {4, 2}, {8, 4}, {10, 5}} {
+		if got := lockSlotCount(tc.pool); got != tc.want || (tc.pool >= 2 && got >= int(tc.pool)) {
+			t.Errorf("pool %d: %d lock slots, want %d", tc.pool, got, tc.want)
+		}
+	}
+}
+
+// A sign-in waiting for another sign-in's account lock holds a connection
+// only within the small lock bound. Beyond it, sign-ins are refused at once,
+// and the pool keeps serving other requests while the bounded ones wait.
+func TestSignInLockWaitsAreBounded(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	holder, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if _, err = holder.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	// Explicit bounds keep the test independent of the host's CPU count (the
+	// fixture pool size): every attempt hashes, two may wait for the lock.
+	const attempts = 6
+	a.verificationSlots = make(chan struct{}, attempts)
+	a.lockSlots = make(chan struct{}, 2)
+	results := make(chan error, attempts)
+	for i := range attempts {
+		go func() {
+			r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/events", nil)
+			r.RemoteAddr = fmt.Sprintf("198.51.100.%d:4000", 10+i)
+			r.SetBasicAuth("leitung", os.Getenv("BONFIRE_ADMIN_PASSWORD"))
+			_, _, _, err := a.authenticateDigest(ctx, a.db, r)
+			results <- err
+		}()
+	}
+	busy := problem{429, "Sign-in is busy. Try again shortly."}
+	for range attempts - cap(a.lockSlots) {
+		select {
+		case err := <-results:
+			if err != busy {
+				t.Fatalf("a sign-in beyond the lock bound returned %v, want %v", err, busy)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("sign-ins beyond the lock bound waited for the account lock")
+		}
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var one int
+	if err = a.db.QueryRow(pingCtx, "SELECT 1").Scan(&one); err != nil {
+		t.Fatalf("waiting sign-ins exhausted the pool: %v", err)
+	}
+	if err = holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range cap(a.lockSlots) {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("a bounded sign-in failed after the lock was released: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("a bounded sign-in never finished")
+		}
+	}
+}
+
+// Interactive logins open their own transaction before authenticating; they
+// take the same lock bound, so concurrent logins waiting for one account lock
+// cannot exhaust the pool either.
+func TestInteractiveLoginLockWaitsAreBounded(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	const attempts = 6
+	a.verificationSlots = make(chan struct{}, attempts)
+	a.lockSlots = make(chan struct{}, 2)
+	holder, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if _, err = holder.Exec(ctx, "SELECT 1 FROM users WHERE name='leitung' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, attempts)
+	for i := range attempts {
+		go func() {
+			r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/login", strings.NewReader("{}"))
+			r.RemoteAddr = fmt.Sprintf("198.51.100.%d:4100", 40+i)
+			r.SetBasicAuth("leitung", os.Getenv("BONFIRE_ADMIN_PASSWORD"))
+			_, err := a.login(ctx, httptest.NewRecorder(), r)
+			results <- err
+		}()
+	}
+	busy := problem{429, "Sign-in is busy. Try again shortly."}
+	for range attempts - cap(a.lockSlots) {
+		select {
+		case err := <-results:
+			if err != busy {
+				t.Fatalf("a login beyond the lock bound returned %v, want %v", err, busy)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("logins beyond the lock bound waited for the account lock")
+		}
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var one int
+	if err = a.db.QueryRow(pingCtx, "SELECT 1").Scan(&one); err != nil {
+		t.Fatalf("waiting logins exhausted the pool: %v", err)
+	}
+	if err = holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range cap(a.lockSlots) {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("a bounded login failed after the lock was released: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("a bounded login never finished")
+		}
 	}
 }

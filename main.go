@@ -38,7 +38,9 @@ type app struct {
 	mu                sync.Mutex
 	attempts          map[string]int
 	loginLimits       *pgxpool.Pool
+	disclosure        *pgxpool.Pool
 	verificationSlots chan struct{}
+	lockSlots         chan struct{}
 	reset             time.Time
 }
 type problem struct {
@@ -130,7 +132,8 @@ func parseTrustedProxies(v string) ([]netip.Prefix, error) {
 		}
 		p, err := netip.ParsePrefix(s)
 		if err != nil {
-			if a, aerr := netip.ParseAddr(s); aerr == nil {
+			// A zoned address (fe80::1%eth0) cannot match a peer prefix.
+			if a, aerr := netip.ParseAddr(s); aerr == nil && a.Zone() == "" {
 				p, err = a.Unmap().Prefix(a.Unmap().BitLen())
 			}
 		}
@@ -197,6 +200,36 @@ func (a *app) resetAttemptWindow() {
 	}
 }
 
+// beginSignInTx starts a sign-in transaction that may wait for an account
+// lock. It takes a lock slot first and refuses at once when the bound is
+// full, so such transactions never occupy more than half the pool. The
+// transaction stays the caller's: factor checks, recovery codes and the
+// session it creates commit together. release ends it (a no-op after
+// Commit) and frees the slot.
+func (a *app) beginSignInTx(ctx context.Context) (pgx.Tx, func(), error) {
+	select {
+	case a.lockSlots <- struct{}{}:
+	default:
+		return nil, nil, problem{429, "Sign-in is busy. Try again shortly."}
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		<-a.lockSlots
+		return nil, nil, err
+	}
+	return tx, func() {
+		_ = tx.Rollback(ctx)
+		<-a.lockSlots
+	}, nil
+}
+
+// lockSlotCount bounds the sign-ins that may wait for an account lock to half
+// of the pool, so the other half keeps serving every other request. A pool of
+// a single connection has nothing to keep free and gets one slot.
+func lockSlotCount(poolSize int32) int {
+	return max(1, int(poolSize)/2)
+}
+
 // authenticate verifies a session or Basic credentials and returns the account and role.
 func (a *app) authenticate(ctx context.Context, db authDB, r *http.Request) (string, string, error) {
 	name, role, _, err := a.authenticateDigest(ctx, db, r)
@@ -213,10 +246,12 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	deny := problem{401, "Sign-in failed."}
 	if !ok && r.URL.Path != "/api/login" {
 		if c, err := r.Cookie("bonfire_session"); err == nil {
-			var role string
-			err = db.QueryRow(ctx, "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required", hash(c.Value)).Scan(&name, &role)
+			// A separate variable keeps the session's account apart from the
+			// submitted Basic login, which feeds the limiter keys below.
+			var sessionUser, role string
+			err = db.QueryRow(ctx, "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required", hash(c.Value)).Scan(&sessionUser, &role)
 			if err == nil {
-				return name, role, basicProof{}, nil
+				return sessionUser, role, basicProof{}, nil
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return "", "", basicProof{}, err
@@ -226,27 +261,25 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	if !ok || !validLoginName(name) || len(pw) > 72 {
 		return "", "", basicProof{}, deny
 	}
+	// A slot bounds concurrent password hashing. It is released before the
+	// request can wait for an account lock, so waiters never hold slots.
 	select {
 	case a.verificationSlots <- struct{}{}:
-		defer func() { <-a.verificationSlots }()
 	default:
 		return "", "", basicProof{}, problem{429, "Sign-in is busy. Try again shortly."}
 	}
-	// Basic authentication can consume a recovery code. Keep verification, the
-	// account lock and its audit actor on the same connection until commit.
-	tx, callerOwnsTx := db.(pgx.Tx)
-	if !callerOwnsTx {
-		var err error
-		tx, err = db.Begin(ctx)
-		if err != nil {
-			return "", "", basicProof{}, err
+	slotHeld := true
+	releaseSlot := func() {
+		if slotHeld {
+			slotHeld = false
+			<-a.verificationSlots
 		}
-		defer tx.Rollback(ctx)
 	}
-	// No row lock yet: an unauthenticated request must not hold the account
-	// row while the limiter and the password hash run.
+	defer releaseSlot()
+	// Phase 1 runs single statements on db: with the pool, no connection is
+	// held while the limiter and the password hash run, and no row is locked.
 	var role, account string
-	err := tx.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active", name).Scan(&role, &account)
+	err := db.QueryRow(ctx, "SELECT role,name FROM users WHERE coalesce(login_alias,name)=$1 AND active", name).Scan(&role, &account)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", basicProof{}, err
 	}
@@ -268,12 +301,29 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	digest := "$2a$12$....................................................."
 	var changeRequired bool
 	if knownAccount {
-		if err := tx.QueryRow(ctx, "SELECT password,password_change_required FROM users WHERE name=$1", account).Scan(&digest, &changeRequired); err != nil {
+		if err := db.QueryRow(ctx, "SELECT password,password_change_required FROM users WHERE name=$1", account).Scan(&digest, &changeRequired); err != nil {
 			return "", "", basicProof{}, err
 		}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) != nil || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
+	passwordOK := bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) == nil
+	releaseSlot()
+	if !passwordOK || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
 		return "", "", basicProof{}, deny
+	}
+	// Phase 2 holds a connection and may wait for another sign-in of the
+	// same account. lockSlots (half the pool, see lockSlotCount) bounds such
+	// waits so they never take every connection; a full bound refuses at once.
+	// Basic authentication can consume a recovery code, so verification, the
+	// account lock and its audit actor stay on one transaction until commit.
+	// A caller that passes its own transaction took its slot through
+	// beginSignInTx (login, mfa) or is an authenticated request.
+	tx, callerOwnsTx := db.(pgx.Tx)
+	if !callerOwnsTx {
+		var release func()
+		if tx, release, err = a.beginSignInTx(ctx); err != nil {
+			return "", "", basicProof{}, err
+		}
+		defer release()
 	}
 	// Lock the account only after the password matched. The second factor
 	// and any recovery code then run under the lock, against the same
@@ -284,8 +334,10 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 	// step or a recovery code changes otp_last or recovery_codes only, never
 	// account_revision, so a successful sign-in never voids its own proof.
 	var revision int64
+	// The submitted login must still name this account under the lock; an
+	// alias changed while the password was checked no longer signs in.
 	err = tx.QueryRow(ctx, `SELECT role,account_revision FROM users WHERE name=$1 AND active AND password=$2
-		AND (NOT password_change_required OR $3) FOR UPDATE`, account, digest, r.URL.Path == "/api/login").Scan(&role, &revision)
+		AND (NOT password_change_required OR $3) AND coalesce(login_alias,name)=$4 FOR UPDATE`, account, digest, r.URL.Path == "/api/login", name).Scan(&role, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", basicProof{}, deny
 	}
@@ -642,7 +694,20 @@ func main() {
 		log.Fatal("Could not initialize login rate limits")
 	}
 	defer loginLimits.Close()
-	a := &app{db: db, loginLimits: loginLimits, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 8)}
+	// Decision explanations are read only through the dedicated role.
+	disclosure, err := pgxpool.NewWithConfig(ctx, disclosurePoolConfig(db.Config(), db.Config().ConnConfig.Password))
+	if err != nil {
+		log.Fatal("Could not initialize decision disclosure")
+	}
+	defer disclosure.Close()
+	// Everything else keeps working without this role, so report rather than
+	// stop; the review endpoint then answers 503.
+	pingCtx, cancelPing := context.WithTimeout(ctx, 5*time.Second)
+	if err = disclosure.Ping(pingCtx); err != nil {
+		log.Print("Decision explanations are unavailable: the bonfire_disclosure database role cannot connect. Run migrate with this version and allow that role in the database authentication.")
+	}
+	cancelPing()
+	a := &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 8), lockSlots: make(chan struct{}, lockSlotCount(db.Config().MaxConns))}
 	mux := http.NewServeMux()
 	a.registerBackup(mux)
 	a.registerUsers(mux)

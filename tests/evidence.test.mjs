@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { evidenceMime, evidenceName } from "../web/evidence.js";
+import {
+  attachmentNameFits,
+  evidenceMime,
+  evidenceName,
+} from "../web/evidence.js";
 
 // Same vectors as the server's TestEvidenceFilenameMatchesDetectedType.
 test("receipt names match the server", async () => {
@@ -27,4 +31,18 @@ test("receipt type ignores line breaks the server accepts", () => {
     ["not base64!", "image/png"],
   ])
     assert.equal(evidenceMime(file), mime, JSON.stringify(file));
+});
+
+// Same vectors as the server's TestAttachmentNameLimitMatchesBrowser.
+test("attachment names are limited like on the server", async () => {
+  const vectors = JSON.parse(
+    await readFile(new URL("./attachment-name-vectors.json", import.meta.url)),
+  );
+  assert.ok(vectors.length >= 5);
+  for (const { name, fits } of vectors)
+    assert.equal(
+      attachmentNameFits(name),
+      fits,
+      `${[...name].length} characters`,
+    );
 });

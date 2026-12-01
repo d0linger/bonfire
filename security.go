@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -69,7 +70,14 @@ func loginName(value string) string {
 // a new or renamed sign-in, so audit rows stay attributable.
 var reservedLogins = map[string]bool{"system": true, "operator": true, "leitung": true}
 
-func reservedLogin(name string) bool { return reservedLogins[strings.ToLower(name)] }
+// reservedLogin also refuses new logins shaped like object references (only
+// digits, such as a decision ID, or a UUID, such as a workspace), so an
+// audit subject can never be mistaken for an account by its spelling.
+func reservedLogin(name string) bool {
+	return reservedLogins[strings.ToLower(name)] || objectShapedLogin.MatchString(name)
+}
+
+var objectShapedLogin = regexp.MustCompile(`^([0-9]+|(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 
 func validLoginName(name string) bool {
 	if !strings.Contains(name, "@") {
@@ -84,11 +92,11 @@ var factorRequired = problem{401, "A second factor is required."}
 func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	// Bind the entire password/MFA exchange to the version checked before verification.
 	// A concurrent reset or session revocation cannot mint a fresh session afterwards.
-	tx, err := a.db.Begin(ctx)
+	tx, release, err := a.beginSignInTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer release()
 	var candidate, alias string
 	var revision int64
 	token, completing := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire-Challenge ")
@@ -211,11 +219,11 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	tx, err := a.db.Begin(ctx)
+	tx, release, err := a.beginSignInTx(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer release()
 	var u selfAccount
 	if _, _, ok := r.BasicAuth(); ok {
 		name, _, authErr := a.authenticate(ctx, tx, r)
@@ -266,6 +274,28 @@ func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 	return a.verifyCode(ctx, tx, name, *secret, code)
 }
 
+// otpBudgetKey names the failure count of one second factor: the account
+// and the factor's stored value. A new or reset factor therefore starts with
+// a fresh count, and a lock never outlives the factor it protected.
+func otpBudgetKey(name, storedFactor string) []byte {
+	return hash("otp|" + name + "|" + storedFactor)
+}
+
+// legacyAuditActions are the action names that earlier releases wrote as
+// "<action> <free text>" (access changes and manage's generic audit line).
+var legacyAuditActions = []string{"grant ", "revoke ", "reopen ", "reprint ", "Arbeitsbereich wieder geöffnet ",
+	"Geschäftsjahr wieder geöffnet ", "Kontozuordnung aktiviert ", "Kontozuordnung deaktiviert "}
+
+// legacyAuditAction keeps the action of such a row and drops its free text.
+func legacyAuditAction(action string) string {
+	for _, prefix := range legacyAuditActions {
+		if strings.HasPrefix(action, prefix) {
+			return strings.TrimSpace(prefix)
+		}
+	}
+	return action
+}
+
 type factorExecutor interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
@@ -280,7 +310,7 @@ func (a *app) verifyCode(ctx context.Context, tx pgx.Tx, name, secret, code stri
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751044, hashtext('otp|'||$1))", name); err != nil {
 		return err
 	}
-	key := hash("otp|" + name)
+	key := otpBudgetKey(name, secret)
 	var allowed bool
 	if err := a.loginLimits.QueryRow(ctx, "SELECT otp_attempt_allowed($1)", key).Scan(&allowed); err != nil {
 		return err
@@ -430,12 +460,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			subject, _ := item["subject"].(string)
 			// Earlier releases appended unrestricted reasons to these labels.
 			// Legacy callers need the action, never its attached free text.
-			for _, prefix := range []string{"grant ", "revoke ", "reopen ", "Arbeitsbereich wieder geöffnet ", "Geschäftsjahr wieder geöffnet ", "Kontozuordnung aktiviert ", "Kontozuordnung deaktiviert "} {
-				if strings.HasPrefix(action, prefix) {
-					action = strings.TrimSpace(prefix)
-					break
-				}
-			}
+			action = legacyAuditAction(action)
 			action, _, _ = strings.Cut(action, " · ")
 			action, _, _ = strings.Cut(action, ": ")
 			item["action"] = action

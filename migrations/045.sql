@@ -32,7 +32,7 @@ BEGIN
     FOR r IN SELECT p.period_id, p.source_event, p.reopened_reason FROM public.period_closures p
         WHERE btrim(coalesce(p.reopened_reason,'')) <> ''
     LOOP
-        PERFORM public.record_audit_decision((SELECT e.id FROM public.events e WHERE e.id=r.source_event), 'legacy/System',
+        PERFORM public.record_audit_decision(r.source_event, 'legacy/System',
             'Begründung geschützt · Periode wieder geöffnet · '||withheld, r.period_id,
             r.reopened_reason);
     END LOOP;
