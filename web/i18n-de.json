@@ -1367,6 +1367,7 @@
   "Revoked other sessions": "Andere eigene Sitzungen widerrufen",
   "Revoked own session": "Eigene Sitzung widerrufen",
   "Role": "Rolle",
+  "row {}": "Zeile {}",
   "Row {}": "Zeile {}",
   "Run by": "Ausgeführt von",
   "Run the closing checks separately from changes.": "Die Abschlussprüfungen getrennt von Änderungen ausführen.",

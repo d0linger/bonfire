@@ -51,6 +51,8 @@ test("texts are translated as phrases, templates and joined statements", () => {
   assert.equal(translate("Closing count pending for 2 of 5 wallets:"), german["Closing count pending for {} of {} wallets:"].replace("{}", "2").replace("{}", "5"));
   // A middle dot joins statements that are translated one by one.
   assert.equal(translate("Receipt 12 · Cash · Sommerfest"), "Beleg 12 · Bar · Sommerfest");
+  // The position of an imported row is written with a lower-case second statement.
+  assert.equal(translate("Sheet 2 · row 14"), "Blatt 2 · Zeile 14");
   // A value that is itself interface wording follows the language.
   assert.equal(translate("Save PDF preview"), german["Save PDF preview"]);
   assert.equal(translate("Feuerwehr Probeort / Administration / Users"), "Feuerwehr Probeort / Verwaltung / Benutzer");

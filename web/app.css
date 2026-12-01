@@ -2175,6 +2175,10 @@ body.auth-screen {
   .auth-screen .topbar :is(button, a, summary):focus-visible {
     outline-color: var(--focus);
   }
+  /* The bar stays at the top here, so a document preview that sticks beside its form stops below it. */
+  .proof {
+    top: calc(var(--bar-height, 59px) + 16px);
+  }
   .topbar #crumb {
     min-width: 0;
     overflow-wrap: anywhere;
