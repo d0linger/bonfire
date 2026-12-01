@@ -711,8 +711,11 @@ const libpqNoFile = "/dev/null/bonfire-no-root.crt"
 // passed on unchanged because libpq reads it the same way, or refused.
 // Unknown PG* names are refused too, so no setting can reach only one side.
 var (
-	backupAppliedEnv   = []string{"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY"}
-	backupForwardedEnv = []string{"PGREQUIREAUTH", "PGCHANNELBINDING", "PGAPPNAME", "PGCONNECT_TIMEOUT", "PGTZ", "PGOPTIONS", "PGTARGETSESSIONATTRS", "PGMINPROTOCOLVERSION", "PGMAXPROTOCOLVERSION"}
+	backupAppliedEnv = []string{"PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGPASSFILE", "PGSSLMODE", "PGSSLROOTCERT",
+		"PGSSLCERT", "PGSSLKEY", "PGCONNECT_TIMEOUT", "PGAPPNAME"}
+	// Only settings DATABASE_URL cannot carry (see backupAllowedKeys), so the
+	// environment is their single source for pgx and libpq alike.
+	backupForwardedEnv = []string{"PGREQUIREAUTH", "PGCHANNELBINDING"}
 )
 
 // backupEnvironment applies that policy to the given variable names and
@@ -746,6 +749,17 @@ func backupToolEnv(cfg *pgx.ConnConfig, databaseURL, certDir string, getenv func
 		return nil, err
 	}
 	env := append(forwarded, tlsEnv...)
+	// pgx has no GSS encryption; libpq would prefer it whenever a Kerberos
+	// credential is available, bypassing the TLS policy above.
+	env = append(env, "PGGSSENCMODE=disable")
+	// Values as pgx resolved them, where DATABASE_URL overrides the
+	// environment; libpq would only see the environment.
+	if cfg.ConnectTimeout > 0 {
+		env = append(env, fmt.Sprintf("PGCONNECT_TIMEOUT=%d", max(1, int(cfg.ConnectTimeout.Round(time.Second).Seconds()))))
+	}
+	if name := cfg.RuntimeParams["application_name"]; name != "" {
+		env = append(env, "PGAPPNAME="+name)
+	}
 	slices.Sort(env)
 	return env, nil
 }

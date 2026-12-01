@@ -90,7 +90,14 @@ func TestAuditChangesForEventBookings(t *testing.T) {
 		if item.EntityType == "" && (len(item.Changes) == 0 || string(item.Changes) == "null") {
 			legacy = true
 		}
-		if item.EntityType == "entries" && item.Subject == first.Target && len(item.Changes) > 0 {
+		if item.EntityType == "entries" && item.Subject == first.Target && item.Action == "DELETE" {
+			var deleted map[string]struct {
+				Old json.RawMessage `json:"old_value"`
+				New json.RawMessage `json:"new_value"`
+			}
+			if err := json.Unmarshal(item.Changes, &deleted); err != nil || string(deleted["data.Amount"].Old) != "1000" || string(deleted["data.Amount"].New) != "null" {
+				t.Fatalf("the feed lost the deletion diff: %s, %v", item.Changes, err)
+			}
 			structured = true
 		}
 		if item.HasDecision {

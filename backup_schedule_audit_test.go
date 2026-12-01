@@ -130,3 +130,29 @@ func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 		t.Log("Verified durable schedule publication, restarted delivery, replay after SQL commit and journal cleanup")
 	}
 }
+
+// The receipts for the schedules in effect after a promotion are journaled
+// before delivery; a failed delivery is retried and then clears the journal.
+func TestEffectiveSchedulesAfterRestoreAreRetried(t *testing.T) {
+	f := newTxFixture(t)
+	cfg := f.owner.Config().ConnConfig.Copy()
+	dir := t.TempDir()
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	b := backupWorker{db: cfg, storageDir: dir, service: stopped, state: backupState{
+		Schedules: map[string]backupSchedule{"local": {Cron: "0 3 * * *", Days: 14, Since: time.Now().UTC()}},
+	}}
+	b.recordEffectiveSchedules("service/operator")
+	var saved backupState
+	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil || json.Unmarshal(raw, &saved) != nil || len(saved.PendingEffective) != 1 {
+		t.Fatalf("an undelivered receipt was not journaled: %v", err)
+	}
+	request := saved.PendingEffective[0].ID
+	if err = b.deliverScheduleAudit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.state.PendingEffective) != 0 || f.value("SELECT count(*)::text FROM audit WHERE request_id=$1 AND entity_type='backup_schedule'", request) != "1" {
+		t.Fatal("the journaled receipt was not delivered")
+	}
+}

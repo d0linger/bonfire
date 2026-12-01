@@ -281,6 +281,21 @@ func otpBudgetKey(name, storedFactor string) []byte {
 	return hash("otp|" + name + "|" + storedFactor)
 }
 
+// legacyAuditActions are the action names that earlier releases wrote as
+// "<action> <free text>" (access changes and manage's generic audit line).
+var legacyAuditActions = []string{"grant ", "revoke ", "reopen ", "reprint ", "Arbeitsbereich wieder geöffnet ",
+	"Geschäftsjahr wieder geöffnet ", "Kontozuordnung aktiviert ", "Kontozuordnung deaktiviert "}
+
+// legacyAuditAction keeps the action of such a row and drops its free text.
+func legacyAuditAction(action string) string {
+	for _, prefix := range legacyAuditActions {
+		if strings.HasPrefix(action, prefix) {
+			return strings.TrimSpace(prefix)
+		}
+	}
+	return action
+}
+
 type factorExecutor interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
@@ -445,12 +460,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			subject, _ := item["subject"].(string)
 			// Earlier releases appended unrestricted reasons to these labels.
 			// Legacy callers need the action, never its attached free text.
-			for _, prefix := range []string{"grant ", "revoke ", "reopen ", "Arbeitsbereich wieder geöffnet ", "Geschäftsjahr wieder geöffnet ", "Kontozuordnung aktiviert ", "Kontozuordnung deaktiviert "} {
-				if strings.HasPrefix(action, prefix) {
-					action = strings.TrimSpace(prefix)
-					break
-				}
-			}
+			action = legacyAuditAction(action)
 			action, _, _ = strings.Cut(action, " · ")
 			action, _, _ = strings.Cut(action, ": ")
 			item["action"] = action

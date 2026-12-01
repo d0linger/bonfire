@@ -127,6 +127,7 @@ const auditProjection = `WITH projected AS (
       WHEN a.action LIKE 'grant %' THEN 'Zugriff zugewiesen'
       WHEN a.action LIKE 'revoke %' THEN 'Zugriff entzogen'
       WHEN a.action LIKE 'reopen %' THEN 'Arbeitsbereich wieder geöffnet'
+      WHEN a.action LIKE 'reprint %' THEN 'Nachdruck'
       WHEN management.prefix IS NOT NULL THEN management.prefix
       ELSE left(split_part(split_part(a.action,' · ',1),': ',1),160) END AS action,
  CASE WHEN a.action IN ('Anmeldung erfolgreich','Abmeldung') AND a.subject='Sitzung' THEN 'Session'
@@ -134,14 +135,14 @@ const auditProjection = `WITH projected AS (
       WHEN a.action='Anmeldung abgewiesen' AND a.subject='Zweiter Faktor' THEN 'Second factor'
       WHEN a.action IN ('Passkey eingerichtet','Passkey entfernt') AND a.subject='Konto' THEN 'Account'
       WHEN a.entity_type IS NULL AND a.action IN ('Geschäftsjahr bearbeitet','Veranstaltung bearbeitet')
-        AND a.subject NOT SIMILAR TO '[a-f0-9-]{36}' THEN 'Sensitive detail withheld.'
+        AND a.subject !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN 'Sensitive detail withheld.'
       WHEN a.action='Nachdruck' THEN ` + auditPrintSubject + `
       WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
       -- Rows sealed before migration 038 may still name a raw login.
       WHEN audit_subject_is_account(a.action,a.subject,a.username,a.entity_type,a.event) THEN audit_actor_id(a.subject)
       ELSE left(a.subject,256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
  CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN 'Device '||d.id::text
-      WHEN a.username='service/system' THEN 'System' ELSE 'Server' END AS source,
+      WHEN a.username='service/system' OR audit_stored_actor_id(a.username)='legacy/System' THEN 'System' ELSE 'Server' END AS source,
  coalesce(o.kind,'') AS kind,
  CASE WHEN a.action IN ('Übernommen','Konflikt') THEN a.action
       WHEN a.action LIKE 'Backup · % failed' THEN 'Fehlgeschlagen'
@@ -155,7 +156,7 @@ const auditProjection = `WITH projected AS (
       WHEN a.action LIKE 'Storno und Ersatz · %' THEN substr(a.action,length('Storno und Ersatz · ')+1)
       WHEN a.action LIKE 'beibehalten: %' OR a.action LIKE 'übernehmen: %' OR a.action LIKE 'Periode wieder geöffnet: %' THEN substr(a.action,strpos(a.action,': ')+2)
       WHEN a.event IS NULL AND a.action NOT LIKE 'Backup · %' AND strpos(a.action,' · ')>0 THEN substr(a.action,strpos(a.action,' · ')+3)
-      WHEN a.action LIKE 'grant %' OR a.action LIKE 'revoke %' OR a.action LIKE 'reopen %' THEN substr(a.action,strpos(a.action,' ')+1)
+      WHEN a.action LIKE 'grant %' OR a.action LIKE 'revoke %' OR a.action LIKE 'reopen %' OR a.action LIKE 'reprint %' THEN substr(a.action,strpos(a.action,' ')+1)
       ELSE '' END AS reason
  ` + auditJoins + `
  LEFT JOIN LATERAL (

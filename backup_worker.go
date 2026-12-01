@@ -57,9 +57,12 @@ type backupHealth struct {
 type backupState struct {
 	Schedules       map[string]backupSchedule `json:"schedules"`
 	PendingSchedule *scheduleChange           `json:"pendingScheduleAudit,omitempty"`
-	Recent          []backupResult            `json:"recent"`
-	Last            map[string]backupHealth   `json:"last"`
-	Probe           *backupReceipt            `json:"receipt"`
+	// PendingEffective are receipts for the schedules in effect after a
+	// promotion, kept until the restored database has them.
+	PendingEffective []scheduleChange        `json:"pendingEffectiveSchedules,omitempty"`
+	Recent           []backupResult          `json:"recent"`
+	Last             map[string]backupHealth `json:"last"`
+	Probe            *backupReceipt          `json:"receipt"`
 }
 type backupWorker struct {
 	storageDir string
@@ -122,6 +125,9 @@ func auditCron(spec string) string {
 // Call under mu (or during startup). Re-publishing the state first also
 // recovers a previous successful rename with an unconfirmed directory sync.
 func (b *backupWorker) deliverScheduleAudit(ctx context.Context) error {
+	if err := b.deliverEffectiveSchedules(ctx); err != nil {
+		return err
+	}
 	change := b.state.PendingSchedule
 	if change == nil {
 		return nil
@@ -140,20 +146,41 @@ func (b *backupWorker) deliverScheduleAudit(ctx context.Context) error {
 	return nil
 }
 
-// recordEffectiveSchedules writes the schedules that stay in effect after a
-// promotion into the restored database, whose audit history ends at the
-// archive, so the active history matches them. Failures are logged; the
-// promotion itself has already completed.
-func (b *backupWorker) recordEffectiveSchedules(ctx context.Context, actor string) {
+// recordEffectiveSchedules journals receipts for the schedules that stay in
+// effect after a promotion, because the restored database's audit history
+// ends at the archive. The journal is persisted first and delivered like a
+// schedule change (deliverEffectiveSchedules), so a failure is retried.
+func (b *backupWorker) recordEffectiveSchedules(actor string) {
 	for _, target := range slices.Sorted(maps.Keys(b.state.Schedules)) {
-		change := &scheduleChange{uuid(), actor, target, backupNow(), scheduleChanges(backupSchedule{}, b.state.Schedules[target])}
-		if len(change.Changes) == 0 {
-			continue
-		}
-		if err := b.writeScheduleAudit(ctx, change); err != nil {
-			log.Print("Could not record the effective backup schedule after the restore")
+		change := scheduleChange{uuid(), actor, target, backupNow(), scheduleChanges(backupSchedule{}, b.state.Schedules[target])}
+		if len(change.Changes) > 0 {
+			b.state.PendingEffective = append(b.state.PendingEffective, change)
 		}
 	}
+	if err := b.persist(); err != nil {
+		log.Print("Could not journal the effective backup schedules after the restore")
+		return
+	}
+	if err := b.deliverEffectiveSchedules(b.service); err != nil {
+		log.Print("The effective backup schedules are not recorded yet; the worker retries")
+	}
+}
+
+// deliverEffectiveSchedules writes the journaled receipts (idempotent by
+// request ID) and removes each one once the database has it.
+func (b *backupWorker) deliverEffectiveSchedules(ctx context.Context) error {
+	for len(b.state.PendingEffective) > 0 {
+		change := b.state.PendingEffective[0]
+		if err := b.writeScheduleAudit(ctx, &change); err != nil {
+			return err
+		}
+		b.state.PendingEffective = b.state.PendingEffective[1:]
+		if err := b.persist(); err != nil {
+			b.state.PendingEffective = append([]scheduleChange{change}, b.state.PendingEffective...)
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *backupWorker) writeScheduleAudit(ctx context.Context, change *scheduleChange) error {
@@ -459,7 +486,7 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 				if err = b.promote(ctx, ctl, db, actor, m); err != nil {
 					return err
 				}
-				b.recordEffectiveSchedules(ctx, actor)
+				b.recordEffectiveSchedules(actor)
 				result.Message = "Restore complete. Sign in again."
 				return nil
 			}

@@ -128,3 +128,10 @@ BEGIN
     END IF;
 END
 $$;
+
+-- 5. The second-factor admission check compares with clock_timestamp(), so it
+--    is VOLATILE: each call must read the current time.
+CREATE OR REPLACE FUNCTION otp_attempt_allowed(k bytea) RETURNS boolean
+LANGUAGE sql VOLATILE SET search_path=pg_catalog,public,pg_temp AS $$
+    SELECT NOT EXISTS (SELECT FROM public.otp_failures WHERE identity=k AND locked_until>clock_timestamp())
+$$;

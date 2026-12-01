@@ -307,14 +307,21 @@ func (f *transactionFixture) checkExplanationsConfined() {
 	if len(explanations) < 5 {
 		t.Fatalf("only %d recorded explanations to check", len(explanations))
 	}
-	for table, contents := range f.snapshot() {
-		if table == "decision_evidence" {
-			continue
-		}
-		for _, explanation := range explanations {
-			if strings.Contains(contents, explanation) {
-				t.Errorf("table %s holds the decision explanation %q", table, explanation)
-			}
+	tables, err := f.owner.Query(t.Context(), "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'decision_evidence'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := pgx.CollectRows(tables, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range names {
+		// The needle uses the same JSON escaping as the row text.
+		found := f.value(`SELECT coalesce(string_agg(e,' | '),'') FROM unnest($1::text[]) AS e
+			WHERE EXISTS (SELECT FROM `+pgx.Identifier{table}.Sanitize()+` r
+			WHERE strpos(to_jsonb(r)::text, trim(both '"' from to_jsonb(e)::text))>0)`, explanations)
+		if found != "" {
+			t.Errorf("table %s holds decision explanations: %s", table, found)
 		}
 	}
 }

@@ -132,7 +132,8 @@ func parseTrustedProxies(v string) ([]netip.Prefix, error) {
 		}
 		p, err := netip.ParsePrefix(s)
 		if err != nil {
-			if a, aerr := netip.ParseAddr(s); aerr == nil {
+			// A zoned address (fe80::1%eth0) cannot match a peer prefix.
+			if a, aerr := netip.ParseAddr(s); aerr == nil && a.Zone() == "" {
 				p, err = a.Unmap().Prefix(a.Unmap().BitLen())
 			}
 		}

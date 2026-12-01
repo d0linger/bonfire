@@ -117,7 +117,11 @@ func TestMovedIncidentReasonStaysLinkedInSnapshots(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if raw, _ := json.Marshal(out); strings.Contains(string(raw), reason) {
+		raw, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), reason) {
 			t.Fatal("a snapshot exposed the moved reason")
 		}
 		for _, item := range out.(map[string]any)["devices"].([]deviceInfo) {
