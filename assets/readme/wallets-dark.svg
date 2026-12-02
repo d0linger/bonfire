@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="314" viewBox="0 0 1200 314" role="img" aria-labelledby="title desc">
+  <title id="title">Cash wallets at an event in BONFIRE</title>
+  <desc id="desc">Four steps: a wallet list of reusable cash wallets with their usual bar and float; an opening count per wallet by denomination; top-ups that move change between wallets without changing the event result; and the event settlement that brings together counts, presales, donations and costs. Every settlement line shows its sources and the cashbook holds each actual receipt once.</desc>
+  <rect width="1200" height="314" rx="22" fill="#171a20"/>
+  <line x1="98" y1="86" x2="920" y2="86" stroke="#3b424d" stroke-width="3"/>
+  <rect x="64" y="52" width="250" height="176" rx="8" fill="#222730" stroke="#3b424d" stroke-width="1.5"/>
+  <circle cx="98" cy="86" r="16" fill="#20242b"/>
+  <text x="98" y="93" text-anchor="middle" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" font-weight="700" fill="#f3f4f6">1</text>
+  <text x="126" y="94" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="22" font-weight="700" fill="#f1f3f6">Wallet list</text>
+  <text x="86" y="152" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">reusable cash wallets</text>
+  <text x="86" y="182" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">with usual bar and float</text>
+  <rect x="338" y="52" width="250" height="176" rx="8" fill="#222730" stroke="#3b424d" stroke-width="1.5"/>
+  <circle cx="372" cy="86" r="16" fill="#20242b"/>
+  <text x="372" y="93" text-anchor="middle" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" font-weight="700" fill="#f3f4f6">2</text>
+  <text x="400" y="94" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="22" font-weight="700" fill="#f1f3f6">Opening count</text>
+  <text x="360" y="152" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">counted per wallet,</text>
+  <text x="360" y="182" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">by denomination</text>
+  <rect x="612" y="52" width="250" height="176" rx="8" fill="#222730" stroke="#3b424d" stroke-width="1.5"/>
+  <circle cx="646" cy="86" r="16" fill="#20242b"/>
+  <text x="646" y="93" text-anchor="middle" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" font-weight="700" fill="#f3f4f6">3</text>
+  <text x="674" y="94" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="22" font-weight="700" fill="#f1f3f6">Top-ups</text>
+  <text x="634" y="152" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">change moves between</text>
+  <text x="634" y="182" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">wallets, not into profit</text>
+  <rect x="886" y="52" width="250" height="176" rx="8" fill="#222730" stroke="#3b424d" stroke-width="1.5"/>
+  <rect x="886" y="52" width="250" height="4" rx="2" fill="#ffa6ac"/>
+  <circle cx="920" cy="86" r="16" fill="#ffa6ac"/>
+  <text x="920" y="93" text-anchor="middle" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" font-weight="700" fill="#222730">4</text>
+  <text x="948" y="94" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="22" font-weight="700" fill="#f1f3f6">Event settlement</text>
+  <text x="908" y="152" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">counts, presales,</text>
+  <text x="908" y="182" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">donations and costs</text>
+  <text x="64" y="284" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#bbc2ce">Every settlement line shows its sources, and the cashbook holds each actual receipt once.</text>
+</svg>
