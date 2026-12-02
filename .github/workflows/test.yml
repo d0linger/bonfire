@@ -4,10 +4,11 @@ on:
     branches: [dev, main]
   pull_request:
   workflow_dispatch:
+# Each commit on main runs on its own: a run that may be promoting release
+# images, or waiting for the release approval, is neither cancelled nor in the
+# way of the next commit's checks. Pull requests and dev cancel superseded runs.
 concurrency:
-  group: bonfire-ci-${{ github.workflow }}-${{ github.ref }}
-  # A run on main may be promoting release images; a later push waits for it
-  # instead of cancelling it between the two images.
+  group: bonfire-ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
