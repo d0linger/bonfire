@@ -153,12 +153,13 @@ func (f *transactionFixture) checkBackupDB() {
 			t.Fatalf("superseded candidate survived: %v", err)
 		}
 		before := f.value("SELECT count(*)::text FROM pg_database WHERE datname LIKE 'bf_probe_%'")
-		err := w.start(backupCommand{Action: "probe", Target: "upload", Name: second}, "leitung")
+		job, err := w.startIfDue(backupCommand{Action: "probe", Target: "upload", Name: second}, "leitung", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		w.jobs.Wait()
-		if w.active || w.state.Probe != nil || len(w.state.Recent) != 1 || w.state.Recent[0].Outcome != "failed" || !w.state.Last["probe"].LastSuccess.Equal(last) {
+		// The result carries the identifier the worker issued when it accepted the job.
+		if w.active || w.state.Probe != nil || len(w.state.Recent) != 1 || job == "" || w.state.Recent[0].Job != job || w.state.Recent[0].Outcome != "failed" || !w.state.Last["probe"].LastSuccess.Equal(last) {
 			t.Fatalf("bad state after failed recovery: %+v", w.state)
 		}
 		after := f.value("SELECT count(*)::text FROM pg_database WHERE datname LIKE 'bf_probe_%'")

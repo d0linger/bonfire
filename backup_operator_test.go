@@ -30,10 +30,11 @@ func (s *statusSequence) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
-	started := time.Now().UTC()
-	earlier := backupResult{Action: "restore", At: started.Add(-time.Hour), Outcome: "ok", Message: "an earlier restore"}
+	const job = "THISJOB"
+	now := time.Now().UTC()
+	earlier := backupResult{Job: "EARLIER", Action: "restore", At: now.Add(-time.Hour), Outcome: "ok", Message: "an earlier restore"}
 	result := func(outcome, message string) backupResult {
-		return backupResult{Action: "restore", At: started.Add(time.Second), Outcome: outcome, Message: message}
+		return backupResult{Job: job, Action: "restore", At: now, Outcome: outcome, Message: message}
 	}
 	for _, tc := range []struct {
 		label  string
@@ -47,16 +48,27 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 			{"active": true, "recent": []backupResult{earlier}},
 			{"active": false, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
 		}, false, 3},
-		// A later restore by someone else does not stand in for this one.
-		{"its own result, not a later one", []map[string]any{
-			{"active": false, "recent": []backupResult{
-				{Action: "restore", At: started.Add(time.Minute), Outcome: "ok", Message: "later"},
-				result("failed", "this one"),
+		// Another restore that started after this command and finished first
+		// does not stand in for this one.
+		{"another restore that finished first", []map[string]any{
+			{"active": true, "recent": []backupResult{
+				{Job: "OTHER", Action: "restore", At: now.Add(time.Second), Outcome: "ok", Message: "someone else's"},
 			}},
-		}, true, 1},
+			{"active": false, "recent": []backupResult{
+				result("failed", "this one"),
+				{Job: "OTHER", Action: "restore", At: now.Add(time.Second), Outcome: "ok", Message: "someone else's"},
+			}},
+		}, true, 2},
 		// A scheduled backup that starts right after the restore does not hide its result.
 		{"its result while another job runs", []map[string]any{
 			{"active": true, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+		}, false, 1},
+		// A newer job pushes the result down the list without hiding it.
+		{"its result below a newer backup", []map[string]any{
+			{"active": false, "recent": []backupResult{
+				{Job: "LATER", Action: "backup", At: now.Add(time.Minute), Outcome: "ok"},
+				result("ok", "Restore complete."),
+			}},
 		}, false, 1},
 		{"failure is reported", []map[string]any{
 			{"active": false, "recent": []backupResult{result("failed", "pg_restore failed")}},
@@ -65,11 +77,11 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 			{"active": false, "recent": []backupResult{result("warning", "pending")}},
 		}, true, 1},
 		{"no result in time", []map[string]any{
-			{"active": true, "recent": []backupResult{}},
+			{"active": true, "recent": []backupResult{earlier}},
 		}, true, 0},
 	} {
 		sequence := &statusSequence{states: tc.states}
-		err := waitForOperatorRestore(sequence, started, time.Millisecond, 50*time.Millisecond)
+		err := waitForOperatorRestore(sequence, job, time.Millisecond, 50*time.Millisecond)
 		if (err != nil) != tc.fails {
 			t.Errorf("%s: %v", tc.label, err)
 		}

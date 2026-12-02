@@ -108,9 +108,9 @@ try {
   $fresh = Get-Value 'SELECT installation FROM backup_installation'
   if ($fresh -eq $installation) { throw 'The second installation is not a new one.' }
   Send-File (Join-Path $stage $archive) @('compose','exec','-T','backup','sh','-c',"cat > /var/lib/bonfire-backup/$archive")
+  # The command returns once its own job has finished and fails unless that job succeeded.
   docker compose exec -T backup /app/bonfire operator-backup restore local $archive RESTORE | Out-Null
-  if ($LASTEXITCODE) { throw 'The worker refused the operator restore.' }
-  $null = Wait-Worker 'restore'
+  if ($LASTEXITCODE) { throw 'The operator restore did not complete.' }
   if ((Get-Value 'SELECT installation FROM backup_installation') -ne $installation) { throw 'The restored database does not continue the lost installation.' }
   if ((Get-Value "SELECT count(*) FROM pg_database WHERE datname LIKE 'bf_rollback_%'") -ne '1') { throw 'The displaced empty database was not kept.' }
   # The restored accounts apply: the lost installation's password signs in, the new one does not.

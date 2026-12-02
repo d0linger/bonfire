@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"slices"
 	"strconv"
 	"time"
 )
@@ -52,7 +51,6 @@ func runOperatorBackup(args []string) error {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/run/bonfire-backup/worker.sock")
 	}}
 	defer transport.CloseIdleConnections()
-	started := time.Now().UTC()
 	answer, err := operatorRequest(transport, method, body)
 	if err != nil {
 		return err
@@ -63,7 +61,13 @@ func runOperatorBackup(args []string) error {
 	}
 	// A restore replaces the database. Return only with its result, so that
 	// nothing restarts the app or the worker while it runs.
-	return waitForOperatorRestore(transport, started, 2*time.Second, backupJobTimeout+5*time.Minute)
+	var accepted struct {
+		Job string `json:"job"`
+	}
+	if err = json.Unmarshal(answer, &accepted); err != nil || accepted.Job == "" {
+		return errors.New("the backup worker accepted the restore without a job identifier")
+	}
+	return waitForOperatorRestore(transport, accepted.Job, 2*time.Second, backupJobTimeout+5*time.Minute)
 }
 
 // operatorRequest sends one request to the worker's socket and returns the
@@ -92,9 +96,9 @@ func operatorRequest(transport http.RoundTripper, method string, body io.Reader)
 	return answer, nil
 }
 
-// waitForOperatorRestore polls the worker until the restore started at or
-// after started has finished, and reports its outcome.
-func waitForOperatorRestore(transport http.RoundTripper, started time.Time, interval, limit time.Duration) error {
+// waitForOperatorRestore polls the worker until the restore it accepted as
+// job has finished, and reports its outcome.
+func waitForOperatorRestore(transport http.RoundTripper, job string, interval, limit time.Duration) error {
 	deadline := time.Now().Add(limit)
 	for {
 		answer, err := operatorRequest(transport, http.MethodGet, nil)
@@ -109,17 +113,15 @@ func waitForOperatorRestore(transport http.RoundTripper, started time.Time, inte
 		}
 		// The worker adds a job to Recent only when it has finished, so this
 		// restore's entry means it is done, even while another job (such as a
-		// scheduled backup) is already running. Recent lists the newest first:
-		// the earliest restore that began after this command is the one it
-		// started.
-		for _, job := range slices.Backward(status.Recent) {
-			if job.Action != "restore" || job.At.Before(started) {
+		// scheduled backup) is already running.
+		for _, result := range status.Recent {
+			if result.Job != job {
 				continue
 			}
-			if job.Outcome != "ok" {
-				return fmt.Errorf("restore %s: %s", job.Outcome, job.Message)
+			if result.Action != "restore" || result.Outcome != "ok" {
+				return fmt.Errorf("restore %s: %s", result.Outcome, result.Message)
 			}
-			_, err = fmt.Fprintln(os.Stdout, job.Message)
+			_, err = fmt.Fprintln(os.Stdout, result.Message)
 			return err
 		}
 		if time.Now().After(deadline) {

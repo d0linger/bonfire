@@ -32,6 +32,8 @@ type backupSchedule struct {
 	Since time.Time `json:"since"`
 }
 type backupResult struct {
+	// Job is the identifier the worker issued when it accepted the job.
+	Job     string    `json:"job,omitempty"`
 	Action  string    `json:"action"`
 	Target  string    `json:"target"`
 	At      time.Time `json:"at"`
@@ -371,16 +373,23 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 		writeBackupJSON(w, true)
 		return
 	}
-	if err := b.start(q, actor); err != nil {
+	job, err := b.startIfDue(q, actor, "")
+	if err != nil {
 		badBackup(w, err.Error())
 		return
 	}
 	w.WriteHeader(202)
+	// The operator's restore waits for the result that carries this identifier.
+	if q.Action == "restore" {
+		writeBackupJSON(w, map[string]string{"job": job})
+		return
+	}
 	writeBackupJSON(w, true)
 }
 
 func (b *backupWorker) start(q backupCommand, actor string) error {
-	return b.startIfDue(q, actor, "")
+	_, err := b.startIfDue(q, actor, "")
+	return err
 }
 
 // backupJobTimeout bounds one job; the operator's restore command waits a little longer.
@@ -394,44 +403,46 @@ func operatorBackupsOnly() bool {
 // operator-backup. The app never sends it: it names the signed-in account.
 const operatorActor = "service/operator"
 
-func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error {
+// startIfDue starts a job and returns the identifier its result will carry.
+// A scheduled job that is not due starts nothing and returns no identifier.
+func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (string, error) {
 	if operatorBackupsOnly() && (q.Action == "probe" || q.Action == "promote" || q.Action == "restore") {
-		return errors.New("Restore requires the independent operator recovery procedure.")
+		return "", errors.New("Restore requires the independent operator recovery procedure.")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.service.Err() != nil {
-		return errors.New("Backup service is stopping")
+		return "", errors.New("Backup service is stopping")
 	}
 	if b.state.PendingSchedule != nil {
-		return errors.New("A backup schedule change is awaiting audit confirmation.")
+		return "", errors.New("A backup schedule change is awaiting audit confirmation.")
 	}
 	if schedule != "" && !b.health(schedule, backupNow()).Due {
-		return nil
+		return "", nil
 	}
 	if b.active {
-		return errors.New("A backup job is already running.")
+		return "", errors.New("A backup job is already running.")
 	}
 	if q.Target == "s3" && b.s3 == nil {
-		return errors.New("S3 is not configured.")
+		return "", errors.New("S3 is not configured.")
 	}
 	switch q.Action {
 	case "backup":
 		if q.Target != "local" && q.Target != "s3" {
-			return errors.New("Invalid backup destination.")
+			return "", errors.New("Invalid backup destination.")
 		}
 	case "test":
 		if q.Target != "s3" {
-			return errors.New("An S3 destination is required.")
+			return "", errors.New("An S3 destination is required.")
 		}
 	case "probe", "promote":
 		if !backupName.MatchString(q.Name) || (q.Target != "local" && q.Target != "s3" && q.Target != "upload") {
-			return errors.New("Select a backup file.")
+			return "", errors.New("Select a backup file.")
 		}
 		if q.Action == "promote" {
 			pr := b.state.Probe
 			if !confirmedRestore(q.Confirmation) || pr == nil || pr.Name != q.Name || pr.Target != q.Target || pr.Manifest.Installation == "" || time.Since(pr.At) > time.Hour {
-				return errors.New("Confirm the restore after a successful, recent test of this backup.")
+				return "", errors.New("Confirm the restore after a successful, recent test of this backup.")
 			}
 		}
 	case "restore":
@@ -439,19 +450,19 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error
 		// only. It also admits an archive of another installation, so that a
 		// rebuilt host can take over its backup.
 		if actor != operatorActor {
-			return errors.New("Unknown job.")
+			return "", errors.New("Unknown job.")
 		}
 		if !backupName.MatchString(q.Name) || (q.Target != "local" && q.Target != "s3") {
-			return errors.New("Select a backup file.")
+			return "", errors.New("Select a backup file.")
 		}
 		if !confirmedRestore(q.Confirmation) {
-			return errors.New("restore needs the confirmation word")
+			return "", errors.New("restore needs the confirmation word")
 		}
 	default:
-		return errors.New("Unknown job.")
+		return "", errors.New("Unknown job.")
 	}
 	if err := b.audit(actor, "Gestartet "+q.Action, q.Target); err != nil {
-		return errors.New("Could not audit the backup job.")
+		return "", errors.New("Could not audit the backup job.")
 	}
 	b.active = true
 	now := backupNow()
@@ -475,21 +486,22 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error
 		} else {
 			delete(b.state.Last, key)
 		}
-		return errors.New("Could not save the job status.")
+		return "", errors.New("Could not save the job status.")
 	}
 	prev := b.state.Probe
 	b.promoting = q.Action == "promote" || q.Action == "restore"
 	days := b.state.Schedules[q.Target].Days
-	b.jobs.Go(func() { b.run(q, actor, key, days, prev) })
-	return nil
+	job := rand.Text()
+	b.jobs.Go(func() { b.run(q, actor, key, job, days, prev) })
+	return job, nil
 }
 
-func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *backupReceipt) {
+func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr *backupReceipt) {
 	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
 	var archiveDigest string
 	var receipt *backupReceipt
-	result := backupResult{q.Action, q.Target, time.Now().UTC(), "ok", "Abgeschlossen", actor}
+	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor}
 	do := func() error {
 		ctl, err := b.connect(ctx, "postgres")
 		if err != nil {
@@ -701,7 +713,7 @@ func (b *backupWorker) tick() {
 			}
 			q = backupCommand{Action: "probe", Target: "local", Name: files[0].Name}
 		}
-		_ = b.startIfDue(q, "service/system", target)
+		_, _ = b.startIfDue(q, "service/system", target)
 		return
 	}
 }
