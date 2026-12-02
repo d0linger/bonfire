@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/robfig/cron/v3"
@@ -705,7 +706,7 @@ func (b *backupWorker) migrateAtStart() {
 			log.Print("The database is at this version's schema.")
 			return
 		}
-		log.Printf("The database migration did not complete, next attempt in %s: %v", delay, err)
+		log.Printf("The database migration did not complete, next attempt in %s: %s", delay, migrationLogError(err))
 		select {
 		case <-b.service.Done():
 			return
@@ -713,6 +714,22 @@ func (b *backupWorker) migrateAtStart() {
 		}
 		delay = min(2*delay, time.Minute)
 	}
+}
+
+// migrationLogError keeps what PostgreSQL reports, which can quote stored
+// values, out of the worker's log, as safeBackupError does for jobs; the code
+// still says what went wrong. The migration's own messages name the setting
+// to fix and stay readable.
+func migrationLogError(err error) string {
+	var refused *pgconn.PgError
+	var unreachable *pgconn.ConnectError
+	switch {
+	case errors.As(err, &refused):
+		return "PostgreSQL refused a migration step (SQLSTATE " + refused.Code + ")."
+	case errors.As(err, &unreachable):
+		return "The maintenance database is unreachable."
+	}
+	return err.Error()
 }
 
 // migrateOnce runs the migration as a job, so that no backup or restore
