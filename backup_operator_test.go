@@ -47,6 +47,13 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 			{"active": true, "recent": []backupResult{earlier}},
 			{"active": false, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
 		}, false, 3},
+		// A later restore by someone else does not stand in for this one.
+		{"its own result, not a later one", []map[string]any{
+			{"active": false, "recent": []backupResult{
+				{Action: "restore", At: started.Add(time.Minute), Outcome: "ok", Message: "later"},
+				result("failed", "this one"),
+			}},
+		}, true, 1},
 		{"failure is reported", []map[string]any{
 			{"active": false, "recent": []backupResult{result("failed", "pg_restore failed")}},
 		}, true, 1},

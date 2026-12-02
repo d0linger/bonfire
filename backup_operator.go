@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -108,7 +109,9 @@ func waitForOperatorRestore(transport http.RoundTripper, started time.Time, inte
 			return err
 		}
 		if !status.Active {
-			for _, job := range status.Recent {
+			// Recent lists the newest first. The earliest restore that began
+			// after this command is the one it started.
+			for _, job := range slices.Backward(status.Recent) {
 				if job.Action != "restore" || job.At.Before(started) {
 					continue
 				}

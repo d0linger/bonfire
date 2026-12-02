@@ -21,20 +21,21 @@ Use `s3` when the worker has an approved S3 destination. The example schedule ru
 Restore in a maintenance window, also when administrators can still sign in: whatever is recorded between the archive and the switch stays in the displaced database and is missing from the restored one. Stop the app first, so nobody records anything, and start it again afterwards:
 
 ```sh
-docker compose stop app
-docker compose exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE
-docker compose exec backup /app/bonfire operator-backup status
-docker compose up -d --wait
+docker compose stop app &&
+  docker compose exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE &&
+  docker compose up -d --wait
 ```
 
 With the production backup overlay (`compose.operator-backups.yaml`) the worker refuses every restore. Recreate it for the restore from the other Compose files only, keep the app stopped, and apply the overlay again afterwards:
 
 ```sh
-docker compose -f compose.yaml -f compose.monitoring.yaml stop app
-docker compose -f compose.yaml -f compose.monitoring.yaml up -d --no-deps --force-recreate backup
-docker compose -f compose.yaml -f compose.monitoring.yaml exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE
-docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --wait
+docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml up -d --no-deps --force-recreate --wait backup &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --wait
 ```
+
+If the restore fails, the chain stops with the app stopped. Read `operator-backup status` and the worker's log before you start anything again.
 
 Use `s3` for an archive in the configured bucket. The job decrypts the archive with the worker's key, restores it into a separate database, checks migrations and financial records against the manifest and upgrades an older schema. It then switches the databases as a restore from the browser does: all sessions end, the displaced database stays as `bf_rollback_…`, and the audit history of the restored database records the takeover by `service/operator`. The command waits until the job has finished, prints its result and exits with an error if the restore did not complete, so the next command never restarts the app or the worker while the restore runs. `status` lists the result under `recent` as well.
 
