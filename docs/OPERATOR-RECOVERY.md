@@ -14,6 +14,49 @@ docker compose exec backup /app/bonfire operator-backup schedule local "0 2 * * 
 
 Use `s3` when the worker has an approved S3 destination. The example schedule runs at 02:00 in the configured worker timezone, with 30 days of local retention. Use your approved retention period. These commands cannot probe or promote an archive.
 
+## Restore an archive from the host
+
+`operator-backup restore` verifies an archive and takes it over in one job. It is the restore for an operator with access to the host, also when no administrator can sign in. It is the only restore that admits the archive of another installation, so a rebuilt host can take over the backup of the installation it replaces. A browser cannot ask for it, and the worker refuses it while `BONFIRE_BACKUP_OPERATOR_ONLY` is set.
+
+Restore in a maintenance window, also when administrators can still sign in: whatever is recorded between the archive and the switch stays in the displaced database and is missing from the restored one. Stop the app first, so nobody records anything, and start it again afterwards:
+
+```sh
+docker compose stop app &&
+  docker compose exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE &&
+  docker compose up -d --wait
+```
+
+With the production backup overlay (`compose.operator-backups.yaml`) the worker refuses every restore. Recreate it for the restore from the other Compose files only, keep the app stopped, and apply the overlay again afterwards:
+
+```sh
+docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml up -d --no-deps --force-recreate --wait backup &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --wait
+```
+
+If the restore fails, the chain stops with the app stopped. Read `operator-backup status` and the worker's log before you start anything again.
+
+Use `s3` for an archive in the configured bucket. The job decrypts the archive with the worker's key, restores it into a separate database, checks migrations and financial records against the manifest and upgrades an older schema. It then switches the databases as a restore from the browser does: all sessions end, the displaced database stays as `bf_rollback_…`, and the audit history of the restored database records the takeover by `service/operator`. The command waits until the job has finished, prints its result and exits with an error if the restore did not complete, so the next command never restarts the app or the worker while the restore runs. `status` lists the result under `recent` as well.
+
+On a rebuilt host, put the archive key and the authenticator key in place before the first start, so that neither is generated anew. Then start the installation, hand the archive to the worker and restore it:
+
+```sh
+docker compose run --rm --no-deps -T --entrypoint sh backup -c 'umask 077 && cat > /var/lib/bonfire-key/backup.key' < backup.key &&
+  docker compose run --rm --no-deps -T --entrypoint sh migrate -c 'umask 077 && cat > /run/bonfire-totp/key' < totp.key &&
+  docker compose up -d --wait &&
+  docker compose stop app &&
+  docker compose exec -T backup sh -c 'cat > /var/lib/bonfire-backup/bonfire-<timestamp>-<id>.dump.enc' < bonfire-<timestamp>-<id>.dump.enc &&
+  docker compose exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE &&
+  docker compose up -d --wait
+```
+
+The chain stops at the first failure. Above all, nothing starts before both keys are in place: `migrate` would otherwise create a new authenticator key, and the restored second factors could not be read with it.
+
+The files are written by the services' own user, which gives them the owner the services can read. A file copied in with `docker cp` belongs to root and stays unreadable for them.
+
+Afterwards the records, the accounts and the installation identity are those of the archive, so sign in with an account from the archive. If the original host may still be running, stop it or cut it off before the replacement accepts writes: two installations with the same identity that both record would diverge. Before anyone issues a new numbered document on the replacement, reconcile the numbers the lost installation issued after the archive was made, from the sent PDFs and the paper register. BONFIRE keeps the number floors only of the database it replaces, and on a rebuilt host that database is empty, so nothing in the system knows those later numbers. Only restore an archive you trust: the worker's key opens it, and its content becomes the installation, whatever the installation held before. The command is bound to the host by the worker's socket, which only the app and the worker container mount. A process that reaches that socket still needs an archive that this worker's key opens and that already lies in the local volume or the bucket. `ops/accept-host-restore.ps1` exercises this path with synthetic records.
+
 ## Prepare a recovery authorization
 
 Create one Ed25519 operator signing key on the authorized system. Keep its private part outside the application containers and the input directory.

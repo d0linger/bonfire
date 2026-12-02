@@ -107,6 +107,12 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "Invalid job.", 400)
 				return
 			}
+			// The operator's restore admits archives of other installations
+			// and belongs to the host. A browser cannot ask for it.
+			if command.Action == "restore" {
+				http.Error(w, "Use the operator command on the host for this restore.", http.StatusForbidden)
+				return
+			}
 			if command.Action == "promote" {
 				if !confirmedRestore(command.Confirmation) || command.Password == "" {
 					http.Error(w, "Enter your password and confirm this action.", 422)

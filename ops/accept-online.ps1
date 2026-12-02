@@ -46,6 +46,20 @@ try {
   $env:BONFIRE_BACKUP_RESTORE_TEST = 'isolated'
   node tests/admin-backup.mjs
   if ($LASTEXITCODE) { throw 'Database switchover failed during restore.' }
+  # The operator's one-step restore from the host takes over the newest local archive.
+  $worker = docker compose exec -T backup /app/bonfire operator-backup status | ConvertFrom-Json
+  $newest = @($worker.files | Where-Object { $_.target -eq 'local' })[0].name
+  if ($LASTEXITCODE -or !$newest) { throw 'No local archive for the operator restore.' }
+  docker compose exec -T backup /app/bonfire operator-backup restore local $newest RESTORE | Out-Null
+  if ($LASTEXITCODE) { throw 'The worker refused the operator restore.' }
+  $restore = $null
+  for ($try = 0; $try -lt 240 -and !$restore; $try++) {
+    Start-Sleep -Milliseconds 500
+    $worker = docker compose exec -T backup /app/bonfire operator-backup status | ConvertFrom-Json
+    if (!$worker.active -and $worker.recent[0].action -eq 'restore') { $restore = $worker.recent[0] }
+  }
+  if (!$restore -or $restore.outcome -ne 'ok') { throw 'The operator restore did not complete.' }
+  Write-Output 'PASS operator restore from the host took over the newest local archive'
 } finally {
   docker compose -p $project down -v
   foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key,$original[$key],'Process') }
