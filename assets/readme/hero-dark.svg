@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+  <title id="title">BONFIRE: self-hosted finance ledger for fire brigades</title>
+  <desc id="desc">The BONFIRE wordmark with its red, yellow and white stripe on the anthracite sidebar colour, beside the cashbook's book balance with invented demo figures: opening balance 4,125.50 euro, income 3,030.00, expenses 1,231.10 and a book balance of 5,924.40, and the net results of three events: summer fete, open day and autumn hike.</desc>
+  <defs>
+    <clipPath id="frame"><rect width="1200" height="420" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="420" fill="#171a20"/>
+    <rect width="584" height="420" fill="#20242b"/>
+  </g>
+
+  <g id="title-block" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif">
+    <text x="64" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="18" font-weight="700" letter-spacing="2" fill="#aeb4bd">FIRE BRIGADE FINANCE</text>
+    <g transform="translate(60 108) scale(2.9167)" fill="none" stroke="#F08B64" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"/></g>
+    <text x="142" y="168" font-size="66" font-weight="700" letter-spacing="7" fill="#f3f4f6">BONFIRE</text>
+    <rect x="64" y="192" width="346.6" height="6" fill="#b91c24"/><rect x="410.6" y="192" width="54.7" height="6" fill="#f4c430"/><rect x="465.3" y="192" width="54.7" height="6" fill="#f3f4f6"/>
+    <text x="64" y="252" font-size="26" fill="#f3f4f6">Cashbook, events, cash wallets,</text>
+    <text x="64" y="289" font-size="26" fill="#f3f4f6">donations and sponsorships for</text>
+    <text x="64" y="326" font-size="26" fill="#f3f4f6">a volunteer fire brigade.</text>
+    <text x="64" y="372" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="18" font-weight="700" letter-spacing="1.5" fill="#aeb4bd">SELF-HOSTED · GO · POSTGRESQL · EN / DE</text>
+  </g>
+
+  <g id="proof" transform="translate(624 36)">
+    <rect width="532" height="196" rx="8" fill="#222730" stroke="#3b424d" stroke-width="1.5"/>
+    <rect x="0" y="0" width="532" height="4" rx="2" fill="#ffa6ac"/>
+    <text x="24" y="40" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="21" font-weight="700" fill="#f1f3f6">Book balance</text>
+    <text x="508" y="40" text-anchor="end" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" fill="#bbc2ce">Fiscal year 2026</text>
+    <line x1="0" y1="58" x2="532" y2="58" stroke="#3b424d" stroke-width="1"/>
+    <text x="24" y="86" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" fill="#bbc2ce">Opening balance</text><text x="24" y="120" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="27" font-weight="600" fill="#f1f3f6">€4,125.50</text>
+    <text x="282" y="86" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" fill="#bbc2ce">Income</text><text x="282" y="120" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="27" font-weight="600" fill="#f1f3f6">€3,030.00</text>
+    <text x="24" y="146" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" fill="#bbc2ce">Expenses</text><text x="24" y="180" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="27" font-weight="600" fill="#f1f3f6">€1,231.10</text>
+    <text x="282" y="146" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="18" fill="#bbc2ce">Book balance</text><text x="282" y="180" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="30" font-weight="700" fill="#f1f3f6">€5,924.40</text>
+
+    <rect y="210" width="532" height="138" rx="8" fill="#222730" stroke="#3b424d" stroke-width="1.5"/>
+    <text x="24" y="242" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="16" font-weight="700" letter-spacing="1.5" fill="#bbc2ce">EVENTS · NET RESULT</text>
+    <text x="24" y="274" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#f1f3f6">Summer fete</text>
+      <text x="508" y="274" text-anchor="end" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" font-weight="600" fill="#b1d9be">+ €2,993.30</text>
+      <line x1="24" y1="284" x2="508" y2="284" stroke="#3b424d" stroke-width="1"/>
+      <text x="24" y="304" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#f1f3f6">Open day</text>
+      <text x="508" y="304" text-anchor="end" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" font-weight="600" fill="#b1d9be">+ €232.00</text>
+      <line x1="24" y1="314" x2="508" y2="314" stroke="#3b424d" stroke-width="1"/>
+      <text x="24" y="334" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" fill="#f1f3f6">Autumn hike</text>
+      <text x="508" y="334" text-anchor="end" font-family="'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="20" font-weight="600" fill="#b1d9be">+ €65.00</text>
+  </g>
+</svg>

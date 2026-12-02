@@ -1,68 +1,216 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
+    <img src="assets/readme/hero-light.svg" width="100%" alt="BONFIRE: cashbook, events, cash wallets, donations and sponsorships for a volunteer fire brigade. Beside it, the book balance and the net results of three events, with invented demo figures.">
+  </picture>
+</p>
 
-<img src="docs/logo-original.svg" width="88" alt="BONFIRE">
+<p align="center">
+  <a href="https://github.com/d0linger/bonfire/actions/workflows/test.yml"><img src="https://github.com/d0linger/bonfire/actions/workflows/test.yml/badge.svg?branch=dev" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white" alt="Go 1.27.4">
+  <img src="https://img.shields.io/badge/PostgreSQL-18-336791?logo=postgresql&logoColor=white" alt="PostgreSQL 18">
+  <img src="https://img.shields.io/badge/UI-English%20%2F%20German-b91c24" alt="UI in English and German">
+</p>
 
-# BONFIRE
+**BONFIRE** is a self-hosted finance ledger for a volunteer fire brigade. Two
+cashiers keep the general cashbook and the books of every event (the summer
+fete, the open day, the autumn hike) with their income and expenses, cash
+wallets at the bars, donations and sponsorships. It is an installable web app
+with a Go server and PostgreSQL.
 
-**A self-hosted finance ledger for fire brigades.** Track the cashbook, event income and expenses, cash wallets, donations and sponsorships in an installable web app backed by Go and PostgreSQL.
+> **Status:** development and acceptance testing are in progress. The app needs a
+> reachable BONFIRE server; offline capture, device queues and offline receipt
+> issuance are deferred pending a new specification. See the
+> [acceptance matrix](docs/AKZEPTANZ.csv), the
+> [implementation register](docs/IMPLEMENTIERUNGSSTATUS.csv) and the
+> [offline backlog](docs/offline-backlog.md).
 
-[![CI](https://github.com/d0linger/bonfire/actions/workflows/test.yml/badge.svg?branch=dev)](https://github.com/d0linger/bonfire/actions/workflows/test.yml)
+## See it
 
-</div>
+> Screenshots from a disposable installation with invented records, in English
+> and following your GitHub theme. The interface opens in German; the language
+> button next to the light/dark switch changes it.
 
-## Screenshots
+<p align="center"><b>Financial overview</b>: book balance, income, net receipts and the next steps for the fiscal year</p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/overview-dark.png"><img alt="Financial overview with book balance, income, net receipts, account balances, next steps and recent transactions" src="docs/readme/overview-light.png" width="760"></picture></p>
 
-![BONFIRE sign-in screen from an isolated test installation](docs/login-light.png)
+<p align="center"><b>Cashbook</b>: the workspace balance above the journal, with search, filters and totals of the entries shown</p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/cashbook-dark.png"><img alt="Cashbook with book balance, search, filters, totals and entries with payment method" src="docs/readme/cashbook-light.png" width="760"></picture></p>
 
-![Cashbook with book balance, search, filters and totals, showing synthetic records](docs/cashbook-light.png)
+<table>
+<tr>
+<td align="center"><b>Events</b></td>
+<td align="center"><b>Cashbook on a phone</b></td>
+</tr>
+<tr>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/events-dark.png"><img alt="Events of the fiscal year with income, expenses and net result" src="docs/readme/events-light.png" width="540"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/cashbook-mobile-dark.png"><img alt="Cashbook on a phone with the book balance and the totals of the entries shown" src="docs/readme/cashbook-mobile-light.png" width="200"></picture></td>
+</tr>
+</table>
 
-<img src="docs/cashbook-mobile.png" width="320" alt="Cashbook on a phone, showing synthetic records">
+## Cash wallets at an event
 
-The interface follows the design preview described in the [design comparison](docs/DESIGNABGLEICH.md). It bundles IBM Plex Sans (SIL Open Font License 1.1) and loads no font from another host.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/wallets-dark.svg">
+    <img src="assets/readme/wallets-light.svg" width="100%" alt="Four steps: wallet list, opening count, top-ups, event settlement. Every settlement line shows its sources and the cashbook holds each actual receipt once.">
+  </picture>
+</p>
 
-## Features
+- Keep reusable physical wallets in **Administration → Wallet list**. Either
+  cashier can select several under **Events → [event] → Wallets → Add from wallet
+  list**. A wallet can have a usual bar and a suggested float, entered as a total
+  or by denomination. Later changes to the list preserve existing event records.
+- Record the actual opening cash separately for each event. Count by amount or
+  tap coins and notes (**+1**, **+2**, **+5**, **+10** per denomination); the
+  denomination mix is stored with the count.
+- To give several wallets the same cash, open **Wallets → Bulk wallet entry**,
+  choose an opening count or a change top-up, select the receiving wallets and
+  enter the amount **per wallet**. Five €10 notes for each of four wallets means
+  €50 per wallet and €200 in total; for a top-up, choose where the €200 comes
+  from. These internal transfers leave event income and expenses unchanged.
+- Group wallets by bar, replenish change, skim, count in between, and settle each
+  wallet or the pooled balance. When the cash is counted together at the end,
+  one closing count posts a single total.
+- Pay cash out to a guest against the card terminal's clearing account, and
+  record the provider's later payout and fee separately.
+- The **event settlement** brings the counts together with presales, paid claims,
+  donations and costs. Every result line shows its sources, and the treasury
+  journal contains each actual receipt once.
 
-- Define fiscal years with arbitrary start and end dates. Choose a year in the sidebar and open its general cashbook or a specific event before posting.
-- Record income, expenses, donors, invoice issuers and purchasing notes. Internal transfers move balances between accounts without changing profit. Account allocation is configurable.
-- Keep reusable physical wallets in **Administration → Wallet list**. Either cashier can select several under **Events → [event] → Wallets → Add from wallet list**. A wallet can have a usual bar and a suggested float, entered as a total or by denomination. Record the actual opening cash separately for each event. Later changes to the list preserve existing event records.
-- To give several wallets the same cash at an event, open **Wallets → Bulk wallet entry**, choose an opening count or a change top-up, and select the receiving wallets. Enter the amount or denomination mix **per wallet**. For example, five €10 notes for each of four wallets means €50 per wallet and €200 in total. For top-ups, choose the source of the €200. These internal transfers leave event income and expenses unchanged.
-- Group event wallets by bar, replenish change and settle individual wallets or the pooled balance. Track claims, partial payments, private advances and reimbursements.
-- Use the central contact directory on documents. The document library includes eleven standard profiles. Numbered originals, working copies and reprints have different purposes.
-- Review audit events, manage users, inspect system health and configure encrypted local or S3-compatible backups in the administration area.
-- Work in German or English. The interface opens in German; the language button next to the light and dark switch changes it and the browser remembers the choice. Descriptions, names and generated documents stay as written.
+## What's inside
 
-**Status.** Development and acceptance testing are in progress. The application requires a reachable BONFIRE server. Offline capture, device queues and offline receipt issuance are deferred pending a new specification. Historical records that exist only on a device require separate reconciliation. See the [acceptance matrix](docs/AKZEPTANZ.csv), [implementation register](docs/IMPLEMENTIERUNGSSTATUS.csv) and [offline backlog](docs/offline-backlog.md).
+**Cashbook and fiscal years**
+
+- Fiscal years with any start and end date, shorter or longer than twelve
+  months, never overlapping. Each has a general cashbook; choose the year in the
+  sidebar.
+- Income, expenses, donors, invoice issuers and purchasing notes. Internal
+  transfers move balances between accounts without changing profit.
+- Fire-brigade accounts (petty cash, bank and savings) mapped to each workspace,
+  with an account reconciliation against a cash count or bank statement. The
+  confirmed balances of the previous year can become the new opening balances.
+- Search and filters with live totals, a detail panel showing each booking's
+  source and supporting documents, and corrections that require a reason.
+
+**Events, claims and closing**
+
+- Events per fiscal year with their own payments and costs, sponsorship claims,
+  partial payments, private advances and reimbursements, and donations received
+  on site. **Copy event** takes the structure of last year's fete into the new
+  fiscal year.
+- Closing an event checks opening and actual balances, wallet settlements, open
+  private advances and sponsorship claims, and outstanding conflicts. Closing the
+  fiscal year also locks the general cashbook; reopening needs a reason, and both
+  appear in the audit log.
+
+**Contacts and documents**
+
+- A central contact directory for sponsors, donors and invoice issuers.
+- Outgoing invoices, payment confirmations and donation receipts straight from a
+  booking. Once issued, the same button opens the archived original as PDF or
+  DOCX.
+- A document library with eleven standard profiles and a guest price list on A4
+  or Letter. Numbered originals, working copies and reprints serve different
+  purposes.
+
+**Accounts, audit and operations**
+
+- Roles **Admin**, **Write** and **Read**, assigned per workspace; two cashiers
+  can work at the same time with separate accounts and sessions.
+- Password, authenticator app with recovery codes, passkeys and session
+  management for every account.
+- An audit log with a [field-level change history](docs/change-audit.md) that
+  withholds protected values.
+- Encrypted local or S3-compatible backups, restore probes in a separate
+  database, and a system status page with real runtime, database and backup data.
+
+**Language and look**
+
+- German by default. The language button switches to English and the browser
+  remembers the choice; names, descriptions and generated documents stay as
+  written.
+- Light and dark mode, following the operating system until you choose.
+- IBM Plex Sans (SIL Open Font License 1.1) and all other assets are bundled
+  locally; no font or script loads from another host. The design follows the
+  preview described in the [design comparison](docs/DESIGNABGLEICH.md).
 
 ## Quick start with Docker Compose
 
-Install Docker with Compose and PowerShell 7.4 or newer. From the repository root run:
+Install Docker with Compose and PowerShell 7.4 or newer. From the repository root:
 
 ```powershell
 ./ops/init.ps1
 docker compose up -d --build --wait
 ```
 
-Open [localhost:8137](http://localhost:8137). Sign in as `leitung` using the generated `BONFIRE_ADMIN_PASSWORD` in the local `.env` file. The one-shot migration service initializes the database. The HTTP service uses the separate `bonfire_runtime` role. On an existing installation keep the original credentials and volumes.
+Open [localhost:8137](http://localhost:8137) and sign in as `leitung` with the
+generated `BONFIRE_ADMIN_PASSWORD` from the local `.env` file. A one-shot
+migration service initialises the database; the HTTP service uses the separate
+`bonfire_runtime` role. On an existing installation, keep the original
+credentials and volumes.
 
-Use **Manage fiscal years** in the sidebar to create a fiscal year. Select it in the sidebar, open **Cashbook**, and enter an opening balance. Open the booking dialog, record income or an expense and verify the posted amount. To book against an event instead, open **Events**, select the event, and use **Payments and costs**.
+First steps:
+
+1. Use **Manage fiscal years** in the sidebar to create a fiscal year, then
+   select it.
+2. Open **Cashbook** and enter an opening balance.
+3. Open the booking dialog, record income or an expense and check the posted
+   amount.
+4. To book against an event instead, open **Events**, select the event and use
+   **Payments and costs**.
 
 ## Configuration and access
 
-The Compose file binds the app to loopback by default. Use a secure origin for installation on other devices and for WebAuthn. Configure the externally visible passkey origin before enrolling credentials. Two cashiers can work concurrently with separate accounts and sessions. The three roles are Admin, Write and Read. Access assignments apply to the selected workspace. Users can manage their password, authenticator, recovery codes, passkeys and sessions.
+The Compose file binds the app to loopback by default. Use a secure origin to
+install it on other devices and for passkeys, and set `BONFIRE_PASSKEY_ORIGIN` to
+the externally visible origin before anyone enrolls a passkey. Behind a reverse
+proxy, set `BONFIRE_TRUSTED_PROXIES` to the proxy's address or CIDR as the app
+sees it, so sign-in limits apply per client instead of to everyone behind the
+proxy; the [rollout notes](docs/SECURITY-REVIEW-ROLLOUT.md) explain how to find
+it.
 
-During a connection failure, keep the form open. If a save was submitted and its response was lost, reload the server state through the dialog and check the entry before entering it again. A missing confirmation leaves the result uncertain.
+| Role | Access |
+| --- | --- |
+| **Admin** | The whole installation, including users, fiscal years, events, backups and system status. Can post, resolve conflicts and approve closings. |
+| **Write** | Records money movements and edits records in the assigned cashbooks and events, and can see their audit. |
+| **Read** | Sees the data and audit of the assigned workspaces. Postings, edits and closing approvals are blocked. |
+
+Every role manages its own password, authenticator, recovery codes, passkeys and
+sessions under **Account and security**.
+
+During a connection failure, keep the form open. If a save was submitted and its
+response was lost, reload the server state through the dialog and check the entry
+before entering it again: a missing confirmation leaves the result uncertain.
 
 ## Backup, updates and monitoring
 
-Use **Administration → Backup** for schedules, local and S3-compatible destinations, and restore probes. Keep recovery keys separate from archives. Before upgrading, verify a backup in a separate database, retain the previous version and configuration, then rebuild and start with the quick-start command. Never remove data volumes during an upgrade.
+Use **Administration → Backup** for schedules, local and S3-compatible
+destinations and restore probes. Keep recovery keys separate from the archives.
+Before upgrading, verify a backup in a separate database and keep the previous
+version and configuration, then rebuild and start with the quick-start command.
+Never remove data volumes during an upgrade.
 
-The [field-level change history](docs/change-audit.md) explains how to inspect an edit and which values are withheld.
+The system status view shows actual runtime, database and backup information.
+Use the Compose healthcheck and the monitoring configuration for deployment
+diagnostics.
 
-The system status view exposes actual runtime, database and backup information. Use the Compose healthcheck and monitoring configuration for deployment diagnostics. See the [operations guide](docs/BETRIEB.md), [backup and restore procedure](docs/VERWALTUNG-BACKUP.md) and [audit and monitoring guide](docs/VERWALTUNG-AUDIT.md).
+| Guide | Covers |
+| --- | --- |
+| [Operations](docs/BETRIEB.md) | Roles, backup checks and day-to-day operation |
+| [Backup and restore](docs/VERWALTUNG-BACKUP.md) | Encryption, key custody and S3 |
+| [Audit and monitoring](docs/VERWALTUNG-AUDIT.md) | Filters, permissions and integrity checks |
+| [Independent backup verification](docs/OPERATOR-RECOVERY.md) | Operator backups and separate custody of recovery keys |
+
+Most operator guides are in German, as is the
+[detailed German README](README.de.md).
 
 ## Architecture and development
 
-The browser sends authenticated requests to a Go service using pgx and PostgreSQL. Database migrations run before the app starts. The web build bundles local assets and PDF/DOCX renderers. The separate backup worker runs PostgreSQL client tools.
+The browser sends authenticated requests to a Go service that uses pgx and
+PostgreSQL. Database migrations run before the app starts. The web build bundles
+local assets and the PDF/DOCX renderers, and a separate backup worker runs the
+PostgreSQL client tools.
 
 ```sh
 npm ci
@@ -73,10 +221,26 @@ npm run build
 make test-integration
 ```
 
-Use the Go toolchain in go.mod, Node.js 22, PowerShell and Docker. The integration suite provisions and removes its own disposable stack. [Test strategy](docs/testing.md) · [Reference comparison](docs/reference-reuse.md) · [Detailed German operating instructions](README.de.md)
+Use the Go toolchain from `go.mod`, Node.js 22, PowerShell and Docker. The
+integration suite provisions and removes its own disposable stack.
+[Test strategy](docs/testing.md) · [Reference comparison](docs/reference-reuse.md)
 
-## CI, releases and licensing
+## CI and releases
 
-Pull requests run finance and browser checks, dependency and secret scans, and container scans with commit-linked software bills of materials. The final job aggregates the required results. Extended checks exercise upgrades and fuzzing. The release process requires separate authorization. Physical printing and real-device acceptance are tracked separately.
+| Workflow | What it does |
+| --- | --- |
+| **BONFIRE CI** | Online acceptance against a disposable stack, Go and browser-domain coverage, recovery, analysis, browser and container checks; a final job aggregates the required results |
+| **Browser checks** | Accessibility and CSP checks per browser engine |
+| **Security checks** | Dependency review, govulncheck and npm audit, Gitleaks secret scanning |
+| **Source analysis** | CodeQL, gosec with SARIF, unreachable Go functions, GitHub Actions lint |
+| **Container inspection** | Image scans with commit-linked software bills of materials |
+| **Extended acceptance** | Upgrade checks and fuzzing, also on a schedule |
+| **Attested release images** | Release images with attestations; releasing requires separate authorisation |
 
-The repository currently has no project license file. Third-party components retain their respective licenses. [Issues](https://github.com/d0linger/bonfire/issues) · [Releases](https://github.com/d0linger/bonfire/releases)
+Physical printing and real-device acceptance are tracked separately.
+
+## License
+
+The repository has no project license file yet. Third-party components keep
+their own licenses. [Issues](https://github.com/d0linger/bonfire/issues) ·
+[Releases](https://github.com/d0linger/bonfire/releases)
