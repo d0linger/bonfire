@@ -383,6 +383,9 @@ func (b *backupWorker) start(q backupCommand, actor string) error {
 	return b.startIfDue(q, actor, "")
 }
 
+// backupJobTimeout bounds one job; the operator's restore command waits a little longer.
+const backupJobTimeout = 2 * time.Hour
+
 func operatorBackupsOnly() bool {
 	return os.Getenv("BONFIRE_BACKUP_OPERATOR_ONLY") == "true"
 }
@@ -482,7 +485,7 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error
 }
 
 func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *backupReceipt) {
-	ctx, cancel := context.WithTimeout(b.service, 2*time.Hour)
+	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
 	var archiveDigest string
 	var receipt *backupReceipt

@@ -47,30 +47,81 @@ func runOperatorBackup(args []string) error {
 		}
 		body, method = bytes.NewReader(raw), http.MethodPost
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "http://backup/", body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Bonfire-Actor", operatorActor)
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/run/bonfire-backup/worker.sock")
 	}}
 	defer transport.CloseIdleConnections()
-	response, err := transport.RoundTrip(req)
+	started := time.Now().UTC()
+	answer, err := operatorRequest(transport, method, body)
 	if err != nil {
 		return err
 	}
+	if action != "restore" {
+		_, err = os.Stdout.Write(answer)
+		return err
+	}
+	// A restore replaces the database. Return only with its result, so that
+	// nothing restarts the app or the worker while it runs.
+	return waitForOperatorRestore(transport, started, 2*time.Second, backupJobTimeout+5*time.Minute)
+}
+
+// operatorRequest sends one request to the worker's socket and returns the
+// answer, or the worker's refusal as an error.
+func operatorRequest(transport http.RoundTripper, method string, body io.Reader) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, "http://backup/", body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Bonfire-Actor", operatorActor)
+	response, err := transport.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
 	defer response.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
+	if err != nil {
+		return nil, err
+	}
 	if response.StatusCode >= http.StatusBadRequest {
-		detail, err := io.ReadAll(io.LimitReader(response.Body, 1024))
+		return nil, fmt.Errorf("backup worker returned %d: %s", response.StatusCode, bytes.TrimSpace(answer[:min(len(answer), 1024)]))
+	}
+	return answer, nil
+}
+
+// waitForOperatorRestore polls the worker until the restore started at or
+// after started has finished, and reports its outcome.
+func waitForOperatorRestore(transport http.RoundTripper, started time.Time, interval, limit time.Duration) error {
+	deadline := time.Now().Add(limit)
+	for {
+		answer, err := operatorRequest(transport, http.MethodGet, nil)
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("backup worker returned %d: %s", response.StatusCode, detail)
+		var status struct {
+			Active bool           `json:"active"`
+			Recent []backupResult `json:"recent"`
+		}
+		if err = json.Unmarshal(answer, &status); err != nil {
+			return err
+		}
+		if !status.Active {
+			for _, job := range status.Recent {
+				if job.Action != "restore" || job.At.Before(started) {
+					continue
+				}
+				if job.Outcome != "ok" {
+					return fmt.Errorf("restore %s: %s", job.Outcome, job.Message)
+				}
+				_, err = fmt.Fprintln(os.Stdout, job.Message)
+				return err
+			}
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the restore did not finish in time; check operator-backup status")
+		}
+		time.Sleep(interval)
 	}
-	_, err = io.Copy(os.Stdout, io.LimitReader(response.Body, 16<<20))
-	return err
 }

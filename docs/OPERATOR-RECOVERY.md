@@ -36,7 +36,7 @@ docker compose -f compose.yaml -f compose.monitoring.yaml exec backup /app/bonfi
 docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --wait
 ```
 
-Use `s3` for an archive in the configured bucket. The job decrypts the archive with the worker's key, restores it into a separate database, checks migrations and financial records against the manifest and upgrades an older schema. It then switches the databases as a restore from the browser does: all sessions end, the displaced database stays as `bf_rollback_…`, and the audit history of the restored database records the takeover by `service/operator`. `status` lists the result under `recent`.
+Use `s3` for an archive in the configured bucket. The job decrypts the archive with the worker's key, restores it into a separate database, checks migrations and financial records against the manifest and upgrades an older schema. It then switches the databases as a restore from the browser does: all sessions end, the displaced database stays as `bf_rollback_…`, and the audit history of the restored database records the takeover by `service/operator`. The command waits until the job has finished, prints its result and exits with an error if the restore did not complete, so the next command never restarts the app or the worker while the restore runs. `status` lists the result under `recent` as well.
 
 On a rebuilt host, put the archive key and the authenticator key in place before the first start, so that neither is generated anew. Then start the installation, hand the archive to the worker and restore it:
 
