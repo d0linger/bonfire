@@ -169,12 +169,17 @@ jobs:
           WORKER_DIGEST: ${{ needs.build.outputs['backup-worker'] }}
         run: |
           set -euo pipefail
-          # A slow run must not move the tags back after a newer commit was published.
-          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          if [[ $current != "$GITHUB_SHA" ]]; then
-            echo "main has moved on to $current; this run does not promote. If no promotion of $current follows, run this workflow on main."
-            exit 1
-          fi
+          # A slow run must not move latest and main back after a newer commit
+          # landed. main is read again right before each of those tags moves.
+          require_main() {
+            local current
+            current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+            if [[ $current != "$GITHUB_SHA" ]]; then
+              echo "main has moved on to $current; this run does not promote. If no promotion of $current follows, run this workflow on main."
+              exit 1
+            fi
+          }
+          require_main
           declare -A digest=([app]="$APP_DIGEST" [backup-worker]="$WORKER_DIGEST")
           # A retag keeps the digest of an image index, which is what buildx
           # pushes. Anything else would get a new digest without attestations,
@@ -184,9 +189,16 @@ jobs:
             [[ ${digest[$target]} =~ ^sha256:[0-9a-f]{64}$ ]]
             [[ $(docker buildx imagetools inspect "$REGISTRY/bonfire-$target@${digest[$target]}" --format '{{.Manifest.MediaType}}') =~ $index ]]
           done
+          # sha-<commit> names its own commit and is always right; latest and main
+          # move only while main still points at this commit.
           for target in app backup-worker; do
             image="$REGISTRY/bonfire-$target"
-            docker buildx imagetools create --tag "$image:latest" --tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}" "$image@${digest[$target]}"
+            docker buildx imagetools create --tag "$image:sha-${GITHUB_SHA::7}" "$image@${digest[$target]}"
+          done
+          for target in app backup-worker; do
+            image="$REGISTRY/bonfire-$target"
+            require_main
+            docker buildx imagetools create --tag "$image:latest" --tag "$image:main" "$image@${digest[$target]}"
             for tag in latest main "sha-${GITHUB_SHA::7}"; do
               [[ $(docker buildx imagetools inspect "$image:$tag" --format '{{.Manifest.Digest}}') == "${digest[$target]}" ]]
             done
