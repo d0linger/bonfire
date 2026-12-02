@@ -16,14 +16,14 @@ import (
 
 // This command runs inside the worker container via an operator's Docker session.
 func runOperatorBackup(args []string) error {
-	usage := errors.New("Use operator-backup status, backup <local|s3>, schedule <local|s3> <cron> <retention days>, or restore <local|s3> <archive name> RESTORE")
+	usage := errors.New("Use operator-backup status, ready, backup <local|s3>, schedule <local|s3> <cron> <retention days>, or restore <local|s3> <archive name> RESTORE")
 	if len(args) == 0 {
 		return usage
 	}
 	action := args[0]
 	method := http.MethodGet
 	var body io.Reader
-	if action != "status" || len(args) != 1 {
+	if (action != "status" && action != "ready") || len(args) != 1 {
 		if len(args) < 2 || (args[1] != "local" && args[1] != "s3") {
 			return usage
 		}
@@ -54,6 +54,9 @@ func runOperatorBackup(args []string) error {
 	answer, err := operatorRequest(transport, method, body)
 	if err != nil {
 		return err
+	}
+	if action == "ready" {
+		return workerReady(answer)
 	}
 	if action != "restore" {
 		_, err = os.Stdout.Write(answer)
@@ -94,6 +97,21 @@ func operatorRequest(transport http.RoundTripper, method string, body io.Reader)
 		return nil, fmt.Errorf("backup worker returned %d: %s", response.StatusCode, bytes.TrimSpace(answer[:min(len(answer), 1024)]))
 	}
 	return answer, nil
+}
+
+// workerReady is the health check of the worker: it is ready once it has
+// migrated the database at its start.
+func workerReady(status []byte) error {
+	var state struct {
+		Ready bool `json:"ready"`
+	}
+	if err := json.Unmarshal(status, &state); err != nil {
+		return err
+	}
+	if !state.Ready {
+		return errors.New("The backup worker has not migrated the database yet.")
+	}
+	return nil
 }
 
 // waitForOperatorRestore polls the worker until the restore it accepted as

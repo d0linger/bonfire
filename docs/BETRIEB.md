@@ -8,7 +8,7 @@ Die Jahresauswahl, Anlage und Zuordnung vorhandener Arbeitsbereiche beschreibt d
 
 Der ausgelieferte Stack ist eine lokale Entwicklungsinstallation. PostgreSQL speichert synchronisierte Einträge und Originaldateien. Die aktuelle Oberfläche erfasst ausschließlich online. Frühere Geräteprofile können noch verschlüsselte, unübertragene Einträge enthalten. Ein Veranstaltungsserver benötigt einen stabilen HTTPS-Origin im lokalen WLAN, ein auf den Geräten vertrauenswürdiges Zertifikat und genau eine zuständige Schreibinstanz. Der mitgelieferte Stack bindet seinen Webport an Loopback. Ein Zielnetz und eine öffentliche Domäne wurden nicht festgelegt.
 
-Ein Admin richtet Arbeitsbereiche, Benutzer, Kontenoption und Nummern ein. Zur Einsicht genügt **Read** mit Freigaben für die betroffenen Arbeitsbereiche. Kassiere mit **Write** können dort außerdem buchen. Für Spendenmeldedaten muss ein Admin ein eigenes berechtigtes Gerät vorbereiten. Die Webanwendung verbindet sich als `bonfire_runtime`. Schemaänderungen führt der kurzlebige Compose-Dienst `migrate` mit dem Datenbankeigentümer aus.
+Ein Admin richtet Arbeitsbereiche, Benutzer, Kontenoption und Nummern ein. Zur Einsicht genügt **Read** mit Freigaben für die betroffenen Arbeitsbereiche. Kassiere mit **Write** können dort außerdem buchen. Für Spendenmeldedaten muss ein Admin ein eigenes berechtigtes Gerät vorbereiten. Die Webanwendung verbindet sich als `bonfire_runtime`. Schemaänderungen führt der Backup-Worker beim Start mit dem Datenbankeigentümer aus. Die Webanwendung erhält dieses Kennwort nicht und startet erst, wenn die Migration abgeschlossen ist.
 
 ## Vor einer Veranstaltung
 

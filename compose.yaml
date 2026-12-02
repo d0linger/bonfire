@@ -12,29 +12,17 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
-  migrate:
-    image: "${COMPOSE_PROJECT_NAME:-bonfire-app}:local"
-    build: .
-    command: ["migrate"]
-    environment:
-      DATABASE_URL: postgres://bonfire@db/bonfire?sslmode=disable
-      PGPASSWORD: ${BONFIRE_DB_PASSWORD}
-      BONFIRE_ADMIN_PASSWORD: ${BONFIRE_ADMIN_PASSWORD:?Lokales Startpasswort setzen}
-      BONFIRE_RUNTIME_PASSWORD: ${BONFIRE_RUNTIME_PASSWORD:?Separates Runtime-Kennwort setzen}
-      BONFIRE_TOTP_KEY_FILE: /run/bonfire-totp/key
-    volumes:
-      - totp-key:/run/bonfire-totp
-    depends_on:
-      db:
-        condition: service_healthy
   app:
     image: "${COMPOSE_PROJECT_NAME:-bonfire-app}:local"
+    build: .
     pull_policy: never
+    # The backup worker migrates the database when it starts and reports
+    # ready afterwards. The app refuses a database it was not built for.
     depends_on:
       db:
         condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
+      backup:
+        condition: service_healthy
     environment:
       BONFIRE_BACKUP_SOCKET: /run/bonfire-backup/worker.sock
       BONFIRE_BACKUP_UPLOAD_MAX_BYTES: ${BONFIRE_BACKUP_UPLOAD_MAX_BYTES:-536870912}
@@ -47,7 +35,8 @@ services:
       - "127.0.0.1:${BONFIRE_PORT:-8137}:8080"
     volumes:
       - backup-ipc:/run/bonfire-backup:ro
-      - totp-key:/run/bonfire-totp:ro
+      # Writable: the app creates the authenticator key on its first start.
+      - totp-key:/run/bonfire-totp
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -61,13 +50,15 @@ services:
       context: .
       target: backup-worker
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      db:
+        condition: service_healthy
     environment:
       DATABASE_URL: postgres://bonfire@db/bonfire?sslmode=disable
+      # Read only when the empty database gets its first administrator.
+      BONFIRE_ADMIN_PASSWORD: ${BONFIRE_ADMIN_PASSWORD:?Lokales Startpasswort setzen}
       BONFIRE_BACKUP_UPLOAD_MAX_BYTES: ${BONFIRE_BACKUP_UPLOAD_MAX_BYTES:-536870912}
       PGPASSWORD: ${BONFIRE_DB_PASSWORD}
-      BONFIRE_RUNTIME_PASSWORD: ${BONFIRE_RUNTIME_PASSWORD}
+      BONFIRE_RUNTIME_PASSWORD: ${BONFIRE_RUNTIME_PASSWORD:?Separates Runtime-Kennwort setzen}
       BONFIRE_S3_ENDPOINT: ${BONFIRE_S3_ENDPOINT:-}
       BONFIRE_S3_BUCKET: ${BONFIRE_S3_BUCKET:-}
       BONFIRE_S3_PREFIX: ${BONFIRE_S3_PREFIX:-bonfire}
@@ -84,6 +75,12 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    healthcheck:
+      # Healthy once the worker serves and has migrated the database.
+      test: ["CMD", "/app/bonfire", "operator-backup", "ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
 volumes:
   data:
   backups:

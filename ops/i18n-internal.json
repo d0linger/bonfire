@@ -67,6 +67,8 @@
   "Sponsoring",
   "Systemstatus",
   "Thank you for your support.",
+  "The backup worker has not migrated the database yet.",
+  "The database is not at schema version {}. The backup worker migrates it when it starts; start the worker first.",
   "Times New Roman",
   "Übermittelt",
   "Übernommen",

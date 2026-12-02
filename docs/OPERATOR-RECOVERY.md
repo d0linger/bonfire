@@ -43,7 +43,7 @@ On a rebuilt host, put the archive key and the authenticator key in place before
 
 ```sh
 docker compose run --rm --no-deps -T --entrypoint sh backup -c 'umask 077 && cat > /var/lib/bonfire-key/backup.key' < backup.key &&
-  docker compose run --rm --no-deps -T --entrypoint sh migrate -c 'umask 077 && cat > /run/bonfire-totp/key' < totp.key &&
+  docker compose run --rm --no-deps -T --entrypoint sh app -c 'umask 077 && cat > /run/bonfire-totp/key' < totp.key &&
   docker compose up -d --wait &&
   docker compose stop app &&
   docker compose exec -T backup sh -c 'cat > /var/lib/bonfire-backup/bonfire-<timestamp>-<id>.dump.enc' < bonfire-<timestamp>-<id>.dump.enc &&
@@ -51,7 +51,7 @@ docker compose run --rm --no-deps -T --entrypoint sh backup -c 'umask 077 && cat
   docker compose up -d --wait
 ```
 
-The chain stops at the first failure. Above all, nothing starts before both keys are in place: `migrate` would otherwise create a new authenticator key, and the restored second factors could not be read with it.
+The chain stops at the first failure. Above all, nothing starts before both keys are in place: the app would otherwise create a new authenticator key on its first start, and the restored second factors could not be read with it.
 
 The files are written by the services' own user, which gives them the owner the services can read. A file copied in with `docker cp` belongs to root and stays unreadable for them.
 

@@ -96,3 +96,20 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerReadyReadsTheStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		ready  bool
+	}{
+		{`{"active":false,"ready":true}`, true},
+		{`{"active":true,"ready":false}`, false},
+		// A worker of an earlier version reports no readiness and does not migrate.
+		{`{"active":false}`, false},
+		{`not json`, false},
+	} {
+		if err := workerReady([]byte(tc.status)); (err == nil) != tc.ready {
+			t.Errorf("%s: %v", tc.status, err)
+		}
+	}
+}

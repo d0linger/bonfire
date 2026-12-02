@@ -1,13 +1,8 @@
 services:
-  migrate:
+  app:
     build:
       args:
         BONFIRE_COVER: "true"
-    environment:
-      GOCOVERDIR: /coverage
-    volumes:
-      - ${BONFIRE_COVERAGE_DIR:-./test-results/integration-counters}:/coverage
-  app:
     environment:
       GOCOVERDIR: /coverage
     volumes:
