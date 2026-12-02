@@ -81,7 +81,13 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 		}, true, 0},
 	} {
 		sequence := &statusSequence{states: tc.states}
-		err := waitForOperatorRestore(sequence, job, time.Millisecond, 50*time.Millisecond)
+		// A paused test process must not run out of time before the answer that
+		// settles the case. Only the timeout case gives up at its first unmatched answer.
+		limit := time.Minute
+		if tc.polls == 0 {
+			limit = 0
+		}
+		err := waitForOperatorRestore(sequence, job, time.Millisecond, limit)
 		if (err != nil) != tc.fails {
 			t.Errorf("%s: %v", tc.label, err)
 		}
