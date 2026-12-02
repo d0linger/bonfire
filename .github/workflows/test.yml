@@ -6,7 +6,9 @@ on:
   workflow_dispatch:
 concurrency:
   group: bonfire-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main may be promoting release images; a later push waits for it
+  # instead of cancelling it between the two images.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
@@ -145,3 +147,4 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+      checks: read
