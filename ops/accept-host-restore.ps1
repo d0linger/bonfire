@@ -8,6 +8,7 @@ foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_PORT'
   $saved[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $projects = @()
+$passed = $false
 $stage = New-PrivateDirectory ([IO.Path]::GetTempPath())
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
@@ -121,9 +122,17 @@ try {
   $restored = @($book.entries | Where-Object { $_.ID -eq $target })
   if ($restored.Count -ne 1 -or $restored[0].Data.Amount -ne 125) { throw 'The synthetic receipt is missing after the restore.' }
   Write-Output 'PASS a new installation took over the archive from the host: records, accounts and installation identity are those of the lost one'
+  $passed = $true
 } finally {
-  foreach ($name in $projects) { docker compose -p $name down -v 2>$null | Out-Null }
+  $leftover = @()
+  foreach ($name in $projects) {
+    docker compose -p $name down -v 2>$null | Out-Null
+    if ($LASTEXITCODE) { $leftover += $name }
+  }
   Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
   foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key,$saved[$key],'Process') }
   Pop-Location
+  # Reported after the cleanup, and only when the test itself passed, so an
+  # earlier failure keeps its own message.
+  if ($leftover -and $passed) { throw "Could not remove the disposable projects: $($leftover -join ', ')" }
 }
