@@ -1315,6 +1315,7 @@
   "Restore applied": "Wiederherstellung übernommen",
   "Restore database": "Datenbank wiederherstellen",
   "Restore entry": "Eintrag wiederherstellen",
+  "Restore from the host": "Wiederherstellung vom Host",
   "Restore requires the independent operator recovery procedure.": "Die Wiederherstellung erfordert das unabhängige Wiederherstellungsverfahren des Betreibers.",
   "Restore test": "Wiederherstellungstest",
   "Restore tests and history": "Wiederherstellungstests und Verlauf",
