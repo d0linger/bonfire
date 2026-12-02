@@ -102,25 +102,25 @@ func waitForOperatorRestore(transport http.RoundTripper, started time.Time, inte
 			return err
 		}
 		var status struct {
-			Active bool           `json:"active"`
 			Recent []backupResult `json:"recent"`
 		}
 		if err = json.Unmarshal(answer, &status); err != nil {
 			return err
 		}
-		if !status.Active {
-			// Recent lists the newest first. The earliest restore that began
-			// after this command is the one it started.
-			for _, job := range slices.Backward(status.Recent) {
-				if job.Action != "restore" || job.At.Before(started) {
-					continue
-				}
-				if job.Outcome != "ok" {
-					return fmt.Errorf("restore %s: %s", job.Outcome, job.Message)
-				}
-				_, err = fmt.Fprintln(os.Stdout, job.Message)
-				return err
+		// The worker adds a job to Recent only when it has finished, so this
+		// restore's entry means it is done, even while another job (such as a
+		// scheduled backup) is already running. Recent lists the newest first:
+		// the earliest restore that began after this command is the one it
+		// started.
+		for _, job := range slices.Backward(status.Recent) {
+			if job.Action != "restore" || job.At.Before(started) {
+				continue
 			}
+			if job.Outcome != "ok" {
+				return fmt.Errorf("restore %s: %s", job.Outcome, job.Message)
+			}
+			_, err = fmt.Fprintln(os.Stdout, job.Message)
+			return err
 		}
 		if time.Now().After(deadline) {
 			return errors.New("the restore did not finish in time; check operator-backup status")

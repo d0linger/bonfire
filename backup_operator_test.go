@@ -54,6 +54,10 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 				result("failed", "this one"),
 			}},
 		}, true, 1},
+		// A scheduled backup that starts right after the restore does not hide its result.
+		{"its result while another job runs", []map[string]any{
+			{"active": true, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+		}, false, 1},
 		{"failure is reported", []map[string]any{
 			{"active": false, "recent": []backupResult{result("failed", "pg_restore failed")}},
 		}, true, 1},
