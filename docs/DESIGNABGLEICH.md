@@ -14,4 +14,48 @@ Grundlage sind die Designübergabe v1.0, die ursprüngliche Wortmarke, die Feuer
 | Verwaltung | **Verwaltung** trennt Organisation, Gerät und Sync sowie Datenaustausch. Die Gerätevorbereitung ist eine ausdrückliche Aktion. Die Rolle Read erhält beim Öffnen eines Bereichs weder Schreibrecht noch Nummernreserve. | Der Arbeitsplatztest prüft Sitzungs- und Bereichsrechte sowie die unveränderte Gerätezahl. |
 | Mobil und Desktop | Auf dem Desktop bleibt die Seitenleiste sichtbar. Am Handy öffnet das Menü dieselben Module. Formulare, Tabellen, Vorschau und Erfassungsaktionen passen sich der verfügbaren Breite an. | Der Browsertest verwendet 1440 und 390 Pixel. Touchbedienung, Screenreader, reale Drucker und ein Veranstaltungs-WLAN auf Zielhardware stehen noch aus. |
 
+## Designvorschau vom 30.11.2026
+
+Die Oberfläche folgt der ausgewählten klickbaren Designvorschau `bonfire-designvorschau.html` in ihrer zweiten Fassung (SHA-256 `82b95d501a57dbb9fa34092bfecd66ffb63d98da3ce500deddea516a878cf861`). Die Vorschau enthielt ausschließlich Demodaten und simulierte Aktionen. Übernommen wurden Gestaltung und Bedienmuster. Daten, Summen und Aktionen stammen unverändert aus den vorhandenen Funktionen der Anwendung.
+
+### Regeln
+
+| Bereich | Regel |
+| --- | --- |
+| Farben | Anthrazit `#20242B` für die Navigation, helle Arbeitsfläche `#F4F5F7` mit weißen Inhaltsflächen, Feuerwehrrot `#B91C24` für die eine Hauptaktion einer Ansicht und für Markenakzente. Die Linie unter dem Logo ist rot, gelb und weiß. Wiederholte wichtige Aktionen in Listen sind anthrazit, alle übrigen Schaltflächen neutral. Warnungen sind bernsteinfarben und tragen immer Text, bei Bedarf ein Symbol. |
+| Schrift | IBM Plex Sans in den Schnitten 400, 500 und 600, lokal aus `@fontsource/ibm-plex-sans` gebündelt (SIL Open Font License 1.1, Lizenztext in `dist/ibm-plex-sans-license.txt`). Es wird keine Schrift von einem fremden Host geladen. Arbeitstext 14 px, am Handy 15 px, Formularfelder am Handy 16 px, Seitentitel 25 px. |
+| Zahlen | Beträge rechtsbündig mit tabellarischen Ziffern im Format `de-AT`. Unbekannte Werte erscheinen kursiv mit gestrichelter Linie (`Pending`, `Not recorded`) und nie als Null. Nur eine dokumentierte Differenz von null erhält das Etikett `Balanced`. |
+| Flächen | Eine Fläche je Aufgabe mit 8 px Radius und ohne Schatten. Gruppen innerhalb einer Fläche trennt eine Linie statt eines zweiten Rahmens. Die wichtigste Fläche einer Ansicht hat eine rote Oberkante. Schatten zeigen nur überlagernde Ebenen wie Dialoge. |
+| Bedienelemente | 40 px Höhe und 6 px Radius, am Handy 44 px. Der Fokus ist ein blauer Rahmen. |
+| Mobil | Unter 760 px öffnet das Menü dieselbe Navigation. Unter 600 px werden Tabellen zu Listen mit beschrifteten Werten. Lange Erfassungsformulare scrollen zwischen Titel und fester Aktionsleiste. |
+
+Die Tokens stehen am Anfang von `web/app.css`. Der Dunkelmodus verwendet dieselben Tokens mit eigenen Werten.
+
+### Zuordnung der Vorschau zu den Ansichten
+
+| Vorschau | Anwendung | Datenquelle |
+| --- | --- | --- |
+| Navigation mit Geschäftsjahr, Kontextzeile | Seitenleiste, Geschäftsjahr-Auswahl, Kopfzeile mit Organisation und Bereich | vorhandene Navigation und Geschäftsjahre |
+| Finanzübersicht | **Overview** mit Buchbestand, Einnahmen, Überschuss, Kontoständen und nächsten Schritten | `summary()` und `closure()` |
+| Kassenbuch mit Beständen, Suche, Filtern, Summen | **Cashbook** und **Payments and costs**: Buchbestand über den ganzen Arbeitsbereich, Suche, weitere Filter, entfernbare Filtermarken, Sortierung nach Datum, Summen der angezeigten Buchungen | `summary()` für Journal und Übersicht, Bestände aus `closure()` |
+| Buchungsdetails neben dem Journal | Buchungsdetails als Seitenbereich mit Betrag, Zuordnungen, Belegen und Importnachweis | `bookingDetail()` |
+| Buchungsformular | Erfassungsdialog mit Buchungsziel, Datum, Betrag, Zahlweg und Zuordnung | vorhandene Speicherung mit Vorgangsidentität und Wiederaufnahme |
+| Veranstaltung, Geldtaschen, Abrechnung | Veranstaltungsübersicht, **Wallets** mit Anfangsbestand, Endzählung, Rückgabe, Bestand und Bareinnahmen je Tasche und Bar, Hinweis auf fehlende Endzählungen | `counted()`, `cashAfterCount()`, `pooledRevenue()` |
+| Stückelung und Zählung | Zählformular mit Stückelung, Schnelltasten und mitlaufender Summe | vorhandene Zählung |
+| Abschlussvorbereitung | **Closing** mit Gesamturteil, Buchbestand, Istbestand und Differenz je Konto, Sperrgründen mit Sprungziel, Hinweisen und unabhängiger Prüfung | Serverprüfung `ClosingPreview` und `closure()` |
+| Kontakte und Sponsoring | **Contacts** mit Adresse, zugesagtem und offenem Betrag | `sponsorshipStatus()` |
+| Dokumente | Dokumentstudio mit Vorlage, Vorschau, Archiv und Nachdruck | vorhandene Dokumentausgabe |
+
+### Notwendige Abweichungen
+
+- Die Oberfläche erscheint wie die Vorschau standardmäßig deutsch. Die Schaltfläche neben dem Hell-Dunkel-Umschalter wechselt zu Englisch; die Wahl bleibt im Browser gespeichert. Erzeugte Dokumente (PDF, DOCX, Exporte) behalten ihre bisherige Sprache und Form.
+- Am Handy bleibt das Menü statt einer Tableiste, weil die Anwendung mehr Bereiche hat als die Vorschau, darunter Spenden und Verwaltung.
+- Das Buchungsformular bleibt ein Dialog. Die Vorschau der Geldwirkung vor dem Speichern wurde nicht übernommen, weil sie eine zweite Rechenlogik neben dem Server erfordern würde.
+- Buchungsdetails öffnen als Seitenbereich über dem Journal und sind nicht dauerhaft angedockt.
+- Das Journal hat keine laufende Buchungsnummer, weil die Anwendung nur Dokumente nummeriert. Die Spalten **In** und **Out** folgen der vorhandenen Vorzeichenregel. Forderungen, Überträge und andere Einträge ohne Wirkung auf die Summen sind gedämpft dargestellt.
+- Datumsangaben behalten das bisherige Format der Anwendung.
+- Zählung und Rückgabe verwenden die vorhandenen Formulare und sind kein eigener zweistufiger Ablauf.
+- Der Dunkelmodus bleibt erhalten. Die Vorschau zeigte nur das helle Thema.
+- Eingabefelder haben einen dunkleren Rand als in der Vorschau. Deren Rand erreichte auf weißem Grund nur 1,6:1; ein Feld ist aber allein an seinem Rand erkennbar und braucht dafür 3:1 (WCAG 1.4.11).
+
 Die [Einzelkriterien](AKZEPTANZ.csv) und die [49 Arbeitspakete](IMPLEMENTIERUNGSSTATUS.csv) führen den fachlichen Stand. Der historische Gesamtfall verband beide Offlinegeräte mit Konfliktklärung, manueller Istzählung, Abschluss, Prüfpaket und Restore. Für die Gesamtfreigabe fehlen unter anderem die vollständige Feld- und Seitenprüfung der Vorlagen sowie die Geräte- und Druckabnahme. Der [Abnahmebericht](ABNAHME.md) enthält die ausführbaren Nachweise.

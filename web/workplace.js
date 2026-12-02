@@ -28,8 +28,13 @@ import {
   Activity,
   ChevronDown,
   Check,
+  X,
+  ArrowDown,
+  ArrowUp,
+  TriangleAlert,
 } from "lucide";
 import { closure } from "./context.js";
+import { verbatim } from "./i18n.js";
 import {
   financialLabel,
   eur,
@@ -73,6 +78,10 @@ const shapes = {
   Activity,
   ChevronDown,
   Check,
+  X,
+  ArrowDown,
+  ArrowUp,
+  TriangleAlert,
 };
 export function icon(name) {
   return (
@@ -100,6 +109,48 @@ export const esc = (v) =>
         c
       ],
   );
+// Descriptions the application writes itself, by the kind of record it writes
+// them for. Where one ends in a name the user chose, the two groups keep the
+// application's wording and that name apart.
+const written = {
+  count: /^(?:Opening|Closing|Interim) count$/,
+  supply: /^Change top-up$/,
+  income: /^(?:Cash settlement for all wallets|(Bar settlement )(.+))$/,
+  opening: /^(?:Opening balance|Carry-forward from closing balance \S+|(Prior-year opening balance · )(.+))$/,
+  dispatch: /^Receipt \S+$/,
+  "import-source": /^Verified import source$/,
+  original: /^Issue original$/,
+};
+// The user's own words — descriptions, names, notes — are shown exactly as
+// written: the mark keeps the interface language, and the browser's page
+// translation, from rewording them.
+export const own = (value) => {
+  const text = String(value ?? "");
+  return text ? '<span translate="no">' + esc(text) + "</span>" : "";
+};
+// A record's description is the user's wording unless the application wrote it
+// for that kind of record; only then does it follow the interface language.
+export const appWorded = (row) => Boolean(written[row.Kind]?.test(row.Data.Label));
+export const described = (row) => {
+  const found = written[row.Kind]?.exec(row.Data.Label);
+  if (!found) return own(row.Data.Label);
+  return found[2] === undefined ? esc(found[0]) : esc(found[1]) + own(found[2]);
+};
+// The application names the general cashbook; every other workspace is named by its users.
+export const appNamed = (workspace) =>
+  Boolean(workspace.General) && workspace.Name === "General cashbook";
+export const named = (workspace) =>
+  appNamed(workspace) ? esc(workspace.Name) : own(workspace.Name);
+// The same decisions as plain text, for places that cannot take markup: a
+// sentence, a dialog title, a list entry or an attribute. verbatim() frames
+// the name so that the wording around it is translated and the name is not.
+export const describedText = (row) => {
+  const found = written[row.Kind]?.exec(row.Data.Label);
+  if (!found) return verbatim(row.Data.Label);
+  return found[2] === undefined ? found[0] : found[1] + verbatim(found[2]);
+};
+export const namedText = (workspace) =>
+  appNamed(workspace) ? workspace.Name : verbatim(workspace.Name);
 export const modules = [
   ["Übersicht", "Overview", "LayoutDashboard"],
   ["Journal", "Cashbook", "BookOpen"],
@@ -216,7 +267,7 @@ export function navigation(
     '<div class="identity"><span class="avatar">' +
     esc((user || "BF").slice(0, 2).toUpperCase()) +
     "</span><span>" +
-    esc(user || "BONFIRE") +
+    (user ? own(user) : "BONFIRE") +
     "<small>" +
     esc(role || "Local workspace") +
     "</small></span></div>" +
@@ -281,10 +332,12 @@ const outflow = new Set([
   "fee",
   "deposit-return",
 ]);
+// Money leaving the cashbook: shown with a minus sign and in the journal's Out column.
+export const outgoing = (r) => outflow.has(r.Kind);
 export function flowAmount(r) {
   return r.Data.Amount == null
     ? "—"
-    : (outflow.has(r.Kind) ? "−" : "") + eur(r.Data.Amount);
+    : (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
 }
 export function ledger(rows) {
   if (!rows.length)
@@ -297,7 +350,7 @@ export function ledger(rows) {
           "<tr><td>" +
           dat(r.Data.Date) +
           "</td><td><span>" +
-          esc(r.Data.Label) +
+          described(r) +
           '</span><small class="mobile-kind">' +
           esc(types[r.Kind] || r.Kind) +
           "</small>" +
@@ -339,21 +392,24 @@ export function moduleList(page, all) {
   const formats = {
     Kontakte: [
       ["Person or company", "Address"],
-      (r) => [r.Data.Label, r.Data.Address || "Pending"],
+      (r) => [verbatim(r.Data.Label), verbatim(r.Data.Address) || "Pending"],
     ],
     Preise: [
       ["Item", "Category", "Unit", "Price", "Approval"],
       (r) => [
-        r.Data.Label,
-        financialLabel(r.Data.Category) || "—",
-        r.Data.Unit || "—",
+        verbatim(r.Data.Label),
+        // Price lists allow free categories next to the two the application names.
+        r.Data.Category === "Getränk" || r.Data.Category === "Essen"
+          ? financialLabel(r.Data.Category)
+          : verbatim(r.Data.Category) || "—",
+        verbatim(r.Data.Unit) || "—",
         eur(r.Data.Amount),
         financialLabel(r.Data.Status || "Entwurf"),
       ],
     ],
     Perioden: [
       ["Description", "From", "To"],
-      (r) => [r.Data.Label, dat(r.Data.Date), dat(r.Data.To)],
+      (r) => [verbatim(r.Data.Label), dat(r.Data.Date), dat(r.Data.To)],
     ],
     Sponsoring: [
       ["Receivable", "Pledged or invoiced", "Paid", "Outstanding"],
@@ -362,7 +418,7 @@ export function moduleList(page, all) {
           .filter((p) => p.Kind === "payment" && p.Data.Reference === r.ID)
           .reduce((n, p) => n + p.Data.Amount, 0);
         return [
-          r.Data.Label,
+          verbatim(r.Data.Label),
           eur(r.Data.Amount),
           eur(paid),
           eur(r.Data.Amount - paid),
@@ -418,7 +474,10 @@ export function walletTable(rows, actions = "") {
     if (!groupsByBar.has(bar)) groupsByBar.set(bar, []);
     groupsByBar.get(bar).push(w);
   }
-  function subtotal(label, group, overall = false) {
+  // A value that is not known yet must not read like an amount.
+  const open = (text) => '<span class="unknown">' + text + "</span>";
+  // The heading is markup: interface wording, or a name marked as the user's.
+  function subtotal(heading, group, overall = false, level = "") {
     function balance(phase) {
       const status = (r) =>
         phase === "Ende" && r.Data.Status ? " · " + esc(financialLabel(r.Data.Status)) : "";
@@ -426,7 +485,7 @@ export function walletTable(rows, actions = "") {
       if (pooled)
         return overall
           ? eur(pooled.Data.Amount) + status(pooled)
-          : "Combined count only";
+          : open("Combined count only");
       const counts = group.map((w) =>
         rowsByWallet.get(w.ID).find(
           (r) =>
@@ -435,7 +494,7 @@ export function walletTable(rows, actions = "") {
             r.Data.Phase === phase,
         ),
       );
-      if (!counts.length || !counts.every(Boolean)) return "Pending";
+      if (!counts.length || !counts.every(Boolean)) return open("Pending");
       return (
         eur(counts.reduce((sum, r) => sum + r.Data.Amount, 0)) +
         (counts.length === 1 ? status(counts[0]) : "")
@@ -456,10 +515,10 @@ export function walletTable(rows, actions = "") {
         custody.returned += item.returned;
       }
     }
-    const unknown = allEnd && !overall ? "Combined count only" : "Pending";
-    let revenue = "Pending";
+    const unknown = open(allEnd && !overall ? "Combined count only" : "Pending");
+    let revenue = open("Pending");
     if (allEnd || allStart) {
-      if (!overall) revenue = "Combined count only";
+      if (!overall) revenue = open("Combined count only");
       else revenue = eur(combinedRevenue);
     } else {
       const values = group.map((w) => individualRevenue.get(w.ID));
@@ -468,40 +527,117 @@ export function walletTable(rows, actions = "") {
     }
     return (
       '<tr><th scope="row">' +
-      esc(label) +
-      '</th><td class="num">' +
+      heading +
+      '</th><td class="num' +
+      (level ? " " + level : "") +
+      '" data-label="Opening balance">' +
       balance("Anfang") +
-      '</td><td class="num">' +
+      '</td><td class="num" data-label="Closing count">' +
       balance("Ende") +
-      '</td><td class="num">' + (custody ? eur(custody.returned) : unknown) +
-      '</td><td class="num">' + (custody ? eur(custody.held) : unknown) +
-      '</td><td class="num">' +
+      '</td><td class="num" data-label="Returned since count">' + (custody ? eur(custody.returned) : unknown) +
+      '</td><td class="num" data-label="Still held">' + (custody ? eur(custody.held) : unknown) +
+      '</td><td class="num" data-label="Cash takings">' +
       revenue +
       "</td></tr>"
     );
   }
+  // While a settlement is in progress, name the wallets whose closing count is still missing.
+  const uncounted = allEnd
+    ? []
+    : wallets.filter(
+        (w) =>
+          !rowsByWallet
+            .get(w.ID)
+            .some((r) => r.Kind === "count" && r.Data.Wallet === w.ID && r.Data.Phase === "Ende"),
+      );
+  const pendingNote =
+    uncounted.length && uncounted.length < wallets.length
+      ? '<p class="note warn">' +
+        icon("TriangleAlert") +
+        "<span><strong>Closing count pending for " +
+        uncounted.length +
+        " of " +
+        wallets.length +
+        " wallets:</strong> " +
+        uncounted.map((w) => own(w.Data.Label)).join(", ") +
+        ". <span>Cash takings stay open until every closing count is recorded.</span></span></p>"
+      : "";
   return (
     "<section>" +
     head("Wallets") +
     (wallets.length || allStart || allEnd
-      ? '<div class="list"><table><thead><tr><th>Area</th><th class="num">Opening balance</th><th class="num">Closing count</th><th class="num">Returned since count</th><th class="num">Still held</th><th class="num">Cash takings</th></tr></thead><tbody>' +
-        subtotal("All wallets", wallets, true) +
+      ? pendingNote +
+        '<div class="list wallet-table"><table><thead><tr><th scope="col">Area</th><th scope="col" class="num">Opening balance</th><th scope="col" class="num">Closing count</th><th scope="col" class="num">Returned since count</th><th scope="col" class="num">Still held</th><th scope="col" class="num">Cash takings</th></tr></thead><tbody>' +
+        subtotal("All wallets", wallets, true, "total-row") +
         [...groupsByBar]
           .map(
             ([bar, group]) =>
               (bar
                 ? subtotal(
                     "Bar · " +
-                      (rows.find((r) => r.Kind === "bar" && r.ID === bar)?.Data
-                        .Label || bar),
+                      own(
+                        rows.find((r) => r.Kind === "bar" && r.ID === bar)?.Data
+                          .Label || bar,
+                      ),
                     group,
+                    false,
+                    "group-row",
                   )
-                : "") + group.map((w) => subtotal(w.Data.Label, [w])).join(""),
+                : "") + group.map((w) => subtotal(own(w.Data.Label), [w])).join(""),
           )
           .join("") +
         "</tbody></table></div>"
       : '<p class="empty">No wallets recorded yet.</p>') +
     actions +
+    "</section>"
+  );
+}
+// One opening balance per account (or one in total) makes the book balance usable.
+export function openingState(e, rows) {
+  const opening = rows.filter((r) => r.Kind === "opening");
+  const duplicate =
+    new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
+      .size < opening.length;
+  return {
+    opening,
+    duplicate,
+    start:
+      opening.length && !duplicate
+        ? opening.reduce((n, r) => n + r.Data.Amount, 0)
+        : null,
+  };
+}
+const figure = (value) =>
+  value == null ? '<span class="unknown">Pending</span>' : esc(eur(value));
+// The same figures as the overview, shown above the journal independent of its filters.
+export function balanceStrip(e, rows) {
+  const money = summary(rows);
+  const report = closure(rows, e.Accounts, false)["report.closing"];
+  const { duplicate, start } = openingState(e, rows);
+  const cell = (title, value, cl = "") =>
+    "<div" + (cl ? ' class="' + cl + '"' : "") + "><dt>" + title + "</dt><dd>" + figure(value) + "</dd></div>";
+  const lines = (start == null ? [] : report.account_lines || [])
+    .map(
+      (account) =>
+        "<li><span>" +
+        (account.account_id ? own(account.label) : esc(account.label)) +
+        "</span><strong>" +
+        (account.theoretical_cents == null
+          ? '<span class="unknown">Account not assigned</span>'
+          : esc(eur(account.theoretical_cents))) +
+        "</strong></li>",
+    )
+    .join("");
+  return (
+    '<section class="stock featured" aria-label="Book balance of this workspace">' +
+    '<div class="panel-head"><h2>Book balance</h2><p class="muted">Entire workspace, independent of search and filters</p></div>' +
+    '<dl class="figures">' +
+    cell("Opening balance", start) +
+    cell("Income", money.receipts) +
+    cell("Expenses", money.paid) +
+    cell("Book balance", duplicate ? null : report.book_balance_cents, "total") +
+    "</dl>" +
+    (lines ? '<ul class="account-lines" aria-label="Book balance by account">' + lines + "</ul>" : "") +
     "</section>"
   );
 }
@@ -574,7 +710,7 @@ export function overview(
       periods
         .map(
           (r) =>
-            '<option value="' +
+            '<option translate="no" value="' +
             esc(r.ID) +
             '" ' +
             (r.ID === periodID ? "selected" : "") +
@@ -592,9 +728,7 @@ export function overview(
   const money = eventMode ? eventStatementSummary(rows) : summary(rows);
   const result = eventMode ? money.result : money.ear;
   const reconciliation = closure(rows, e.Accounts, false)["report.closing"];
-  const opening = rows.filter(r => r.Kind === "opening");
-  const duplicateOpening = new Set(opening.map(r => e.Accounts ? r.Data.Account || "" : "total")).size < opening.length;
-  const start = opening.length && !duplicateOpening ? opening.reduce((n, r) => n + r.Data.Amount, 0) : null;
+  const { opening, duplicate: duplicateOpening, start } = openingState(e, rows);
   let openingText = "Opening balance recorded";
   if (duplicateOpening) openingText = "Multiple opening balances · Check the period";
   else if (!opening.length) openingText = canAddOpening
@@ -608,7 +742,8 @@ export function overview(
     .map((account) =>
       line(
         "Wallet",
-        account.label,
+        // An assigned account carries the name the user gave it.
+        account.account_id ? verbatim(account.label) : account.label,
         account.theoretical_cents == null
           ? "Account not assigned"
           : eur(account.theoretical_cents),
@@ -639,9 +774,9 @@ export function overview(
     "</button>";
   return (
     '<div class="page-head"><div><h1>' +
-    (eventMode ? esc(e.Name) : "Financial overview") +
+    (eventMode ? named(e) : "Financial overview") +
     "</h1><p>" +
-    esc(eventMode ? "Event settlement" : e.Name) +
+    (eventMode ? "Event settlement" : named(e)) +
     " · " +
     dat(e.Starts) +
     " – " +
@@ -739,7 +874,7 @@ export function overview(
       : '<section class="event-strip">' +
         icon(e.General ? "BookOpen" : "CalendarDays") +
         "<div><small>Current workspace</small><h2>" +
-        esc(e.Name) +
+        named(e) +
         "</h2></div>" +
         route(
           e.General ? "Journal" : "Veranstaltungen",

@@ -3,7 +3,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { transform } from "esbuild";
 
 const dist = new URL("../dist/", import.meta.url);
-const files = await readdir(dist, { recursive: true });
+// Bundled fonts live in a subdirectory. Compare URL paths on every platform.
+const files = (await readdir(dist, { recursive: true })).map((file) => file.replaceAll("\\", "/"));
 const scripts = files.filter((file) => file.endsWith(".js"));
 const entrypoints = new Set();
 for (const page of ["index.html", "word-renderer.html"]) {
@@ -48,6 +49,22 @@ assert.ok(shell.includes("/"), "Missing application shell");
 for (const path of shell) {
   assert.ok(path === "/" || files.includes(path.slice(1)), `Missing precache file ${path}`);
 }
+// The interface font ships with the application and is available from the precache.
+const css = await readFile(new URL("app.css", dist), "utf8");
+const fonts = [...css.matchAll(/url\("\/(fonts\/[\w.-]+\.woff2)"\)/g)].map((match) => match[1]);
+// Each face is named, so one file standing in for another weight or subset does not pass.
+for (const subset of ["latin", "latin-ext"])
+  for (const weight of [400, 500, 600]) {
+    const font = `fonts/ibm-plex-sans-${subset}-${weight}-normal.woff2`;
+    assert.ok(fonts.includes(font), `The stylesheet does not reference ${font}`);
+  }
+for (const font of fonts) {
+  assert.ok(files.includes(font), `Missing font file ${font}`);
+  assert.ok(shell.includes("/" + font), `Uncached font file ${font}`);
+}
+assert.doesNotMatch(css, /url\(\s*["']?(?:https?:)?\/\//, "The stylesheet must not load remote resources");
+assert.doesNotMatch(css, /@import\s+["'](?:https?:)?\/\//i, "The stylesheet must not import a remote stylesheet");
+assert.ok(files.includes("ibm-plex-sans-license.txt"), "Missing font license");
 for (const script of scripts.filter((file) => file !== "sw.js")) {
   assert.ok(shell.includes("/" + script.replaceAll("\\", "/")), `Uncached script ${script}`);
 }

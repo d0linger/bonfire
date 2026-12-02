@@ -2,7 +2,8 @@ function validatePassword(value) {
   const bytes = new TextEncoder().encode(value).length;
   if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
 }
-import { esc, icon } from "./workplace.js";
+import { esc, icon, named, namedText, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 
 const roles = ["Admin", "Write", "Read"];
 const titles = {
@@ -85,7 +86,7 @@ function accessFields(events, allowed) {
           "<details" +
           (spaces.some((e) => allowed.includes(e.ID)) ? " open" : "") +
           "><summary>" +
-          esc(year) +
+          own(year) +
           "</summary>" +
           spaces
             .map(
@@ -95,7 +96,7 @@ function accessFields(events, allowed) {
                 '"' +
                 (allowed.includes(e.ID) ? " checked" : "") +
                 "> " +
-                esc(e.Name) +
+                named(e) +
                 "</label>",
             )
             .join("") +
@@ -123,7 +124,10 @@ function editFields(action, user, events) {
       roles
         .map(
           (role) =>
-            "<option" +
+            // The value is fixed: the text of an entry follows the language, what is saved must not.
+            '<option value="' +
+            role +
+            '"' +
             (role === (user?.Role || "Write") ? " selected" : "") +
             ">" +
             role +
@@ -199,9 +203,9 @@ export async function mountUsers(host, { api }) {
               '<tr><td><button type="button" class="account-person" aria-haspopup="dialog" data-account-id="' +
               esc(u.ID) +
               '"><strong>' +
-              esc(person(u)) +
+              own(person(u)) +
               "</strong>" +
-              (u.Label ? "<small>" + esc(u.Login) + "</small>" : "") +
+              (u.Label ? "<small>" + own(u.Login) + "</small>" : "") +
               "</button></td><td>" +
               state(u.Role, false) +
               "</td><td>" +
@@ -217,14 +221,14 @@ export async function mountUsers(host, { api }) {
   function accountDetails(user) {
     const spaces = data.events
       .filter((e) => user.Events.includes(e.ID))
-      .map((e) => e.Year + " · " + e.Name);
+      .map((e) => verbatim(e.Year) + " · " + namedText(e));
     return (
       '<div class="account-summary">' +
       state(user.Role, false) +
       state(user.Active ? "Active" : "Disabled", user.Active) +
       "</div>" +
       '<dl class="account-facts"><dt>Sign-in</dt><dd>' +
-      esc(user.Login) +
+      own(user.Login) +
       "</dd><dt>Workspaces</dt><dd>" +
       esc(
         user.Role === "Admin"
@@ -259,16 +263,17 @@ export async function mountUsers(host, { api }) {
     function display(next) {
       action = next;
       const overview = action === "details";
-      const title = overview ? person(user) : titles[action];
+      // The account's name is the user's wording; the action titles are the interface's.
+      const title = overview ? own(person(user)) : esc(titles[action]);
       const header =
         '<div class="panel-head"><h2 id="account-editor-title">' +
-        esc(title) +
+        title +
         '</h2><button type="button" class="entry-close" data-account-close aria-label="Close">×</button></div>';
       dialog.innerHTML = overview
         ? header + accountDetails(user)
         : "<form>" +
           header +
-          (user ? "<p>" + esc(person(user)) + "</p>" : "") +
+          (user ? "<p>" + own(person(user)) + "</p>" : "") +
           (summaries[action] ? "<p>" + summaries[action] + "</p>" : "") +
           editFields(action, user, data.events) +
           (action === "sessions" ? "" :

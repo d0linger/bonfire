@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { chromium } from "playwright";
+import { chromium } from "./english-browser.mjs";
 import { createServer } from "node:http";
 const { outputFiles } = await build({
   stdin: {

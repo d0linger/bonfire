@@ -59,13 +59,13 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
   }
   field.onchange = () => {
     const receipt = form.receipts.find(item => item.ID === field.value);
+    const twin = receipt && form.receipts.some(item => item.ID !== receipt.ID && item.Date === receipt.Date &&
+      item.Total === receipt.Total && item.Label === receipt.Label);
+    // The warning is a statement of its own, so each part reads correctly in either language.
     status.textContent = receipt
-      ? "Available for this wallet " + eur(receipt.Available) + " · Already assigned here " + eur(receipt.Assigned)
+      ? "Available for this wallet " + eur(receipt.Available) + " · Already assigned here " + eur(receipt.Assigned) +
+        (twin ? " · Another receipt has the same date, description and amount. Check the source reference before assigning." : "")
       : (form.receipts.length ? "Select the actual receipt." : "No matching cashbook income within your access.");
-    if (receipt && form.receipts.some(item => item.ID !== receipt.ID && item.Date === receipt.Date &&
-        item.Total === receipt.Total && item.Label === receipt.Label)) {
-      status.textContent += " Another receipt has the same date, description and amount. Check the source reference before assigning.";
-    }
     form.elements.allocation.value = receipt?.Assigned ? (receipt.Assigned/100).toFixed(2) : "";
     form.elements.linkReason.required = !!receipt?.Revision;
   };

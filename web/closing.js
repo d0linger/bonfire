@@ -1,28 +1,75 @@
 import { closure } from "./context.js";
 import { eur } from "./domain.js";
-import { dat, esc, route } from "./workplace.js";
+import { dat, esc, icon, named, openingState, route, own } from "./workplace.js";
+
+const amount = (cents, missing = "Pending") =>
+  cents == null ? '<span class="unknown">' + missing + "</span>" : esc(eur(cents));
+// Unknown and a confirmed zero must not look alike: only a recorded difference of zero is "Balanced".
+function difference(cents) {
+  if (cents == null) return amount(null);
+  if (cents === 0) return esc(eur(0)) + ' <span class="st ok">' + icon("Check") + "Balanced</span>";
+  return '<span class="negative">' + esc(eur(cents)) + '</span> <span class="st warn">' +
+    icon("TriangleAlert") + (cents < 0 ? "Shortfall" : "Surplus") + "</span>";
+}
+function reconciliation(balance) {
+  // The heading is markup: interface wording, or an account name marked as the user's.
+  const line = (heading, book, actual, diff, tag = "td") =>
+    "<tr><th scope=\"row\">" + heading + "</th><" + tag + ' class="num" data-label="Book balance">' + amount(book) + "</" + tag + "><" + tag +
+    ' class="num" data-label="Actual balance">' + amount(actual, "Not recorded") + "</" + tag + "><" + tag +
+    ' class="num" data-label="Difference">' + difference(diff) + "</" + tag + "></tr>";
+  const lines = balance.account_lines || [];
+  return '<div class="recon"><table><thead><tr><th scope="col">' + (lines.length ? "Account" : "Scope") +
+    '</th><th scope="col" class="num">Book balance</th><th scope="col" class="num">Actual balance</th><th scope="col" class="num">Difference</th></tr></thead><tbody>' +
+    lines.map(a => line(a.account_id ? own(a.label) : esc(a.label), a.theoretical_cents, a.actual_cents, a.difference_cents)).join("") +
+    (lines.length ? "</tbody><tfoot>" : "") +
+    line(lines.length ? "Total" : "All balances", balance.book_balance_cents, balance.actual_closing_cents, balance.difference_cents) +
+    (lines.length ? "</tfoot>" : "</tbody>") + "</table></div>";
+}
+
+// Summarizes the server checks once they have arrived. A balanced total never hides open checks.
+export function closingVerdict(issues, balance) {
+  const balances = balance.difference_cents == null
+    ? "The actual balance is not fully recorded, so there is no difference yet."
+    : balance.difference_cents === 0
+      ? "Book balance and actual balance agree."
+      : "Book balance and actual balance differ by " + eur(balance.difference_cents) + ".";
+  return icon(issues.length ? "TriangleAlert" : "CircleCheck") + "<div><strong>" +
+    (issues.length
+      ? "Closing is not possible yet: " + issues.length + (issues.length === 1 ? " blocking check" : " blocking checks")
+      : "No blocking checks") +
+    "</strong><p>" + esc(balances) + (issues.length ? " <span>A balanced total does not replace the other checks.</span>" : "") + "</p></div>";
+}
 
 export function closingChecklist(s, entries, year, selected, writable, admin) {
   const e = s.event;
-  const balance = closure(entries, e.Accounts, s.closed)["report.closing"];
+  const report = closure(entries, e.Accounts, s.closed)["report.closing"];
+  // Two opening balances for one account leave the book balance open, as the cashbook shows it.
+  const balance = openingState(e, entries).duplicate
+    ? {
+        ...report,
+        book_balance_cents: null,
+        account_lines: report.account_lines?.map((a) => ({ ...a, theoretical_cents: null, difference_cents: null })) ?? null,
+      }
+    : report;
   const questions = entries.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
   const files = entries.filter(r => ["attachment", "original"].includes(r.Kind));
   const missing = files.filter(r => r.Kind === "attachment" ? !r.Data.File || r.Data.uploadPending : !r.Data.PDF || !r.Data.DOCX);
-  const scope = [e.Name, year, dat(e.Starts) + " – " + dat(e.Ends)].filter(Boolean).map(esc).join(" · ");
-  const metric = (name, value) => '<div class="kpi"><span>' + name + '</span><strong>' + esc(eur(value)) + '</strong></div>';
+  // The workspace and the fiscal year carry names the user chose.
+  const scope = [named(e), own(year), esc(dat(e.Starts) + " – " + dat(e.Ends))].filter(Boolean).join(" · ");
   const periods = entries.filter(r => r.Kind === "period");
   return '<section aria-labelledby="closing-title"><h2 id="closing-title" tabindex="-1">Closing checklist</h2><p>' + scope +
-    ' · ' + (e.Accounts ? "Per-account reconciliation" : "Combined reconciliation") + '</p><div class="kpis">' +
-    metric("Book balance", balance.book_balance_cents) + metric("Actual balance", balance.actual_closing_cents) +
-    metric("Difference", balance.difference_cents) + '</div><h3>Blocking checks</h3><div id="closing-checks" role="status">Checking current records…</div>' +
+    ' · ' + (e.Accounts ? "Per-account reconciliation" : "Combined reconciliation") + '</p>' +
+    '<div class="verdict" id="closing-verdict" hidden></div>' +
+    '<h3>Book balance, actual balance and difference</h3>' + reconciliation(balance) +
+    '<h3>Blocking checks</h3><div id="closing-checks" role="status">Checking current records…</div>' +
     '<h3>Registered evidence</h3><p>' + (files.length ? (files.length - missing.length) + " of " + files.length + " registered documents have all files." : "No documents registered.") +
-    '</p><h3>Open source questions</h3>' + (questions.length ? '<ul>' + questions.map(r => '<li>' + esc(r.Data.Label) + ' · ' +
-      esc(r.Data.Reference) + (writable ? ' <button type="button" class="secondary" data-edit="' + esc(r.ID) + '">Review question</button>' : '') + '</li>').join("") + '</ul>' : '<p>None recorded in this workspace.</p>') +
+    '</p><h3>Open source questions</h3>' + (questions.length ? '<ul>' + questions.map(r => '<li>' + own(r.Data.Label) + ' · ' +
+      own(r.Data.Reference) + (writable ? ' <button type="button" class="secondary" data-edit="' + esc(r.ID) + '">Review question</button>' : '') + '</li>').join("") + '</ul>' : '<p>None recorded in this workspace.</p>') +
     (writable ? '<button type="button" class="secondary" data-act="sourceQuestion">Record source question</button>' : '') +
     '<h3>Independent review</h3><p>No independent approval recorded.</p>' +
     (admin ? '<h3>Review package</h3><p>' + scope + '</p><label>Export period<select name="reportPeriod"><option value="">Entire workspace</option>' +
-      periods.map(r => '<option value="' + esc(r.ID) + '"' + (selected === r.ID ? ' selected' : '') + '>' + esc(r.Data.Label) + ' · ' + dat(r.Data.Date) + ' – ' + dat(r.Data.To) + '</option>').join("") +
-      '</select></label><div class="actions"><button type="button" data-act="evidence">Download review package</button></div>' : '') + '</section>';
+      periods.map(r => '<option translate="no" value="' + esc(r.ID) + '"' + (selected === r.ID ? ' selected' : '') + '>' + esc(r.Data.Label) + ' · ' + dat(r.Data.Date) + ' – ' + dat(r.Data.To) + '</option>').join("") +
+      '</select></label><div class="actions"><button type="button" class="secondary" data-act="evidence">Download review package</button></div>' : '') + '</section>';
 }
 
 export function closingIssues(issues, event, spaces, role) {
@@ -39,7 +86,7 @@ export function closingIssues(issues, event, spaces, role) {
     if (issue.Area === "annual-accounts") link = '<button type="button" class="secondary" data-act="yearBalances">Review accounts</button>';
     if (issue.Area === "events") {
       const open = spaces.filter(e => e.Year === event.Year && !e.General && !e.Closed);
-      if (open.length) link = open.map(e => '<button type="button" class="secondary" data-space="' + esc(e.ID) + '">' + esc(e.Name) + '</button>').join("");
+      if (open.length) link = open.map(e => '<button type="button" class="secondary" data-space="' + esc(e.ID) + '">' + own(e.Name) + '</button>').join("");
     }
     return '<li tabindex="-1" data-closing-issue="' + esc(issue.Message) + '">' + esc(issue.Message) + '<div class="actions">' + link + '</div></li>';
   }).join("") + '</ul>';
