@@ -16,7 +16,7 @@ import (
 
 // This command runs inside the worker container via an operator's Docker session.
 func runOperatorBackup(args []string) error {
-	usage := errors.New("Use operator-backup status, backup <local|s3>, or schedule <local|s3> <cron> <retention days>")
+	usage := errors.New("Use operator-backup status, backup <local|s3>, schedule <local|s3> <cron> <retention days>, or restore <local|s3> <archive name> RESTORE")
 	if len(args) == 0 {
 		return usage
 	}
@@ -36,6 +36,8 @@ func runOperatorBackup(args []string) error {
 				return usage
 			}
 			command.Cron, command.Days = args[2], days
+		case action == "restore" && len(args) == 4:
+			command.Name, command.Confirmation = args[2], args[3]
 		default:
 			return usage
 		}
@@ -52,7 +54,7 @@ func runOperatorBackup(args []string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Bonfire-Actor", "service/operator")
+	req.Header.Set("X-Bonfire-Actor", operatorActor)
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/run/bonfire-backup/worker.sock")
 	}}

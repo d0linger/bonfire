@@ -387,8 +387,12 @@ func operatorBackupsOnly() bool {
 	return os.Getenv("BONFIRE_BACKUP_OPERATOR_ONLY") == "true"
 }
 
+// operatorActor is the audit identity of commands sent from the host with
+// operator-backup. The app never sends it: it names the signed-in account.
+const operatorActor = "service/operator"
+
 func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error {
-	if operatorBackupsOnly() && (q.Action == "probe" || q.Action == "promote") {
+	if operatorBackupsOnly() && (q.Action == "probe" || q.Action == "promote" || q.Action == "restore") {
 		return errors.New("Restore requires the independent operator recovery procedure.")
 	}
 	b.mu.Lock()
@@ -427,6 +431,19 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error
 				return errors.New("Confirm the restore after a successful, recent test of this backup.")
 			}
 		}
+	case "restore":
+		// Verification and takeover in one job, for the operator on the host
+		// only. It also admits an archive of another installation, so that a
+		// rebuilt host can take over its backup.
+		if actor != operatorActor {
+			return errors.New("Unknown job.")
+		}
+		if !backupName.MatchString(q.Name) || (q.Target != "local" && q.Target != "s3") {
+			return errors.New("Select a backup file.")
+		}
+		if !confirmedRestore(q.Confirmation) {
+			return errors.New("restore needs the confirmation word")
+		}
 	default:
 		return errors.New("Unknown job.")
 	}
@@ -458,7 +475,7 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) error
 		return errors.New("Could not save the job status.")
 	}
 	prev := b.state.Probe
-	b.promoting = q.Action == "promote"
+	b.promoting = q.Action == "promote" || q.Action == "restore"
 	days := b.state.Schedules[q.Target].Days
 	b.jobs.Go(func() { b.run(q, actor, key, days, prev) })
 	return nil
@@ -494,7 +511,7 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 				return err
 			}
 			return b.prune(ctx, q.Target, days)
-		case "probe", "promote":
+		case "probe", "promote", "restore":
 			db, m, fingerprint, e := b.stage(ctx, q.Target, q.Name)
 			if e != nil {
 				return e
@@ -506,11 +523,13 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 					log.Print("Failed to remove temporary restore database")
 				}
 			}()
-			if q.Action == "promote" {
-				if pr.Hash != fingerprint {
+			if q.Action == "promote" || q.Action == "restore" {
+				// A browser restore takes over the file its test verified. An
+				// operator restore verified this very file a moment ago.
+				if q.Action == "promote" && pr.Hash != fingerprint {
 					return errors.New("The file has changed since verification.")
 				}
-				if err = b.promote(ctx, ctl, db, actor, m); err != nil {
+				if err = b.promote(ctx, ctl, db, actor, m, q.Action == "restore"); err != nil {
 					return err
 				}
 				result.Message = "Restore complete. Sign in again."
@@ -538,7 +557,7 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 	defer b.mu.Unlock()
 	// A live swap journaled its effective schedule receipts (recoverSwap);
 	// deliver them now instead of at the next tick.
-	if q.Action == "promote" {
+	if q.Action == "promote" || q.Action == "restore" {
 		if deliveryErr := b.deliverEffectiveSchedules(b.service); deliveryErr != nil {
 			log.Print("The effective backup schedules are not recorded yet; the worker retries")
 		}
@@ -556,7 +575,7 @@ func (b *backupWorker) run(q backupCommand, actor, key string, days int, pr *bac
 	if q.Action == "probe" {
 		b.state.Probe = receipt
 	}
-	if q.Action == "promote" && result.Outcome == "ok" {
+	if (q.Action == "promote" || q.Action == "restore") && result.Outcome == "ok" {
 		b.state.Probe = nil
 	}
 	b.state.Recent = append([]backupResult{result}, b.state.Recent...)

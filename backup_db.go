@@ -482,7 +482,10 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 	return os.Remove(path)
 }
 
-func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user string, m backupManifest) (result error) {
+// promote makes the staged database the live one. An archive of another
+// installation is admitted only for an operator's restore from the host
+// (anyInstallation): the browser path stays bound to this installation.
+func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user string, m backupManifest, anyInstallation bool) (result error) {
 	// An earlier promotion's journal may hold the only copy of its receipts:
 	// finish it first, and refuse this promotion while that fails. Only an
 	// existing journal is reported as an earlier restore; any other failure
@@ -506,7 +509,7 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if err != nil {
 		return err
 	}
-	if m.Installation == "" || m.Installation != lineage {
+	if m.Installation == "" || (!anyInstallation && m.Installation != lineage) {
 		return errors.New("This backup belongs to another installation or uses a legacy format. Restore is blocked.")
 	}
 	dest, err := b.connect(ctx, stage)

@@ -35,6 +35,9 @@ jobs:
         run: |
           ./ops/init.ps1
           ./ops/test-backup-upgrade.ps1 -PreviousSource (Join-Path $env:RUNNER_TEMP 'bonfire-schema21')
+      - name: Take over a lost installation's archive on a rebuilt host
+        shell: pwsh
+        run: ./ops/accept-host-restore.ps1
       - name: Scheduled online acceptance
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: pwsh
