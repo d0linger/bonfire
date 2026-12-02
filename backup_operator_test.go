@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// statusSequence answers each status request with the next worker state.
+type statusSequence struct {
+	states []map[string]any
+	seen   int
+}
+
+func (s *statusSequence) RoundTrip(r *http.Request) (*http.Response, error) {
+	state := s.states[min(s.seen, len(s.states)-1)]
+	s.seen++
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	if r.Header.Get("X-Bonfire-Actor") != operatorActor {
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader("no actor"))}, nil
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+}
+
+func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
+	const job = "THISJOB"
+	now := time.Now().UTC()
+	earlier := backupResult{Job: "EARLIER", Action: "restore", At: now.Add(-time.Hour), Outcome: "ok", Message: "an earlier restore"}
+	result := func(outcome, message string) backupResult {
+		return backupResult{Job: job, Action: "restore", At: now, Outcome: outcome, Message: message}
+	}
+	for _, tc := range []struct {
+		label  string
+		states []map[string]any
+		fails  bool
+		polls  int
+	}{
+		// An earlier restore in the history is not this one's result.
+		{"success after the job ran", []map[string]any{
+			{"active": false, "recent": []backupResult{earlier}},
+			{"active": true, "recent": []backupResult{earlier}},
+			{"active": false, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+		}, false, 3},
+		// Another restore that started after this command and finished first
+		// does not stand in for this one.
+		{"another restore that finished first", []map[string]any{
+			{"active": true, "recent": []backupResult{
+				{Job: "OTHER", Action: "restore", At: now.Add(time.Second), Outcome: "ok", Message: "someone else's"},
+			}},
+			{"active": false, "recent": []backupResult{
+				result("failed", "this one"),
+				{Job: "OTHER", Action: "restore", At: now.Add(time.Second), Outcome: "ok", Message: "someone else's"},
+			}},
+		}, true, 2},
+		// A scheduled backup that starts right after the restore does not hide its result.
+		{"its result while another job runs", []map[string]any{
+			{"active": true, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+		}, false, 1},
+		// A newer job pushes the result down the list without hiding it.
+		{"its result below a newer backup", []map[string]any{
+			{"active": false, "recent": []backupResult{
+				{Job: "LATER", Action: "backup", At: now.Add(time.Minute), Outcome: "ok"},
+				result("ok", "Restore complete."),
+			}},
+		}, false, 1},
+		{"failure is reported", []map[string]any{
+			{"active": false, "recent": []backupResult{result("failed", "pg_restore failed")}},
+		}, true, 1},
+		{"a live restore with pending bookkeeping is not success", []map[string]any{
+			{"active": false, "recent": []backupResult{result("warning", "pending")}},
+		}, true, 1},
+		{"no result in time", []map[string]any{
+			{"active": true, "recent": []backupResult{earlier}},
+		}, true, 0},
+	} {
+		sequence := &statusSequence{states: tc.states}
+		// A paused test process must not run out of time before the answer that
+		// settles the case. Only the timeout case gives up at its first unmatched answer.
+		limit := time.Minute
+		if tc.polls == 0 {
+			limit = 0
+		}
+		err := waitForOperatorRestore(sequence, job, time.Millisecond, limit)
+		if (err != nil) != tc.fails {
+			t.Errorf("%s: %v", tc.label, err)
+		}
+		if tc.polls > 0 && sequence.seen != tc.polls {
+			t.Errorf("%s: %d status requests, want %d", tc.label, sequence.seen, tc.polls)
+		}
+	}
+}

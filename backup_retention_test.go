@@ -120,6 +120,8 @@ func TestBackupCommandsRejectUnverifiedOperations(t *testing.T) {
 		{Action: "probe", Target: "local", Name: "unselected"},
 		{Action: "promote", Target: "local", Name: name, Confirmation: "RESTORE"},
 		{Action: "backup", Target: "s3"},
+		// Without the operator's identity a one-step restore is no job at all.
+		{Action: "restore", Target: "local", Name: name, Confirmation: "RESTORE"},
 		{Action: "unknown"},
 	}
 	for _, command := range commands {
@@ -133,6 +135,27 @@ func TestBackupCommandsRejectUnverifiedOperations(t *testing.T) {
 			t.Errorf("unexpected state for %+v: %d", command, out.Code)
 		}
 	}
+	// The operator on the host restores a named archive of the local volume
+	// or of S3, with the confirmation word, and never in operator-only mode.
+	restore := backupCommand{Action: "restore", Target: "local", Name: name, Confirmation: "RESTORE"}
+	for _, command := range []backupCommand{
+		{Action: "restore", Target: "upload", Name: name, Confirmation: "RESTORE"},
+		{Action: "restore", Target: "local", Name: "unselected", Confirmation: "RESTORE"},
+		{Action: "restore", Target: "local", Name: name},
+		{Action: "restore", Target: "s3", Name: name, Confirmation: "RESTORE"},
+	} {
+		if err := b.start(command, operatorActor); err == nil || b.active || b.promoting {
+			t.Errorf("operator restore accepted %+v", command)
+		}
+	}
+	if err := b.start(restore, "leitung"); err == nil || b.active {
+		t.Fatal("an account restored without a test of the archive")
+	}
+	t.Setenv("BONFIRE_BACKUP_OPERATOR_ONLY", "true")
+	if err := b.start(restore, operatorActor); err == nil || b.active {
+		t.Fatal("operator-only mode restored into the production database")
+	}
+	t.Setenv("BONFIRE_BACKUP_OPERATOR_ONLY", "")
 	b.state.Probe = &backupReceipt{At: time.Now().Add(-2 * time.Hour), Name: name, Target: "local", Manifest: backupManifest{Installation: "test"}}
 	if err := b.start(backupCommand{Action: "promote", Name: name, Target: "local", Confirmation: "RESTORE"}, "test"); err == nil {
 		t.Fatal("expired probe permitted restore")

@@ -23,6 +23,7 @@ const actions = {
   backup: "Backup",
   probe: "Restore test",
   promote: "Restore",
+  restore: "Restore from the host",
   test: "S3 connection test",
 };
 const button = (act, label, primary = false) =>

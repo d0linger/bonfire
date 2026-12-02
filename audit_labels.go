@@ -43,7 +43,7 @@ var auditLabels = func() map[string]string {
 	for de, en := range map[string]string{"Geprüft": "Reviewed", "Exportiert": "Exported", "Übermittelt": "Submitted", "Bestätigt": "Confirmed", "Korrektur": "Correction"} {
 		labels["Spendenprüflauf · "+de] = "Donation review · " + en
 	}
-	for _, action := range []string{"backup", "probe", "promote", "test"} {
+	for _, action := range []string{"backup", "probe", "promote", "restore", "test"} {
 		labels["Backup · Gestartet "+action] = "Backup · started " + action
 	}
 	return labels

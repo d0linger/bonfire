@@ -4,9 +4,12 @@ on:
     branches: [dev, main]
   pull_request:
   workflow_dispatch:
+# Each commit on main runs on its own: a run that may be promoting release
+# images, or waiting for the release approval, is neither cancelled nor in the
+# way of the next commit's checks. Pull requests and dev cancel superseded runs.
 concurrency:
-  group: bonfire-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: bonfire-ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
@@ -134,3 +137,15 @@ jobs:
     steps:
       - name: Require every prerequisite to pass
         run: jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOB_RESULTS"
+  # A commit on main is published only after every required check has passed.
+  images:
+    name: Release images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [gate]
+    uses: $/.github/workflows/release-candidate.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      checks: read

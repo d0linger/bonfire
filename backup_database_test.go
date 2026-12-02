@@ -153,12 +153,13 @@ func (f *transactionFixture) checkBackupDB() {
 			t.Fatalf("superseded candidate survived: %v", err)
 		}
 		before := f.value("SELECT count(*)::text FROM pg_database WHERE datname LIKE 'bf_probe_%'")
-		err := w.start(backupCommand{Action: "probe", Target: "upload", Name: second}, "leitung")
+		job, err := w.startIfDue(backupCommand{Action: "probe", Target: "upload", Name: second}, "leitung", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		w.jobs.Wait()
-		if w.active || w.state.Probe != nil || len(w.state.Recent) != 1 || w.state.Recent[0].Outcome != "failed" || !w.state.Last["probe"].LastSuccess.Equal(last) {
+		// The result carries the identifier the worker issued when it accepted the job.
+		if w.active || w.state.Probe != nil || len(w.state.Recent) != 1 || job == "" || w.state.Recent[0].Job != job || w.state.Recent[0].Outcome != "failed" || !w.state.Last["probe"].LastSuccess.Equal(last) {
 			t.Fatalf("bad state after failed recovery: %+v", w.state)
 		}
 		after := f.value("SELECT count(*)::text FROM pg_database WHERE datname LIKE 'bf_probe_%'")
@@ -182,6 +183,7 @@ func (f *transactionFixture) checkBackupDB() {
 			{"malformed command", "{", f.cookie, 400},
 			{"missing confirmation", `{"action":"promote","password":"test"}`, f.cookie, 422},
 			{"missing password", `{"action":"promote","confirmation":"RESTORE"}`, f.cookie, 422},
+			{"operator restore from a browser", `{"action":"restore","target":"local","name":"bonfire-20260101T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dump.enc","confirmation":"RESTORE"}`, f.cookie, 403},
 			{"unavailable worker", `{"action":"backup","target":"local"}`, f.cookie, 503},
 		} {
 			r := httptest.NewRequest("POST", "/api/admin/backup", strings.NewReader(tc.body))
@@ -343,7 +345,7 @@ func (f *transactionFixture) checkBackupDB() {
 		t.Fatal(err)
 	}
 	// It is refused as blocked, never reported as the requested restore being live.
-	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}); !errors.Is(err, errEarlierRestorePending) ||
+	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}, false); !errors.Is(err, errEarlierRestorePending) ||
 		errors.Is(err, errRestoredPending) || safeBackupError(err) != errEarlierRestorePending.Error() {
 		t.Fatalf("a promotion over an unresolved journal was not refused as blocked: %v", err)
 	}
@@ -354,9 +356,18 @@ func (f *transactionFixture) checkBackupDB() {
 	b := backupWorker{db: cfg}
 	for _, manifest := range []backupManifest{{}, {Installation: "unrelated installation"}} {
 		// A nonexistent candidate must never even be opened for a different installation.
-		err := b.promote(ctx, frozen, "unselected_restore_candidate", "test", manifest)
+		err := b.promote(ctx, frozen, "unselected_restore_candidate", "test", manifest, false)
 		if err == nil || !strings.Contains(err.Error(), "installation") {
 			t.Fatalf("foreign or legacy backup reached promotion: %v", err)
 		}
+	}
+	// An operator's restore from the host admits another installation's
+	// archive, but never one without an installation in its manifest. The
+	// candidate does not exist, so the admitted call stops at the next step.
+	if err := b.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}, true); err == nil || !strings.Contains(err.Error(), "installation") {
+		t.Fatalf("a legacy backup reached an operator restore: %v", err)
+	}
+	if err := b.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{Installation: "unrelated installation"}, true); err == nil || strings.Contains(err.Error(), "installation") {
+		t.Fatalf("an operator restore refused another installation's archive: %v", err)
 	}
 }
