@@ -138,7 +138,7 @@ jobs:
   images:
     name: Release images
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: gate
+    needs: [gate]
     uses: $/.github/workflows/release-candidate.yml
     permissions:
       contents: read
