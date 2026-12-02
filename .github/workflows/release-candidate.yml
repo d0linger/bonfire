@@ -141,6 +141,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
+    # One promotion at a time, so no run moves tags while another checks main.
+    # GitHub keeps one pending run per group (queue: max would keep all, but
+    # actionlint 1.7.12 rejects it): if an older commit's promotion replaces
+    # a newer one waiting here, the older one stops at the check below and
+    # says so, and a manual run on main promotes the newest commit.
     concurrency:
       group: bonfire-release-promotion
       cancel-in-progress: false
@@ -167,7 +172,7 @@ jobs:
           # A slow run must not move the tags back after a newer commit was published.
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
           if [[ $current != "$GITHUB_SHA" ]]; then
-            echo "main has moved on; this run does not promote."
+            echo "main has moved on to $current; this run does not promote. If no promotion of $current follows, run this workflow on main."
             exit 1
           fi
           declare -A digest=([app]="$APP_DIGEST" [backup-worker]="$WORKER_DIGEST")
