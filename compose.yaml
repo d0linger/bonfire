@@ -76,11 +76,14 @@ services:
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
     healthcheck:
-      # Healthy once the worker serves and has migrated the database.
+      # Healthy once the worker serves and has migrated the database. The start
+      # period matches the 15 minutes one migration attempt may take; the first
+      # successful probe ends it.
       test: ["CMD", "/app/bonfire", "operator-backup", "ready"]
       interval: 5s
       timeout: 5s
-      retries: 60
+      start_period: 15m
+      retries: 12
 volumes:
   data:
   backups:
