@@ -94,6 +94,9 @@ func newTxFixture(t *testing.T) *transactionFixture {
 	if err != nil || n == 0 {
 		t.Fatal("Invalid disposable database port")
 	}
+	// The document renderer is built at the repository root, as it sits in
+	// the image's working directory; the app starts it from there.
+	t.Chdir("..")
 	cfg, err := pgxpool.ParseConfig("postgres://postgres@127.0.0.1/bonfire_tx_tests?sslmode=disable")
 	if err != nil {
 		t.Fatal(err)

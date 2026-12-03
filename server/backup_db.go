@@ -292,12 +292,12 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 	if err = restored.QueryRow(ctx, "SELECT max(version) FROM migrations").Scan(&v); err != nil {
 		return "", m, "", err
 	}
-	files, err := migrations.ReadDir("migrations")
+	files, err := migrations.ReadDir(".")
 	if err != nil || v < 21 || v > len(files) {
 		return "", m, "", errors.New("Schema version mismatch. Test the restore with a matching BONFIRE version.")
 	}
 	for i := 1; i <= v; i++ {
-		raw, err := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", i))
+		raw, err := migrations.ReadFile(fmt.Sprintf("%03d.sql", i))
 		if err != nil {
 			return "", m, "", err
 		}
@@ -329,7 +329,7 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 	}
 	if v < len(files) {
 		for version := v + 1; version <= len(files); version++ {
-			if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("migrations/%03d.sql", version)); err != nil {
+			if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("%03d.sql", version)); err != nil {
 				return "", m, "", err
 			}
 		}

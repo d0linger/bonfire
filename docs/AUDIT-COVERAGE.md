@@ -1,6 +1,6 @@
 # Change-audit coverage
 
-This inventory traces the server writes reachable from the BONFIRE interface at commit `a1e535a`, before the field-diff migration. A route can change several entities in one transaction. Popups, imports and bulk operations share the same write paths as their single-record counterparts.
+This inventory traces the server writes reachable from the BONFIRE interface at commit `a1e535a`, before the field-diff migration. A route can change several entities in one transaction. Popups, imports and bulk operations share the same write paths as their single-record counterparts. The Go files named below are in `server/`.
 
 ## Baseline and required coverage
 

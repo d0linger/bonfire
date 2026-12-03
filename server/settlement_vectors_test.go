@@ -11,7 +11,7 @@ func TestSettlementVectors(t *testing.T) {
 		Name                                                                                                       string
 		Opening, Closing, Supply, Skim, Expense, Returned, Donation, Refund, Deposit, DepositReturn, Unbooked, Net int64
 	}
-	raw, err := os.ReadFile("tests/settlement-vectors.json")
+	raw, err := os.ReadFile("../tests/settlement-vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}

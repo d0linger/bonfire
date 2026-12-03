@@ -3,7 +3,7 @@
 check: lint test test-integration test-security
 
 lint:
-	@test -z "$$(gofmt -l *.go)" || { gofmt -l *.go; exit 1; }
+	@test -z "$$(gofmt -l server migrations)" || { gofmt -l server migrations; exit 1; }
 	go vet ./...
 	npm run lint
 

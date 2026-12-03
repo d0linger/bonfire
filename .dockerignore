@@ -7,6 +7,10 @@
 !web/**
 !go.mod
 !go.sum
-!*.go
+!server/
+server/**
+!server/*.go
 !migrations/
+migrations/**
+!migrations/*.go
 !migrations/*.sql

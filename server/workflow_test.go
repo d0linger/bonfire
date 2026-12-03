@@ -20,7 +20,7 @@ func TestRequiredJobs(t *testing.T) {
 			Env   map[string]string
 		}
 	}
-	raw, err := os.ReadFile(".github/workflows/test.yml")
+	raw, err := os.ReadFile("../.github/workflows/test.yml")
 	if err != nil {
 		t.Fatal(err)
 	}

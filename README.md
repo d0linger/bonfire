@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-    <img src="assets/readme/hero-light.svg" width="100%" alt="BONFIRE: cashbook, events, cash wallets, donations and sponsorships for a volunteer fire brigade. Beside it, the book balance and the net results of three events, with invented demo figures.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.svg">
+    <img src="docs/readme/hero-light.svg" width="100%" alt="BONFIRE: cashbook, events, cash wallets, donations and sponsorships for a volunteer fire brigade. Beside it, the book balance and the net results of three events, with invented demo figures.">
   </picture>
 </p>
 
@@ -52,8 +52,8 @@ with a Go server and PostgreSQL.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/wallets-dark.svg">
-    <img src="assets/readme/wallets-light.svg" width="100%" alt="Four steps: wallet list, opening count, top-ups, event settlement. Every settlement line shows its sources and the cashbook holds each actual receipt once.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/wallets-dark.svg">
+    <img src="docs/readme/wallets-light.svg" width="100%" alt="Four steps: wallet list, opening count, top-ups, event settlement. Every settlement line shows its sources and the cashbook holds each actual receipt once.">
   </picture>
 </p>
 
@@ -227,6 +227,18 @@ make test-integration
 
 Use the Go toolchain from `go.mod`, Node.js 22, PowerShell and Docker. The
 integration suite provisions and removes its own disposable stack.
+
+| Folder | Contents |
+|---|---|
+| `server/` | Go service, backup worker and operator command |
+| `migrations/` | SQL schema steps, which the service embeds and applies in order |
+| `web/` | Browser application, styles and document renderers |
+| `tests/` | Browser, API and domain tests and the vectors shared with the Go tests |
+| `ops/` | Setup, acceptance, backup, recovery and coverage scripts |
+| `docs/` | Operator and administrator guides, README images in `docs/readme/` |
+
+`compose.yaml` starts the local stack; the other `compose.*.yaml` files are its
+overlays for monitoring, operator-only backups and recovery rehearsals.
 [Test strategy](docs/testing.md) · [Reference comparison](docs/reference-reuse.md)
 
 ## CI and releases

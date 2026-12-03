@@ -10,6 +10,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { parse } from "acorn";
 
 const root = new URL("../", import.meta.url);
+const serverRoot = new URL("server/", root);
 const webRoot = new URL("web/", root);
 // These modules only build documents and data files. Their strings are not interface text.
 const documentModules = new Set([
@@ -234,8 +235,8 @@ export async function catalogue() {
     if (name.endsWith(".js") && !documentModules.has(name)) readModule(found, name, await readFile(new URL(name, webRoot), "utf8"));
     if (name === "index.html") addTemplate(found, await readFile(new URL(name, webRoot), "utf8"), name);
   }
-  for (const name of (await readdir(root)).sort()) {
-    if (name.endsWith(".go") && !name.endsWith("_test.go")) readServer(found, name, await readFile(new URL(name, root), "utf8"));
+  for (const name of (await readdir(serverRoot)).sort()) {
+    if (name.endsWith(".go") && !name.endsWith("_test.go")) readServer(found, name, await readFile(new URL(name, serverRoot), "utf8"));
   }
   return new Map([...found].sort(([a], [b]) => a.localeCompare(b, "en")));
 }
