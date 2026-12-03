@@ -42,12 +42,12 @@ The worker reports healthy only once it has migrated the database, so `--wait` f
 ```sh
 docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
   docker compose -f compose.yaml -f compose.monitoring.yaml up -d --no-deps --force-recreate backup &&
-  until docker compose -f compose.yaml -f compose.monitoring.yaml exec -T backup /app/bonfire operator-backup status > /dev/null; do sleep 2; done &&
+  timeout 120 sh -c 'until docker compose -f compose.yaml -f compose.monitoring.yaml exec -T backup /app/bonfire operator-backup status > /dev/null; do sleep 2; done' &&
   docker compose -f compose.yaml -f compose.monitoring.yaml exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE &&
   docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --wait
 ```
 
-The worker retries the migration in the background; while an attempt runs it refuses the restore as another active job, and the chain stops before the last command. Run the restore command again and, once it has succeeded, the last command. After the restore, the next attempt migrates the restored database, the worker turns healthy and the last command starts the app.
+If the worker does not answer within two minutes, the chain stops with the app stopped; `docker compose logs backup` says why it did not start. The worker retries the migration in the background; while an attempt runs it refuses the restore as another active job, and the chain stops before the last command. Run the restore command again and, once it has succeeded, the last command. After the restore, the next attempt migrates the restored database, the worker turns healthy and the last command starts the app.
 
 If the live database cannot record the job either, the worker refuses the restore. Take the archive over into a new installation then, as described for a rebuilt host below.
 
