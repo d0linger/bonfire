@@ -37,7 +37,7 @@ docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
 
 If the restore fails, the chain stops with the app stopped. Read `operator-backup status` and the worker's log before you start anything again.
 
-The worker reports healthy only once it has migrated the database, so `--wait` fails while it cannot migrate the live one (its log says why). It still accepts a restore then. Start it without `--wait` and restore as soon as it answers:
+The worker reports healthy only once it has migrated the database, so `--wait` fails while it cannot migrate the live one (its log says why). It still accepts a restore then, provided the live database can record the job: the worker writes an audit entry there before every job. Start it without `--wait` and restore as soon as it answers:
 
 ```sh
 docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
@@ -48,6 +48,8 @@ docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
 ```
 
 The worker retries the migration in the background; while an attempt runs it refuses the restore as another active job, and the chain stops. Run the restore again. After the restore, the next attempt migrates the restored database, the worker turns healthy and the last command starts the app.
+
+If the live database cannot record the job either, the worker refuses the restore. Take the archive over into a new installation then, as described for a rebuilt host below.
 
 Use `s3` for an archive in the configured bucket. The job decrypts the archive with the worker's key, restores it into a separate database, checks migrations and financial records against the manifest and upgrades an older schema. It then switches the databases as a restore from the browser does: all sessions end, the displaced database stays as `bf_rollback_…`, and the audit history of the restored database records the takeover by `service/operator`. The command waits until the job has finished, prints its result and exits with an error if the restore did not complete, so the next command never restarts the app or the worker while the restore runs. `status` lists the result under `recent` as well.
 
