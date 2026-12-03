@@ -28,7 +28,7 @@ jobs:
       - name: Fuzz denominations, posting dates and online request decoding
         run: |
           for target in FuzzCashPieces FuzzPostingDate FuzzOnlineRequest; do
-            go test -run='^$' -fuzz="^$target$" -fuzztime=45s
+            go test -run='^$' -fuzz="^$target$" -fuzztime=45s ./server
           done
       - run: git worktree add --detach "$RUNNER_TEMP/bonfire-schema21" c6ab58bc5851f1500ab0be667bb0418842d237f0
       - shell: pwsh

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,10 +26,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
+
+	schema "github.com/d0linger/bonfire/migrations"
 )
 
-//go:embed migrations/*.sql
-var migrations embed.FS
+// The schema steps, named like 001.sql.
+var migrations = schema.Files
 
 type app struct {
 	totp              totpStorage
@@ -539,7 +540,7 @@ func migrateDatabase(ctx context.Context, db *pgxpool.Pool) error {
 // requireCurrentSchema keeps the app from serving a database this build has
 // not migrated, such as one the backup worker has not reached yet.
 func requireCurrentSchema(ctx context.Context, db *pgxpool.Pool) error {
-	files, err := migrations.ReadDir("migrations")
+	files, err := migrations.ReadDir(".")
 	if err != nil {
 		return err
 	}
@@ -569,7 +570,7 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 	if _, err = tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS migrations(version int PRIMARY KEY, digest text NOT NULL)"); err != nil {
 		return err
 	}
-	sql, _ := migrations.ReadFile("migrations/001.sql")
+	sql, _ := migrations.ReadFile("001.sql")
 	sum := migrationHash(sql, false)
 	var saved string
 	err = tx.QueryRow(ctx, "SELECT digest FROM migrations WHERE version=1").Scan(&saved)
@@ -594,7 +595,7 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 	} else if err != nil || (saved != sum && saved != migrationHash(sql, true)) {
 		return errors.New("The migration state could not be verified.")
 	}
-	upgrade, _ := migrations.ReadFile("migrations/002.sql")
+	upgrade, _ := migrations.ReadFile("002.sql")
 	checksum := migrationHash(upgrade, false)
 	err = tx.QueryRow(ctx, "SELECT digest FROM migrations WHERE version=2").Scan(&saved)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -607,57 +608,57 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 	} else if err != nil || (saved != checksum && saved != migrationHash(upgrade, true)) {
 		return errors.New("Migration 2 does not match.")
 	}
-	if err = applyUpgrade(ctx, tx, 3, "migrations/003.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 3, "003.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 4, "migrations/004.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 4, "004.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 5, "migrations/005.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 5, "005.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 6, "migrations/006.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 6, "006.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 7, "migrations/007.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 7, "007.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 8, "migrations/008.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 8, "008.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 9, "migrations/009.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 9, "009.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 10, "migrations/010.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 10, "010.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 11, "migrations/011.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 11, "011.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 12, "migrations/012.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 12, "012.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 13, "migrations/013.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 13, "013.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 14, "migrations/014.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 14, "014.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 15, "migrations/015.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 15, "015.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 16, "migrations/016.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 16, "016.sql"); err != nil {
 		return err
 	}
-	if err = applyUpgrade(ctx, tx, 17, "migrations/017.sql"); err != nil {
+	if err = applyUpgrade(ctx, tx, 17, "017.sql"); err != nil {
 		return err
 	}
-	files, err := migrations.ReadDir("migrations")
+	files, err := migrations.ReadDir(".")
 	if err != nil {
 		return err
 	}
 	for version := 18; version <= len(files); version++ {
-		if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("migrations/%03d.sql", version)); err != nil {
+		if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("%03d.sql", version)); err != nil {
 			return err
 		}
 	}

@@ -7,7 +7,7 @@ import (
 )
 
 func TestCashVectors(t *testing.T) {
-	raw, err := os.ReadFile("tests/cash-vectors.json")
+	raw, err := os.ReadFile("../tests/cash-vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}

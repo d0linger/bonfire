@@ -37,7 +37,7 @@
 "FIN-01";"Exakte gemeinsame Rechenregeln";"TEILSTAND";"Go- und JS-Tests zu Cent und Stückelung. Vollständige Rundungsmatrix offen"
 "FIN-02";"Durchgängiges Journal";"TEILSTAND";"tests/accounts.mjs, tests/attachments.mjs und tests/domain.test.mjs prüfen gemeinsames Journal, Fachbezug, kombinierte Filter und Berichtigung. Durchgehender Vergleich aller Felder von Eingabe bis Prüfexport offen."
 "FIN-03";"Kontenoption ausgeschaltet";"TEILSTAND";"Gesamtabschluss ohne Konten in tests/accounts.mjs"
-"FIN-04";"Kontenoption eingeschaltet";"GEPRÜFT";"tests/account-mode.mjs und sync_test.go prüfen Pflichtkonten, Quelle/Ziel, historische Lücken, nachträgliche begründete Zuordnung und Sperre vor Einzelkontoabschluss."
+"FIN-04";"Kontenoption eingeschaltet";"GEPRÜFT";"tests/account-mode.mjs und server/sync_test.go prüfen Pflichtkonten, Quelle/Ziel, historische Lücken, nachträgliche begründete Zuordnung und Sperre vor Einzelkontoabschluss."
 "FIN-05";"Moduswechsel mit Historie";"GEPRÜFT";"tests/account-mode.mjs prüft Aktivierung nach früheren unzugeordneten Buchungen, Kontoklärung bei Offlineeingang, Deaktivierung mit erhaltenem Konto und die Abschlussblockade bis zur begründeten Berichtigung."
 "FIN-06";"Interner Transfer";"GEPRÜFT";"Go-Test Umbuchung mit unveränderter Gesamtsumme"
 "FIN-07";"Gebuchten Vorgang berichtigen";"GEPRÜFT";"tests/accounts.mjs prüft Berichtigung, Storno und Ersatz"

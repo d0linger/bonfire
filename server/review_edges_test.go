@@ -58,7 +58,7 @@ func TestLongLegacyCronStillRunsButCannotBeSubmitted(t *testing.T) {
 // The browser (web/evidence.js) checks the same vectors, so both name a
 // downloaded receipt identically.
 func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
-	raw, err := os.ReadFile("tests/evidence-name-vectors.json")
+	raw, err := os.ReadFile("../tests/evidence-name-vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestEvidenceFilenameMatchesDetectedType(t *testing.T) {
 // The browser (web/evidence.js attachmentNameFits) checks the same vectors,
 // so a name the server refuses is never queued offline.
 func TestAttachmentNameLimitMatchesBrowser(t *testing.T) {
-	raw, err := os.ReadFile("tests/attachment-name-vectors.json")
+	raw, err := os.ReadFile("../tests/attachment-name-vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}

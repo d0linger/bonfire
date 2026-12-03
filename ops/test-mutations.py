@@ -33,19 +33,19 @@ def main():
         run("git", "archive", "--format=zip", "-o", str(snapshot), "HEAD")
         with zipfile.ZipFile(snapshot) as archive:
             archive.extractall(root)
-        cash = root / "sync.go"
+        cash = root / "server" / "sync.go"
         replace_once(cash, "total += c * n", "total += c * n + 1")
-        expect_failure(["go", "test", "-count=1", "-run", "^TestCashVectors$", "."],
+        expect_failure(["go", "test", "-count=1", "-run", "^TestCashVectors$", "./server"],
                        "FAIL: TestCashVectors/R01", root)
         replace_once(cash, "total += c * n + 1", "total += c * n")
 
         workflow = root / ".github/workflows/test.yml"
         replace_once(workflow, "recovery, coverage]", "recovery]")
-        expect_failure(["go", "test", "-count=1", "-run", "^TestRequiredJobs$", "."],
+        expect_failure(["go", "test", "-count=1", "-run", "^TestRequiredJobs$", "./server"],
                        'Required check omits "coverage"', root)
         replace_once(workflow, "recovery]", "recovery, coverage]")
 
-        replace_once(root / "finance.go", "if err != nil || duplicate {", "if err != nil {")
+        replace_once(root / "server" / "finance.go", "if err != nil || duplicate {", "if err != nil {")
         env = os.environ.copy()
         env.update(COMPOSE_PROJECT_NAME="bonfire-mutant-" + secrets.token_hex(6),
                    BONFIRE_DISPOSABLE_TEST="1", COMPOSE_FILE="compose.yaml", BONFIRE_PORT="0",
