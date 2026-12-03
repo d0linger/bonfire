@@ -25,7 +25,7 @@ try {
   $env:BONFIRE_TEST_PGPASSWORD = $env:POSTGRES_PASSWORD
   $arguments = @('test','-count=1','-timeout=15m')
   if ($CoverProfile) { $arguments += @('-covermode=set',"-coverprofile=$CoverProfile") }
-  go @arguments .
+  go @arguments ./server
 } finally {
   if ($started) { docker rm --force --volumes $name | Out-Null }
   foreach ($key in $vars) { [Environment]::SetEnvironmentVariable($key,$original[$key],'Process') }

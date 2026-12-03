@@ -19,7 +19,7 @@ func TestLegacyReasonsMoveToProtectedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
-	migration, err := migrations.ReadFile("migrations/045.sql")
+	migration, err := migrations.ReadFile("045.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestMovedIncidentReasonStaysLinkedInSnapshots(t *testing.T) {
 	}
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
 	f.event = ledger // auditReaderSession grants the reader this workspace
-	migration, err := migrations.ReadFile("migrations/045.sql")
+	migration, err := migrations.ReadFile("045.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

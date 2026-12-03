@@ -266,7 +266,7 @@ func (f *transactionFixture) checkBackupDB() {
 		// The receipt keeps the operational identity under each audit schema
 		// a restored database can have: none (up to 037), the 038 trigger, and
 		// the 041 namespaces. The schema pieces are the shipped migration SQL.
-		raw, err := migrations.ReadFile("migrations/038.sql")
+		raw, err := migrations.ReadFile("038.sql")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +276,7 @@ func (f *transactionFixture) checkBackupDB() {
 			t.Fatal("migration 038 no longer defines the audit normalization trigger")
 		}
 		normalize038 := string(raw[from:to]) + "EXECUTE FUNCTION audit_normalize_identity();"
-		namespaces041, err := migrations.ReadFile("migrations/041.sql")
+		namespaces041, err := migrations.ReadFile("041.sql")
 		if err != nil {
 			t.Fatal(err)
 		}

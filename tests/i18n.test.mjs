@@ -37,7 +37,7 @@ test("German wordings keep every inserted value and are never empty", () => {
 });
 
 test("the server's audit labels have German wordings", async () => {
-  const labels = [...(await read("../audit_labels.go")).matchAll(/"[^"\n]+":\s*"([^"\n]+)"/g)].map((match) => match[1]);
+  const labels = [...(await read("../server/audit_labels.go")).matchAll(/"[^"\n]+":\s*"([^"\n]+)"/g)].map((match) => match[1]);
   assert.ok(labels.length > 60, "The audit labels were not found.");
   for (const action of ["backup", "probe", "promote", "test"]) labels.push("Backup · started " + action);
   const missing = labels.flatMap((label) => label.split(" · ")).filter((part) => !Object.hasOwn(german, part));

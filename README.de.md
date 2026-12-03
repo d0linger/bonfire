@@ -117,6 +117,17 @@ npx playwright install chromium
 ./ops/accept-online.ps1
 ```
 
+| Ordner | Inhalt |
+|---|---|
+| `server/` | Go-Dienst, Backup-Worker und Betreiberbefehl |
+| `migrations/` | SQL-Schritte des Schemas, die der Dienst einbettet und der Reihe nach anwendet |
+| `web/` | Browseranwendung, Gestaltung und Dokumentrenderer |
+| `tests/` | Browser-, API- und Fachtests sowie die mit den Go-Tests geteilten Prüfvektoren |
+| `ops/` | Einrichtung, Abnahme, Sicherung, Wiederherstellung und Abdeckung |
+| `docs/` | Betriebs- und Verwaltungsanleitungen, README-Bilder in `docs/readme/` |
+
+`compose.yaml` startet die lokale Umgebung; die übrigen `compose.*.yaml` ergänzen sie um Monitoring, reine Betreibersicherung und Wiederherstellungsübungen.
+
 [Teststrategie](docs/testing.md) · [Referenzvergleich](docs/reference-reuse.md) · [Offline derzeit deaktiviert; Spezifikation offen](docs/offline-backlog.md) · [Issues](https://github.com/d0linger/bonfire/issues) · [Releases](https://github.com/d0linger/bonfire/releases)
 
 ## Betrieb, Aktualisierung und Sicherung
