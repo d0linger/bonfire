@@ -150,7 +150,9 @@ worker migrates the database when it starts, and the app waits until it
 reports healthy; the HTTP service uses the separate `bonfire_runtime` role. On
 an existing installation, keep the original credentials and volumes; an older
 installation keeps the stopped container of the former `migrate` service until
-`docker compose up -d --wait --remove-orphans` removes it.
+`docker compose up -d --wait --remove-orphans` removes it. Pass the same `-f`
+files the installation runs with, or Compose also removes the containers of
+overlays such as monitoring.
 
 First steps:
 
