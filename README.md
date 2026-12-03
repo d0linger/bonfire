@@ -145,10 +145,12 @@ docker compose up -d --build --wait
 ```
 
 Open [localhost:8137](http://localhost:8137) and sign in as `leitung` with the
-generated `BONFIRE_ADMIN_PASSWORD` from the local `.env` file. A one-shot
-migration service initialises the database; the HTTP service uses the separate
-`bonfire_runtime` role. On an existing installation, keep the original
-credentials and volumes.
+generated `BONFIRE_ADMIN_PASSWORD` from the local `.env` file. The backup
+worker migrates the database when it starts, and the app waits until it
+reports healthy; the HTTP service uses the separate `bonfire_runtime` role. On
+an existing installation, keep the original credentials and volumes; an older
+installation keeps the stopped container of the former `migrate` service until
+`docker compose up -d --wait --remove-orphans` removes it.
 
 First steps:
 
@@ -208,9 +210,9 @@ Most operator guides are in German, as is the
 ## Architecture and development
 
 The browser sends authenticated requests to a Go service that uses pgx and
-PostgreSQL. Database migrations run before the app starts. The web build bundles
-local assets and the PDF/DOCX renderers, and a separate backup worker runs the
-PostgreSQL client tools.
+PostgreSQL. The web build bundles local assets and the PDF/DOCX renderers. A
+separate backup worker runs the PostgreSQL client tools and, when it starts,
+the database migrations; the app starts only after them.
 
 ```sh
 npm ci
