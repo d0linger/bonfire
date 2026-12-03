@@ -544,7 +544,14 @@ func requireCurrentSchema(ctx context.Context, db *pgxpool.Pool) error {
 		return err
 	}
 	var version int
-	if err = db.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM migrations").Scan(&version); err != nil || version != len(files) {
+	var refused *pgconn.PgError
+	switch err = db.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM migrations").Scan(&version); {
+	case errors.As(err, &refused):
+		// Only the code: PostgreSQL's message can quote stored values.
+		return fmt.Errorf("The database refused reading the schema version (SQLSTATE %s).", refused.Code)
+	case err != nil:
+		return errors.New("The schema version could not be read from the database.")
+	case version != len(files):
 		return fmt.Errorf("The database is not at schema version %d. The backup worker migrates it when it starts; start the worker first.", len(files))
 	}
 	return nil

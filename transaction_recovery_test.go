@@ -563,6 +563,17 @@ func (f *transactionFixture) checkAppStart() {
 	if err := requireCurrentSchema(ctx, f.app.db); err != nil {
 		f.t.Fatalf("The app refused the restored schema: %v", err)
 	}
+	// A refused read is reported as such, not as a schema to migrate.
+	if _, err := f.owner.Exec(ctx, "REVOKE SELECT ON migrations FROM bonfire_runtime"); err != nil {
+		f.t.Fatal(err)
+	}
+	refused := requireCurrentSchema(ctx, f.app.db)
+	if _, err := f.owner.Exec(ctx, "GRANT SELECT ON migrations TO bonfire_runtime"); err != nil {
+		f.t.Fatal(err)
+	}
+	if refused == nil || refused.Error() != "The database refused reading the schema version (SQLSTATE 42501)." {
+		f.t.Fatalf("A refused schema read was reported as %v", refused)
+	}
 
 	const seed = "JBSWY3DPEHPK3PXP"
 	account := uuid()

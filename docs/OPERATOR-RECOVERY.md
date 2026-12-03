@@ -47,7 +47,7 @@ docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
   docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --wait
 ```
 
-The worker retries the migration in the background; while an attempt runs it refuses the restore as another active job, and the chain stops. Run the restore again. After the restore, the next attempt migrates the restored database, the worker turns healthy and the last command starts the app.
+The worker retries the migration in the background; while an attempt runs it refuses the restore as another active job, and the chain stops before the last command. Run the restore command again and, once it has succeeded, the last command. After the restore, the next attempt migrates the restored database, the worker turns healthy and the last command starts the app.
 
 If the live database cannot record the job either, the worker refuses the restore. Take the archive over into a new installation then, as described for a rebuilt host below.
 
