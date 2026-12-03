@@ -107,10 +107,8 @@ func newTxFixture(t *testing.T) *transactionFixture {
 	t.Cleanup(owner.Close)
 	t.Setenv("BONFIRE_ADMIN_PASSWORD", digestHex([]byte("synthetic transaction administrator:"+cfg.ConnConfig.Password)))
 	t.Setenv("BONFIRE_RUNTIME_PASSWORD", secret())
-	if err := initialize(t.Context(), owner); err != nil {
-		t.Fatal(err)
-	}
-	if err := configureRuntime(t.Context(), owner); err != nil {
+	// What the backup worker runs when it starts.
+	if err := migrateDatabase(t.Context(), owner); err != nil {
 		t.Fatal(err)
 	}
 	runtime := cfg.Copy()
@@ -285,6 +283,7 @@ func TestTransactionalRecovery(t *testing.T) {
 	f.checkBackupDB()
 	f.checkSelfService()
 	f.checkExplanationsConfined()
+	f.checkAppStart()
 }
 
 // Explanations recorded for decisions exist only in the protected store: no
@@ -547,6 +546,47 @@ func (f *transactionFixture) checkHistoricalRecords(year, date string) {
 
 // Previously applied migrations are immutable. Refuse a database whose recorded
 // checksum differs, even when all later schema objects already exist.
+// checkAppStart covers what the app does at its start under its restricted
+// role: it serves only a database at its own schema, and it seals a seed
+// that is still stored in the clear.
+func (f *transactionFixture) checkAppStart() {
+	ctx := f.t.Context()
+	if err := requireCurrentSchema(ctx, f.app.db); err != nil {
+		f.t.Fatalf("The app refused the schema it was built for: %v", err)
+	}
+	latest := f.value("SELECT max(version)::text FROM migrations")
+	digest := f.value("DELETE FROM migrations WHERE version=$1::int RETURNING digest", latest)
+	if requireCurrentSchema(ctx, f.app.db) == nil {
+		f.t.Fatal("The app accepted a database one migration behind")
+	}
+	f.value("INSERT INTO migrations VALUES($1::int,$2) RETURNING version::text", latest, digest)
+	if err := requireCurrentSchema(ctx, f.app.db); err != nil {
+		f.t.Fatalf("The app refused the restored schema: %v", err)
+	}
+	// A refused read is reported as such, not as a schema to migrate.
+	if _, err := f.owner.Exec(ctx, "REVOKE SELECT ON migrations FROM bonfire_runtime"); err != nil {
+		f.t.Fatal(err)
+	}
+	refused := requireCurrentSchema(ctx, f.app.db)
+	if _, err := f.owner.Exec(ctx, "GRANT SELECT ON migrations TO bonfire_runtime"); err != nil {
+		f.t.Fatal(err)
+	}
+	if refused == nil || refused.Error() != "The database refused reading the schema version (SQLSTATE 42501)." {
+		f.t.Fatalf("A refused schema read was reported as %v", refused)
+	}
+
+	const seed = "JBSWY3DPEHPK3PXP"
+	account := uuid()
+	f.value("INSERT INTO users(name,password,role,otp_secret) VALUES($1,'unused','Read',$2) RETURNING name", account, seed)
+	if err := f.app.totp.verifyDatabase(ctx, f.app.db, true); err != nil {
+		f.t.Fatalf("The app could not seal a stored seed under its own role: %v", err)
+	}
+	stored := f.value("SELECT otp_secret FROM users WHERE name=$1", account)
+	if opened, err := f.app.totp.open(account, "active", stored); err != nil || opened != seed {
+		f.t.Fatalf("The sealed seed does not open: %v", err)
+	}
+}
+
 func (f *transactionFixture) checkMigrationIntegrity() {
 	ctx := f.t.Context()
 	rows, err := f.owner.Query(ctx, "SELECT version FROM migrations ORDER BY version")

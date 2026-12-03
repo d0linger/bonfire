@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // statusSequence answers each status request with the next worker state.
@@ -94,5 +98,36 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 		if tc.polls > 0 && sequence.seen != tc.polls {
 			t.Errorf("%s: %d status requests, want %d", tc.label, sequence.seen, tc.polls)
 		}
+	}
+}
+
+func TestWorkerReadyReadsTheStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		ready  bool
+	}{
+		{`{"active":false,"ready":true}`, true},
+		{`{"active":true,"ready":false}`, false},
+		// A worker of an earlier version reports no readiness and does not migrate.
+		{`{"active":false}`, false},
+		{`not json`, false},
+	} {
+		if err := workerReady([]byte(tc.status)); (err == nil) != tc.ready {
+			t.Errorf("%s: %v", tc.status, err)
+		}
+	}
+}
+
+func TestMigrationLogErrorWithholdsPostgreSQLDetails(t *testing.T) {
+	refused := fmt.Errorf("step: %w", &pgconn.PgError{Code: "23505", Message: "duplicate key", Detail: "Key (name)=(private value) already exists."})
+	if got := migrationLogError(refused); got != "PostgreSQL refused a migration step (SQLSTATE 23505)." {
+		t.Errorf("PostgreSQL error logged as %q", got)
+	}
+	if got := migrationLogError(&pgconn.ConnectError{}); got != "The maintenance database is unreachable." {
+		t.Errorf("connection error logged as %q", got)
+	}
+	own := errors.New("BONFIRE_RUNTIME_PASSWORD must use printable ASCII characters only.")
+	if got := migrationLogError(own); got != own.Error() {
+		t.Errorf("own message logged as %q", got)
 	}
 }

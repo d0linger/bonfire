@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/robfig/cron/v3"
 )
@@ -82,6 +84,9 @@ type backupWorker struct {
 	state          backupState
 	active         bool
 	promoting      bool
+	// ready is set once the start-up migration has succeeded; until then
+	// the app does not start (operator-backup ready).
+	ready bool
 }
 
 // State and its pending receipt are published by the same atomic rename. The
@@ -317,7 +322,7 @@ func (b *backupWorker) status(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := backupNow()
-	writeBackupJSON(w, map[string]any{"active": b.active, "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String()})
+	writeBackupJSON(w, map[string]any{"active": b.active, "ready": b.ready, "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String()})
 }
 
 func (b *backupWorker) audit(actor, action, subject string) error {
@@ -689,6 +694,71 @@ func (b *backupWorker) retryPendingSwap() {
 	}
 }
 
+// migrateAtStart brings the live database to this build's schema once the
+// worker serves, after an interrupted restore has been recovered. Until it
+// succeeds it retries, and status, backups and restores stay available, so a
+// failed migration can still be repaired from an archive.
+func (b *backupWorker) migrateAtStart() {
+	delay := 5 * time.Second
+	for {
+		err := b.migrateOnce()
+		if err == nil {
+			log.Print("The database is at this version's schema.")
+			return
+		}
+		log.Printf("The database migration did not complete, next attempt in %s: %s", delay, migrationLogError(err))
+		select {
+		case <-b.service.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, time.Minute)
+	}
+}
+
+// migrationLogError keeps what PostgreSQL reports, which can quote stored
+// values, out of the worker's log, as safeBackupError does for jobs; the code
+// still says what went wrong. The migration's own messages name the setting
+// to fix and stay readable.
+func migrationLogError(err error) string {
+	var refused *pgconn.PgError
+	var unreachable *pgconn.ConnectError
+	switch {
+	case errors.As(err, &refused):
+		return "PostgreSQL refused a migration step (SQLSTATE " + refused.Code + ")."
+	case errors.As(err, &unreachable):
+		return "The maintenance database is unreachable."
+	}
+	return err.Error()
+}
+
+// migrateOnce runs the migration as a job, so that no backup or restore
+// overlaps it.
+func (b *backupWorker) migrateOnce() error {
+	b.mu.Lock()
+	if b.active {
+		b.mu.Unlock()
+		return errors.New("a backup job is running")
+	}
+	b.active = true
+	b.mu.Unlock()
+	ctx, cancel := context.WithTimeout(b.service, 15*time.Minute)
+	defer cancel()
+	err := func() error {
+		db, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+		if err != nil {
+			return errors.New("Invalid database configuration.")
+		}
+		defer db.Close()
+		return migrateDatabase(ctx, db)
+	}()
+	b.mu.Lock()
+	b.active = false
+	b.ready = err == nil
+	b.mu.Unlock()
+	return err
+}
+
 func (b *backupWorker) tick() {
 	b.retryPendingSwap()
 	b.mu.Lock()
@@ -957,6 +1027,7 @@ func runBackupWorker() error {
 			}
 		}
 	}()
+	b.jobs.Go(b.migrateAtStart)
 	err = server.Serve(listener)
 	stop()
 	<-drained
