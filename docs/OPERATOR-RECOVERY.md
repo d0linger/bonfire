@@ -37,13 +37,27 @@ docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
 
 If the restore fails, the chain stops with the app stopped. Read `operator-backup status` and the worker's log before you start anything again.
 
+The worker reports healthy only once it has migrated the database, so `--wait` fails while it cannot migrate the live one (its log says why). It still accepts a restore then, provided the live database can record the job: the worker writes an audit entry there before every job. Start it without `--wait` and restore as soon as it answers:
+
+```sh
+docker compose -f compose.yaml -f compose.monitoring.yaml stop app &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml up -d --no-deps --force-recreate backup &&
+  timeout 120 sh -c 'until docker compose -f compose.yaml -f compose.monitoring.yaml exec -T backup /app/bonfire operator-backup status > /dev/null; do sleep 2; done' &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml exec backup /app/bonfire operator-backup restore local bonfire-<timestamp>-<id>.dump.enc RESTORE &&
+  docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --wait
+```
+
+If the worker does not answer within two minutes, the chain stops with the app stopped; `docker compose logs backup` says why it did not start. The worker retries the migration in the background; while an attempt runs it refuses the restore as another active job, and the chain stops before the last command. Run the restore command again and, once it has succeeded, the last command. After the restore, the next attempt migrates the restored database, the worker turns healthy and the last command starts the app.
+
+If the live database cannot record the job either, the worker refuses the restore. Take the archive over into a new installation then, as described for a rebuilt host below.
+
 Use `s3` for an archive in the configured bucket. The job decrypts the archive with the worker's key, restores it into a separate database, checks migrations and financial records against the manifest and upgrades an older schema. It then switches the databases as a restore from the browser does: all sessions end, the displaced database stays as `bf_rollback_…`, and the audit history of the restored database records the takeover by `service/operator`. The command waits until the job has finished, prints its result and exits with an error if the restore did not complete, so the next command never restarts the app or the worker while the restore runs. `status` lists the result under `recent` as well.
 
 On a rebuilt host, put the archive key and the authenticator key in place before the first start, so that neither is generated anew. Then start the installation, hand the archive to the worker and restore it:
 
 ```sh
 docker compose run --rm --no-deps -T --entrypoint sh backup -c 'umask 077 && cat > /var/lib/bonfire-key/backup.key' < backup.key &&
-  docker compose run --rm --no-deps -T --entrypoint sh migrate -c 'umask 077 && cat > /run/bonfire-totp/key' < totp.key &&
+  docker compose run --rm --no-deps -T --entrypoint sh app -c 'umask 077 && cat > /run/bonfire-totp/key' < totp.key &&
   docker compose up -d --wait &&
   docker compose stop app &&
   docker compose exec -T backup sh -c 'cat > /var/lib/bonfire-backup/bonfire-<timestamp>-<id>.dump.enc' < bonfire-<timestamp>-<id>.dump.enc &&
@@ -51,7 +65,7 @@ docker compose run --rm --no-deps -T --entrypoint sh backup -c 'umask 077 && cat
   docker compose up -d --wait
 ```
 
-The chain stops at the first failure. Above all, nothing starts before both keys are in place: `migrate` would otherwise create a new authenticator key, and the restored second factors could not be read with it.
+The chain stops at the first failure. Above all, nothing starts before both keys are in place: the app would otherwise create a new authenticator key on its first start, and the restored second factors could not be read with it.
 
 The files are written by the services' own user, which gives them the owner the services can read. A file copied in with `docker cp` belongs to root and stays unreadable for them.
 

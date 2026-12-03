@@ -130,7 +130,9 @@ try {
   Write-Output $_.ScriptStackTrace
   throw
 } finally {
-  docker compose -p $project down -v
+  # The schema 21 stack still had a migrate service, which the current
+  # configuration no longer knows; remove it with the rest.
+  docker compose -p $project down -v --remove-orphans
   foreach ($key in $saved.Keys) {[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}
   Pop-Location
 }

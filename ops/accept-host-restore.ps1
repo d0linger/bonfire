@@ -100,7 +100,7 @@ try {
   docker compose build | Out-Null
   if ($LASTEXITCODE) { throw 'Could not build the second installation.' }
   Send-File (Join-Path $stage 'backup.key') @('compose','run','--rm','--no-deps','-T','--entrypoint','sh','backup','-c','umask 077 && cat > /var/lib/bonfire-key/backup.key')
-  Send-File (Join-Path $stage 'totp.key') @('compose','run','--rm','--no-deps','-T','--entrypoint','sh','migrate','-c','umask 077 && cat > /run/bonfire-totp/key')
+  Send-File (Join-Path $stage 'totp.key') @('compose','run','--rm','--no-deps','-T','--entrypoint','sh','app','-c','umask 077 && cat > /run/bonfire-totp/key')
   Wait-Installation
   if ((Get-KeyDigest 'backup' '/var/lib/bonfire-key/backup.key') -ne $archiveKey -or (Get-KeyDigest 'app' '/run/bonfire-totp/key') -ne $factorKey) {
     throw 'The second installation replaced a key it was given.'

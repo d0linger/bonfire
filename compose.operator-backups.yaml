@@ -3,7 +3,8 @@ services:
     environment:
       BONFIRE_BACKUP_SOCKET: ""
     volumes: !override
-      - totp-key:/run/bonfire-totp:ro
+      # Writable: the app creates the authenticator key on its first start.
+      - totp-key:/run/bonfire-totp
   backup:
     environment:
       BONFIRE_BACKUP_SCRATCH: /run/bonfire-scratch

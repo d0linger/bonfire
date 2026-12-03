@@ -525,6 +525,38 @@ func date(s string) bool {
 	_, err := time.Parse("2006-01-02", s)
 	return err == nil && s >= "0001-01-01"
 }
+
+// migrateDatabase brings the database to this build's schema and gives the
+// application roles their logins. The backup worker runs it when it starts,
+// because it already holds the owner's password; the app never does.
+func migrateDatabase(ctx context.Context, db *pgxpool.Pool) error {
+	if err := initialize(ctx, db); err != nil {
+		return err
+	}
+	return configureRuntime(ctx, db)
+}
+
+// requireCurrentSchema keeps the app from serving a database this build has
+// not migrated, such as one the backup worker has not reached yet.
+func requireCurrentSchema(ctx context.Context, db *pgxpool.Pool) error {
+	files, err := migrations.ReadDir("migrations")
+	if err != nil {
+		return err
+	}
+	var version int
+	var refused *pgconn.PgError
+	switch err = db.QueryRow(ctx, "SELECT coalesce(max(version), 0) FROM migrations").Scan(&version); {
+	case errors.As(err, &refused):
+		// Only the code: PostgreSQL's message can quote stored values.
+		return fmt.Errorf("The database refused reading the schema version (SQLSTATE %s).", refused.Code)
+	case err != nil:
+		return errors.New("The schema version could not be read from the database.")
+	case version != len(files):
+		return fmt.Errorf("The database is not at schema version %d. The backup worker migrates it when it starts; start the worker first.", len(files))
+	}
+	return nil
+}
+
 func initialize(ctx context.Context, db *pgxpool.Pool) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -657,10 +689,7 @@ func main() {
 	}
 	defer db.Close()
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
-		if err = initialize(ctx, db); err != nil {
-			log.Fatal(err)
-		}
-		if err = configureRuntime(ctx, db); err != nil {
+		if err = migrateDatabase(ctx, db); err != nil {
 			log.Fatal(err)
 		}
 		store, err := loadTOTPStorage(os.Getenv("BONFIRE_TOTP_KEY_FILE"), true)
@@ -675,14 +704,20 @@ func main() {
 	if err = db.Ping(ctx); err != nil {
 		log.Fatal("Datenbank nicht bereit")
 	}
+	if err = requireCurrentSchema(ctx, db); err != nil {
+		log.Fatal(err)
+	}
 	if trustedProxies, err = parseTrustedProxies(os.Getenv("BONFIRE_TRUSTED_PROXIES")); err != nil {
 		log.Fatal(err)
 	}
-	totp, err := loadTOTPStorage(os.Getenv("BONFIRE_TOTP_KEY_FILE"), false)
+	// The app owns the authenticator key: it creates the key on its first start
+	// and seals any seed still stored in the clear. The backup worker, which
+	// migrates the database, never sees the key.
+	totp, err := loadTOTPStorage(os.Getenv("BONFIRE_TOTP_KEY_FILE"), true)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = totp.verifyDatabase(ctx, db, false); err != nil {
+	if err = totp.verifyDatabase(ctx, db, true); err != nil {
 		log.Fatal(err)
 	}
 	// A login transaction may already occupy a normal pool connection. Commit
