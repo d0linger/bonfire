@@ -27,7 +27,7 @@ In PowerShell or a shell with the existing installation configuration loaded:
 docker compose -f compose.yaml -f compose.monitoring.yaml -f compose.operator-backups.yaml up -d --build --wait
 ```
 
-For released images, pull them from the container registry by digest and verify their attestation against the approved commit first (see the commands below). A pull alone does not make Compose use them: tag each one with the name the Compose configuration gives that service, for `compose.yaml` `<project>:local` for `app` and `<project>-backup` for `backup`, then run Compose with `--no-build`. Promotion waits for an approval only while the GitHub `release` environment is protected; configure that before relying on its gate.
+For released images, pull them from the container registry by digest and verify their attestation against the approved commit first (see the commands below). A pull alone does not make Compose use them: tag each one with the name the Compose configuration gives that service, then run Compose with `--no-build`. With the same `-f` files and environment as the installation, `docker compose config --images` prints those names; for `compose.yaml` they are `<project>:local` for `app` and `<project>-backup` for `backup`, where `<project>` is the Compose project name. Promotion waits for an approval only while the GitHub `release` environment is protected; configure that before relying on its gate.
 
 Rollback to an older binary requires the pre-upgrade database when TOTP enrollment ciphertext has been written. A binary-only rollback would affect configured MFA accounts. Follow the independent recovery runbook and retain the pre-upgrade PostgreSQL volume until reconciliation is complete.
 
