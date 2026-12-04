@@ -246,9 +246,14 @@ function closeEditor() {
   const target = entryTrigger?.isConnected
     ? entryTrigger
     : key &&
-      article.querySelector(
+      (article.querySelector(
         "[" + key + '="' + CSS.escape(entryTrigger.getAttribute(key)) + '"]',
-      );
+      ) ||
+        // An original that was corrected has no Correct button any more: its first file button takes over.
+        (key === "data-original" &&
+          article.querySelector(
+            '.originals [data-file="' + CSS.escape(entryTrigger.dataset.original) + '"]',
+          )));
   (target || article).focus({ preventScroll: true });
   entryTrigger = null;
 }
@@ -3465,13 +3470,26 @@ async function libraryDialog(trigger) {
       await displayProof(host, (await renderDocument(snap)).docx);
     });
 }
+// The list is searched as it reads on the page, in the language shown.
+function searchOriginals() {
+  const query = article.querySelector("#original-search")?.value.trim().toLocaleLowerCase("de");
+  if (query === undefined) return;
+  let shown = 0;
+  for (const row of article.querySelectorAll(".originals tbody tr")) {
+    row.hidden = !!query && !row.textContent.toLocaleLowerCase("de").includes(query);
+    if (!row.hidden) shown++;
+  }
+  article.querySelector("#original-none").hidden = shown > 0;
+}
 function originalsPanel() {
   const list = issuedOriginals(rows()),
     numbers = availableNumbers(s);
   return (
     '<section class="doc-archive"><div class="doc-archive-head"><h2>Issued originals</h2>' +
     (list.length
-      ? '<input type="search" id="original-search" autocomplete="off" aria-label="Search originals" placeholder="Search number, recipient or document">'
+      ? '<input type="search" id="original-search" autocomplete="off" aria-label="Search originals" placeholder="Search number, recipient or document" value="' +
+        esc(chosenDocument().search || "") +
+        '">'
       : "") +
     "</div>" +
     (list.length
@@ -5149,6 +5167,8 @@ function show() {
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
+    // The list keeps its search. It is applied once the new rows read in the language shown.
+    if (chosenDocument().search) queueMicrotask(searchOriginals);
   }
   const periodSelect = article.querySelector("[name=reportPeriod]");
   if (periodSelect) periodSelect.value = chosenPeriod;
@@ -6158,6 +6178,8 @@ async function submit(f) {
         entryDialog.querySelector("[data-file]")?.focus();
         return false;
       }
+      // A workspace closed in the meantime issues nothing, so its number is not asked about again.
+      canWrite();
       const renumbered = String(s.nextNumber) !== f.dataset.number;
       if (renumbered || unlocked || originalSources(request) !== f.dataset.sources) {
         f.showRequest();
@@ -6273,14 +6295,8 @@ document.addEventListener("input", (e) => {
   if (e.target.matches("#catalog-wallet .pieces input")) updateFloatInput(e.target.form);
   if (e.target.matches("#record .pieces input")) updateCount(e.target.form);
   if (e.target.id === "original-search") {
-    // The list is searched as it reads on the page, in the language shown.
-    const query = e.target.value.trim().toLocaleLowerCase("de");
-    let shown = 0;
-    for (const row of article.querySelectorAll(".originals tbody tr")) {
-      row.hidden = !!query && !row.textContent.toLocaleLowerCase("de").includes(query);
-      if (!row.hidden) shown++;
-    }
-    article.querySelector("#original-none").hidden = shown > 0;
+    chosenDocument().search = e.target.value;
+    searchOriginals();
     return;
   }
   if (e.target.form?.id === "template" && e.target.type !== "file") {
@@ -6973,6 +6989,12 @@ document.addEventListener("click", (e) => {
             focusDocumentAction();
             throw Error("An original has been issued for this booking in the meantime.");
           }
+          // A workspace closed in the meantime issues nothing; the page shows it as it is now.
+          if (!writableWorkspace()) {
+            show();
+            focusDocumentAction();
+            canWrite();
+          }
           // The question comes again for the booking it was asked for, not for one
           // chosen in the meantime, and once the preview shows the booking as it is now.
           const askAgain = async (message) => {
@@ -7019,10 +7041,6 @@ document.addEventListener("click", (e) => {
             await refreshForOriginal(item.profile);
             if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number) {
               show();
-              // The row has no Correct button any more: the dialog returns to its first file button.
-              entryTrigger =
-                article.querySelector('.originals [data-file="' + CSS.escape(item.row.ID) + '"]') ||
-                entryTrigger;
               throw Error("This original has been replaced in the meantime. Check the list of originals.");
             }
             await exportDocument(
