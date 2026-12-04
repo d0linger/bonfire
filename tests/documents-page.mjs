@@ -305,6 +305,10 @@ try {
   await settled();
   assert.equal(await page.evaluate(() => document.activeElement?.name), "Label");
   assert.equal((await post(path, {})).entries.find((r) => r.Kind === "template").Revision, 2);
+  // The emptied name stays empty when the editor is drawn again, so it is still asked for.
+  await list.locator('[data-template="price_food_a4_7up"]').click();
+  await list.locator('[data-template="' + drinks + '"]').click();
+  assert.equal(await editor.locator('[name="Label"]').inputValue(), "");
   await page.getByRole("button", { name: "Discard draft" }).click();
   await chip.filter({ hasText: "Customized · Version 2" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Getränke heute");
@@ -516,9 +520,27 @@ try {
   await choose("donation", gift.Target);
   await previewed("Donation receipt · A6 · Template version 1");
   assert.equal(await sheet.getByText(/1985/).count(), 0);
+  // A booking chosen while the data is being unlocked is not asked about without its own click.
+  await choose("donation", second.Target);
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const unlocks = (request) => request.url().includes("/api/online?") && request.headers()["x-bonfire-donor"] === "true";
+  const hold = async (route) => {
+    if (unlocks(route.request())) await held;
+    return route.continue();
+  };
+  await page.route("**/api/online?*", hold);
+  const unlocking = page.waitForRequest(unlocks);
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  await unlocking;
+  await choose("donation", gift.Target);
+  release();
+  await settled();
+  await page.unroute("**/api/online?*", hold);
+  await sheet.getByText(/1985/).first().waitFor();
+  assert.equal(await confirm.count(), 0);
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 5);
-  await sheet.getByText(/1985/).first().waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), "docIssue");
   // The question holds for the booking as it was shown. Changed elsewhere, it is asked again.
   await post(path, {
@@ -574,6 +596,8 @@ try {
 
   // A booking's own dialog issues the same way: it names the number, and asks
   // again when the number was taken or the booking changed elsewhere meanwhile.
+  const rest = entry("payment", "Restzahlung", { Amount: 500, Method: "Bar", Reference: stand.Target, Wallet: wallet.Target });
+  await post(path, { Ops: [rest] });
   await page.locator('.tabs [data-page="Zahlungen"]').click();
   await page.locator('[data-record-document="' + deposit.Target + '"]').click();
   const question = dialog.locator("[data-issue-number]");
@@ -597,6 +621,19 @@ try {
   assert.ok(confirmation.name.endsWith("-" + (number + 9) + ".pdf"), confirmation.name);
   await dialog.waitFor({ state: "hidden" });
   assert.equal((await post(path, {})).nextNumber, number + 10);
+  // When the booking gets its original elsewhere, the dialog turns into the one of that original.
+  await page.locator('[data-record-document="' + rest.Target + '"]').click();
+  assert.equal(await question.innerText(), "Issue original no. " + (number + 10) + "?");
+  await elsewhere(rest.Target, number + 10, "payment_confirmation_a4", { series: "confirmation" }, ":confirmation");
+  await dialog.getByRole("button", { name: "Issue original" }).click();
+  await dialog.getByText("An original has been issued for this booking in the meantime.").waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Issue original" }).count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Save PDF");
+  const elsewhereIssued = await saved(dialog.getByRole("button", { name: "Save PDF" }));
+  assert.ok(elsewhereIssued.name.endsWith(number + 10 + ".pdf"), elsewhereIssued.name);
+  assert.equal((await post(path, {})).nextNumber, number + 11);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
   await page.locator('.tabs [data-page="Dokumente"]').click();
   await form.waitFor();
 

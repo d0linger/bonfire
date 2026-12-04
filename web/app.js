@@ -3616,7 +3616,14 @@ function templatesPage() {
     '</div><div class="doc-editor-grid"><div><form id="template" data-reference="' +
     reference +
     '"><div class="form">' +
-    field("Label", "Heading", "text", true, cfg.Label || profiles[index]) +
+    // A draft shows its heading as it was saved, so an emptied one stays to be filled in.
+    field(
+      "Label",
+      "Heading",
+      "text",
+      true,
+      s.drafts?.[reference] ? cfg.Label : cfg.Label || profiles[index],
+    ) +
     select(
       "font",
       "Font",
@@ -6136,8 +6143,17 @@ async function submit(f) {
       const request = { subject: vals.subject, profile: Number(vals.profile) };
       const unlocked = await refreshForOriginal(request.profile);
       if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
+        const issuedElsewhere = "An original has been issued for this booking in the meantime.";
         show();
-        throw Error("An original has been issued for this booking in the meantime.");
+        // The dialog turns into the one of the archived original, as opening it again would show it.
+        const trigger = article.querySelector(
+          '[data-record-document="' + CSS.escape(request.subject) + '"]',
+        );
+        if (!trigger) throw Error(issuedElsewhere);
+        await openRecordDocument(trigger);
+        entryDialog.querySelector(".entry-error").textContent = issuedElsewhere;
+        entryDialog.querySelector("[data-file]")?.focus();
+        return false;
       }
       const renumbered = String(s.nextNumber) !== f.dataset.number;
       if (renumbered || unlocked || originalSources(request) !== f.dataset.sources) {
@@ -6921,16 +6937,20 @@ document.addEventListener("click", (e) => {
       case "docConfirm":
       case "docCancel": {
         const asking = b.dataset.act === "docConfirm";
+        const requested = () => JSON.stringify(documentRequestOf(article.querySelector("#documents")));
+        const pressedFor = requested();
         // A donation receipt states reporting data. It is unlocked before the
         // question, so the preview next to it shows the receipt as it is issued.
         if (
           asking &&
-          [2, 12].includes(documentRequestOf(article.querySelector("#documents")).profile) &&
+          [2, 12].includes(JSON.parse(pressedFor).profile) &&
           (await unlockDonorData())
         ) {
           // The question follows once the preview shows the unlocked receipt.
           show();
           await refreshProof();
+          // A booking chosen in the meantime is not asked about without its own click.
+          if (requested() !== pressedFor) return;
         }
         chosenDocument().confirming = asking;
         paintDocumentForm(asking ? '[data-act="docIssue"]' : '[data-act="docConfirm"]');
