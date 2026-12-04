@@ -249,10 +249,11 @@ function closeEditor() {
       (article.querySelector(
         "[" + key + '="' + CSS.escape(entryTrigger.getAttribute(key)) + '"]',
       ) ||
-        // An original that was corrected has no Correct button any more: its first file button takes over.
+        // An original that was corrected has no Correct button any more: its first
+        // file button takes over, where the search still shows its row.
         (key === "data-original" &&
           article.querySelector(
-            '.originals [data-file="' + CSS.escape(entryTrigger.dataset.original) + '"]',
+            '.originals tr:not([hidden]) [data-file="' + CSS.escape(entryTrigger.dataset.original) + '"]',
           )));
   (target || article).focus({ preventScroll: true });
   entryTrigger = null;
@@ -3472,14 +3473,17 @@ async function libraryDialog(trigger) {
 }
 // The list is searched as it reads on the page, in the language shown.
 function searchOriginals() {
-  const query = article.querySelector("#original-search")?.value.trim().toLocaleLowerCase("de");
-  if (query === undefined) return;
+  const field = article.querySelector("#original-search");
+  if (!field) return;
+  const query = field.value.trim().toLocaleLowerCase("de");
   let shown = 0;
   for (const row of article.querySelectorAll(".originals tbody tr")) {
     row.hidden = !!query && !row.textContent.toLocaleLowerCase("de").includes(query);
     if (!row.hidden) shown++;
   }
   article.querySelector("#original-none").hidden = shown > 0;
+  // The keyboard does not stay in a row that the search has hidden.
+  if (document.activeElement?.closest(".originals tr[hidden]")) field.focus();
 }
 function originalsPanel() {
   const list = issuedOriginals(rows()),

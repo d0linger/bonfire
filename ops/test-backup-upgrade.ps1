@@ -21,6 +21,9 @@ try {
   $env:BONFIRE_DB_PASSWORD = [guid]::NewGuid().ToString('N')
   $env:BONFIRE_RUNTIME_PASSWORD = [guid]::NewGuid().ToString('N')
   $env:BONFIRE_ADMIN_PASSWORD = [guid]::NewGuid().ToString('N')
+  # Commands without -f read the current Compose file, which asks for the
+  # owner's password under its new name from the start.
+  $env:BONFIRE_DB_OWNER_PASSWORD = $env:BONFIRE_DB_PASSWORD
   function Start-TestStack($compose) {
     docker compose -f $compose up -d --build --wait
     if ($LASTEXITCODE) {throw 'Failed to start the test stack.'}
@@ -78,8 +81,7 @@ try {
   if ([Text.Encoding]::ASCII.GetString($file.Content[0..7]) -ne 'BONFIRE2') {throw 'Expected an encrypted BONFIRE2 file.'}
   Write-Output 'PASS encrypted archive created on schema 21.'
 
-  # The current Compose file reads the same two passwords under their new names.
-  $env:BONFIRE_DB_OWNER_PASSWORD = $env:BONFIRE_DB_PASSWORD
+  # The current Compose file reads the runtime role's password under its new name.
   $env:BONFIRE_DB_PASSWORD = $env:BONFIRE_RUNTIME_PASSWORD
   Start-TestStack 'compose.yaml'
   Connect-TestAccount

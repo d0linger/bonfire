@@ -105,6 +105,19 @@ test("init.ps1 stops at a file that computes a value from a renamed setting", { 
   }
 });
 
+test("init.ps1 carries a file over that already names the owner's password", { skip: !powershell && "needs PowerShell" }, async (t) => {
+  // The runtime password keeps its value.
+  assert.deepEqual(await init(t, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_RUNTIME_PASSWORD=runtime"]), [
+    "BONFIRE_DB_OWNER_PASSWORD=owner",
+    "BONFIRE_DB_PASSWORD=runtime",
+  ]);
+  // A reference to BONFIRE_DB_PASSWORD, which keeps its meaning here, is no obstacle to another rename.
+  assert.deepEqual(
+    await init(t, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "MIRROR=${BONFIRE_DB_PASSWORD}", "BONFIRE_PORT=8200"]),
+    ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "MIRROR=${BONFIRE_DB_PASSWORD}", "BONFIRE_HTTP_PORT=8200"],
+  );
+});
+
 test("init.ps1 adds a runtime password to a file that only has the owner's", { skip: !powershell && "needs PowerShell" }, async (t) => {
   const lines = await init(t, ["BONFIRE_ADMIN_PASSWORD=first", "BONFIRE_DB_PASSWORD=owner"]);
   assert.deepEqual(lines.slice(0, 2), ["BONFIRE_ADMIN_PASSWORD=first", "BONFIRE_DB_OWNER_PASSWORD=owner"]);

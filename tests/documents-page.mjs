@@ -711,6 +711,18 @@ try {
   await page.locator('.tabs [data-page="Dokumente"]').click();
   await form.waitFor();
 
+  // A search that no longer finds the corrected original hides its row. The keyboard
+  // then continues in the search field, not at a button that is not shown.
+  await search.fill("correct");
+  await listed(number + 9).getByRole("button", { name: "Correct" }).click();
+  await dialog.getByLabel("Reason").fill("Betrag berichtigt");
+  await saved(dialog.locator("button:not([type=button])"));
+  await dialog.waitFor({ state: "hidden" });
+  await settled();
+  assert.ok(await listed(number + 9).evaluate((row) => row.hidden));
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "original-search");
+  await search.fill("");
+
   // A write account drafts a donation receipt and issues invoices; issuing a
   // receipt, the donation originals and the templates are the administrator's.
   const cashier = "k-" + randomUUID().slice(0, 12),

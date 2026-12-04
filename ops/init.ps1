@@ -30,11 +30,11 @@ if(Test-Path -LiteralPath $path){
   $found=@([IO.File]::ReadAllLines($path))
   $lines=$found
   if(!(Test-Setting $lines 'BONFIRE_DB_OWNER_PASSWORD')){
-    # Before the rename BONFIRE_DB_PASSWORD was the owner's password and
-    # BONFIRE_RUNTIME_PASSWORD the runtime role's. The values stay the same.
+    # Before the rename BONFIRE_DB_PASSWORD was the owner's password.
     $lines=@(Rename-Setting $lines 'BONFIRE_DB_PASSWORD' 'BONFIRE_DB_OWNER_PASSWORD')
-    $lines=@(Rename-Setting $lines 'BONFIRE_RUNTIME_PASSWORD' 'BONFIRE_DB_PASSWORD')
   }
+  # BONFIRE_RUNTIME_PASSWORD was the runtime role's. Both values stay the same.
+  $lines=@(Rename-Setting $lines 'BONFIRE_RUNTIME_PASSWORD' 'BONFIRE_DB_PASSWORD')
   $lines=@(Rename-Setting $lines 'BONFIRE_PORT' 'BONFIRE_HTTP_PORT')
   $lines=@(Rename-Setting $lines 'BONFIRE_PASSKEY_ORIGIN' 'BONFIRE_WEBAUTHN_ORIGIN')
   $lines=@(Rename-Setting $lines 'BONFIRE_TZ' 'BONFIRE_TIMEZONE')
@@ -46,8 +46,11 @@ if(Test-Path -LiteralPath $path){
     $lines=@($lines -creplace ($http+'(?:(["''])true\2\s*(?:#.*)?|true(?:\s+#.*|\s*))$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
   }
   # A value that Compose computes from a renamed setting, or a computed
-  # BONFIRE_S3_USE_HTTP, cannot be carried over line by line.
-  $computed='\$\{?BONFIRE_(?:DB_PASSWORD|RUNTIME_PASSWORD|PORT|PASSKEY_ORIGIN|TZ|S3_USE_HTTP)(?![A-Z0-9_])'
+  # BONFIRE_S3_USE_HTTP, cannot be carried over line by line. BONFIRE_DB_PASSWORD
+  # counts only where it was the owner's password and is renamed.
+  $old='RUNTIME_PASSWORD|PORT|PASSKEY_ORIGIN|TZ|S3_USE_HTTP'
+  if(!(Test-Setting $found 'BONFIRE_DB_OWNER_PASSWORD')){ $old='DB_PASSWORD|'+$old }
+  $computed='\$\{?BONFIRE_(?:'+$old+')(?![A-Z0-9_])'
   if((($lines -join "`n") -cne ($found -join "`n")) -and (($found -cmatch ('^\s*[^#\s].*'+$computed)) -or ($found -cmatch ($before+'BONFIRE_S3_USE_HTTP\s*[=:].*\$')))){
     throw 'This .env computes a value from a renamed setting. Rename its variables by hand; README.md lists the names.'
   }
