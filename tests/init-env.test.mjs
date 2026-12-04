@@ -116,6 +116,9 @@ test("init.ps1 carries a file over that already names the owner's password", { s
     await init(t, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "MIRROR=${BONFIRE_DB_PASSWORD}", "BONFIRE_PORT=8200"]),
     ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "MIRROR=${BONFIRE_DB_PASSWORD}", "BONFIRE_HTTP_PORT=8200"],
   );
+  // Nor is a reference to an old name that stays in place beside its new one.
+  const beside = ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_PORT=8200", "BONFIRE_HTTP_PORT=8300", "MIRROR=${BONFIRE_PORT}"];
+  assert.deepEqual(await init(t, [...beside, "BONFIRE_TZ=Europe/Berlin"]), [...beside, "BONFIRE_TIMEZONE=Europe/Berlin"]);
 });
 
 test("init.ps1 adds a runtime password to a file that only has the owner's", { skip: !powershell && "needs PowerShell" }, async (t) => {
