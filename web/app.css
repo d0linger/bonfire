@@ -1803,68 +1803,353 @@ section .statement-line {
   padding: 10px;
   border-bottom: 1px solid var(--line);
 }
-.document-studio {
+/* ---------- Documents ---------- */
+.document-studio,
+.doc-templates {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+  margin: 14px 0;
 }
-.document-studio .form {
-  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+.doc-templates {
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
 }
-.doc-controls section:first-child,
-.document-studio .proof {
-  margin-top: 0;
+:is(.document-studio, .doc-templates) > section {
+  min-width: 0;
+  margin: 0;
+}
+.doc-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.doc-step:first-child {
+  margin-top: 4px;
+}
+.doc-step span {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+}
+.doc-group {
+  min-width: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+.doc-group legend,
+.doc-template-list .group {
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.doc-group legend {
+  margin-bottom: 6px;
+}
+.doc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.doc-tile {
+  position: relative;
+  display: block;
+  padding: 9px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 400;
+  cursor: pointer;
+}
+/* The tile is the control; its radio button stays reachable for keyboard and screen reader. */
+:is(.doc-tile, .file-button) input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+}
+.doc-tile strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+.doc-tile small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+.doc-tile:hover {
+  border-color: var(--ink);
+}
+.doc-tile:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+:is(.doc-tile, .file-button):has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+:is(.doc-create, .doc-editor) .wide {
+  grid-column: 1 / -1;
+}
+#doc-fields p {
+  margin: 0;
+}
+.doc-checks {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.doc-checks legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.doc-checks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 400;
+}
+.doc-checks input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+#doc-actions > .actions,
+.doc-confirm,
+.doc-issued {
+  margin-top: 18px;
+}
+#doc-actions > .actions {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.doc-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.doc-confirm,
+.doc-issued {
+  padding: 12px;
+  border-radius: var(--radius);
+}
+.doc-confirm {
+  border: 1px solid var(--brand);
+  background: var(--tint);
+}
+.doc-issued {
+  background: var(--okbg);
+}
+:is(.doc-confirm, .doc-issued) p {
+  margin: 0;
+}
+.doc-issued p {
+  color: var(--ok);
+}
+:is(.doc-confirm, .doc-issued) .actions {
+  margin-top: 10px;
 }
 .proof {
   position: sticky;
   top: 16px;
 }
+.doc-preview-head,
+.doc-archive-head,
+.doc-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+:is(.doc-preview-head, .doc-archive-head, .doc-editor-head) h2 {
+  margin: 0;
+}
+.doc-preview-head span {
+  color: var(--muted);
+  font-size: 13px;
+}
+#proof-sheet[aria-busy="true"] > * {
+  visibility: hidden;
+}
+.doc-editor-grid #proof-sheet[aria-busy="true"] > * {
+  visibility: visible;
+  opacity: 0.4;
+}
+#proof-sheet {
+  container-type: inline-size;
+}
+/* As tall as the sheets are at this width, up to a height that still fits the screen. */
 .proof iframe {
+  display: block;
   width: 100%;
-  height: min(70vh, 760px);
+  height: min(calc((100cqw - 18px) * var(--sheet-ratio, 1.47) + 2px), 70vh, 760px);
   border: 1px solid var(--line);
   background: white;
 }
-.proof-tabs {
-  display: none;
-  flex-wrap: wrap;
+#proof-note {
+  margin: 0;
+  padding: 32px 16px;
+  border-radius: var(--radius);
+  background: var(--neutral);
+  text-align: center;
 }
-.proof p {
+.doc-archive-head {
+  align-items: center;
+}
+.doc-archive-head input {
+  width: min(320px, 100%);
+}
+.originals td small {
+  display: block;
   color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
 }
-.proof #proof-sheet:not(:empty) {
-  margin: 12px 0;
+.originals tr[hidden] {
+  display: none;
 }
-@container (max-width: 585px) {
-  .document-studio {
-    display: block;
+@media (min-width: 601px) {
+  .originals td:last-child {
+    width: 1%;
   }
-  .proof-tabs {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 12px;
+}
+.doc-template-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.doc-template-list .group {
+  margin: 10px 0 4px;
+  padding: 0 10px;
+}
+.doc-template-list .group:first-child {
+  margin-top: 0;
+}
+.doc-template-list button {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 10px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+}
+.doc-template-list button:hover {
+  background: var(--soft);
+}
+.doc-template-list button[aria-current="true"] {
+  border-color: var(--line-strong);
+  background: var(--selected);
+  font-weight: 600;
+}
+.doc-editor-head {
+  align-items: center;
+}
+.doc-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+/* Inside the editor the preview is a column, not a group below a rule. */
+.doc-editor-grid .proof {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.doc-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.doc-upload small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+.file-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control);
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.file-button:hover {
+  border-color: var(--muted);
+  background: var(--soft);
+}
+.file-button.text-import {
+  justify-self: start;
+  min-height: 32px;
+  margin-top: -6px;
+  padding: 3px 10px;
+  font-size: 13px;
+}
+@container (max-width: 1040px) {
+  .doc-editor-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .proof-tabs button {
-    background: var(--surface);
-    border-color: var(--line-strong);
-    color: var(--ink);
+}
+@container (max-width: 860px) {
+  .document-studio,
+  .doc-templates {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .document-studio .proof {
-    display: none;
+  .proof {
     position: static;
   }
-  .document-studio.view-proof .doc-controls {
-    display: none;
+}
+@container (max-width: 585px) {
+  .doc-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .document-studio.view-proof .proof {
-    display: block;
-  }
-  .document-studio:not(.view-proof) .proof-tabs button:first-child,
-  .document-studio.view-proof .proof-tabs button:last-child {
-    background: var(--ink);
-    border-color: var(--ink);
-    color: var(--surface);
+  #doc-actions .actions button {
+    flex: 1 1 auto;
   }
 }
 section > [data-open-form] {
@@ -2447,6 +2732,59 @@ body.auth-screen {
   }
   .entry-actions:not(:empty) {
     margin-top: 6px;
+  }
+  .originals thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .originals tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "number name amount" "number recipient date" "actions actions actions";
+    gap: 3px 12px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .originals tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .originals td {
+    width: auto;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .originals td:nth-child(1) {
+    grid-area: number;
+    font-weight: 600;
+  }
+  .originals td:nth-child(2) {
+    grid-area: date;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: end;
+  }
+  .originals td:nth-child(3) {
+    grid-area: name;
+    font-weight: 500;
+  }
+  .originals td:nth-child(4) {
+    grid-area: recipient;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .originals td:nth-child(5) {
+    grid-area: amount;
+    font-weight: 600;
+  }
+  .originals td:nth-child(6) {
+    grid-area: actions;
+  }
+  .originals .entry-actions {
+    justify-content: flex-start;
   }
   .contact-list tbody tr {
     grid-template-columns: repeat(2, minmax(0, 1fr));

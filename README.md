@@ -110,9 +110,13 @@ with a Go server and PostgreSQL.
 - Outgoing invoices, payment confirmations and donation receipts straight from a
   booking. Once issued, the same button opens the archived original as PDF or
   DOCX.
-- A document library with eleven standard profiles and a guest price list on A4
-  or Letter. Numbered originals, working copies and reprints serve different
-  purposes.
+- A documents page that asks what to create, shows the choices for that
+  document with a preview beside them, and lists the issued originals with
+  search, reprint and correction. Numbered originals, working copies and
+  reprints serve different purposes.
+- A templates page for administrators: eleven templates, one at a time, with a
+  draft while editing, a preview with sample data and an approval that puts the
+  new version into use. The guest price list prints on A4 or Letter.
 
 **Accounts, audit and operations**
 
