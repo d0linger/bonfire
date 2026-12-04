@@ -149,9 +149,13 @@ export function issuedOriginals(rows) {
     })
     .sort((a, b) => b.number - a.number);
 }
-// The original in force for a booking: the newest one of its series.
-export const currentOriginal = (rows, subject, confirmation = false) =>
-  issuedOriginals(rows).find((item) => item.subject === subject && item.confirmation === confirmation) || null;
+// The original in force for a booking: the one of its series that no correction has replaced.
+export const currentOriginal = (rows, subject, confirmation = false) => {
+  const series = issuedOriginals(rows).filter(
+    (item) => item.subject === subject && item.confirmation === confirmation,
+  );
+  return series.find((item) => item.replacedBy === null) || series[0] || null;
+};
 
 // Where a template stands: unchanged, approved in a version, or with a draft
 // that this session has not approved yet.

@@ -291,27 +291,41 @@ try {
   const approved = async () => (await post(path, {})).entries.find((r) => r.Kind === "template");
   await editor.locator('[name="footer"]').fill("Antwort verloren");
   await chip.filter({ hasText: "Draft open" }).waitFor();
-  let answer = "kept";
-  const lose = async (route) => {
-    if (answer === "kept" && route.request().postDataJSON()?.Ops?.length) answer = "next";
-    else if (answer === "next") {
-      answer = "lost";
-      return route.abort();
-    }
-    return route.continue();
+  const approveUnanswered = async () => {
+    let answer = "kept";
+    const lose = async (route) => {
+      if (answer === "kept" && route.request().postDataJSON()?.Ops?.length) answer = "next";
+      else if (answer === "next") {
+        answer = "lost";
+        return route.abort();
+      }
+      return route.continue();
+    };
+    await page.route("**/api/online?*", lose);
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.locator("#notice").filter({ hasText: "The server saved the entry." }).waitFor();
+    await page.unroute("**/api/online?*", lose);
+    assert.equal(answer, "lost");
+    await chip.filter({ hasText: "Draft open" }).waitFor();
+    await settled();
   };
-  await page.route("**/api/online?*", lose);
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await page.locator("#notice").filter({ hasText: "The server saved the entry." }).waitFor();
-  await page.unroute("**/api/online?*", lose);
-  assert.equal(answer, "lost");
+  await approveUnanswered();
   assert.equal((await approved()).Revision, 3);
-  await chip.filter({ hasText: "Draft open" }).waitFor();
-  await settled();
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
   assert.equal((await approved()).Revision, 3);
   assert.equal((await approved()).Data.Fields.footer, "Antwort verloren");
+  // A draft changed after such an approval continues from the stored version and becomes the next one.
+  await editor.locator('[name="footer"]').fill("Wieder verloren");
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  await approveUnanswered();
+  assert.equal((await approved()).Revision, 4);
+  await editor.locator('[name="footer"]').fill("Nach der Antwort");
+  await previewed("Drinks price cards · 3 per page · A4 · Draft");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await chip.filter({ hasText: "Customized · Version 5" }).waitFor();
+  assert.equal((await approved()).Revision, 5);
+  assert.equal((await approved()).Data.Fields.footer, "Nach der Antwort");
   // The library offers the versions of the template being edited. The chosen
   // one becomes the draft and is in use only once it is approved.
   await page.getByRole("button", { name: "Take from library" }).click();
@@ -323,9 +337,9 @@ try {
   await dialog.waitFor({ state: "hidden" });
   await chip.filter({ hasText: "Draft open" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "");
-  assert.equal((await approved()).Revision, 3);
+  assert.equal((await approved()).Revision, 5);
   await page.getByRole("button", { name: "Discard draft" }).click();
-  await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
+  await chip.filter({ hasText: "Customized · Version 5" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Getränke heute");
   // A draft stays with its workspace while another workspace is open, and only there.
   await editor.locator('[name="header"]').fill("Bleibt Entwurf");
@@ -344,7 +358,17 @@ try {
   await chip.filter({ hasText: "Draft open" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Bleibt Entwurf");
   await page.getByRole("button", { name: "Discard draft" }).click();
-  await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
+  await chip.filter({ hasText: "Customized · Version 5" }).waitFor();
+  // A wording that begins with a line break keeps it when the editor is drawn again.
+  const letter = "donation_letter_a4_new";
+  await list.locator('[data-template="' + letter + '"]').click();
+  await editor.locator('[name="Note"]').fill("\nDanke für die Unterstützung.");
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  await list.locator('[data-template="' + drinks + '"]').click();
+  await list.locator('[data-template="' + letter + '"]').click();
+  assert.equal(await editor.locator('[name="Note"]').inputValue(), "\nDanke für die Unterstützung.");
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await list.locator('[data-template="' + drinks + '"]').click();
 
   // Both pages fit a phone without scrolling sideways.
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -357,7 +381,7 @@ try {
 
   // The document is created from the approved version.
   await pick("drinks");
-  await previewed("Drinks price cards · A4 · Template version 3");
+  await previewed("Drinks price cards · A4 · Template version 5");
   await sheet.getByText("Getränke heute").first().waitFor();
 
   // A numbered donation receipt is printed on the LFK form, which is approved with its template.
@@ -420,6 +444,13 @@ try {
   await asked(number + 3);
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), "docIssue");
   assert.equal((await post(path, {})).nextNumber, number + 3);
+  // A payment recorded elsewhere changes what the invoice says, so the question comes again.
+  await post(path, {
+    Ops: [entry("payment", "Anzahlung", { Amount: 1000, Method: "Bar", Reference: stand.Target, Wallet: wallet.Target })],
+  });
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "The details of this document have changed." }).waitFor();
+  await asked(number + 3);
   const invoice = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(invoice.name.endsWith("-" + (number + 3) + ".pdf"), invoice.name);
   await settled();
@@ -483,6 +514,15 @@ try {
   // The same holds for a donation receipt whose details are locked again after a reload.
   await open(page);
   await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7);
+  // Opening a locked donation original unlocks reporting data; the page then shows what it reads.
+  await open(page);
+  await pick("receipt");
+  await choose("donation", gift.Target);
+  await note.filter({ hasText: "The archived original is not shown while reporting data is locked." }).waitFor();
+  const unlockedFile = await saved(actions.getByRole("button", { name: "PDF" }));
+  assert.equal(unlockedFile.bytes.subarray(0, 5).toString(), "%PDF-");
+  await previewed("Donation receipt · No. " + (number + 7) + " · Archived original");
+  assert.equal(await page.evaluate(() => document.activeElement?.closest("#doc-actions") && document.activeElement.textContent), "PDF");
 
   // A write account drafts a donation receipt and issues invoices; issuing a
   // receipt, the donation originals and the templates are the administrator's.

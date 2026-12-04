@@ -143,6 +143,13 @@ test("issued originals read newest first with recipient, amount and their correc
   assert.equal(currentOriginal(rows, "claim", true).number, 2003);
   assert.equal(currentOriginal(rows, "gift").number, 2004);
   assert.equal(currentOriginal(rows, "unpaid"), null);
+  // The original in force is the one no correction replaced, whatever the numbers are.
+  const lower = [
+    ...bookings,
+    original("high", 500, "claim"),
+    original("low", 100, "claim", { Fields: { previous: "500", reason: "Nachtrag" } }),
+  ];
+  assert.equal(currentOriginal(lower, "claim").number, 100);
 });
 
 test("the list shows what the archived original says, not the booking as it stands now", () => {

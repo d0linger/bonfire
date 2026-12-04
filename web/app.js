@@ -345,6 +345,9 @@ const unconfirmedWrites = new Set();
 // Template drafts belong to an account's work in one workspace. While another
 // workspace is open they wait here; they are gone when the page is closed.
 const keptDrafts = new Map();
+// What this page last sent for approval, by workspace and template. An approval
+// whose answer was lost is recognised by it.
+const sentVersions = new Map();
 const draftsKey = (workspace) => onlineUser?.user + "\n" + workspace;
 function setDraftsAside() {
   if (!s?.event || !onlineUser) return;
@@ -2878,12 +2881,17 @@ function originalSources(request) {
   const find = (id) => rows().find((r) => r.ID === id);
   const booking = find(request.subject),
     bill = booking?.Kind === "payment" ? find(booking.Data.Reference) : booking;
+  // An invoice states what has been paid, so the claim's payments count as well.
+  const payments = rows()
+    .filter((r) => r.Kind === "payment" && bill && r.Data.Reference === bill.ID)
+    .sort((a, b) => (a.ID < b.ID ? -1 : 1));
   return [
     booking,
     bill,
     find(bill?.Data.Contact || booking?.Data.Contact),
     find("organization"),
     approvedTemplate(profileID(request.profile)),
+    ...payments,
   ]
     .map((r) => (r ? r.ID + "@" + r.Revision : ""))
     .join(" ");
@@ -3044,6 +3052,7 @@ async function refreshProof() {
       // The sheet of the settings before stays in place, dimmed, while someone types.
       host.setAttribute("aria-busy", "true");
       status.textContent = "Loading…";
+      note.hidden = true;
       snap = templateSnapshot(index);
     } else {
       const kind = documentKind(chosenDocument().doc),
@@ -3055,6 +3064,7 @@ async function refreshProof() {
       // The sheet of the choice before is not shown next to the new choice.
       host.setAttribute("aria-busy", "true");
       status.textContent = "Loading…";
+      note.hidden = true;
       issued = kind.original ? currentOriginal(rows(), request.subject) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
@@ -3608,7 +3618,8 @@ function templatesPage() {
       ],
       value("font", "helvetica"),
     ) +
-    '<label class="wide">Text<textarea name="Note" rows="3">' +
+    // The parser drops one line break after the tag; this one goes instead of the wording's own.
+    '<label class="wide">Text<textarea name="Note" rows="3">\n' +
     esc(cfg.Note || "") +
     '</textarea></label><label class="file-button text-import wide">Take the text from a Word file<input type="file" name="textFile" accept=".docx"></label>' +
     (index === 3 || index === 4
@@ -3757,18 +3768,25 @@ async function approveTemplate() {
     const stored = s.entries.find((r) => r.ID === target),
       settings = (fields) =>
         JSON.stringify(Object.entries(fields || {}).filter(([, value]) => value !== "").sort());
-    const answered =
+    const holds = (candidate) =>
       stored?.Revision > draft.baseRevision &&
-      ["File", "Label", "Note"].every((key) => (stored.Data[key] || "") === (version[key] || "")) &&
-      settings(stored.Data.Fields) === settings(version.Fields);
-    if (!answered) {
-      await queue("template", { ...version, Date: today() }, target, draft.baseRevision);
+      !!candidate &&
+      ["File", "Label", "Note"].every((key) => (stored.Data[key] || "") === (candidate[key] || "")) &&
+      settings(stored.Data.Fields) === settings(candidate.Fields);
+    const key = draftsKey(s.event.ID) + "\n" + reference;
+    if (!holds(version)) {
+      // A draft changed after an approval that was stored but not answered
+      // continues from that version instead of disputing it.
+      const base = holds(sentVersions.get(key)) ? stored.Revision : draft.baseRevision;
+      sentVersions.set(key, version);
+      await queue("template", { ...version, Date: today() }, target, base);
       await sync();
       if (s.conflicts.some((c) => c.Target === target))
         throw Error(
           "The new template version is disputed. The local draft was retained.",
         );
     }
+    sentVersions.delete(key);
     const released = s.entries.find((r) => r.ID === target);
     if (released) {
       const next = structuredClone(s);
@@ -6791,9 +6809,17 @@ document.addEventListener("click", (e) => {
       const ext = b.dataset.format,
         item = issuedOriginals(rows()).find((entry) => entry.row.ID === b.dataset.file);
       // A donation original is only delivered with the reporting data unlocked.
-      if (item && [2, 12].includes(item.profile) && !item.row.Data[ext])
-        await unlockDonorData();
+      const unlocked =
+        item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
       await reprint(rows().find((r) => r.ID === b.dataset.file), ext);
+      if (unlocked) {
+        // The list and the preview now show what the unlocked records say.
+        const place = b.closest("#doc-actions") ? "#doc-actions" : ".originals";
+        show();
+        article
+          .querySelector(place + ' [data-file="' + CSS.escape(b.dataset.file) + '"][data-format="' + ext + '"]')
+          ?.focus();
+      }
       return;
     }
     if (b.dataset.template) {
