@@ -585,11 +585,15 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 		if len(pw) < 14 || len(pw) > 72 {
 			return errors.New("The initial password must be between 14 and 72 bytes long.")
 		}
+		name, err := bootstrapLogin(os.Getenv("BONFIRE_ADMIN_USERNAME"))
+		if err != nil {
+			return err
+		}
 		digest, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO users VALUES('leitung',$1,'Leitung',true)", string(digest)); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO users VALUES($1,$2,'Leitung',true)", name, string(digest)); err != nil {
 			return err
 		}
 	} else if err != nil || (saved != sum && saved != migrationHash(sql, true)) {

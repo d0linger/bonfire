@@ -7,14 +7,17 @@ if (!(Test-Path (Join-Path $PreviousSource 'migrations/021.sql')) -or (Test-Path
 }
 $project = 'bonfire-backup-upgrade-' + [guid]::NewGuid().ToString('N')
 $saved = @{}
-foreach ($key in 'COMPOSE_PROJECT_NAME','BONFIRE_PORT','BONFIRE_OFFLINE_ENABLED','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD','BONFIRE_ADMIN_PASSWORD') {
+foreach ($key in 'COMPOSE_PROJECT_NAME','BONFIRE_PORT','BONFIRE_HTTP_PORT','BONFIRE_OFFLINE_ENABLED','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD','BONFIRE_ADMIN_PASSWORD') {
   $saved[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
   $env:COMPOSE_PROJECT_NAME = $project
   $env:BONFIRE_PORT = '0'
+  $env:BONFIRE_HTTP_PORT = '0'
   $env:BONFIRE_OFFLINE_ENABLED = 'false'
+  # The names of the schema 21 release: BONFIRE_DB_PASSWORD is the owner's
+  # password there, BONFIRE_RUNTIME_PASSWORD the runtime role's.
   $env:BONFIRE_DB_PASSWORD = [guid]::NewGuid().ToString('N')
   $env:BONFIRE_RUNTIME_PASSWORD = [guid]::NewGuid().ToString('N')
   $env:BONFIRE_ADMIN_PASSWORD = [guid]::NewGuid().ToString('N')
@@ -75,6 +78,9 @@ try {
   if ([Text.Encoding]::ASCII.GetString($file.Content[0..7]) -ne 'BONFIRE2') {throw 'Expected an encrypted BONFIRE2 file.'}
   Write-Output 'PASS encrypted archive created on schema 21.'
 
+  # The current Compose file reads the same two passwords under their new names.
+  $env:BONFIRE_DB_OWNER_PASSWORD = $env:BONFIRE_DB_PASSWORD
+  $env:BONFIRE_DB_PASSWORD = $env:BONFIRE_RUNTIME_PASSWORD
   Start-TestStack 'compose.yaml'
   Connect-TestAccount
   Remove-TestBooking

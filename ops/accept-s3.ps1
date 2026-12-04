@@ -3,7 +3,7 @@ param([switch]$CollectCoverage)
 $ErrorActionPreference = 'Stop'
 $project = 'bonfire-s3-' + [guid]::NewGuid().ToString('N')
 $saved = @{}
-foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD','BONFIRE_ADMIN_PASSWORD') {
+foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD') {
   $saved[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $originalUrl = $env:BONFIRE_URL
@@ -14,7 +14,9 @@ if ($CollectCoverage) { $stack += @('-f','tests/compose.coverage.yaml') }
 try {
   $env:BONFIRE_DISPOSABLE_TEST = '1'
   $env:COMPOSE_PROJECT_NAME = $project
-  foreach ($key in 'BONFIRE_ADMIN_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD') {
+  # The suites sign in as the account older installations have.
+  $env:BONFIRE_ADMIN_USERNAME = 'leitung'
+  foreach ($key in 'BONFIRE_ADMIN_PASSWORD','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD') {
     [Environment]::SetEnvironmentVariable($key,[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)),'Process')
   }
   docker @stack up -d --build --wait

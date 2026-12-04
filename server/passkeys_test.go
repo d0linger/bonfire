@@ -22,7 +22,7 @@ func TestPasskeyOrigin(t *testing.T) {
 		{"http://127.0.0.1:8137", ""},
 	} {
 		t.Run(tc.configured, func(t *testing.T) {
-			t.Setenv("BONFIRE_PASSKEY_ORIGIN", tc.configured)
+			t.Setenv("BONFIRE_WEBAUTHN_ORIGIN", tc.configured)
 			p, err := passkeyPolicy()
 			if tc.canonical == "" {
 				if err == nil {

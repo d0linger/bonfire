@@ -2,18 +2,20 @@
 $ErrorActionPreference = 'Stop'
 $project = 'bonfire-online-' + [guid]::NewGuid().ToString('N')
 $original = @{}
-foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_ADMIN_PASSWORD','BONFIRE_URL','BONFIRE_PORT','BONFIRE_PASSKEY_ORIGIN','BONFIRE_OFFLINE_ENABLED','BONFIRE_YEAR_FIXTURE_ID','BONFIRE_BACKUP_RESTORE_TEST') {
+foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD','BONFIRE_URL','BONFIRE_HTTP_PORT','BONFIRE_WEBAUTHN_ORIGIN','BONFIRE_OFFLINE_ENABLED','BONFIRE_YEAR_FIXTURE_ID','BONFIRE_BACKUP_RESTORE_TEST') {
   $original[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
   $env:BONFIRE_DISPOSABLE_TEST = '1'
   $env:COMPOSE_PROJECT_NAME = $project
+  # The suites sign in as the account older installations have.
+  $env:BONFIRE_ADMIN_USERNAME = 'leitung'
   $env:BONFIRE_ADMIN_PASSWORD = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
   $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
   $listener.Start()
-  try { $env:BONFIRE_PORT = [string]$listener.LocalEndpoint.Port } finally { $listener.Stop() }
-  $env:BONFIRE_PASSKEY_ORIGIN = "http://localhost:$env:BONFIRE_PORT"
+  try { $env:BONFIRE_HTTP_PORT = [string]$listener.LocalEndpoint.Port } finally { $listener.Stop() }
+  $env:BONFIRE_WEBAUTHN_ORIGIN = "http://localhost:$env:BONFIRE_HTTP_PORT"
   $env:BONFIRE_OFFLINE_ENABLED = 'false'
   docker compose up -d --build --wait
   if ($LASTEXITCODE) { throw 'Failed to start the online test installation.' }
