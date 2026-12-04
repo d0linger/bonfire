@@ -3015,10 +3015,17 @@ function paintDocumentForm(focus = "") {
 function templateSnapshot(index, source = s) {
   let list = rows();
   if (index in sampleSubject) list = [...list, ...sampleRows(today())];
+  // The drinks and the food cards print one category each, the guest list all of them.
+  const category = { 3: "Getränk", 4: "Essen" }[index];
   if (
     index >= 3 &&
     index <= 5 &&
-    !list.some((r) => r.Kind === "price" && r.Data.Status === "Freigegeben")
+    !list.some(
+      (r) =>
+        r.Kind === "price" &&
+        r.Data.Status === "Freigegeben" &&
+        (!category || r.Data.Category === category),
+    )
   )
     list = [...list, ...samplePrices(today())];
   return snapshot(index, source, list, {
@@ -3104,7 +3111,7 @@ async function refreshProof() {
 }
 function previewPanel(hint) {
   return (
-    '<section class="proof"><div class="doc-preview-head"><h2>Preview</h2><span id="proof-status"></span></div><p id="proof-note" class="muted" hidden></p><div id="proof-sheet" translate="no"></div><p class="doc-hint">' +
+    '<section class="proof"><div class="doc-preview-head"><h2>Preview</h2><span id="proof-status"></span></div><div role="status"><p id="proof-note" class="muted" hidden></p></div><div id="proof-sheet" translate="no"></div><p class="doc-hint">' +
     hint +
     "</p></section>"
   );
@@ -3346,21 +3353,17 @@ async function openRecordDocument(trigger) {
     esc(String(value)) +
     '">';
   const name = sourceText(trigger);
-  const content =
-    "<p>" +
-    described(row) +
-    " · " +
-    esc(row.Data.Date) +
-    " · <strong>" +
-    eur(row.Data.Amount) +
-    "</strong></p>";
+  const about = (r) =>
+    described(r) + " · " + esc(r.Data.Date) + " · <strong>" + eur(r.Data.Amount) + "</strong>";
+  const content = "<p data-issue-booking>" + about(row) + "</p>";
   const inputs =
     hidden("subject", id) +
     hidden("profile", i) +
     hidden("version", "active") +
     hidden("format", writableWorkspace() ? "Original" : "PDF") +
     (i === 12 && !writableWorkspace() ? refs("recipient", "Recipient", ["contact"]) : "") +
-    '<div class="document-preview" data-receipt-preview translate="no"></div>';
+    '<div class="document-preview" data-receipt-preview translate="no"></div>' +
+    (writableWorkspace() ? "<p data-issue-number><strong></strong></p>" : "");
   openEditor(
     trigger,
     name,
@@ -3395,7 +3398,22 @@ async function openRecordDocument(trigger) {
       await displayProof(host, (await renderDocument(snap)).docx);
     });
   f.addEventListener("change", () => host.replaceChildren());
-  preview();
+  // The dialog asks for the number and the records it shows. Its form keeps
+  // both, so they are checked against the server's before the original is issued.
+  f.showRequest = () => {
+    if (writableWorkspace()) {
+      f.dataset.number = s.nextNumber;
+      f.dataset.sources = originalSources({ subject: id, profile: i });
+      const question = f.querySelector("[data-issue-number]");
+      question.hidden = !availableNumbers(s);
+      question.firstChild.textContent = "Issue original no. " + s.nextNumber + "?";
+    }
+    const current = rows().find((r) => r.ID === id);
+    if (current) entryDialog.querySelector("[data-issue-booking]").innerHTML = about(current);
+    host.replaceChildren();
+    preview();
+  };
+  f.showRequest();
 }
 async function libraryDialog(trigger) {
   const list = await api("template-library");
@@ -3776,10 +3794,20 @@ async function approveTemplate() {
     const key = draftsKey(s.event.ID) + "\n" + reference;
     if (!holds(version)) {
       // A draft changed after an approval that was stored but not answered
-      // continues from that version instead of disputing it.
-      const base = holds(sentVersions.get(key)) ? stored.Revision : draft.baseRevision;
+      // continues from that version instead of disputing it. The draft takes
+      // that version as its base at once, so a write that fails next starts from it as well.
+      if (holds(sentVersions.get(key)))
+        await commit({
+          ...s,
+          drafts: { ...s.drafts, [reference]: { ...draft, baseRevision: stored.Revision } },
+        });
       sentVersions.set(key, version);
-      await queue("template", { ...version, Date: today() }, target, base);
+      await queue(
+        "template",
+        { ...version, Date: today() },
+        target,
+        s.drafts[reference].baseRevision,
+      );
       await sync();
       if (s.conflicts.some((c) => c.Target === target))
         throw Error(
@@ -6107,7 +6135,29 @@ async function submit(f) {
       Last: s.entries.find((r) => r.ID === c.Target)?.Revision || 0,
     });
   }
-  if (id === "export") await exportDocument(vals, f.dataset.event);
+  if (id === "export") {
+    if (vals.format === "Original") {
+      // A booking's dialog issues like the Documents page: for the number and
+      // the records that were shown, read from the server once more.
+      if (f.dataset.event !== s.event.ID) throw Error("The selected workspace has changed.");
+      const request = { subject: vals.subject, profile: Number(vals.profile) };
+      await refreshForOriginal(request.profile);
+      if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
+        show();
+        throw Error("An original has been issued for this booking in the meantime.");
+      }
+      const renumbered = String(s.nextNumber) !== f.dataset.number;
+      if (renumbered || originalSources(request) !== f.dataset.sources) {
+        f.showRequest();
+        throw Error(
+          renumbered
+            ? "The receipt number has changed. Check the number and confirm again."
+            : "The details of this document have changed. Check them and confirm again.",
+        );
+      }
+    }
+    await exportDocument(vals, f.dataset.event);
+  }
   show();
 }
 document.addEventListener("change", (e) => {

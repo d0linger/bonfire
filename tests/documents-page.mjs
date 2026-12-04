@@ -136,6 +136,8 @@ try {
   await choose("sponsorship", unpaid.Target);
   await form.getByText("No cash payment is recorded for this sponsorship yet.").waitFor();
   await note.filter({ hasText: "Nothing to preview yet." }).waitFor();
+  // What prevents a preview is announced: the note sits in a status region.
+  await page.getByRole("status").filter({ hasText: "Nothing to preview yet." }).waitFor();
   for (const button of await actions.getByRole("button").all()) assert.ok(await button.isDisabled());
   await choose("method", "transfer");
   await previewed("Sponsorship invoice · A4 · Standard template");
@@ -257,6 +259,10 @@ try {
   assert.equal(await list.locator("button").count(), 11);
   assert.deepEqual([...new Set(await list.locator(".st").allTextContents())], ["Standard"]);
   await previewed("Sponsorship invoice · bank transfer · A4 · Standard template");
+  // The workspace has an approved drink and no food: the food cards show sample prices.
+  await list.locator('[data-template="price_food_a4_7up"]').click();
+  await previewed("Food price cards · 7 per page · A4 · Standard template");
+  await sheet.getByText("Bratwürstel").first().waitFor();
   await list.locator('[data-template="' + drinks + '"]').click();
   await previewed("Drinks price cards · 3 per page · A4 · Standard template");
   assert.equal(await page.getByRole("button", { name: "Discard draft" }).count(), 0);
@@ -322,6 +328,14 @@ try {
   assert.equal((await approved()).Revision, 4);
   await editor.locator('[name="footer"]').fill("Nach der Antwort");
   await previewed("Drinks price cards · 3 per page · A4 · Draft");
+  // The draft keeps the stored version as its base when the next write does not reach the server.
+  const unsent = (route) => (route.request().postDataJSON()?.Ops?.length ? route.abort() : route.continue());
+  await page.route("**/api/online?*", unsent);
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await page.locator("#notice").filter({ hasText: "The server did not confirm this operation." }).waitFor();
+  await page.unroute("**/api/online?*", unsent);
+  assert.equal((await approved()).Revision, 4);
+  await settled();
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await chip.filter({ hasText: "Customized · Version 5" }).waitFor();
   assert.equal((await approved()).Revision, 5);
@@ -445,9 +459,8 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), "docIssue");
   assert.equal((await post(path, {})).nextNumber, number + 3);
   // A payment recorded elsewhere changes what the invoice says, so the question comes again.
-  await post(path, {
-    Ops: [entry("payment", "Anzahlung", { Amount: 1000, Method: "Bar", Reference: stand.Target, Wallet: wallet.Target })],
-  });
+  const deposit = entry("payment", "Anzahlung", { Amount: 1000, Method: "Bar", Reference: stand.Target, Wallet: wallet.Target });
+  await post(path, { Ops: [deposit] });
   await confirm.getByRole("button", { name: "Yes, issue" }).click();
   await page.locator("#notice").filter({ hasText: "The details of this document have changed." }).waitFor();
   await asked(number + 3);
@@ -524,6 +537,34 @@ try {
   await previewed("Donation receipt · No. " + (number + 7) + " · Archived original");
   assert.equal(await page.evaluate(() => document.activeElement?.closest("#doc-actions") && document.activeElement.textContent), "PDF");
 
+  // A booking's own dialog issues the same way: it names the number, and asks
+  // again when the number was taken or the booking changed elsewhere meanwhile.
+  await page.locator('.tabs [data-page="Zahlungen"]').click();
+  await page.locator('[data-record-document="' + deposit.Target + '"]').click();
+  const question = dialog.locator("[data-issue-number]");
+  assert.equal(await question.innerText(), "Issue original no. " + (number + 8) + "?");
+  await elsewhere(payment.Target, number + 8, "payment_confirmation_a4", { series: "confirmation" }, ":confirmation");
+  await dialog.getByRole("button", { name: "Issue original" }).click();
+  await dialog.getByText("The receipt number has changed.").waitFor();
+  assert.equal(await question.innerText(), "Issue original no. " + (number + 9) + "?");
+  assert.equal((await post(path, {})).nextNumber, number + 9);
+  await post(path, {
+    Ops: [{
+      Kind: "payment", ID: randomUUID(), Target: deposit.Target, Base: 1,
+      Data: { ...deposit.Data, Amount: 1200, Note: "Betrag berichtigt" },
+    }],
+  });
+  await dialog.getByRole("button", { name: "Issue original" }).click();
+  await dialog.getByText("The details of this document have changed.").waitFor();
+  await dialog.locator("[data-issue-booking]").getByText("12,00").waitFor();
+  assert.equal((await post(path, {})).nextNumber, number + 9);
+  const confirmation = await saved(dialog.getByRole("button", { name: "Issue original" }));
+  assert.ok(confirmation.name.endsWith("-" + (number + 9) + ".pdf"), confirmation.name);
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await post(path, {})).nextNumber, number + 10);
+  await page.locator('.tabs [data-page="Dokumente"]').click();
+  await form.waitFor();
+
   // A write account drafts a donation receipt and issues invoices; issuing a
   // receipt, the donation originals and the templates are the administrator's.
   const cashier = "k-" + randomUUID().slice(0, 12),
@@ -565,7 +606,7 @@ try {
   await page.getByRole("heading", { name: "Templates", exact: true }).waitFor();
   await audit("templates, dark");
   assert.deepEqual(errors, []);
-  console.log("PASS Documents page: choice, preview, letters archive, issued and corrected original, search, template draft and approval, donation receipt on the approved LFK form, the limits of a write account, accessibility in both schemes.");
+  console.log("PASS Documents page: choice, preview, letters archive, issued and corrected original, search, template draft and approval, donation receipt on the approved LFK form, a booking's dialog asking again, the limits of a write account, accessibility in both schemes.");
 } finally {
   await browser.close();
 }
