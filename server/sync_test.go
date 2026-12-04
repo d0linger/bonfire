@@ -70,6 +70,18 @@ func TestDenominations(t *testing.T) {
 	}
 }
 
+// A template may print no wording of its own, so its note stays empty in every version.
+func TestTemplateVersionNeedsNoReason(t *testing.T) {
+	o := op{ID: uuid(), Seq: 1, Base: 1, Target: "template:price_drinks_a4_3up", Kind: "template", Data: data{Label: "Preiskarten", Date: "2026-07-01", Reference: "price_drinks_a4_3up"}}
+	if err := validate(o, false); err != nil {
+		t.Fatal(err)
+	}
+	o.Kind, o.Target = "bar", uuid()
+	if validate(o, false) == nil {
+		t.Fatal("changed bar accepted without a reason")
+	}
+}
+
 func TestSupplyCashInput(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode string
