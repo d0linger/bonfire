@@ -9,7 +9,7 @@ if (!Number.isInteger(testPort) || testPort <= 0 || testPort > 65535) throw Erro
 const base = "http://127.0.0.1:" + testPort;
 const pass = testPassword();
 const headers = {
-  Authorization: "Basic " + Buffer.from((process.env.BONFIRE_ADMIN_USERNAME || "admin") + ":" + pass).toString("base64"),
+  Authorization: "Basic " + Buffer.from((process.env.BONFIRE_ADMIN_USERNAME?.trim() || "admin") + ":" + pass).toString("base64"),
   "Content-Type": "application/json",
 };
 async function api(path, body) {

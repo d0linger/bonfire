@@ -41,12 +41,12 @@ if(Test-Path -LiteralPath $path){
   $lines=@(Rename-Setting $lines 'BONFIRE_PASSKEY_ORIGIN' 'BONFIRE_WEBAUTHN_ORIGIN')
   $lines=@(Rename-Setting $lines 'BONFIRE_TZ' 'BONFIRE_TIMEZONE')
   # Only the exact value "true" selected plain HTTP. Compose drops quotes
-  # around a value and a comment that follows it: after a space, or directly
-  # after the closing quote.
+  # around a value and a comment that follows it: from a space and "#" on in
+  # an unquoted value, or directly after the closing quote.
   $http=$before+'BONFIRE_S3_USE_HTTP\s*[=:]\s*'
   if((Test-Setting $lines 'BONFIRE_S3_USE_HTTP') -and !(Test-Setting $lines 'BONFIRE_S3_USE_SSL')){
     $renamed+='BONFIRE_S3_USE_HTTP','BONFIRE_S3_USE_SSL'
-    $lines=@($lines -creplace ($http+'(?:(["''])true\2\s*(?:#.*)?|true(?:\s+#.*|\s*))$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
+    $lines=@($lines -creplace ($http+'(?:(["''])true\2\s*(?:#.*)?|true\s*(?: #.*)?)$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
   }
   foreach($name in 'BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD'){
     if(!(Test-Setting $lines $name)){ $renamed+=$name; $lines+=($name+'='+(New-Secret)) }

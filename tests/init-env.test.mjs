@@ -6,7 +6,9 @@ import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const script = resolve("ops/init.ps1");
-const powershell = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { timeout: 60000 }).status === 0;
+// Only a machine without PowerShell skips these tests. One that has it and
+// cannot start it runs them, and they fail.
+const powershell = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { timeout: 60000 }).error?.code !== "ENOENT";
 
 // A folder of its own for ops/init.ps1, with the given lines as its .env.
 async function folder(t, lines) {
@@ -84,8 +86,15 @@ test("init.ps1 reads the forms Compose reads", { skip: !powershell && "needs Pow
 });
 
 test("init.ps1 keeps TLS for every value but the exact true", { skip: !powershell && "needs PowerShell" }, async (t) => {
-  // As Compose reads them: a comment needs a space before it, except after a quoted value.
-  for (const [value, ssl] of [["TRUE", "true"], ["true#x", "true"], ["", "true"], ['"true"#x', "false"]]) {
+  // As Compose reads them: a comment starts at a space and "#", a tab does not count; after a quoted value it needs neither.
+  for (const [value, ssl] of [
+    ["TRUE", "true"],
+    ["true#x", "true"],
+    ["true\t#x", "true"],
+    ["true\t #x", "false"],
+    ["", "true"],
+    ['"true"#x', "false"],
+  ]) {
     const lines = await init(t, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_S3_USE_HTTP=" + value]);
     assert.deepEqual(lines, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_S3_USE_SSL=" + ssl], value);
   }
