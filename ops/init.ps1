@@ -14,22 +14,33 @@ function Write-CredentialFile([string[]]$Lines) {
     [IO.Directory]::Delete($stage)
   }
 }
+# A setting as Compose reads it: after optional indentation and "export", and
+# before "=" or ":" with optional spaces. Names are case-sensitive.
+$before='^(\s*(?:export\s+)?)'
+$after='(?=\s*[=:])'
+function Test-Setting([string[]]$Lines,[string]$Name) { [bool]($Lines -cmatch ($before+$Name+$after)) }
+function Rename-Setting([string[]]$Lines,[string]$Old,[string]$New) { $Lines -creplace ($before+$Old+$after),('${1}'+$New) }
 if(Test-Path -LiteralPath $path){
   Protect-CredentialFile $path
-  $before=@([IO.File]::ReadAllLines($path))
-  $lines=$before
-  if(!($lines -match '^BONFIRE_DB_OWNER_PASSWORD=')){
+  $found=@([IO.File]::ReadAllLines($path))
+  $lines=$found
+  if(!(Test-Setting $lines 'BONFIRE_DB_OWNER_PASSWORD')){
     # Before the rename BONFIRE_DB_PASSWORD was the owner's password and
     # BONFIRE_RUNTIME_PASSWORD the runtime role's. The values stay the same.
-    $lines=@($lines -replace '^BONFIRE_DB_PASSWORD=','BONFIRE_DB_OWNER_PASSWORD=' -replace '^BONFIRE_RUNTIME_PASSWORD=','BONFIRE_DB_PASSWORD=')
+    $lines=@(Rename-Setting $lines 'BONFIRE_DB_PASSWORD' 'BONFIRE_DB_OWNER_PASSWORD')
+    $lines=@(Rename-Setting $lines 'BONFIRE_RUNTIME_PASSWORD' 'BONFIRE_DB_PASSWORD')
   }
-  $lines=@($lines -replace '^BONFIRE_PORT=','BONFIRE_HTTP_PORT=' -replace '^BONFIRE_PASSKEY_ORIGIN=','BONFIRE_WEBAUTHN_ORIGIN=' -replace '^BONFIRE_TZ=','BONFIRE_TIMEZONE=')
-  # Only the exact value "true" selected plain HTTP.
-  $lines=@($lines -replace '^BONFIRE_S3_USE_HTTP=(["'']?)true\1\s*$','BONFIRE_S3_USE_SSL=false' -replace '^BONFIRE_S3_USE_HTTP=.*$','BONFIRE_S3_USE_SSL=true')
+  $lines=@(Rename-Setting $lines 'BONFIRE_PORT' 'BONFIRE_HTTP_PORT')
+  $lines=@(Rename-Setting $lines 'BONFIRE_PASSKEY_ORIGIN' 'BONFIRE_WEBAUTHN_ORIGIN')
+  $lines=@(Rename-Setting $lines 'BONFIRE_TZ' 'BONFIRE_TIMEZONE')
+  # Only the exact value "true" selected plain HTTP. Compose drops quotes
+  # around a value and a comment that follows it after a space.
+  $http=$before+'BONFIRE_S3_USE_HTTP\s*[=:]\s*'
+  $lines=@($lines -creplace ($http+'(["'']?)true\2(\s+#.*|\s*)$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
   foreach($name in 'BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD'){
-    if(!($lines -match "^$name=")){ $lines+=($name+'='+(New-Secret)) }
+    if(!(Test-Setting $lines $name)){ $lines+=($name+'='+(New-Secret)) }
   }
-  if(($lines -join "`n") -cne ($before -join "`n")){
+  if(($lines -join "`n") -cne ($found -join "`n")){
     Write-CredentialFile $lines
     Write-Output 'Updated the variable names in .env.'
   }

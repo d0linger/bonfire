@@ -216,7 +216,10 @@ the upgrade:
 
 Rename the two passwords together. Compose does not start without
 `BONFIRE_DB_OWNER_PASSWORD`, and the backup worker refuses a
-`BONFIRE_DB_PASSWORD` that still holds the owner's password.
+`BONFIRE_DB_PASSWORD` that still holds the owner's password. A value left under
+one of the other old names is ignored: passkeys then expect
+`http://localhost:8137`, the port and the time zone fall back to their
+defaults, and an S3 connection uses TLS.
 
 The system status view shows actual runtime, database and backup information.
 Use the Compose healthcheck and the monitoring configuration for deployment

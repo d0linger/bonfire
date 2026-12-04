@@ -14,8 +14,9 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
   $env:BONFIRE_DISPOSABLE_TEST = '1'
   $env:BONFIRE_HTTP_PORT = '0'
-  # Both installations give their first account the default name.
-  $env:BONFIRE_ADMIN_USERNAME = ''
+  # Both installations give their first account the name a new installation
+  # gets, whatever the local .env says.
+  $env:BONFIRE_ADMIN_USERNAME = 'admin'
   function New-Installation {
     $script:project = 'bonfire-host-restore-' + [guid]::NewGuid().ToString('N')
     $script:projects += $project
