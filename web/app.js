@@ -250,11 +250,12 @@ function closeEditor() {
         "[" + key + '="' + CSS.escape(entryTrigger.getAttribute(key)) + '"]',
       ) ||
         // An original that was corrected has no Correct button any more: its first
-        // file button takes over, where the search still shows its row.
+        // file button takes over, or the search field where the search hides its row.
         (key === "data-original" &&
-          article.querySelector(
+          (article.querySelector(
             '.originals tr:not([hidden]) [data-file="' + CSS.escape(entryTrigger.dataset.original) + '"]',
-          )));
+          ) ||
+            article.querySelector("#original-search"))));
   (target || article).focus({ preventScroll: true });
   entryTrigger = null;
 }

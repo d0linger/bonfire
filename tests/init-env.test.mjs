@@ -91,10 +91,15 @@ test("init.ps1 keeps TLS for every value but the exact true", { skip: !powershel
   }
 });
 
-test("init.ps1 stops at a file that computes a value from a renamed setting", { skip: !powershell && "needs PowerShell" }, async (t) => {
+test("init.ps1 stops at a file that computes a value from a setting it changes", { skip: !powershell && "needs PowerShell" }, async (t) => {
   for (const lines of [
     ["BONFIRE_RUNTIME_PASSWORD=runtime", "BONFIRE_DB_PASSWORD=${BONFIRE_RUNTIME_PASSWORD}-owner"],
     ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_S3_USE_HTTP=${USE_HTTP:-true}"],
+    // The name a setting gets, or a password that is added, would change what such a value reads.
+    ["BONFIRE_DB_PASSWORD=owner", "BONFIRE_RUNTIME_PASSWORD=${BONFIRE_DB_OWNER_PASSWORD:-runtime}"],
+    ["BONFIRE_RUNTIME_PASSWORD=${BONFIRE_DB_OWNER_PASSWORD:-runtime}"],
+    ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_PORT=8200", "MIRROR=${BONFIRE_HTTP_PORT:-9}"],
+    ["BONFIRE_DB_OWNER_PASSWORD=owner", "MIRROR=${BONFIRE_DB_PASSWORD:-none}"],
   ]) {
     const env = await folder(t, lines);
     const result = env.run();

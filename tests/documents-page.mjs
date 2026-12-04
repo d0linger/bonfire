@@ -633,7 +633,8 @@ try {
 
   // A correction replaces the original its dialog names. When that original was
   // replaced elsewhere while the dialog was open, nothing is issued.
-  const refused = async (expected, subject, profile, next) => {
+  const refused = async (expected, subject, profile, next, query) => {
+    if (query) await search.fill(query);
     await listed(expected).getByRole("button", { name: "Correct" }).click();
     await dialog.getByLabel("Reason").fill("Betrag berichtigt");
     await elsewhere(subject, next, profile, { previous: String(expected), reason: "Anschrift berichtigt" }, ":after:" + expected);
@@ -643,7 +644,12 @@ try {
     assert.equal((await post(path, {})).nextNumber, next + 1);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    assert.ok(await listed(expected).evaluate((row) => row.contains(document.activeElement)));
+    if (query) {
+      // The search hides the replaced row, so the keyboard continues in the search field.
+      assert.ok(await listed(expected).evaluate((row) => row.hidden));
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "original-search");
+      await search.fill("");
+    } else assert.ok(await listed(expected).evaluate((row) => row.contains(document.activeElement)));
     // The list shows the replacement that was found.
     assert.ok((await listed(expected).innerText()).includes("Replaced by no. " + next));
     assert.equal(await listed(expected).getByRole("button", { name: "Correct" }).count(), 0);
@@ -651,7 +657,8 @@ try {
   await refused(number + 3, stand.Target, "invoice_transfer_a4", number + 6);
   // The same holds for a donation receipt whose details are locked again after a reload.
   await open(page);
-  await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7);
+  // A search that only finds originals that can be corrected hides the row once it is replaced.
+  await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7, "correct");
   // Opening a locked donation original unlocks reporting data; the page then shows what it reads.
   await open(page);
   await pick("receipt");

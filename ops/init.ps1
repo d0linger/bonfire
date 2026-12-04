@@ -19,13 +19,14 @@ function Write-CredentialFile([string[]]$Lines) {
 $before='^(\s*(?:export\s+)?)'
 $after='(?=\s*[=:])'
 function Test-Setting([string[]]$Lines,[string]$Name) { [bool]($Lines -cmatch ($before+$Name+$after)) }
-# The old names this run carries over.
+# The names this run changes: each old name it carries over, the new name it
+# gets, and each password it adds.
 $renamed=@()
 # Where the new name is already set, the old one stays as it is: it is not read
 # any more, and renamed it would take the new one's place.
 function Rename-Setting([string[]]$Lines,[string]$Old,[string]$New) {
   if((Test-Setting $Lines $New) -or !(Test-Setting $Lines $Old)){ return $Lines }
-  $script:renamed+=$Old
+  $script:renamed+=$Old,$New
   $Lines -creplace ($before+$Old+$after),('${1}'+$New)
 }
 if(Test-Path -LiteralPath $path){
@@ -44,17 +45,17 @@ if(Test-Path -LiteralPath $path){
   # after the closing quote.
   $http=$before+'BONFIRE_S3_USE_HTTP\s*[=:]\s*'
   if((Test-Setting $lines 'BONFIRE_S3_USE_HTTP') -and !(Test-Setting $lines 'BONFIRE_S3_USE_SSL')){
-    $renamed+='BONFIRE_S3_USE_HTTP'
+    $renamed+='BONFIRE_S3_USE_HTTP','BONFIRE_S3_USE_SSL'
     $lines=@($lines -creplace ($http+'(?:(["''])true\2\s*(?:#.*)?|true(?:\s+#.*|\s*))$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
   }
-  # A value that Compose computes from a setting renamed here, or a computed
-  # BONFIRE_S3_USE_HTTP that is carried over, cannot be handled line by line.
+  foreach($name in 'BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD'){
+    if(!(Test-Setting $lines $name)){ $renamed+=$name; $lines+=($name+'='+(New-Secret)) }
+  }
+  # A value that Compose computes from one of these names would change with this
+  # run, and a computed BONFIRE_S3_USE_HTTP cannot be carried over line by line.
   $computed='^\s*[^#\s].*\$\{?(?:'+($renamed -join '|')+')(?![A-Z0-9_])'
   if($renamed -and (($found -cmatch $computed) -or (('BONFIRE_S3_USE_HTTP' -in $renamed) -and ($found -cmatch ($http+'.*\$'))))){
-    throw 'This .env computes a value from a renamed setting. Rename its variables by hand; README.md lists the names.'
-  }
-  foreach($name in 'BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD'){
-    if(!(Test-Setting $lines $name)){ $lines+=($name+'='+(New-Secret)) }
+    throw 'This .env computes a value from a setting that this run renames or adds. Change the file by hand; README.md lists the names.'
   }
   if(($lines -join "`n") -cne ($found -join "`n")){
     Write-CredentialFile $lines
