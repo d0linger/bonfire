@@ -19,7 +19,12 @@ function Write-CredentialFile([string[]]$Lines) {
 $before='^(\s*(?:export\s+)?)'
 $after='(?=\s*[=:])'
 function Test-Setting([string[]]$Lines,[string]$Name) { [bool]($Lines -cmatch ($before+$Name+$after)) }
-function Rename-Setting([string[]]$Lines,[string]$Old,[string]$New) { $Lines -creplace ($before+$Old+$after),('${1}'+$New) }
+# Where the new name is already set, the old one stays as it is: it is not read
+# any more, and renamed it would take the new one's place.
+function Rename-Setting([string[]]$Lines,[string]$Old,[string]$New) {
+  if(Test-Setting $Lines $New){ return $Lines }
+  $Lines -creplace ($before+$Old+$after),('${1}'+$New)
+}
 if(Test-Path -LiteralPath $path){
   Protect-CredentialFile $path
   $found=@([IO.File]::ReadAllLines($path))
@@ -37,7 +42,9 @@ if(Test-Path -LiteralPath $path){
   # around a value and a comment that follows it: after a space, or directly
   # after the closing quote.
   $http=$before+'BONFIRE_S3_USE_HTTP\s*[=:]\s*'
-  $lines=@($lines -creplace ($http+'(?:(["''])true\2\s*(?:#.*)?|true(?:\s+#.*|\s*))$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
+  if(!(Test-Setting $lines 'BONFIRE_S3_USE_SSL')){
+    $lines=@($lines -creplace ($http+'(?:(["''])true\2\s*(?:#.*)?|true(?:\s+#.*|\s*))$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
+  }
   # A value that Compose computes from a renamed setting, or a computed
   # BONFIRE_S3_USE_HTTP, cannot be carried over line by line.
   $computed='\$\{?BONFIRE_(?:DB_PASSWORD|RUNTIME_PASSWORD|PORT|PASSKEY_ORIGIN|TZ|S3_USE_HTTP)(?![A-Z0-9_])'

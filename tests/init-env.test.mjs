@@ -119,6 +119,10 @@ test("init.ps1 leaves a file with the current names as it is", { skip: !powershe
     "BONFIRE_DB_PASSWORD=runtime",
     "BONFIRE_HTTP_PORT=8200",
     "MIRROR=${BONFIRE_DB_PASSWORD}",
+    // An old name beside its new one is not read any more and does not take its place.
+    "BONFIRE_PORT=8137",
+    "BONFIRE_S3_USE_SSL=true",
+    "BONFIRE_S3_USE_HTTP=true",
   ];
   assert.deepEqual(await init(t, current), current);
 });
