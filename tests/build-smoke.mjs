@@ -29,6 +29,11 @@ for (const script of scripts) {
     `${script} ships with removable whitespace`);
 }
 
+const appBundle = await readFile(new URL("app.js", dist), "utf8");
+assert.match(appBundle, /import\("\.\/export\.js"\)/, "Export tools must load on demand");
+assert.ok(files.includes("export.js"), "Missing on-demand export tools");
+assert.ok(Buffer.byteLength(appBundle) < 1024 * 1024, "Sign-in bundle exceeds its 1 MiB budget");
+
 const handlers = new Map();
 let cacheName;
 let shell;

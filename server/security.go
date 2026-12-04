@@ -14,6 +14,7 @@ import (
 	"net/mail"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -382,6 +383,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var q struct {
 		Action, Target, Reason, Start, End, Year string
+		After                                    string
 		CopyKinds                                []string
 		Accounts                                 bool
 		Stamp                                    string
@@ -390,18 +392,28 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	tx, err := a.db.Begin(ctx)
+	var options pgx.TxOptions
+	switch q.Action {
+	case "journal", "audit", "period", "journal-period", "numbers", "prior", "conflict-originals", "sponsor-contacts":
+		options = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	}
+	tx, err := a.db.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err = requireSession(ctx, tx, r, false); err != nil {
-		return nil, err
+	var d device
+	if options.AccessMode == pgx.ReadOnly {
+		d, err = workspaceAccess(ctx, tx, r, r.Header.Get("X-Bonfire-Event"), true)
+	} else {
+		if err = requireSession(ctx, tx, r, false); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
+			return nil, err
+		}
+		d, err = lock(ctx, tx, r)
 	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
-		return nil, err
-	}
-	d, err := lock(ctx, tx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -448,11 +460,26 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		}
 		return id, tx.Commit(ctx)
 	case "journal":
-		rows, err := tx.Query(ctx, "SELECT recorded_at::text AS at,actor AS username,concat(CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END,' · ',data->>'Label',' · ',(data->>'Amount'),' Cent') AS action FROM journal_history WHERE event=$1 ORDER BY id", d.Event)
+		var after int64
+		if q.After != "" {
+			after, err = strconv.ParseInt(q.After, 10, 64)
+			if err != nil || after < 0 {
+				return nil, fail("Invalid journal page.")
+			}
+		}
+		rows, err := tx.Query(ctx, `SELECT id::text AS id,recorded_at::text AS at,actor AS username,
+			concat(CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END,' · ',data->>'Label',' · ',(data->>'Amount'),' Cent') AS action
+			FROM journal_history j WHERE j.event=$1 AND j.id>$2 ORDER BY j.id
+			LIMIT CASE WHEN $3::boolean THEN 101 END`, d.Event, after, q.After != "")
 		if err != nil {
 			return nil, err
 		}
-		return pgx.CollectRows(rows, pgx.RowToMap)
+		page, err := pgx.CollectRows(rows, pgx.RowToMap)
+		if q.After != "" && len(page) == 101 {
+			page = page[:100]
+			page[99]["next"] = page[99]["id"]
+		}
+		return page, err
 	case "audit":
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}

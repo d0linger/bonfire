@@ -327,6 +327,11 @@ type auditChainCheck struct {
 	OK      bool
 }
 
+type auditVerification struct {
+	Chains []auditChainCheck
+	At     time.Time
+}
+
 func (a *app) chainChecks(ctx context.Context) ([]auditChainCheck, error) {
 	// Check adjacency, the recorded head, recomputed content hashes and any unsealed rows in one snapshot.
 	rows, err := a.db.Query(ctx, `WITH links AS(
@@ -351,8 +356,19 @@ func (a *app) adminIntegrity(ctx context.Context, w http.ResponseWriter, r *http
 	if _, _, err := a.auditAccess(ctx, r, false); err != nil {
 		return nil, err
 	}
+	started := time.Now().UTC()
 	checks, err := a.chainChecks(ctx)
-	return map[string]any{"chains": checks, "at": time.Now().UTC()}, err
+	if err != nil {
+		return nil, err
+	}
+	result := &auditVerification{Chains: checks, At: started}
+	// A slower overlapping check must not replace a more recent observation.
+	for previous := a.lastIntegrity.Load(); previous == nil || previous.At.Before(started); previous = a.lastIntegrity.Load() {
+		if a.lastIntegrity.CompareAndSwap(previous, result) {
+			break
+		}
+	}
+	return map[string]any{"chains": result.Chains, "at": result.At}, nil
 }
 
 func (a *app) adminStatus(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -368,13 +384,14 @@ func (a *app) adminStatus(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if err != nil {
 		return nil, err
 	}
-	chains, err := a.chainChecks(ctx)
-	if err != nil {
-		return nil, err
+	chains := []auditChainCheck{}
+	var verifiedAt *time.Time
+	if last := a.lastIntegrity.Load(); last != nil {
+		chains, verifiedAt = last.Chains, &last.At
 	}
 	stat := a.db.Stat()
 	return map[string]any{"at": time.Now().UTC(), "started": processStarted.UTC(), "runtime": runtime.Version(),
 		"build": serverBuild(), "postgres": version, "databaseBytes": size, "schema": schema, "sessions": sessions, "conflicts": conflicts,
 		"openConnections": stat.TotalConns(), "usedConnections": stat.AcquiredConns(), "maxConnections": stat.MaxConns(),
-		"offline": offlineEnabled(), "chains": chains, "appDisk": appDiskCapacity(), "failedRequests": failedRequests.Load()}, nil
+		"offline": offlineEnabled(), "chains": chains, "chainsVerifiedAt": verifiedAt, "appDisk": appDiskCapacity(), "failedRequests": failedRequests.Load()}, nil
 }

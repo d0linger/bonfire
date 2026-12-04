@@ -50,11 +50,10 @@ import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
 import { positions, lineCents } from "./positions.js";
-import { background } from "./lfk.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence } from "./exchange.js";
-import { attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
+import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
   readVault,
@@ -82,12 +81,7 @@ import {
   eur,
   summary,
 } from "./domain.js";
-import {
-  profiles,
-  profileID,
-  snapshot,
-  render as renderDocument,
-} from "./export.js";
+import { profiles, profileID } from "./export-profiles.js";
 import {
   cashPayments,
   currentOriginal,
@@ -297,6 +291,7 @@ if (!offlineEnabled && navigator.serviceWorker)
     .catch(() => {});
 async function api(path, body, token = auth) {
   const headers = { "Content-Type": "application/json" };
+  if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
   if (token) headers.Authorization = token;
   if (!offlineEnabled && s && ["manage", "donation-reports"].includes(path))
     headers["X-Bonfire-Event"] = s.event.ID;
@@ -674,7 +669,7 @@ function entryDescription(r) {
     (r.Kind === "attachment"
       ? r.Data.uploadPending
         ? " · File on this device, upload pending"
-        : r.Data.File
+        : attachmentAvailable(r.Data)
           ? " · File available"
           : " · Metadata saved, file pending"
       : "")
@@ -902,7 +897,7 @@ function entryActions(r, editable) {
         }[r.Kind] +
         "</button>"
       : "") +
-    (r.Kind === "attachment" && r.Data.File
+    (r.Kind === "attachment" && attachmentAvailable(r.Data)
       ? '<button type="button" class="secondary" data-attachment="' +
         esc(r.ID) +
         '">Download file</button>'
@@ -1143,6 +1138,7 @@ function devicePage() {
       '<div class="actions">' +
         button("audit", "Show log", true) +
         button("journalHistory", "Show reversal and replacement", true) +
+        (auditRows.at(-1)?.next ? button("nextJournalPage", "Next journal page", true) : "") +
         button("numbers", "Review number register", true) +
         button("conflictFiles", "Load disputed originals", true) +
         "</div>" +
@@ -3020,7 +3016,7 @@ function paintDocumentForm(focus = "") {
 }
 // A template is shown with sample bookings, so the preview has a recipient, an
 // amount and prices even in a workspace that has none yet.
-function templateSnapshot(index, source = s) {
+function templateSnapshot(snapshot, index, source = s) {
   let list = rows();
   if (index in sampleSubject) list = [...list, ...sampleRows(today())];
   // The drinks and the food cards print one category each, the guest list all of them.
@@ -3060,6 +3056,8 @@ async function refreshProof() {
     note.hidden = false;
   };
   try {
+    const { snapshot, render: renderDocument } = await import("./export.js");
+    if (revision !== proofRevision) return;
     let snap, name, issued;
     if (editor) {
       const index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
@@ -3068,7 +3066,7 @@ async function refreshProof() {
       host.setAttribute("aria-busy", "true");
       status.textContent = "Loading…";
       note.hidden = true;
-      snap = templateSnapshot(index);
+      snap = templateSnapshot(snapshot, index);
     } else {
       const kind = documentKind(chosenDocument().doc),
         request = documentRequestOf(form);
@@ -3127,6 +3125,7 @@ function previewPanel(hint) {
 // Creates what the Documents page or a booking's dialog asks for: a draft, a
 // numbered original, a corrected original or a set of letters.
 async function exportDocument(vals, workspace = "") {
+  const { snapshot, render: renderDocument } = await import("./export.js");
   if (workspace && workspace !== s.event.ID)
     throw Error("The selected workspace has changed.");
   if (vals.recipients?.length > 1) {
@@ -3345,6 +3344,7 @@ async function openRecordDocument(trigger) {
     );
     return;
   }
+  const { snapshot, render: renderDocument } = await import("./export.js");
   const hidden = (name, value) =>
     '<input type="hidden" name="' +
     name +
@@ -3464,9 +3464,10 @@ async function libraryDialog(trigger) {
   f.dataset.event = s.event.ID;
   f.querySelector("[data-preview-release]").onclick = () =>
     action(async () => {
+      const { snapshot, render: renderDocument } = await import("./export.js");
       const v = await source(),
         i = profiles.findIndex((_, i) => profileID(i) === v.Reference);
-      const snap = templateSnapshot(i, { ...s, drafts: { [v.Reference]: v } });
+      const snap = templateSnapshot(snapshot, i, { ...s, drafts: { [v.Reference]: v } });
       const host = f.querySelector("[data-library-proof]");
       host.replaceChildren();
       await displayProof(host, (await renderDocument(snap)).docx);
@@ -3776,7 +3777,10 @@ async function useTemplateFile(input) {
         if (!supported.includes(token))
           throw Error("The donation letter does not provide field " + token);
       encoded = await b64(new Blob([verified.bytes]));
-    } else encoded = await b64(await background(file));
+    } else {
+      const { background } = await import("./export.js");
+      encoded = await b64(await background(file));
+    }
     await saveTemplateDraft(form, encoded);
   } finally {
     input.value = "";
@@ -6882,10 +6886,19 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.attachment) {
-      const v = rows().find((r) => r.ID === b.dataset.attachment)?.Data;
-      if (!v?.File) throw Error("File pending.");
-      const mime = evidenceMime(v.File);
-      download(from64(v.File, mime), evidenceName(v.Filename, mime));
+      const row = rows().find((r) => r.ID === b.dataset.attachment);
+      if (!row || !attachmentAvailable(row.Data)) throw Error("File pending.");
+      const v = row.Data;
+      if (v.File) {
+        const mime = evidenceMime(v.File);
+        download(from64(v.File, mime), evidenceName(v.Filename, mime));
+      } else {
+        const query = new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision });
+        const response = await fetch("/api/attachment?" + query, {cache: "no-store"});
+        if (!response.ok) throw Error((await response.text()).slice(0, 240));
+        const file = await response.blob();
+        download(file, evidenceName(v.Filename, file.type));
+      }
       return;
     }
     if (b.dataset.file) {
@@ -7112,6 +7125,7 @@ document.addEventListener("click", (e) => {
             templates = {};
           const organization =
             entries.find((r) => r.Kind === "organization")?.Data.Label || "";
+          const { snapshot, render: renderDocument } = await import("./export.js");
           for (const [i, name] of [
             [9, "Review-report"],
             [10, "Document-register"],
@@ -7186,7 +7200,10 @@ document.addEventListener("click", (e) => {
         break;
       }
       case "journalHistory":
-        auditRows = await api("manage", { Action: "journal" }, bearer());
+        auditRows = await api("manage", { Action: "journal", After: "0" }, bearer());
+        break;
+      case "nextJournalPage":
+        auditRows = await api("manage", { Action: "journal", After: auditRows.at(-1).next }, bearer());
         break;
       case "readiness": {
         const missing = [];

@@ -9,8 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/minio/minio-go/v7"
 )
 
 func TestOperatorModePreservesDisabledProbeSchedule(t *testing.T) {
@@ -34,6 +39,7 @@ func TestOperatorModePreservesDisabledProbeSchedule(t *testing.T) {
 
 func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	b := backupWorker{storageDir: t.TempDir()}
+	t.Setenv("BONFIRE_BACKUP_SCRATCH", t.TempDir())
 	first := "bonfire-20260101T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dump.enc"
 	second := "bonfire-20260102T000000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.dump.enc"
 	subdir := "bonfire-20260103T000000Z-cccccccccccccccccccccccccccccccc.dump.enc"
@@ -100,6 +106,87 @@ func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	if err != nil || len(jobs) != 0 {
 		t.Fatalf("temporary candidate leaked: %v, %v", jobs, err)
 	}
+}
+
+func TestBackupScratchSeparatesPlaintextFromRetainedFiles(t *testing.T) {
+	b := backupWorker{storageDir: t.TempDir()}
+	scratch := t.TempDir()
+	t.Setenv("BONFIRE_BACKUP_SCRATCH", scratch)
+	dir, err := b.newBackupScratch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(dir) != scratch {
+		t.Fatalf("unexpected scratch location: %s", dir)
+	}
+	// Model an interrupted worker: leave the plaintext present while a
+	// separate reader enumerates the retained archive volume.
+	if err := os.WriteFile(filepath.Join(dir, "db.dump"), []byte("synthetic dump"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if retained, err := os.ReadDir(b.storageDir); err != nil || len(retained) != 0 {
+		t.Fatalf("retained storage contains scratch: %v, %v", retained, err)
+	}
+	child := filepath.Join(b.storageDir, "plaintext")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{b.storageDir, child, filepath.Join(scratch, "missing")} {
+		t.Setenv("BONFIRE_BACKUP_SCRATCH", invalid)
+		if _, err := b.newBackupScratch(); err == nil {
+			t.Fatalf("invalid scratch %q fell back to persistent storage", invalid)
+		}
+	}
+}
+
+func TestLongLocalBackupLeavesOtherDueTargetsFirst(t *testing.T) {
+	t.Setenv("BONFIRE_BACKUP_OPERATOR_ONLY", "false")
+	start := time.Date(2026, 1, 4, 12, 0, 0, 0, time.Local)
+	s := backupSchedule{Cron: "* * * * *", Since: start}
+	b := backupWorker{s3: &minio.Client{}, state: backupState{
+		Schedules: map[string]backupSchedule{"local": s, "s3": s, "probe": s},
+		Last:      map[string]backupHealth{},
+	}}
+	now := start.Add(time.Minute)
+	for _, want := range []string{"local", "s3", "probe"} {
+		due := b.dueTargets(now)
+		if len(due) != 3 || due[0] != want {
+			t.Fatalf("next target at %v: got %v, expected %s first", now, due, want)
+		}
+		at := now
+		b.state.Last[want] = backupHealth{LastAttempt: &at}
+		now = now.Add(2 * time.Minute)
+	}
+	b.active = true
+	if due := b.dueTargets(now); len(due) != 0 {
+		t.Fatalf("overlap with active job: %v", due)
+	}
+}
+
+func TestBackupMetricsKeepOverdueTargetsVisible(t *testing.T) {
+	now := backupNow().Truncate(time.Minute)
+	start := now.Add(-time.Hour)
+	s := backupSchedule{Cron: "* * * * *", Since: start}
+	b := backupWorker{s3: &minio.Client{}, state: backupState{
+		Schedules: map[string]backupSchedule{"local": {Cron: "@every 24h", Since: start}, "s3": s},
+		Last:      map[string]backupHealth{"local": {LastSuccess: &now}, "s3": {LastAttempt: &now, Outcome: "failed"}},
+	}}
+	w := httptest.NewRecorder()
+	b.scheduleMetrics(w, httptest.NewRequest("GET", "/metrics", nil))
+	lines := strings.Split(w.Body.String(), "\n")
+	if len(lines) != 5 || !slices.Contains(lines, `bonfire_backup_last_success_timestamp_seconds{target="s3"} 0`) ||
+		!slices.Contains(lines, `bonfire_backup_overdue_seconds{target="local"} 0`) {
+		t.Fatalf("unexpected target metrics: %v", lines)
+	}
+	for _, line := range lines {
+		if age, ok := strings.CutPrefix(line, `bonfire_backup_overdue_seconds{target="s3"} `); ok {
+			seconds, err := strconv.Atoi(age)
+			if err == nil && seconds >= 59*60 {
+				return
+			}
+		}
+	}
+	t.Fatalf("missing overdue off-site backup: %v", lines)
 }
 
 func TestBackupStateWriteKeepsLastValidRecord(t *testing.T) {

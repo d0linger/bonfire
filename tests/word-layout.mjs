@@ -1,6 +1,7 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { chromium } from "./english-browser.mjs";
 import { build } from "esbuild";
+import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
 import {
   Document,
   Packer,
@@ -94,6 +95,16 @@ try {
   assert.ok(xml.includes("Übungsorganisation") && xml.includes("3,05") && !xml.includes("{{"));
   const bytes = rendered.pdf;
   assert.equal(Buffer.from(bytes).subarray(0, 5).toString(), "%PDF-");
+  const pdf = await PDFDocument.load(Uint8Array.from(bytes));
+  const pageContents = pdf.getPage(0).node.Contents();
+  const streams = pageContents instanceof PDFArray
+    ? pageContents.asArray().map(ref => pdf.context.lookup(ref))
+    : [pageContents];
+  const content = streams.map(s => Buffer.from(decodePDFRawStream(s).decode()).toString("latin1")).join("\n");
+  const text = [...content.matchAll(/\/ActualText <FEFF([a-f0-9]+)>/gi)]
+    .map(m => Buffer.from(m[1], "hex").swap16().toString("utf16le")).join(" ");
+  assert.match(text, /Übungskopf.*Übungsorganisation.*3,05.*Übungsfuß/s);
+  assert.match(content, /3 Tr/, "Selectable text must preserve the rendered layout");
   await mkdir("test-results/exports", { recursive: true });
   await writeFile("test-results/exports/Word-Pruefung.pdf", Buffer.from(bytes));
   const parts = unzipSync(file);

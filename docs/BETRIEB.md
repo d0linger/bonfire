@@ -63,3 +63,5 @@ services:
 ```
 
 The online alert uses `bonfire_online_request_errors_total`, which counts server errors (HTTP 5xx) on POST requests to the online workspace. Permission denials, validation errors and ordinary revision conflicts do not increment it. Monitor archive retention and the result of a restore rehearsal alongside the completion timestamp. The host rotation job records the digest only after it produces the encrypted archive.
+
+The monitoring overlay also scrapes `backup:9091/metrics` on the private Compose network. Each enabled local, S3 or probe schedule exports its last success and the time overdue since its first missed scheduled success. A zero last-success timestamp identifies a schedule that has never succeeded. The per-target alert fires after 15 minutes overdue. Size that grace period for the expected job duration.

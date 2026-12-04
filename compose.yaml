@@ -1,6 +1,8 @@
 services:
   db:
-    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    build:
+      context: .
+      target: database
     environment:
       POSTGRES_DB: bonfire
       POSTGRES_USER: bonfire
@@ -68,6 +70,8 @@ services:
       BONFIRE_S3_SECRET_KEY: ${BONFIRE_S3_SECRET_KEY:-}
       BONFIRE_S3_USE_SSL: ${BONFIRE_S3_USE_SSL:-true}
       TZ: ${BONFIRE_TIMEZONE:-Europe/Vienna}
+    tmpfs:
+      - /run/bonfire-scratch:rw,noexec,nosuid,nodev,mode=0700,uid=65532,gid=65532,size=${BONFIRE_BACKUP_SCRATCH_BYTES:-536870912}
     volumes:
       - backups:/var/lib/bonfire-backup
       - backup-key:/var/lib/bonfire-key

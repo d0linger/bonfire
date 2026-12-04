@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -90,6 +91,28 @@ func createAccountSession(ctx context.Context, tx pgx.Tx, r *http.Request, usern
 	}
 	_, err := tx.Exec(ctx, "UPDATE users SET last_login_at=now() WHERE name=$1", username)
 	return token, err
+}
+
+func (a *app) pruneExpiredSessions(ctx context.Context) error {
+	_, err := a.db.Exec(ctx, `DELETE FROM sessions WHERE token IN (
+		SELECT token FROM sessions WHERE expires<=statement_timestamp()
+		ORDER BY expires LIMIT 100 FOR UPDATE SKIP LOCKED)`)
+	return err
+}
+
+func (a *app) maintainSessions(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		if err := a.pruneExpiredSessions(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("expired session cleanup failed (%T)", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func setAccountSessionCookie(w http.ResponseWriter, r *http.Request, token string) {

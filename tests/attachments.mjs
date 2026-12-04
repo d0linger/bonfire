@@ -87,4 +87,38 @@ assert.equal(
 );
 assert.equal(createHash("sha256").update(Buffer.from(
   out.entries.find((r) => r.ID === meta.Target).Data.File, "base64")).digest("hex"), digest);
+const metadata = {"X-Bonfire-Attachments": "metadata"};
+const brief = await peer("online?event=" + event.ID, {}, 200, metadata);
+const listed = brief.entries.find(r => r.ID === meta.Target);
+assert.equal(listed.Data.File, "");
+assert.equal(listed.Data.FileAvailable, true);
+assert.equal(listed.Data.Fields.sha256, digest);
+assert.ok(!JSON.stringify(brief).includes(body.Data.File));
+const full = await peer("online?event=" + event.ID, {EvidenceSnapshot: true}, 200, metadata);
+assert.equal(full.entries.find(r => r.ID === meta.Target).Data.File, body.Data.File);
+const expected = new Map();
+for (let index = 0; index < 2; index++) {
+  const large = new jsPDF();
+  large.setProperties({subject: String(index).repeat(512 * 1024)});
+  large.text("Synthetic receipt " + index, 10, 15);
+  const source = Buffer.from(large.output("arraybuffer"));
+  const sha256 = createHash("sha256").update(source).digest("hex");
+  const entry = rec(4 + index, "attachment", {
+    Reference: payment.Target, Filename: "large-" + index + ".pdf", File: source.toString("base64"),
+    Fields: {sha256, size: String(source.length)},
+  });
+  await send(uploader, {Ops: [entry], ReceiptOnly: true});
+  expected.set(entry.Target, sha256);
+}
+const listing = await peer("online?event=" + event.ID, {}, 200, metadata);
+assert.ok(Buffer.byteLength(JSON.stringify(listing)) - Buffer.byteLength(JSON.stringify(brief)) < 10000,
+  "Two 512 KiB attachments should add only metadata to the ledger response");
+const evidence = await peer("online?event=" + event.ID, {EvidenceSnapshot: true}, 200, metadata);
+for (const [id, sha256] of expected) {
+  const summary = listing.entries.find(r => r.ID === id).Data;
+  assert.ok(summary.FileAvailable && !summary.File);
+  assert.equal(summary.Fields.sha256, sha256);
+  const file = Buffer.from(evidence.entries.find(r => r.ID === id).Data.File, "base64");
+  assert.equal(createHash("sha256").update(file).digest("hex"), sha256);
+}
 console.log("PASS online attachment integrity, interrupted upload, retry and single financial posting");

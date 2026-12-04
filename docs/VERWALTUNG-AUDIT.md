@@ -16,6 +16,8 @@ Die laufende Anwendung hat Leserechte auf die Siegel, der Datenbanktrigger schre
 
 ## Betriebsdaten lesen
 
+Im Audit-Log startet „Protokollketten prüfen“ eine vollständige Integritätsprüfung. Der Systemstatus zeigt das Ergebnis mit dem Zeitpunkt dieser Prüfung. Nach einem Neustart oder auf einer anderen App-Instanz kann die erste Prüfung noch ausstehen.
+
 Systemstatus zeigt Build-ID der laufenden Binärdatei, Laufzeit des Prozesses, PostgreSQL-Version und Schema, Datenbankgröße, Sitzungen, Verbindungsbelegung und offene Klärfälle. Die freie Kapazität beschreibt unter Linux das Dateisystem des App-Containers. Das Datenbankvolume kann separat liegen. Zeitpunkte und letzte Ergebnisse der Ziel- und Restore-Läufe liefert der Backupdienst. Fehlende Messungen erscheinen als unbekannt. Der HTTP-Fehlerzähler gilt seit Prozessstart und umfasst auch abgewiesene Anfragen.
 
 ## Abnahme
