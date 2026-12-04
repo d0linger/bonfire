@@ -7,8 +7,9 @@ import { spawnSync } from "node:child_process";
 
 const script = resolve("ops/init.ps1");
 // Only a machine without PowerShell skips these tests. One that has it and
-// cannot start it runs them, and they fail.
-const powershell = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { timeout: 60000 }).error?.code !== "ENOENT";
+// cannot start it fails the first of them.
+const probe = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { timeout: 60000, encoding: "utf8" });
+const powershell = probe.error?.code !== "ENOENT";
 
 // A folder of its own for ops/init.ps1, with the given lines as its .env.
 async function folder(t, lines) {
@@ -35,6 +36,11 @@ async function init(t, lines) {
   assert.deepEqual(await run(), first);
   return first;
 }
+
+test("PowerShell starts", { skip: !powershell && "needs PowerShell" }, () => {
+  assert.equal(probe.error, undefined);
+  assert.equal(probe.status, 0, probe.stderr);
+});
 
 test("init.ps1 creates the three credentials under their names", { skip: !powershell && "needs PowerShell" }, async (t) => {
   const lines = await init(t);
