@@ -210,6 +210,15 @@ try {
   // The list hands out the archived file, not a new rendering.
   const reprint = await saved(originals.first().getByRole("button", { name: "PDF" }));
   assert.equal(reprint.bytes.toString("base64"), archived.Data.PDF);
+  // When the print entry is not confirmed, the next click reads the server and hands the file out.
+  const unprinted = (route) => (route.request().postDataJSON()?.Prints?.length ? route.abort() : route.continue());
+  await page.route("**/api/online?*", unprinted);
+  await originals.first().getByRole("button", { name: "PDF" }).click();
+  await page.locator("#notice").filter({ hasText: "The server did not confirm this operation." }).waitFor();
+  await page.unroute("**/api/online?*", unprinted);
+  await settled();
+  const again = await saved(originals.first().getByRole("button", { name: "PDF" }));
+  assert.equal(again.bytes.toString("base64"), archived.Data.PDF);
   // A sponsorship without an original can still be issued from the same form.
   await choose("sponsorship", unpaid.Target);
   assert.deepEqual(await buttons(), ["Issue original", "Draft as PDF", "Draft as Word"]);
@@ -297,11 +306,18 @@ try {
   const approved = async () => (await post(path, {})).entries.find((r) => r.Kind === "template");
   await editor.locator('[name="footer"]').fill("Antwort verloren");
   await chip.filter({ hasText: "Draft open" }).waitFor();
-  const approveUnanswered = async () => {
+  // Either the read after the write fails, or the answer to the write itself is withheld.
+  const approveUnanswered = async (withheld = false) => {
     let answer = "kept";
     const lose = async (route) => {
-      if (answer === "kept" && route.request().postDataJSON()?.Ops?.length) answer = "next";
-      else if (answer === "next") {
+      const write = route.request().postDataJSON()?.Ops?.length;
+      if (withheld && write && answer === "kept") {
+        answer = "lost";
+        await route.fetch();
+        return route.abort();
+      }
+      if (!withheld && answer === "kept" && write) answer = "next";
+      else if (!withheld && answer === "next") {
         answer = "lost";
         return route.abort();
       }
@@ -309,7 +325,10 @@ try {
     };
     await page.route("**/api/online?*", lose);
     await page.getByRole("button", { name: "Approve", exact: true }).click();
-    await page.locator("#notice").filter({ hasText: "The server saved the entry." }).waitFor();
+    await page
+      .locator("#notice")
+      .filter({ hasText: withheld ? "The server did not confirm this operation." : "The server saved the entry." })
+      .waitFor();
     await page.unroute("**/api/online?*", lose);
     assert.equal(answer, "lost");
     await chip.filter({ hasText: "Draft open" }).waitFor();
@@ -324,18 +343,26 @@ try {
   // A draft changed after such an approval continues from the stored version and becomes the next one.
   await editor.locator('[name="footer"]').fill("Wieder verloren");
   await chip.filter({ hasText: "Draft open" }).waitFor();
-  await approveUnanswered();
+  await approveUnanswered(true);
   assert.equal((await approved()).Revision, 4);
   await editor.locator('[name="footer"]').fill("Nach der Antwort");
   await previewed("Drinks price cards · 3 per page · A4 · Draft");
   // The draft keeps the stored version as its base when the next write does not reach the server.
-  const unsent = (route) => (route.request().postDataJSON()?.Ops?.length ? route.abort() : route.continue());
+  // The notice reads as after the approval before, so the dropped write itself is awaited.
+  let dropped;
+  const unsentWrite = new Promise((resolve) => (dropped = resolve));
+  const unsent = (route) => {
+    if (!route.request().postDataJSON()?.Ops?.length) return route.continue();
+    dropped();
+    return route.abort();
+  };
   await page.route("**/api/online?*", unsent);
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await page.locator("#notice").filter({ hasText: "The server did not confirm this operation." }).waitFor();
-  await page.unroute("**/api/online?*", unsent);
-  assert.equal((await approved()).Revision, 4);
+  await unsentWrite;
   await settled();
+  await page.unroute("**/api/online?*", unsent);
+  await page.locator("#notice").filter({ hasText: "The server did not confirm this operation." }).waitFor();
+  assert.equal((await approved()).Revision, 4);
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await chip.filter({ hasText: "Customized · Version 5" }).waitFor();
   assert.equal((await approved()).Revision, 5);

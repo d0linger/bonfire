@@ -3787,7 +3787,9 @@ async function approveTemplate() {
       // A draft changed after an approval that was stored but not answered
       // continues from that version instead of disputing it. The draft takes
       // that version as its base at once, so a write that fails next starts from it as well.
-      if (holds(sentVersions.get(key)))
+      // Only the revision that approval produced counts: versions approved by
+      // others in between stay a dispute.
+      if (stored?.Revision === draft.baseRevision + 1 && holds(sentVersions.get(key)))
         await commit({
           ...s,
           drafts: { ...s.drafts, [reference]: { ...draft, baseRevision: stored.Revision } },
@@ -6850,16 +6852,25 @@ document.addEventListener("click", (e) => {
       const ext = b.dataset.format,
         item = issuedOriginals(rows()).find((entry) => entry.row.ID === b.dataset.file);
       // A donation original is only delivered with the reporting data unlocked.
-      const unlocked =
+      let reread =
         item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
-      await reprint(rows().find((r) => r.ID === b.dataset.file), ext);
-      if (unlocked) {
-        // The list and the preview now show what the unlocked records say.
-        const place = b.closest("#doc-actions") ? "#doc-actions" : ".originals";
-        show();
-        article
-          .querySelector(place + ' [data-file="' + CSS.escape(b.dataset.file) + '"][data-format="' + ext + '"]')
-          ?.focus();
+      // After a request the server did not confirm, such as a print entry whose
+      // answer was lost, the records are read again before the next one.
+      if (!reread && !offlineEnabled && unconfirmedWrites.has(s.event.ID)) {
+        await sync();
+        reread = true;
+      }
+      try {
+        await reprint(rows().find((r) => r.ID === b.dataset.file), ext);
+      } finally {
+        if (reread) {
+          // The list and the preview now show what the records read from the server say.
+          const place = b.closest("#doc-actions") ? "#doc-actions" : ".originals";
+          show();
+          article
+            .querySelector(place + ' [data-file="' + CSS.escape(b.dataset.file) + '"][data-format="' + ext + '"]')
+            ?.focus();
+        }
       }
       return;
     }
@@ -6916,8 +6927,11 @@ document.addEventListener("click", (e) => {
           asking &&
           [2, 12].includes(documentRequestOf(article.querySelector("#documents")).profile) &&
           (await unlockDonorData())
-        )
+        ) {
+          // The question follows once the preview shows the unlocked receipt.
           show();
+          await refreshProof();
+        }
         chosenDocument().confirming = asking;
         paintDocumentForm(asking ? '[data-act="docIssue"]' : '[data-act="docConfirm"]');
         return;
