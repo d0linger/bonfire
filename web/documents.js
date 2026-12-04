@@ -104,6 +104,13 @@ function archivedDetails(note, profile) {
 export function issuedOriginals(rows) {
   const byID = new Map(rows.map((r) => [r.ID, r]));
   const originals = rows.filter((r) => r.Kind === "original" && Number.isSafeInteger(r.Data.Number));
+  // The correction that replaced an original, by booking, series and the number it names.
+  const series = (row, number) => row.Data.Reference + "\n" + isConfirmation(row) + "\n" + number;
+  const successors = new Map();
+  for (const row of originals) {
+    const key = series(row, Number(row.Data.Fields?.previous));
+    if (!successors.has(key)) successors.set(key, row);
+  }
   return originals
     .map((row) => {
       const subject = byID.get(row.Data.Reference);
@@ -123,12 +130,7 @@ export function issuedOriginals(rows) {
           : ({ sponsorship: 0, payment: 1, donation: 2 })[subject?.Kind] ?? -1;
       const archived = archivedDetails(note, profile);
       const previous = Number(row.Data.Fields?.previous) || null;
-      const successor = originals.find(
-        (other) =>
-          other.Data.Reference === row.Data.Reference &&
-          isConfirmation(other) === isConfirmation(row) &&
-          Number(other.Data.Fields?.previous) === row.Data.Number,
-      );
+      const successor = successors.get(series(row, row.Data.Number));
       return {
         row,
         number: row.Data.Number,

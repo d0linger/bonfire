@@ -320,6 +320,7 @@ async function api(path, body, token = auth) {
       unconfirmedWrites.clear();
       clearWalletBatches();
       closeEditor();
+      setDraftsAside();
       s = null;
       onlineUser = null;
       logged = false;
@@ -341,6 +342,15 @@ const bearer = () =>
   offlineEnabled ? "Bearer " + s.device + "." + s.token : "";
 let donorAccess = false;
 const unconfirmedWrites = new Set();
+// Template drafts belong to an account's work in one workspace. While another
+// workspace is open they wait here; they are gone when the page is closed.
+const keptDrafts = new Map();
+const draftsKey = (workspace) => onlineUser?.user + "\n" + workspace;
+function setDraftsAside() {
+  if (!s?.event || !onlineUser) return;
+  if (Object.keys(s.drafts || {}).length) keptDrafts.set(draftsKey(s.event.ID), s.drafts);
+  else keptDrafts.delete(draftsKey(s.event.ID));
+}
 function onlineSnapshot(out, previous = {}) {
   return {
     ...previous,
@@ -2959,6 +2969,9 @@ function originalButtons(item) {
       : "")
   );
 }
+// After the page was drawn anew, the keyboard continues at the first action of the document.
+const focusDocumentAction = () =>
+  article.querySelector("#doc-actions button:not([disabled])")?.focus();
 function paintDocumentForm(focus = "") {
   const form = article.querySelector("#documents");
   if (!form) return;
@@ -2999,12 +3012,13 @@ async function refreshProof() {
     form = article.querySelector("#documents");
   const tell = (text) => {
     host.replaceChildren();
+    host.removeAttribute("aria-busy");
     status.textContent = "";
     note.textContent = text;
     note.hidden = false;
   };
   try {
-    let snap, name;
+    let snap, name, issued;
     if (editor) {
       const index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
       name = profiles[index];
@@ -3016,26 +3030,41 @@ async function refreshProof() {
         return tell("Choose at least one recipient.");
       if (kind.original && !request.subject)
         return tell("Nothing to preview yet.");
-      name = kind.name;
-      snap = snapshot(request.profile, s, rows(), { ...request, number: null });
+      // The sheet of the choice before is not shown next to the new choice.
+      host.setAttribute("aria-busy", "true");
+      status.textContent = "Loading…";
+      issued = kind.original ? currentOriginal(rows(), request.subject) : null;
+      // The booking may have changed since its original was issued: the
+      // archived document is shown, as the buttons next to it hand it out.
+      if (issued && !issued.row.Data.DOCX)
+        return tell("The archived original is not shown while reporting data is locked.");
+      name = issued ? issued.name : kind.name;
+      if (!issued) snap = snapshot(request.profile, s, rows(), { ...request, number: null });
     }
-    const files = await renderDocument(snap);
+    const docx = issued
+      ? from64(
+          issued.row.Data.DOCX,
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+      : (await renderDocument(snap)).docx;
     if (revision !== proofRevision || !host.isConnected) return;
     const sheet = document.createElement("div");
     host.replaceChildren(sheet);
-    await displayProof(sheet, files.docx);
+    await displayProof(sheet, docx);
     if (revision !== proofRevision || !sheet.isConnected) return;
+    host.removeAttribute("aria-busy");
     note.hidden = true;
-    status.textContent =
-      name +
-      " · " +
-      paperName(snap) +
-      " · " +
-      (editor && s.drafts?.[templateChoice]
-        ? "Draft"
-        : snap.templateVersion
-          ? "Template version " + snap.templateVersion
-          : "Standard template");
+    status.textContent = issued
+      ? name + " · No. " + issued.number + " · Archived original"
+      : name +
+        " · " +
+        paperName(snap) +
+        " · " +
+        (editor && s.drafts?.[templateChoice]
+          ? "Draft"
+          : snap.templateVersion
+            ? "Template version " + snap.templateVersion
+            : "Standard template");
   } catch (err) {
     if (revision === proofRevision && host.isConnected)
       tell(err.message || "Could not load the print preview.");
@@ -4270,7 +4299,8 @@ async function selectFiscalWorkspace(yearID, eventID) {
   selectedYear = yearID;
   events = spaces;
   preferredEvent = chosen?.ID || "";
-  s = out ? onlineSnapshot(out) : null;
+  setDraftsAside();
+  s = out ? onlineSnapshot(out, { drafts: keptDrafts.get(draftsKey(chosen.ID)) }) : null;
   edit = null;
   filter = "";
   journalFilters = {};
@@ -6805,12 +6835,14 @@ document.addEventListener("click", (e) => {
           await refreshForOriginal(request.profile);
           if (currentOriginal(rows(), request.subject)) {
             show();
+            focusDocumentAction();
             throw Error("An original has been issued for this booking in the meantime.");
           }
           if (String(s.nextNumber) !== b.dataset.number) {
             // Another original took the number meanwhile: the question is asked again with the new one.
             chosenDocument().confirming = true;
             show();
+            focusDocumentAction();
             throw Error("The receipt number has changed. Check the number and confirm again.");
           }
         }
@@ -6821,7 +6853,10 @@ document.addEventListener("click", (e) => {
           );
         } finally {
           // An original changes the list and the next number; a draft changes nothing.
-          if (original) show();
+          if (original) {
+            show();
+            focusDocumentAction();
+          }
         }
         return;
       }

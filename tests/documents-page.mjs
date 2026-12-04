@@ -43,7 +43,7 @@ try {
   const tag = randomUUID().slice(0, 8);
   const sponsor = entry("contact", "Muster GmbH " + tag, { Address: "Übungsplatz 3\n1111 Probeort" });
   const donor = entry("contact", "Erika Beispiel " + tag, {
-    Address: "Probeweg 7\n1111 Probeort", Fields: { given: "Erika", family: "Beispiel " + tag, birth: "1985-06-09" },
+    Address: "Probeweg 7\n1111 Probeort", Fields: { given: "Erika Maria", family: "Beispiel " + tag, birth: "1985-06-09" },
   });
   const patron = entry("contact", "Probe KG " + tag, { Address: "Testgasse 2\n1111 Probeort" });
   const wallet = entry("wallet", "Börse Blau");
@@ -122,6 +122,7 @@ try {
     [claim.Target, unpaid.Target, stand.Target],
   );
   await previewed("Sponsorship invoice · A4 · Standard template");
+  assert.equal(await page.locator("#proof-sheet").getAttribute("aria-busy"), null);
   await sheet.getByText("Übungsbanner").first().waitFor();
   assert.deepEqual(await buttons(), ["Issue original", "Draft as PDF", "Draft as Word"]);
   assert.match(await actions.innerText(), new RegExp("receipt number " + number + " "));
@@ -188,6 +189,10 @@ try {
   await settled();
   await actions.getByText("Original no. " + number + " was issued on").waitFor();
   assert.deepEqual(await buttons(), ["PDF", "Word", "Correct"]);
+  // The keyboard continues at the archived original, and the preview shows that document.
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "PDF");
+  await previewed("Sponsorship invoice · No. " + number + " · Archived original");
+  await sheet.getByText("Übungsbanner").first().waitFor();
   assert.equal(await originals.count(), 1);
   const row = await originals.first().innerText();
   for (const text of [String(number), "Sponsorship invoice", sponsor.Data.Label, "100"]) assert.ok(row.includes(text), row);
@@ -321,6 +326,18 @@ try {
   await page.getByRole("button", { name: "Discard draft" }).click();
   await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Getränke heute");
+  // A draft stays with its workspace while another workspace is open.
+  await editor.locator('[name="header"]').fill("Bleibt Entwurf");
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  await page.locator('nav [data-page="Veranstaltungen"]').click();
+  await page.locator('[data-space="' + event.ID + '"]').click();
+  await page.locator('.tabs [data-page="Dokumente"]').click();
+  await page.getByRole("button", { name: "Manage templates" }).click();
+  await list.locator('[data-template="' + drinks + '"]').click();
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  assert.equal(await editor.locator('[name="header"]').inputValue(), "Bleibt Entwurf");
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
 
   // Both pages fit a phone without scrolling sideways.
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -363,13 +380,24 @@ try {
 
   // The number that was confirmed is the number that is issued. When another
   // original takes it in the meantime, the question comes again with the next one.
-  const elsewhere = (subject, Number, profile, Fields = {}, target = "") =>
-    post(path, {
+  const issue = (subject, Number, profile, Fields = {}, target = "") => ({
+    data: {
       Ops: [{
         Kind: "original", ID: randomUUID(), Target: "original:" + subject + target,
         Data: { Label: "Issue original", Date: day, Number, Reference: subject, Fields, Note: JSON.stringify({ profile }) },
       }],
-    }, { "X-Bonfire-Donor": "true" });
+    },
+    headers: { "X-Bonfire-Donor": "true" },
+  });
+  const elsewhere = (...original) => {
+    const { data, headers } = issue(...original);
+    return post(path, data, headers);
+  };
+  // The server itself issues neither a number twice nor two corrections of one original.
+  const serverRefuses = async (...original) => {
+    const result = await context.request.post(url.origin + "/api/" + path, issue(...original));
+    assert.equal(result.status(), 409, await result.text());
+  };
   const asked = async (expected) =>
     assert.match(await confirm.innerText(), new RegExp("Issue original no\\. " + expected + "\\?"));
   const listed = (expected) =>
@@ -379,9 +407,11 @@ try {
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 2);
   await elsewhere(unpaid.Target, number + 2, "invoice_transfer_a4");
+  await serverRefuses(stand.Target, number + 2, "invoice_transfer_a4");
   await confirm.getByRole("button", { name: "Yes, issue" }).click();
   await page.locator("#notice").filter({ hasText: "The receipt number has changed." }).waitFor();
   await asked(number + 3);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), "docIssue");
   assert.equal((await post(path, {})).nextNumber, number + 3);
   const invoice = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(invoice.name.endsWith("-" + (number + 3) + ".pdf"), invoice.name);
@@ -410,6 +440,9 @@ try {
   await settled();
   await actions.getByText("Original no. " + (number + 5) + " was issued on").waitFor();
   assert.equal(await originals.count(), 6);
+  // With reporting data unlocked the list names the donor as the receipt does.
+  assert.ok((await listed(number + 5).innerText()).includes("Erika Maria Beispiel " + tag));
+  await previewed("Donation receipt · No. " + (number + 5) + " · Archived original");
 
   // A correction replaces the original its dialog names. When that original was
   // replaced elsewhere while the dialog was open, nothing is issued.
@@ -419,6 +452,7 @@ try {
     await elsewhere(subject, next, profile, { previous: String(expected), reason: "Anschrift berichtigt" }, ":after:" + expected);
     await dialog.locator("button:not([type=button])").click();
     await dialog.getByText("This original has been replaced in the meantime.").waitFor();
+    await serverRefuses(subject, next + 1, profile, { previous: String(expected), reason: "Zweite Korrektur" }, ":after:" + expected);
     assert.equal((await post(path, {})).nextNumber, next + 1);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -450,6 +484,14 @@ try {
   const donationRow = deskRows.filter({ hasText: "Donation receipt" }).first(),
     invoiceRow = deskRows.filter({ hasText: "Sponsorship invoice" }).first();
   assert.ok(await donationRow.getByRole("button", { name: "PDF" }).isDisabled());
+  // What a donation original says stays on the server while reporting data is locked:
+  // the list names the contact, and the preview does not show the document.
+  const lockedReceipt = (await post(path, {})).entries.find((r) => r.Kind === "original" && r.Data.Number === number + 5);
+  assert.ok(!lockedReceipt.Data.Note.includes("Erika") && !lockedReceipt.Data.PDF && !lockedReceipt.Data.DOCX);
+  const donationText = await donationRow.innerText();
+  assert.ok(donationText.includes(donor.Data.Label) && !donationText.includes("Erika Maria"), donationText);
+  await view.locator('#documents #doc-fields [name="donation"]').selectOption(gift.Target);
+  await view.locator("#proof-note").filter({ hasText: "The archived original is not shown while reporting data is locked." }).waitFor();
   assert.equal(await donationRow.getByRole("button", { name: "Correct" }).count(), 0);
   assert.ok(await invoiceRow.getByRole("button", { name: "PDF" }).isEnabled());
   await desk.close();

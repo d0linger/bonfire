@@ -1995,6 +1995,9 @@ section .statement-line {
   color: var(--muted);
   font-size: 13px;
 }
+#proof-sheet[aria-busy="true"] > * {
+  visibility: hidden;
+}
 #proof-sheet {
   container-type: inline-size;
 }
