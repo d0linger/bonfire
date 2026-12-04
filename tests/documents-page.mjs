@@ -480,12 +480,16 @@ try {
   await actions.getByText("Original no. " + (number + 4) + " was issued on").waitFor();
   assert.equal((await post(path, {})).nextNumber, number + 5);
 
-  // A donation receipt unlocks reporting data with the request that issues it.
+  // A donation receipt states reporting data. It is unlocked before the question,
+  // so the preview next to the question shows the receipt as it is issued.
   await pick("receipt");
   await choose("donation", gift.Target);
   await previewed("Donation receipt · A6 · Template version 1");
+  assert.equal(await sheet.getByText(/1985/).count(), 0);
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 5);
+  await sheet.getByText(/1985/).first().waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), "docIssue");
   // The question holds for the booking as it was shown. Changed elsewhere, it is asked again.
   await post(path, {
     Ops: [{

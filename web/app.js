@@ -3160,18 +3160,13 @@ async function exportDocument(vals, workspace = "") {
         "original:" + vals.subject + (i >= 11 ? ":confirmation" : ""),
     );
     if (vals.format === "Korrektur") {
-      if (!old || (vals.revisionReason || "").trim().length < 3)
+      // The original in force is the one no correction replaced, whatever its number.
+      const inForce = currentOriginal(rows(), vals.subject, i >= 11);
+      if (!old || !inForce || (vals.revisionReason || "").trim().length < 3)
         throw Error(
           "Select an issued original and enter a reason for the correction.",
         );
-      previous = rows()
-        .filter(
-          (r) =>
-            r.Kind === "original" &&
-            r.Data.Reference === vals.subject &&
-            (r.Data.Fields?.series === "confirmation") === i >= 11,
-        )
-        .sort((a, b) => b.Data.Number - a.Data.Number)[0].Data.Number;
+      previous = inForce.number;
     }
     if (old && !previous) {
       await reprint(old, "PDF");
@@ -3292,9 +3287,12 @@ async function unlockDonorData() {
 // Before an original is issued or corrected the page reads the server's
 // current records, so the number and the original in force are checked against
 // what others did in the meantime. A donation document unlocks reporting data
-// with the same request.
+// with the same request; the answer says whether it did, since the document
+// then states more than was shown.
 async function refreshForOriginal(profile) {
-  if (!([2, 12].includes(profile) && (await unlockDonorData()))) await sync();
+  if ([2, 12].includes(profile) && (await unlockDonorData())) return true;
+  await sync();
+  return false;
 }
 async function openRecordDocument(trigger) {
   const id = trigger.dataset.recordDocument;
@@ -3310,14 +3308,7 @@ async function openRecordDocument(trigger) {
     row = rows().find((r) => r.ID === id);
   }
   const i = { sponsorship: 0, payment: 11, donation: 12 }[row.Kind];
-  const existing = rows()
-    .filter(
-      (r) =>
-        r.Kind === "original" &&
-        r.Data.Reference === id &&
-        (r.Data.Fields?.series === "confirmation") === i >= 11,
-    )
-    .sort((a, b) => b.Data.Number - a.Data.Number)[0];
+  const existing = currentOriginal(rows(), id, i >= 11)?.row;
   if (existing) {
     const key = esc(existing.ID);
     openEditor(
@@ -6141,13 +6132,13 @@ async function submit(f) {
       // the records that were shown, read from the server once more.
       if (f.dataset.event !== s.event.ID) throw Error("The selected workspace has changed.");
       const request = { subject: vals.subject, profile: Number(vals.profile) };
-      await refreshForOriginal(request.profile);
+      const unlocked = await refreshForOriginal(request.profile);
       if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
         show();
         throw Error("An original has been issued for this booking in the meantime.");
       }
       const renumbered = String(s.nextNumber) !== f.dataset.number;
-      if (renumbered || originalSources(request) !== f.dataset.sources) {
+      if (renumbered || unlocked || originalSources(request) !== f.dataset.sources) {
         f.showRequest();
         throw Error(
           renumbered
@@ -6917,14 +6908,20 @@ document.addEventListener("click", (e) => {
         openRecord(b);
         return;
       case "docConfirm":
-      case "docCancel":
-        chosenDocument().confirming = b.dataset.act === "docConfirm";
-        paintDocumentForm(
-          b.dataset.act === "docConfirm"
-            ? '[data-act="docIssue"]'
-            : '[data-act="docConfirm"]',
-        );
+      case "docCancel": {
+        const asking = b.dataset.act === "docConfirm";
+        // A donation receipt states reporting data. It is unlocked before the
+        // question, so the preview next to it shows the receipt as it is issued.
+        if (
+          asking &&
+          [2, 12].includes(documentRequestOf(article.querySelector("#documents")).profile) &&
+          (await unlockDonorData())
+        )
+          show();
+        chosenDocument().confirming = asking;
+        paintDocumentForm(asking ? '[data-act="docIssue"]' : '[data-act="docConfirm"]');
         return;
+      }
       case "docIssue":
       case "docDownload": {
         const form = article.querySelector("#documents"),
@@ -6932,7 +6929,7 @@ document.addEventListener("click", (e) => {
           original = b.dataset.act === "docIssue";
         chosenDocument().confirming = false;
         if (original) {
-          await refreshForOriginal(request.profile);
+          const unlocked = await refreshForOriginal(request.profile);
           if (currentOriginal(rows(), request.subject)) {
             show();
             focusDocumentAction();
@@ -6945,8 +6942,9 @@ document.addEventListener("click", (e) => {
             focusDocumentAction();
             throw Error("The receipt number has changed. Check the number and confirm again.");
           }
-          if (originalSources(request) !== b.dataset.sources) {
-            // The preview and the question showed the booking as it was before.
+          if (unlocked || originalSources(request) !== b.dataset.sources) {
+            // The preview and the question showed the booking as it was before,
+            // or without its reporting data.
             chosenDocument().confirming = true;
             show();
             focusDocumentAction();
