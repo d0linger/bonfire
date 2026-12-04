@@ -55,9 +55,15 @@ addEventListener(
         root.style.overflow = "hidden";
         const wrap = root.querySelector(".docx-wrapper");
         if (wrap) wrap.style.padding = "8px 0";
+        // The page that shows the preview sizes its frame from this: how tall
+        // the sheets are for each unit of their width.
+        const ratio = root.getBoundingClientRect().height / sheetWidth;
         fit();
         addEventListener("resize", fit);
-        parent.postMessage({ id: e.data.id, pages: pages.length }, e.origin);
+        parent.postMessage(
+          { id: e.data.id, pages: pages.length, ratio },
+          e.origin,
+        );
         return;
       }
       const pdf = new jsPDF({ unit: "mm", format: "a4", compress: true });

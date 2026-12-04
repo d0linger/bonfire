@@ -66,7 +66,7 @@ func TestRemoteBackupSelectionAndRetention(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	for k, v := range map[string]string{"ENDPOINT": strings.TrimPrefix(server.URL, "http://"), "BUCKET": "practice", "ACCESS_KEY": "test-key", "SECRET_KEY": "test-secret", "PREFIX": "/" + prefix, "USE_HTTP": "true", "REGION": "us-east-1"} {
+	for k, v := range map[string]string{"ENDPOINT": strings.TrimPrefix(server.URL, "http://"), "BUCKET": "practice", "ACCESS_KEY": "test-key", "SECRET_KEY": "test-secret", "PREFIX": "/" + prefix, "USE_SSL": "false", "REGION": "us-east-1"} {
 		t.Setenv("BONFIRE_S3_"+k, v)
 	}
 	client, bucket, keyPrefix, err := newS3()

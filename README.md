@@ -110,9 +110,13 @@ with a Go server and PostgreSQL.
 - Outgoing invoices, payment confirmations and donation receipts straight from a
   booking. Once issued, the same button opens the archived original as PDF or
   DOCX.
-- A document library with eleven standard profiles and a guest price list on A4
-  or Letter. Numbered originals, working copies and reprints serve different
-  purposes.
+- A documents page that asks what to create, shows the choices for that
+  document with a preview beside them, and lists the issued originals with
+  search, reprint and correction. Numbered originals, working copies and
+  reprints serve different purposes.
+- A templates page for administrators: eleven templates, one at a time, with a
+  draft while editing, a preview with sample data and an approval that puts the
+  new version into use. The guest price list prints on A4 or Letter.
 
 **Accounts, audit and operations**
 
@@ -144,8 +148,10 @@ Install Docker with Compose and PowerShell 7.4 or newer. From the repository roo
 docker compose up -d --build --wait
 ```
 
-Open [localhost:8137](http://localhost:8137) and sign in as `leitung` with the
-generated `BONFIRE_ADMIN_PASSWORD` from the local `.env` file. The backup
+Open [localhost:8137](http://localhost:8137) and sign in as `admin` with the
+generated `BONFIRE_ADMIN_PASSWORD` from the local `.env` file. A first start
+creates that account; `BONFIRE_ADMIN_USERNAME` gives it another name, and an
+installation set up before the name could be chosen keeps `leitung`. The backup
 worker migrates the database when it starts, and the app waits until it
 reports healthy; the HTTP service uses the separate `bonfire_runtime` role. On
 an existing installation, keep the original credentials and volumes; an older
@@ -167,7 +173,7 @@ First steps:
 ## Configuration and access
 
 The Compose file binds the app to loopback by default. Use a secure origin to
-install it on other devices and for passkeys, and set `BONFIRE_PASSKEY_ORIGIN` to
+install it on other devices and for passkeys, and set `BONFIRE_WEBAUTHN_ORIGIN` to
 the externally visible origin before anyone enrolls a passkey. Behind a reverse
 proxy, set `BONFIRE_TRUSTED_PROXIES` to the proxy's address or CIDR as the app
 sees it, so sign-in limits apply per client instead of to everyone behind the
@@ -194,6 +200,26 @@ destinations and restore probes. Keep recovery keys separate from the archives.
 Before upgrading, verify a backup in a separate database and keep the previous
 version and configuration, then rebuild and start with the quick-start command.
 Never remove data volumes during an upgrade.
+
+Several variables have new names. `./ops/init.ps1` carries an existing `.env`
+over and keeps its values. Where they are set another way, or the file computes
+one of them from another, rename them before the upgrade:
+
+| Before | Now |
+| --- | --- |
+| `BONFIRE_DB_PASSWORD` (database owner) | `BONFIRE_DB_OWNER_PASSWORD` |
+| `BONFIRE_RUNTIME_PASSWORD` | `BONFIRE_DB_PASSWORD` |
+| `BONFIRE_PASSKEY_ORIGIN` | `BONFIRE_WEBAUTHN_ORIGIN` |
+| `BONFIRE_PORT` | `BONFIRE_HTTP_PORT` |
+| `BONFIRE_TZ` | `BONFIRE_TIMEZONE` |
+| `BONFIRE_S3_USE_HTTP=true` | `BONFIRE_S3_USE_SSL=false` |
+
+Rename the two passwords together. Compose does not start without
+`BONFIRE_DB_OWNER_PASSWORD`, and the backup worker refuses a
+`BONFIRE_DB_PASSWORD` that still holds the owner's password. A value left under
+one of the other old names is ignored: passkeys then expect
+`http://localhost:8137`, the port and the time zone fall back to their
+defaults, and an S3 connection uses TLS.
 
 The system status view shows actual runtime, database and backup information.
 Use the Compose healthcheck and the monitoring configuration for deployment

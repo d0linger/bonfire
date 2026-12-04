@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: bonfire
       POSTGRES_USER: bonfire
-      POSTGRES_PASSWORD: ${BONFIRE_DB_PASSWORD:?Lokales Datenbankpasswort setzen}
+      POSTGRES_PASSWORD: ${BONFIRE_DB_OWNER_PASSWORD:?Passwort des Datenbankeigentümers setzen (vor der Umbenennung BONFIRE_DB_PASSWORD)}
     volumes:
       - data:/var/lib/postgresql
     healthcheck:
@@ -26,13 +26,13 @@ services:
     environment:
       BONFIRE_BACKUP_SOCKET: /run/bonfire-backup/worker.sock
       BONFIRE_BACKUP_UPLOAD_MAX_BYTES: ${BONFIRE_BACKUP_UPLOAD_MAX_BYTES:-536870912}
-      BONFIRE_PASSKEY_ORIGIN: ${BONFIRE_PASSKEY_ORIGIN:-http://localhost:${BONFIRE_PORT:-8137}}
+      BONFIRE_WEBAUTHN_ORIGIN: ${BONFIRE_WEBAUTHN_ORIGIN:-http://localhost:${BONFIRE_HTTP_PORT:-8137}}
       BONFIRE_TOTP_KEY_FILE: /run/bonfire-totp/key
       BONFIRE_TRUSTED_PROXIES: ${BONFIRE_TRUSTED_PROXIES:-}
       DATABASE_URL: postgres://bonfire_runtime@db/bonfire?sslmode=disable&pool_max_conns=8&statement_timeout=30000&lock_timeout=8000
-      PGPASSWORD: ${BONFIRE_RUNTIME_PASSWORD}
+      PGPASSWORD: ${BONFIRE_DB_PASSWORD}
     ports:
-      - "127.0.0.1:${BONFIRE_PORT:-8137}:8080"
+      - "127.0.0.1:${BONFIRE_HTTP_PORT:-8137}:8080"
     volumes:
       - backup-ipc:/run/bonfire-backup:ro
       # Writable: the app creates the authenticator key on its first start.
@@ -55,18 +55,19 @@ services:
     environment:
       DATABASE_URL: postgres://bonfire@db/bonfire?sslmode=disable
       # Read only when the empty database gets its first administrator.
+      BONFIRE_ADMIN_USERNAME: ${BONFIRE_ADMIN_USERNAME:-admin}
       BONFIRE_ADMIN_PASSWORD: ${BONFIRE_ADMIN_PASSWORD:?Lokales Startpasswort setzen}
       BONFIRE_BACKUP_UPLOAD_MAX_BYTES: ${BONFIRE_BACKUP_UPLOAD_MAX_BYTES:-536870912}
-      PGPASSWORD: ${BONFIRE_DB_PASSWORD}
-      BONFIRE_RUNTIME_PASSWORD: ${BONFIRE_RUNTIME_PASSWORD:?Separates Runtime-Kennwort setzen}
+      PGPASSWORD: ${BONFIRE_DB_OWNER_PASSWORD}
+      BONFIRE_DB_PASSWORD: ${BONFIRE_DB_PASSWORD:?Separates Kennwort der Laufzeitrolle setzen (vor der Umbenennung BONFIRE_RUNTIME_PASSWORD)}
       BONFIRE_S3_ENDPOINT: ${BONFIRE_S3_ENDPOINT:-}
       BONFIRE_S3_BUCKET: ${BONFIRE_S3_BUCKET:-}
       BONFIRE_S3_PREFIX: ${BONFIRE_S3_PREFIX:-bonfire}
       BONFIRE_S3_REGION: ${BONFIRE_S3_REGION:-}
       BONFIRE_S3_ACCESS_KEY: ${BONFIRE_S3_ACCESS_KEY:-}
       BONFIRE_S3_SECRET_KEY: ${BONFIRE_S3_SECRET_KEY:-}
-      BONFIRE_S3_USE_HTTP: ${BONFIRE_S3_USE_HTTP:-false}
-      TZ: ${BONFIRE_TZ:-Europe/Vienna}
+      BONFIRE_S3_USE_SSL: ${BONFIRE_S3_USE_SSL:-true}
+      TZ: ${BONFIRE_TIMEZONE:-Europe/Vienna}
     volumes:
       - backups:/var/lib/bonfire-backup
       - backup-key:/var/lib/bonfire-key

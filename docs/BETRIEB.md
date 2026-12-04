@@ -29,7 +29,7 @@ Im vorbereiteten Meldedatenprofil unter **Datenaustausch → Spendenmeldedaten**
 
 ## Belegübertragung und Gerätereserve
 
-Bei der Vorbereitung lässt sich die benötigte Zahl digitaler Belegnummern zwischen 0 und 1000 wählen. Der Papierkreis bleibt getrennt. Unter **Dokumente** zeigt jedes Profil die noch verfügbaren Digitalnummern. Nach Verbrauch des Bereichs sind weiter Arbeitsfassungen und Nachdrucke möglich.
+Bei der Vorbereitung lässt sich die benötigte Zahl digitaler Belegnummern zwischen 0 und 1000 wählen. Der Papierkreis bleibt getrennt. Unter **Dokumente** stehen bei den ausgestellten Originalen die nächste Belegnummer und die Zahl der noch verfügbaren Digitalnummern. Nach Verbrauch des Bereichs sind weiter Arbeitsfassungen und Nachdrucke möglich.
 
 Neue PDF-, JPEG- und PNG-Anhänge werden lokal zusammen mit ihren Metadaten gespeichert. Der Server bestätigt die Metadaten und anschließend die mit Länge und SHA-256 geprüfte Datei. Andere Geräte sehen während der Unterbrechung den ausständigen Dateistand. Der nächste Abgleich setzt die Übertragung fort. Ein fehlender Anhang verhindert den vollständigen Abschluss.
 

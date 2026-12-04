@@ -66,9 +66,27 @@ func loginName(value string) string {
 	return value
 }
 
-// Operational audit identities and the bootstrap account cannot be taken by
-// a new or renamed sign-in, so audit rows stay attributable.
+// Operational audit identities and "leitung", the name every first account
+// had before it could be chosen and which the audit log stores as it is,
+// cannot be taken by a new or renamed sign-in, so audit rows stay attributable.
 var reservedLogins = map[string]bool{"system": true, "operator": true, "leitung": true}
+
+// bootstrapLogin names the account a first start creates:
+// BONFIRE_ADMIN_USERNAME, or "admin" when that is empty. It refuses an
+// operational identity, an object-shaped name and a colon, at which a Basic
+// sign-in would end the name. The audit log refers to the account like to any
+// other, by its technical identifier; only "leitung" appears there by name.
+func bootstrapLogin(configured string) (string, error) {
+	name := loginName(configured)
+	if name == "" {
+		return "admin", nil
+	}
+	lower := strings.ToLower(name)
+	if !validLoginName(name) || strings.Contains(name, ":") || lower == "system" || lower == "operator" || objectShapedLogin.MatchString(name) {
+		return "", errors.New("BONFIRE_ADMIN_USERNAME is not a valid sign-in name.")
+	}
+	return name, nil
+}
 
 // reservedLogin also refuses new logins shaped like object references (only
 // digits, such as a decision ID, or a UUID, such as a workspace), so an

@@ -170,7 +170,9 @@ func validate(o op, accounts bool) error {
 	if slices.Contains(money, o.Kind) && (v.Amount == nil || *v.Amount < 0 || *v.Amount > 999999999999) {
 		return fail("Enter a valid amount in cents.")
 	}
-	if o.Base > 0 && len(strings.TrimSpace(v.Note)) < 3 && !((o.Kind == "price" || o.Kind == "contact") && len(strings.TrimSpace(v.Fields["lifecycleReason"])) >= 3) {
+	// A template's note is the wording it prints, which may be empty, so a new
+	// version of a template is not asked for a reason there.
+	if o.Base > 0 && o.Kind != "template" && len(strings.TrimSpace(v.Note)) < 3 && !((o.Kind == "price" || o.Kind == "contact") && len(strings.TrimSpace(v.Fields["lifecycleReason"])) >= 3) {
 		return fail("Give a reason for the change.")
 	}
 	if accounts && slices.Contains(strings.Fields("income expense refund deposit deposit-return reimbursement fee card payout donation payment presale"), o.Kind) && v.Account == "" {

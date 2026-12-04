@@ -4,7 +4,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'private-files.ps1')
 $saved = @{}
-foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_PORT','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD','BONFIRE_ADMIN_PASSWORD') {
+foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_HTTP_PORT','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD') {
   $saved[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $projects = @()
@@ -13,12 +13,15 @@ $stage = New-PrivateDirectory ([IO.Path]::GetTempPath())
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
   $env:BONFIRE_DISPOSABLE_TEST = '1'
-  $env:BONFIRE_PORT = '0'
+  $env:BONFIRE_HTTP_PORT = '0'
+  # Both installations give their first account the name a new installation
+  # gets, whatever the local .env says.
+  $env:BONFIRE_ADMIN_USERNAME = 'admin'
   function New-Installation {
     $script:project = 'bonfire-host-restore-' + [guid]::NewGuid().ToString('N')
     $script:projects += $project
     $env:COMPOSE_PROJECT_NAME = $project
-    foreach ($key in 'BONFIRE_ADMIN_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD') {
+    foreach ($key in 'BONFIRE_ADMIN_PASSWORD','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD') {
       [Environment]::SetEnvironmentVariable($key,[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)),'Process')
     }
   }
@@ -31,7 +34,7 @@ try {
   }
   function Connect-Account($password) {
     $script:session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
-    $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('leitung:' + $password))
+    $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('admin:' + $password))
     $login = Invoke-WebRequest -Uri ($api + 'login') -MaximumRedirection 0 -Method Post -Headers @{Authorization='Basic ' + $basic}
     # This loopback API client uses the issued token directly; browsers are
     # held to the Secure cookie over real HTTPS in the browser checks.

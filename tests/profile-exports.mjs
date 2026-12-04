@@ -48,10 +48,13 @@ try {
   const claim = entry("sponsorship","Übungsbanner",{Amount:10000});
   const payment = entry("payment","Teilzahlung",{Amount:4000, Method:"Bar", Reference:claim.Target, Wallet:wallet.Target});
   const donation = entry("donation","Übungsspende",{Amount:550, Method:"Bar", Wallet:wallet.Target});
+  // A thank-you letter needs a donor to address, the receipt above stays anonymous.
+  const donor = entry("contact","Erika Beispiel " + randomUUID().slice(0,8),{Address:"Probeweg 7\n1111 Probeort"});
+  const gift = entry("donation","Festspende",{Amount:2000, Method:"Bar", Wallet:wallet.Target, Contact:donor.Target});
   const prices = ["Getränk","Essen"].map(Category => entry("price",Category === "Essen" ? "Bread" : "Juice",{
     Category,Unit:"Portion",Status:"Freigegeben",Amount:250,
   }));
-  const before = await post(path,{Ops:[wallet,claim,payment,donation,...prices]});
+  const before = await post(path,{Ops:[wallet,claim,payment,donation,donor,gift,...prices]});
   const output = "test-results/online-exports";
   await mkdir(output,{recursive:true});
   for (let i=0; i<11; i++) {
@@ -64,15 +67,22 @@ try {
     await page.locator('nav [data-page="Veranstaltungen"]').click();
     await page.locator('[data-space="' + event.ID + '"]').click();
     await page.locator('.tabs [data-page="Dokumente"]').click();
-    const form = page.locator("#export");
+    // The document on the page and the choices that lead to each of the eleven templates.
+    const [doc, choices = {}] = [
+      ["invoice",{sponsorship:claim.Target, method:"transfer"}], ["invoice",{sponsorship:claim.Target, method:"cash"}],
+      ["receipt",{donation:donation.Target}], ["drinks"], ["food"], ["guests"], ["letter",{recipients:gift.Target}],
+      ["count"], ["statement"], ["reconciliation"], ["journal"],
+    ][i];
+    const form = page.locator("#documents");
+    await form.locator(".doc-tile",{has:page.locator('[name="doc"][value="' + doc + '"]')}).click();
+    for (const [name,value] of Object.entries(choices)) {
+      if (name === "recipients") await form.locator('#doc-fields [name="recipients"][value="' + value + '"]').check();
+      else await form.locator('#doc-fields [name="' + name + '"]').selectOption(value);
+    }
+    await page.locator("#proof-sheet iframe").waitFor();
     for (const format of ["PDF","DOCX"]) {
-      await form.locator('[name="profile"]').selectOption(String(i));
-      const subject = {0:claim,1:payment,2:donation,6:donation}[i];
-      if (subject) await form.locator('[name="subject"]').selectOption(subject.Target);
-      await form.locator('[name="organization"]').fill("Übungsfeuerwehr");
-      await form.locator('[name="format"]').selectOption(format);
       const download = page.waitForEvent("download",{timeout:15000});
-      await form.getByRole("button",{name:"Generate document"}).click();
+      await form.locator('[data-act="docDownload"][data-format="' + format + '"]').click();
       const file = await download.catch(async err => {throw new Error("T"+(i+1)+" "+format+": "+await page.locator("#notice").innerText(),{cause:err});});
       const bytes = await readFile(await file.path());
       await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));

@@ -16,7 +16,8 @@ jobs:
     env:
       BONFIRE_DISPOSABLE_TEST: '1'
       BONFIRE_ENGINE: ${{ matrix.engine }}
-      BONFIRE_PORT: '0'
+      BONFIRE_HTTP_PORT: '0'
+      BONFIRE_ADMIN_USERNAME: leitung
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
