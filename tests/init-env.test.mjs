@@ -8,16 +8,25 @@ import { spawnSync } from "node:child_process";
 const script = resolve("ops/init.ps1");
 const powershell = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { timeout: 60000 }).status === 0;
 
-// Runs ops/init.ps1 in a folder of its own and returns the lines of its .env.
-async function init(t, lines) {
+// A folder of its own for ops/init.ps1, with the given lines as its .env.
+async function folder(t, lines) {
   const dir = await mkdtemp(join(tmpdir(), "bonfire-init-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, ".env");
   if (lines) await writeFile(path, lines.join("\n") + "\n");
+  return {
+    run: () => spawnSync("pwsh", ["-NoProfile", "-File", script], { cwd: dir, timeout: 60000, encoding: "utf8" }),
+    lines: async () => (await readFile(path, "utf8")).split(/\r?\n/).filter(Boolean),
+  };
+}
+
+// Runs ops/init.ps1 and returns the lines of its .env.
+async function init(t, lines) {
+  const env = await folder(t, lines);
   const run = async () => {
-    const result = spawnSync("pwsh", ["-NoProfile", "-File", script], { cwd: dir, timeout: 60000, encoding: "utf8" });
+    const result = env.run();
     assert.equal(result.status, 0, result.stderr);
-    return (await readFile(path, "utf8")).split(/\r?\n/).filter(Boolean);
+    return env.lines();
   };
   const first = await run();
   // A second run finds nothing left to do.
@@ -81,6 +90,19 @@ test("init.ps1 keeps TLS for every value but the exact true", { skip: !powershel
   }
 });
 
+test("init.ps1 stops at a file that computes a value from a renamed setting", { skip: !powershell && "needs PowerShell" }, async (t) => {
+  for (const lines of [
+    ["BONFIRE_RUNTIME_PASSWORD=runtime", "BONFIRE_DB_PASSWORD=${BONFIRE_RUNTIME_PASSWORD}-owner"],
+    ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_S3_USE_HTTP=${USE_HTTP:-true}"],
+  ]) {
+    const env = await folder(t, lines);
+    const result = env.run();
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /Rename its variables by hand/);
+    assert.deepEqual(await env.lines(), lines);
+  }
+});
+
 test("init.ps1 adds a runtime password to a file that only has the owner's", { skip: !powershell && "needs PowerShell" }, async (t) => {
   const lines = await init(t, ["BONFIRE_ADMIN_PASSWORD=first", "BONFIRE_DB_PASSWORD=owner"]);
   assert.deepEqual(lines.slice(0, 2), ["BONFIRE_ADMIN_PASSWORD=first", "BONFIRE_DB_OWNER_PASSWORD=owner"]);
@@ -89,6 +111,12 @@ test("init.ps1 adds a runtime password to a file that only has the owner's", { s
 });
 
 test("init.ps1 leaves a file with the current names as it is", { skip: !powershell && "needs PowerShell" }, async (t) => {
-  const current = ["BONFIRE_ADMIN_PASSWORD=first", "BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_HTTP_PORT=8200"];
+  const current = [
+    "BONFIRE_ADMIN_PASSWORD=first",
+    "BONFIRE_DB_OWNER_PASSWORD=owner",
+    "BONFIRE_DB_PASSWORD=runtime",
+    "BONFIRE_HTTP_PORT=8200",
+    "MIRROR=${BONFIRE_DB_PASSWORD}",
+  ];
   assert.deepEqual(await init(t, current), current);
 });

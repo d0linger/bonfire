@@ -202,8 +202,8 @@ version and configuration, then rebuild and start with the quick-start command.
 Never remove data volumes during an upgrade.
 
 Several variables have new names. `./ops/init.ps1` carries an existing `.env`
-over and keeps its values; where they are set another way, rename them before
-the upgrade:
+over and keeps its values. Where they are set another way, or the file computes
+one of them from another, rename them before the upgrade:
 
 | Before | Now |
 | --- | --- |

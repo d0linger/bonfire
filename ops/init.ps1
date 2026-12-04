@@ -37,6 +37,12 @@ if(Test-Path -LiteralPath $path){
   # around a value and a comment that follows it after a space.
   $http=$before+'BONFIRE_S3_USE_HTTP\s*[=:]\s*'
   $lines=@($lines -creplace ($http+'(["'']?)true\2(\s+#.*|\s*)$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
+  # A value that Compose computes from a renamed setting, or a computed
+  # BONFIRE_S3_USE_HTTP, cannot be carried over line by line.
+  $computed='\$\{?BONFIRE_(?:DB_PASSWORD|RUNTIME_PASSWORD|PORT|PASSKEY_ORIGIN|TZ|S3_USE_HTTP)(?![A-Z0-9_])'
+  if((($lines -join "`n") -cne ($found -join "`n")) -and (($found -cmatch ('^\s*[^#\s].*'+$computed)) -or ($found -cmatch ($before+'BONFIRE_S3_USE_HTTP\s*[=:].*\$')))){
+    throw 'This .env computes a value from a renamed setting. Rename its variables by hand; README.md lists the names.'
+  }
   foreach($name in 'BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD'){
     if(!(Test-Setting $lines $name)){ $lines+=($name+'='+(New-Secret)) }
   }
