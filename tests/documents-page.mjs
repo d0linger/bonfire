@@ -485,6 +485,17 @@ try {
   await choose("sponsorship", stand.Target);
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 2);
+  // A question left unanswered does not come back after another workspace was open.
+  for (const workspace of [other.ID, event.ID]) {
+    await page.locator('nav [data-page="Veranstaltungen"]').click();
+    await page.locator('[data-space="' + workspace + '"]').click();
+  }
+  await page.locator('.tabs [data-page="Dokumente"]').click();
+  await form.waitFor();
+  assert.equal(await form.locator('#doc-fields [name="sponsorship"]').inputValue(), stand.Target);
+  assert.equal(await confirm.count(), 0);
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  await asked(number + 2);
   await elsewhere(unpaid.Target, number + 2, "invoice_transfer_a4");
   await serverRefuses(stand.Target, number + 2, "invoice_transfer_a4");
   await confirm.getByRole("button", { name: "Yes, issue" }).click();
@@ -495,8 +506,27 @@ try {
   // A payment recorded elsewhere changes what the invoice says, so the question comes again.
   const deposit = entry("payment", "Anzahlung", { Amount: 1000, Method: "Bar", Reference: stand.Target, Wallet: wallet.Target });
   await post(path, { Ops: [deposit] });
+  // While the page reads the server, another document is chosen. The question
+  // that comes again belongs to the booking it was asked for, so it does not appear.
+  let proceed;
+  const paused = new Promise((resolve) => (proceed = resolve));
+  const pause = async (route) => {
+    await paused;
+    return route.continue();
+  };
+  await page.route("**/api/online?*", pause);
+  const reading = page.waitForRequest((request) => request.url().includes("/api/online?"));
   await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await reading;
+  await choose("method", "cash");
+  proceed();
   await page.locator("#notice").filter({ hasText: "The details of this document have changed." }).waitFor();
+  await page.unroute("**/api/online?*", pause);
+  await settled();
+  assert.equal(await confirm.count(), 0);
+  assert.deepEqual(await buttons(), ["Issue original", "Draft as PDF", "Draft as Word"]);
+  await choose("method", "transfer");
+  await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 3);
   const invoice = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(invoice.name.endsWith("-" + (number + 3) + ".pdf"), invoice.name);

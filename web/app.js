@@ -240,6 +240,7 @@ function closeEditor() {
     "data-lifecycle",
     "data-settle",
     "data-open-form",
+    "data-original",
     "data-act",
   ].find((k) => entryTrigger?.hasAttribute(k));
   const target = entryTrigger?.isConnected
@@ -4368,6 +4369,8 @@ async function selectFiscalWorkspace(yearID, eventID) {
   events = spaces;
   preferredEvent = chosen?.ID || "";
   setDraftsAside();
+  // A question to issue that was left unanswered does not wait for the return.
+  documentChoice.confirming = false;
   s = out ? onlineSnapshot(out, { drafts: keptDrafts.get(draftsKey(chosen.ID)) }) : null;
   edit = null;
   filter = "";
@@ -6963,27 +6966,30 @@ document.addEventListener("click", (e) => {
           original = b.dataset.act === "docIssue";
         chosenDocument().confirming = false;
         if (original) {
+          const pressedFor = JSON.stringify(request);
           const unlocked = await refreshForOriginal(request.profile);
           if (currentOriginal(rows(), request.subject)) {
             show();
             focusDocumentAction();
             throw Error("An original has been issued for this booking in the meantime.");
           }
-          if (String(s.nextNumber) !== b.dataset.number) {
-            // Another original took the number meanwhile: the question is asked again with the new one.
-            chosenDocument().confirming = true;
+          // The question comes again for the booking it was asked for, not for one
+          // chosen in the meantime, and once the preview shows the booking as it is now.
+          const askAgain = async (message) => {
+            chosenDocument().confirming =
+              JSON.stringify(documentRequestOf(article.querySelector("#documents"))) === pressedFor;
             show();
+            await refreshProof();
             focusDocumentAction();
-            throw Error("The receipt number has changed. Check the number and confirm again.");
-          }
-          if (unlocked || originalSources(request) !== b.dataset.sources) {
-            // The preview and the question showed the booking as it was before,
-            // or without its reporting data.
-            chosenDocument().confirming = true;
-            show();
-            focusDocumentAction();
-            throw Error("The details of this document have changed. Check them and confirm again.");
-          }
+            throw Error(message);
+          };
+          // Another original took the number meanwhile.
+          if (String(s.nextNumber) !== b.dataset.number)
+            await askAgain("The receipt number has changed. Check the number and confirm again.");
+          // The preview and the question showed the booking as it was before,
+          // or without its reporting data.
+          if (unlocked || originalSources(request) !== b.dataset.sources)
+            await askAgain("The details of this document have changed. Check them and confirm again.");
         }
         try {
           await exportDocument(
