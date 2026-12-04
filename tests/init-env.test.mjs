@@ -84,9 +84,10 @@ test("init.ps1 reads the forms Compose reads", { skip: !powershell && "needs Pow
 });
 
 test("init.ps1 keeps TLS for every value but the exact true", { skip: !powershell && "needs PowerShell" }, async (t) => {
-  for (const value of ["TRUE", "true#x", ""]) {
+  // As Compose reads them: a comment needs a space before it, except after a quoted value.
+  for (const [value, ssl] of [["TRUE", "true"], ["true#x", "true"], ["", "true"], ['"true"#x', "false"]]) {
     const lines = await init(t, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_S3_USE_HTTP=" + value]);
-    assert.deepEqual(lines, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_S3_USE_SSL=true"], value);
+    assert.deepEqual(lines, ["BONFIRE_DB_OWNER_PASSWORD=owner", "BONFIRE_DB_PASSWORD=runtime", "BONFIRE_S3_USE_SSL=" + ssl], value);
   }
 });
 

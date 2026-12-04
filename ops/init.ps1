@@ -34,9 +34,10 @@ if(Test-Path -LiteralPath $path){
   $lines=@(Rename-Setting $lines 'BONFIRE_PASSKEY_ORIGIN' 'BONFIRE_WEBAUTHN_ORIGIN')
   $lines=@(Rename-Setting $lines 'BONFIRE_TZ' 'BONFIRE_TIMEZONE')
   # Only the exact value "true" selected plain HTTP. Compose drops quotes
-  # around a value and a comment that follows it after a space.
+  # around a value and a comment that follows it: after a space, or directly
+  # after the closing quote.
   $http=$before+'BONFIRE_S3_USE_HTTP\s*[=:]\s*'
-  $lines=@($lines -creplace ($http+'(["'']?)true\2(\s+#.*|\s*)$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
+  $lines=@($lines -creplace ($http+'(?:(["''])true\2\s*(?:#.*)?|true(?:\s+#.*|\s*))$'),'${1}BONFIRE_S3_USE_SSL=false' -creplace ($http+'.*$'),'${1}BONFIRE_S3_USE_SSL=true')
   # A value that Compose computes from a renamed setting, or a computed
   # BONFIRE_S3_USE_HTTP, cannot be carried over line by line.
   $computed='\$\{?BONFIRE_(?:DB_PASSWORD|RUNTIME_PASSWORD|PORT|PASSKEY_ORIGIN|TZ|S3_USE_HTTP)(?![A-Z0-9_])'
