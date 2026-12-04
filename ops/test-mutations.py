@@ -48,10 +48,11 @@ def main():
         replace_once(root / "server" / "finance.go", "if err != nil || duplicate {", "if err != nil {")
         env = os.environ.copy()
         env.update(COMPOSE_PROJECT_NAME="bonfire-mutant-" + secrets.token_hex(6),
-                   BONFIRE_DISPOSABLE_TEST="1", COMPOSE_FILE="compose.yaml", BONFIRE_PORT="0",
+                   BONFIRE_DISPOSABLE_TEST="1", COMPOSE_FILE="compose.yaml", BONFIRE_HTTP_PORT="0",
+                   BONFIRE_ADMIN_USERNAME="leitung",
                    BONFIRE_ADMIN_PASSWORD=secrets.token_hex(24),
-                   BONFIRE_RUNTIME_PASSWORD=secrets.token_hex(24),
-                   BONFIRE_DB_PASSWORD=secrets.token_hex(24))
+                   BONFIRE_DB_PASSWORD=secrets.token_hex(24),
+                   BONFIRE_DB_OWNER_PASSWORD=secrets.token_hex(24))
         try:
             run("docker", "compose", "up", "--build", "--wait", "app", cwd=root, env=env)
             port = run("docker", "compose", "port", "app", "8080", cwd=root, env=env,

@@ -238,6 +238,8 @@ try {
   assert.ok(older.includes("Replaced by no. " + (number + 1)), older);
   assert.equal(await originals.nth(0).getByRole("button", { name: "Correct" }).count(), 1);
   assert.equal(await originals.nth(1).getByRole("button", { name: "Correct" }).count(), 0);
+  // The keyboard continues at the original that was corrected, which has no Correct button any more.
+  assert.ok(await originals.nth(1).evaluate((row) => row.contains(document.activeElement)));
   await actions.getByText("Original no. " + (number + 1) + " was issued on").waitFor();
   await audit("documents with a corrected original");
   state = await post(path, {});
@@ -254,6 +256,17 @@ try {
   assert.equal(await page.locator(".originals tbody tr:not([hidden])").count(), 0);
   await search.fill("replaced");
   assert.equal(await page.locator(".originals tbody tr:not([hidden])").count(), 1);
+  // The search stays when the page is drawn anew, as after a download that reads the records again.
+  await page.route("**/api/online?*", unprinted);
+  await originals.nth(1).getByRole("button", { name: "PDF" }).click();
+  await page.locator("#notice").filter({ hasText: "The server did not confirm this operation." }).waitFor();
+  await page.unroute("**/api/online?*", unprinted);
+  await settled();
+  await saved(originals.nth(1).getByRole("button", { name: "PDF" }));
+  await settled();
+  assert.equal(await search.inputValue(), "replaced");
+  assert.equal(await page.locator(".originals tbody tr:not([hidden])").count(), 1);
+  assert.ok(await originals.nth(1).evaluate((row) => !row.hidden && row.contains(document.activeElement)));
   await search.fill("muster");
   assert.equal(await page.locator(".originals tbody tr:not([hidden])").count(), 2);
 
@@ -528,6 +541,31 @@ try {
   await choose("method", "transfer");
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 3);
+  // A workspace that was closed elsewhere issues nothing and is said to be read-only,
+  // also when its number moved on; the question does not come again.
+  const closedElsewhere = async (route) => {
+    const response = await route.fetch(),
+      body = await response.json();
+    await route.fulfill({ response, json: { ...body, closed: true, nextNumber: body.nextNumber + 1 } });
+  };
+  await page.route("**/api/online?*", closedElsewhere);
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "This workspace is read-only." }).waitFor();
+  await page.unroute("**/api/online?*", closedElsewhere);
+  assert.equal(await confirm.count(), 0);
+  assert.ok(!(await buttons()).includes("Issue original"));
+  assert.equal((await post(path, {})).nextNumber, number + 3);
+  // Opened again, the workspace is read from the server as it is: open.
+  for (const workspace of [other.ID, event.ID]) {
+    await page.locator('nav [data-page="Veranstaltungen"]').click();
+    await page.locator('[data-space="' + workspace + '"]').click();
+  }
+  await page.locator('.tabs [data-page="Dokumente"]').click();
+  await form.waitFor();
+  await choose("sponsorship", stand.Target);
+  await choose("method", "transfer");
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  await asked(number + 3);
   const invoice = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(invoice.name.endsWith("-" + (number + 3) + ".pdf"), invoice.name);
   await settled();
@@ -595,7 +633,8 @@ try {
 
   // A correction replaces the original its dialog names. When that original was
   // replaced elsewhere while the dialog was open, nothing is issued.
-  const refused = async (expected, subject, profile, next) => {
+  const refused = async (expected, subject, profile, next, query) => {
+    if (query) await search.fill(query);
     await listed(expected).getByRole("button", { name: "Correct" }).click();
     await dialog.getByLabel("Reason").fill("Betrag berichtigt");
     await elsewhere(subject, next, profile, { previous: String(expected), reason: "Anschrift berichtigt" }, ":after:" + expected);
@@ -605,7 +644,12 @@ try {
     assert.equal((await post(path, {})).nextNumber, next + 1);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    assert.ok(await listed(expected).evaluate((row) => row.contains(document.activeElement)));
+    if (query) {
+      // The search hides the replaced row, so the keyboard continues in the search field.
+      assert.ok(await listed(expected).evaluate((row) => row.hidden));
+      assert.equal(await page.evaluate(() => document.activeElement?.id), "original-search");
+      await search.fill("");
+    } else assert.ok(await listed(expected).evaluate((row) => row.contains(document.activeElement)));
     // The list shows the replacement that was found.
     assert.ok((await listed(expected).innerText()).includes("Replaced by no. " + next));
     assert.equal(await listed(expected).getByRole("button", { name: "Correct" }).count(), 0);
@@ -613,7 +657,8 @@ try {
   await refused(number + 3, stand.Target, "invoice_transfer_a4", number + 6);
   // The same holds for a donation receipt whose details are locked again after a reload.
   await open(page);
-  await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7);
+  // A search that only finds originals that can be corrected hides the row once it is replaced.
+  await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7, "correct");
   // Opening a locked donation original unlocks reporting data; the page then shows what it reads.
   await open(page);
   await pick("receipt");
@@ -654,6 +699,12 @@ try {
   // When the booking gets its original elsewhere, the dialog turns into the one of that original.
   await page.locator('[data-record-document="' + rest.Target + '"]').click();
   assert.equal(await question.innerText(), "Issue original no. " + (number + 10) + "?");
+  // A workspace closed elsewhere is said to be read-only here as well, instead of asking for the number again.
+  await page.route("**/api/online?*", closedElsewhere);
+  await dialog.getByRole("button", { name: "Issue original" }).click();
+  await dialog.getByText("This workspace is read-only.").waitFor();
+  await page.unroute("**/api/online?*", closedElsewhere);
+  assert.equal(await question.innerText(), "Issue original no. " + (number + 10) + "?");
   await elsewhere(rest.Target, number + 10, "payment_confirmation_a4", { series: "confirmation" }, ":confirmation");
   await dialog.getByRole("button", { name: "Issue original" }).click();
   await dialog.getByText("An original has been issued for this booking in the meantime.").waitFor();
@@ -666,6 +717,18 @@ try {
   await dialog.waitFor({ state: "hidden" });
   await page.locator('.tabs [data-page="Dokumente"]').click();
   await form.waitFor();
+
+  // A search that no longer finds the corrected original hides its row. The keyboard
+  // then continues in the search field, not at a button that is not shown.
+  await search.fill("correct");
+  await listed(number + 9).getByRole("button", { name: "Correct" }).click();
+  await dialog.getByLabel("Reason").fill("Betrag berichtigt");
+  await saved(dialog.locator("button:not([type=button])"));
+  await dialog.waitFor({ state: "hidden" });
+  await settled();
+  assert.ok(await listed(number + 9).evaluate((row) => row.hidden));
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "original-search");
+  await search.fill("");
 
   // A write account drafts a donation receipt and issues invoices; issuing a
   // receipt, the donation originals and the templates are the administrator's.

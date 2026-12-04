@@ -36,7 +36,7 @@ func newS3() (*minio.Client, string, string, error) {
 	if prefix != "" {
 		prefix += "/"
 	}
-	c, err := minio.New(ep, &minio.Options{Creds: credentials.NewStaticV4(key, secret, ""), Secure: os.Getenv("BONFIRE_S3_USE_HTTP") != "true", Region: os.Getenv("BONFIRE_S3_REGION")})
+	c, err := minio.New(ep, &minio.Options{Creds: credentials.NewStaticV4(key, secret, ""), Secure: os.Getenv("BONFIRE_S3_USE_SSL") != "false", Region: os.Getenv("BONFIRE_S3_REGION")})
 	return c, bucket, prefix, err
 }
 

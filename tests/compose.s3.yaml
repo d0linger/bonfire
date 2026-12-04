@@ -11,7 +11,7 @@ services:
       BONFIRE_S3_ACCESS_KEY: review-only
       BONFIRE_S3_SECRET_KEY: isolated-fixture-only
       BONFIRE_S3_REGION: us-east-1
-      BONFIRE_S3_USE_HTTP: "true"
+      BONFIRE_S3_USE_SSL: "false"
   app:
     ports: !override
       - "127.0.0.1::8080"

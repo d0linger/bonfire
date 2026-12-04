@@ -117,14 +117,17 @@ func disclosurePoolConfig(runtime *pgxpool.Config, runtimePassword string) *pgxp
 }
 
 func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
-	password := os.Getenv("BONFIRE_RUNTIME_PASSWORD")
-	if len(password) < 24 {
+	password := os.Getenv("BONFIRE_DB_PASSWORD")
+	// Before the variables were renamed, BONFIRE_DB_PASSWORD held the owner's
+	// password. A file that still has it there must not hand the owner's
+	// secret to the runtime role.
+	if len(password) < 24 || password == pool.Config().ConnConfig.Password {
 		return errors.New("A separate runtime password is required.")
 	}
 	// Role passwords are stored as verifiers computed here, which requires
 	// printable ASCII; the password then never appears in a SQL statement.
 	if !printableASCII(password) {
-		return errors.New("BONFIRE_RUNTIME_PASSWORD must use printable ASCII characters only.")
+		return errors.New("BONFIRE_DB_PASSWORD must use printable ASCII characters only.")
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {

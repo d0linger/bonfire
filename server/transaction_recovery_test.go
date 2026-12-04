@@ -109,14 +109,16 @@ func newTxFixture(t *testing.T) *transactionFixture {
 	}
 	t.Cleanup(owner.Close)
 	t.Setenv("BONFIRE_ADMIN_PASSWORD", digestHex([]byte("synthetic transaction administrator:"+cfg.ConnConfig.Password)))
-	t.Setenv("BONFIRE_RUNTIME_PASSWORD", secret())
+	// The suites sign in as the account older installations have.
+	t.Setenv("BONFIRE_ADMIN_USERNAME", "leitung")
+	t.Setenv("BONFIRE_DB_PASSWORD", secret())
 	// What the backup worker runs when it starts.
 	if err := migrateDatabase(t.Context(), owner); err != nil {
 		t.Fatal(err)
 	}
 	runtime := cfg.Copy()
 	runtime.ConnConfig.User = "bonfire_runtime"
-	runtime.ConnConfig.Password = os.Getenv("BONFIRE_RUNTIME_PASSWORD")
+	runtime.ConnConfig.Password = os.Getenv("BONFIRE_DB_PASSWORD")
 	runtime.ConnConfig.Tracer = interruptionKey{}
 	db, err := pgxpool.NewWithConfig(t.Context(), runtime)
 	if err != nil {
@@ -140,7 +142,7 @@ func newTxFixture(t *testing.T) *transactionFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(loginLimits.Close)
-	disclosure, err := pgxpool.NewWithConfig(t.Context(), disclosurePoolConfig(db.Config(), os.Getenv("BONFIRE_RUNTIME_PASSWORD")))
+	disclosure, err := pgxpool.NewWithConfig(t.Context(), disclosurePoolConfig(db.Config(), os.Getenv("BONFIRE_DB_PASSWORD")))
 	if err != nil {
 		t.Fatal(err)
 	}

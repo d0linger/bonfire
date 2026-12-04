@@ -126,7 +126,7 @@ func TestMigrationLogErrorWithholdsPostgreSQLDetails(t *testing.T) {
 	if got := migrationLogError(&pgconn.ConnectError{}); got != "The maintenance database is unreachable." {
 		t.Errorf("connection error logged as %q", got)
 	}
-	own := errors.New("BONFIRE_RUNTIME_PASSWORD must use printable ASCII characters only.")
+	own := errors.New("BONFIRE_DB_PASSWORD must use printable ASCII characters only.")
 	if got := migrationLogError(own); got != own.Error() {
 		t.Errorf("own message logged as %q", got)
 	}
