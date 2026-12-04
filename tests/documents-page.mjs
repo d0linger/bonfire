@@ -53,6 +53,9 @@ try {
   const unpaid = entry("sponsorship", "Plakatwerbung", {
     Amount: 5000, Contact: patron.Target, Fields: { service: "Plakat", due: day },
   });
+  const stand = entry("sponsorship", "Zeltwerbung", {
+    Amount: 3000, Contact: patron.Target, Fields: { service: "Werbung am Festzelt", due: day },
+  });
   const payment = entry("payment", "Teilzahlung", { Amount: 4000, Method: "Bar", Reference: claim.Target, Wallet: wallet.Target });
   const gift = entry("donation", "Übungsspende", { Amount: 5500, Method: "Bar", Wallet: wallet.Target, Contact: donor.Target, Reference: "Kassier Probe" });
   const second = entry("donation", "Festspende", { Amount: 2000, Method: "Bar", Wallet: wallet.Target, Contact: patron.Target });
@@ -61,7 +64,7 @@ try {
   // A donor's date of birth is reporting data, which is recorded with that data unlocked.
   await post(path, { Ops: [donor] }, { "X-Bonfire-Donor": "true" });
   const before = await post(path, {
-    Ops: [organization, sponsor, patron, wallet, claim, unpaid, payment, gift, second, collection, price],
+    Ops: [organization, sponsor, patron, wallet, claim, unpaid, stand, payment, gift, second, collection, price],
   });
   const number = before.nextNumber;
 
@@ -116,7 +119,7 @@ try {
   // Bookings are listed by who and what.
   assert.deepEqual(
     await form.locator('#doc-fields [name="sponsorship"] option').evaluateAll((options) => options.map((o) => o.value)),
-    [claim.Target, unpaid.Target],
+    [claim.Target, unpaid.Target, stand.Target],
   );
   await previewed("Sponsorship invoice · A4 · Standard template");
   await sheet.getByText("Übungsbanner").first().waitFor();
@@ -367,33 +370,63 @@ try {
         Data: { Label: "Issue original", Date: day, Number, Reference: subject, Fields, Note: JSON.stringify({ profile }) },
       }],
     }, { "X-Bonfire-Donor": "true" });
+  const asked = async (expected) =>
+    assert.match(await confirm.innerText(), new RegExp("Issue original no\\. " + expected + "\\?"));
+  const listed = (expected) =>
+    originals.filter({ has: page.locator("td.num:first-child", { hasText: new RegExp("^" + expected + "$") }) });
+  await pick("invoice");
+  await choose("sponsorship", stand.Target);
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  await asked(number + 2);
+  await elsewhere(unpaid.Target, number + 2, "invoice_transfer_a4");
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "The receipt number has changed." }).waitFor();
+  await asked(number + 3);
+  assert.equal((await post(path, {})).nextNumber, number + 3);
+  const invoice = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
+  assert.ok(invoice.name.endsWith("-" + (number + 3) + ".pdf"), invoice.name);
+  await settled();
+  await actions.getByText("Original no. " + (number + 3) + " was issued on").waitFor();
+
+  // A booking that got its original elsewhere in the meantime is not issued a second time.
+  await choose("sponsorship", claim.Target);
+  await choose("method", "cash");
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  await asked(number + 4);
+  await elsewhere(payment.Target, number + 4, "invoice_cash_a4");
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "An original has been issued for this booking in the meantime." }).waitFor();
+  await actions.getByText("Original no. " + (number + 4) + " was issued on").waitFor();
+  assert.equal((await post(path, {})).nextNumber, number + 5);
+
+  // A donation receipt unlocks reporting data with the request that issues it.
   await pick("receipt");
   await choose("donation", gift.Target);
   await previewed("Donation receipt · A6 · Template version 1");
   await actions.getByRole("button", { name: "Issue original" }).click();
-  assert.match(await confirm.innerText(), new RegExp("Issue original no\\. " + (number + 2) + "\\?"));
-  await elsewhere(unpaid.Target, number + 2, "invoice_transfer_a4");
-  await confirm.getByRole("button", { name: "Yes, issue" }).click();
-  await page.locator("#notice").filter({ hasText: "The receipt number has changed." }).waitFor();
-  assert.match(await confirm.innerText(), new RegExp("Issue original no\\. " + (number + 3) + "\\?"));
-  assert.equal((await post(path, {})).nextNumber, number + 3);
+  await asked(number + 5);
   const receipt = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
-  assert.ok(receipt.name.endsWith("-" + (number + 3) + ".pdf"), receipt.name);
+  assert.ok(receipt.name.endsWith("-" + (number + 5) + ".pdf"), receipt.name);
   await settled();
-  await actions.getByText("Original no. " + (number + 3) + " was issued on").waitFor();
-  assert.equal(await originals.count(), 4);
+  await actions.getByText("Original no. " + (number + 5) + " was issued on").waitFor();
+  assert.equal(await originals.count(), 6);
 
   // A correction replaces the original its dialog names. When that original was
   // replaced elsewhere while the dialog was open, nothing is issued.
+  const refused = async (expected, subject, profile, next) => {
+    await listed(expected).getByRole("button", { name: "Correct" }).click();
+    await dialog.getByLabel("Reason").fill("Betrag berichtigt");
+    await elsewhere(subject, next, profile, { previous: String(expected), reason: "Anschrift berichtigt" }, ":after:" + expected);
+    await dialog.locator("button:not([type=button])").click();
+    await dialog.getByText("This original has been replaced in the meantime.").waitFor();
+    assert.equal((await post(path, {})).nextNumber, next + 1);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+  };
+  await refused(number + 3, stand.Target, "invoice_transfer_a4", number + 6);
+  // The same holds for a donation receipt whose details are locked again after a reload.
   await open(page);
-  await originals.first().getByRole("button", { name: "Correct" }).click();
-  await dialog.getByLabel("Reason").fill("Betrag berichtigt");
-  await elsewhere(gift.Target, number + 4, "donation_lfk_a6", { previous: String(number + 3), reason: "Anschrift berichtigt" }, ":after:" + (number + 3));
-  await dialog.locator("button:not([type=button])").click();
-  await dialog.getByText("This original has been replaced in the meantime.").waitFor();
-  assert.equal((await post(path, {})).nextNumber, number + 5);
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
+  await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7);
 
   // A write account drafts a donation receipt and issues invoices; issuing a
   // receipt, the donation originals and the templates are the administrator's.

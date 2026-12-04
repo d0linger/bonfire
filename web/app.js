@@ -3211,7 +3211,7 @@ async function exportDocument(vals, workspace = "") {
 // Reporting data stays locked until an administrator asks for it; a donation
 // receipt needs it for the donor's details.
 async function unlockDonorData() {
-  if (offlineEnabled || s.donorAccess || s.role !== "Admin") return;
+  if (offlineEnabled || s.donorAccess || s.role !== "Admin") return false;
   donorAccess = true;
   try {
     await sync();
@@ -3219,6 +3219,14 @@ async function unlockDonorData() {
     donorAccess = false;
     throw err;
   }
+  return true;
+}
+// Before an original is issued or corrected the page reads the server's
+// current records, so the number and the original in force are checked against
+// what others did in the meantime. A donation document unlocks reporting data
+// with the same request.
+async function refreshForOriginal(profile) {
+  if (!([2, 12].includes(profile) && (await unlockDonorData()))) await sync();
 }
 async function openRecordDocument(trigger) {
   const id = trigger.dataset.recordDocument;
@@ -3700,7 +3708,7 @@ async function approveTemplate() {
         JSON.stringify(Object.entries(fields || {}).filter(([, value]) => value !== "").sort());
     const answered =
       stored?.Revision > draft.baseRevision &&
-      ["File", "Label", "Note"].every((key) => (stored.Data[key] || "") === version[key]) &&
+      ["File", "Label", "Note"].every((key) => (stored.Data[key] || "") === (version[key] || "")) &&
       settings(stored.Data.Fields) === settings(version.Fields);
     if (!answered) {
       await queue("template", { ...version, Date: today() }, target, draft.baseRevision);
@@ -6793,12 +6801,18 @@ document.addEventListener("click", (e) => {
           request = documentRequestOf(form),
           original = b.dataset.act === "docIssue";
         chosenDocument().confirming = false;
-        if (original && request.profile === 2) await unlockDonorData();
-        if (original && String(s.nextNumber) !== b.dataset.number) {
-          // Another original took the number meanwhile: the question is asked again with the new one.
-          chosenDocument().confirming = true;
-          show();
-          throw Error("The receipt number has changed. Check the number and confirm again.");
+        if (original) {
+          await refreshForOriginal(request.profile);
+          if (currentOriginal(rows(), request.subject)) {
+            show();
+            throw Error("An original has been issued for this booking in the meantime.");
+          }
+          if (String(s.nextNumber) !== b.dataset.number) {
+            // Another original took the number meanwhile: the question is asked again with the new one.
+            chosenDocument().confirming = true;
+            show();
+            throw Error("The receipt number has changed. Check the number and confirm again.");
+          }
         }
         try {
           await exportDocument(
@@ -6822,7 +6836,7 @@ document.addEventListener("click", (e) => {
           "Correct original",
           item.name + " · No. " + item.number + (item.recipient ? " · " + verbatim(item.recipient) : ""),
           async (reason) => {
-            if ([2, 12].includes(item.profile)) await unlockDonorData();
+            await refreshForOriginal(item.profile);
             if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number)
               throw Error("This original has been replaced in the meantime. Check the list of originals.");
             await exportDocument(
