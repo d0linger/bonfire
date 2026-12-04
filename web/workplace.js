@@ -9,6 +9,7 @@ import {
   Settings2,
   Landmark,
   ArrowDownLeft,
+  ArrowLeft,
   ArrowUpRight,
   Wallet,
   Menu,
@@ -59,6 +60,7 @@ const shapes = {
   Settings2,
   Landmark,
   ArrowDownLeft,
+  ArrowLeft,
   ArrowUpRight,
   Wallet,
   Menu,
@@ -200,7 +202,9 @@ export const sectionOf = (p) =>
         ? "Veranstaltungen"
         : adminTabs.some(([k]) => k === p) || p === "Einrichtung"
           ? "Verwaltung"
-          : p;
+          : p === "Vorlagen"
+            ? "Dokumente"
+            : p;
 export const titleOf = (p) =>
   ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Benutzer: "Users", Systemstatus: "System status",
     "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security"}[p] ||

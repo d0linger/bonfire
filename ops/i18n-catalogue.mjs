@@ -21,6 +21,7 @@ const documentModules = new Set([
   "word-renderer.js",
   "render-original.js",
   "templates.js",
+  "template-samples.js",
   "i18n.js",
 ]);
 // Functions that return their argument as text.

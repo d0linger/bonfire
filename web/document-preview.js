@@ -20,6 +20,10 @@ export async function displayProof(host, blob) {
         event.data?.id !== id
       )
         return;
+      // A frame as tall as its sheets leaves no empty band below a short page.
+      const ratio = Number(event.data.ratio);
+      if (ratio > 0 && ratio < 100)
+        frame.style.setProperty("--sheet-ratio", String(ratio));
       finish(event.data.error);
     };
     const timer = setTimeout(

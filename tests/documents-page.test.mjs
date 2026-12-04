@@ -1,0 +1,171 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import contracts from "../web/contracts.json" with { type: "json" };
+import {
+  cashPayments,
+  currentOriginal,
+  documentGroups,
+  documentKind,
+  documentKinds,
+  documentRequest,
+  issuedOriginals,
+  profileIndex,
+  templateGroups,
+  templateState,
+} from "../web/documents.js";
+import { samplePrices, sampleRows, sampleSubject } from "../web/template-samples.js";
+
+const row = (ID, Kind, Data, Revision = 1) => ({ ID, Kind, Revision, Data: { Date: "2026-06-01", ...Data } });
+const original = (ID, Number, Reference, more = {}) =>
+  row(ID, "original", { Label: "Issue original", Number, Reference, ...more });
+const bookings = [
+  row("firm", "contact", { Label: "Muster GmbH" }),
+  row("donor", "contact", { Label: "Erika Beispiel" }),
+  row("bar", "bar", { Label: "Übungsbar" }),
+  row("january", "period", { Label: "Jänner", To: "2026-01-31" }),
+  row("claim", "sponsorship", { Label: "Übungsbanner", Amount: 10000, Contact: "firm" }),
+  row("unpaid", "sponsorship", { Label: "Plakat", Amount: 5000, Contact: "firm" }),
+  row("cash-1", "payment", { Label: "Teilzahlung", Amount: 4000, Method: "Bar", Reference: "claim" }),
+  row("cash-2", "payment", { Label: "Restzahlung", Amount: 6000, Method: "Bar", Reference: "claim" }),
+  row("wire", "payment", { Label: "Überweisung", Amount: 5000, Method: "Überweisung", Reference: "unpaid" }),
+  row("gift", "donation", { Label: "Übungsspende", Amount: 5500, Contact: "donor" }),
+  row("collection", "donation", { Label: "Sammlung", Amount: 700 }),
+  row("count", "count", { Label: "Abend" }),
+];
+
+test("the page offers every template once, the two invoices as one document", () => {
+  assert.deepEqual(documentGroups, ["Invoices and receipts", "Prices", "Reports"]);
+  assert.deepEqual(documentGroups, templateGroups.map(([group]) => group));
+  const templates = contracts.map((_, i) => i);
+  assert.deepEqual(templateGroups.flatMap(([, members]) => members).sort((a, b) => a - b), templates);
+  const offered = documentKinds.map((kind) => kind.profile).filter((profile) => profile !== undefined);
+  assert.deepEqual([...offered, 0, 1].sort((a, b) => a - b), templates);
+  assert.equal(new Set(documentKinds.map((kind) => kind.id)).size, documentKinds.length);
+  assert.deepEqual(documentKinds.filter((kind) => kind.original).map((kind) => kind.id), ["invoice", "receipt"]);
+  assert.equal(documentKind("unknown"), documentKinds[0]);
+});
+
+test("a template is found by its reference, the confirmations after the eleven", () => {
+  for (const [i, contract] of contracts.entries()) assert.equal(profileIndex(contract.id), i);
+  assert.equal(contracts.length, 11);
+  assert.equal(profileIndex("payment_confirmation_a4"), 11);
+  assert.equal(profileIndex("donation_confirmation_a4"), 12);
+  assert.equal(profileIndex("unknown"), -1);
+});
+
+test("an invoice by bank transfer names the sponsorship, a cash invoice its cash payment", () => {
+  assert.deepEqual(documentRequest("invoice", { sponsorship: "claim", method: "transfer" }, bookings), {
+    profile: 0, subject: "claim", version: "active",
+  });
+  assert.deepEqual(cashPayments(bookings, "claim").map((r) => r.ID), ["cash-1", "cash-2"]);
+  assert.equal(documentRequest("invoice", { sponsorship: "claim", method: "cash" }, bookings).subject, "cash-1");
+  const second = documentRequest("invoice", { sponsorship: "claim", method: "cash", cashPayment: "cash-2" }, bookings);
+  assert.deepEqual([second.profile, second.subject], [1, "cash-2"]);
+  // A payment of another sponsorship or by bank transfer is never taken for the cash invoice.
+  assert.equal(documentRequest("invoice", { sponsorship: "unpaid", method: "cash", cashPayment: "cash-2" }, bookings).subject, "");
+  assert.equal(documentRequest("invoice", { sponsorship: "gift", method: "transfer" }, bookings).subject, "");
+});
+
+test("a choice that names no fitting booking falls back to none", () => {
+  assert.equal(documentRequest("receipt", { donation: "collection" }, bookings).subject, "collection");
+  assert.equal(documentRequest("receipt", { donation: "claim" }, bookings).subject, "");
+  const letters = documentRequest("letter", { recipients: ["gift", "claim", "gone"] }, bookings);
+  assert.deepEqual([letters.profile, letters.recipients, letters.subject], [6, ["gift"], "gift"]);
+  assert.deepEqual(documentRequest("letter", { recipients: "gift" }, bookings).recipients, ["gift"]);
+  assert.deepEqual(documentRequest("letter", {}, bookings).recipients, []);
+  assert.equal(documentRequest("count", { count: "count" }, bookings).subject, "count");
+  assert.equal(documentRequest("count", { count: "gift" }, bookings).subject, "");
+  assert.equal(documentRequest("statement", { bar: "bar" }, bookings).bar, "bar");
+  assert.equal(documentRequest("statement", { bar: "claim" }, bookings).bar, "");
+  for (const id of ["reconciliation", "journal"]) {
+    assert.equal(documentRequest(id, { period: "january" }, bookings).period, "january");
+    assert.equal(documentRequest(id, { period: "bar" }, bookings).period, "");
+  }
+  // Only the documents that have the choice carry it into the request.
+  assert.equal(documentRequest("journal", { bar: "bar" }, bookings).bar, undefined);
+  assert.equal(documentRequest("statement", { period: "january" }, bookings).period, undefined);
+});
+
+test("price documents carry the price version, the guest list its sheet", () => {
+  assert.deepEqual(documentRequest("drinks", { priceVersion: "3" }, bookings), {
+    profile: 3, subject: "", version: "active", priceVersion: "3",
+  });
+  assert.equal(documentRequest("food", {}, bookings).priceVersion, "");
+  const guests = documentRequest("guests", { guestCopies: "2", paper: "A4" }, bookings);
+  assert.deepEqual([guests.profile, guests.guestCopies, guests.paper], [5, "2", "A4"]);
+  const plain = documentRequest("guests", { guestCopies: "9", paper: "A3" }, bookings);
+  assert.deepEqual([plain.guestCopies, plain.paper], ["1", ""]);
+});
+
+test("issued originals read newest first with recipient, amount and their corrections", () => {
+  const rows = [
+    ...bookings,
+    original("o1", 2000, "claim", { Note: JSON.stringify({ profile: "invoice_transfer_a4" }) }),
+    original("o2", 2001, "cash-1", { Note: JSON.stringify({ profile: "invoice_cash_a4" }) }),
+    original("o3", 2002, "claim", {
+      Note: JSON.stringify({ profile: "invoice_transfer_a4" }),
+      Fields: { previous: "2000", reason: "Adresse berichtigt" },
+    }),
+    original("o4", 2003, "claim", {
+      Note: JSON.stringify({ profile: "payment_confirmation_a4" }),
+      Fields: { series: "confirmation" },
+    }),
+    // Details of a donation original are withheld until donor data is unlocked.
+    original("o5", 2004, "gift"),
+    original("o6", 2005, "gift", { Note: "{", Fields: { series: "confirmation" } }),
+    original("o7", 2006, "gone"),
+    row("draft", "original", { Label: "Issue original", Reference: "claim" }),
+  ];
+  const list = issuedOriginals(rows);
+  assert.deepEqual(list.map((item) => item.number), [2006, 2005, 2004, 2003, 2002, 2001, 2000]);
+  const by = (number) => list.find((item) => item.number === number);
+  assert.deepEqual(
+    [by(2000).name, by(2000).recipient, by(2000).amount, by(2000).replacedBy, by(2000).previous],
+    ["Sponsorship invoice", "Muster GmbH", 10000, 2002, null],
+  );
+  assert.deepEqual([by(2002).previous, by(2002).reason, by(2002).replacedBy], [2000, "Adresse berichtigt", null]);
+  // The cash invoice is issued for the payment and addressed to the sponsor.
+  assert.deepEqual([by(2001).profile, by(2001).recipient, by(2001).amount], [1, "Muster GmbH", 4000]);
+  // A confirmation is a series of its own: the invoice's correction does not replace it.
+  assert.deepEqual([by(2003).profile, by(2003).confirmation, by(2003).replacedBy], [11, true, null]);
+  assert.deepEqual([by(2004).profile, by(2004).name, by(2004).recipient], [2, "Donation receipt", "Erika Beispiel"]);
+  assert.deepEqual([by(2005).profile, by(2005).name], [12, "Donation confirmation"]);
+  assert.deepEqual([by(2006).profile, by(2006).name, by(2006).recipient, by(2006).amount], [-1, "Original", "", null]);
+  assert.equal(currentOriginal(rows, "claim").number, 2002);
+  assert.equal(currentOriginal(rows, "claim", true).number, 2003);
+  assert.equal(currentOriginal(rows, "gift").number, 2004);
+  assert.equal(currentOriginal(rows, "unpaid"), null);
+});
+
+test("a template is standard, approved in a version or open as a draft", () => {
+  const approved = row("template:invoice_cash_a4", "template", { Reference: "invoice_cash_a4", Label: "Bar" }, 3);
+  assert.deepEqual(templateState("invoice_cash_a4", { entries: [] }), { draft: false, revision: 0, values: {} });
+  assert.deepEqual(templateState("invoice_cash_a4", { entries: [approved] }), {
+    draft: false, revision: 3, values: approved.Data,
+  });
+  // The versions pinned for this workspace count, not what another device approved since.
+  assert.equal(templateState("invoice_cash_a4", { pinnedTemplates: [], entries: [approved] }).revision, 0);
+  const draft = { Reference: "invoice_cash_a4", Label: "Entwurf" };
+  assert.deepEqual(templateState("invoice_cash_a4", { entries: [approved], drafts: { invoice_cash_a4: draft } }), {
+    draft: true, revision: 3, values: draft,
+  });
+  assert.equal(templateState("invoice_transfer_a4", { entries: [approved], drafts: { invoice_cash_a4: draft } }).draft, false);
+});
+
+test("the sample bookings give every template something to show", () => {
+  const day = "2026-06-01",
+    rows = sampleRows(day),
+    kind = (index) => rows.find((r) => r.ID === sampleSubject[index])?.Kind;
+  assert.deepEqual([kind(0), kind(1), kind(2), kind(6)], ["sponsorship", "payment", "donation", "donation"]);
+  // The sample invoice by cash and the sample letter are requests the page itself could make.
+  assert.equal(
+    documentRequest("invoice", { sponsorship: sampleSubject[0], method: "cash" }, rows).subject,
+    sampleSubject[1],
+  );
+  assert.deepEqual(documentRequest("letter", { recipients: [sampleSubject[6]] }, rows).recipients, [sampleSubject[6]]);
+  assert.ok(rows.find((r) => r.ID === sampleSubject[6]).Data.Contact);
+  assert.ok(rows.every((r) => r.Data.Date === day && r.ID.startsWith("sample:")));
+  const prices = samplePrices(day);
+  for (const category of ["Getränk", "Essen"])
+    assert.ok(prices.some((r) => r.Data.Category === category && r.Data.Status === "Freigegeben"));
+});

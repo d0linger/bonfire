@@ -460,12 +460,16 @@ try {
       }
       await page.locator('[data-claim-invoice="' + claim.ID + '"]').click();
       assert.equal(
-        await page.locator("#export [name=profile]").inputValue(),
-        "0",
+        await page.locator("#documents [name=doc]:checked").inputValue(),
+        "invoice",
       );
       assert.equal(
-        await page.locator("#export [name=subject]").inputValue(),
+        await page.locator("#documents [name=sponsorship]").inputValue(),
         claim.ID,
+      );
+      assert.equal(
+        await page.locator("#documents [name=method]").inputValue(),
+        "transfer",
       );
     }
     if (key === "Geldtaschen") {
@@ -660,11 +664,21 @@ try {
         .waitFor();
     }
     if (key === "Dokumente") {
-      await page.getByRole("button", { name: "Template library" }).click();
+      await page.locator("#proof-sheet iframe, #proof-note:not([hidden])").first().waitFor();
+      await check("Documents");
+      // The templates have their own page; the library fills the template being edited.
+      await page.getByRole("button", { name: "Manage templates" }).click();
+      await page.locator('[data-template="guest_poster_letter_or_a4"]').click();
+      await page.getByRole("button", { name: "Take from library" }).click();
       const editor = page.getByRole("dialog");
       await editor.getByLabel("Template version").selectOption("standard-5");
+      await check("Template library", editor);
       await editor.getByRole("button", { name: "Use template" }).click();
       await editor.waitFor({ state: "hidden" });
+      await page.locator("#proof-sheet iframe").waitFor();
+      await check("Templates");
+      await page.getByRole("button", { name: "Back to documents" }).click();
+      await page.locator("#proof-sheet iframe, #proof-note:not([hidden])").first().waitFor();
     }
     if (key === "Systemstatus")
       await page.getByRole("heading", { name: "PostgreSQL" }).waitFor();

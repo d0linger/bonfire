@@ -88,6 +88,18 @@ import {
   snapshot,
   render as renderDocument,
 } from "./export.js";
+import {
+  cashPayments,
+  currentOriginal,
+  documentGroups,
+  documentKind,
+  documentKinds,
+  documentRequest,
+  issuedOriginals,
+  templateGroups,
+  templateState,
+} from "./documents.js";
+import { sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
@@ -2647,100 +2659,547 @@ function reportRows(entries = rows(), selected = chosenPeriod) {
       (r.Data.Date >= period.Data.Date && r.Data.Date <= period.Data.To),
   );
 }
-function installStudio() {
-  const options = document.querySelector("#export").closest("section");
-  const editor = document.querySelector("#template")?.closest("section");
-  const studio = document.createElement("div");
-  studio.className = "document-studio";
-  options.before(studio);
-  const controls = document.createElement("div");
-  controls.className = "doc-controls";
-  controls.append(options);
-  if (editor) controls.append(editor);
-  studio.innerHTML =
-    '<div class="proof-tabs"><button type="button" data-act="docInputs">Input</button><button type="button" data-act="docProof">Print preview</button></div>';
-  studio.append(controls);
-  const proof = document.createElement("section");
-  proof.className = "proof";
-  proof.innerHTML =
-    '<h2>Print preview</h2><p id="proof-status">Select a profile and transaction to review the draft.</p><div id="proof-sheet" translate="no"></div>' +
-    button("docProof", "Refresh preview", true);
-  studio.append(proof);
-  document
-    .querySelector("#export .actions")
-    .insertAdjacentHTML(
-      "beforeend",
-      button("docProof", "Open print preview", true),
-    );
+// The choice on the Documents page survives a re-render; another workspace starts fresh.
+let documentChoice = { event: "", doc: "invoice", values: {}, confirming: false },
+  templateChoice = "",
+  proofRevision = 0,
+  draftTimer = 0;
+function chosenDocument() {
+  if (documentChoice.event !== s.event.ID)
+    documentChoice = { event: s.event.ID, doc: "invoice", values: {}, confirming: false };
+  return documentChoice;
 }
-let proofRevision = 0;
-async function proofDocument(editing) {
-  const revision = ++proofRevision;
-  const studio = document.querySelector(".document-studio"),
-    host = studio.querySelector("#proof-sheet"),
-    status = studio.querySelector("#proof-status");
-  studio.classList.add("view-proof");
-  host.replaceChildren();
-  status.textContent = "Preparing draft locally…";
-  try {
-    const vals = Object.fromEntries(
-      new FormData(document.querySelector("#export")),
+const canManageTemplates = () => s.role === "Admin" && writableWorkspace();
+const approvedTemplate = (reference) =>
+  (s.pinnedTemplates || s.entries).find(
+    (r) => r.Kind === "template" && r.Data.Reference === reference,
+  );
+const paperName = (snap) =>
+  ({ "210x297": "A4", "148x105": "A6", "297x210": "A4 landscape" })[
+    snap.width + "x" + snap.height
+  ] || "Letter";
+// A booking as a person recognises it: who, what and how much.
+function bookingCaption(r, list = rows()) {
+  const bill = r.Kind === "payment" ? list.find((p) => p.ID === r.Data.Reference) : r;
+  const who = list.find((c) => c.ID === (bill?.Data.Contact || r.Data.Contact))?.Data.Label;
+  return [verbatim(who), verbatim(r.Data.Label), eur(r.Data.Amount)]
+    .filter(Boolean)
+    .join(" · ");
+}
+function documentSelect(name, title, options, wide = false) {
+  const stored = chosenDocument().values[name];
+  const selected = options.some(([value]) => value === stored)
+    ? stored
+    : options[0]?.[0];
+  return (
+    "<label" +
+    (wide ? ' class="wide"' : "") +
+    ">" +
+    esc(title) +
+    '<select name="' +
+    name +
+    '">' +
+    options
+      .map(
+        ([value, text, mine]) =>
+          "<option" +
+          wording(mine) +
+          (value === selected ? " selected" : "") +
+          ' value="' +
+          esc(value) +
+          '">' +
+          esc(text) +
+          "</option>",
+      )
+      .join("") +
+    "</select></label>"
+  );
+}
+// Only the details the chosen document needs.
+function documentFields(kind) {
+  const list = rows(),
+    values = chosenDocument().values;
+  const of = (...kinds) =>
+    list.filter((r) => kinds.includes(r.Kind) && !r.Data.Retired);
+  const note = (text) => '<p class="muted wide">' + text + "</p>";
+  // Bookings are listed by who and what, in the order a person looks them up.
+  const captioned = (records) =>
+    records
+      .map((r) => [r.ID, bookingCaption(r, list)])
+      .sort((a, b) => a[1].localeCompare(b[1], "de"));
+  const whole = s.event.General ? "Whole cashbook" : "Whole event";
+  const priceVersion = (s.priceHistory || []).length
+    ? documentSelect("priceVersion", "Prices", [
+        ["", "Current approved prices"],
+        ...[...new Map(s.priceHistory.map((p) => [p.Version, p])).values()]
+          .reverse()
+          .map((p) => [String(p.Version), "As of " + p.Version + " · " + dat(p.At)]),
+      ])
+    : "";
+  if (kind.id === "invoice") {
+    const claims = of("sponsorship");
+    if (!claims.length)
+      return note("No sponsorship is recorded in this workspace yet.");
+    const options = captioned(claims),
+      chosen = options.some(([id]) => id === values.sponsorship)
+        ? values.sponsorship
+        : options[0][0];
+    const cash = cashPayments(list, chosen);
+    return (
+      documentSelect("sponsorship", "Sponsorship", options, true) +
+      documentSelect("method", "Payment method", [
+        ["transfer", "Bank transfer"],
+        ["cash", "Cash received"],
+      ]) +
+      (values.method !== "cash"
+        ? ""
+        : cash.length > 1
+          ? documentSelect(
+              "cashPayment",
+              "Cash payment",
+              cash.map((r) => [r.ID, dat(r.Data.Date) + " · " + eur(r.Data.Amount)]),
+            )
+          : cash.length
+            ? ""
+            : note("No cash payment is recorded for this sponsorship yet."))
     );
-    let source = s,
-      index = Number(vals.profile);
-    if (editing) {
-      const form = Object.fromEntries(
-          new FormData(document.querySelector("#template")),
-        ),
-        ref = form.Reference;
-      index = profiles.findIndex((_, i) => profileID(i) === ref);
-      const base =
-        s.drafts?.[ref] ||
-        (s.pinnedTemplates || s.entries).find((r) => r.ID === "template:" + ref)
-          ?.Data ||
-        {};
-      source = {
-        ...s,
-        drafts: {
-          ...s.drafts,
-          [ref]: {
-            ...base,
-            Label: form.Label,
-            Note: form.Note,
-            Fields: {
-              ...base.Fields,
-              font: form.font,
-              footer: form.footer,
-              margin: form.margin,
-              header: form.header,
-              copies: form.copies,
-              firstColumn: form.firstColumn,
-              paper: form.paper,
-            },
-          },
-        },
-      };
-      vals.version = "draft";
+  }
+  if (kind.id === "receipt") {
+    const gifts = of("donation");
+    return gifts.length
+      ? documentSelect("donation", "Donation", captioned(gifts), true)
+      : note("No donation is recorded in this workspace yet.");
+  }
+  if (kind.id === "letter") {
+    const gifts = of("donation").filter((r) => r.Data.Contact),
+      picked = [values.recipients || []].flat();
+    return gifts.length
+      ? '<fieldset class="doc-checks wide"><legend>Recipients</legend>' +
+          captioned(gifts)
+            .map(
+              ([id, caption]) =>
+                '<label><input type="checkbox" name="recipients" value="' +
+                esc(id) +
+                '"' +
+                (picked.includes(id) ? " checked" : "") +
+                ">" +
+                esc(caption) +
+                "</label>",
+            )
+            .join("") +
+          "</fieldset>"
+      : note("No donation with a linked contact is recorded yet.");
+  }
+  if (kind.id === "drinks" || kind.id === "food")
+    return priceVersion || note("The current approved prices are used.");
+  if (kind.id === "guests") {
+    values.paper ??=
+      approvedTemplate(profileID(5))?.Data.Fields?.paper === "A4" ? "A4" : "Letter";
+    return (
+      priceVersion +
+      documentSelect("guestCopies", "Copies per sheet", [
+        ["1", "Full page"],
+        ["2", "Two copies"],
+      ]) +
+      documentSelect("paper", "Paper size", [
+        ["Letter", "Letter"],
+        ["A4", "A4"],
+      ])
+    );
+  }
+  if (kind.id === "count")
+    return documentSelect(
+      "count",
+      "Count or plan",
+      [
+        ["", "Blank count sheet"],
+        ...of("count", "plan").map((r) => [
+          r.ID,
+          [
+            describedText(r),
+            verbatim(list.find((w) => w.ID === r.Data.Wallet)?.Data.Label),
+            dat(r.Data.Date),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ]),
+      ],
+      true,
+    );
+  if (kind.id === "statement") {
+    const bars = of("bar");
+    return bars.length
+      ? documentSelect("bar", "Scope", [
+          ["", whole],
+          ...bars.map((r) => [r.ID, "Only " + verbatim(r.Data.Label)]),
+        ])
+      : note("The statement covers the whole event.");
+  }
+  const periods = of("period");
+  return periods.length
+    ? documentSelect("period", "Period", [
+        ["", whole],
+        ...periods.map((r) => [
+          r.ID,
+          verbatim(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To),
+        ]),
+      ])
+    : note("The document covers the whole workspace.");
+}
+// What the form shows becomes the export request, so a preselected entry counts like a chosen one.
+function documentRequestOf(form) {
+  const choice = chosenDocument(),
+    data = new FormData(form);
+  for (const name of new Set(
+    [...form.querySelectorAll("#doc-fields [name]")].map((el) => el.name),
+  ))
+    choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
+  return documentRequest(choice.doc, choice.values, rows());
+}
+function documentActions(kind, request) {
+  const choice = chosenDocument(),
+    several = kind.id === "letter" && request.recipients.length > 1,
+    ready =
+      kind.id === "letter"
+        ? request.recipients.length > 0
+        : !kind.original || !!request.subject;
+  const save = (format, text, secondary = true) =>
+    '<button type="button" data-act="docDownload" data-format="' +
+    format +
+    '"' +
+    (secondary ? ' class="secondary"' : "") +
+    (ready ? "" : " disabled") +
+    ">" +
+    text +
+    "</button>";
+  if (several)
+    return (
+      '<div class="actions">' +
+      save("ZIP", request.recipients.length + " letters as ZIP", false) +
+      "</div>"
+    );
+  const issued =
+    kind.original && request.subject ? currentOriginal(rows(), request.subject) : null;
+  if (issued)
+    return (
+      '<div class="doc-issued"><p>Original no. ' +
+      issued.number +
+      " was issued on " +
+      dat(issued.date) +
+      ' and is archived.</p><div class="actions">' +
+      originalButtons(issued) +
+      "</div></div>"
+    );
+  if (!kind.original || !writableWorkspace())
+    return (
+      '<div class="actions">' +
+      save("PDF", "Download PDF", false) +
+      save("DOCX", "Download Word") +
+      "</div>"
+    );
+  const numbers = availableNumbers(s);
+  if (choice.confirming && ready && numbers) {
+    const subject = rows().find((r) => r.ID === request.subject);
+    return (
+      '<div class="doc-confirm" role="group" aria-label="Issue original"><p><strong>Issue original no. ' +
+      s.nextNumber +
+      "?</strong></p><p>" +
+      esc(kind.name + " · " + bookingCaption(subject)) +
+      '</p><div class="actions">' +
+      button("docIssue", "Yes, issue") +
+      button("docCancel", "Cancel", true) +
+      "</div></div>"
+    );
+  }
+  return (
+    '<div class="actions"><button type="button" data-act="docConfirm"' +
+    (ready && numbers ? "" : " disabled") +
+    ">Issue original</button>" +
+    save("PDF", "Draft as PDF") +
+    save("DOCX", "Draft as Word") +
+    '</div><p class="doc-hint">' +
+    (numbers
+      ? "The original receives receipt number " +
+        s.nextNumber +
+        " and is archived. After that it can only be corrected."
+      : "No receipt numbers are available, so no original can be issued.") +
+    "</p>"
+  );
+}
+// Saving and correcting an issued original, in the list and next to the form.
+function originalButtons(item) {
+  const key = esc(item.row.ID);
+  return (
+    '<button type="button" class="secondary" data-file="' +
+    key +
+    '" data-format="PDF">PDF</button><button type="button" class="secondary" data-file="' +
+    key +
+    '" data-format="DOCX">Word</button>' +
+    (writableWorkspace() && item.replacedBy === null && [0, 1, 2, 11, 12].includes(item.profile)
+      ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
+        key +
+        '">Correct</button>'
+      : "")
+  );
+}
+function paintDocumentForm(focus = "") {
+  const form = article.querySelector("#documents");
+  if (!form) return;
+  const kind = documentKind(chosenDocument().doc);
+  form.querySelector("#doc-fields").innerHTML = documentFields(kind);
+  form.querySelector("#doc-actions").innerHTML = documentActions(
+    kind,
+    documentRequestOf(form),
+  );
+  if (focus) form.querySelector(focus)?.focus();
+}
+// A template is shown with sample bookings, so the preview has a recipient, an
+// amount and prices even in a workspace that has none yet.
+function templateSnapshot(index, source = s) {
+  let list = rows();
+  if (index in sampleSubject) list = [...list, ...sampleRows(today())];
+  if (
+    index >= 3 &&
+    index <= 5 &&
+    !list.some((r) => r.Kind === "price" && r.Data.Status === "Freigegeben")
+  )
+    list = [...list, ...samplePrices(today())];
+  return snapshot(index, source, list, {
+    version: "draft",
+    subject: sampleSubject[index] || "",
+    number: null,
+  });
+}
+// Shows the document as it would be created now. What prevents a preview is
+// said in its place instead of raising an error on the page.
+async function refreshProof() {
+  const revision = ++proofRevision;
+  const host = article.querySelector("#proof-sheet"),
+    status = article.querySelector("#proof-status"),
+    note = article.querySelector("#proof-note");
+  if (!host) return;
+  const editor = article.querySelector("#template"),
+    form = article.querySelector("#documents");
+  const tell = (text) => {
+    host.replaceChildren();
+    status.textContent = "";
+    note.textContent = text;
+    note.hidden = false;
+  };
+  try {
+    let snap, name;
+    if (editor) {
+      const index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
+      name = profiles[index];
+      snap = templateSnapshot(index);
+    } else {
+      const kind = documentKind(chosenDocument().doc),
+        request = documentRequestOf(form);
+      if (kind.id === "letter" && !request.recipients.length)
+        return tell("Choose at least one recipient.");
+      if (kind.original && !request.subject)
+        return tell("Nothing to preview yet.");
+      name = kind.name;
+      snap = snapshot(request.profile, s, rows(), { ...request, number: null });
     }
-    const snap = snapshot(index, source, rows(), { ...vals, number: null });
     const files = await renderDocument(snap);
     if (revision !== proofRevision || !host.isConnected) return;
-    const previewHost = document.createElement("div");
-    host.replaceChildren(previewHost);
-    await displayProof(previewHost, files.docx);
-    if (revision !== proofRevision || !previewHost.isConnected) return;
+    const sheet = document.createElement("div");
+    host.replaceChildren(sheet);
+    await displayProof(sheet, files.docx);
+    if (revision !== proofRevision || !sheet.isConnected) return;
+    note.hidden = true;
     status.textContent =
-      profiles[index] +
+      name +
       " · " +
-      snap.width +
-      " × " +
-      snap.height +
-      " mm · " +
-      (vals.version === "draft" ? "Entwurf" : snap.templateVersionID) +
-      " · Word draft";
+      paperName(snap) +
+      " · " +
+      (editor && s.drafts?.[templateChoice]
+        ? "Draft"
+        : snap.templateVersion
+          ? "Template version " + snap.templateVersion
+          : "Standard template");
   } catch (err) {
-    if (revision !== proofRevision || !host.isConnected) return;
-    status.textContent = err.message;
+    if (revision === proofRevision && host.isConnected)
+      tell(err.message || "Could not load the print preview.");
+  }
+}
+function previewPanel(hint) {
+  return (
+    '<section class="proof"><div class="doc-preview-head"><h2>Preview</h2><span id="proof-status"></span></div><p id="proof-note" class="muted" hidden></p><div id="proof-sheet" translate="no"></div><p class="doc-hint">' +
+    hint +
+    "</p></section>"
+  );
+}
+// Creates what the Documents page or a booking's dialog asks for: a draft, a
+// numbered original, a corrected original or a set of letters.
+async function exportDocument(vals, workspace = "") {
+  if (workspace && workspace !== s.event.ID)
+    throw Error("The selected workspace has changed.");
+  if (vals.recipients?.length > 1) {
+    const files = {};
+    for (const subject of vals.recipients) {
+      const snap = snapshot(6, s, rows(), { subject });
+      const { pdf, docx } = await renderDocument(snap);
+      files[subject + ".pdf"] = new Uint8Array(await pdf.arrayBuffer());
+      files[subject + ".docx"] = new Uint8Array(await docx.arrayBuffer());
+    }
+    download(
+      new Blob([zipSync(files)], { type: "application/zip" }),
+      "Thank-you-letters.zip",
+    );
+    return;
+  }
+  const i = Number(vals.profile),
+    original = ["Original", "Korrektur"].includes(vals.format);
+  let previous;
+  if (original) {
+    canWrite();
+    if ([2, 12].includes(i) && !s.donorAccess)
+      throw Error(
+        offlineEnabled
+          ? "Numbered donation receipts require a prepared receipt profile."
+          : s.event.General
+            ? "Unlock reporting data under Donations first."
+            : "Unlock donation reporting data under Payments and costs first.",
+      );
+    if (vals.version === "draft")
+      throw Error("Originals require an approved version.");
+    if (![0, 1, 2, 11, 12].includes(i) || !vals.subject)
+      throw Error(
+        "Select an invoice or donation with a linked transaction before issuing an original.",
+      );
+    const old = rows().find(
+      (r) =>
+        r.ID ===
+        "original:" + vals.subject + (i >= 11 ? ":confirmation" : ""),
+    );
+    if (vals.format === "Korrektur") {
+      if (!old || (vals.revisionReason || "").trim().length < 3)
+        throw Error(
+          "Select an issued original and enter a reason for the correction.",
+        );
+      previous = rows()
+        .filter(
+          (r) =>
+            r.Kind === "original" &&
+            r.Data.Reference === vals.subject &&
+            (r.Data.Fields?.series === "confirmation") === i >= 11,
+        )
+        .sort((a, b) => b.Data.Number - a.Data.Number)[0].Data.Number;
+    }
+    if (old && !previous) {
+      await reprint(old, "PDF");
+      return;
+    }
+    if (
+      rows().find((r) => r.ID === vals.subject)?.Device !== s.device ||
+      availableNumbers(s) === 0
+    )
+      throw Error("Issuing permission or reserved numbers are missing.");
+    if (!offlineEnabled) {
+      const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
+      if (i >= 11) fields.series = "confirmation";
+      const target = "original:" + vals.subject +
+        (i >= 11 ? ":confirmation" : "") + (previous ? ":after:" + previous : "");
+      const number = s.nextNumber;
+      await commit({
+        ...s,
+        ops: [{
+          ID: crypto.randomUUID(), Target: target, Kind: "original",
+          Data: {
+            Label: "Issue original", Date: today(), Number: number,
+            Reference: vals.subject, Fields: fields, Note: JSON.stringify({ profile: profileID(i) }),
+          },
+        }],
+      });
+      const issued = rows().find((r) => r.ID === target);
+      if (!issued?.Data.PDF) throw Error("The issued original could not be loaded.");
+      download(from64(issued.Data.PDF, "application/pdf"), profileID(i) + "-" + number + ".pdf");
+      return;
+    }
+  }
+  const snap = snapshot(i, s, rows(), {
+    ...vals,
+    number: original ? s.nextNumber : null,
+  });
+  if (previous) {
+    snap.previousNumber = previous;
+    snap.revisionReason = vals.revisionReason;
+    const correction =
+      "Replacement for receipt " + previous + " · " + vals.revisionReason;
+    if (snap.tables) snap.tables.after.push(correction);
+    else snap.lines.push(correction);
+  }
+  const blobs = await renderDocument(snap);
+  if (original) {
+    const next = structuredClone(s);
+    const digest = async (b) =>
+      Array.from(
+        new Uint8Array(
+          await crypto.subtle.digest("SHA-256", await b.arrayBuffer()),
+        ),
+        (n) => n.toString(16).padStart(2, "0"),
+      ).join("");
+    snap.archive = {
+      device: s.device,
+      user: s.user,
+      issuedAt: new Date().toISOString(),
+      renderBuild: __BONFIRE_RENDER_BUILD__,
+      fontPreset: snap.font,
+      pdfSHA256: await digest(blobs.pdf),
+      docxSHA256: await digest(blobs.docx),
+      appAssets: offlineEnabled
+        ? (await caches.keys()).filter((k) => k.startsWith("bonfire-"))
+        : [],
+      sourceRevision: rows().find((r) => r.ID === vals.subject)?.Revision,
+    };
+    const d = {
+      Label: snap.title,
+      Date: snap.date,
+      Reference: vals.subject,
+      Fields: previous
+        ? { previous: String(previous), reason: vals.revisionReason }
+        : {},
+      Number: next.nextNumber++,
+      PDF: await b64(blobs.pdf),
+      DOCX: await b64(blobs.docx),
+      Note: JSON.stringify(snap),
+    };
+    if (i >= 11) d.Fields.series = "confirmation";
+    next.ops.push({
+      LocalTime: new Date().toISOString(),
+      ID: crypto.randomUUID(),
+      Seq: ++next.seq,
+      Target:
+        "original:" +
+        vals.subject +
+        (i >= 11 ? ":confirmation" : "") +
+        (previous ? ":after:" + previous : ""),
+      Base: 0,
+      Kind: "original",
+      Data: d,
+    });
+    await commit(next);
+  }
+  const ext = vals.format === "DOCX" ? "docx" : "pdf";
+  download(
+    blobs[ext],
+    profileID(i) +
+      (snap.number ? "-" + snap.number : "-draft") +
+      "." +
+      ext,
+  );
+}
+// Reporting data stays locked until an administrator asks for it; a donation
+// receipt needs it for the donor's details.
+async function unlockDonorData() {
+  if (offlineEnabled || s.donorAccess || s.role !== "Admin") return;
+  donorAccess = true;
+  try {
+    await sync();
+  } catch (err) {
+    donorAccess = false;
     throw err;
   }
 }
@@ -2861,7 +3320,8 @@ async function libraryDialog(trigger) {
     revision: 0,
     source: "BONFIRE",
   }));
-  const releases = [...list, ...builtin],
+  // The editor offers the versions of the template it shows.
+  const releases = [...list, ...builtin].filter((t) => t.profile === templateChoice),
     opts = releases.map((t) => [
       String(t.id),
       // The built-in layouts carry interface names; an uploaded layout is named by its author.
@@ -2873,13 +3333,6 @@ async function libraryDialog(trigger) {
     ]);
   const content =
     select("release", "Template version", opts) +
-    refs("subject", "Transaction for preview", [
-      "sponsorship",
-      "payment",
-      "donation",
-      "count",
-      "plan",
-    ]) +
     "<p>Destination · " +
     named(s.event) +
     '</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof translate="no"></div>';
@@ -2910,228 +3363,337 @@ async function libraryDialog(trigger) {
     action(async () => {
       const v = await source(),
         i = profiles.findIndex((_, i) => profileID(i) === v.Reference);
-      const snap = snapshot(i, { ...s, drafts: { [v.Reference]: v } }, rows(), {
-        version: "draft",
-        subject: f.elements.subject.value,
-      });
+      const snap = templateSnapshot(i, { ...s, drafts: { [v.Reference]: v } });
       const host = f.querySelector("[data-library-proof]");
       host.replaceChildren();
       await displayProof(host, (await renderDocument(snap)).docx);
     });
 }
-function docs() {
-  const originals = rows().filter((r) => r.Kind === "original");
+function originalsPanel() {
+  const list = issuedOriginals(rows()),
+    numbers = availableNumbers(s);
   return (
-    panel(
-      "Create document",
-      (!offlineEnabled && s.role === "Admin" && writableWorkspace()
-        ? '<div class="actions">' +
-          button("library", "Template library", true) +
-          "</div>"
-        : "") +
-        form(
-          "export",
-          select(
-            "profile",
-            "Template",
-            profiles.map((p, i) => [i, p]),
-          ) +
-            refs("subject", "Transaction (depending on template)", [
-              "sponsorship",
-              "payment",
-              "donation",
-              "count",
-              "plan",
-            ]) +
-            refs("bar", "Bar (for the bar report)", ["bar"]) +
-            refs("period", "Period (for journal and audit report)", [
-              "period",
-            ]) +
-            select("guestCopies", "Guest price lists per sheet", [
-              ["1", "Full page"],
-              ["2", "Two copies"],
-            ]) +
-            select("paper", "Guest price list paper size", [
-              ["Profil", "Use template settings"],
-              ["Letter", "Letter · Source format"],
-              ["A4", "A4 · Alternative version"],
-            ]) +
-            field(
-              "organization",
-              "Organization",
-              "text",
-              true,
-              rows().find((r) => r.Kind === "organization")?.Data.Label || "",
-            ) +
-            ((s.priceHistory || []).length
-              ? select("priceVersion", "Price version for cards and guest lists", [
-                  ["", "Current approved prices"],
-                  ...[
-                    ...new Map(
-                      s.priceHistory.map((p) => [p.Version, p]),
-                    ).values(),
-                  ]
-                    .reverse()
-                    .map((p) => [
-                      String(p.Version),
-                      p.At.slice(0, 19) + " · As of " + p.Version,
-                    ]),
-                ])
-              : "") +
-            select("version", "Template version", [
-              ["active", "Approved version"],
-              ["draft", offlineEnabled ? "Local draft" : "Session draft"],
-            ]) +
-            (writableWorkspace()
-              ? field("revisionReason", "Reason for correction (replacement receipt)")
-              : "") +
-            select("format", "Expense", [
-              ["PDF", "PDF draft"],
-              ["DOCX", "DOCX draft"],
-              ...(writableWorkspace()
-                ? [
-                    ["Original", "Archive numbered original"],
-                    ["Korrektur", "Archive corrected version with reason"],
-                  ]
-                : []),
-            ]),
-          "Generate document",
-        ),
-    ) +
-    panel(
-      "Thank-you letter mail merge",
-      form(
-        "letters",
-        rows()
-          .filter((r) => r.Kind === "donation" && r.Data.Contact)
-          .map((r) =>
-            label(
-              describedText(r),
-              '<input type="checkbox" name="recipients" value="' +
-                esc(r.ID) +
-                '">',
-            ),
-          )
-          .join(""),
-        "Download selected letters as ZIP",
-        "",
-        "secondary",
-      ),
-    ) +
-    panel(
-      "Archive",
-      (offlineEnabled
-        ? "<p>Available numbers on this device: "
-        : "<p>Available receipt numbers: ") +
-        availableNumbers(s) +
-        "</p>" +
-        originals
+    '<section class="doc-archive"><div class="doc-archive-head"><h2>Issued originals</h2>' +
+    (list.length
+      ? '<input type="search" id="original-search" autocomplete="off" aria-label="Search originals" placeholder="Search number, recipient or document">'
+      : "") +
+    "</div>" +
+    (list.length
+      ? '<div class="list originals"><table><thead><tr><th scope="col" class="num">No.</th><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Recipient</th><th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+        list
           .map(
-            (r) =>
-              '<p class="actions"><span>' +
-              described(r) +
-              " · " +
-              r.Data.Number +
-              '</span><button class="secondary" data-file="' +
-              esc(r.ID) +
-              '" data-format="PDF">PDF</button><button class="secondary" data-file="' +
-              esc(r.ID) +
-              '" data-format="DOCX">DOCX</button></p>',
+            (item) =>
+              '<tr><td class="num">' +
+              item.number +
+              "</td><td>" +
+              dat(item.date) +
+              "</td><td>" +
+              item.name +
+              (item.previous
+                ? ' <span class="st">Correction of no. ' + item.previous + "</span>"
+                : "") +
+              (item.replacedBy
+                ? ' <span class="st warn">Replaced by no. ' + item.replacedBy + "</span>"
+                : "") +
+              (item.reason ? "<small>" + own(item.reason) + "</small>" : "") +
+              "</td><td>" +
+              (item.recipient ? own(item.recipient) : "—") +
+              '</td><td class="num">' +
+              (item.amount == null ? "" : eur(item.amount)) +
+              '</td><td><div class="entry-actions">' +
+              originalButtons(item) +
+              "</div></td></tr>",
           )
-          .join(""),
-    ) +
-    (writableWorkspace()
-      ? panel(
-          "Customize templates",
-          button(
-            "pinTemplates",
-            offlineEnabled
-              ? "Use the approved template version on this device"
-              : "Refresh templates",
-            true,
-          ) +
-            form(
-              "template",
-              select(
-                "Reference",
-                "Profile",
-                profiles.map((p, i) => [profileID(i), p]),
-              ) +
-                field("Label", "Heading", "text", true) +
-                label(
-                  "Text snippet",
-                  '<textarea name="Note">' +
-                    esc(s.importedText || "") +
-                    "</textarea>",
-                ) +
-                select("font", "Font preset", [
-                  ["helvetica", "Sans Serif"],
-                  ["times", "Serif"],
-                  ["courier", "Monospace"],
-                ]) +
-                field("header", "Card heading (optional)") +
-                field(
-                  "copies",
-                  "Cards per sheet (up to 3 drinks or 7 food items)",
-                  "number",
-                ) +
-                field(
-                  "firstColumn",
-                  "First column width on cards in mm (40–75)",
-                  "number",
-                ) +
-                select("paper", "Default paper size for guest price lists", [
-                  ["Letter", "Letter"],
-                  ["A4", "A4"],
-                ]) +
-                field("footer", "Footer") +
-                field("margin", "Page margin in mm", "number", true, "15"),
-              offlineEnabled
-                ? "Save draft locally"
-                : "Use draft for this session",
-              (s.role === "Admin"
-                ? '<button class="secondary" data-release="true">Approve version</button>'
-                : "") + button("draftProof", "View changes", true),
-              "strong",
-            ) +
-            form(
-              "wordLayout",
-              label(
-                "Word layout for thank-you letters (A4, DOCX)",
-                '<input type="file" name="file" accept=".docx" required>',
-              ),
-              "Use Word layout as draft letter",
-              "",
-              "secondary",
-            ) +
-            (s.drafts?.[profileID(6)]?.File
-              ? "<p>Word layout available in the draft</p>"
-              : "") +
-            form(
-              "importTemplate",
-              label(
-                "DOCX text template",
-                '<input type="file" name="file" accept=".docx" required>',
-              ),
-              "Use text and fields",
-              "",
-              "secondary",
-            ) +
-            (s.role === "Admin"
-              ? form(
-                  "lfk",
-                  label(
-                    "LFK form as approved print background",
-                    '<input type="file" name="file" accept=".pdf" required>',
-                  ),
-                  "Prepare A6 form",
-                  "",
-                  "secondary",
-                )
-              : ""),
-        )
-      : "")
+          .join("") +
+        '</tbody></table><p class="muted" id="original-none" hidden>No original found.</p></div>'
+      : '<p class="muted">No original has been issued yet.</p>') +
+    '<p class="doc-hint">' +
+    (numbers
+      ? "Next receipt number: " + s.nextNumber + " · " + numbers + " numbers available"
+      : "No receipt numbers are available.") +
+    "</p></section>"
   );
+}
+function docs() {
+  const kind = documentKind(chosenDocument().doc);
+  return (
+    '<div class="document-studio"><section class="doc-create"><h2>Create document</h2><form id="documents"><p class="doc-step" id="doc-step-1"><span aria-hidden="true">1</span>What would you like to create?</p><div role="radiogroup" aria-labelledby="doc-step-1">' +
+    documentGroups
+      .map(
+        (group) =>
+          '<fieldset class="doc-group"><legend>' +
+          group +
+          '</legend><div class="doc-tiles">' +
+          documentKinds
+            .filter((k) => k.group === group)
+            .map(
+              (k) =>
+                '<label class="doc-tile"><input type="radio" name="doc" value="' +
+                k.id +
+                '"' +
+                (k.id === kind.id ? " checked" : "") +
+                "><strong>" +
+                k.name +
+                "</strong><small>" +
+                k.hint +
+                "</small></label>",
+            )
+            .join("") +
+          "</div></fieldset>",
+      )
+      .join("") +
+    '</div><p class="doc-step"><span aria-hidden="true">2</span>Details</p><div class="form" id="doc-fields"></div><div id="doc-actions" aria-live="polite"></div></form>' +
+    (rows().some((r) => r.Kind === "organization" && r.Data.Label)
+      ? ""
+      : '<p class="doc-hint">No organization is recorded yet. Until then documents name “Fire brigade” as the sender.</p>') +
+    "</section>" +
+    previewPanel("The preview follows every choice.") +
+    "</div>" +
+    originalsPanel()
+  );
+}
+function templateChip(reference) {
+  const state = templateState(reference, s);
+  return state.draft
+    ? '<span class="st warn">Draft open</span>'
+    : state.revision
+      ? '<span class="st ok">Customized · Version ' + state.revision + "</span>"
+      : '<span class="st">Standard</span>';
+}
+// One template at a time: the list on the left, its settings and a preview on the right.
+function templatesPage() {
+  let index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
+  if (index < 0) {
+    index = 0;
+    templateChoice = profileID(0);
+  }
+  const reference = templateChoice,
+    state = templateState(reference, s),
+    cfg = state.values,
+    approved = approvedTemplate(reference);
+  const value = (key, fallback = "") => cfg.Fields?.[key] || fallback;
+  const upload = (name, title, status, text, accept) =>
+    '<div class="doc-upload wide"><span>' +
+    title +
+    "<small>" +
+    status +
+    '</small></span><label class="file-button">' +
+    text +
+    '<input type="file" name="' +
+    name +
+    '" accept="' +
+    accept +
+    '"></label></div>';
+  const changed = state.draft && cfg.File !== (approved?.Data.File || "");
+  return (
+    pageHead(
+      "Templates",
+      namedText(s.event) + " · Appearance and wording of the documents.",
+      route("Dokumente", "Back to documents", "secondary", "ArrowLeft"),
+    ) +
+    '<div class="doc-templates"><section><h2>All templates</h2><ul class="doc-template-list">' +
+    templateGroups
+      .map(
+        ([group, members]) =>
+          '<li class="group">' +
+          group +
+          "</li>" +
+          members
+            .map(
+              (i) =>
+                '<li><button type="button" class="secondary" data-template="' +
+                profileID(i) +
+                '"' +
+                (profileID(i) === reference ? ' aria-current="true"' : "") +
+                "><span>" +
+                profiles[i] +
+                "</span>" +
+                templateChip(profileID(i)) +
+                "</button></li>",
+            )
+            .join(""),
+      )
+      .join("") +
+    '</ul></section><section class="doc-editor"><div class="doc-editor-head"><h2>' +
+    profiles[index] +
+    "</h2>" +
+    templateChip(reference) +
+    '</div><div class="doc-editor-grid"><div><form id="template" data-reference="' +
+    reference +
+    '"><div class="form">' +
+    field("Label", "Heading", "text", true, cfg.Label || profiles[index]) +
+    select(
+      "font",
+      "Font",
+      [
+        ["helvetica", "Sans Serif"],
+        ["times", "Serif"],
+        ["courier", "Monospace"],
+      ],
+      value("font", "helvetica"),
+    ) +
+    '<label class="wide">Text<textarea name="Note" rows="3">' +
+    esc(cfg.Note || "") +
+    '</textarea></label><label class="file-button text-import wide">Take the text from a Word file<input type="file" name="textFile" accept=".docx"></label>' +
+    (index === 3 || index === 4
+      ? field("header", "Card heading", "text", false, value("header")) +
+        field("copies", "Cards per sheet", "number", false, value("copies", index === 3 ? "3" : "7")) +
+        field("firstColumn", "First column width in mm (40–75)", "number", false, value("firstColumn", "60"))
+      : "") +
+    (index === 5
+      ? select(
+          "paper",
+          "Default paper size",
+          [
+            ["Letter", "Letter"],
+            ["A4", "A4"],
+          ],
+          value("paper", "Letter"),
+        )
+      : "") +
+    (index === 6
+      ? upload(
+          "wordFile",
+          "Own Word layout",
+          changed
+            ? "A new Word layout is in the draft."
+            : cfg.File
+              ? "A Word layout is in use."
+              : "No layout uploaded. The standard layout applies.",
+          "Choose Word file",
+          ".docx",
+        )
+      : "") +
+    (index === 2
+      ? upload(
+          "lfkFile",
+          "LFK form as print background",
+          changed
+            ? "A new form is in the draft."
+            : cfg.File
+              ? "A form is stored."
+              : "No form uploaded. An original needs it.",
+          cfg.File ? "Replace PDF" : "Choose PDF",
+          ".pdf",
+        )
+      : "") +
+    field("footer", "Footer", "text", false, value("footer")) +
+    field("margin", "Page margin in mm", "number", true, value("margin", "15")) +
+    '</div></form><div class="actions">' +
+    button("templateApprove", "Approve") +
+    button("library", "Take from library", true) +
+    (state.draft ? button("templateDiscard", "Discard draft", true) : "") +
+    '</div><p class="doc-hint">Changes apply only after approval. Until then the previous version stays in use. A draft that is not approved ends with this session.</p></div>' +
+    previewPanel("Preview with sample data.") +
+    "</div></section></div>"
+  );
+}
+// What the editor shows is kept as the template's draft, so the preview and a
+// later approval work on the same values.
+async function saveTemplateDraft(form, file) {
+  clearTimeout(draftTimer);
+  if (!form?.isConnected) return;
+  const reference = form.dataset.reference,
+    vals = Object.fromEntries(new FormData(form)),
+    before = s.drafts?.[reference],
+    approved = approvedTemplate(reference);
+  const fields = { ...(before?.Fields || approved?.Data.Fields) };
+  for (const key of ["font", "footer", "margin", "header", "copies", "firstColumn", "paper"])
+    if (typeof vals[key] === "string") fields[key] = vals[key];
+  await commit({
+    ...s,
+    drafts: {
+      ...s.drafts,
+      [reference]: {
+        Reference: reference,
+        Label: vals.Label,
+        Note: vals.Note,
+        File: file ?? (before ? before.File : approved?.Data.File || ""),
+        baseRevision: before?.baseRevision ?? approved?.Revision ?? 0,
+        Fields: fields,
+      },
+    },
+  });
+  // The page is not redrawn while someone types; only the marks that depend on the draft change.
+  for (const chip of article.querySelectorAll(
+    '.doc-editor-head .st, [data-template="' + CSS.escape(reference) + '"] .st',
+  ))
+    chip.outerHTML = templateChip(reference);
+  if (!article.querySelector('[data-act="templateDiscard"]'))
+    article
+      .querySelector('.doc-editor [data-act="library"]')
+      ?.insertAdjacentHTML("afterend", button("templateDiscard", "Discard draft", true));
+}
+function keepTemplateDraft(form) {
+  saveTemplateDraft(form)
+    .then(refreshProof)
+    .catch((err) => {
+      notice.textContent = err.message;
+    });
+}
+async function useTemplateFile(input) {
+  const file = input.files[0],
+    form = input.form;
+  if (!file) return;
+  try {
+    if (input.name === "textFile") {
+      form.elements.Note.value = await importTemplate(file);
+      await saveTemplateDraft(form);
+      return;
+    }
+    let encoded;
+    if (input.name === "wordFile") {
+      const verified = mergeWord(new Uint8Array(await file.arrayBuffer()));
+      const supported = [...contracts[6].required, ...contracts[6].optional];
+      for (const token of verified.tokens)
+        if (!supported.includes(token))
+          throw Error("The donation letter does not provide field " + token);
+      encoded = await b64(new Blob([verified.bytes]));
+    } else encoded = await b64(await background(file));
+    await saveTemplateDraft(form, encoded);
+  } finally {
+    input.value = "";
+  }
+}
+async function approveTemplate() {
+  const form = article.querySelector("#template");
+  if (!form.reportValidity()) return;
+  canWrite();
+  await saveTemplateDraft(form);
+  await sync();
+  if (s.role !== "Admin")
+    throw Error("Only an administrator can approve templates.");
+  const reference = form.dataset.reference,
+    target = "template:" + reference,
+    draft = s.drafts[reference];
+  await queue(
+    "template",
+    {
+      File: draft.File || "",
+      Label: draft.Label,
+      Reference: reference,
+      Note: draft.Note,
+      Fields: draft.Fields,
+      Date: today(),
+    },
+    target,
+    draft.baseRevision,
+  );
+  await sync();
+  if (s.conflicts.some((c) => c.Target === target))
+    throw Error(
+      "The new template version is disputed. The local draft was retained.",
+    );
+  const released = s.entries.find((r) => r.ID === target);
+  if (released) {
+    const next = structuredClone(s);
+    next.pinnedTemplates = [
+      ...(next.pinnedTemplates || []).filter((r) => r.ID !== target),
+      released,
+    ];
+    delete next.drafts[reference];
+    await commit(next);
+  }
 }
 function preparePanel() {
   return panel(
@@ -3883,7 +4445,7 @@ const pageDescriptions = {
   Journal: "Payments, receipts and corrections.",
   Kontakte: "People and companies for sponsorship and donations.",
   Spenden: "Donation receipts and reporting data in the selected workspace.",
-  Dokumente: "Issue receipts, reprint originals and customize templates.",
+  Dokumente: "Create documents and find issued originals.",
   Perioden: "Reporting dates, observed balances and approval.",
   Verwaltung: "Manage the organization, fiscal years and access permissions.",
 };
@@ -4003,7 +4565,9 @@ function shell() {
     document.querySelector("#admin-navigation")?.open ||
     sectionOf(page) === "Verwaltung";
   nav.innerHTML = navigation(
-    isOnlineEventPage() ? "Veranstaltungen" : page,
+    isOnlineEventPage() || (page === "Vorlagen" && s && !s.event.General)
+      ? "Veranstaltungen"
+      : page,
     who?.user,
     who?.role,
     active,
@@ -4022,7 +4586,9 @@ function shell() {
         ? "Prepare device"
         : canOpenConsole(page, who?.role)
           ? "Administration   /   " + titleOf(page)
-          : titleOf(page)
+          : page === "Vorlagen"
+            ? "Documents   /   Templates"
+            : titleOf(page)
       : saved
         ? "Unlock"
         : "Sign-in");
@@ -4197,6 +4763,10 @@ async function openBalances(trigger) {
 }
 let closingReturn = null;
 function show() {
+  // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
+  clearTimeout(draftTimer);
+  // Templates belong to a workspace an administrator can still change.
+  if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   document.body.classList.toggle("auth-screen", !s && !logged);
   notice.textContent = "";
   state.textContent = "";
@@ -4334,6 +4904,11 @@ function show() {
       : s.closed
         ? "Closed · Read only"
         : "";
+  if (page === "Vorlagen") {
+    article.innerHTML = templatesPage();
+    refreshProof();
+    return;
+  }
   const isEvent = isOnlineEventPage() || sectionOf(page) === "Veranstaltungen",
     isAdmin = sectionOf(page) === "Verwaltung";
   article.innerHTML =
@@ -4372,9 +4947,13 @@ function show() {
           isOnlineEventPage()
             ? namedText(s.event)
             : pageDescriptions[page] || namedText(s.event),
-          page !== "Geldtaschen" && editableKinds().length
-            ? button("focusEntry", entryLabel(page), page === "Perioden")
-            : "",
+          page === "Dokumente"
+            ? canManageTemplates()
+              ? route("Vorlagen", "Manage templates", "secondary", "Settings2")
+              : ""
+            : page !== "Geldtaschen" && editableKinds().length
+              ? button("focusEntry", entryLabel(page), page === "Perioden")
+              : "",
         ) +
         (isEvent
           ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page)
@@ -4429,7 +5008,10 @@ function show() {
     article
       .querySelector(".page-head")
       ?.insertAdjacentHTML("beforeend", closingControls());
-  if (page === "Dokumente") installStudio();
+  if (page === "Dokumente") {
+    paintDocumentForm();
+    refreshProof();
+  }
   const periodSelect = article.querySelector("[name=reportPeriod]");
   if (periodSelect) periodSelect.value = chosenPeriod;
   const checks = article.querySelector("#closing-checks");
@@ -4534,6 +5116,8 @@ async function action(fn) {
 async function submit(f) {
   const vals = Object.fromEntries(new FormData(f));
   const id = f.id;
+  // These two forms only hold choices; their buttons act on their own.
+  if (id === "documents" || id === "template") return;
   if (id === "catalog-wallet") {
     await api("wallet-catalog", {
       Action: f.dataset.id ? "edit" : "create", ID: f.dataset.id || "",
@@ -5109,22 +5693,6 @@ async function submit(f) {
     );
     r.status = "Imported";
   }
-  if (id === "letters") {
-    const selected = new FormData(f).getAll("recipients");
-    if (!selected.length)
-      throw Error("Select at least one linked donation.");
-    const files = {};
-    for (const subject of selected) {
-      const snap = snapshot(6, s, rows(), { subject });
-      const { pdf, docx } = await renderDocument(snap);
-      files[subject + ".pdf"] = new Uint8Array(await pdf.arrayBuffer());
-      files[subject + ".docx"] = new Uint8Array(await docx.arrayBuffer());
-    }
-    download(
-      new Blob([zipSync(files)], { type: "application/zip" }),
-      "Thank-you-letters.zip",
-    );
-  }
   if (id === "filter") {
     if (vals.from && vals.until && vals.from > vals.until)
       throw Error("Check the date range.");
@@ -5398,46 +5966,6 @@ async function submit(f) {
     await queue(kind, corrected, target, edit?.Revision || 0);
     edit = null;
   }
-  if (id === "lfk") {
-    if (s.role !== "Admin") throw Error("Administrator access required.");
-    const id = "template:" + profileID(2),
-      old = rows().find((r) => r.ID === id);
-    await queue(
-      "template",
-      {
-        ...old?.Data,
-        Label: old?.Data.Label || profiles[2],
-        Reference: profileID(2),
-        Date: today(),
-        Note: old?.Data.Note || "LFK print background",
-        File: await b64(await background(vals.file)),
-      },
-      id,
-      old?.Revision || 0,
-    );
-  }
-  if (id === "wordLayout") {
-    const input = new Uint8Array(await vals.file.arrayBuffer());
-    const verified = mergeWord(input);
-    const supported = [...contracts[6].required, ...contracts[6].optional];
-    for (const token of verified.tokens) {
-      if (!supported.includes(token)) throw Error("The donation letter does not provide field " + token);
-    }
-    const next = structuredClone(s),
-      ref = profileID(6),
-      active = (s.pinnedTemplates || s.entries).find(
-        (r) => r.Kind === "template" && r.Data.Reference === ref,
-      );
-    (next.drafts ??= {})[ref] = {
-      ...(active?.Data || {}),
-      ...(next.drafts?.[ref] || {}),
-      Reference: ref,
-      Label: next.drafts?.[ref]?.Label || active?.Data.Label || profiles[6],
-      File: await b64(new Blob([verified.bytes])),
-      baseRevision: next.drafts?.[ref]?.baseRevision ?? active?.Revision ?? 0,
-    };
-    await commit(next);
-  }
   if (id === "library") {
     canWrite();
     if (f.dataset.event !== s.event.ID)
@@ -5449,89 +5977,11 @@ async function submit(f) {
     await sync();
     if (s.conflicts.some((c) => c.Target === target))
       throw Error("The template version changed during editing.");
-  }
-  if (id === "importTemplate") {
-    const text = await importTemplate(vals.file);
-    const next = structuredClone(s);
-    next.importedText = text;
-    await commit(next);
-  }
-  if (id === "template" && f.dataset.mode !== "release") {
-    const next = structuredClone(s);
-    (next.drafts ??= {})[vals.Reference] = {
-      ...vals,
-      File:
-        next.drafts?.[vals.Reference]?.File ||
-        (s.pinnedTemplates || s.entries).find(
-          (r) => r.Kind === "template" && r.Data.Reference === vals.Reference,
-        )?.Data.File ||
-        "",
-      baseRevision:
-        next.drafts?.[vals.Reference]?.baseRevision ??
-        (next.pinnedTemplates || s.entries).find(
-          (r) => r.Data.Reference === vals.Reference && r.Kind === "template",
-        )?.Revision ??
-        0,
-      Fields: {
-        font: vals.font,
-        footer: vals.footer,
-        margin: vals.margin,
-        header: vals.header,
-        copies: vals.copies,
-        firstColumn: vals.firstColumn,
-        paper: vals.paper,
-      },
-    };
-    await commit(next);
-    show();
-    return;
-  }
-  if (id === "template") {
-    await sync();
-    if (s.role !== "Admin")
-      throw Error("Only an administrator can approve templates.");
-    const target = "template:" + vals.Reference;
-    await queue(
-      "template",
-      {
-        File:
-          s.drafts?.[vals.Reference]?.File ||
-          rows().find((r) => r.ID === target)?.Data.File ||
-          "",
-        Label: vals.Label,
-        Reference: vals.Reference,
-        Note: vals.Note,
-        Fields: {
-          font: vals.font,
-          footer: vals.footer,
-          margin: vals.margin,
-          header: vals.header,
-          copies: vals.copies,
-          firstColumn: vals.firstColumn,
-          paper: vals.paper,
-        },
-        Date: today(),
-      },
-      target,
-      s.drafts?.[vals.Reference]?.baseRevision ??
-        (s.pinnedTemplates || s.entries).find((r) => r.ID === target)
-          ?.Revision ??
-        0,
-    );
-    await sync();
-    if (s.conflicts.some((c) => c.Target === target))
-      throw Error(
-        "The new template version is disputed. The local draft was retained.",
-      );
-    const released = s.entries.find((r) => r.ID === target);
-    if (released) {
-      const next = structuredClone(s);
-      next.pinnedTemplates = [
-        ...(next.pinnedTemplates || []).filter((r) => r.ID !== target),
-        released,
-      ];
-      if (next.drafts) delete next.drafts[vals.Reference];
-      await commit(next);
+    // The library version replaces what was being edited for this template.
+    if (s.drafts?.[v.Reference]) {
+      const drafts = { ...s.drafts };
+      delete drafts[v.Reference];
+      await commit({ ...s, drafts });
     }
   }
   if (id.startsWith("resolve-")) {
@@ -5545,151 +5995,7 @@ async function submit(f) {
       Last: s.entries.find((r) => r.ID === c.Target)?.Revision || 0,
     });
   }
-  if (id === "export") {
-    if (f.dataset.event && f.dataset.event !== s.event.ID)
-      throw Error("The selected workspace has changed.");
-    const i = Number(vals.profile),
-      original = ["Original", "Korrektur"].includes(vals.format);
-    let previous;
-    if (original) {
-      canWrite();
-      if ([2, 12].includes(i) && !s.donorAccess)
-        throw Error(
-          offlineEnabled
-            ? "Numbered donation receipts require a prepared receipt profile."
-            : s.event.General
-              ? "Unlock reporting data under Donations first."
-              : "Unlock donation reporting data under Payments and costs first.",
-        );
-      if (vals.version === "draft")
-        throw Error("Originals require an approved version.");
-      if (![0, 1, 2, 11, 12].includes(i) || !vals.subject)
-        throw Error(
-          "Select an invoice or donation with a linked transaction before issuing an original.",
-        );
-      const old = rows().find(
-        (r) =>
-          r.ID ===
-          "original:" + vals.subject + (i >= 11 ? ":confirmation" : ""),
-      );
-      if (vals.format === "Korrektur") {
-        if (!old || vals.revisionReason.trim().length < 3)
-          throw Error(
-            "Select an issued original and enter a reason for the correction.",
-          );
-        previous = rows()
-          .filter(
-            (r) =>
-              r.Kind === "original" &&
-              r.Data.Reference === vals.subject &&
-              (r.Data.Fields?.series === "confirmation") === i >= 11,
-          )
-          .sort((a, b) => b.Data.Number - a.Data.Number)[0].Data.Number;
-      }
-      if (old && !previous) {
-        await reprint(old, "PDF");
-        return;
-      }
-      if (
-        rows().find((r) => r.ID === vals.subject)?.Device !== s.device ||
-        availableNumbers(s) === 0
-      )
-        throw Error("Issuing permission or reserved numbers are missing.");
-      if (!offlineEnabled) {
-        const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
-        if (i >= 11) fields.series = "confirmation";
-        const target = "original:" + vals.subject +
-          (i >= 11 ? ":confirmation" : "") + (previous ? ":after:" + previous : "");
-        const number = s.nextNumber;
-        await commit({
-          ...s,
-          ops: [{
-            ID: crypto.randomUUID(), Target: target, Kind: "original",
-            Data: {
-              Label: "Issue original", Date: today(), Number: number,
-              Reference: vals.subject, Fields: fields, Note: JSON.stringify({ profile: profileID(i) }),
-            },
-          }],
-        });
-        const issued = rows().find((r) => r.ID === target);
-        if (!issued?.Data.PDF) throw Error("The issued original could not be loaded.");
-        download(from64(issued.Data.PDF, "application/pdf"), profileID(i) + "-" + number + ".pdf");
-        show();
-        return;
-      }
-    }
-    const snap = snapshot(i, s, rows(), {
-      ...vals,
-      number: original ? s.nextNumber : null,
-    });
-    if (previous) {
-      snap.previousNumber = previous;
-      snap.revisionReason = vals.revisionReason;
-      const correction =
-        "Replacement for receipt " + previous + " · " + vals.revisionReason;
-      if (snap.tables) snap.tables.after.push(correction);
-      else snap.lines.push(correction);
-    }
-    const blobs = await renderDocument(snap);
-    if (original) {
-      const next = structuredClone(s);
-      const digest = async (b) =>
-        Array.from(
-          new Uint8Array(
-            await crypto.subtle.digest("SHA-256", await b.arrayBuffer()),
-          ),
-          (n) => n.toString(16).padStart(2, "0"),
-        ).join("");
-      snap.archive = {
-        device: s.device,
-        user: s.user,
-        issuedAt: new Date().toISOString(),
-        renderBuild: __BONFIRE_RENDER_BUILD__,
-        fontPreset: snap.font,
-        pdfSHA256: await digest(blobs.pdf),
-        docxSHA256: await digest(blobs.docx),
-        appAssets: offlineEnabled
-          ? (await caches.keys()).filter((k) => k.startsWith("bonfire-"))
-          : [],
-        sourceRevision: rows().find((r) => r.ID === vals.subject)?.Revision,
-      };
-      const d = {
-        Label: snap.title,
-        Date: snap.date,
-        Reference: vals.subject,
-        Fields: previous
-          ? { previous: String(previous), reason: vals.revisionReason }
-          : {},
-        Number: next.nextNumber++,
-        PDF: await b64(blobs.pdf),
-        DOCX: await b64(blobs.docx),
-        Note: JSON.stringify(snap),
-      };
-      if (i >= 11) d.Fields.series = "confirmation";
-      next.ops.push({
-        LocalTime: new Date().toISOString(),
-        ID: crypto.randomUUID(),
-        Seq: ++next.seq,
-        Target:
-          "original:" +
-          vals.subject +
-          (i >= 11 ? ":confirmation" : "") +
-          (previous ? ":after:" + previous : ""),
-        Base: 0,
-        Kind: "original",
-        Data: d,
-      });
-      await commit(next);
-    }
-    const ext = vals.format === "DOCX" ? "docx" : "pdf";
-    download(
-      blobs[ext],
-      profileID(i) +
-        (snap.number ? "-" + snap.number : "-draft") +
-        "." +
-        ext,
-    );
-  }
+  if (id === "export") await exportDocument(vals, f.dataset.event);
   show();
 }
 document.addEventListener("change", (e) => {
@@ -5713,8 +6019,6 @@ document.addEventListener("change", (e) => {
 document.addEventListener("submit", (e) => {
   if (e.target.closest(".admin-console")) return;
   e.preventDefault();
-  if (e.target.id === "template")
-    e.target.dataset.mode = e.submitter?.dataset.release ? "release" : "draft";
   action(async () => {
     const inEditor = entryDialog.contains(e.target);
     if (inEditor) entryDialog.querySelector(".entry-error").replaceChildren();
@@ -5794,14 +6098,22 @@ document.addEventListener("input", (e) => {
   if (e.target.closest(".admin-console")) return;
   if (e.target.matches("#catalog-wallet .pieces input")) updateFloatInput(e.target.form);
   if (e.target.matches("#record .pieces input")) updateCount(e.target.form);
-  if (
-    ["export", "template"].includes(e.target.form?.id) &&
-    document.querySelector("#proof-sheet")
-  ) {
-    proofRevision++;
-    document.querySelector("#proof-sheet").replaceChildren();
-    document.querySelector("#proof-status").textContent =
-      "Inputs changed. Refresh the preview.";
+  if (e.target.id === "original-search") {
+    // The list is searched as it reads on the page, in the language shown.
+    const query = e.target.value.trim().toLocaleLowerCase("de");
+    let shown = 0;
+    for (const row of article.querySelectorAll(".originals tbody tr")) {
+      row.hidden = !!query && !row.textContent.toLocaleLowerCase("de").includes(query);
+      if (!row.hidden) shown++;
+    }
+    article.querySelector("#original-none").hidden = shown > 0;
+    return;
+  }
+  if (e.target.form?.id === "template" && e.target.type !== "file") {
+    // The draft and its preview follow once typing pauses.
+    const form = e.target.form;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => keepTemplateDraft(form), 400);
   }
   if (!e.target.matches("[data-contact-filter]")) return;
   const query = e.target.value.trim().toLocaleLowerCase("de"),
@@ -5818,31 +6130,40 @@ document.addEventListener("change", (e) => {
     show();
     return;
   }
-  if (e.target.form?.id === "template" && e.target.name === "Reference") {
-    const f = e.target.form,
-      ref = e.target.value;
-    const cfg =
-      s.drafts?.[ref] ||
-      (s.pinnedTemplates || s.entries).find(
-        (r) => r.Kind === "template" && r.Data.Reference === ref,
-      )?.Data ||
-      {};
-    f.elements.Label.value =
-      cfg.Label || profiles.find((_, i) => profileID(i) === ref) || "";
-    f.elements.Note.value = cfg.Note || "";
-    for (const key of [
-      "font",
-      "footer",
-      "margin",
-      "header",
-      "copies",
-      "firstColumn",
-      "paper",
-    ])
-      f.elements[key].value =
-        cfg.Fields?.[key] ||
-        { font: "helvetica", margin: "15", paper: "Letter" }[key] ||
-        "";
+  if (e.target.form?.id === "documents") {
+    const choice = chosenDocument();
+    choice.confirming = false;
+    if (e.target.name === "doc") choice.doc = e.target.value;
+    else documentRequestOf(e.target.form);
+    // A choice of document, sponsorship or payment method changes which details are asked.
+    if (["doc", "sponsorship", "method"].includes(e.target.name))
+      paintDocumentForm(
+        e.target.name === "doc"
+          ? '[name="doc"]:checked'
+          : '[name="' + e.target.name + '"]',
+      );
+    else {
+      const form = e.target.form;
+      form.querySelector("#doc-actions").innerHTML = documentActions(
+        documentKind(choice.doc),
+        documentRequestOf(form),
+      );
+    }
+    refreshProof();
+    return;
+  }
+  if (e.target.form?.id === "template" && e.target.type === "file") {
+    const input = e.target;
+    action(async () => {
+      await useTemplateFile(input);
+      show();
+    });
+    return;
+  }
+  // Leaving a field keeps what was typed, before a click on another button is handled.
+  if (e.target.form?.id === "template") {
+    keepTemplateDraft(e.target.form);
+    return;
   }
   if (e.target.name === "reportPeriod") {
     chosenPeriod = e.target.value;
@@ -6276,11 +6597,13 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.claimInvoice && page === "Zahlungen") {
       page = "Dokumente";
+      Object.assign(chosenDocument(), {
+        doc: "invoice",
+        confirming: false,
+        values: { sponsorship: b.dataset.claimInvoice, method: "transfer" },
+      });
       show();
-      const form = article.querySelector("#export");
-      form.elements.profile.value = "0";
-      form.elements.subject.value = b.dataset.claimInvoice;
-      form.elements.profile.focus();
+      article.querySelector('#documents [name="doc"]:checked').focus();
       return;
     }
     if (b.dataset.walletAction) {
@@ -6369,9 +6692,17 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.file) {
-      const row = rows().find((r) => r.ID === b.dataset.file);
       const ext = b.dataset.format;
-      await reprint(row, ext);
+      // A donation original is only delivered with the reporting data unlocked.
+      if (!rows().find((r) => r.ID === b.dataset.file)?.Data[ext])
+        await unlockDonorData();
+      await reprint(rows().find((r) => r.ID === b.dataset.file), ext);
+      return;
+    }
+    if (b.dataset.template) {
+      templateChoice = b.dataset.template;
+      show();
+      article.querySelector('[data-template][aria-current="true"]')?.focus();
       return;
     }
     switch (b.dataset.act) {
@@ -6412,25 +6743,72 @@ document.addEventListener("click", (e) => {
       case "focusEntry":
         openRecord(b);
         return;
-      case "docInputs":
-        document
-          .querySelector(".document-studio")
-          .classList.remove("view-proof");
+      case "docConfirm":
+      case "docCancel":
+        chosenDocument().confirming = b.dataset.act === "docConfirm";
+        paintDocumentForm(
+          b.dataset.act === "docConfirm"
+            ? '[data-act="docIssue"]'
+            : '[data-act="docConfirm"]',
+        );
         return;
-      case "docProof":
-      case "draftProof":
-        await proofDocument(b.dataset.act === "draftProof");
+      case "docIssue":
+      case "docDownload": {
+        const form = article.querySelector("#documents"),
+          request = documentRequestOf(form),
+          original = b.dataset.act === "docIssue";
+        chosenDocument().confirming = false;
+        if (original && request.profile === 2) await unlockDonorData();
+        try {
+          await exportDocument(
+            { ...request, format: original ? "Original" : b.dataset.format },
+            s.event.ID,
+          );
+        } finally {
+          // An original changes the list and the next number; a draft changes nothing.
+          if (original) show();
+        }
         return;
+      }
+      case "docCorrect": {
+        const item = issuedOriginals(rows()).find(
+          (entry) => entry.row.ID === b.dataset.original,
+        );
+        if (!item) throw Error("This original is no longer available.");
+        const workspace = s.event.ID;
+        openReasonEditor(
+          b,
+          "Correct original",
+          item.name + " · No. " + item.number + (item.recipient ? " · " + verbatim(item.recipient) : ""),
+          async (reason) => {
+            if ([2, 12].includes(item.profile)) await unlockDonorData();
+            await exportDocument(
+              {
+                profile: item.profile,
+                subject: item.subject,
+                version: "active",
+                format: "Korrektur",
+                revisionReason: reason,
+              },
+              workspace,
+            );
+          },
+        );
+        return;
+      }
+      case "templateApprove":
+        await approveTemplate();
+        show();
+        return;
+      case "templateDiscard": {
+        const drafts = { ...s.drafts };
+        delete drafts[templateChoice];
+        await commit({ ...s, drafts });
+        show();
+        return;
+      }
       case "newProfile":
         location.href = "/?profil=" + crypto.randomUUID();
-        return;
-      case "pinTemplates":
-        await sync();
-        await commit({
-          ...s,
-          pinnedTemplates: s.entries.filter((r) => r.Kind === "template"),
-        });
-        show();
         return;
       case "accountSecurity":
         page = "Konto und Sicherheit";
