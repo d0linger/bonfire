@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync } from "fflate";
+import { PDFDocument } from "pdf-lib";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
-import { admin } from "./local-api.mjs";
+import { admin, api, basic } from "./local-api.mjs";
 
 // The Documents page from choosing a document to the archived and corrected
 // original, and the Templates page from a draft to its approved version.
@@ -31,14 +32,19 @@ try {
   const organization = {
     ...entry("organization", "Übungsfeuerwehr Musterdorf", {
       Address: "Feuerwehrgasse 1\n1111 Musterdorf",
-      Fields: { holder: "Übungsfeuerwehr Musterdorf", IBAN: "Übungskonto", legal: "Übungstext" },
+      Fields: {
+        holder: "Übungsfeuerwehr Musterdorf", IBAN: "Übungskonto", legal: "Übungstext",
+        place: "Musterdorf", donationLegal: "Übungstext Spende",
+      },
     }),
     Target: "organization",
   };
   // Contact names are unique in the installation, so each run brings its own.
   const tag = randomUUID().slice(0, 8);
   const sponsor = entry("contact", "Muster GmbH " + tag, { Address: "Übungsplatz 3\n1111 Probeort" });
-  const donor = entry("contact", "Erika Beispiel " + tag, { Address: "Probeweg 7\n1111 Probeort" });
+  const donor = entry("contact", "Erika Beispiel " + tag, {
+    Address: "Probeweg 7\n1111 Probeort", Fields: { given: "Erika", family: "Beispiel " + tag, birth: "1985-06-09" },
+  });
   const patron = entry("contact", "Probe KG " + tag, { Address: "Testgasse 2\n1111 Probeort" });
   const wallet = entry("wallet", "Börse Blau");
   const claim = entry("sponsorship", "Übungsbanner", {
@@ -48,26 +54,32 @@ try {
     Amount: 5000, Contact: patron.Target, Fields: { service: "Plakat", due: day },
   });
   const payment = entry("payment", "Teilzahlung", { Amount: 4000, Method: "Bar", Reference: claim.Target, Wallet: wallet.Target });
-  const gift = entry("donation", "Übungsspende", { Amount: 5500, Method: "Bar", Wallet: wallet.Target, Contact: donor.Target });
+  const gift = entry("donation", "Übungsspende", { Amount: 5500, Method: "Bar", Wallet: wallet.Target, Contact: donor.Target, Reference: "Kassier Probe" });
   const second = entry("donation", "Festspende", { Amount: 2000, Method: "Bar", Wallet: wallet.Target, Contact: patron.Target });
   const collection = entry("donation", "Sammlung", { Amount: 700, Method: "Bar", Wallet: wallet.Target });
   const price = entry("price", "Saft", { Category: "Getränk", Unit: "Portion", Status: "Freigegeben", Amount: 250 });
+  // A donor's date of birth is reporting data, which is recorded with that data unlocked.
+  await post(path, { Ops: [donor] }, { "X-Bonfire-Donor": "true" });
   const before = await post(path, {
-    Ops: [organization, sponsor, donor, patron, wallet, claim, unpaid, payment, gift, second, collection, price],
+    Ops: [organization, sponsor, patron, wallet, claim, unpaid, payment, gift, second, collection, price],
   });
   const number = before.nextNumber;
 
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(url.origin);
-  await page.locator("#fiscal-switch summary").click();
-  await page.locator('[data-fiscal="' + year.ID + '"]').click();
-  const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
-  await settled();
-  await page.locator('nav [data-page="Veranstaltungen"]').click();
-  await page.locator('[data-space="' + event.ID + '"]').click();
-  await page.locator('.tabs [data-page="Dokumente"]').click();
+  const settled = (view = page) => view.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  const open = async (view) => {
+    await view.goto(url.origin);
+    await view.locator("#fiscal-switch summary").click();
+    await view.locator('[data-fiscal="' + year.ID + '"]').click();
+    await settled(view);
+    await view.locator('nav [data-page="Veranstaltungen"]').click();
+    await view.locator('[data-space="' + event.ID + '"]').click();
+    await view.locator('.tabs [data-page="Dokumente"]').click();
+    await view.locator("#documents").waitFor();
+  };
+  await open(page);
 
   const form = page.locator("#documents"),
     actions = page.locator("#doc-actions"),
@@ -132,6 +144,10 @@ try {
   for (const button of await actions.getByRole("button").all()) assert.ok(await button.isDisabled());
   await recipients.nth(0).check();
   await previewed("Thank-you letter · A4 · Standard template");
+  // The letter names its recipient while reporting data is locked: a contact's
+  // name and address are not part of what the lock withholds.
+  assert.equal(before.donorAccess, false);
+  await sheet.getByText(donor.Data.Label).first().waitFor();
   assert.deepEqual(await buttons(), ["Download PDF", "Download Word"]);
   await recipients.nth(1).check();
   assert.deepEqual(await buttons(), ["2 letters as ZIP"]);
@@ -176,6 +192,10 @@ try {
   const archived = state.entries.find((r) => r.Kind === "original" && r.Data.Number === number);
   assert.equal(archived.Data.Reference, claim.Target);
   assert.equal(state.nextNumber, number + 1);
+  // The archive keeps what the original says; the list reads recipient and amount from there.
+  const kept = JSON.parse(archived.Data.Note).context;
+  assert.equal(kept["invoice.total_cents"], 10000);
+  assert.equal(kept["recipient.display_name"], sponsor.Data.Label);
   // The list hands out the archived file, not a new rendering.
   const reprint = await saved(originals.first().getByRole("button", { name: "PDF" }));
   assert.equal(reprint.bytes.toString("base64"), archived.Data.PDF);
@@ -258,13 +278,46 @@ try {
   await page.getByRole("button", { name: "Discard draft" }).click();
   await chip.filter({ hasText: "Customized · Version 2" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Getränke heute");
-  // The library offers the versions of the template being edited.
+  // An approval the server stored, but whose answer never arrived, is not approved twice.
+  const approved = async () => (await post(path, {})).entries.find((r) => r.Kind === "template");
+  await editor.locator('[name="footer"]').fill("Antwort verloren");
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  let answer = "kept";
+  const lose = async (route) => {
+    if (answer === "kept" && route.request().postDataJSON()?.Ops?.length) answer = "next";
+    else if (answer === "next") {
+      answer = "lost";
+      return route.abort();
+    }
+    return route.continue();
+  };
+  await page.route("**/api/online?*", lose);
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await page.locator("#notice").filter({ hasText: "The server saved the entry." }).waitFor();
+  await page.unroute("**/api/online?*", lose);
+  assert.equal(answer, "lost");
+  assert.equal((await approved()).Revision, 3);
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  await settled();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
+  assert.equal((await approved()).Revision, 3);
+  assert.equal((await approved()).Data.Fields.footer, "Antwort verloren");
+  // The library offers the versions of the template being edited. The chosen
+  // one becomes the draft and is in use only once it is approved.
   await page.getByRole("button", { name: "Take from library" }).click();
   await dialog.getByLabel("Template version").waitFor();
   const versions = await dialog.getByLabel("Template version").locator("option").allTextContents();
   assert.ok(versions.length && versions.every((text) => text.includes("Drinks price cards")), versions.join(" | "));
-  await page.keyboard.press("Escape");
+  await dialog.getByLabel("Template version").selectOption("standard-3");
+  await dialog.getByRole("button", { name: "Use template" }).click();
   await dialog.waitFor({ state: "hidden" });
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  assert.equal(await editor.locator('[name="header"]').inputValue(), "");
+  assert.equal((await approved()).Revision, 3);
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
+  assert.equal(await editor.locator('[name="header"]').inputValue(), "Getränke heute");
 
   // Both pages fit a phone without scrolling sideways.
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -277,8 +330,96 @@ try {
 
   // The document is created from the approved version.
   await pick("drinks");
-  await previewed("Drinks price cards · A4 · Template version 2");
+  await previewed("Drinks price cards · A4 · Template version 3");
   await sheet.getByText("Getränke heute").first().waitFor();
+
+  // A numbered donation receipt is printed on the LFK form, which is approved with its template.
+  const lfk = await PDFDocument.create(),
+    lfkPage = lfk.addPage([419.528, 297.638]);
+  lfkPage.drawRectangle({ x: 10, y: 10, width: 399, height: 277, borderWidth: 1 });
+  for (const [i, name] of [
+    "Spendenbetrag", "Belegnummer", "Genaue Anschrift der Feuerwehr",
+    "Name und Anschrift des Spenders", "Geburtsdatum des Spenders", "Ort un Datum der Ausstellung",
+  ].entries())
+    lfk.getForm().createTextField(name).addToPage(lfkPage, { x: 20, y: 250 - i * 40, width: 200, height: 20 });
+  const receiptTemplate = "donation_lfk_a6";
+  await page.getByRole("button", { name: "Manage templates" }).click();
+  await list.locator('[data-template="' + receiptTemplate + '"]').click();
+  await previewed("Donation receipt · A6 · A6 · Standard template");
+  await editor.locator('[name="lfkFile"]').setInputFiles({
+    name: "LFK.pdf", mimeType: "application/pdf", buffer: Buffer.from(await lfk.save()),
+  });
+  await chip.filter({ hasText: "Draft open" }).waitFor();
+  // Until the approval the form is not in use.
+  assert.ok(!(await post(path, {})).entries.some((r) => r.Kind === "template" && r.Data.Reference === receiptTemplate));
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await chip.filter({ hasText: "Customized · Version 1" }).waitFor();
+  assert.ok((await post(path, {})).entries.find((r) => r.Kind === "template" && r.Data.Reference === receiptTemplate).Data.File);
+  await page.getByRole("button", { name: "Back to documents" }).click();
+  await form.waitFor();
+
+  // The number that was confirmed is the number that is issued. When another
+  // original takes it in the meantime, the question comes again with the next one.
+  const elsewhere = (subject, Number, profile, Fields = {}, target = "") =>
+    post(path, {
+      Ops: [{
+        Kind: "original", ID: randomUUID(), Target: "original:" + subject + target,
+        Data: { Label: "Issue original", Date: day, Number, Reference: subject, Fields, Note: JSON.stringify({ profile }) },
+      }],
+    }, { "X-Bonfire-Donor": "true" });
+  await pick("receipt");
+  await choose("donation", gift.Target);
+  await previewed("Donation receipt · A6 · Template version 1");
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  assert.match(await confirm.innerText(), new RegExp("Issue original no\\. " + (number + 2) + "\\?"));
+  await elsewhere(unpaid.Target, number + 2, "invoice_transfer_a4");
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "The receipt number has changed." }).waitFor();
+  assert.match(await confirm.innerText(), new RegExp("Issue original no\\. " + (number + 3) + "\\?"));
+  assert.equal((await post(path, {})).nextNumber, number + 3);
+  const receipt = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
+  assert.ok(receipt.name.endsWith("-" + (number + 3) + ".pdf"), receipt.name);
+  await settled();
+  await actions.getByText("Original no. " + (number + 3) + " was issued on").waitFor();
+  assert.equal(await originals.count(), 4);
+
+  // A correction replaces the original its dialog names. When that original was
+  // replaced elsewhere while the dialog was open, nothing is issued.
+  await open(page);
+  await originals.first().getByRole("button", { name: "Correct" }).click();
+  await dialog.getByLabel("Reason").fill("Betrag berichtigt");
+  await elsewhere(gift.Target, number + 4, "donation_lfk_a6", { previous: String(number + 3), reason: "Anschrift berichtigt" }, ":after:" + (number + 3));
+  await dialog.locator("button:not([type=button])").click();
+  await dialog.getByText("This original has been replaced in the meantime.").waitFor();
+  assert.equal((await post(path, {})).nextNumber, number + 5);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  // A write account drafts a donation receipt and issues invoices; issuing a
+  // receipt, the donation originals and the templates are the administrator's.
+  const cashier = "k-" + randomUUID().slice(0, 12),
+    cashierPassword = randomUUID();
+  await api("users", admin, { Name: cashier, Role: "Write", Password: cashierPassword, Event: event.ID });
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const signedIn = await desk.request.post(url.origin + "/api/login", { headers: { Authorization: basic(cashier, cashierPassword) } });
+  assert.equal(signedIn.status(), 200);
+  const view = await desk.newPage();
+  view.on("pageerror", (error) => errors.push(error.message));
+  await open(view);
+  assert.equal(await view.getByRole("button", { name: "Manage templates" }).count(), 0);
+  await view.locator("#documents .doc-tile", { has: view.locator('[name="doc"][value="receipt"]') }).click();
+  await view.locator('#documents #doc-fields [name="donation"]').selectOption(collection.Target);
+  const deskActions = view.locator("#doc-actions");
+  await deskActions.getByText("Only an administrator can issue a donation receipt.").waitFor();
+  assert.ok(await deskActions.getByRole("button", { name: "Issue original" }).isDisabled());
+  assert.ok(await deskActions.getByRole("button", { name: "Draft as PDF" }).isEnabled());
+  const deskRows = view.locator(".originals tbody tr");
+  const donationRow = deskRows.filter({ hasText: "Donation receipt" }).first(),
+    invoiceRow = deskRows.filter({ hasText: "Sponsorship invoice" }).first();
+  assert.ok(await donationRow.getByRole("button", { name: "PDF" }).isDisabled());
+  assert.equal(await donationRow.getByRole("button", { name: "Correct" }).count(), 0);
+  assert.ok(await invoiceRow.getByRole("button", { name: "PDF" }).isEnabled());
+  await desk.close();
 
   // Both pages read in the dark scheme as well.
   await page.emulateMedia({ colorScheme: "dark" });
@@ -287,7 +428,7 @@ try {
   await page.getByRole("heading", { name: "Templates", exact: true }).waitFor();
   await audit("templates, dark");
   assert.deepEqual(errors, []);
-  console.log("PASS Documents page: choice, preview, letters archive, issued and corrected original, search, template draft and approval, accessibility in both schemes.");
+  console.log("PASS Documents page: choice, preview, letters archive, issued and corrected original, search, template draft and approval, donation receipt on the approved LFK form, the limits of a write account, accessibility in both schemes.");
 } finally {
   await browser.close();
 }

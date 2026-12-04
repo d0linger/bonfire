@@ -64,6 +64,14 @@ test("an invoice by bank transfer names the sponsorship, a cash invoice its cash
   // A payment of another sponsorship or by bank transfer is never taken for the cash invoice.
   assert.equal(documentRequest("invoice", { sponsorship: "unpaid", method: "cash", cashPayment: "cash-2" }, bookings).subject, "");
   assert.equal(documentRequest("invoice", { sponsorship: "gift", method: "transfer" }, bookings).subject, "");
+  // Without a choice of its own, a sponsorship's cash invoice takes its own payment,
+  // whatever payment was named for the sponsorship chosen before.
+  const rows = [
+    ...bookings,
+    row("stand", "sponsorship", { Label: "Standplatz", Amount: 3000, Contact: "firm" }),
+    row("cash-3", "payment", { Label: "Standgeld", Amount: 3000, Method: "Bar", Reference: "stand" }),
+  ];
+  assert.equal(documentRequest("invoice", { sponsorship: "stand", method: "cash", cashPayment: "cash-2" }, rows).subject, "cash-3");
 });
 
 test("a choice that names no fitting booking falls back to none", () => {
@@ -135,6 +143,36 @@ test("issued originals read newest first with recipient, amount and their correc
   assert.equal(currentOriginal(rows, "claim", true).number, 2003);
   assert.equal(currentOriginal(rows, "gift").number, 2004);
   assert.equal(currentOriginal(rows, "unpaid"), null);
+});
+
+test("the list shows what the archived original says, not the booking as it stands now", () => {
+  const archived = (profile, more) => ({ Note: JSON.stringify({ profile, ...more }) });
+  const list = issuedOriginals([
+    ...bookings,
+    original("a1", 2100, "claim", archived("invoice_transfer_a4", {
+      context: { "invoice.total_cents": 9000, "recipient.display_name": "Muster GmbH alt" },
+    })),
+    original("a2", 2101, "cash-1", archived("invoice_cash_a4", {
+      context: { "payment.received_cents": 3000, "recipient.display_name": "Muster GmbH alt" },
+    })),
+    original("a3", 2102, "gift", archived("donation_lfk_a6", {
+      context: { "donation.amount_cents": 5000, "donor.given_name": "Erika", "donor.family_name": "Probe" },
+    })),
+    original("a4", 2103, "claim", {
+      ...archived("payment_confirmation_a4", { receivedCents: 4000, tables: { address: ["Muster GmbH alt", "Übungsplatz 3"] } }),
+      Fields: { series: "confirmation" },
+    }),
+    // Details that cannot be read give way to the booking.
+    original("a5", 2104, "unpaid", archived("invoice_transfer_a4", { context: { "invoice.total_cents": "viel" } })),
+    original("a6", 2105, "collection", { Note: "null" }),
+  ]);
+  const by = (number) => list.find((item) => item.number === number);
+  assert.deepEqual([by(2100).recipient, by(2100).amount], ["Muster GmbH alt", 9000]);
+  assert.deepEqual([by(2101).recipient, by(2101).amount], ["Muster GmbH alt", 3000]);
+  assert.deepEqual([by(2102).recipient, by(2102).amount], ["Erika Probe", 5000]);
+  assert.deepEqual([by(2103).recipient, by(2103).amount], ["Muster GmbH alt", 4000]);
+  assert.deepEqual([by(2104).recipient, by(2104).amount], ["Muster GmbH", 5000]);
+  assert.deepEqual([by(2105).profile, by(2105).recipient, by(2105).amount], [2, "", 700]);
 });
 
 test("a template is standard, approved in a version or open as a draft", () => {

@@ -48,6 +48,8 @@ export function documentRequest(id, values, rows) {
     if (values.method === "cash") {
       const payments = cashPayments(rows, sponsorship);
       request.profile = 1;
+      // The page asks which payment only when there are several. A payment
+      // named for another sponsorship before gives way to this one's own.
       request.subject = (payments.find((r) => r.ID === values.cashPayment) || payments[0])?.ID || "";
     } else {
       request.profile = 0;
@@ -78,6 +80,23 @@ const originalNames = {
   12: "Donation confirmation",
 };
 const isConfirmation = (row) => row.Data.Fields?.series === "confirmation";
+// What the archived document itself says, where its details can be read: the
+// booking may have been changed since the original was issued.
+function archivedDetails(note, profile) {
+  const context = note.context || {};
+  const amount = {
+    0: context["invoice.total_cents"],
+    1: context["payment.received_cents"],
+    2: context["donation.amount_cents"],
+    11: note.receivedCents,
+    12: note.receivedCents,
+  }[profile];
+  const donor = [context["donor.given_name"], context["donor.family_name"]].filter(Boolean).join(" ");
+  return {
+    amount: Number.isSafeInteger(amount) ? amount : null,
+    recipient: String(context["recipient.display_name"] || donor || note.tables?.address?.[0] || ""),
+  };
+}
 
 // Every issued original with what a person looks for: number, date, document,
 // recipient and amount, newest number first. A corrected original names the
@@ -89,16 +108,20 @@ export function issuedOriginals(rows) {
     .map((row) => {
       const subject = byID.get(row.Data.Reference);
       const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
-      let profile = -1;
+      // An original without readable details is still listed by its booking.
+      let note;
       try {
-        profile = profileIndex(JSON.parse(row.Data.Note || "{}").profile);
+        note = JSON.parse(row.Data.Note || "{}");
       } catch {
-        // An original without readable details is still listed by its booking.
+        note = null;
       }
+      note = note && typeof note === "object" ? note : {};
+      let profile = profileIndex(note.profile);
       if (profile < 0)
         profile = isConfirmation(row)
           ? subject?.Kind === "donation" ? 12 : 11
           : ({ sponsorship: 0, payment: 1, donation: 2 })[subject?.Kind] ?? -1;
+      const archived = archivedDetails(note, profile);
       const previous = Number(row.Data.Fields?.previous) || null;
       const successor = originals.find(
         (other) =>
@@ -113,8 +136,9 @@ export function issuedOriginals(rows) {
         profile,
         name: originalNames[profile] || "Original",
         subject: row.Data.Reference,
-        recipient: byID.get(bill?.Data.Contact || subject?.Data.Contact)?.Data.Label || "",
-        amount: subject?.Data.Amount ?? null,
+        recipient:
+          archived.recipient || byID.get(bill?.Data.Contact || subject?.Data.Contact)?.Data.Label || "",
+        amount: archived.amount ?? subject?.Data.Amount ?? null,
         previous,
         reason: previous ? row.Data.Fields?.reason || "" : "",
         replacedBy: successor?.Data.Number ?? null,

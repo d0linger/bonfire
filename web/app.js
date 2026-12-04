@@ -2670,6 +2670,9 @@ function chosenDocument() {
   return documentChoice;
 }
 const canManageTemplates = () => s.role === "Admin" && writableWorkspace();
+// Donor details are released to administrators only, and a numbered donation
+// document needs them.
+const canUseDonorData = () => s.donorAccess || s.role === "Admin";
 const approvedTemplate = (reference) =>
   (s.pinnedTemplates || s.entries).find(
     (r) => r.Kind === "template" && r.Data.Reference === reference,
@@ -2679,9 +2682,9 @@ const paperName = (snap) =>
     snap.width + "x" + snap.height
   ] || "Letter";
 // A booking as a person recognises it: who, what and how much.
-function bookingCaption(r, list = rows()) {
-  const bill = r.Kind === "payment" ? list.find((p) => p.ID === r.Data.Reference) : r;
-  const who = list.find((c) => c.ID === (bill?.Data.Contact || r.Data.Contact))?.Data.Label;
+function bookingCaption(r, find = (id) => rows().find((row) => row.ID === id)) {
+  const bill = r.Kind === "payment" ? find(r.Data.Reference) : r;
+  const who = find(bill?.Data.Contact || r.Data.Contact)?.Data.Label;
   return [verbatim(who), verbatim(r.Data.Label), eur(r.Data.Amount)]
     .filter(Boolean)
     .join(" · ");
@@ -2723,9 +2726,10 @@ function documentFields(kind) {
     list.filter((r) => kinds.includes(r.Kind) && !r.Data.Retired);
   const note = (text) => '<p class="muted wide">' + text + "</p>";
   // Bookings are listed by who and what, in the order a person looks them up.
+  const byID = new Map(list.map((r) => [r.ID, r]));
   const captioned = (records) =>
     records
-      .map((r) => [r.ID, bookingCaption(r, list)])
+      .map((r) => [r.ID, bookingCaption(r, (id) => byID.get(id))])
       .sort((a, b) => a[1].localeCompare(b[1], "de"));
   const whole = s.event.General ? "Whole cashbook" : "Whole event";
   const priceVersion = (s.priceHistory || []).length
@@ -2793,8 +2797,9 @@ function documentFields(kind) {
   if (kind.id === "drinks" || kind.id === "food")
     return priceVersion || note("The current approved prices are used.");
   if (kind.id === "guests") {
-    values.paper ??=
-      approvedTemplate(profileID(5))?.Data.Fields?.paper === "A4" ? "A4" : "Letter";
+    if (!chosenDocument().paperChosen)
+      values.paper =
+        approvedTemplate(profileID(5))?.Data.Fields?.paper === "A4" ? "A4" : "Letter";
     return (
       priceVersion +
       documentSelect("guestCopies", "Copies per sheet", [
@@ -2897,28 +2902,32 @@ function documentActions(kind, request) {
       save("DOCX", "Download Word") +
       "</div>"
     );
-  const numbers = availableNumbers(s);
-  if (choice.confirming && ready && numbers) {
+  const numbers = availableNumbers(s),
+    locked = request.profile === 2 && !canUseDonorData();
+  if (choice.confirming && ready && numbers && !locked) {
     const subject = rows().find((r) => r.ID === request.subject);
     return (
       '<div class="doc-confirm" role="group" aria-label="Issue original"><p><strong>Issue original no. ' +
       s.nextNumber +
       "?</strong></p><p>" +
       esc(kind.name + " · " + bookingCaption(subject)) +
-      '</p><div class="actions">' +
-      button("docIssue", "Yes, issue") +
+      '</p><div class="actions"><button type="button" data-act="docIssue" data-number="' +
+      s.nextNumber +
+      '">Yes, issue</button>' +
       button("docCancel", "Cancel", true) +
       "</div></div>"
     );
   }
   return (
     '<div class="actions"><button type="button" data-act="docConfirm"' +
-    (ready && numbers ? "" : " disabled") +
+    (ready && numbers && !locked ? "" : " disabled") +
     ">Issue original</button>" +
     save("PDF", "Draft as PDF") +
     save("DOCX", "Draft as Word") +
     '</div><p class="doc-hint">' +
-    (numbers
+    (locked
+      ? "Only an administrator can issue a donation receipt."
+      : numbers
       ? "The original receives receipt number " +
         s.nextNumber +
         " and is archived. After that it can only be corrected."
@@ -2928,14 +2937,22 @@ function documentActions(kind, request) {
 }
 // Saving and correcting an issued original, in the list and next to the form.
 function originalButtons(item) {
-  const key = esc(item.row.ID);
+  const key = esc(item.row.ID),
+    allowed = ![2, 12].includes(item.profile) || canUseDonorData(),
+    file = (format, text) =>
+      '<button type="button" class="secondary" data-file="' +
+      key +
+      '" data-format="' +
+      format +
+      '"' +
+      (allowed ? "" : " disabled") +
+      ">" +
+      text +
+      "</button>";
   return (
-    '<button type="button" class="secondary" data-file="' +
-    key +
-    '" data-format="PDF">PDF</button><button type="button" class="secondary" data-file="' +
-    key +
-    '" data-format="DOCX">Word</button>' +
-    (writableWorkspace() && item.replacedBy === null && [0, 1, 2, 11, 12].includes(item.profile)
+    file("PDF", "PDF") +
+    file("DOCX", "Word") +
+    (allowed && writableWorkspace() && item.replacedBy === null && [0, 1, 2, 11, 12].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
@@ -3335,7 +3352,7 @@ async function libraryDialog(trigger) {
     select("release", "Template version", opts) +
     "<p>Destination · " +
     named(s.event) +
-    '</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof translate="no"></div>';
+    '</p><p>The version is kept as a draft until it is approved.</p><div class="actions"><button type="button" data-preview-release>Print preview</button></div><div data-library-proof translate="no"></div>';
   openEditor(
     trigger,
     "Template library",
@@ -3660,39 +3677,51 @@ async function approveTemplate() {
   if (!form.reportValidity()) return;
   canWrite();
   await saveTemplateDraft(form);
-  await sync();
-  if (s.role !== "Admin")
-    throw Error("Only an administrator can approve templates.");
-  const reference = form.dataset.reference,
-    target = "template:" + reference,
-    draft = s.drafts[reference];
-  await queue(
-    "template",
-    {
-      File: draft.File || "",
-      Label: draft.Label,
-      Reference: reference,
-      Note: draft.Note,
-      Fields: draft.Fields,
-      Date: today(),
-    },
-    target,
-    draft.baseRevision,
-  );
-  await sync();
-  if (s.conflicts.some((c) => c.Target === target))
-    throw Error(
-      "The new template version is disputed. The local draft was retained.",
-    );
-  const released = s.entries.find((r) => r.ID === target);
-  if (released) {
-    const next = structuredClone(s);
-    next.pinnedTemplates = [
-      ...(next.pinnedTemplates || []).filter((r) => r.ID !== target),
-      released,
-    ];
-    delete next.drafts[reference];
-    await commit(next);
+  // What is typed while the server answers would be neither approved nor kept.
+  form.inert = true;
+  try {
+    await sync();
+    if (s.role !== "Admin")
+      throw Error("Only an administrator can approve templates.");
+    const reference = form.dataset.reference,
+      target = "template:" + reference,
+      draft = s.drafts[reference],
+      version = {
+        File: draft.File || "",
+        Label: draft.Label,
+        Reference: reference,
+        Note: draft.Note,
+        Fields: draft.Fields,
+      };
+    // An approval the server stored, but whose answer was lost, is not approved
+    // a second time. The server lists a version's settings in its own order.
+    const stored = s.entries.find((r) => r.ID === target),
+      settings = (fields) =>
+        JSON.stringify(Object.entries(fields || {}).filter(([, value]) => value !== "").sort());
+    const answered =
+      stored?.Revision > draft.baseRevision &&
+      ["File", "Label", "Note"].every((key) => (stored.Data[key] || "") === version[key]) &&
+      settings(stored.Data.Fields) === settings(version.Fields);
+    if (!answered) {
+      await queue("template", { ...version, Date: today() }, target, draft.baseRevision);
+      await sync();
+      if (s.conflicts.some((c) => c.Target === target))
+        throw Error(
+          "The new template version is disputed. The local draft was retained.",
+        );
+    }
+    const released = s.entries.find((r) => r.ID === target);
+    if (released) {
+      const next = structuredClone(s);
+      next.pinnedTemplates = [
+        ...(next.pinnedTemplates || []).filter((r) => r.ID !== target),
+        released,
+      ];
+      delete next.drafts[reference];
+      await commit(next);
+    }
+  } finally {
+    form.inert = false;
   }
 }
 function preparePanel() {
@@ -5970,19 +5999,24 @@ async function submit(f) {
     canWrite();
     if (f.dataset.event !== s.event.ID)
       throw Error("The selected workspace has changed.");
-    const v = await f.librarySource(),
-      target = "template:" + v.Reference,
-      old = rows().find((r) => r.ID === target);
-    await queue("template", v, target, old?.Revision ?? 0);
-    await sync();
-    if (s.conflicts.some((c) => c.Target === target))
-      throw Error("The template version changed during editing.");
-    // The library version replaces what was being edited for this template.
-    if (s.drafts?.[v.Reference]) {
-      const drafts = { ...s.drafts };
-      delete drafts[v.Reference];
-      await commit({ ...s, drafts });
-    }
+    const v = await f.librarySource();
+    // The library version replaces what was being edited and, like any other
+    // change, is in use only once it is approved.
+    await commit({
+      ...s,
+      drafts: {
+        ...s.drafts,
+        [v.Reference]: {
+          Reference: v.Reference,
+          Label: v.Label,
+          Note: v.Note || "",
+          File: v.File || "",
+          baseRevision:
+            s.drafts?.[v.Reference]?.baseRevision ?? approvedTemplate(v.Reference)?.Revision ?? 0,
+          Fields: v.Fields,
+        },
+      },
+    });
   }
   if (id.startsWith("resolve-")) {
     const c = s.conflicts.find((c) => c.ID === id.slice(8));
@@ -6135,6 +6169,7 @@ document.addEventListener("change", (e) => {
     choice.confirming = false;
     if (e.target.name === "doc") choice.doc = e.target.value;
     else documentRequestOf(e.target.form);
+    if (e.target.name === "paper") choice.paperChosen = true;
     // A choice of document, sponsorship or payment method changes which details are asked.
     if (["doc", "sponsorship", "method"].includes(e.target.name))
       paintDocumentForm(
@@ -6759,6 +6794,12 @@ document.addEventListener("click", (e) => {
           original = b.dataset.act === "docIssue";
         chosenDocument().confirming = false;
         if (original && request.profile === 2) await unlockDonorData();
+        if (original && String(s.nextNumber) !== b.dataset.number) {
+          // Another original took the number meanwhile: the question is asked again with the new one.
+          chosenDocument().confirming = true;
+          show();
+          throw Error("The receipt number has changed. Check the number and confirm again.");
+        }
         try {
           await exportDocument(
             { ...request, format: original ? "Original" : b.dataset.format },
@@ -6782,6 +6823,8 @@ document.addEventListener("click", (e) => {
           item.name + " · No. " + item.number + (item.recipient ? " · " + verbatim(item.recipient) : ""),
           async (reason) => {
             if ([2, 12].includes(item.profile)) await unlockDonorData();
+            if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number)
+              throw Error("This original has been replaced in the meantime. Check the list of originals.");
             await exportDocument(
               {
                 profile: item.profile,
