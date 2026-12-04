@@ -2871,6 +2871,23 @@ function documentRequestOf(form) {
     choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
   return documentRequest(choice.doc, choice.values, rows());
 }
+// What an original is made from: the booking, the claim it pays, their contact,
+// the organization and the template. The question to issue it holds for these
+// as they were shown.
+function originalSources(request) {
+  const find = (id) => rows().find((r) => r.ID === id);
+  const booking = find(request.subject),
+    bill = booking?.Kind === "payment" ? find(booking.Data.Reference) : booking;
+  return [
+    booking,
+    bill,
+    find(bill?.Data.Contact || booking?.Data.Contact),
+    find("organization"),
+    approvedTemplate(profileID(request.profile)),
+  ]
+    .map((r) => (r ? r.ID + "@" + r.Revision : ""))
+    .join(" ");
+}
 function documentActions(kind, request) {
   const choice = chosenDocument(),
     several = kind.id === "letter" && request.recipients.length > 1,
@@ -2923,6 +2940,8 @@ function documentActions(kind, request) {
       esc(kind.name + " · " + bookingCaption(subject)) +
       '</p><div class="actions"><button type="button" data-act="docIssue" data-number="' +
       s.nextNumber +
+      '" data-sources="' +
+      esc(originalSources(request)) +
       '">Yes, issue</button>' +
       button("docCancel", "Cancel", true) +
       "</div></div>"
@@ -3022,6 +3041,9 @@ async function refreshProof() {
     if (editor) {
       const index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
       name = profiles[index];
+      // The sheet of the settings before stays in place, dimmed, while someone types.
+      host.setAttribute("aria-busy", "true");
+      status.textContent = "Loading…";
       snap = templateSnapshot(index);
     } else {
       const kind = documentKind(chosenDocument().doc),
@@ -3637,7 +3659,7 @@ function templatesPage() {
     button("templateApprove", "Approve") +
     button("library", "Take from library", true) +
     (state.draft ? button("templateDiscard", "Discard draft", true) : "") +
-    '</div><p class="doc-hint">Changes apply only after approval. Until then the previous version stays in use. A draft that is not approved ends with this session.</p></div>' +
+    '</div><p class="doc-hint">Changes apply only after approval. Until then the previous version stays in use. A draft stays on this page until it is approved or discarded, or the page is closed.</p></div>' +
     previewPanel("Preview with sample data.") +
     "</div></section></div>"
   );
@@ -6673,6 +6695,7 @@ document.addEventListener("click", (e) => {
       Object.assign(chosenDocument(), {
         doc: "invoice",
         confirming: false,
+        paperChosen: false,
         values: { sponsorship: b.dataset.claimInvoice, method: "transfer" },
       });
       show();
@@ -6765,9 +6788,10 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.file) {
-      const ext = b.dataset.format;
+      const ext = b.dataset.format,
+        item = issuedOriginals(rows()).find((entry) => entry.row.ID === b.dataset.file);
       // A donation original is only delivered with the reporting data unlocked.
-      if (!rows().find((r) => r.ID === b.dataset.file)?.Data[ext])
+      if (item && [2, 12].includes(item.profile) && !item.row.Data[ext])
         await unlockDonorData();
       await reprint(rows().find((r) => r.ID === b.dataset.file), ext);
       return;
@@ -6845,6 +6869,13 @@ document.addEventListener("click", (e) => {
             focusDocumentAction();
             throw Error("The receipt number has changed. Check the number and confirm again.");
           }
+          if (originalSources(request) !== b.dataset.sources) {
+            // The preview and the question showed the booking as it was before.
+            chosenDocument().confirming = true;
+            show();
+            focusDocumentAction();
+            throw Error("The details of this document have changed. Check them and confirm again.");
+          }
         }
         try {
           await exportDocument(
@@ -6872,8 +6903,10 @@ document.addEventListener("click", (e) => {
           item.name + " · No. " + item.number + (item.recipient ? " · " + verbatim(item.recipient) : ""),
           async (reason) => {
             await refreshForOriginal(item.profile);
-            if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number)
+            if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number) {
+              show();
               throw Error("This original has been replaced in the meantime. Check the list of originals.");
+            }
             await exportDocument(
               {
                 profile: item.profile,

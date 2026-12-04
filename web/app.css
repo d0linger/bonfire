@@ -1998,6 +1998,10 @@ section .statement-line {
 #proof-sheet[aria-busy="true"] > * {
   visibility: hidden;
 }
+.doc-editor-grid #proof-sheet[aria-busy="true"] > * {
+  visibility: visible;
+  opacity: 0.4;
+}
 #proof-sheet {
   container-type: inline-size;
 }

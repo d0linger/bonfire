@@ -25,6 +25,7 @@ try {
   const day = "2415-06-07";
   const year = await post("years", { Name: "Dokumentenprüfung", Starts: day, Ends: day });
   const event = await post("events", { Year: year.ID, Name: "Fiktives Sommerfest", Starts: day, Ends: day });
+  const other = await post("events", { Year: year.ID, Name: "Fiktives Herbstfest", Starts: day, Ends: day });
   const path = "online?event=" + event.ID;
   const entry = (Kind, Label, fields = {}) => ({
     Kind, Target: randomUUID(), ID: randomUUID(), Data: { Label, Date: day, ...fields },
@@ -326,14 +327,20 @@ try {
   await page.getByRole("button", { name: "Discard draft" }).click();
   await chip.filter({ hasText: "Customized · Version 3" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Getränke heute");
-  // A draft stays with its workspace while another workspace is open.
+  // A draft stays with its workspace while another workspace is open, and only there.
   await editor.locator('[name="header"]').fill("Bleibt Entwurf");
   await chip.filter({ hasText: "Draft open" }).waitFor();
-  await page.locator('nav [data-page="Veranstaltungen"]').click();
-  await page.locator('[data-space="' + event.ID + '"]').click();
-  await page.locator('.tabs [data-page="Dokumente"]').click();
-  await page.getByRole("button", { name: "Manage templates" }).click();
-  await list.locator('[data-template="' + drinks + '"]').click();
+  const visit = async (workspace) => {
+    await page.locator('nav [data-page="Veranstaltungen"]').click();
+    await page.locator('[data-space="' + workspace + '"]').click();
+    await page.locator('.tabs [data-page="Dokumente"]').click();
+    await page.getByRole("button", { name: "Manage templates" }).click();
+    await list.locator('[data-template="' + drinks + '"]').click();
+  };
+  await visit(other.ID);
+  await chip.filter({ hasText: "Standard" }).waitFor();
+  assert.equal(await editor.locator('[name="header"]').inputValue(), "");
+  await visit(event.ID);
   await chip.filter({ hasText: "Draft open" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Bleibt Entwurf");
   await page.getByRole("button", { name: "Discard draft" }).click();
@@ -435,13 +442,25 @@ try {
   await previewed("Donation receipt · A6 · Template version 1");
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 5);
+  // The question holds for the booking as it was shown. Changed elsewhere, it is asked again.
+  await post(path, {
+    Ops: [{
+      Kind: "donation", ID: randomUUID(), Target: gift.Target, Base: 1,
+      Data: { ...gift.Data, Amount: 6000, Note: "Betrag berichtigt" },
+    }],
+  });
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "The details of this document have changed." }).waitFor();
+  await asked(number + 5);
+  await sheet.getByText("60,00").first().waitFor();
   const receipt = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(receipt.name.endsWith("-" + (number + 5) + ".pdf"), receipt.name);
   await settled();
   await actions.getByText("Original no. " + (number + 5) + " was issued on").waitFor();
   assert.equal(await originals.count(), 6);
   // With reporting data unlocked the list names the donor as the receipt does.
-  assert.ok((await listed(number + 5).innerText()).includes("Erika Maria Beispiel " + tag));
+  const receiptRow = await listed(number + 5).innerText();
+  assert.ok(receiptRow.includes("Erika Maria Beispiel " + tag) && receiptRow.includes("60,00"), receiptRow);
   await previewed("Donation receipt · No. " + (number + 5) + " · Archived original");
 
   // A correction replaces the original its dialog names. When that original was
@@ -456,6 +475,9 @@ try {
     assert.equal((await post(path, {})).nextNumber, next + 1);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    // The list shows the replacement that was found.
+    assert.ok((await listed(expected).innerText()).includes("Replaced by no. " + next));
+    assert.equal(await listed(expected).getByRole("button", { name: "Correct" }).count(), 0);
   };
   await refused(number + 3, stand.Target, "invoice_transfer_a4", number + 6);
   // The same holds for a donation receipt whose details are locked again after a reload.
