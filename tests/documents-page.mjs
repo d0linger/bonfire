@@ -299,6 +299,12 @@ try {
   // A discarded draft leaves the approved version as it was.
   await editor.locator('[name="header"]').fill("Verworfen");
   await chip.filter({ hasText: "Draft open" }).waitFor();
+  // Without its name a template is not approved, and the field the browser marks stays in place.
+  await editor.locator('[name="Label"]').fill("");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await settled();
+  assert.equal(await page.evaluate(() => document.activeElement?.name), "Label");
+  assert.equal((await post(path, {})).entries.find((r) => r.Kind === "template").Revision, 2);
   await page.getByRole("button", { name: "Discard draft" }).click();
   await chip.filter({ hasText: "Customized · Version 2" }).waitFor();
   assert.equal(await editor.locator('[name="header"]').inputValue(), "Getränke heute");
@@ -349,13 +355,10 @@ try {
   await previewed("Drinks price cards · 3 per page · A4 · Draft");
   // The draft keeps the stored version as its base when the next write does not reach the server.
   // The notice reads as after the approval before, so the dropped write itself is awaited.
-  let dropped;
-  const unsentWrite = new Promise((resolve) => (dropped = resolve));
-  const unsent = (route) => {
-    if (!route.request().postDataJSON()?.Ops?.length) return route.continue();
-    dropped();
-    return route.abort();
-  };
+  const unsent = (route) => (route.request().postDataJSON()?.Ops?.length ? route.abort() : route.continue());
+  const unsentWrite = page.waitForRequest(
+    (request) => request.url().includes("/api/online?") && request.postDataJSON()?.Ops?.length > 0,
+  );
   await page.route("**/api/online?*", unsent);
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await unsentWrite;
@@ -550,6 +553,7 @@ try {
     assert.equal((await post(path, {})).nextNumber, next + 1);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
+    assert.ok(await listed(expected).evaluate((row) => row.contains(document.activeElement)));
     // The list shows the replacement that was found.
     assert.ok((await listed(expected).innerText()).includes("Replaced by no. " + next));
     assert.equal(await listed(expected).getByRole("button", { name: "Correct" }).count(), 0);
@@ -622,6 +626,15 @@ try {
   // the list names the contact, and the preview does not show the document.
   const lockedReceipt = (await post(path, {})).entries.find((r) => r.Kind === "original" && r.Data.Number === number + 5);
   assert.ok(!lockedReceipt.Data.Note.includes("Erika") && !lockedReceipt.Data.PDF && !lockedReceipt.Data.DOCX);
+  // The write account's own session receives neither the receipt nor its correction.
+  const received = await desk.request.post(url.origin + "/api/" + path, { data: {} });
+  assert.equal(received.status(), 200);
+  const receipts = (await received.json()).entries.filter(
+    (r) => r.Kind === "original" && [number + 5, number + 7].includes(r.Data.Number),
+  );
+  assert.equal(receipts.length, 2);
+  for (const r of receipts) assert.ok(!r.Data.Note.includes("Erika") && !r.Data.PDF && !r.Data.DOCX, r.ID);
+  assert.ok(!JSON.stringify((await received.json()).entries.filter((r) => r.Kind === "contact")).includes("1985-06-09"));
   const donationText = await donationRow.innerText();
   assert.ok(donationText.includes(donor.Data.Label) && !donationText.includes("Erika Maria"), donationText);
   await view.locator('#documents #doc-fields [name="donation"]').selectOption(gift.Target);

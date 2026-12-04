@@ -3753,7 +3753,7 @@ async function useTemplateFile(input) {
 }
 async function approveTemplate() {
   const form = article.querySelector("#template");
-  if (!form.reportValidity()) return;
+  if (!form.reportValidity()) return false;
   canWrite();
   await saveTemplateDraft(form);
   // What is typed while the server answers would be neither approved nor kept.
@@ -6993,6 +6993,10 @@ document.addEventListener("click", (e) => {
             await refreshForOriginal(item.profile);
             if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number) {
               show();
+              // The row has no Correct button any more: the dialog returns to its first file button.
+              entryTrigger =
+                article.querySelector('.originals [data-file="' + CSS.escape(item.row.ID) + '"]') ||
+                entryTrigger;
               throw Error("This original has been replaced in the meantime. Check the list of originals.");
             }
             await exportDocument(
@@ -7010,8 +7014,8 @@ document.addEventListener("click", (e) => {
         return;
       }
       case "templateApprove":
-        await approveTemplate();
-        show();
+        // A field the browser marked as invalid stays in place with its message.
+        if ((await approveTemplate()) !== false) show();
         return;
       case "templateDiscard": {
         const drafts = { ...s.drafts };
