@@ -34,7 +34,7 @@ Lokale Entwicklungsinstallation für eine Feuerwehr mit einer zuständigen Postg
 
 ## Lokaler Start
 
-Voraussetzungen sind Docker mit Compose und für die folgenden Betriebsbefehle PowerShell 7.4 oder neuer. Im Verzeichnis dieses Repositorys ausführen.
+Voraussetzungen sind Docker Engine 25.0 oder neuer mit Compose und für die folgenden Betriebsbefehle PowerShell 7.4 oder neuer. Eine ältere Engine kann die Images nicht bauen, weil deren Health-Checks ein Startintervall setzen. Im Verzeichnis dieses Repositorys ausführen.
 
 ```powershell
 ./ops/init.ps1

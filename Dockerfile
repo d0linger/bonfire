@@ -35,7 +35,8 @@ RUN mkdir -p /var/lib/bonfire-backup /var/lib/bonfire-key /run/bonfire-backup &&
 USER 65532:65532
 # Healthy once the worker serves and has migrated the database. The start
 # period matches the 15 minutes one migration attempt may take; the first
-# successful probe ends it.
+# successful probe ends it. The start interval, here and for the app, needs
+# Docker Engine 25.0 or newer to build.
 HEALTHCHECK --interval=5s --timeout=5s --start-period=15m --start-interval=2s --retries=12 \
     CMD ["/app/bonfire", "operator-backup", "ready"]
 ENTRYPOINT ["/app/bonfire", "backup-worker"]
