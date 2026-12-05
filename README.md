@@ -141,7 +141,7 @@ with a Go server and PostgreSQL.
 
 ## Quick start with Docker Compose
 
-Install Docker with Compose and PowerShell 7.4 or newer. From the repository root:
+Install Docker Engine 25.0 or newer with Compose, and PowerShell 7.4 or newer. An older engine cannot build the images: their health checks set a start interval. From the repository root:
 
 ```powershell
 ./ops/init.ps1
@@ -222,7 +222,7 @@ one of the other old names is ignored: passkeys then expect
 defaults, and an S3 connection uses TLS.
 
 The system status view shows actual runtime, database and backup information.
-Use the Compose healthcheck and the monitoring configuration for deployment
+Use the images' health checks and the monitoring configuration for deployment
 diagnostics.
 
 | Guide | Covers |
