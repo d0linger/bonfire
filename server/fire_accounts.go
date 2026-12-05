@@ -45,14 +45,14 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	defer tx.Rollback(ctx)
 	if r.Method == "POST" {
-		if err = requireSession(ctx, tx, r, true); err != nil {
+		if err = requireBookkeeper(ctx, tx, r); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 			return nil, err
 		}
 	}
-	user, err := accountManager(ctx, tx, r, r.Method == "POST")
+	user, err := bookkeeper(ctx, tx, r, r.Method == "POST")
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +374,7 @@ func (a *app) yearBalances(ctx context.Context, w http.ResponseWriter, r *http.R
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = accountManager(ctx, tx, r, false); err != nil {
+	if _, err = bookkeeper(ctx, tx, r, false); err != nil {
 		return nil, err
 	}
 	return yearAccountBalances(ctx, tx, year)

@@ -25,8 +25,8 @@ func (a *app) eventInventory(ctx context.Context, w http.ResponseWriter, r *http
 	if err != nil {
 		return nil, err
 	}
-	if role != roleAdmin {
-		return nil, problem{403, "Administrator access required."}
+	if !keepsBooks(role) {
+		return nil, problem{403, "Write access is required."}
 	}
 	id := r.URL.Query().Get("event")
 	if !idPattern.MatchString(id) {
@@ -104,8 +104,8 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if err != nil {
 		return nil, err
 	}
-	if role != roleAdmin {
-		return nil, problem{403, "Administrator access required."}
+	if !keepsBooks(role) {
+		return nil, problem{403, "Write access is required."}
 	}
 	var q eventEntryChange
 	if err = read(r, &q); err != nil {
@@ -146,8 +146,8 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if err != nil {
 		return nil, err
 	}
-	if source.Role != roleAdmin {
-		return nil, problem{403, "Administrator access required."}
+	if !keepsBooks(source.Role) {
+		return nil, problem{403, "Write access is required."}
 	}
 	raw, err := json.Marshal(q)
 	if err != nil {
@@ -195,8 +195,8 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		if err != nil {
 			return nil, err
 		}
-		if dest.Role != roleAdmin {
-			return nil, problem{403, "Administrator access required."}
+		if !keepsBooks(dest.Role) {
+			return nil, problem{403, "Write access is required."}
 		}
 		replacement := op{ID: uuid(), Target: uuid(), Kind: current.Kind, Data: current.Data}
 		if current.Data.Bar != "" && q.Bar == "" || current.Data.Wallet != "" && q.Wallet == "" ||
