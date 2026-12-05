@@ -543,6 +543,10 @@ try {
     .getByRole("button", { name: "Cashbook", exact: true })
     .click();
   await writer.getByRole("button", { name: "Record transaction" }).waitFor();
+  // Every fiscal year is open to Write, so it picks the event's year first.
+  await writer.locator("#sidebar #fiscal-switch summary").click();
+  await writer.locator('#fiscal-switch button[data-fiscal="' + yearA + '"]').click();
+  await writer.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   await writer
     .locator("nav")
     .getByRole("button", { name: "Events", exact: true })
