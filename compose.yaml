@@ -20,16 +20,15 @@ services:
     pull_policy: never
     # The backup worker migrates the database when it starts and reports
     # ready afterwards. The app refuses a database it was not built for.
+    # Both images bring their own health check.
     depends_on:
       db:
         condition: service_healthy
       backup:
         condition: service_healthy
     environment:
-      BONFIRE_BACKUP_SOCKET: /run/bonfire-backup/worker.sock
       BONFIRE_BACKUP_UPLOAD_MAX_BYTES: ${BONFIRE_BACKUP_UPLOAD_MAX_BYTES:-536870912}
       BONFIRE_WEBAUTHN_ORIGIN: ${BONFIRE_WEBAUTHN_ORIGIN:-http://localhost:${BONFIRE_HTTP_PORT:-8137}}
-      BONFIRE_TOTP_KEY_FILE: /run/bonfire-totp/key
       BONFIRE_TRUSTED_PROXIES: ${BONFIRE_TRUSTED_PROXIES:-}
       DATABASE_URL: postgres://bonfire_runtime@db/bonfire?sslmode=disable&pool_max_conns=8&statement_timeout=30000&lock_timeout=8000
       PGPASSWORD: ${BONFIRE_DB_PASSWORD}
@@ -42,11 +41,6 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
-      interval: 10s
-      timeout: 3s
-      retries: 6
   backup:
     build:
       context: .
@@ -80,15 +74,6 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
-    healthcheck:
-      # Healthy once the worker serves and has migrated the database. The start
-      # period matches the 15 minutes one migration attempt may take; the first
-      # successful probe ends it.
-      test: ["CMD", "/app/bonfire", "operator-backup", "ready"]
-      interval: 5s
-      timeout: 5s
-      start_period: 15m
-      retries: 12
 volumes:
   data:
   backups:
