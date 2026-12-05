@@ -24,6 +24,9 @@ import {
   sectionOf,
   route,
   navigation,
+  quickNavigation,
+  quickPages,
+  moreLabel,
   tabs,
   eventTabs,
   onlineEventTabs,
@@ -2046,6 +2049,75 @@ function entryLabel(page) {
       Preise: "Add price",
     }[page] || "Add entry"
   );
+}
+// What the Record button of the quick navigation offers in the chosen
+// workspace, each on the page that records it: [page, kind, title, hint, icon].
+// The button shows only where one of them can be recorded.
+function quickRecordChoices() {
+  if (offlineEnabled || !logged || !s || !writableWorkspace()) return [];
+  const general = s.event.General;
+  const book = general ? "Journal" : "Zahlungen";
+  const allowed = (target, k) =>
+    recordKinds(target, true).includes(k) && (s.role === "Admin" || !adminKinds.has(k));
+  return [
+    [book, "income", general ? "Record transaction" : "Record event transaction", "Income, expense or another type", "BookOpen"],
+    [book, "donation", "Record donation", "With the donor's details", "HeartHandshake"],
+    ...(general ? [] : [["Geldtaschen", "count:Zwischenstand", "Record interim count", "Count a wallet during the event", "Wallet"]]),
+    [book, "paper", "Record paper receipt", "From the paper receipt book", "FileText"],
+    [book, "transfer", "Internal transfer", "Between the accounts of this workspace", "ArrowLeftRight"],
+  ].filter(([target, k]) => allowed(target, k.split(":")[0]));
+}
+function openQuickRecord(trigger) {
+  const choices = quickRecordChoices();
+  if (!choices.length) return;
+  openEditor(
+    trigger,
+    "Record",
+    '<p class="booking-target">Booking destination <strong>' +
+      esc(workspaceLabel()) +
+      '</strong></p><div class="quick-records">' +
+      choices
+        .map(
+          ([target, k, title, hint, glyph]) =>
+            '<button type="button" class="quick-record" data-act="quickKind" data-quick-page="' +
+            esc(target) +
+            '" data-quick-kind="' +
+            esc(k) +
+            '">' +
+            icon(glyph) +
+            "<span><strong>" +
+            esc(title) +
+            "</strong><small>" +
+            esc(hint) +
+            "</small></span></button>",
+        )
+        .join("") +
+      '</div><div class="actions">' +
+      button("cancel", "Cancel", true) +
+      "</div>",
+  );
+}
+// A choice opens the page that records it with its own entry dialog, as if
+// its button there had been pressed.
+function quickRecord(choice) {
+  const wanted = choice.dataset.quickKind;
+  const target = choice.dataset.quickPage;
+  if (!quickRecordChoices().some(([p, k]) => p === target && k === wanted)) return;
+  closeEditor();
+  page = target;
+  filter = "";
+  journalFilters = {};
+  edit = null;
+  show();
+  if (wanted.includes(":")) {
+    const more = article.querySelector(".wallet-more");
+    if (more) more.open = true;
+    const trigger = article.querySelector('[data-wallet-action="' + CSS.escape(wanted) + '"]');
+    if (trigger) return openRecord(trigger);
+    return;
+  }
+  kind = wanted;
+  return openRecord(article.querySelector('[data-act="focusEntry"]'));
 }
 const walletStages = [
   [
@@ -4729,10 +4801,21 @@ function shell() {
   const expanded =
     document.querySelector("#admin-navigation")?.open ||
     sectionOf(page) === "Verwaltung";
-  nav.innerHTML = navigation(
+  const current =
     isOnlineEventPage() || (page === "Vorlagen" && s && !s.event.General)
       ? "Veranstaltungen"
-      : page,
+      : page;
+  const bar = document.querySelector("#tabbar");
+  bar.hidden = !active;
+  document.querySelector("#tab-pages").innerHTML = active
+    ? quickNavigation(current, quickRecordChoices().length > 0)
+    : "";
+  // "More" shows where the page is when none of the quick pages holds it.
+  document
+    .querySelector("#menu-toggle")
+    .classList.toggle("tab-elsewhere", active && !quickPages.includes(sectionOf(current)));
+  nav.innerHTML = navigation(
+    current,
     who?.user,
     who?.role,
     active,
@@ -4796,7 +4879,7 @@ function shell() {
   if (picker.querySelector("[name=workspace]"))
     picker.querySelector("[name=workspace]").value = preferredEvent;
   paintConnection();
-  document.querySelector("#menu-toggle").innerHTML = icon("Menu");
+  document.querySelector("#menu-toggle").innerHTML = moreLabel();
   document.querySelector("#content").dataset.module = sectionOf(page);
 }
 function onlineView() {
@@ -6399,6 +6482,15 @@ document.addEventListener("change", (e) => {
 document.addEventListener("click", (e) => {
   const disclosure = document.querySelector("#fiscal-switch[open]");
   if (disclosure && !disclosure.contains(e.target)) disclosure.open = false;
+  // A tap beside the open sidebar closes it and does nothing else.
+  if (
+    document.body.classList.contains("menu-open") &&
+    document.querySelector("#menu-toggle").getClientRects().length &&
+    !e.target.closest("#sidebar, #tabbar, dialog")
+  ) {
+    closeMenu();
+    return;
+  }
   const b = e.target.closest("button, a[data-page]");
   const pageLink = b instanceof HTMLAnchorElement;
   if (pageLink) {
@@ -6720,7 +6812,8 @@ document.addEventListener("click", (e) => {
     if (b.dataset.page === "Einrichtung")
       destination = page === "Verwaltung" ? "Übersicht" : page;
     const requested = b.dataset.page;
-    const sidebar = !!b.closest("#sidebar");
+    // The quick navigation holds pages of the sidebar and leads where it does.
+    const sidebar = !!b.closest("#sidebar, #tabbar");
     const target =
       !offlineEnabled && sidebar && requested === "Veranstaltungen"
         ? "Veranstaltungsliste"
@@ -6970,6 +7063,13 @@ document.addEventListener("click", (e) => {
         return;
       case "focusEntry":
         openRecord(b);
+        return;
+      case "quickRecord":
+        closeMenu();
+        openQuickRecord(b);
+        return;
+      case "quickKind":
+        await quickRecord(b);
         return;
       case "docConfirm":
       case "docCancel": {
@@ -7367,12 +7467,31 @@ if (topbar && "ResizeObserver" in window)
     ),
   ).observe(topbar);
 
+// On phones the quick navigation sits at the bottom and the sidebar opens above
+// it; the page keeps room for both.
+const quickBar = document.querySelector("#tabbar");
+if ("ResizeObserver" in window)
+  new ResizeObserver(() =>
+    document.documentElement.style.setProperty(
+      "--tabbar-height",
+      quickBar.getBoundingClientRect().height + "px",
+    ),
+  ).observe(quickBar);
+function closeMenu() {
+  document.body.classList.remove("menu-open");
+  document.querySelector("#menu-toggle").setAttribute("aria-expanded", "false");
+}
+
 document.querySelector("#menu-toggle").addEventListener("click", () => {
   const open = document.body.classList.toggle("menu-open");
   document
     .querySelector("#menu-toggle")
     .setAttribute("aria-expanded", String(open));
-  if (open) document.querySelector("#sidebar a[href], #sidebar summary, #sidebar button")?.focus();
+  // The first entry that shows: on phones the sidebar leaves out what the quick navigation holds.
+  if (open)
+    [...document.querySelectorAll("#sidebar a[href], #sidebar summary, #sidebar button")]
+      .find((control) => control.getClientRects().length)
+      ?.focus();
 });
 document.addEventListener("keydown", (e) => {
   const switcher = document.querySelector("#fiscal-switch[open]");

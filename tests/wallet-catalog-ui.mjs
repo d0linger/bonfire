@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient } from "./local-api.mjs";
+import { openPage } from "./navigation.mjs";
 
 const entriesByID = rows => new Map(rows.map(row => [row.ID, row]));
 const manager = await onlineClient();
@@ -41,8 +42,7 @@ try {
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator("#menu-toggle").click();
-  await button(page.locator("nav"), "Events").click();
+  await openPage(page, "Events");
   await page.locator('[data-space="' + event.ID + '"]').click();
   await button(page.locator(".tabs"), "Wallets").click();
   await button(page, "Add from wallet list").click();
@@ -153,8 +153,7 @@ try {
   await button(dialog, "Save wallet entries").click();
   await dialog.locator(".entry-error:not(:empty)").waitFor();
   await page.reload(); // Lose in-memory details, retain the opaque ID in this tab.
-  await page.locator("#menu-toggle").click();
-  await button(page.locator("nav"), "Events").click();
+  await openPage(page, "Events");
   await page.locator('[data-space="' + event.ID + '"]').click();
   await button(page.locator(".tabs"), "Wallets").click();
   await enterTopUp("9.00");
