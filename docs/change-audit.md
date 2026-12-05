@@ -1,6 +1,6 @@
 # Field-level change history
 
-Open **Administration → Audit log**, search for an entity type or reference, and expand the event. The **Field changes** table shows the previous and new values. Amounts are integer euro cents. “Withheld” means a protected value changed. A dash represents an absent value. CSV exports append the entity type and the same structured changes. You can filter by a known account ID or its displayed pseudonym. Existing workspace grants apply to both the screen and the export. Installation-wide changes are visible to administrators.
+Open **Administration → Audit log**, search for an entity type or reference, and expand the event. The **Field changes** table shows the previous and new values. Amounts are integer euro cents. “Withheld” means a protected value changed. A dash represents an absent value. CSV exports append the entity type and the same structured changes. Actors and account subjects show the account: its display name with the sign-in name in brackets, or the sign-in name alone. The audit itself stores only the pseudonymous ID (`user#…`); an ID without an existing account is shown as stored. You can filter by sign-in name, display name or ID. Existing workspace grants apply to both the screen and the export. Installation-wide changes are visible to administrators.
 
 ## What the database records
 

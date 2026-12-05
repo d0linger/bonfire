@@ -166,6 +166,18 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
+	if r.Method == http.MethodGet && path == "/" && res.StatusCode == http.StatusOK {
+		raw, err := io.ReadAll(io.LimitReader(res.Body, backupStatusLimit+1))
+		if err != nil || len(raw) > backupStatusLimit {
+			http.Error(w, "The backup service is unreachable.", 503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err = w.Write(a.nameBackupActors(r.Context(), raw)); err != nil {
+			failedRequests.Add(1)
+		}
+		return
+	}
 	for _, k := range []string{"Content-Type", "Content-Disposition", "Content-Length"} {
 		if v := res.Header.Get(k); v != "" {
 			w.Header().Set(k, v)
@@ -174,5 +186,70 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(res.StatusCode)
 	if _, err := io.Copy(w, res.Body); err != nil {
 		panic(http.ErrAbortHandler)
+	}
+}
+
+// The worker's status lists at most 100 jobs and the archive files.
+const backupStatusLimit = 4 << 20
+
+// nameBackupActors shows the account behind each requester's audit identity
+// in the worker's job history, as the audit log does. An identity without an
+// account, a service actor, or a status it cannot read stays as it is.
+func (a *app) nameBackupActors(ctx context.Context, raw []byte) []byte {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var status any
+	if decoder.Decode(&status) != nil {
+		return raw
+	}
+	var ids []string
+	backupActors(status, func(id string) string { ids = append(ids, id); return id })
+	if len(ids) == 0 {
+		return raw
+	}
+	rows, err := a.db.Query(ctx, "SELECT audit_actor_id(u.name),"+accountLabel+" FROM users u WHERE audit_actor_id(u.name)=ANY($1)", ids)
+	if err != nil {
+		return raw
+	}
+	defer rows.Close()
+	labels := map[string]string{}
+	for rows.Next() {
+		var id, label string
+		if rows.Scan(&id, &label) != nil {
+			return raw
+		}
+		labels[id] = label
+	}
+	if rows.Err() != nil {
+		return raw
+	}
+	backupActors(status, func(id string) string {
+		if label, ok := labels[id]; ok {
+			return label
+		}
+		return id
+	})
+	named, err := json.Marshal(status)
+	if err != nil {
+		return raw
+	}
+	return named
+}
+
+// backupActors replaces every "actor" value with name(value).
+func backupActors(v any, name func(string) string) {
+	switch value := v.(type) {
+	case map[string]any:
+		for key, item := range value {
+			if id, ok := item.(string); ok && key == "actor" {
+				value[key] = name(id)
+				continue
+			}
+			backupActors(item, name)
+		}
+	case []any:
+		for _, item := range value {
+			backupActors(item, name)
+		}
 	}
 }

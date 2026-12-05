@@ -128,8 +128,9 @@ assert.equal(one.filter(row => row.Kind === "supply" && row.Data.Wallet === loca
 assert.equal(two.filter(row => row.Kind === "supply").length, 0);
 const audit = (await manager("admin/audit?event=" + first.ID)).rows;
 const writerAudit = (await manager("admin/audit?event=" + first.ID + "&user=" + encodeURIComponent("write-" + suffix))).rows;
-assert.ok(writerAudit.some(row => row.Kind === "count" && /^user#[0-9a-f]{64}$/.test(row.User)));
-assert.ok(writerAudit.every(row => row.User === writerAudit[0].User));
+// The audit names the account; it has no display name, so its sign-in name.
+assert.ok(writerAudit.some(row => row.Kind === "count" && row.User === "write-" + suffix));
+assert.ok(writerAudit.every(row => row.User === "write-" + suffix));
 assert.ok(audit.some(row => row.Kind === "supply" && row.User === "leitung"));
 
 const original = await find(id);

@@ -114,10 +114,27 @@ const auditJoins = ` FROM audit a
  LEFT JOIN devices d ON d.id=coalesce(a.actor_device,o.device)
  ` + auditPrintJoins
 
+// accountLabel names an account (alias u) the way the audit views show it:
+// the display name with the sign-in name, or the sign-in name alone. The
+// sign-in name keeps two accounts with the same display name apart.
+const accountLabel = `CASE WHEN btrim(u.display_name) IN ('',coalesce(u.login_alias,u.name)) THEN coalesce(u.login_alias,u.name)
+ ELSE btrim(u.display_name)||' ('||coalesce(u.login_alias,u.name)||')' END`
+
+// auditAccounts maps the pseudonymous actor IDs the audit stores to the
+// accounts behind them. Rows keep their IDs; the views show the account. An
+// ID without an account, or of a service, stays as stored.
+const auditAccounts = `SELECT audit_actor_id(u.name) AS id,` + accountLabel + ` AS label,
+ coalesce(u.login_alias,u.name) AS login,nullif(btrim(u.display_name),'') AS display FROM users u`
+
+// auditActorLabel is the shown actor of audit row a, for queries that do not
+// join auditAccounts.
+const auditActorLabel = `coalesce((SELECT ` + accountLabel + ` FROM users u
+ WHERE audit_actor_id(u.name)=audit_stored_actor_id(a.username)),audit_stored_actor_id(a.username))`
+
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.
-const auditProjection = `WITH projected AS (
- SELECT a.id,a.at,audit_stored_actor_id(a.username) AS "user",coalesce(a.entity_type,'') AS entity_type,a.changes,
+const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), projected AS (
+ SELECT a.id,a.at,coalesce(actor.label,audit_stored_actor_id(a.username)) AS "user",coalesce(a.entity_type,'') AS entity_type,a.changes,
  CASE WHEN a.action LIKE 'Storno und Ersatz · %' THEN 'Geldbewegung berichtigt'
       WHEN a.action LIKE 'Backup · %' OR a.action LIKE 'Spendenprüflauf · %' THEN left(a.action,180)
       WHEN a.action IN ('Übernommen','Konflikt') AND o.kind IS NOT NULL THEN
@@ -139,7 +156,8 @@ const auditProjection = `WITH projected AS (
       WHEN a.action='Nachdruck' THEN ` + auditPrintSubject + `
       WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
       -- Rows sealed before migration 038 may still name a raw login.
-      WHEN audit_subject_is_account(a.action,a.subject,a.username,a.entity_type,a.event) THEN audit_actor_id(a.subject)
+      WHEN audit_subject_is_account(a.action,a.subject,a.username,a.entity_type,a.event)
+        THEN coalesce((SELECT label FROM accounts WHERE id=audit_actor_id(a.subject)),audit_actor_id(a.subject))
       ELSE left(a.subject,256) END AS subject, coalesce(e.name,'') AS event, coalesce(y.name,'') AS year,
  CASE WHEN d.online_actor THEN 'Online workspace' WHEN d.id IS NOT NULL THEN 'Device '||d.id::text
       WHEN a.username='service/system' OR audit_stored_actor_id(a.username)='legacy/System' THEN 'System' ELSE 'Server' END AS source,
@@ -164,9 +182,10 @@ const auditProjection = `WITH projected AS (
      'Kontozuordnung aktiviert','Kontozuordnung deaktiviert']) AS actions(prefix)
    WHERE starts_with(a.action,prefix || ' ')
  ) management ON true
+ LEFT JOIN accounts actor ON actor.id=audit_stored_actor_id(a.username)
  WHERE ($1='Admin' OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
  AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
- AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5))
+ AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5) OR lower($5) IN (lower(actor.login),lower(actor.display),lower(actor.label)))
  AND ($6='' OR a.at >= (nullif($6,'')::date::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($7='' OR a.at < ((nullif($7,'')::date+1)::timestamp AT TIME ZONE 'Europe/Vienna'))
  AND ($8::bigint=0 OR a.id<$8)
