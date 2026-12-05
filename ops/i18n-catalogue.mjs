@@ -19,6 +19,7 @@ const documentModules = new Set([
   "lfk.js",
   "word-profile.js",
   "word-renderer.js",
+  "word-pdf-text.js",
   "render-original.js",
   "templates.js",
   "template-samples.js",
