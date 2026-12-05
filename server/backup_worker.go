@@ -240,8 +240,12 @@ func (b *backupWorker) setSchedule(ctx context.Context, q backupCommand, actor s
 	if prev.Cron == q.Cron && prev.Days == q.Days {
 		return nil
 	}
-	next := backupSchedule{q.Cron, q.Days, backupNow()}
-	b.state.PendingSchedule = &scheduleChange{uuid(), actor, q.Target, next.Since, scheduleChanges(prev, next)}
+	edited := backupNow()
+	next := backupSchedule{Cron: q.Cron, Days: q.Days, Since: prev.Since}
+	if next.Cron != prev.Cron {
+		next.Since = edited
+	}
+	b.state.PendingSchedule = &scheduleChange{uuid(), actor, q.Target, edited, scheduleChanges(prev, next)}
 	b.state.Schedules[q.Target] = next
 	if err := b.persist(); err != nil {
 		if !errors.Is(err, errBackupStatePublished) {
