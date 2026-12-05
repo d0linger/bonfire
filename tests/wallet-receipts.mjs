@@ -24,11 +24,15 @@ for (const role of ["Read","Write"]) {
   const limited = "receipt-"+role.toLowerCase()+"-"+randomUUID().slice(0,8), password=randomUUID();
   await api("users",admin,{Name:limited,Password:password,Role:role,Event:event.ID});
   const scoped=await onlineClient(basic(limited,password));
-  assert.deepEqual(await scoped("events/wallet-links?event="+event.ID+"&wallet="+wallet),[]);
-  // Write reaches the cashbook receipt without a grant; Read never links.
-  if (role === "Read")
-    await scoped("events/wallet-links",{Event:event.ID,Wallet:wallet,Receipt:receipt,SourceRevision:1,Counted:6000,
-      Amount:6000,Revision:0,PostRevision:0,Request:randomUUID()},403);
+  const candidates=await scoped("events/wallet-links?event="+event.ID+"&wallet="+wallet);
+  if (role === "Write") {
+    // Write keeps the books of every workspace and finds the cashbook receipt without a grant.
+    assert.deepEqual(candidates.map(c=>[c.ID,c.Available]),[[receipt,6000]]);
+    continue;
+  }
+  assert.deepEqual(candidates,[]);
+  await scoped("events/wallet-links",{Event:event.ID,Wallet:wallet,Receipt:receipt,SourceRevision:1,Counted:6000,
+    Amount:6000,Revision:0,PostRevision:0,Request:randomUUID()},403);
 }
 const browser=await chromium.launch({executablePath:process.env.BONFIRE_BROWSER});
 try{
