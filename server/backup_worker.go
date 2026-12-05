@@ -814,10 +814,6 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 			continue
 		}
 		h := b.state.Last[target]
-		cron, err := parseBackupCron(s.Cron)
-		if err != nil {
-			continue
-		}
 		since := s.Since
 		var success int64
 		if h.LastSuccess != nil {
@@ -826,11 +822,16 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 				since = *h.LastSuccess
 			}
 		}
-		deadline := cron.Next(since.In(time.Local))
+		fmt.Fprintf(&out, "bonfire_backup_last_success_timestamp_seconds{target=%q} %d\n", target, success)
+		var deadline time.Time
+		if cron, err := parseBackupCron(s.Cron); err == nil {
+			deadline = cron.Next(since.In(time.Local))
+		}
 		if deadline.IsZero() {
+			// A persisted schedule may be invalid or have no future occurrence.
+			fmt.Fprintf(&out, "bonfire_backup_schedule_invalid{target=%q} 1\n", target)
 			continue
 		}
-		fmt.Fprintf(&out, "bonfire_backup_last_success_timestamp_seconds{target=%q} %d\n", target, success)
 		fmt.Fprintf(&out, "bonfire_backup_overdue_seconds{target=%q} %d\n", target, max(int64(0), now.Unix()-deadline.Unix()))
 	}
 	b.mu.Unlock()

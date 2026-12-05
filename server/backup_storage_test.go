@@ -194,6 +194,17 @@ func TestBackupMetricsKeepOverdueTargetsVisible(t *testing.T) {
 	t.Fatalf("missing overdue off-site backup: %v", lines)
 }
 
+func TestBackupMetricsReportInvalidEnabledSchedules(t *testing.T) {
+	for _, spec := range []string{"TZ=Europe/Vienna", "0 0 31 2 *"} {
+		b := backupWorker{state: backupState{Schedules: map[string]backupSchedule{"s3": {Cron: spec, Since: backupNow()}}}}
+		w := httptest.NewRecorder()
+		b.scheduleMetrics(w, httptest.NewRequest("GET", "/metrics", nil))
+		if !strings.Contains(w.Body.String(), "bonfire_backup_schedule_invalid{target=\"s3\"} 1\n") {
+			t.Errorf("schedule %q missing from invalid-schedule metric: %s", spec, w.Body.String())
+		}
+	}
+}
+
 func TestBackupStateWriteKeepsLastValidRecord(t *testing.T) {
 	dir := t.TempDir()
 	b := &backupWorker{storageDir: dir}

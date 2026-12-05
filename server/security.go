@@ -460,6 +460,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		}
 		return id, tx.Commit(ctx)
 	case "journal":
+		// Journal writers lock the event row before allocating IDs. Within
+		// this event a later insert cannot commit ahead of an earlier writer.
 		var after int64
 		if q.After != "" {
 			after, err = strconv.ParseInt(q.After, 10, 64)
