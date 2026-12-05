@@ -170,6 +170,8 @@ assert.ok(proof.chains.every((c) => c.OK && c.Entries > 0));
 const state = await api("admin/status", manager);
 assert.ok(state.databaseBytes > 0);
 assert.ok(state.sessions > 0);
+assert.equal(state.chainsVerifiedAt, proof.at);
+assert.deepEqual(state.chains, proof.chains);
 assert.ok(state.schema >= 20);
 await api("logout", manager, {});
 await api("admin/audit", manager, undefined, 401);

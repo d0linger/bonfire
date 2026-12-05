@@ -1,5 +1,5 @@
 name: Attested release images
-# Publishes the two images of a commit on main to the container registry. The
+# Publishes the images of a commit on main to the container registry. The
 # CI workflow calls this after its required checks have passed, so a red build
 # publishes nothing. A manual run on main does the same for the current commit.
 on:
@@ -22,6 +22,7 @@ jobs:
       registry: ${{ steps.names.outputs.registry }}
       app: ${{ steps.app.outputs.digest }}
       backup-worker: ${{ steps.backup-worker.outputs.digest }}
+      database: ${{ steps.database.outputs.digest }}
     steps:
       # The CI workflow calls this only after its required check passed. A
       # manual run must find that check passed for the same commit.
@@ -77,6 +78,18 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Build and push the database candidate
+        id: database
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: database
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.names.outputs.registry }}/bonfire-database:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
   # The scan and both attestations name the pushed digest, not a rebuild.
   scan:
     name: Scan and attest candidate (${{ matrix.target }})
@@ -90,7 +103,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [app, backup-worker]
+        target: [app, backup-worker, database]
     env:
       REPOSITORY: ${{ needs.build.outputs.registry }}/bonfire-${{ matrix.target }}
       DIGEST: ${{ needs.build.outputs[matrix.target] }}
@@ -134,7 +147,7 @@ jobs:
           push-to-registry: true
           create-storage-record: false
   # latest, main and sha-<commit> move to the scanned and attested digests
-  # without a rebuild, and only when both images got that far.
+  # without a rebuild, and only when all images got that far.
   promote:
     name: Promote the verified digests
     needs: [build, scan]
@@ -167,6 +180,7 @@ jobs:
           REGISTRY: ${{ needs.build.outputs.registry }}
           APP_DIGEST: ${{ needs.build.outputs.app }}
           WORKER_DIGEST: ${{ needs.build.outputs['backup-worker'] }}
+          DATABASE_DIGEST: ${{ needs.build.outputs.database }}
         run: |
           set -euo pipefail
           # A slow run must not move latest and main back after a newer commit
@@ -180,22 +194,23 @@ jobs:
             fi
           }
           require_main
-          declare -A digest=([app]="$APP_DIGEST" [backup-worker]="$WORKER_DIGEST")
+          targets=(app backup-worker database)
+          declare -A digest=([app]="$APP_DIGEST" [backup-worker]="$WORKER_DIGEST" [database]="$DATABASE_DIGEST")
           # A retag keeps the digest of an image index, which is what buildx
           # pushes. Anything else would get a new digest without attestations,
-          # so both images are checked before either tag moves.
+          # so every image is checked before any tag moves.
           index='^application/vnd\.(oci\.image\.index\.v1|docker\.distribution\.manifest\.list\.v2)\+json$'
-          for target in app backup-worker; do
+          for target in "${targets[@]}"; do
             [[ ${digest[$target]} =~ ^sha256:[0-9a-f]{64}$ ]]
             [[ $(docker buildx imagetools inspect "$REGISTRY/bonfire-$target@${digest[$target]}" --format '{{.Manifest.MediaType}}') =~ $index ]]
           done
           # sha-<commit> names its own commit and is always right; latest and main
           # move only while main still points at this commit.
-          for target in app backup-worker; do
+          for target in "${targets[@]}"; do
             image="$REGISTRY/bonfire-$target"
             docker buildx imagetools create --tag "$image:sha-${GITHUB_SHA::7}" "$image@${digest[$target]}"
           done
-          for target in app backup-worker; do
+          for target in "${targets[@]}"; do
             image="$REGISTRY/bonfire-$target"
             require_main
             docker buildx imagetools create --tag "$image:latest" --tag "$image:main" "$image@${digest[$target]}"

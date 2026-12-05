@@ -13,6 +13,10 @@ const space = "[ \u0085   -     　]+";
 const edges = new RegExp("^" + space + "|" + space + "$", "g");
 const utf8 = new TextEncoder();
 
+export function attachmentAvailable(data) {
+  return Boolean(data.File || data.FileAvailable);
+}
+
 // The stored name is kept for recognition, but the extension always matches
 // the detected type, so a chosen name cannot pick another handler. Like the
 // server, the name is cut to 120 UTF-8 bytes at a character boundary.

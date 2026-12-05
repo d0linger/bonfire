@@ -7,6 +7,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -45,12 +46,22 @@ func evidenceFilename(name, kind string) string {
 	return name + evidenceExtensions[kind][0]
 }
 
-// Each open or download rechecks the session, its workspace grant and the
-// explicit booking link. A matching filename, date or amount grants no access.
+// The booking view also requires the explicit booking link. The document
+// register can download any attachment in the authorized workspace by revision.
 func (a *app) bookingEvidence(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
-	filename, body, err := a.linkedEvidence(r, q.Get("event"), q.Get("booking"), q.Get("file"))
+	register := r.URL.Path == "/api/attachment"
+	var revision int64
+	if register || q.Has("revision") {
+		var err error
+		revision, err = strconv.ParseInt(q.Get("revision"), 10, 64)
+		if err != nil || revision <= 0 {
+			http.Error(w, "Select a current attachment revision.", http.StatusBadRequest)
+			return
+		}
+	}
+	filename, body, err := a.attachmentContent(r, q.Get("event"), q.Get("booking"), q.Get("file"), revision, register)
 	if err != nil {
 		route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) { return nil, err })(w, r)
 		return
@@ -62,7 +73,7 @@ func (a *app) bookingEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	filename = evidenceFilename(filename, kind)
 	disposition := "inline"
-	if q.Get("download") == "1" {
+	if register || q.Get("download") == "1" {
 		disposition = "attachment"
 	}
 	w.Header().Set("Content-Type", kind)
@@ -72,23 +83,25 @@ func (a *app) bookingEvidence(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, filename, time.Time{}, bytes.NewReader(body))
 }
 
-func (a *app) linkedEvidence(r *http.Request, event, booking, file string) (string, []byte, error) {
+func (a *app) attachmentContent(r *http.Request, event, booking, file string, revision int64, register bool) (string, []byte, error) {
 	ctx := r.Context()
-	tx, err := a.db.Begin(ctx)
+	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return "", nil, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := onlineWorkspace(ctx, tx, r, event, true); err != nil {
+	if _, err := workspaceAccess(ctx, tx, r, event, true); err != nil {
 		return "", nil, err
 	}
 	var name, encoded string
 	err = tx.QueryRow(ctx, `SELECT coalesce(nullif(f.data->>'Filename',''),'Receipt'),f.data->>'File'
-		FROM entries f JOIN entries b ON b.event=f.event AND b.id=f.data->>'Reference'
+		FROM entries f
 		WHERE f.event=$1 AND f.id=$2 AND f.kind='attachment' AND coalesce(f.data->>'File','')<>''
-		AND b.id=$3 AND b.kind=ANY($4)`, event, file, booking, money).Scan(&name, &encoded)
+		AND ($5::bigint=0 OR f.revision=$5) AND ($6 OR EXISTS(
+			SELECT FROM entries b WHERE b.event=f.event AND b.id=f.data->>'Reference' AND b.id=$3 AND b.kind=ANY($4)))`,
+		event, file, booking, money, revision, register).Scan(&name, &encoded)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, problem{404, "This booking has no such supporting file."}
+		return "", nil, problem{404, "This supporting file is unavailable."}
 	}
 	if err != nil {
 		return "", nil, err

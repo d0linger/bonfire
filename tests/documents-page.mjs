@@ -73,13 +73,18 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const settled = (view = page) => view.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  const openWorkspace = async (view, workspace) => {
+    await settled(view);
+    await view.locator('nav [data-page="Veranstaltungen"]').click();
+    await settled(view);
+    await view.locator('[data-space="' + workspace + '"]').click();
+    await settled(view);
+  };
   const open = async (view) => {
     await view.goto(url.origin);
     await view.locator("#fiscal-switch summary").click();
     await view.locator('[data-fiscal="' + year.ID + '"]').click();
-    await settled(view);
-    await view.locator('nav [data-page="Veranstaltungen"]').click();
-    await view.locator('[data-space="' + event.ID + '"]').click();
+    await openWorkspace(view, event.ID);
     await view.locator('.tabs [data-page="Dokumente"]').click();
     await view.locator("#documents").waitFor();
   };
@@ -406,8 +411,7 @@ try {
   await editor.locator('[name="header"]').fill("Bleibt Entwurf");
   await chip.filter({ hasText: "Draft open" }).waitFor();
   const visit = async (workspace) => {
-    await page.locator('nav [data-page="Veranstaltungen"]').click();
-    await page.locator('[data-space="' + workspace + '"]').click();
+    await openWorkspace(page, workspace);
     await page.locator('.tabs [data-page="Dokumente"]').click();
     await page.getByRole("button", { name: "Manage templates" }).click();
     await list.locator('[data-template="' + drinks + '"]').click();
@@ -500,8 +504,7 @@ try {
   await asked(number + 2);
   // A question left unanswered does not come back after another workspace was open.
   for (const workspace of [other.ID, event.ID]) {
-    await page.locator('nav [data-page="Veranstaltungen"]').click();
-    await page.locator('[data-space="' + workspace + '"]').click();
+    await openWorkspace(page, workspace);
   }
   await page.locator('.tabs [data-page="Dokumente"]').click();
   await form.waitFor();
@@ -557,8 +560,7 @@ try {
   assert.equal((await post(path, {})).nextNumber, number + 3);
   // Opened again, the workspace is read from the server as it is: open.
   for (const workspace of [other.ID, event.ID]) {
-    await page.locator('nav [data-page="Veranstaltungen"]').click();
-    await page.locator('[data-space="' + workspace + '"]').click();
+    await openWorkspace(page, workspace);
   }
   await page.locator('.tabs [data-page="Dokumente"]').click();
   await form.waitFor();

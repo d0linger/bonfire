@@ -759,22 +759,36 @@ func (b *backupWorker) migrateOnce() error {
 	return err
 }
 
+// Read under mu. A long-running local job must not repeatedly jump ahead of
+// an off-site copy or rehearsal whose scheduled time is earlier.
+func (b *backupWorker) dueTargets(now time.Time) []string {
+	if b.active {
+		return nil
+	}
+	var due []string
+	next := make(map[string]time.Time)
+	for _, target := range []string{"local", "s3", "probe"} {
+		h := b.health(target, now)
+		if h.Due {
+			due = append(due, target)
+			next[target] = *h.Next
+		}
+	}
+	sort.SliceStable(due, func(i, j int) bool { return next[due[i]].Before(next[due[j]]) })
+	return due
+}
+
 func (b *backupWorker) tick() {
 	b.retryPendingSwap()
 	b.mu.Lock()
 	err := b.deliverScheduleAudit(b.service)
+	due := b.dueTargets(backupNow())
 	b.mu.Unlock()
 	if err != nil {
 		log.Print("Backup schedule audit delivery is pending")
 		return
 	}
-	for _, target := range []string{"local", "s3", "probe"} {
-		b.mu.Lock()
-		due := !b.active && b.health(target, backupNow()).Due
-		b.mu.Unlock()
-		if !due {
-			continue
-		}
+	for _, target := range due {
 		q := backupCommand{Action: "backup", Target: target}
 		if target == "probe" {
 			files, err := b.listFiles(context.Background(), "local")
@@ -783,9 +797,46 @@ func (b *backupWorker) tick() {
 			}
 			q = backupCommand{Action: "probe", Target: "local", Name: files[0].Name}
 		}
-		_, _ = b.startIfDue(q, "service/system", target)
-		return
+		if job, err := b.startIfDue(q, "service/system", target); err == nil && job != "" {
+			return
+		}
 	}
+}
+
+func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
+	now := backupNow()
+	var out strings.Builder
+	b.mu.Lock()
+	for _, target := range []string{"local", "s3", "probe"} {
+		s := b.state.Schedules[target]
+		// A persisted S3 schedule must keep alerting if its credentials disappear.
+		if s.Cron == "" || target == "probe" && operatorBackupsOnly() {
+			continue
+		}
+		h := b.state.Last[target]
+		since := s.Since
+		var success int64
+		if h.LastSuccess != nil {
+			success = h.LastSuccess.Unix()
+			if h.LastSuccess.After(since) {
+				since = *h.LastSuccess
+			}
+		}
+		fmt.Fprintf(&out, "bonfire_backup_last_success_timestamp_seconds{target=%q} %d\n", target, success)
+		var deadline time.Time
+		if cron, err := parseBackupCron(s.Cron); err == nil {
+			deadline = cron.Next(since.In(time.Local))
+		}
+		if deadline.IsZero() {
+			// A persisted schedule may be invalid or have no future occurrence.
+			fmt.Fprintf(&out, "bonfire_backup_schedule_invalid{target=%q} 1\n", target)
+			continue
+		}
+		fmt.Fprintf(&out, "bonfire_backup_overdue_seconds{target=%q} %d\n", target, max(int64(0), now.Unix()-deadline.Unix()))
+	}
+	b.mu.Unlock()
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	_, _ = io.WriteString(w, out.String())
 }
 
 func (b *backupWorker) download(w http.ResponseWriter, r *http.Request) {
@@ -1008,6 +1059,22 @@ func runBackupWorker() error {
 	mux.HandleFunc("GET /file", b.download)
 	mux.HandleFunc("POST /upload", b.upload)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	if address := os.Getenv("BONFIRE_METRICS_ADDRESS"); address != "" {
+		metricsListener, err := net.Listen("tcp", address)
+		if err != nil {
+			return err
+		}
+		metricsMux := http.NewServeMux()
+		metricsMux.HandleFunc("GET /metrics", b.scheduleMetrics)
+		metrics := &http.Server{Handler: metricsMux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second}
+		defer metrics.Close()
+		go func() {
+			if err := metrics.Serve(metricsListener); !errors.Is(err, http.ErrServerClosed) {
+				log.Print("Backup metrics listener failed")
+				stop()
+			}
+		}()
+	}
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)

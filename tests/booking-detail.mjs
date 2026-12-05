@@ -85,6 +85,16 @@ try {
     assert.equal(response.status(),200);
     assert.equal(response.headers()["content-type"],"application/pdf");
     assert.deepEqual(await response.body(), pdf);
+    const downloadURL = new URL("/api/attachment", origin);
+    for (const key of ["event", "file", "revision"]) downloadURL.searchParams.set(key, url.searchParams.get(key));
+    const attachment = await page.request.get(downloadURL.href);
+    assert.equal(attachment.status(), 200);
+    assert.deepEqual(await attachment.body(), pdf);
+    assert.equal(attachment.headers()["content-disposition"].split(";")[0], "attachment");
+    downloadURL.searchParams.set("revision", "2");
+    assert.equal((await page.request.get(downloadURL.href)).status(), 404);
+    downloadURL.searchParams.delete("revision");
+    assert.equal((await page.request.get(downloadURL.href)).status(), 400);
     assert.equal((await page.request.get(url.href + "&download=1")).headers()["content-disposition"].split(";")[0],"attachment");
     url.searchParams.set("file", unrelated.Target);
     assert.equal((await page.request.get(url.href)).status(),404);
@@ -94,6 +104,9 @@ try {
       assert.equal(blocked.status(),403);
       url.searchParams.set("event",randomUUID());
       assert.equal((await page.request.get(url.href)).status(),403);
+      downloadURL.searchParams.set("revision", "1");
+      downloadURL.searchParams.set("event", url.searchParams.get("event"));
+      assert.equal((await page.request.get(downloadURL.href)).status(),403);
     }
     await btn(dialog,"Back to entries").click();
     assert.equal(await row.evaluate(el => el === el.ownerDocument.activeElement),true);

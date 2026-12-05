@@ -38,7 +38,7 @@ func (a *app) ensureOnlineDevice(ctx context.Context, r *http.Request, eventID s
 	return tx.Commit(ctx)
 }
 
-func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID string, snapshot bool) (device, error) {
+func workspaceAccess(ctx context.Context, tx pgx.Tx, r *http.Request, eventID string, snapshot bool) (device, error) {
 	var d device
 	cookie, err := r.Cookie("bonfire_session")
 	if err != nil || cookie.Value == "" {
@@ -89,6 +89,14 @@ func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	d.Donor = r.Header.Get("X-Bonfire-Donor") == "true"
 	if d.Donor && d.Role != roleAdmin {
 		return d, problem{403, "Administrator access is required for reporting data."}
+	}
+	return d, nil
+}
+
+func onlineWorkspace(ctx context.Context, tx pgx.Tx, r *http.Request, eventID string, snapshot bool) (device, error) {
+	d, err := workspaceAccess(ctx, tx, r, eventID, snapshot)
+	if err != nil {
+		return d, err
 	}
 	err = tx.QueryRow(ctx, `SELECT id::text,block,last_seq,digital_count FROM devices
  WHERE event=$1 AND username=$2 AND online_actor`, d.Event, d.User).Scan(&d.ID, &d.Block, &d.Last, &d.DigitalCount)

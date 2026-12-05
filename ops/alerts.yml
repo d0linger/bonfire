@@ -7,6 +7,13 @@ groups:
       - alert: BonfireBackupOverdue
         expr: time() - bonfire_last_backup_timestamp_seconds > 86400
         for: 15m
+      - alert: BonfireBackupWorkerUnavailable
+        expr: up{job="bonfire-backup"} == 0
+        for: 2m
+      - alert: BonfireScheduledBackupOverdue
+        # Includes persisted S3 schedules whose credentials are currently unavailable.
+        expr: bonfire_backup_overdue_seconds > 0 or bonfire_backup_schedule_invalid == 1
+        for: 15m
       - alert: BonfireUnresolvedConflicts
         expr: bonfire_conflicts_open > 0
         for: 1h

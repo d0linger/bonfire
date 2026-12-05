@@ -1,6 +1,8 @@
 import { renderAsync } from "docx-preview";
 import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
+import { PDFDocument, PageSizes } from "pdf-lib";
+import { addPageText } from "./word-pdf-text.js";
+
 addEventListener(
   "message",
   async (e) => {
@@ -66,8 +68,8 @@ addEventListener(
         );
         return;
       }
-      const pdf = new jsPDF({ unit: "mm", format: "a4", compress: true });
-      for (const [i, page] of pages.entries()) {
+      const pdf = await PDFDocument.create();
+      for (const page of pages) {
         const rect = page.getBoundingClientRect();
         if (
           Math.abs((rect.width * 25.4) / 96 - 210) > 3 ||
@@ -96,10 +98,12 @@ addEventListener(
             b.height * sy,
           );
         }
-        if (i) pdf.addPage();
-        pdf.addImage(image.toDataURL("image/png"), "PNG", 0, 0, 210, 297);
+        const sheet = pdf.addPage(PageSizes.A4);
+        const picture = await pdf.embedPng(image.toDataURL("image/png"));
+        sheet.drawImage(picture, { x: 0, y: 0, width: sheet.getWidth(), height: sheet.getHeight() });
+        addPageText(sheet, page, rect);
       }
-      const bytes = pdf.output("arraybuffer");
+      const bytes = (await pdf.save()).buffer;
       parent.postMessage({ id: e.data.id, pdf: bytes }, e.origin, [bytes]);
     } catch (error) {
       parent.postMessage(

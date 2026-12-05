@@ -143,7 +143,7 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 	if err = tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snap); err != nil {
 		return "", "", err
 	}
-	dir, err := os.MkdirTemp(b.backupScratchRoot(), ".job-")
+	dir, err := b.newBackupScratch()
 	if err != nil {
 		return "", "", err
 	}
@@ -198,11 +198,27 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 	return name, hex.EncodeToString(fingerprint.Sum(nil)), err
 }
 
-func (b *backupWorker) backupScratchRoot() string {
-	if path := os.Getenv("BONFIRE_BACKUP_SCRATCH"); path != "" {
-		return path
+func (b *backupWorker) newBackupScratch() (string, error) {
+	root := os.Getenv("BONFIRE_BACKUP_SCRATCH")
+	if root == "" {
+		root = "/run/bonfire-scratch"
 	}
-	return b.storageRoot()
+	if !filepath.IsAbs(root) {
+		return "", errors.New("Backup scratch must be an absolute path.")
+	}
+	scratch, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	archives, err := filepath.EvalSymlinks(b.storageRoot())
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(archives, scratch)
+	if err == nil && (relative == "." || filepath.IsLocal(relative)) {
+		return "", errors.New("Backup scratch must be outside the retained archive directory.")
+	}
+	return os.MkdirTemp(scratch, ".job-")
 }
 
 func dbIdent(name string) string { return pgx.Identifier{name}.Sanitize() }
@@ -218,7 +234,7 @@ func (b *backupWorker) stage(ctx context.Context, target, name string) (string, 
 
 func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authorization *restoreAuthorization) (string, backupManifest, string, error) {
 	var m backupManifest
-	dir, err := os.MkdirTemp(b.backupScratchRoot(), ".job-")
+	dir, err := b.newBackupScratch()
 	if err != nil {
 		return "", m, "", err
 	}

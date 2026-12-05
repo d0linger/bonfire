@@ -472,7 +472,9 @@ export function mountStatus(host, { api }) {
           row("Local backup", backupStatus(backup?.local)) +
             row("S3 backup", backupStatus(backup?.s3)) +
             row("Restore test", backupStatus(backup?.probe, true)) +
-            integrity(s.chains, s.at) +
+            (s.chainsVerifiedAt
+              ? integrity(s.chains, s.chainsVerifiedAt)
+              : row("Integrity check", "No verification since startup")) +
             row("Unresolved financial conflicts", num(s.conflicts)) +
             links,
         ) +

@@ -34,6 +34,8 @@ import (
 var migrations = schema.Files
 
 type app struct {
+	lastIntegrity     atomic.Pointer[auditVerification]
+	integrityMu       sync.Mutex
 	totp              totpStorage
 	db                *pgxpool.Pool
 	mu                sync.Mutex
@@ -376,7 +378,7 @@ type listedEvent struct {
 }
 
 func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	name, role, err := a.auth(ctx, r)
+	name, role, proof, err := a.authenticateDigest(ctx, a.db, r)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +394,7 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if !validEventDetails(e.Name, e.Starts, e.Ends) {
 			return nil, fail("Check the name and date range.")
 		}
-		return a.createEvent(ctx, name, e)
+		return a.createEvent(ctx, r, proof, e)
 	}
 	year := r.URL.Query().Get("year")
 	if year != "" && !idPattern.MatchString(year) {
@@ -779,6 +781,7 @@ func main() {
 	mux.HandleFunc("POST /api/events/delete", route(a.deleteEvent))
 	mux.HandleFunc("GET /api/events/entries", route(a.eventInventory))
 	mux.HandleFunc("GET /api/booking-evidence", a.bookingEvidence)
+	mux.HandleFunc("GET /api/attachment", a.bookingEvidence)
 	mux.HandleFunc("POST /api/events/entries", route(a.changeEventEntry))
 	a.registerCapture(mux)
 	mux.HandleFunc("POST /api/access", route(a.access))
@@ -799,6 +802,7 @@ func main() {
 	})}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go a.maintainSessions(stopping)
 	var metricsServer *http.Server
 	if address := os.Getenv("BONFIRE_METRICS_ADDRESS"); address != "" {
 		listener, err := net.Listen("tcp", address)

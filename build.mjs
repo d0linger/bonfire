@@ -141,11 +141,19 @@ await build({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
   plugins: [validators],
   entryPoints: ["web/app.js"],
+  external: ["./export.js"],
   bundle: true,
   minify: true,
   format: "esm",
   target: "es2022",
   outfile: "dist/app.js",
+});
+await build({
+  define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
+  plugins: [validators],
+  entryPoints: ["web/export.js"],
+  bundle: true, minify: true, format: "esm", target: "es2022",
+  outfile: "dist/export.js",
 });
 await build({
   entryPoints: ["web/word-renderer.js", "web/theme.js"],
@@ -165,7 +173,7 @@ await build({
   outfile: "render-original.cjs",
 });
 const files = [...staticFiles, ...iconSizes.map((n) => "icon-" + n + ".png"),
-  "app.css", "app.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
+  "app.css", "app.js", "export.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
   "ibm-plex-sans-license.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(await readFile("dist/" + f));
