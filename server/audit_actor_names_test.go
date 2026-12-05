@@ -119,6 +119,9 @@ func TestAuditActorNames(t *testing.T) {
 		backupTransport.CloseIdleConnections()
 	})
 	t.Setenv("BONFIRE_BACKUP_SOCKET", sock)
+	// The transport keys its idle connections by host, not by socket: drop any
+	// an earlier test left so the requests below reach this worker.
+	backupTransport.CloseIdleConnections()
 	proxy := func(query string) []byte {
 		t.Helper()
 		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/admin/backup"+query, nil)
