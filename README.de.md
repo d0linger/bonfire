@@ -88,15 +88,15 @@ Für Passkeys lokal immer dieselbe Adresse verwenden: `http://localhost:8137`. E
 
 ## Verwaltung
 
-Unter **Verwaltung → Benutzer** wählt ein Admin die Rolle und die freigegebenen Arbeitsbereiche eines Kontos.
+Unter **Verwaltung → Benutzer** wählt ein Admin die Rolle und die freigegebenen Arbeitsbereiche eines Kontos. Freigaben wirken nur für **Read**: Admin und Write arbeiten in allen Arbeitsbereichen.
 
 | Rolle | Berechtigung |
 | --- | --- |
-| **Admin** | Verwaltet die gesamte Installation einschließlich Benutzern, Geschäftsjahren, Veranstaltungen, Backups und Systemstatus. Darf buchen, Konflikte klären und Abschlüsse freigeben. |
-| **Write** | Darf in zugewiesenen Kassenbüchern und Veranstaltungen Geldbewegungen erfassen und Fachdaten bearbeiten. Kann das Audit dieser Arbeitsbereiche einsehen. |
-| **Read** | Darf Daten und Audit der zugewiesenen Arbeitsbereiche einsehen. Buchungen, Änderungen an Fachdaten und Abschlussfreigaben sind gesperrt. |
+| **Admin** | Alles, was Write darf. Dazu Benutzer und Freigaben, Backups, Systemstatus, die Integritätsprüfung des Audits und die geschützten Begründungen von Entscheidungen. |
+| **Write** | Führt die Bücher aller Kassenbücher und Veranstaltungen: bucht, legt Geschäftsjahre und Veranstaltungen an, bearbeitet und löscht sie, verwaltet Feuerwehrkonten und Vorlagen, gibt Preise, Importe und Zeiträume frei, klärt Konflikte und Gerätevorfälle, schließt ab und öffnet wieder. Sieht Spendenmeldedaten und das Audit aller Arbeitsbereiche, nicht aber Anmeldungen, Konten und Sicherungen der Installation. |
+| **Read** | Darf Daten und Audit der freigegebenen Arbeitsbereiche einsehen. Buchungen, Änderungen an Fachdaten und Abschlussfreigaben sind gesperrt. |
 
-Alle drei Rollen verwalten ihr eigenes Passwort, MFA, Passkeys und ihre Sitzungen unter **Konto und Sicherheit**. Bei der Aktualisierung übernimmt BONFIRE bestehende Konten und Zuweisungen. **Leitung** wird **Admin**, **Kassa** wird **Write** und **Prüfung** wird **Read**. Veranstaltungs- und Periodenabschlüsse sowie Ausnahmeentscheidungen bei Gerätevorfällen gibt künftig ein Admin frei. Der bisherige Anmeldename bleibt gültig.
+Alle drei Rollen verwalten ihr eigenes Passwort, MFA, Passkeys und ihre Sitzungen unter **Konto und Sicherheit**. Bei der Aktualisierung übernimmt BONFIRE bestehende Konten und Zuweisungen. **Leitung** wird **Admin**, **Kassa** wird **Write** und **Prüfung** wird **Read**. Abschlüsse und Ausnahmeentscheidungen bei Gerätevorfällen geben Admin- und Write-Konten frei. Zwischen Buchen und Freigeben trennen diese beiden Rollen nicht: Wer ein Vier-Augen-Prinzip braucht, regelt es organisatorisch. Der bisherige Anmeldename bleibt gültig.
 
 Die Sicherungen umfassen den gesamten Serverbestand mit seinen Geschäftsjahren. Eine Restore-Probe läuft in einer getrennten Datenbank. Die [Anleitung für Backup und Wiederherstellung](docs/VERWALTUNG-BACKUP.md) beschreibt Verschlüsselung, Schlüsselverwahrung und S3-Konfiguration. Die [Anleitung für Audit und Systemstatus](docs/VERWALTUNG-AUDIT.md) erklärt Filter, Rechte und Integritätsprüfungen.
 

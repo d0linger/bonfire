@@ -1,6 +1,6 @@
 # Audit-Log und Systemstatus
 
-**Admin** öffnet Audit und Systemstatus über **Verwaltung**. **Write** und **Read** können das Audit ihrer zugewiesenen Arbeitsbereiche einsehen und exportieren. Installationsprotokoll und Systemstatus erfordern **Admin**.
+**Admin** öffnet Audit und Systemstatus über **Verwaltung**. **Write** sieht und exportiert das Audit aller Arbeitsbereiche, Geschäftsjahre, Feuerwehrkonten und der Geldtaschenliste, **Read** das Audit der freigegebenen Arbeitsbereiche. Anmeldungen, Konten und Sicherungen der Installation, die Integritätsprüfung und der Systemstatus erfordern **Admin**.
 
 ## Einen Vorgang prüfen
 
