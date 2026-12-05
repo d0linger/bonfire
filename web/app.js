@@ -4884,7 +4884,7 @@ let closingReturn = null;
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
-  // Templates belong to a workspace an administrator can still change.
+  // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   document.body.classList.toggle("auth-screen", !s && !logged);
   notice.textContent = "";
