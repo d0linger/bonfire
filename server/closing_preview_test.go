@@ -49,3 +49,46 @@ func TestClosingPreviewChecksCurrentLedgerWithoutLockingIt(t *testing.T) {
 		t.Fatal("preview changed fiscal year state")
 	}
 }
+
+func TestDuplicateOpeningsBlockClosingEndpoints(t *testing.T) {
+	f := newTxFixture(t)
+	const start, end = "2831-01-01", "2831-01-03"
+	const message = "Multiple opening balances exist for the same account."
+	call := func(fn endpoint, path string, body any) any {
+		t.Helper()
+		out, err := f.request(t.Context(), fn, path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	year := call(f.app.years, "/api/years", fiscalYear{Name: "Opening balance exercise", Starts: start, Ends: end}).(fiscalYear)
+	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	path := "/api/online?event=" + f.event
+	entry := func(kind, date string, cents int64) op {
+		return op{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: kind, Date: date, Amount: amount(cents)}}
+	}
+	period := entry("period", start, 0)
+	period.Data.To = end
+	call(f.app.syncEvent, path, request{Ops: []op{
+		entry("opening", start, 100), entry("opening", "2831-01-02", 50), entry("actual", end, 150), period,
+	}})
+	issues := call(f.app.syncEvent, path, request{ClosingPreview: true}).([]closingIssue)
+	if !slices.Contains(issues, closingIssue{Area: "balances", Message: message}) {
+		t.Errorf("closing preview missed duplicate openings: %v", issues)
+	}
+	for _, action := range []string{"Abschluss", "Geschäftsjahr abschließen"} {
+		if _, err := f.request(t.Context(), f.app.syncEvent, path, request{Action: action}); err == nil || err.Error() != message {
+			t.Errorf("%s: got %v, want duplicate opening error", action, err)
+		}
+	}
+	if _, err := f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target}); err == nil || err.Error() != message {
+		t.Errorf("period closing: got %v, want duplicate opening error", err)
+	}
+	if got := f.value("SELECT count(*)::text FROM event_closures WHERE event=$1", f.event); got != "0" {
+		t.Errorf("recorded %s event closures", got)
+	}
+	if got := f.value("SELECT count(*)::text FROM period_closures WHERE fiscal_year=$1", year.ID); got != "0" {
+		t.Errorf("recorded %s period closures", got)
+	}
+}

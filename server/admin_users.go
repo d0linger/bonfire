@@ -70,6 +70,18 @@ type basicProof struct {
 	revision     int64
 }
 
+// Account changes take this installation lock before they revoke credentials.
+// Check the admitted credentials again before changing fiscal structure.
+func (a *app) fiscalAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, proof basicProof) (string, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
+		return "", err
+	}
+	if proof.name != "" {
+		return a.authenticatedAdministrator(ctx, tx, r, proof, "", "")
+	}
+	return accountManager(ctx, tx, r, true)
+}
+
 // basicAdministrator verifies legacy Basic credentials once, before the
 // caller opens its transaction, so hashing and the second factor never run
 // under the installation lock and a request never holds two pool connections.

@@ -10,11 +10,13 @@ Der CSV-Export verwendet die aktiven Filter und den serverseitigen Berechtigungs
 
 ## Was die Integritätsprüfung belegt
 
-Migration 020 erzeugt einen Ausgangsstand aus der vorhandenen Historie. Neue Ereignisse werden in derselben Datenbanktransaktion wie der fachliche Vorgang in die jeweilige SHA-256-Kette aufgenommen. Sperren pro Kette ordnen gleichzeitige Einträge. Die Prüfung liest einen konsistenten Stand, berechnet die Hashes erneut und kontrolliert Verknüpfungen, Länge, Kettenkopf und fehlende Siegel. Zum Nachweis gehören die beim Eintrag bereits vorhandenen Finanzrevisionen und unveränderlichen Operationsmetadaten. **Prüfketten prüfen** sowie **Systemstatus → Aktualisieren** lösen eine aktuelle Prüfung aus.
+Migration 020 erzeugt einen Ausgangsstand aus der vorhandenen Historie. Neue Ereignisse werden in derselben Datenbanktransaktion wie der fachliche Vorgang in die jeweilige SHA-256-Kette aufgenommen. Sperren pro Kette ordnen gleichzeitige Einträge. Die Prüfung liest einen konsistenten Stand, berechnet die Hashes erneut und kontrolliert Verknüpfungen, Länge, Kettenkopf und fehlende Siegel. Zum Nachweis gehören die beim Eintrag bereits vorhandenen Finanzrevisionen und unveränderlichen Operationsmetadaten. **Protokollketten prüfen** im Audit-Log startet die Prüfung. **Systemstatus → Aktualisieren** zeigt das zuletzt gespeicherte Ergebnis dieser App-Instanz an.
 
 Die laufende Anwendung hat Leserechte auf die Siegel, der Datenbanktrigger schreibt sie. Eine nachträgliche Prüfung kann frühere, bereits vor Migration 020 veränderte Daten nicht erkennen. Wer Datenbank und sämtliche Kettenköpfe mit Eigentümerrechten ersetzen kann, kann auch einen neuen konsistenten Stand erzeugen. Unabhängig aufbewahrte verschlüsselte Sicherungen und deren Prüfwerte bleiben daher wichtige Nachweise.
 
 ## Betriebsdaten lesen
+
+Jede App-Instanz speichert Ergebnis und Zeitpunkt ihrer zuletzt abgeschlossenen Integritätsprüfung im Arbeitsspeicher. Eine neuere Prüfung auf einer anderen Instanz ändert diese Anzeige nicht. Nach einem Neustart steht die erste Prüfung auf dieser Instanz noch aus.
 
 Systemstatus zeigt Build-ID der laufenden Binärdatei, Laufzeit des Prozesses, PostgreSQL-Version und Schema, Datenbankgröße, Sitzungen, Verbindungsbelegung und offene Klärfälle. Die freie Kapazität beschreibt unter Linux das Dateisystem des App-Containers. Das Datenbankvolume kann separat liegen. Zeitpunkte und letzte Ergebnisse der Ziel- und Restore-Läufe liefert der Backupdienst. Fehlende Messungen erscheinen als unbekannt. Der HTTP-Fehlerzähler gilt seit Prozessstart und umfasst auch abgewiesene Anfragen.
 

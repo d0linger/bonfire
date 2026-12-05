@@ -34,7 +34,7 @@ func yearWriteError(err error) error {
 }
 
 func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	user, role, err := a.auth(ctx, r)
+	user, role, proof, err := a.authenticateDigest(ctx, a.db, r)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,8 @@ func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err = setAuditActor(ctx, tx, user); err != nil {
+	user, err = a.fiscalAdministrator(ctx, tx, r, proof)
+	if err != nil {
 		return nil, err
 	}
 	y.ID = uuid()
@@ -164,14 +165,15 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	return true, tx.Commit(ctx)
 }
 
-func (a *app) createEvent(ctx context.Context, user string, e event) (event, error) {
+func (a *app) createEvent(ctx context.Context, r *http.Request, proof basicProof, e event) (event, error) {
 	e.ID, e.Closed = uuid(), false
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return e, err
 	}
 	defer tx.Rollback(ctx)
-	if err = setAuditActor(ctx, tx, user); err != nil {
+	user, err := a.fiscalAdministrator(ctx, tx, r, proof)
+	if err != nil {
 		return e, err
 	}
 	if e.Year == "" && offlineEnabled() {
@@ -186,9 +188,6 @@ func (a *app) createEvent(ctx context.Context, user string, e event) (event, err
 	}
 	if e.General {
 		return e, fail("The general cashbook is created with the fiscal year.")
-	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
-		return e, err
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO events(id,name,starts,ends,accounts,fiscal_year)
 		SELECT $1,$2,$3,$4,$5,id FROM fiscal_years WHERE id=$6 AND starts<=$3 AND ends>=$4`,
@@ -250,7 +249,7 @@ func fiscalDateAllowed(ctx context.Context, tx pgx.Tx, eventID string, o op) err
 }
 
 func (a *app) assignYear(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	user, role, err := a.auth(ctx, r)
+	_, role, proof, err := a.authenticateDigest(ctx, a.db, r)
 	if err != nil {
 		return nil, err
 	}
@@ -269,14 +268,12 @@ func (a *app) assignYear(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err = setAuditActor(ctx, tx, user); err != nil {
+	user, err := a.fiscalAdministrator(ctx, tx, r, proof)
+	if err != nil {
 		return nil, err
 	}
 	// Writers hold the same event row lock while accepting entries. After acquiring it,
 	// validation sees all previously committed entries in a fresh statement snapshot.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
-		return nil, err
-	}
 	var previous string
 	err = tx.QueryRow(ctx, "SELECT coalesce(fiscal_year::text,'') FROM events WHERE id=$1 FOR UPDATE", in.Event).Scan(&previous)
 	if errors.Is(err, pgx.ErrNoRows) {

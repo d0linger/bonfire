@@ -4,6 +4,25 @@ import "testing"
 
 func amount(n int64) *int64 { return &n }
 
+func TestClosingOpeningBalances(t *testing.T) {
+	first := row{Kind: "opening", Data: data{Account: "cash", Amount: amount(100), Date: "2026-07-01", BalanceOrder: 1}}
+	second := row{Kind: "opening", Data: data{Account: "cash", Amount: amount(50), Date: "2026-07-02", BalanceOrder: 2}}
+	observed := row{Kind: "actual", Data: data{Account: "cash", Amount: amount(150), Date: "2026-07-03", BalanceOrder: 3}}
+	rows := []row{{ID: "cash", Kind: "account"}, first, second, observed}
+	for _, accounts := range []bool{false, true} {
+		if err := checkBalance(rows, accounts); err == nil {
+			t.Errorf("accepted two openings in one closing scope (account mode %t)", accounts)
+		}
+	}
+	second.Data.Account = "bank"
+	observed.Data.Amount = amount(100)
+	bankActual := observed
+	bankActual.Data.Account, bankActual.Data.Amount = "bank", amount(50)
+	if err := checkBalance([]row{rows[0], {ID: "bank", Kind: "account"}, first, second, observed, bankActual}, true); err != nil {
+		t.Errorf("rejected one opening per account: %v", err)
+	}
+}
+
 func TestUsedWalletRequiresSettlement(t *testing.T) {
 	wallet := row{ID: "tasche", Kind: "wallet"}
 	if err := validateSettlement([]row{wallet}); err != nil {

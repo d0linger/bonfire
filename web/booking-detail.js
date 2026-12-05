@@ -1,4 +1,5 @@
 import { eur, financialLabel, summary, types } from "./domain.js";
+import { attachmentAvailable } from "./evidence.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
 
 export const isImportedBooking = (r) => r?.ID.startsWith("import:") && ["income", "expense"].includes(r.Kind);
@@ -35,9 +36,9 @@ export function bookingDetail(row, entries, event, workspace) {
   const effect = summary([row]);
   const docs = related.filter(item => item.Kind === "attachment").map(item => {
     const file = item.Data;
-    const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID});
+    const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID, revision: item.Revision});
     return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" +
-      (file.File ? '<div class="actions"><a target="_blank" rel="noopener" href="' + esc(url) +
+      (attachmentAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" href="' + esc(url) +
         '">Open receipt</a><a download href="' + esc(url + "&download=1") + '">Download</a></div>' : " · File pending") + "</li>";
   });
   for (const item of related.filter(item => item.Kind === "original" && item.Data.PDF)) {

@@ -120,6 +120,7 @@ func (f *transactionFixture) checkBackupDB() {
 	})
 
 	t.Run("failed restore probe retains original archive and last successful verification", func(t *testing.T) {
+		t.Setenv("BONFIRE_BACKUP_SCRATCH", t.TempDir())
 		last := time.Now().UTC().Add(-time.Hour)
 		w := backupWorker{db: cfg, service: ctx, storageDir: t.TempDir(), key: make([]byte, 32), state: backupState{
 			Schedules: map[string]backupSchedule{}, Last: map[string]backupHealth{"probe": {LastSuccess: &last}},

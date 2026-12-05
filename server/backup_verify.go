@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -76,7 +77,8 @@ func runBackupVerification() error {
 	defer archive.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
-	worker := &backupWorker{db: cfg, key: key}
+	// In the recovery installation the retained archive lives on the read-only input mount.
+	worker := &backupWorker{db: cfg, key: key, storageDir: filepath.Dir(archive.Name())}
 	db, manifest, digest, err := worker.stageArchive(ctx, archive, authorization)
 	if err != nil {
 		return err

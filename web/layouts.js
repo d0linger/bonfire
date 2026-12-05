@@ -17,6 +17,7 @@ import {
 import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom } from "./domain.js";
 import { lineCents } from "./positions.js";
 import { closure } from "./context.js";
+import { attachmentAvailable } from "./evidence.js";
 const mm = (v) => Math.round((v * 1440) / 25.4);
 export function tablesFor(i, s, rows, subject, opts) {
   const row = rows.find((r) => r.ID === subject),
@@ -236,7 +237,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     }];
     const questions = list.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
     const files = list.filter(r => ["attachment", "original"].includes(r.Kind));
-    const complete = files.filter(r => r.Kind === "attachment" ? r.Data.File && !r.Data.uploadPending : r.Data.PDF && r.Data.DOCX);
+    const complete = files.filter(r => r.Kind === "attachment" ? attachmentAvailable(r.Data) && !r.Data.uploadPending : r.Data.PDF && r.Data.DOCX);
     return {
       intro: [opts.workspaceName || s.event, period?.Data.Label, period?.Data.Date || opts.starts, period?.Data.To || opts.ends].filter(Boolean).join(" · "),
       blocks: [{
@@ -304,7 +305,7 @@ export function tablesFor(i, s, rows, subject, opts) {
                 ? "Local file, upload pending"
                 : r.Data.File
                   ? "Available locally"
-                  : "Metadata available, file pending",
+                  : r.Data.FileAvailable ? "File available" : "Metadata available, file pending",
             ]),
         },
       ],

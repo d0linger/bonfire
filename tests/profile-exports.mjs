@@ -31,6 +31,14 @@ assert.ok(url.port && url.port !== "8137");
 const browser = await chromium.launch({executablePath: process.env.BONFIRE_BROWSER});
 try {
   const context = await browser.newContext();
+  const signIn = await context.newPage();
+  const scripts = new Set();
+  signIn.on("request", r => scripts.add(new URL(r.url()).pathname));
+  await signIn.goto(url.origin);
+  await signIn.locator("#login").waitFor();
+  assert.ok(scripts.has("/app.js"), "Fresh sign-in must load the application");
+  assert.ok(!scripts.has("/export.js"), "Fresh sign-in fetched document export tools");
+  await signIn.close();
   const post = async (path, data, headers = {}) => {
     const result = await context.request.post(url.origin + "/api/" + path, {data, headers});
     assert.equal(result.status(), 200, path + ": " + (await result.text()).slice(0, 120));
@@ -60,6 +68,8 @@ try {
   for (let i=0; i<11; i++) {
     const profileContext = await browser.newContext({storageState:{cookies:await context.cookies(),origins:[]}});
     const page = await profileContext.newPage();
+    const imports = new Set();
+    page.on("request", r => imports.add(new URL(r.url()).pathname));
     await page.goto(url.origin);
     await page.locator("#fiscal-switch summary").click();
     await page.locator('[data-fiscal="' + year.ID + '"]').click();
@@ -84,6 +94,7 @@ try {
       const download = page.waitForEvent("download",{timeout:15000});
       await form.locator('[data-act="docDownload"][data-format="' + format + '"]').click();
       const file = await download.catch(async err => {throw new Error("T"+(i+1)+" "+format+": "+await page.locator("#notice").innerText(),{cause:err});});
+      assert.ok(imports.has("/export.js"), "Generating a document must load the export tools");
       const bytes = await readFile(await file.path());
       await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
       if (format === "PDF") {

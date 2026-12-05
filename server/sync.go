@@ -19,6 +19,7 @@ import (
 )
 
 type data struct {
+	FileAvailable                                                                                                                            bool              `json:",omitempty"`
 	ImportNote                                                                                                                               *string           `json:",omitempty"`
 	BalanceOrder                                                                                                                             int64             `json:",string,omitempty"`
 	PostingOrder                                                                                                                             int64             `json:",string,omitempty"`
@@ -88,6 +89,9 @@ func checkCashAmount(v data) error {
 }
 
 func validate(o op, accounts bool) error {
+	if o.Data.FileAvailable {
+		return fail("File availability is set by the server.")
+	}
 	v := o.Data
 	if strings.HasPrefix(o.Target, "wallet-link:") {
 		return fail("Use the wallet settlement action to assign a receipt.")
@@ -779,13 +783,20 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if q.ReceiptOnly && d.Online && q.Action == "" && q.Resolve == "" && len(q.Ops) != 0 {
 		return map[string]any{"saved": true}, tx.Commit(ctx)
 	}
-	rows, err := tx.Query(ctx, `SELECT j.id,j.kind,j.device::text,j.revision,j.data
-		|| CASE WHEN a.active IS FALSE THEN jsonb_build_object('Fields',coalesce(nullif(j.data->'Fields','null'::jsonb),'{}'::jsonb)||jsonb_build_object('masterInactive','ja'))
+	// Evidence exports retain the files in their repeatable-read snapshot. Older
+	// clients and closure checks also use the full representation.
+	metadataOnly := d.Online && r.Header.Get("X-Bonfire-Attachments") == "metadata" && !q.EvidenceSnapshot && !q.ClosingPreview && q.Action == ""
+	source := "settlement_entries"
+	if metadataOnly {
+		source = "online_settlement_entries"
+	}
+	rows, err := tx.Query(ctx, `SELECT j.id,j.kind,j.device::text,j.revision,
+		j.data || CASE WHEN a.active IS FALSE THEN jsonb_build_object('Fields',coalesce(nullif(j.data->'Fields','null'::jsonb),'{}'::jsonb)||jsonb_build_object('masterInactive','ja'))
 		   ELSE '{}'::jsonb END
 		|| CASE WHEN j.id LIKE 'import:%' AND j.revision>1 AND j.data->>'ImportNote' IS NULL THEN
 			jsonb_strip_nulls(jsonb_build_object('ImportNote',(SELECT h.data->>'Note' FROM journal_history h
 			WHERE h.event=j.event AND h.target=j.id AND h.direction=1 AND h.revision=1 ORDER BY h.id LIMIT 1)))
-		   ELSE '{}'::jsonb END FROM settlement_entries j LEFT JOIN fire_account_links l ON (j.event,j.id)=(l.event,l.local_id)
+		   ELSE '{}'::jsonb END FROM `+source+` j LEFT JOIN fire_account_links l ON (j.event,j.id)=(l.event,l.local_id)
 		LEFT JOIN fire_accounts a ON a.id=l.account WHERE j.event=$1 AND j.kind<>'contact'
 		UNION ALL SELECT id,'contact',device::text,revision,data FROM directory c WHERE `+contactVisible+" ORDER BY id", d.Event, d.Role)
 	if err != nil {
@@ -795,7 +806,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return nil, err
 	}
-	rows, err = tx.Query(ctx, "SELECT id::text,target,kind,data,base FROM operations WHERE event=$1 AND outcome='Konflikt' ORDER BY recorded_at", d.Event)
+	rows, err = tx.Query(ctx, `SELECT id::text,target,kind,
+		CASE WHEN $2 AND kind IN ('attachment','attachment-file') THEN attachment_metadata ELSE data END,
+		base FROM operations WHERE event=$1 AND outcome='Konflikt' ORDER BY recorded_at`, d.Event, metadataOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -965,7 +978,7 @@ func checkBalance(entries []row, accounts bool) error {
 	balances := map[string]int64{}
 	actual := map[string]data{}
 	postings := map[string][]data{}
-	opened := false
+	opened := map[string]bool{}
 	for _, r := range entries {
 		if accounts && (r.Kind == "account" || r.Kind == "wallet") {
 			if _, exists := balances[r.ID]; !exists {
@@ -988,7 +1001,10 @@ func checkBalance(entries []row, accounts bool) error {
 			}
 			actual[account] = v
 		case "opening":
-			opened = true
+			if opened[account] {
+				return fail("Multiple opening balances exist for the same account.")
+			}
+			opened[account] = true
 			balances[account] += n
 			postings[account] = append(postings[account], v)
 		case "income", "payment", "donation", "presale", "card", "deposit":
@@ -1006,7 +1022,7 @@ func checkBalance(entries []row, accounts bool) error {
 			}
 		}
 	}
-	if !opened || len(balances) != len(actual) {
+	if len(opened) == 0 || len(balances) != len(actual) {
 		return fail("An opening balance and complete observed balances are required.")
 	}
 	for k, n := range balances {
