@@ -808,11 +808,12 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 	var out strings.Builder
 	b.mu.Lock()
 	for _, target := range []string{"local", "s3", "probe"} {
-		h := b.health(target, now)
-		if !h.Enabled {
+		s := b.state.Schedules[target]
+		// A persisted S3 schedule must keep alerting if its credentials disappear.
+		if s.Cron == "" || target == "probe" && operatorBackupsOnly() {
 			continue
 		}
-		s := b.state.Schedules[target]
+		h := b.state.Last[target]
 		cron, err := parseBackupCron(s.Cron)
 		if err != nil {
 			continue

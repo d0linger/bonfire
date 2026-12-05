@@ -11,6 +11,7 @@ groups:
         expr: up{job="bonfire-backup"} == 0
         for: 2m
       - alert: BonfireScheduledBackupOverdue
+        # Includes persisted S3 schedules whose credentials are currently unavailable.
         expr: bonfire_backup_overdue_seconds > 0
         for: 15m
       - alert: BonfireUnresolvedConflicts

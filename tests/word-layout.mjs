@@ -1,7 +1,7 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { chromium } from "./english-browser.mjs";
 import { build } from "esbuild";
-import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
+import { PDFArray, PDFDocument, PDFName, decodePDFRawStream } from "pdf-lib";
 import {
   Document,
   Packer,
@@ -68,6 +68,7 @@ try {
             new Paragraph({
               children: [new TextRun("{{organization."), new TextRun("name}}")],
             }),
+            new Paragraph("Müller-".repeat(24) + "Schmidt"),
             new Table({
               rows: [
                 new TableRow({
@@ -86,7 +87,7 @@ try {
   );
   const rendered = await page.evaluate(async (encoded) => {
     const out = await window.localWord.wordFiles(encoded, {
-      "organization.name": "Übungsorganisation",
+      "organization.name": "Übungsorganisation Łukasz 東京",
       "donation.amount_cents": 305,
     });
     return { pdf: Array.from(new Uint8Array(await out.pdf.arrayBuffer())), docx: Array.from(new Uint8Array(await out.docx.arrayBuffer())) };
@@ -101,9 +102,28 @@ try {
     ? pageContents.asArray().map(ref => pdf.context.lookup(ref))
     : [pageContents];
   const content = streams.map(s => Buffer.from(decodePDFRawStream(s).decode()).toString("latin1")).join("\n");
-  const text = [...content.matchAll(/\/ActualText <FEFF([a-f0-9]+)>/gi)]
-    .map(m => Buffer.from(m[1], "hex").swap16().toString("utf16le")).join(" ");
-  assert.match(text, /Übungskopf.*Übungsorganisation.*3,05.*Übungsfuß/s);
+  const fontMaps = new Map();
+  for (const [name, ref] of pdf.getPage(0).node.normalizedEntries().Font.entries()) {
+    const stream = pdf.context.lookup(ref).lookup(PDFName.of("ToUnicode"));
+    const cmap = Buffer.from(decodePDFRawStream(stream).decode()).toString("ascii");
+    const pairs = [...cmap.split("beginbfchar")[1].matchAll(/<([\da-f]{2})> <([\da-f]+)>/gi)];
+    fontMaps.set(name.toString(), new Map(pairs.map(([, code, value]) =>
+      [code, Buffer.from(value, "hex").swap16().toString("utf16le")])));
+  }
+  const letters = [];
+  let font;
+  for (const line of content.split("\n")) {
+    if (line.endsWith(" 1 Tf")) font = fontMaps.get(line.split(" ")[0]);
+    const placement = line.match(/^[-.\d ]+ ([-.\d]+) Tm <([\da-f]{2})> Tj$/i);
+    if (placement) letters.push({ char: font.get(placement[2]), y: Number(placement[1]) });
+  }
+  const text = letters.map(l => l.char).join("");
+  assert.match(text, /Übungskopf.*Übungsorganisation Łukasz 東京.*3,05.*Übungsfuß/s);
+  const wrapped = "Müller-".repeat(24) + "Schmidt";
+  const start = text.indexOf(wrapped);
+  assert.ok(start >= 0);
+  assert.ok(new Set(letters.slice(start, start + wrapped.length).map(l => l.y)).size >= 2,
+    "Wrapped text must follow the actual rendered lines");
   assert.match(content, /3 Tr/, "Selectable text must preserve the rendered layout");
   await mkdir("test-results/exports", { recursive: true });
   await writeFile("test-results/exports/Word-Pruefung.pdf", Buffer.from(bytes));

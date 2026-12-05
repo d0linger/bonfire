@@ -1,38 +1,8 @@
 import { renderAsync } from "docx-preview";
 import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
+import { PDFDocument, PageSizes } from "pdf-lib";
+import { addPageText } from "./word-pdf-text.js";
 
-// Keep the Word layout as drawn, with a selectable text layer in document order.
-// ActualText carries the original Unicode even for glyphs outside the PDF base font.
-function addPageText(pdf, page, bounds) {
-  const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
-  const range = document.createRange();
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const element = node.parentElement;
-    if (element.closest("style, script") || !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-    const fontSize = parseFloat(getComputedStyle(element).fontSize);
-    for (const match of node.data.matchAll(/\S+\s*/gu)) {
-      const word = match[0].trimEnd();
-      range.setStart(node, match.index);
-      range.setEnd(node, match.index + word.length);
-      const rect = range.getBoundingClientRect();
-      if (!rect.width || !rect.height) continue;
-      const actual = match[0];
-      let hex = "FEFF";
-      for (let i = 0; i < actual.length; i++) hex += actual.charCodeAt(i).toString(16).padStart(4, "0");
-      const x = (rect.left - bounds.left) * 210 / bounds.width;
-      const y = (rect.top - bounds.top) * 297 / bounds.height;
-      pdf.setFontSize(fontSize * 72 / 96);
-      const printable = word.replace(/[^\u0020-\u00ff\u20ac\u2010-\u2027]/gu, "?");
-      pdf.internal.write("/Span << /ActualText <" + hex + "> >> BDC");
-      pdf.text(printable, x, y, {
-        baseline: "top", renderingMode: "invisible",
-        horizontalScale: (rect.width * 210 / bounds.width) / pdf.getTextWidth(printable),
-      });
-      pdf.internal.write("EMC");
-    }
-  }
-}
 addEventListener(
   "message",
   async (e) => {
@@ -98,8 +68,8 @@ addEventListener(
         );
         return;
       }
-      const pdf = new jsPDF({ unit: "mm", format: "a4", compress: true });
-      for (const [i, page] of pages.entries()) {
+      const pdf = await PDFDocument.create();
+      for (const page of pages) {
         const rect = page.getBoundingClientRect();
         if (
           Math.abs((rect.width * 25.4) / 96 - 210) > 3 ||
@@ -128,11 +98,12 @@ addEventListener(
             b.height * sy,
           );
         }
-        if (i) pdf.addPage();
-        pdf.addImage(image.toDataURL("image/png"), "PNG", 0, 0, 210, 297);
-        addPageText(pdf, page, rect);
+        const sheet = pdf.addPage(PageSizes.A4);
+        const picture = await pdf.embedPng(image.toDataURL("image/png"));
+        sheet.drawImage(picture, { x: 0, y: 0, width: sheet.getWidth(), height: sheet.getHeight() });
+        addPageText(sheet, page, rect);
       }
-      const bytes = pdf.output("arraybuffer");
+      const bytes = (await pdf.save()).buffer;
       parent.postMessage({ id: e.data.id, pdf: bytes }, e.origin, [bytes]);
     } catch (error) {
       parent.postMessage(

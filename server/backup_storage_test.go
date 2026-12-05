@@ -171,7 +171,8 @@ func TestBackupMetricsKeepOverdueTargetsVisible(t *testing.T) {
 	now := backupNow().Truncate(time.Minute)
 	start := now.Add(-time.Hour)
 	s := backupSchedule{Cron: "* * * * *", Since: start}
-	b := backupWorker{s3: &minio.Client{}, state: backupState{
+	// Simulate a restart after S3 credentials were removed with the schedule still enabled.
+	b := backupWorker{state: backupState{
 		Schedules: map[string]backupSchedule{"local": {Cron: "@every 24h", Since: start}, "s3": s},
 		Last:      map[string]backupHealth{"local": {LastSuccess: &now}, "s3": {LastAttempt: &now, Outcome: "failed"}},
 	}}
