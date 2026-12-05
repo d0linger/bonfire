@@ -222,7 +222,7 @@ one of the other old names is ignored: passkeys then expect
 defaults, and an S3 connection uses TLS.
 
 The system status view shows actual runtime, database and backup information.
-Use the Compose healthcheck and the monitoring configuration for deployment
+Use the images' health checks and the monitoring configuration for deployment
 diagnostics.
 
 | Guide | Covers |

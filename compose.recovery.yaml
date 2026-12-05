@@ -17,6 +17,9 @@ services:
   verify:
     image: ${BONFIRE_RECOVERY_IMAGE:?Select the verified backup-worker image}
     entrypoint: ["/app/bonfire", "backup-verify"]
+    # The image's health check asks the backup worker, which does not run here.
+    healthcheck:
+      disable: true
     environment:
       DATABASE_URL: postgres://bonfire@recovery-db/bonfire_rehearsal?sslmode=disable
       PGPASSWORD: ${BONFIRE_RECOVERY_PASSWORD}

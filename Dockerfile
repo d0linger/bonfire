@@ -33,6 +33,11 @@ WORKDIR /app
 COPY --from=server /bonfire /app/bonfire
 RUN mkdir -p /var/lib/bonfire-backup /var/lib/bonfire-key /run/bonfire-backup && chown -R 65532:65532 /var/lib/bonfire-backup /var/lib/bonfire-key /run/bonfire-backup
 USER 65532:65532
+# Healthy once the worker serves and has migrated the database. The start
+# period matches the 15 minutes one migration attempt may take; the first
+# successful probe ends it.
+HEALTHCHECK --interval=5s --timeout=5s --start-period=15m --start-interval=2s --retries=12 \
+    CMD ["/app/bonfire", "operator-backup", "ready"]
 ENTRYPOINT ["/app/bonfire", "backup-worker"]
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS app
@@ -45,5 +50,11 @@ COPY --from=server /bonfire /app/bonfire
 COPY --from=assets /src/dist /app/dist
 COPY --from=assets /src/render-original.cjs /app/render-original.cjs
 USER 65532:65532
+# Where a deployment mounts the worker's socket and the authenticator key.
+ENV BONFIRE_BACKUP_SOCKET=/run/bonfire-backup/worker.sock \
+    BONFIRE_TOTP_KEY_FILE=/run/bonfire-totp/key
 EXPOSE 8080
+# /health answers only while the database connection works.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --start-interval=2s --retries=4 \
+    CMD ["wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
 ENTRYPOINT ["/app/bonfire"]
