@@ -8,7 +8,7 @@ import { fireDirectory, balanceTable, balanceLines } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
-import { canOpenConsole } from "./workplace.js";
+import { canOpenConsole, keepsBooks } from "./workplace.js";
 import { mountBackup } from "./admin-backup.js";
 import { mountUsers, mountPasswordChange } from "./admin-users.js";
 import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
@@ -450,7 +450,7 @@ async function commit(next) {
 }
 function writableWorkspace() {
   return (
-    ["Admin", "Write"].includes(s.role) &&
+    keepsBooks(s.role) &&
     !s.closed &&
     !s.sealed &&
     !s.ending &&
@@ -459,24 +459,14 @@ function writableWorkspace() {
     !(offlineEnabled && Date.parse(s.expires) <= Date.now())
   );
 }
-const adminKinds = new Set([
-  "opening",
-  "period",
-  "organization",
-  "template",
-  "dispatch",
-  "import-source",
-]);
 function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
 function editableKinds() {
   if (!writableWorkspace()) return [];
-  const kinds =
-    !offlineEnabled && onOverview()
-      ? ["opening"]
-      : recordKinds(page, !offlineEnabled);
-  return kinds.filter((k) => s.role === "Admin" || !adminKinds.has(k));
+  return !offlineEnabled && onOverview()
+    ? ["opening"]
+    : recordKinds(page, !offlineEnabled);
 }
 function canWrite() {
   if (!writableWorkspace())
@@ -618,37 +608,6 @@ function refs(name, title, kinds, alwaysSearch = false) {
       '<input type="search" data-contact-filter autocomplete="off">',
     ) + dropdown
   );
-}
-async function loadSponsorChoices(form) {
-  if (
-    offlineEnabled ||
-    page !== "Zahlungen" ||
-    kind !== "sponsorship" ||
-    s.role !== "Write"
-  )
-    return;
-  const picker = form.elements.Contact;
-  try {
-    const contacts = await api(
-      "manage",
-      { Action: "sponsor-contacts" },
-      bearer(),
-    );
-    if (!form.isConnected) return;
-    const available = new Set([...picker.options].map((opt) => opt.value));
-    for (const { id, caption } of contacts) {
-      if (available.has(id)) continue;
-      const entry = new Option(caption, id);
-      entry.translate = false;
-      picker.add(entry);
-    }
-    form
-      .querySelector("[data-contact-filter]")
-      .dispatchEvent(new Event("input", { bubbles: true }));
-  } catch (err) {
-    if (form.isConnected)
-      entryDialog.querySelector(".entry-error").textContent = err.message;
-  }
 }
 // The search term travels with the filter form; only the journal's own filters count here.
 const noEntries = () =>
@@ -886,7 +845,7 @@ function journalTable(list, editable = []) {
 function entryActions(r, editable) {
   return (
     (["sponsorship", "donation", "payment"].includes(r.Kind) &&
-    (r.Kind !== "donation" || s.role === "Admin" || s.donorAccess)
+    (r.Kind !== "donation" || keepsBooks(s.role) || s.donorAccess)
       ? '<button type="button" class="secondary" data-record-document="' +
         esc(r.ID) +
         '">' +
@@ -902,13 +861,13 @@ function entryActions(r, editable) {
         esc(r.ID) +
         '">Download file</button>'
       : "") +
-    (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || s.role === "Admin")
+    (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || keepsBooks(s.role))
       ? '<button class="secondary" data-edit="' +
         esc(r.ID) +
         '">Edit</button>'
       : "") +
     (editable.includes(r.Kind) &&
-    s.role === "Admin" &&
+    keepsBooks(s.role) &&
     !s.closed &&
     !s.sealed &&
     (r.Kind === "contact" ||
@@ -968,7 +927,7 @@ function incidentPanel() {
         !d.Sealed &&
         allowed.includes(d.IncidentState || ""),
     );
-    if (choices.length && s.role === "Admin" && !s.recovery)
+    if (choices.length && keepsBooks(s.role) && !s.recovery)
       content += popupForm(
         id,
         label,
@@ -1057,7 +1016,7 @@ function devicePage() {
             ),
           ) +
           "</pre></details>" +
-          (s.role === "Admin" && !s.recovery && !s.closed
+          (keepsBooks(s.role) && !s.recovery && !s.closed
             ? form(
                 "resolve-" + c.ID,
                 select("choice", "Decision", [
@@ -1181,7 +1140,7 @@ function devicePage() {
           )
           .join(""),
     ) +
-    (s.role === "Admin" && !s.event.General
+    (keepsBooks(s.role) && !s.event.General
       ? panel(
           "Manage event",
           copyForm() +
@@ -1196,7 +1155,7 @@ function devicePage() {
               : ""),
         )
       : "") +
-    (s.role === "Admin"
+    (keepsBooks(s.role)
       ? panel(
           "Account allocation",
           button(
@@ -1218,12 +1177,12 @@ function devicePage() {
             (!s.sealed
               ? button("seal", "Confirm end of recording")
               : "<strong>Recording complete</strong>") +
-            (s.role === "Admin" && !s.closed && !s.recovery
+            (keepsBooks(s.role) && !s.closed && !s.recovery
               ? button("close", "Review balances and close")
               : "") +
             "</div>",
         )
-      : s.role === "Admin" && !s.closed
+      : keepsBooks(s.role) && !s.closed
         ? button("close", "Review balances and close")
         : "")
   );
@@ -1564,7 +1523,7 @@ function formFields(k, countPhase = "") {
       select(
         "Status",
         "Price version",
-        s.role === "Admin"
+        keepsBooks(s.role)
           ? [
               ["Entwurf", "Draft"],
               ["Freigegeben", "Approved"],
@@ -1716,7 +1675,7 @@ function inspectBooking(trigger) {
   entryDialog.classList.add("detail-drawer");
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
-  const empty = s.role === "Admin" ? "Not assigned" : "No allocations in your available events.";
+  const empty = keepsBooks(s.role) ? "Not assigned" : "No allocations in your available events.";
   api("events/wallet-links?" + new URLSearchParams({event: s.event.ID, receipt: row.ID})).then(links => {
     if (!host.isConnected) return;
     host.textContent = links.length ? links.map(link =>
@@ -1831,7 +1790,7 @@ function records() {
             )
             .join("") +
           "</table></div>" +
-          (s.role === "Admin" && !s.closed && originals.length
+          (keepsBooks(s.role) && !s.closed && originals.length
             ? popupForm(
                 "dispatch",
                 "Record handover",
@@ -1894,7 +1853,7 @@ function records() {
         )
         .join("");
   }
-  if (page === "Perioden" && s.role === "Admin" && !s.recovery && !s.closed) {
+  if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
       "Change period status",
@@ -1907,7 +1866,7 @@ function records() {
       "Confirm period status",
     );
   }
-  if (page === "Perioden" && s.role === "Admin" && !s.closed)
+  if (page === "Perioden" && keepsBooks(s.role) && !s.closed)
     detail += popupForm(
       "carry",
       "Carry forward prior balance",
@@ -1984,7 +1943,7 @@ function records() {
   }
   return (
     (page === "Perioden" && !offlineEnabled
-      ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), s.role === "Admin")
+      ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
       : "") +
     (page === "Perioden" && !s.event.General
       ? festivalPanel(rows()) + walletSettlementSummary(rows())
@@ -2139,7 +2098,6 @@ function bookingTypeSelector(kinds) {
 }
 function openRecord(trigger, item = null) {
   canWrite();
-  if (isImportedBooking(item) && s.role !== "Admin") throw Error("Administrator access required to correct an imported booking.");
   const kinds = editableKinds();
   if (!kinds.length || (item && !kinds.includes(item.Kind))) return;
   edit = item;
@@ -2228,7 +2186,6 @@ function openRecord(trigger, item = null) {
     fields.amount.focus();
   }
   recordBaseline = recordValues(record);
-  return loadSponsorChoices(record);
 }
 
 async function finishRecordSignIn() {
@@ -2249,7 +2206,7 @@ async function finishRecordSignIn() {
 async function resumeRecord() {
   const draft = suspendedRecord;
   if (!draft || draft.user !== onlineUser?.user) return;
-  donorAccess = draft.donorAccess && onlineUser.role === "Admin";
+  donorAccess = draft.donorAccess && keepsBooks(onlineUser.role);
   try {
     await selectFiscalWorkspace(draft.year, draft.workspace);
   } catch (error) {
@@ -2459,12 +2416,12 @@ function addYearCarryChoice(manual) {
 let donorReview;
 const donorRequest = (body) => api("donation-reports", body, bearer());
 function donationPanel() {
-  if (!offlineEnabled && s.role === "Admin" && !s.donorAccess)
+  if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess)
     return panel(
       "Donation reporting data",
       button("viewDonors", "Unlock reporting data for this session", true),
     );
-  if (s.role !== "Admin" || !s.donorAccess || s.recovery) return "";
+  if (!keepsBooks(s.role) || !s.donorAccess || s.recovery) return "";
   const review = donorReview?.device === s.device ? donorReview : null;
   let content = form(
     "donorLoad",
@@ -2578,7 +2535,7 @@ function exchange() {
         "</div>",
     ) +
     donationPanel() +
-    (s.role === "Admin" && writableWorkspace()
+    (writableWorkspace()
       ? panel(
           "Import preview",
           form(
@@ -2686,10 +2643,10 @@ function chosenDocument() {
     documentChoice = { event: s.event.ID, doc: "invoice", values: {}, confirming: false };
   return documentChoice;
 }
-const canManageTemplates = () => s.role === "Admin" && writableWorkspace();
-// Donor details are released to administrators only, and a numbered donation
-// document needs them.
-const canUseDonorData = () => s.donorAccess || s.role === "Admin";
+const canManageTemplates = () => writableWorkspace();
+// Donor details are released to Admin and Write accounts only, and a numbered
+// donation document needs them.
+const canUseDonorData = () => s.donorAccess || keepsBooks(s.role);
 const approvedTemplate = (reference) =>
   (s.pinnedTemplates || s.entries).find(
     (r) => r.Kind === "template" && r.Data.Reference === reference,
@@ -2967,7 +2924,7 @@ function documentActions(kind, request) {
     save("DOCX", "Draft as Word") +
     '</div><p class="doc-hint">' +
     (locked
-      ? "Only an administrator can issue a donation receipt."
+      ? "Write access is required to issue a donation receipt."
       : numbers
       ? "The original receives receipt number " +
         s.nextNumber +
@@ -3278,10 +3235,10 @@ async function exportDocument(vals, workspace = "") {
       ext,
   );
 }
-// Reporting data stays locked until an administrator asks for it; a donation
-// receipt needs it for the donor's details.
+// Reporting data stays locked until an Admin or Write account asks for it; a
+// donation receipt needs it for the donor's details.
 async function unlockDonorData() {
-  if (offlineEnabled || s.donorAccess || s.role !== "Admin") return false;
+  if (offlineEnabled || s.donorAccess || !keepsBooks(s.role)) return false;
   donorAccess = true;
   try {
     await sync();
@@ -3795,8 +3752,7 @@ async function approveTemplate() {
   form.inert = true;
   try {
     await sync();
-    if (s.role !== "Admin")
-      throw Error("Only an administrator can approve templates.");
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
     const reference = form.dataset.reference,
       target = "template:" + reference,
       draft = s.drafts[reference],
@@ -3880,8 +3836,8 @@ function preparePanel() {
                 )) +
             select("donor", "Reporting data on this device", [
               ["", "Standard profile"],
-              ...(onlineUser?.role === "Admin"
-                ? [["ja", "Receipt profile with sensitive data (admin)"]]
+              ...(keepsBooks(onlineUser?.role)
+                ? [["ja", "Receipt profile with sensitive data"]]
                 : []),
             ]) +
             field(
@@ -3926,7 +3882,7 @@ function yearSetup() {
     pageHead(
       "Fiscal years",
       "Choose the fiscal year for your cashbook.",
-      onlineUser.role === "Admin" ? yearForm() : "",
+      keepsBooks(onlineUser.role) ? yearForm() : "",
     ) +
     (years.length
       ? panel(
@@ -3943,7 +3899,7 @@ function yearSetup() {
                 " – " +
                 dat(y.Ends) +
                 "</span>" +
-                (onlineUser.role === "Admin" && !y.Closed
+                (keepsBooks(onlineUser.role) && !y.Closed
                   ? '<button type="button" class="secondary" data-year-edit="' +
                     esc(y.ID) +
                     '" aria-haspopup="dialog" aria-label="Edit fiscal year ' +
@@ -3955,14 +3911,14 @@ function yearSetup() {
             .join(""),
         )
       : "") +
-    (onlineUser.role !== "Admin" && !years.length
+    (!keepsBooks(onlineUser.role) && !years.length
       ? "<p>You have no assigned workspaces in a fiscal year yet.</p>"
       : "") +
     (old.length
       ? panel(
           "Existing workspaces",
           '<div class="actions"><button type="button" class="secondary" data-year="unassigned">Open unassigned workspaces</button>' +
-            (onlineUser.role === "Admin" && years.length
+            (keepsBooks(onlineUser.role) && years.length
               ? popupForm(
                   "assign-year",
                   "Assign fiscal year",
@@ -4201,7 +4157,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
   });
 }
 function closingControls() {
-  if (offlineEnabled || s.role !== "Admin") return "";
+  if (offlineEnabled || !keepsBooks(s.role)) return "";
   const year = s.event.General && !!s.event.Year;
   if (!year && s.yearClosed) return "";
   const name = year ? verbatim(fiscalYear().Name) : namedText(s.event);
@@ -4266,7 +4222,7 @@ function closingControls() {
   );
 }
 function eventAdminButtons(event) {
-  return onlineUser?.role === "Admin" && !event.Closed && !event.General
+  return keepsBooks(onlineUser?.role) && !event.Closed && !event.General
     ? '<button type="button" class="secondary" aria-haspopup="dialog" data-event-edit="' +
         esc(event.ID) +
         '">Edit</button><button type="button" class="secondary" aria-haspopup="dialog" data-event-cleanup="' +
@@ -4275,7 +4231,7 @@ function eventAdminButtons(event) {
     : "";
 }
 function eventListRow(e) {
-  const book = !e.Closed && ["Admin", "Write"].includes(onlineUser.role);
+  const book = !e.Closed && keepsBooks(onlineUser.role);
   const date = dat(e.Starts) + (e.Ends === e.Starts ? "" : " – " + dat(e.Ends));
   const result = e.ReceiptsCents - e.PaidCents - e.OutstandingCents;
   const resultClass = result < 0 ? "deficit" : result > 0 ? "surplus" : "";
@@ -4326,7 +4282,7 @@ async function showEventsOfYear() {
       fiscalYear()
         ? "Fiscal year " + verbatim(fiscalYear().Name)
         : "Existing workspaces",
-      fiscalYear() && !fiscalYear().Closed && onlineUser.role === "Admin"
+      fiscalYear() && !fiscalYear().Closed && keepsBooks(onlineUser.role)
         ? eventForm()
         : "",
     ) +
@@ -4820,7 +4776,7 @@ function onlineView() {
         "Your workspace",
         "No workspace has been assigned yet.",
       ) +
-      (onlineUser.role === "Admin"
+      (keepsBooks(onlineUser.role)
         ? route("Verwaltung", "Create workspace", "primary", "Plus")
         : "<p>An administrator can assign you an event or a cashbook.</p>")
     );
@@ -4956,7 +4912,7 @@ function show() {
     !offlineEnabled &&
     logged &&
     page === "Feuerwehrkonten" &&
-    onlineUser.role === "Admin"
+    canOpenConsole(page, onlineUser.role)
   ) {
     const host = document.createElement("div");
     article.replaceChildren(host);
@@ -5099,7 +5055,7 @@ function show() {
               "CalendarDays",
             ) +
             eventAdminButtons(s.event) +
-            (s.role === "Admin" ? copyForm() : "") +
+            (keepsBooks(s.role) ? copyForm() : "") +
             "</div>"
           : "")
       : pageHead(
@@ -5156,7 +5112,7 @@ function show() {
           : !offlineEnabled &&
               page === "Zahlungen" &&
               rows().some((r) => r.Kind === "donation") &&
-              s.role === "Admin"
+              keepsBooks(s.role)
             ? "<details><summary>Donation reporting data</summary>" +
               donationPanel() +
               "</details>"
@@ -5790,11 +5746,11 @@ async function submit(f) {
     const target = "dispatch:" + vals.original,
       existing = rows().find((r) => r.ID === target);
     if (
-      s.role !== "Admin" ||
+      !keepsBooks(s.role) ||
       vals.evidence.trim().length < 3 ||
       (!existing && vals.delivery === "Vermerk aufgehoben")
     )
-      throw Error("Enter a valid handover status and supporting evidence using an administrator account.");
+      throw Error("Enter a valid handover status and supporting evidence.");
     const original = rows().find(
       (r) => r.ID === vals.original && r.Kind === "original",
     );
@@ -5813,8 +5769,7 @@ async function submit(f) {
     );
   }
   if (id === "importRow") {
-    if (s.role !== "Admin")
-      throw Error("An administrator must approve the import.");
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
     if (vals.ix === "" || !["income", "expense"].includes(vals.kind))
       throw Error("Select a source row and verify its booking type.");
     const r = imported[Number(vals.ix)];
@@ -6023,8 +5978,6 @@ async function submit(f) {
       throw Error("Confirm the unit and product range before approval.");
     if (kind === "cashback" && !d.Fields?.provider?.trim())
       throw Error("Specify the terminal.");
-    if (kind === "organization" && s.role !== "Admin")
-      throw Error("Administrator access required.");
     if (kind === "count" && d.Status === "Bestätigt")
       d.Fields = {
         ...d.Fields,
@@ -6377,7 +6330,6 @@ document.addEventListener("change", (e) => {
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
     if (current.elements.field_countMode) updateCountOptions(current);
-    loadSponsorChoices(current);
     for (const input of current.elements) {
       if (!input.name || !values.has(input.name) || input.name === "type" ||
           ["hidden", "file", "password", "radio"].includes(input.type)) continue;

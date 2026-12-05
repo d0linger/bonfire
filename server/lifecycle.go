@@ -12,7 +12,6 @@ import (
 // workspace makes it visible there without transferring edit authority.
 const contactOrigin = "EXISTS(SELECT 1 FROM devices d WHERE d.id=c.device AND d.event=$1)"
 const contactVisible = "($2 IN ('Admin','Write') OR " + contactOrigin + " OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$1 AND j.data->>'Contact'=c.id))"
-const sharedSponsorDirectory = "EXISTS(SELECT FROM events WHERE id=$1 AND NOT general_ledger)"
 
 func authorizeContactWrite(ctx context.Context, tx pgx.Tx, d device, id string) error {
 	if keepsBooks(d.Role) {

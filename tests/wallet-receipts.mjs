@@ -25,8 +25,10 @@ for (const role of ["Read","Write"]) {
   await api("users",admin,{Name:limited,Password:password,Role:role,Event:event.ID});
   const scoped=await onlineClient(basic(limited,password));
   assert.deepEqual(await scoped("events/wallet-links?event="+event.ID+"&wallet="+wallet),[]);
-  await scoped("events/wallet-links",{Event:event.ID,Wallet:wallet,Receipt:receipt,SourceRevision:1,Counted:6000,
-    Amount:6000,Revision:0,PostRevision:0,Request:randomUUID()},403);
+  // Write reaches the cashbook receipt without a grant; Read never links.
+  if (role === "Read")
+    await scoped("events/wallet-links",{Event:event.ID,Wallet:wallet,Receipt:receipt,SourceRevision:1,Counted:6000,
+      Amount:6000,Revision:0,PostRevision:0,Request:randomUUID()},403);
 }
 const browser=await chromium.launch({executablePath:process.env.BONFIRE_BROWSER});
 try{

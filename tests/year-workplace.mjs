@@ -537,20 +537,16 @@ try {
   await writer
     .locator("#login button[type=submit], #login button:not([type])")
     .click();
+  // Write keeps the books of every workspace, the general cashbook included.
   await writer
     .locator("nav")
     .getByRole("button", { name: "Cashbook", exact: true })
     .click();
+  await writer.getByRole("button", { name: "Record transaction" }).waitFor();
   await writer
-    .getByText(
-      "No general cashbook is available for this workspace.",
-    )
-    .waitFor();
-  assert.equal(
-    await writer.getByRole("button", { name: "Record transaction" }).count(),
-    0,
-  );
-  await writer.getByRole("button", { name: "Open events" }).click();
+    .locator("nav")
+    .getByRole("button", { name: "Events", exact: true })
+    .click();
   await writer.getByRole("button", { name: eventName, exact: true }).click();
   await writer
     .getByRole("button", { name: "Open event transactions" })
@@ -565,7 +561,7 @@ try {
   );
   await restricted.close();
   console.log(
-    "PASS Getrennte Kassenbuch- und Veranstaltungsbuchungen, explizite Veranstaltungswahl bei eingeschränkten Schreibrechten, Jahreswechsel, Verbindungsabbruch und mobile Ansicht.",
+    "PASS Getrennte Kassenbuch- und Veranstaltungsbuchungen, explizite Veranstaltungswahl mit Schreibrecht in allen Arbeitsbereichen, Jahreswechsel, Verbindungsabbruch und mobile Ansicht.",
   );
 } finally {
   await browser.close();

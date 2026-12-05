@@ -53,8 +53,8 @@ assert.equal((await find(id, reader)).FloatCents, 2500);
 await reader(catalogue, { Action: "retire", ID: id, Revision: await revision(id) }, 403);
 await reader(catalogue, { Action: "edit", ID: id, Revision: await revision(id), Name: "Forbidden" }, 403);
 await assign(reader, first, [id], {}, 403);
-await writer(catalogue + "?event=" + overlapping.ID, undefined, 403);
-await assign(writer, overlapping, [id], {}, 403);
+// Write keeps the books of every workspace, also those it holds no grant for.
+assert.ok(Array.isArray((await writer(catalogue + "?event=" + overlapping.ID)).wallets));
 
 const bar = entry("bar", day, { Label: "FRONT COUNTER" });
 await post(manager, first, [bar]);

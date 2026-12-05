@@ -120,26 +120,27 @@ assert.ok(
     (r) => r.Data.Account === account.Target && r.Data.Amount === 375,
   ),
 );
-const restricted = "testkassa-" + stamp;
 const pass = randomUUID();
-await call("users", {
-  CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
-  Name: restricted,
-  Password: pass,
-  Role: "Write",
-  Event: source.ID,
-});
-const cashLogin = await fetch(new URL("/api/login", url), {
-  method: "POST",
-  headers: {
-    Authorization:
-      "Basic " + Buffer.from(restricted + ":" + pass).toString("base64"),
-  },
-});
-assert.equal(cashLogin.status, 200);
-const cashHeaders = {
-  Cookie: cashLogin.headers.getSetCookie()[0].split(";")[0],
-};
+// Read only views its workspace; Write edits and deletes events like an administrator.
+async function account(Name, Role) {
+  await call("users", {
+    CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
+    Name,
+    Password: pass,
+    Role,
+    Event: source.ID,
+  });
+  const signIn = await fetch(new URL("/api/login", url), {
+    method: "POST",
+    headers: {
+      Authorization: "Basic " + Buffer.from(Name + ":" + pass).toString("base64"),
+    },
+  });
+  assert.equal(signIn.status, 200);
+  return { Cookie: signIn.headers.getSetCookie()[0].split(";")[0] };
+}
+const cashHeaders = await account("testpruefung-" + stamp, "Read");
+const keeperHeaders = await account("testkassa-" + stamp, "Write");
 const previous = { Name: source.Name, Starts: day, Ends: day };
 const updated = {
   Name: "Winterfest " + stamp,
@@ -148,11 +149,12 @@ const updated = {
 };
 const correction = { Event: source.ID, Previous: previous, Updated: updated };
 await call("events/edit", correction, 403, cashHeaders);
-await call("events/edit", { ...correction, Event: ledger.ID }, 409);
+await call("events/edit", { ...correction, Event: ledger.ID }, 409, keeperHeaders);
 await call(
   "events/edit",
   { ...correction, Updated: { ...updated, Ends: "2452-02-06" } },
   422,
+  keeperHeaders,
 );
 await call(
   "events/edit",

@@ -2,7 +2,7 @@ function validatePassword(value) {
   const bytes = new TextEncoder().encode(value).length;
   if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
 }
-import { esc, icon, named, namedText, own } from "./workplace.js";
+import { esc, icon, keepsBooks, named, namedText, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
 const roles = ["Admin", "Write", "Read"];
@@ -79,7 +79,7 @@ function accessFields(events, allowed) {
     years.get(event.Year).push(event);
   }
   return (
-    '<fieldset class="account-grants"><legend>Workspaces</legend><small>Admins manage the installation and approve closures. Write users can record transactions in their assigned workspaces. Read users can view those workspaces.</small>' +
+    '<fieldset class="account-grants"><legend>Workspaces</legend><small>Write users keep the books of every workspace: they record, approve and close. Admins can also manage users, backups and the system. Read users only view the workspaces ticked here.</small>' +
     [...years]
       .map(
         ([year, spaces]) =>
@@ -231,7 +231,7 @@ export async function mountUsers(host, { api }) {
       own(user.Login) +
       "</dd><dt>Workspaces</dt><dd>" +
       esc(
-        user.Role === "Admin"
+        keepsBooks(user.Role)
           ? "All fiscal years and workspaces"
           : spaces.join(", ") || "No access",
       ) +
