@@ -126,3 +126,15 @@ func TestAuditActorNames(t *testing.T) {
 		t.Fatalf("a status beyond the limit changed in the proxy: %d of %d bytes", len(got), len(large))
 	}
 }
+
+// A display name is free text. In the CSV export a shown account that
+// starts like a formula stays text.
+func TestAuditCSVKeepsAccountLabelsText(t *testing.T) {
+	out, err := auditCSV([]auditEntry{{User: "=1+1 (cashier)", Subject: " @SUM(A1) (cashier)"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, ";'=1+1 (cashier);") || !strings.Contains(out, ";' @SUM(A1) (cashier);") {
+		t.Fatalf("a shown account reached the CSV as a formula: %s", out)
+	}
+}
