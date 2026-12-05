@@ -64,6 +64,16 @@ func TestAuditActorNames(t *testing.T) {
 			t.Fatalf("the user filter %q found %+v", who, rows)
 		}
 	}
+	// The longest shown account, a 160-byte display name with a long e-mail
+	// sign-in name, still fits the filter.
+	long, longLogin := "long-"+suffix, strings.Repeat("x", 120)+"-"+suffix+"@example.invalid"
+	longLabel := strings.Repeat("Ä", 80) + " (" + longLogin + ")"
+	f.value("INSERT INTO users(name,login_alias,display_name,password,role) VALUES($1,$2,$3,'synthetic','Write') RETURNING name",
+		long, longLogin, strings.Repeat("Ä", 80))
+	f.value("INSERT INTO audit(username,action,subject) VALUES($1,'Testaktion '||$2,'probe') RETURNING id::text", long, suffix)
+	if rows := feed("&user=" + url.QueryEscape(longLabel)); len(longLabel) <= 256 || len(rows) != 1 || rows[0].User != longLabel {
+		t.Fatalf("the user filter with a %d-byte account found %+v", len(longLabel), rows)
+	}
 
 	raw := []byte(`{"recent":[{"actor":"` + cashierID + `","days":12345678901234567890},{"actor":"` + ghostID + `"},{"actor":"service/system"}],"active":false}`)
 	var status struct {
@@ -79,9 +89,10 @@ func TestAuditActorNames(t *testing.T) {
 		status.Recent[1].Actor != ghostID || status.Recent[2].Actor != "service/system" {
 		t.Fatalf("the job history was named wrongly: %+v", status)
 	}
-	for _, kept := range [][]byte{[]byte("not json"), []byte(`{"recent":[]}`)} {
+	for _, kept := range [][]byte{[]byte("not json"), []byte(`{"recent":[]}`),
+		[]byte(`{"recent":[{"actor":"` + cashierID + `"}]}garbage`), []byte(`{"recent":[{"actor":"` + cashierID + `"}]} {}`)} {
 		if got := a.nameBackupActors(ctx, kept); !bytes.Equal(got, kept) {
-			t.Fatalf("a status without account actors changed: %s", got)
+			t.Fatalf("a status the proxy cannot name changed: %s", got)
 		}
 	}
 

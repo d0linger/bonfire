@@ -209,6 +209,10 @@ func (a *app) nameBackupActors(ctx context.Context, raw []byte) []byte {
 	if decoder.Decode(&status) != nil {
 		return raw
 	}
+	// Anything after the first value, valid or not, keeps the body as sent.
+	if _, err := decoder.Token(); err != io.EOF {
+		return raw
+	}
 	var ids []string
 	backupActors(status, func(id string) string { ids = append(ids, id); return id })
 	if len(ids) == 0 {

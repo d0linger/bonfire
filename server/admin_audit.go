@@ -247,10 +247,15 @@ func (a *app) adminAudit(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if q.Get("until") != "" && q.Get("from") > q.Get("until") {
 		return nil, fail("Check the date range.")
 	}
-	for _, k := range []string{"q", "user", "action", "outcome"} {
+	for _, k := range []string{"q", "action", "outcome"} {
 		if len(q.Get(k)) > 256 {
 			return nil, fail("The search text is too long.")
 		}
+	}
+	// The user filter takes a shown account: a display name of up to 160
+	// bytes with a sign-in name of up to 254 in brackets.
+	if len(q.Get("user")) > 512 {
+		return nil, fail("The search text is too long.")
 	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
