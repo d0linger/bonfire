@@ -37,21 +37,24 @@ func TestAuditActorNames(t *testing.T) {
 		}
 		return out.(map[string]any)["rows"].([]auditEntry)
 	}
-	var named, unknown, subject bool
+	var named, unknown, subject, created bool
 	for _, row := range feed("") {
 		switch {
 		case row.Action == "Testaktion "+suffix && row.User == label:
 			named = true
 		case row.Action == "Testaktion "+suffix && row.User == ghostID:
 			unknown = true
-		case row.Subject == label && row.User == "leitung":
+		case row.EntityType == "" && row.Subject == label && row.User == "leitung":
 			subject = true
+		// The change record of the INSERT into users above.
+		case row.EntityType == "users" && row.Subject == label:
+			created = true
 		default:
 			t.Fatalf("unexpected audit row: %+v", row)
 		}
 	}
-	if !named || !unknown || !subject {
-		t.Fatalf("the feed did not name the account, keep the unknown identity or name the account subject: %v %v %v", named, unknown, subject)
+	if !named || !unknown || !subject || !created {
+		t.Fatalf("the feed did not name the account, keep the unknown identity or name the account subjects: %v %v %v %v", named, unknown, subject, created)
 	}
 	// The user filter finds the account by its sign-in name, display name,
 	// shown name or stored identity.

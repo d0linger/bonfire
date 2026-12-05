@@ -155,6 +155,9 @@ const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), 
         AND a.subject !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN 'Sensitive detail withheld.'
       WHEN a.action='Nachdruck' THEN ` + auditPrintSubject + `
       WHEN o.target IS NOT NULL THEN audit_object_key('object',to_jsonb(o.target))
+      -- Changes to accounts and grants name the account by its ID.
+      WHEN a.entity_type IN ('users','grants_event')
+        THEN coalesce((SELECT label FROM accounts WHERE id=a.subject),left(a.subject,256))
       -- Rows sealed before migration 038 may still name a raw login.
       WHEN audit_subject_is_account(a.action,a.subject,a.username,a.entity_type,a.event)
         THEN coalesce((SELECT label FROM accounts WHERE id=audit_actor_id(a.subject)),audit_actor_id(a.subject))
