@@ -166,17 +166,23 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer res.Body.Close()
+	var out io.Reader = res.Body
 	if r.Method == http.MethodGet && path == "/" && res.StatusCode == http.StatusOK {
 		raw, err := io.ReadAll(io.LimitReader(res.Body, backupStatusLimit+1))
-		if err != nil || len(raw) > backupStatusLimit {
+		if err != nil {
 			http.Error(w, "The backup service is unreachable.", 503)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		if _, err = w.Write(a.nameBackupActors(r.Context(), raw)); err != nil {
-			failedRequests.Add(1)
+		if len(raw) <= backupStatusLimit {
+			w.Header().Set("Content-Type", "application/json")
+			if _, err = w.Write(a.nameBackupActors(r.Context(), raw)); err != nil {
+				failedRequests.Add(1)
+			}
+			return
 		}
-		return
+		// A larger status passes through as the worker sent it, with the
+		// identities as stored.
+		out = io.MultiReader(bytes.NewReader(raw), res.Body)
 	}
 	for _, k := range []string{"Content-Type", "Content-Disposition", "Content-Length"} {
 		if v := res.Header.Get(k); v != "" {
@@ -184,12 +190,13 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(res.StatusCode)
-	if _, err := io.Copy(w, res.Body); err != nil {
+	if _, err := io.Copy(w, out); err != nil {
 		panic(http.ErrAbortHandler)
 	}
 }
 
-// The worker's status lists at most 100 jobs and the archive files.
+// The proxy names the actors of a status up to this size. The worker's status
+// lists at most 100 jobs, but every archive file.
 const backupStatusLimit = 4 << 20
 
 // nameBackupActors shows the account behind each requester's audit identity

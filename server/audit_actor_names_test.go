@@ -3,8 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 // The audit views and the backup job history name the account behind an
@@ -74,5 +80,46 @@ func TestAuditActorNames(t *testing.T) {
 		if got := a.nameBackupActors(ctx, kept); !bytes.Equal(got, kept) {
 			t.Fatalf("a status without account actors changed: %s", got)
 		}
+	}
+
+	// Through the proxy: the status is named, and a status beyond the limit
+	// passes through as the worker sent it.
+	small := []byte(`{"recent":[{"actor":"` + cashierID + `"}]}`)
+	large := []byte(`{"recent":[{"actor":"` + cashierID + `"}],"files":["` + strings.Repeat("x", backupStatusLimit) + `"]}`)
+	sock := filepath.Join(t.TempDir(), "worker.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		body := small
+		if r.URL.Query().Get("files") == "all" {
+			body = large
+		}
+		_, _ = w.Write(body)
+	})}
+	go func() { _ = worker.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = worker.Close()
+		backupTransport.CloseIdleConnections()
+	})
+	t.Setenv("BONFIRE_BACKUP_SOCKET", sock)
+	proxy := func(query string) []byte {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/admin/backup"+query, nil)
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
+		out := httptest.NewRecorder()
+		a.proxyBackup(out, r)
+		if out.Code != http.StatusOK {
+			t.Fatalf("the backup status %q returned %d: %s", query, out.Code, out.Body.Bytes()[:min(out.Body.Len(), 200)])
+		}
+		return out.Body.Bytes()
+	}
+	if err := json.Unmarshal(proxy(""), &status); err != nil || len(status.Recent) != 1 || status.Recent[0].Actor != label {
+		t.Fatalf("the proxy did not name the job history: %+v %v", status, err)
+	}
+	if got := proxy("?files=all"); !bytes.Equal(got, large) {
+		t.Fatalf("a status beyond the limit changed in the proxy: %d of %d bytes", len(got), len(large))
 	}
 }
