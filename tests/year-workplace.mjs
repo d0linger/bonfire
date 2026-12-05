@@ -537,16 +537,22 @@ try {
   await writer
     .locator("#login button[type=submit], #login button:not([type])")
     .click();
-  // Write keeps the books of every workspace, the general cashbook included.
+  // Every fiscal year is open to Write. The year the session starts in depends on
+  // the date and on other suites, so the writer picks each year itself.
+  const writerYear = async (id) => {
+    await writer.locator("#sidebar #fiscal-switch summary").click();
+    await writer.locator('#fiscal-switch button[data-fiscal="' + id + '"]').click();
+    await writer.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  };
+  // Write keeps the books of every workspace, the general cashbook included:
+  // the one of 2047 is open again, the one of the event's year is closed.
+  await writerYear(yearB);
   await writer
     .locator("nav")
     .getByRole("button", { name: "Cashbook", exact: true })
     .click();
   await writer.getByRole("button", { name: "Record transaction" }).waitFor();
-  // Every fiscal year is open to Write, so it picks the event's year first.
-  await writer.locator("#sidebar #fiscal-switch summary").click();
-  await writer.locator('#fiscal-switch button[data-fiscal="' + yearA + '"]').click();
-  await writer.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  await writerYear(yearA);
   await writer
     .locator("nav")
     .getByRole("button", { name: "Events", exact: true })
