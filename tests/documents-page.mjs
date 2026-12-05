@@ -732,8 +732,8 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.id), "original-search");
   await search.fill("");
 
-  // A read account drafts a donation receipt but issues nothing; the donor's
-  // details stay on the server until an Admin or Write account unlocks them.
+  // A read account downloads a donation receipt but issues nothing; the donor's
+  // details stay on the server, which gives them to Admin and Write accounts.
   const cashier = "p-" + randomUUID().slice(0, 12),
     cashierPassword = randomUUID();
   await api("users", admin, { Name: cashier, Role: "Read", Password: cashierPassword, Event: event.ID });
@@ -747,9 +747,9 @@ try {
   await view.locator("#documents .doc-tile", { has: view.locator('[name="doc"][value="receipt"]') }).click();
   await view.locator('#documents #doc-fields [name="donation"]').selectOption(collection.Target);
   const deskActions = view.locator("#doc-actions");
-  await deskActions.getByText("Write access is required to issue a donation receipt.").waitFor();
-  assert.ok(await deskActions.getByRole("button", { name: "Issue original" }).isDisabled());
-  assert.ok(await deskActions.getByRole("button", { name: "Draft as PDF" }).isEnabled());
+  await deskActions.getByRole("button", { name: "Download PDF" }).waitFor();
+  assert.ok(await deskActions.getByRole("button", { name: "Download PDF" }).isEnabled());
+  assert.equal(await deskActions.getByRole("button", { name: "Issue original" }).count(), 0);
   const deskRows = view.locator(".originals tbody tr");
   const donationRow = deskRows.filter({ hasText: "Donation receipt" }).first(),
     invoiceRow = deskRows.filter({ hasText: "Sponsorship invoice" }).first();

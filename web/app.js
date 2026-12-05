@@ -2898,9 +2898,9 @@ function documentActions(kind, request) {
       save("DOCX", "Download Word") +
       "</div>"
     );
-  const numbers = availableNumbers(s),
-    locked = request.profile === 2 && !canUseDonorData();
-  if (choice.confirming && ready && numbers && !locked) {
+  // Only Admin and Write reach this point, and both may use the donor's details.
+  const numbers = availableNumbers(s);
+  if (choice.confirming && ready && numbers) {
     const subject = rows().find((r) => r.ID === request.subject);
     return (
       '<div class="doc-confirm" role="group" aria-label="Issue original"><p><strong>Issue original no. ' +
@@ -2918,14 +2918,12 @@ function documentActions(kind, request) {
   }
   return (
     '<div class="actions"><button type="button" data-act="docConfirm"' +
-    (ready && numbers && !locked ? "" : " disabled") +
+    (ready && numbers ? "" : " disabled") +
     ">Issue original</button>" +
     save("PDF", "Draft as PDF") +
     save("DOCX", "Draft as Word") +
     '</div><p class="doc-hint">' +
-    (locked
-      ? "Write access is required to issue a donation receipt."
-      : numbers
+    (numbers
       ? "The original receives receipt number " +
         s.nextNumber +
         " and is archived. After that it can only be corrected."

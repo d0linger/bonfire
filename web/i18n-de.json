@@ -1075,7 +1075,6 @@
   "Only {}": "Nur {}",
   "Write access is required to reopen a closing.": "Für das Wiederöffnen eines Abschlusses ist Schreibzugriff erforderlich.",
   "Write access and an open workspace are required to carry data forward.": "Für den Vortrag sind Schreibzugriff und ein offener Arbeitsbereich erforderlich.",
-  "Write access is required to issue a donation receipt.": "Für eine Spendenbestätigung ist Schreibzugriff erforderlich.",
   "Only an existing contact or draft price can be archived.": "Nur ein vorhandener Kontakt oder Preisentwurf kann archiviert werden.",
   "Only open events can be edited.": "Nur offene Veranstaltungen können bearbeitet werden.",
   "Open": "Offen",
