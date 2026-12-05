@@ -122,7 +122,7 @@ assert.ok(
 );
 const pass = randomUUID();
 // Read only views its workspace; Write edits and deletes events like an administrator.
-async function account(Name, Role) {
+async function signedIn(Name, Role) {
   await call("users", {
     CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
     Name,
@@ -139,8 +139,8 @@ async function account(Name, Role) {
   assert.equal(signIn.status, 200);
   return { Cookie: signIn.headers.getSetCookie()[0].split(";")[0] };
 }
-const cashHeaders = await account("testpruefung-" + stamp, "Read");
-const keeperHeaders = await account("testkassa-" + stamp, "Write");
+const cashHeaders = await signedIn("testpruefung-" + stamp, "Read");
+const keeperHeaders = await signedIn("testkassa-" + stamp, "Write");
 const previous = { Name: source.Name, Starts: day, Ends: day };
 const updated = {
   Name: "Winterfest " + stamp,
