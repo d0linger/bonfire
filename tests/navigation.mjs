@@ -8,8 +8,8 @@ export async function openSidebar(page) {
 // Opens a page by the name of its navigation entry, wherever it is shown.
 export async function openPage(page, name) {
   const tab = page.locator("#tabbar").getByRole("button", { name, exact: true });
-  // Right after a load neither may show yet.
-  await tab.or(page.locator("nav")).filter({ visible: true }).first().waitFor();
+  // Right after a load neither the bar nor the sidebar may show yet.
+  await page.locator("#tabbar button").or(page.locator("nav")).filter({ visible: true }).first().waitFor();
   if (await tab.isVisible()) {
     await tab.click();
     return;

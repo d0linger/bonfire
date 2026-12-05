@@ -66,9 +66,11 @@ try {
     assert.deepEqual(await current(page), ["Overview"]);
     assert.equal(await sideways(page), false, colorScheme + " overview at phone width");
     await accessible(page, "#tabbar", colorScheme + " quick navigation");
+    // The bar is drawn anew with each page; focus moves on to the page.
     await page.locator("#tabbar").getByRole("button", { name: "Cashbook", exact: true }).click();
     await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
     assert.deepEqual(await current(page), ["Cashbook"]);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "content");
     // The end of the page stays above the bar.
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     const [lastEnd, barStart] = await page.evaluate(() => [

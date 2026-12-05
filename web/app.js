@@ -6814,6 +6814,8 @@ document.addEventListener("click", (e) => {
     const requested = b.dataset.page;
     // The quick navigation holds pages of the sidebar and leads where it does.
     const sidebar = !!b.closest("#sidebar, #tabbar");
+    // The bar is drawn anew with the page; focus goes to the page as from the home link.
+    const toContent = pageLink || !!b.closest("#tabbar");
     const target =
       !offlineEnabled && sidebar && requested === "Veranstaltungen"
         ? "Veranstaltungsliste"
@@ -6844,7 +6846,7 @@ document.addEventListener("click", (e) => {
         window.scrollTo(0, prior.scroll);
         const row = prior.row && article.querySelector('[data-booking-detail="' + CSS.escape(prior.row) + '"]');
         (row || article).focus({preventScroll: true});
-      } else if (pageLink) article.focus();
+      } else if (toContent) article.focus();
     });
     return;
   }
