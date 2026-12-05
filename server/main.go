@@ -35,6 +35,7 @@ var migrations = schema.Files
 
 type app struct {
 	lastIntegrity     atomic.Pointer[auditVerification]
+	integrityMu       sync.Mutex
 	totp              totpStorage
 	db                *pgxpool.Pool
 	mu                sync.Mutex

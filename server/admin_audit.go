@@ -356,18 +356,19 @@ func (a *app) adminIntegrity(ctx context.Context, w http.ResponseWriter, r *http
 	if _, _, err := a.auditAccess(ctx, r, false); err != nil {
 		return nil, err
 	}
+	// Serialize the snapshot and its publication so status always sees the latest observation.
+	a.integrityMu.Lock()
+	defer a.integrityMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	started := time.Now().UTC()
 	checks, err := a.chainChecks(ctx)
 	if err != nil {
 		return nil, err
 	}
 	result := &auditVerification{Chains: checks, At: started}
-	// A slower overlapping check must not replace a more recent observation.
-	for previous := a.lastIntegrity.Load(); previous == nil || previous.At.Before(started); previous = a.lastIntegrity.Load() {
-		if a.lastIntegrity.CompareAndSwap(previous, result) {
-			break
-		}
-	}
+	a.lastIntegrity.Store(result)
 	return map[string]any{"chains": result.Chains, "at": result.At}, nil
 }
 

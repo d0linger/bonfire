@@ -116,7 +116,11 @@ func TestBackupScratchSeparatesPlaintextFromRetainedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Dir(dir) != scratch {
+	resolved, err := filepath.EvalSymlinks(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(dir) != resolved {
 		t.Fatalf("unexpected scratch location: %s", dir)
 	}
 	// Model an interrupted worker: leave the plaintext present while a
