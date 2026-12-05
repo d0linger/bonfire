@@ -8,8 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A contact's originating workspace may edit it. A reference from another
-// workspace makes it visible there without transferring edit authority.
+// Admin and Write see and edit every contact. Otherwise a contact's originating
+// workspace may edit it, and a reference from another workspace makes it
+// visible there without transferring edit authority.
 const contactOrigin = "EXISTS(SELECT 1 FROM devices d WHERE d.id=c.device AND d.event=$1)"
 const contactVisible = "($2 IN ('Admin','Write') OR " + contactOrigin + " OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$1 AND j.data->>'Contact'=c.id))"
 
