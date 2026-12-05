@@ -35,6 +35,37 @@ func TestBackupScheduleAuditChanges(t *testing.T) {
 	}
 }
 
+func TestRetentionChangePreservesOverdueSchedule(t *testing.T) {
+	f := newTxFixture(t)
+	start := backupNow().Add(-72 * time.Hour)
+	b := backupWorker{db: f.owner.Config().ConnConfig.Copy(), storageDir: t.TempDir(), state: backupState{
+		Schedules: map[string]backupSchedule{"local": {Cron: "@every 24h", Days: 30, Since: start}},
+	}}
+	// Retain the pending receipt on disk so we can also check its edit time.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	edited := backupNow()
+	q := backupCommand{Action: "schedule", Target: "local", Cron: "@every 24h", Days: 14}
+	if err := b.setSchedule(ctx, q, operatorActor); err == nil {
+		t.Fatal("expected interrupted audit delivery")
+	}
+	raw, err := os.ReadFile(filepath.Join(b.storageDir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored backupWorker
+	if err := json.Unmarshal(raw, &restored.state); err != nil {
+		t.Fatal(err)
+	}
+	s := restored.state.Schedules["local"]
+	if s.Days != 14 || !s.Since.Equal(start) || !restored.health("local", edited).Due {
+		t.Fatalf("retention edit changed an overdue schedule: %+v", s)
+	}
+	if receipt := restored.state.PendingSchedule; receipt == nil || receipt.At.Before(edited) {
+		t.Fatal("audit receipt lost the time of the retention edit")
+	}
+}
+
 func TestBackupScheduleAuditRecoversAfterRestart(t *testing.T) {
 	f := newTxFixture(t)
 	cfg := f.owner.Config().ConnConfig.Copy()
