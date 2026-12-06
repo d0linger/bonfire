@@ -483,6 +483,14 @@ await api("users", admin, {
   Event: event.ID,
 });
 const writeSession = await session(basic(writer, password));
+// Write manages the fire brigade accounts; a read account neither lists nor creates one.
+const writerAccount = await call("fire-accounts", writeSession, { Action: "create", Name: "Schreibkonto " + suffix });
+const listed = (await call("fire-accounts", writeSession)).accounts.find((row) => row.ID === writerAccount);
+assert.equal(listed?.Active, true);
+await call("fire-accounts", writeSession, { Action: "edit", ID: writerAccount, Name: listed.Name, Active: false, Revision: listed.Revision });
+assert.equal((await call("fire-accounts", writeSession)).accounts.find((row) => row.ID === writerAccount).Active, false);
+await call("fire-accounts", review, undefined, 403);
+await call("fire-accounts", review, { Action: "create", Name: "Lesekonto " + suffix }, 403);
 const sponsor = make("contact", "Jahressponsor " + suffix);
 sponsor.Data.Address = "Übungsstraße 1";
 await call("online?event=" + ledger.ID, cash, { Ops: [sponsor] });
