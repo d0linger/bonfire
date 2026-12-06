@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin } from "./local-api.mjs";
+import { openPage, openSidebar } from "./navigation.mjs";
 
 const url = new URL(process.env.BONFIRE_URL);
 assert.equal(url.hostname, "127.0.0.1");
@@ -120,26 +121,27 @@ assert.ok(
     (r) => r.Data.Account === account.Target && r.Data.Amount === 375,
   ),
 );
-const restricted = "testkassa-" + stamp;
 const pass = randomUUID();
-await call("users", {
-  CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
-  Name: restricted,
-  Password: pass,
-  Role: "Write",
-  Event: source.ID,
-});
-const cashLogin = await fetch(new URL("/api/login", url), {
-  method: "POST",
-  headers: {
-    Authorization:
-      "Basic " + Buffer.from(restricted + ":" + pass).toString("base64"),
-  },
-});
-assert.equal(cashLogin.status, 200);
-const cashHeaders = {
-  Cookie: cashLogin.headers.getSetCookie()[0].split(";")[0],
-};
+// Read only views its workspace; Write edits and deletes events like an administrator.
+async function signedIn(Name, Role) {
+  await call("users", {
+    CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
+    Name,
+    Password: pass,
+    Role,
+    Event: source.ID,
+  });
+  const signIn = await fetch(new URL("/api/login", url), {
+    method: "POST",
+    headers: {
+      Authorization: "Basic " + Buffer.from(Name + ":" + pass).toString("base64"),
+    },
+  });
+  assert.equal(signIn.status, 200);
+  return { Cookie: signIn.headers.getSetCookie()[0].split(";")[0] };
+}
+const cashHeaders = await signedIn("testpruefung-" + stamp, "Read");
+const keeperHeaders = await signedIn("testkassa-" + stamp, "Write");
 const previous = { Name: source.Name, Starts: day, Ends: day };
 const updated = {
   Name: "Winterfest " + stamp,
@@ -148,11 +150,12 @@ const updated = {
 };
 const correction = { Event: source.ID, Previous: previous, Updated: updated };
 await call("events/edit", correction, 403, cashHeaders);
-await call("events/edit", { ...correction, Event: ledger.ID }, 409);
+await call("events/edit", { ...correction, Event: ledger.ID }, 409, keeperHeaders);
 await call(
   "events/edit",
   { ...correction, Updated: { ...updated, Ends: "2452-02-06" } },
   422,
+  keeperHeaders,
 );
 await call(
   "events/edit",
@@ -183,18 +186,13 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   await page.goto(url.origin);
-  async function openMenu() {
-    if (!(await page.locator("nav").isVisible()))
-      await page.locator("#menu-toggle").click();
-  }
-  await openMenu();
+  await openSidebar(page);
   await page.locator("#fiscal-switch summary").click();
   await page.locator('[data-fiscal="' + year.ID + '"]').click();
   await page.waitForFunction(
     () => !document.querySelector('article[aria-busy="true"]'),
   );
-  await openMenu();
-  await page.locator('nav [data-page="Veranstaltungen"]').click();
+  await openPage(page, "Events");
   await page.locator('[data-event-edit="' + source.ID + '"]').click();
   const editor = page.getByRole("dialog", { name: "Edit event" });
   assert.equal(

@@ -6,7 +6,7 @@ import (
 )
 
 func projectData(v *data, kind string, d device) {
-	if kind == "import-source" && d.Role != roleAdmin {
+	if kind == "import-source" && !keepsBooks(d.Role) {
 		v.File = ""
 		v.Filename = ""
 	}

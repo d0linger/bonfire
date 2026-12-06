@@ -105,8 +105,7 @@ try {
     path: "test-results/ansichten/arbeitsplatz-mobil.png",
     fullPage: true,
   });
-  await page.locator("#menu-toggle").click();
-  await page.locator("nav").getByRole("button", { name: "Cashbook" }).click();
+  await page.locator("#tabbar").getByRole("button", { name: "Cashbook" }).click();
   assert.ok(!(await page.locator("nav").isVisible()));
   await page.context().setOffline(true);
   await page.getByText("Offline", { exact: true }).waitFor();

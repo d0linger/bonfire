@@ -45,7 +45,7 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if receipt := q.Get("receipt"); receipt != "" {
 		rows, err := a.db.Query(ctx, `SELECT e.name AS "EventName",coalesce(w.data->>'Label','All wallets') AS "WalletName",l.amount AS "Amount",l.counted_on::text AS "Date"
    FROM wallet_receipt_links l JOIN events e ON e.id=l.event LEFT JOIN entries w ON w.event=l.event AND w.id=l.wallet
-   WHERE l.source_event=$1 AND l.receipt=$2 AND l.amount>0 AND ($3='Admin' OR (EXISTS(SELECT FROM grants_event WHERE event=l.source_event AND username=$4) AND EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$4))) ORDER BY l.counted_on,e.name,l.wallet`, event, receipt, role, user)
+   WHERE l.source_event=$1 AND l.receipt=$2 AND l.amount>0 AND ($3 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=l.source_event AND username=$4) AND EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$4))) ORDER BY l.counted_on,e.name,l.wallet`, event, receipt, role, user)
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +75,7 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
  JOIN entries j ON j.event=g.id AND j.kind='income'
  LEFT JOIN LATERAL(SELECT sum(l.amount)::bigint AS used,max(l.amount) FILTER(WHERE l.event=e.id AND l.wallet=$2) AS mine,
  max(l.revision) FILTER(WHERE l.event=e.id AND l.wallet=$2) AS revision FROM wallet_receipt_links l WHERE l.source_event=g.id AND l.receipt=j.id) t ON true
- WHERE e.id=$1 AND NOT e.general_ledger AND ($3='Admin' OR (EXISTS(SELECT FROM grants_event WHERE event=e.id AND username=$4) AND EXISTS(SELECT FROM grants_event WHERE event=g.id AND username=$4)))
+ WHERE e.id=$1 AND NOT e.general_ledger AND ($3 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=e.id AND username=$4) AND EXISTS(SELECT FROM grants_event WHERE event=g.id AND username=$4)))
  AND (j.data->>'Amount')::bigint>0 AND (coalesce(t.mine,0)>0 OR strpos(lower(concat_ws(' ',j.data->>'Label',j.data->>'Date',j.data->>'Reference',j.data->'Fields'->>'receipt')),lower($5))>0)
  ORDER BY (coalesce(t.mine,0)>0) DESC,j.data->>'Date' DESC,j.data->>'Label',j.id LIMIT 101 OFFSET $6`, event, wallet, role, user, search, page*100)
 	if err != nil {
@@ -93,7 +93,7 @@ func walletReceiptHistory(ctx context.Context, db interface {
         l.amount AS "Amount", l.counted_on::text AS "Date", l.reason AS "Reason"
         FROM wallet_receipt_revisions l JOIN events e ON e.id=l.event JOIN events g ON g.id=l.source_event
         LEFT JOIN entries w ON w.event=e.id AND w.id=l.wallet
-        WHERE $1 IN (l.event,l.source_event) AND ($2='Admin' OR (EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$3)
+        WHERE $1 IN (l.event,l.source_event) AND ($2 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$3)
         AND EXISTS(SELECT FROM grants_event WHERE event=l.source_event AND username=$3)))
         ORDER BY l.counted_on,e.name,l.wallet,l.receipt,l.revision`, event, role, user)
 	if err != nil {

@@ -62,7 +62,7 @@ func workspaceAccess(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 		return d, fail("Select a workspace.")
 	}
 	query := `SELECT e.closed,e.accounts FROM events e WHERE e.id=$1
- AND ($2='Admin' OR EXISTS(SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=$3))`
+ AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=$3))`
 	if !snapshot {
 		query += " FOR UPDATE"
 	}
@@ -87,8 +87,8 @@ func workspaceAccess(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 	}
 	d.Online = true
 	d.Donor = r.Header.Get("X-Bonfire-Donor") == "true"
-	if d.Donor && d.Role != roleAdmin {
-		return d, problem{403, "Administrator access is required for reporting data."}
+	if d.Donor && !keepsBooks(d.Role) {
+		return d, problem{403, "Write access is required for reporting data."}
 	}
 	return d, nil
 }

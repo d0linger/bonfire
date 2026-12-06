@@ -42,8 +42,8 @@ func yearCarryLines(ctx context.Context, tx pgx.Tx, target string) ([]yearCarryL
 }
 
 func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, accounts map[string]string) (any, error) {
-	if !d.Online || d.Role != roleAdmin || d.Closed {
-		return nil, problem{403, "Only an administrator can carry data forward into an open workspace."}
+	if !d.Online || !keepsBooks(d.Role) || d.Closed {
+		return nil, problem{403, "Write access and an open workspace are required to carry data forward."}
 	}
 	lines, err := yearCarryLines(ctx, tx, d.Event)
 	if err != nil {

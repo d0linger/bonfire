@@ -153,17 +153,21 @@ for (const Role of ["Read", "Write"]) {
   assert.ok(decisions.every(r => r.Kind === "donation" && r.Reason === "Sensitive detail withheld."));
   const scoped = await api("admin/audit", cookie);
   assert.ok(scoped.rows.length);
-  assert.ok(scoped.rows.every((row) => row.Event === e.Name));
-  assert.equal(
-    (await api("admin/audit?event=" + other.ID, cookie)).rows.length,
-    0,
-  );
-  assert.ok(
-    !(
-      await api("admin/audit/export?event=" + other.ID, cookie, {})
-    ).csv.includes(other.Name),
-  );
+  // Sign-ins, accounts and backups belong to the installation: only Admin sees them.
+  assert.equal((await api("admin/audit?action=" + encodeURIComponent("Anmeldung erfolgreich"), cookie)).rows.length, 0);
+  const otherRows = (await api("admin/audit?event=" + other.ID, cookie)).rows;
+  const otherCSV = (await api("admin/audit/export?event=" + other.ID, cookie, {})).csv;
+  if (Role === "Read") {
+    assert.ok(scoped.rows.every((row) => row.Event === e.Name));
+    assert.equal(otherRows.length, 0);
+    assert.ok(!otherCSV.includes(other.Name));
+  } else {
+    // Write keeps the books of every workspace and sees their history.
+    assert.ok(otherRows.length);
+    assert.ok(otherCSV.includes(other.Name));
+  }
 }
+assert.ok((await api("admin/audit?action=" + encodeURIComponent("Anmeldung erfolgreich"), manager)).rows.length);
 const proof = await api("admin/audit/integrity", manager);
 assert.equal(proof.chains.length, 2);
 assert.ok(proof.chains.every((c) => c.OK && c.Entries > 0));

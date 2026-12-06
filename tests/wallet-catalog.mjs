@@ -53,8 +53,8 @@ assert.equal((await find(id, reader)).FloatCents, 2500);
 await reader(catalogue, { Action: "retire", ID: id, Revision: await revision(id) }, 403);
 await reader(catalogue, { Action: "edit", ID: id, Revision: await revision(id), Name: "Forbidden" }, 403);
 await assign(reader, first, [id], {}, 403);
-await writer(catalogue + "?event=" + overlapping.ID, undefined, 403);
-await assign(writer, overlapping, [id], {}, 403);
+// Write keeps the books of every workspace, also those it holds no grant for.
+assert.ok(Array.isArray((await writer(catalogue + "?event=" + overlapping.ID)).wallets));
 
 const bar = entry("bar", day, { Label: "FRONT COUNTER" });
 await post(manager, first, [bar]);
@@ -98,11 +98,12 @@ assert.equal(added.length, 1);
 assert.deepEqual(concurrent.flatMap(result => result.existing), added);
 assert.equal(walletEntries((await state(reader, first)).entries).length, 3);
 
-const overlap = await assign(manager, overlapping, [id, spare.ID]);
+// The Write account holds a grant for the first event only; it assigns to the overlapping one all the same.
+const overlap = await assign(writer, overlapping, [id, spare.ID]);
 assert.deepEqual(overlap.assigned, []);
 assert.deepEqual(overlap.overlaps.map(wallet => wallet.ID).sort(), [id, spare.ID].sort());
 assert.equal(walletEntries((await state(manager, overlapping)).entries).length, 0);
-const confirmed = await assign(manager, overlapping, [id], { ConfirmOverlap: true });
+const confirmed = await assign(writer, overlapping, [id], { ConfirmOverlap: true });
 assert.equal(confirmed.assigned.length, 1);
 const otherLocal = walletEntries((await state(manager, overlapping)).entries)[0];
 assert.equal(otherLocal.ID, confirmed.assigned[0]);
@@ -128,8 +129,9 @@ assert.equal(one.filter(row => row.Kind === "supply" && row.Data.Wallet === loca
 assert.equal(two.filter(row => row.Kind === "supply").length, 0);
 const audit = (await manager("admin/audit?event=" + first.ID)).rows;
 const writerAudit = (await manager("admin/audit?event=" + first.ID + "&user=" + encodeURIComponent("write-" + suffix))).rows;
-assert.ok(writerAudit.some(row => row.Kind === "count" && /^user#[0-9a-f]{64}$/.test(row.User)));
-assert.ok(writerAudit.every(row => row.User === writerAudit[0].User));
+// The audit names the account; it has no display name, so its sign-in name.
+assert.ok(writerAudit.some(row => row.Kind === "count" && row.User === "write-" + suffix));
+assert.ok(writerAudit.every(row => row.User === "write-" + suffix));
 assert.ok(audit.some(row => row.Kind === "supply" && row.User === "leitung"));
 
 const original = await find(id);

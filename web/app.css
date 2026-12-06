@@ -722,7 +722,7 @@ main {
   background: var(--soft);
   color: var(--ink);
 }
-#menu-toggle {
+#tabbar {
   display: none;
 }
 .work-area {
@@ -1725,6 +1725,53 @@ section .statement-line {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+/* The choices of the quick navigation's Record button. */
+.quick-records {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.quick-record {
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 60px;
+  padding: 8px 10px;
+  border-color: transparent;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.quick-record:hover {
+  border-color: var(--line);
+  background: var(--soft);
+}
+.quick-record > .ui-icon {
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  padding: 9px;
+  border-radius: var(--radius-lg);
+  background: var(--soft);
+  color: var(--ink);
+}
+.quick-record:first-child > .ui-icon {
+  background: var(--tint);
+  color: var(--red);
+}
+.quick-record strong,
+.quick-record small {
+  display: block;
+}
+.quick-record strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.quick-record small {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
 .booking-source,
 .booking-current {
   grid-column: 1 / -1;
@@ -2319,7 +2366,8 @@ body.auth-screen {
   min-height: 100svh;
 }
 .auth-screen #sidebar,
-.auth-screen .topbar > :is(#menu-toggle, #station, #crumb, #connection),
+.auth-screen #tabbar,
+.auth-screen .topbar > :is(#station, #crumb, #connection),
 .auth-screen .workspace-line {
   display: none;
 }
@@ -2485,7 +2533,6 @@ body.auth-screen {
     background: var(--nav-raised);
     color: var(--yellow);
   }
-  #menu-toggle,
   #language-mode,
   #theme-mode {
     display: inline-flex;
@@ -2495,7 +2542,6 @@ body.auth-screen {
     background: var(--nav-raised);
     color: var(--nav-ink);
   }
-  #menu-toggle:hover,
   #language-mode:hover,
   #theme-mode:hover {
     background: #414852;
@@ -2507,22 +2553,177 @@ body.auth-screen {
     background: transparent;
     color: var(--muted);
   }
+  /* The quick navigation: the main pages, Record in the middle and More. */
+  #tabbar:not([hidden]) {
+    position: fixed;
+    z-index: 7;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: flex-start;
+    padding: 6px max(4px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px))
+      max(4px, env(safe-area-inset-left, 0px));
+    border-top: 1px solid var(--nav-line);
+    background: var(--nav);
+    color: var(--nav-muted);
+  }
+  .auth-screen #tabbar {
+    display: none;
+  }
+  #tab-pages {
+    display: contents;
+  }
+  /* A longer label takes more of the width; none wraps. */
+  #tabbar button {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 54px;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 3px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--nav-muted);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+  }
+  #tabbar button > span:last-child {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #tabbar button:hover {
+    background: transparent;
+    color: var(--nav-ink);
+  }
+  #tabbar button:focus-visible {
+    outline-color: #9cc2ff;
+  }
+  .tab-icon {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 30px;
+    border-radius: 999px;
+  }
+  .tab-icon .ui-icon {
+    width: 22px;
+    height: 22px;
+  }
+  #tabbar :is(button[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) {
+    color: #fff;
+  }
+  #tabbar :is(button[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) .tab-icon {
+    background: #4a242b;
+    color: var(--yellow);
+  }
+  /* Record stands out of the bar in the middle. */
+  #tabbar .tab-record {
+    flex: 0 0 72px;
+    color: var(--nav-ink);
+  }
+  .tab-record .tab-icon {
+    width: 56px;
+    height: 56px;
+    margin-top: -24px;
+    border: 4px solid var(--bg);
+    border-radius: 50%;
+    background: var(--brand);
+    color: #fff;
+    box-shadow: 0 6px 16px rgb(0 0 0 / 35%);
+  }
+  .tab-record:hover .tab-icon {
+    background: var(--brand-hover);
+  }
+  .tab-record .ui-icon {
+    width: 26px;
+    height: 26px;
+  }
+  /* More opens the sidebar as a sheet above the quick navigation, without
+     the brand and without the pages the bar holds. */
   aside {
     display: none;
     position: fixed;
-    z-index: 5;
-    /* The bar grows when its trail wraps; the script keeps --bar-height at its real height. */
-    top: var(--bar-height, 59px);
+    z-index: 6;
+    top: auto;
     left: 0;
-    width: min(288px, 86vw);
-    height: calc(100dvh - var(--bar-height, 59px));
-    box-shadow: 12px 10px 24px rgb(16 20 28 / 22%);
+    right: 0;
+    bottom: var(--tabbar-height, 70px);
+    height: auto;
+    /* It never reaches above the bar at the top; --bar-height is its real height. */
+    max-height: calc(100dvh - var(--bar-height, 59px) - var(--tabbar-height, 70px));
+    padding: 12px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px));
+    border: 1px solid var(--nav-line);
+    border-bottom: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -12px 32px rgb(0 0 0 / 40%);
   }
   .menu-open aside {
     display: flex;
   }
+  body:not(.auth-screen).menu-open::before {
+    content: "";
+    position: fixed;
+    z-index: 5;
+    inset: 0;
+    background: rgb(8 10 14 / 55%);
+  }
+  aside :is(.brand-home, .stripe),
+  aside nav > button:is([data-page="Übersicht"], [data-page="Journal"], [data-page="Veranstaltungen"]) {
+    display: none;
+  }
+  aside nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+    align-content: start;
+    gap: 8px;
+  }
+  aside nav > :is(.nav-group, .nav-tail) {
+    grid-column: 1 / -1;
+  }
+  aside nav > .nav-group {
+    margin: 0;
+  }
+  aside nav > button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    min-height: 68px;
+    padding: 6px 4px;
+    border: 1px solid var(--nav-line);
+    background: var(--nav-raised);
+    color: var(--nav-ink);
+    font-size: 12.5px;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  aside nav > button[aria-current="page"] {
+    box-shadow: inset 0 -3px 0 var(--yellow);
+  }
+  aside .nav-tail {
+    margin-top: 0;
+    padding-top: 8px;
+  }
+  aside .nav-tail > .nav-group {
+    margin-bottom: 8px;
+  }
+  #fiscal-switch {
+    margin-bottom: 12px;
+  }
   .work-area {
     padding: 12px 16px 32px;
+  }
+  body:not(.auth-screen) .work-area {
+    padding-bottom: calc(var(--tabbar-height, 70px) + 24px);
+  }
+  html:has(#tabbar:not([hidden])) {
+    scroll-padding-bottom: calc(var(--tabbar-height, 70px) + 16px);
   }
   h1 {
     font-size: 23px;
@@ -2938,6 +3139,20 @@ body.auth-screen {
 @media (max-width: 360px) {
   .topbar .station {
     display: none;
+  }
+  /* The narrowest phones keep every label of the quick navigation whole. */
+  #tabbar button {
+    font-size: 10px;
+  }
+  .tab-icon {
+    width: 42px;
+  }
+  #tabbar .tab-record {
+    flex-basis: 62px;
+  }
+  .tab-record .tab-icon {
+    width: 52px;
+    height: 52px;
   }
   .topbar #connection.steady .connection-state {
     position: absolute;

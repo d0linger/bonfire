@@ -383,8 +383,8 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	if r.Method == "POST" {
-		if role != roleAdmin {
-			return nil, problem{403, "Administrator access required."}
+		if !keepsBooks(role) {
+			return nil, problem{403, "Write access is required."}
 		}
 		var e event
 		if err = read(r, &e); err != nil {
@@ -413,7 +413,7 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 				WHERE event=e.id AND $4 AND NOT e.general_ledger
 				AND kind IN ('income','donation','payment','presale','card','refund','expense','reimbursement','fee','outlay')) AS amounts
 		) t ON $4 AND NOT e.general_ledger
-	    WHERE ($1='Admin' OR e.id IN (SELECT event FROM grants_event WHERE username=$2))
+	    WHERE ($1 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$2))
 	    AND (($3='' AND NOT $4) OR fiscal_year IS NOT DISTINCT FROM nullif($3,'')::uuid)
 	    ORDER BY general_ledger DESC,starts DESC,name,e.id`, role, name, year, overview)
 	if err != nil {
@@ -460,13 +460,16 @@ func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
 		return nil, err
 	}
+	if role, err = lockedRole(ctx, tx, name); err != nil {
+		return nil, err
+	}
 	var e event
-	err = tx.QueryRow(ctx, "SELECT id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,'') FROM events WHERE id=$1 AND ($2='Admin' OR EXISTS(SELECT 1 FROM grants_event WHERE event=$1 AND username=$3)) FOR UPDATE", in.Event, role, name).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
+	err = tx.QueryRow(ctx, "SELECT id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,'') FROM events WHERE id=$1 AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event WHERE event=$1 AND username=$3)) FOR UPDATE", in.Event, role, name).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
 	if err != nil || e.Closed {
 		return nil, problem{403, "The event is locked or has not been assigned to you."}
 	}
-	if in.Donor && role != roleAdmin {
-		return nil, problem{403, "Only explicitly authorized administrators can use the reporting profile."}
+	if in.Donor && !keepsBooks(role) {
+		return nil, problem{403, "Write access is required for reporting data."}
 	}
 	id, token := uuid(), secret()
 	var block int64
@@ -479,6 +482,18 @@ func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		return nil, err
 	}
 	return map[string]any{"device": id, "user": name, "role": role, "event": e, "token": token, "first": block * 1000, "limit": block*1000 + capacity - 1, "paperLimit": block*1000 + 999, "expires": expiry, "donorAccess": in.Donor}, tx.Commit(ctx)
+}
+
+// lockedRole reads the account's role again once the caller holds the
+// installation lock. Account changes take that lock exclusively, so a role
+// change or deactivation committed while the request waited applies to it.
+func lockedRole(ctx context.Context, tx pgx.Tx, name string) (string, error) {
+	var role string
+	err := tx.QueryRow(ctx, "SELECT role FROM users WHERE name=$1 AND active AND NOT password_change_required", name).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", problem{401, "Sign-in failed."}
+	}
+	return role, err
 }
 func audit(ctx context.Context, tx pgx.Tx, event, user, act, subject string) error {
 	_, err := tx.Exec(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1,$2,$3,$4)", event, user, act, subject)
@@ -513,11 +528,11 @@ func lock(ctx context.Context, tx pgx.Tx, r *http.Request) (device, error) {
 	if err != nil {
 		return d, problem{403, "Unknown device."}
 	}
-	err = tx.QueryRow(ctx, "SELECT d.id::text,d.username,u.role,d.block,d.last_seq,d.sealed,e.closed,e.accounts,d.secret,d.donor_access,d.incident_state,d.digital_count FROM devices d JOIN users u ON u.name=d.username JOIN events e ON e.id=d.event WHERE d.id=$1 AND NOT d.online_actor AND u.active AND NOT u.password_change_required AND d.expires>now() AND (u.role='Admin' OR EXISTS(SELECT 1 FROM grants_event g WHERE g.username=u.name AND g.event=e.id))", id).Scan(&d.ID, &d.User, &d.Role, &d.Block, &d.Last, &d.Sealed, &d.Closed, &d.Accounts, &digest, &d.Donor, &d.IncidentState, &d.DigitalCount)
+	err = tx.QueryRow(ctx, "SELECT d.id::text,d.username,u.role,d.block,d.last_seq,d.sealed,e.closed,e.accounts,d.secret,d.donor_access,d.incident_state,d.digital_count FROM devices d JOIN users u ON u.name=d.username JOIN events e ON e.id=d.event WHERE d.id=$1 AND NOT d.online_actor AND u.active AND NOT u.password_change_required AND d.expires>now() AND (u.role IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event g WHERE g.username=u.name AND g.event=e.id))", id).Scan(&d.ID, &d.User, &d.Role, &d.Block, &d.Last, &d.Sealed, &d.Closed, &d.Accounts, &digest, &d.Donor, &d.IncidentState, &d.DigitalCount)
 	if err != nil || subtle.ConstantTimeCompare(digest, hash(token)) != 1 {
 		return d, problem{403, "The device authorization expired or was revoked."}
 	}
-	d.Donor = d.Donor && d.Role == roleAdmin
+	d.Donor = d.Donor && keepsBooks(d.Role)
 	if d.IncidentState == "missing" || d.IncidentState == "incomplete" || (d.IncidentState == "returning" && r.URL.Path != "/api/sync") {
 		return d, problem{403, "An incident is open for this device. Ask an administrator to confirm its return."}
 	}

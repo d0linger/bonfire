@@ -8,14 +8,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A contact's originating workspace may edit it. A reference from another
-// workspace makes it visible there without transferring edit authority.
+// Admin and Write see and edit every contact. Otherwise a contact's originating
+// workspace may edit it, and a reference from another workspace makes it
+// visible there without transferring edit authority.
 const contactOrigin = "EXISTS(SELECT 1 FROM devices d WHERE d.id=c.device AND d.event=$1)"
-const contactVisible = "($2='Admin' OR " + contactOrigin + " OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$1 AND j.data->>'Contact'=c.id))"
-const sharedSponsorDirectory = "EXISTS(SELECT FROM events WHERE id=$1 AND NOT general_ledger)"
+const contactVisible = "($2 IN ('Admin','Write') OR " + contactOrigin + " OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$1 AND j.data->>'Contact'=c.id))"
 
 func authorizeContactWrite(ctx context.Context, tx pgx.Tx, d device, id string) error {
-	if d.Role == roleAdmin {
+	if keepsBooks(d.Role) {
 		return nil
 	}
 	var allowed bool
@@ -71,7 +71,7 @@ func lifecycle(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error) {
 	if archived {
 		action = "Wiederhergestellt"
 	}
-	if d.Role != roleAdmin || o.Data.Fields["lifecycle"] != action || len(strings.TrimSpace(o.Data.Fields["lifecycleReason"])) < 3 {
+	if !keepsBooks(d.Role) || o.Data.Fields["lifecycle"] != action || len(strings.TrimSpace(o.Data.Fields["lifecycleReason"])) < 3 {
 		return false, nil
 	}
 	return true, nil

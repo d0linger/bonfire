@@ -149,7 +149,7 @@ try {
   await control.click();
   await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Navigation umschalten", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Mehr", exact: true }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "German cashbook at phone width");
   // The date heading stays in view as the sort control once the other headings are hidden.
   const sort = table.getByRole("button", { name: /^Datum, / });
@@ -162,8 +162,13 @@ try {
     ["Übersicht", "Finanzübersicht"],
     ["Perioden", "Abschluss"],
   ]) {
-    await page.locator("#menu-toggle").click();
-    await page.locator('nav [data-page="' + key + '"]').click();
+    // The quick navigation holds the main pages; "More" opens the rest.
+    const tab = page.locator('#tabbar [data-page="' + key + '"]');
+    if (await tab.count()) await tab.click();
+    else {
+      await page.locator("#menu-toggle").click();
+      await page.locator('nav [data-page="' + key + '"]').click();
+    }
     await page.getByRole("heading", { name: title, exact: true }).first().waitFor();
     await settled();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), title + " at phone width");
@@ -178,14 +183,21 @@ try {
   const caption = (label) =>
     page.locator('.recon td[data-label="' + label + '"]').first().evaluate((cell) => getComputedStyle(cell, "::before").content);
   assert.equal(await caption("Buchbestand"), '"Buchbestand"');
-  // The narrowest phones wrap the bar; the navigation still opens below it and nothing scrolls sideways.
+  // The narrowest phones wrap the top bar; "More" opens the rest of the navigation between it
+  // and the quick navigation, and nothing scrolls sideways.
   await page.setViewportSize({ width: 320, height: 700 });
   await page.locator("#menu-toggle").click();
-  const [barEnd, drawerStart] = await page.evaluate(() => [
-    document.querySelector(".topbar").getBoundingClientRect().bottom,
-    document.querySelector("#sidebar").getBoundingClientRect().top,
-  ]);
-  assert.ok(Math.abs(drawerStart - barEnd) < 1, "The navigation opens " + (barEnd - drawerStart) + "px above the end of the bar.");
+  const [barEnd, sheetStart, sheetEnd, tabsStart] = await page.evaluate(() => {
+    const sheet = document.querySelector("#sidebar").getBoundingClientRect();
+    return [
+      document.querySelector(".topbar").getBoundingClientRect().bottom,
+      sheet.top,
+      sheet.bottom,
+      document.querySelector("#tabbar").getBoundingClientRect().top,
+    ];
+  });
+  assert.ok(sheetStart >= barEnd - 1, "The navigation reaches " + (barEnd - sheetStart) + "px into the bar.");
+  assert.ok(Math.abs(tabsStart - sheetEnd) < 1, "The navigation ends " + (tabsStart - sheetEnd) + "px above the quick navigation.");
   await page.locator("#menu-toggle").click();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Closing at 320px");
 

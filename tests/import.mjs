@@ -44,7 +44,8 @@ const user = "k-" + randomUUID().slice(0, 12),
 await api("users", admin, {
   Name: user,
   Password: pw,
-  Role: "Write",
+  // Admin and Write see the source file; a read profile only its reference.
+  Role: "Read",
   Event: a.event.ID,
 });
 const cash = await api("prepare", basic(user, pw), {

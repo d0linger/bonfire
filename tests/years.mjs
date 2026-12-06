@@ -83,16 +83,29 @@ assert.deepEqual(
   new Set((await api("events?year=" + y.ID, manager)).map((e) => e.ID)),
   new Set([event.ID, ledgers[0].ID]),
 );
-const reader = "kasse-" + randomUUID().slice(0, 8),
+const reader = "pruef-" + randomUUID().slice(0, 8),
+  keeper = "kasse-" + randomUUID().slice(0, 8),
   password = randomUUID();
-await api("users", manager, {
-  CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
-  Name: reader,
-  Password: password,
-  Role: "Write",
-  Event: event.ID,
-});
+for (const [Name, Role] of [[reader, "Read"], [keeper, "Write"]])
+  await api("users", manager, {
+    CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
+    Name,
+    Password: password,
+    Role,
+    Event: event.ID,
+  });
 const cashier = await login(basic(reader, password));
+// Write keeps the books of every fiscal year and workspace, granted or not.
+const bookkeeper = await login(basic(keeper, password));
+assert.deepEqual(
+  new Set((await api("years", bookkeeper)).map((v) => v.ID)),
+  new Set((await api("years", manager)).map((v) => v.ID)),
+);
+assert.deepEqual(
+  (await api("events?year=" + next.ID, bookkeeper)).map((e) => e.ID),
+  (await api("events?year=" + next.ID, manager)).map((e) => e.ID),
+);
+await api("years", bookkeeper, {}, 422);
 const details = ({ Name, Starts, Ends }) => ({ Name, Starts, Ends });
 const editYear = (Updated, status, Previous = details(y), cookie = manager) =>
   api("years/edit", cookie, { Year: y.ID, Previous, Updated }, status);
@@ -106,7 +119,7 @@ await editYear({ ...details(y), Name: next.Name }, 409);
 await editYear({ ...details(y), Ends: next.Starts }, 409);
 await editYear({ ...details(y), Ends: "2026-10-30" }, 409);
 await editYear({ ...details(y), Starts: "2027-01-01" }, 422);
-await editYear(renamed, 200);
+await editYear(renamed, 200, details(y), bookkeeper);
 await editYear(renamed, 200);
 await editYear({ ...renamed, Name: "Veralteter Stand" }, 409);
 const editedLedger = (await api("events?year=" + y.ID, manager)).find(
@@ -125,6 +138,7 @@ assert.deepEqual(await api("events?year=" + next.ID, cashier), []);
 await api("years", cashier, {}, 403);
 await api("years/assign", cashier, { Year: next.ID, Event: nextEvent.ID }, 403);
 await api("years/assign", manager, { Year: next.ID, Event: event.ID }, 409);
+await api("years/assign", bookkeeper, { Year: next.ID, Event: event.ID }, 409);
 for (const day of [y.Starts, y.Ends, next.Starts]) {
   const op = {
     ID: randomUUID(),

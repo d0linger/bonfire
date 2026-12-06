@@ -41,8 +41,8 @@ func applyUpgrade(ctx context.Context, tx pgx.Tx, version int, path string) erro
 }
 
 func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, error) {
-	if d.Role != roleAdmin {
-		return "", problem{403, "Administrator access required."}
+	if !keepsBooks(d.Role) {
+		return "", problem{403, "Write access is required."}
 	}
 	var start, end string
 	var year *string
@@ -149,8 +149,8 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 		}
 		return result, tx.Commit(ctx)
 	}
-	if d.Role != roleAdmin || len(strings.TrimSpace(reason)) < 5 {
-		return nil, fail("Administrator access and a reason are required.")
+	if !keepsBooks(d.Role) || len(strings.TrimSpace(reason)) < 5 {
+		return nil, fail("Write access and a reason are required.")
 	}
 	var source string
 	err := tx.QueryRow(ctx, `SELECT p.id::text FROM period_closures p WHERE p.source_event=$1 AND p.period_id=$2 AND p.reopened_at IS NULL`, d.Event, id).Scan(&source)

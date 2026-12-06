@@ -8,7 +8,7 @@ import { fireDirectory, balanceTable, balanceLines } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
-import { canOpenConsole } from "./workplace.js";
+import { canOpenConsole, keepsBooks } from "./workplace.js";
 import { mountBackup } from "./admin-backup.js";
 import { mountUsers, mountPasswordChange } from "./admin-users.js";
 import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
@@ -24,6 +24,9 @@ import {
   sectionOf,
   route,
   navigation,
+  quickNavigation,
+  quickPages,
+  moreLabel,
   tabs,
   eventTabs,
   onlineEventTabs,
@@ -450,7 +453,7 @@ async function commit(next) {
 }
 function writableWorkspace() {
   return (
-    ["Admin", "Write"].includes(s.role) &&
+    keepsBooks(s.role) &&
     !s.closed &&
     !s.sealed &&
     !s.ending &&
@@ -459,24 +462,14 @@ function writableWorkspace() {
     !(offlineEnabled && Date.parse(s.expires) <= Date.now())
   );
 }
-const adminKinds = new Set([
-  "opening",
-  "period",
-  "organization",
-  "template",
-  "dispatch",
-  "import-source",
-]);
 function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
 function editableKinds() {
   if (!writableWorkspace()) return [];
-  const kinds =
-    !offlineEnabled && onOverview()
-      ? ["opening"]
-      : recordKinds(page, !offlineEnabled);
-  return kinds.filter((k) => s.role === "Admin" || !adminKinds.has(k));
+  return !offlineEnabled && onOverview()
+    ? ["opening"]
+    : recordKinds(page, !offlineEnabled);
 }
 function canWrite() {
   if (!writableWorkspace())
@@ -618,37 +611,6 @@ function refs(name, title, kinds, alwaysSearch = false) {
       '<input type="search" data-contact-filter autocomplete="off">',
     ) + dropdown
   );
-}
-async function loadSponsorChoices(form) {
-  if (
-    offlineEnabled ||
-    page !== "Zahlungen" ||
-    kind !== "sponsorship" ||
-    s.role !== "Write"
-  )
-    return;
-  const picker = form.elements.Contact;
-  try {
-    const contacts = await api(
-      "manage",
-      { Action: "sponsor-contacts" },
-      bearer(),
-    );
-    if (!form.isConnected) return;
-    const available = new Set([...picker.options].map((opt) => opt.value));
-    for (const { id, caption } of contacts) {
-      if (available.has(id)) continue;
-      const entry = new Option(caption, id);
-      entry.translate = false;
-      picker.add(entry);
-    }
-    form
-      .querySelector("[data-contact-filter]")
-      .dispatchEvent(new Event("input", { bubbles: true }));
-  } catch (err) {
-    if (form.isConnected)
-      entryDialog.querySelector(".entry-error").textContent = err.message;
-  }
 }
 // The search term travels with the filter form; only the journal's own filters count here.
 const noEntries = () =>
@@ -886,7 +848,7 @@ function journalTable(list, editable = []) {
 function entryActions(r, editable) {
   return (
     (["sponsorship", "donation", "payment"].includes(r.Kind) &&
-    (r.Kind !== "donation" || s.role === "Admin" || s.donorAccess)
+    (r.Kind !== "donation" || keepsBooks(s.role) || s.donorAccess)
       ? '<button type="button" class="secondary" data-record-document="' +
         esc(r.ID) +
         '">' +
@@ -902,13 +864,13 @@ function entryActions(r, editable) {
         esc(r.ID) +
         '">Download file</button>'
       : "") +
-    (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || s.role === "Admin")
+    (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || keepsBooks(s.role))
       ? '<button class="secondary" data-edit="' +
         esc(r.ID) +
         '">Edit</button>'
       : "") +
     (editable.includes(r.Kind) &&
-    s.role === "Admin" &&
+    keepsBooks(s.role) &&
     !s.closed &&
     !s.sealed &&
     (r.Kind === "contact" ||
@@ -968,7 +930,7 @@ function incidentPanel() {
         !d.Sealed &&
         allowed.includes(d.IncidentState || ""),
     );
-    if (choices.length && s.role === "Admin" && !s.recovery)
+    if (choices.length && keepsBooks(s.role) && !s.recovery)
       content += popupForm(
         id,
         label,
@@ -1057,7 +1019,7 @@ function devicePage() {
             ),
           ) +
           "</pre></details>" +
-          (s.role === "Admin" && !s.recovery && !s.closed
+          (keepsBooks(s.role) && !s.recovery && !s.closed
             ? form(
                 "resolve-" + c.ID,
                 select("choice", "Decision", [
@@ -1181,7 +1143,7 @@ function devicePage() {
           )
           .join(""),
     ) +
-    (s.role === "Admin" && !s.event.General
+    (keepsBooks(s.role) && !s.event.General
       ? panel(
           "Manage event",
           copyForm() +
@@ -1196,7 +1158,7 @@ function devicePage() {
               : ""),
         )
       : "") +
-    (s.role === "Admin"
+    (keepsBooks(s.role)
       ? panel(
           "Account allocation",
           button(
@@ -1218,12 +1180,12 @@ function devicePage() {
             (!s.sealed
               ? button("seal", "Confirm end of recording")
               : "<strong>Recording complete</strong>") +
-            (s.role === "Admin" && !s.closed && !s.recovery
+            (keepsBooks(s.role) && !s.closed && !s.recovery
               ? button("close", "Review balances and close")
               : "") +
             "</div>",
         )
-      : s.role === "Admin" && !s.closed
+      : keepsBooks(s.role) && !s.closed
         ? button("close", "Review balances and close")
         : "")
   );
@@ -1564,7 +1526,7 @@ function formFields(k, countPhase = "") {
       select(
         "Status",
         "Price version",
-        s.role === "Admin"
+        keepsBooks(s.role)
           ? [
               ["Entwurf", "Draft"],
               ["Freigegeben", "Approved"],
@@ -1716,7 +1678,7 @@ function inspectBooking(trigger) {
   entryDialog.classList.add("detail-drawer");
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
-  const empty = s.role === "Admin" ? "Not assigned" : "No allocations in your available events.";
+  const empty = keepsBooks(s.role) ? "Not assigned" : "No allocations in your available events.";
   api("events/wallet-links?" + new URLSearchParams({event: s.event.ID, receipt: row.ID})).then(links => {
     if (!host.isConnected) return;
     host.textContent = links.length ? links.map(link =>
@@ -1831,7 +1793,7 @@ function records() {
             )
             .join("") +
           "</table></div>" +
-          (s.role === "Admin" && !s.closed && originals.length
+          (keepsBooks(s.role) && !s.closed && originals.length
             ? popupForm(
                 "dispatch",
                 "Record handover",
@@ -1894,7 +1856,7 @@ function records() {
         )
         .join("");
   }
-  if (page === "Perioden" && s.role === "Admin" && !s.recovery && !s.closed) {
+  if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
       "Change period status",
@@ -1907,7 +1869,7 @@ function records() {
       "Confirm period status",
     );
   }
-  if (page === "Perioden" && s.role === "Admin" && !s.closed)
+  if (page === "Perioden" && keepsBooks(s.role) && !s.closed)
     detail += popupForm(
       "carry",
       "Carry forward prior balance",
@@ -1984,7 +1946,7 @@ function records() {
   }
   return (
     (page === "Perioden" && !offlineEnabled
-      ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), s.role === "Admin")
+      ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
       : "") +
     (page === "Perioden" && !s.event.General
       ? festivalPanel(rows()) + walletSettlementSummary(rows())
@@ -2046,6 +2008,75 @@ function entryLabel(page) {
       Preise: "Add price",
     }[page] || "Add entry"
   );
+}
+// What the Record button of the quick navigation offers in the chosen
+// workspace, each on the page that records it: [page, kind, title, hint, icon].
+// The button shows only where one of them can be recorded.
+function quickRecordChoices() {
+  if (offlineEnabled || !logged || !s || !writableWorkspace()) return [];
+  const general = s.event.General;
+  const book = general ? "Journal" : "Zahlungen";
+  // Only Admin and Write reach this point, and both record every kind.
+  const allowed = (target, k) => recordKinds(target, true).includes(k);
+  return [
+    [book, "income", general ? "Record transaction" : "Record event transaction", "Income, expense or another type", "BookOpen"],
+    [book, "donation", "Record donation", "With the donor's details", "HeartHandshake"],
+    ...(general ? [] : [["Geldtaschen", "count:Zwischenstand", "Record interim count", "Count a wallet during the event", "Wallet"]]),
+    [book, "paper", "Record paper receipt", "From the paper receipt book", "FileText"],
+    [book, "transfer", "Internal transfer", "Between the accounts of this workspace", "ArrowLeftRight"],
+  ].filter(([target, k]) => allowed(target, k.split(":")[0]));
+}
+function openQuickRecord(trigger) {
+  const choices = quickRecordChoices();
+  if (!choices.length) return;
+  openEditor(
+    trigger,
+    "Record",
+    '<p class="booking-target">Booking destination <strong>' +
+      esc(workspaceLabel()) +
+      '</strong></p><div class="quick-records">' +
+      choices
+        .map(
+          ([target, k, title, hint, glyph]) =>
+            '<button type="button" class="quick-record" data-act="quickKind" data-quick-page="' +
+            esc(target) +
+            '" data-quick-kind="' +
+            esc(k) +
+            '">' +
+            icon(glyph) +
+            "<span><strong>" +
+            esc(title) +
+            "</strong><small>" +
+            esc(hint) +
+            "</small></span></button>",
+        )
+        .join("") +
+      '</div><div class="actions">' +
+      button("cancel", "Cancel", true) +
+      "</div>",
+  );
+}
+// A choice opens the page that records it with its own entry dialog, as if
+// its button there had been pressed.
+function quickRecord(choice) {
+  const wanted = choice.dataset.quickKind;
+  const target = choice.dataset.quickPage;
+  if (!quickRecordChoices().some(([p, k]) => p === target && k === wanted)) return;
+  closeEditor();
+  page = target;
+  filter = "";
+  journalFilters = {};
+  edit = null;
+  show();
+  if (wanted.includes(":")) {
+    const more = article.querySelector(".wallet-more");
+    if (more) more.open = true;
+    const trigger = article.querySelector('[data-wallet-action="' + CSS.escape(wanted) + '"]');
+    if (trigger) return openRecord(trigger);
+    return;
+  }
+  kind = wanted;
+  return openRecord(article.querySelector('[data-act="focusEntry"]'));
 }
 const walletStages = [
   [
@@ -2139,7 +2170,6 @@ function bookingTypeSelector(kinds) {
 }
 function openRecord(trigger, item = null) {
   canWrite();
-  if (isImportedBooking(item) && s.role !== "Admin") throw Error("Administrator access required to correct an imported booking.");
   const kinds = editableKinds();
   if (!kinds.length || (item && !kinds.includes(item.Kind))) return;
   edit = item;
@@ -2228,7 +2258,6 @@ function openRecord(trigger, item = null) {
     fields.amount.focus();
   }
   recordBaseline = recordValues(record);
-  return loadSponsorChoices(record);
 }
 
 async function finishRecordSignIn() {
@@ -2249,7 +2278,7 @@ async function finishRecordSignIn() {
 async function resumeRecord() {
   const draft = suspendedRecord;
   if (!draft || draft.user !== onlineUser?.user) return;
-  donorAccess = draft.donorAccess && onlineUser.role === "Admin";
+  donorAccess = draft.donorAccess && keepsBooks(onlineUser.role);
   try {
     await selectFiscalWorkspace(draft.year, draft.workspace);
   } catch (error) {
@@ -2459,12 +2488,12 @@ function addYearCarryChoice(manual) {
 let donorReview;
 const donorRequest = (body) => api("donation-reports", body, bearer());
 function donationPanel() {
-  if (!offlineEnabled && s.role === "Admin" && !s.donorAccess)
+  if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess)
     return panel(
       "Donation reporting data",
       button("viewDonors", "Unlock reporting data for this session", true),
     );
-  if (s.role !== "Admin" || !s.donorAccess || s.recovery) return "";
+  if (!keepsBooks(s.role) || !s.donorAccess || s.recovery) return "";
   const review = donorReview?.device === s.device ? donorReview : null;
   let content = form(
     "donorLoad",
@@ -2578,7 +2607,7 @@ function exchange() {
         "</div>",
     ) +
     donationPanel() +
-    (s.role === "Admin" && writableWorkspace()
+    (writableWorkspace()
       ? panel(
           "Import preview",
           form(
@@ -2686,10 +2715,10 @@ function chosenDocument() {
     documentChoice = { event: s.event.ID, doc: "invoice", values: {}, confirming: false };
   return documentChoice;
 }
-const canManageTemplates = () => s.role === "Admin" && writableWorkspace();
-// Donor details are released to administrators only, and a numbered donation
-// document needs them.
-const canUseDonorData = () => s.donorAccess || s.role === "Admin";
+const canManageTemplates = () => writableWorkspace();
+// Donor details are released to Admin and Write accounts only, and a numbered
+// donation document needs them.
+const canUseDonorData = () => s.donorAccess || keepsBooks(s.role);
 const approvedTemplate = (reference) =>
   (s.pinnedTemplates || s.entries).find(
     (r) => r.Kind === "template" && r.Data.Reference === reference,
@@ -2941,9 +2970,9 @@ function documentActions(kind, request) {
       save("DOCX", "Download Word") +
       "</div>"
     );
-  const numbers = availableNumbers(s),
-    locked = request.profile === 2 && !canUseDonorData();
-  if (choice.confirming && ready && numbers && !locked) {
+  // Only Admin and Write reach this point, and both may use the donor's details.
+  const numbers = availableNumbers(s);
+  if (choice.confirming && ready && numbers) {
     const subject = rows().find((r) => r.ID === request.subject);
     return (
       '<div class="doc-confirm" role="group" aria-label="Issue original"><p><strong>Issue original no. ' +
@@ -2961,14 +2990,12 @@ function documentActions(kind, request) {
   }
   return (
     '<div class="actions"><button type="button" data-act="docConfirm"' +
-    (ready && numbers && !locked ? "" : " disabled") +
+    (ready && numbers ? "" : " disabled") +
     ">Issue original</button>" +
     save("PDF", "Draft as PDF") +
     save("DOCX", "Draft as Word") +
     '</div><p class="doc-hint">' +
-    (locked
-      ? "Only an administrator can issue a donation receipt."
-      : numbers
+    (numbers
       ? "The original receives receipt number " +
         s.nextNumber +
         " and is archived. After that it can only be corrected."
@@ -3278,10 +3305,10 @@ async function exportDocument(vals, workspace = "") {
       ext,
   );
 }
-// Reporting data stays locked until an administrator asks for it; a donation
-// receipt needs it for the donor's details.
+// Reporting data stays locked until an Admin or Write account asks for it; a
+// donation receipt needs it for the donor's details.
 async function unlockDonorData() {
-  if (offlineEnabled || s.donorAccess || s.role !== "Admin") return false;
+  if (offlineEnabled || s.donorAccess || !keepsBooks(s.role)) return false;
   donorAccess = true;
   try {
     await sync();
@@ -3795,8 +3822,7 @@ async function approveTemplate() {
   form.inert = true;
   try {
     await sync();
-    if (s.role !== "Admin")
-      throw Error("Only an administrator can approve templates.");
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
     const reference = form.dataset.reference,
       target = "template:" + reference,
       draft = s.drafts[reference],
@@ -3880,8 +3906,8 @@ function preparePanel() {
                 )) +
             select("donor", "Reporting data on this device", [
               ["", "Standard profile"],
-              ...(onlineUser?.role === "Admin"
-                ? [["ja", "Receipt profile with sensitive data (admin)"]]
+              ...(keepsBooks(onlineUser?.role)
+                ? [["ja", "Receipt profile with sensitive data"]]
                 : []),
             ]) +
             field(
@@ -3926,7 +3952,7 @@ function yearSetup() {
     pageHead(
       "Fiscal years",
       "Choose the fiscal year for your cashbook.",
-      onlineUser.role === "Admin" ? yearForm() : "",
+      keepsBooks(onlineUser.role) ? yearForm() : "",
     ) +
     (years.length
       ? panel(
@@ -3943,7 +3969,7 @@ function yearSetup() {
                 " – " +
                 dat(y.Ends) +
                 "</span>" +
-                (onlineUser.role === "Admin" && !y.Closed
+                (keepsBooks(onlineUser.role) && !y.Closed
                   ? '<button type="button" class="secondary" data-year-edit="' +
                     esc(y.ID) +
                     '" aria-haspopup="dialog" aria-label="Edit fiscal year ' +
@@ -3955,14 +3981,14 @@ function yearSetup() {
             .join(""),
         )
       : "") +
-    (onlineUser.role !== "Admin" && !years.length
+    (!keepsBooks(onlineUser.role) && !years.length
       ? "<p>You have no assigned workspaces in a fiscal year yet.</p>"
       : "") +
     (old.length
       ? panel(
           "Existing workspaces",
           '<div class="actions"><button type="button" class="secondary" data-year="unassigned">Open unassigned workspaces</button>' +
-            (onlineUser.role === "Admin" && years.length
+            (keepsBooks(onlineUser.role) && years.length
               ? popupForm(
                   "assign-year",
                   "Assign fiscal year",
@@ -4201,7 +4227,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
   });
 }
 function closingControls() {
-  if (offlineEnabled || s.role !== "Admin") return "";
+  if (offlineEnabled || !keepsBooks(s.role)) return "";
   const year = s.event.General && !!s.event.Year;
   if (!year && s.yearClosed) return "";
   const name = year ? verbatim(fiscalYear().Name) : namedText(s.event);
@@ -4266,7 +4292,7 @@ function closingControls() {
   );
 }
 function eventAdminButtons(event) {
-  return onlineUser?.role === "Admin" && !event.Closed && !event.General
+  return keepsBooks(onlineUser?.role) && !event.Closed && !event.General
     ? '<button type="button" class="secondary" aria-haspopup="dialog" data-event-edit="' +
         esc(event.ID) +
         '">Edit</button><button type="button" class="secondary" aria-haspopup="dialog" data-event-cleanup="' +
@@ -4275,7 +4301,7 @@ function eventAdminButtons(event) {
     : "";
 }
 function eventListRow(e) {
-  const book = !e.Closed && ["Admin", "Write"].includes(onlineUser.role);
+  const book = !e.Closed && keepsBooks(onlineUser.role);
   const date = dat(e.Starts) + (e.Ends === e.Starts ? "" : " – " + dat(e.Ends));
   const result = e.ReceiptsCents - e.PaidCents - e.OutstandingCents;
   const resultClass = result < 0 ? "deficit" : result > 0 ? "surplus" : "";
@@ -4326,7 +4352,7 @@ async function showEventsOfYear() {
       fiscalYear()
         ? "Fiscal year " + verbatim(fiscalYear().Name)
         : "Existing workspaces",
-      fiscalYear() && !fiscalYear().Closed && onlineUser.role === "Admin"
+      fiscalYear() && !fiscalYear().Closed && keepsBooks(onlineUser.role)
         ? eventForm()
         : "",
     ) +
@@ -4729,10 +4755,21 @@ function shell() {
   const expanded =
     document.querySelector("#admin-navigation")?.open ||
     sectionOf(page) === "Verwaltung";
-  nav.innerHTML = navigation(
+  const current =
     isOnlineEventPage() || (page === "Vorlagen" && s && !s.event.General)
       ? "Veranstaltungen"
-      : page,
+      : page;
+  const bar = document.querySelector("#tabbar");
+  bar.hidden = !active;
+  document.querySelector("#tab-pages").innerHTML = active
+    ? quickNavigation(current, quickRecordChoices().length > 0)
+    : "";
+  // "More" shows where the page is when none of the quick pages holds it.
+  document
+    .querySelector("#menu-toggle")
+    .classList.toggle("tab-elsewhere", active && !quickPages.includes(sectionOf(current)));
+  nav.innerHTML = navigation(
+    current,
     who?.user,
     who?.role,
     active,
@@ -4796,7 +4833,7 @@ function shell() {
   if (picker.querySelector("[name=workspace]"))
     picker.querySelector("[name=workspace]").value = preferredEvent;
   paintConnection();
-  document.querySelector("#menu-toggle").innerHTML = icon("Menu");
+  document.querySelector("#menu-toggle").innerHTML = moreLabel();
   document.querySelector("#content").dataset.module = sectionOf(page);
 }
 function onlineView() {
@@ -4820,7 +4857,7 @@ function onlineView() {
         "Your workspace",
         "No workspace has been assigned yet.",
       ) +
-      (onlineUser.role === "Admin"
+      (keepsBooks(onlineUser.role)
         ? route("Verwaltung", "Create workspace", "primary", "Plus")
         : "<p>An administrator can assign you an event or a cashbook.</p>")
     );
@@ -4930,9 +4967,11 @@ let closingReturn = null;
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
-  // Templates belong to a workspace an administrator can still change.
+  // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   document.body.classList.toggle("auth-screen", !s && !logged);
+  // A session that ends while More is open must not leave its overlay above sign-in.
+  if (!s && !logged) closeMenu();
   notice.textContent = "";
   state.textContent = "";
   shell();
@@ -4956,7 +4995,7 @@ function show() {
     !offlineEnabled &&
     logged &&
     page === "Feuerwehrkonten" &&
-    onlineUser.role === "Admin"
+    canOpenConsole(page, onlineUser.role)
   ) {
     const host = document.createElement("div");
     article.replaceChildren(host);
@@ -5099,7 +5138,7 @@ function show() {
               "CalendarDays",
             ) +
             eventAdminButtons(s.event) +
-            (s.role === "Admin" ? copyForm() : "") +
+            (keepsBooks(s.role) ? copyForm() : "") +
             "</div>"
           : "")
       : pageHead(
@@ -5156,7 +5195,7 @@ function show() {
           : !offlineEnabled &&
               page === "Zahlungen" &&
               rows().some((r) => r.Kind === "donation") &&
-              s.role === "Admin"
+              keepsBooks(s.role)
             ? "<details><summary>Donation reporting data</summary>" +
               donationPanel() +
               "</details>"
@@ -5790,11 +5829,11 @@ async function submit(f) {
     const target = "dispatch:" + vals.original,
       existing = rows().find((r) => r.ID === target);
     if (
-      s.role !== "Admin" ||
+      !keepsBooks(s.role) ||
       vals.evidence.trim().length < 3 ||
       (!existing && vals.delivery === "Vermerk aufgehoben")
     )
-      throw Error("Enter a valid handover status and supporting evidence using an administrator account.");
+      throw Error("Enter a valid handover status and supporting evidence.");
     const original = rows().find(
       (r) => r.ID === vals.original && r.Kind === "original",
     );
@@ -5813,8 +5852,7 @@ async function submit(f) {
     );
   }
   if (id === "importRow") {
-    if (s.role !== "Admin")
-      throw Error("An administrator must approve the import.");
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
     if (vals.ix === "" || !["income", "expense"].includes(vals.kind))
       throw Error("Select a source row and verify its booking type.");
     const r = imported[Number(vals.ix)];
@@ -6023,8 +6061,6 @@ async function submit(f) {
       throw Error("Confirm the unit and product range before approval.");
     if (kind === "cashback" && !d.Fields?.provider?.trim())
       throw Error("Specify the terminal.");
-    if (kind === "organization" && s.role !== "Admin")
-      throw Error("Administrator access required.");
     if (kind === "count" && d.Status === "Bestätigt")
       d.Fields = {
         ...d.Fields,
@@ -6377,7 +6413,6 @@ document.addEventListener("change", (e) => {
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
     if (current.elements.field_countMode) updateCountOptions(current);
-    loadSponsorChoices(current);
     for (const input of current.elements) {
       if (!input.name || !values.has(input.name) || input.name === "type" ||
           ["hidden", "file", "password", "radio"].includes(input.type)) continue;
@@ -6399,6 +6434,15 @@ document.addEventListener("change", (e) => {
 document.addEventListener("click", (e) => {
   const disclosure = document.querySelector("#fiscal-switch[open]");
   if (disclosure && !disclosure.contains(e.target)) disclosure.open = false;
+  // A tap beside the open sidebar closes it and does nothing else.
+  if (
+    document.body.classList.contains("menu-open") &&
+    document.querySelector("#menu-toggle").getClientRects().length &&
+    !e.target.closest("#sidebar, #tabbar, dialog")
+  ) {
+    closeMenu();
+    return;
+  }
   const b = e.target.closest("button, a[data-page]");
   const pageLink = b instanceof HTMLAnchorElement;
   if (pageLink) {
@@ -6720,7 +6764,10 @@ document.addEventListener("click", (e) => {
     if (b.dataset.page === "Einrichtung")
       destination = page === "Verwaltung" ? "Übersicht" : page;
     const requested = b.dataset.page;
-    const sidebar = !!b.closest("#sidebar");
+    // The quick navigation holds pages of the sidebar and leads where it does.
+    const sidebar = !!b.closest("#sidebar, #tabbar");
+    // The bar is drawn anew with the page; focus goes to the page as from the home link.
+    const toContent = pageLink || !!b.closest("#tabbar");
     const target =
       !offlineEnabled && sidebar && requested === "Veranstaltungen"
         ? "Veranstaltungsliste"
@@ -6751,7 +6798,7 @@ document.addEventListener("click", (e) => {
         window.scrollTo(0, prior.scroll);
         const row = prior.row && article.querySelector('[data-booking-detail="' + CSS.escape(prior.row) + '"]');
         (row || article).focus({preventScroll: true});
-      } else if (pageLink) article.focus();
+      } else if (toContent) article.focus();
     });
     return;
   }
@@ -6970,6 +7017,13 @@ document.addEventListener("click", (e) => {
         return;
       case "focusEntry":
         openRecord(b);
+        return;
+      case "quickRecord":
+        closeMenu();
+        openQuickRecord(b);
+        return;
+      case "quickKind":
+        await quickRecord(b);
         return;
       case "docConfirm":
       case "docCancel": {
@@ -7367,12 +7421,31 @@ if (topbar && "ResizeObserver" in window)
     ),
   ).observe(topbar);
 
+// On phones the quick navigation sits at the bottom and the sidebar opens above
+// it; the page keeps room for both.
+const quickBar = document.querySelector("#tabbar");
+if ("ResizeObserver" in window)
+  new ResizeObserver(() =>
+    document.documentElement.style.setProperty(
+      "--tabbar-height",
+      quickBar.getBoundingClientRect().height + "px",
+    ),
+  ).observe(quickBar);
+function closeMenu() {
+  document.body.classList.remove("menu-open");
+  document.querySelector("#menu-toggle").setAttribute("aria-expanded", "false");
+}
+
 document.querySelector("#menu-toggle").addEventListener("click", () => {
   const open = document.body.classList.toggle("menu-open");
   document
     .querySelector("#menu-toggle")
     .setAttribute("aria-expanded", String(open));
-  if (open) document.querySelector("#sidebar a[href], #sidebar summary, #sidebar button")?.focus();
+  // The first entry that shows: on phones the sidebar leaves out what the quick navigation holds.
+  if (open)
+    [...document.querySelectorAll("#sidebar a[href], #sidebar summary, #sidebar button")]
+      .find((control) => control.getClientRects().length)
+      ?.focus();
 });
 document.addEventListener("keydown", (e) => {
   const switcher = document.querySelector("#fiscal-switch[open]");

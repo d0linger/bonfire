@@ -23,13 +23,13 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 	defer tx.Rollback(ctx)
 	// Coordinate the removal of access grants with account changes, snapshot
 	// creation and financial writes (including postponed device submissions).
-	if err = requireSession(ctx, tx, r, true); err != nil {
+	if err = requireBookkeeper(ctx, tx, r); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	user, err := accountManager(ctx, tx, r, true)
+	user, err := bookkeeper(ctx, tx, r, true)
 	if err != nil {
 		return nil, err
 	}

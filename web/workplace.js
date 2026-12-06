@@ -33,6 +33,7 @@ import {
   ArrowDown,
   ArrowUp,
   TriangleAlert,
+  ArrowLeftRight,
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
@@ -84,6 +85,7 @@ const shapes = {
   ArrowDown,
   ArrowUp,
   TriangleAlert,
+  ArrowLeftRight,
 };
 export function icon(name) {
   return (
@@ -188,9 +190,14 @@ export const consolePages = [
   ["Audit-Log", "FileText"],
   ["Systemstatus", "Activity"],
 ];
+// Admin and Write keep the books of every workspace; users, backups, the
+// system status and the protected reasons of decisions stay with Admin.
+export const keepsBooks = (role) => role === "Admin" || role === "Write";
 export const canOpenConsole = (p, role) =>
   consolePages.some(([key]) => key === p) &&
-  (role === "Admin" || (["Write", "Read"].includes(role) && ["Audit-Log", "Wallet list"].includes(p)));
+  (role === "Admin" ||
+    (keepsBooks(role) && p === "Feuerwehrkonten") ||
+    (["Write", "Read"].includes(role) && ["Audit-Log", "Wallet list"].includes(p)));
 export const sectionOf = (p) =>
   p === "Geschäftsjahre" ||
   p === "Prüfprotokoll" ||
@@ -291,6 +298,36 @@ export function navigation(
     "</div>"
   );
 }
+// The pages the quick navigation at the bottom of a phone holds; the sidebar
+// opens above it with the rest.
+export const quickPages = ["Übersicht", "Journal", "Veranstaltungen"];
+const tabIcon = (name) => '<span class="tab-icon">' + icon(name) + "</span>";
+export function quickNavigation(page, record) {
+  const tab = ([p, t, i]) =>
+    '<button type="button" data-page="' +
+    p +
+    '"' +
+    (sectionOf(page) === p ? ' aria-current="page"' : "") +
+    ">" +
+    tabIcon(i) +
+    "<span>" +
+    t +
+    "</span></button>";
+  const [overview, cashbook, events] = quickPages.map((key) =>
+    modules.find(([p]) => p === key),
+  );
+  return (
+    tab(overview) +
+    tab(cashbook) +
+    (record
+      ? '<button type="button" class="tab-record" data-act="quickRecord" aria-haspopup="dialog">' +
+        tabIcon("Plus") +
+        "<span>Record</span></button>"
+      : "") +
+    tab(events)
+  );
+}
+export const moreLabel = () => tabIcon("Menu") + "<span>More</span>";
 export const tabs = (list, page) =>
   '<div class="tabs" aria-label="Sections">' +
   list

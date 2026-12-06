@@ -19,3 +19,10 @@ func canonicalRole(value string) string {
 		return value
 	}
 }
+
+// keepsBooks reports whether a role keeps the books. Admin and Write accounts
+// work in every workspace: they record, approve, close and reopen, and set up
+// fiscal years, events and fire brigade accounts. Users and their grants,
+// backups, the system status, the audit log of the installation and the
+// protected reasons of decisions stay with the Admin role.
+func keepsBooks(role string) bool { return role == roleAdmin || role == roleWrite }
