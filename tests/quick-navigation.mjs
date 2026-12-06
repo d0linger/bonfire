@@ -16,6 +16,9 @@ const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
 const festival = await call("events", { Name: "Practice fair " + randomUUID().slice(0, 8), Year: year.ID, Starts: day, Ends: day });
 const reader = "reader-" + randomUUID(), readerPassword = randomUUID();
 await api("users", admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });
+// The Write account has a grant for the fair only; it keeps the books of the general cashbook all the same.
+const writer = "writer-" + randomUUID(), writerPassword = randomUUID();
+await api("users", admin, { Name: writer, Password: writerPassword, Role: "Write", Event: festival.ID });
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const tabs = (page) => page.locator("#tabbar button").evaluateAll((all) => all.map((b) => b.textContent.trim()));
@@ -163,6 +166,33 @@ try {
     await context.close();
   }
 
+  // A Write account records in the general cashbook what an administrator records there.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await signIn(page, writer, writerPassword);
+    assert.deepEqual(await tabs(page), ["Overview", "Cashbook", "Record", "Events", "More"]);
+    await page.locator("#tabbar").getByRole("button", { name: "Cashbook", exact: true }).click();
+    await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
+    await page.locator("#tabbar").getByRole("button", { name: "Record", exact: true }).click();
+    const chooser = page.getByRole("dialog", { name: "Record" });
+    await chooser.waitFor();
+    assert.match(await chooser.locator(".booking-target").innerText(), /General cashbook/);
+    assert.deepEqual(await chooser.locator(".quick-record strong").allInnerTexts(), [
+      "Record transaction",
+      "Record donation",
+      "Record paper receipt",
+      "Internal transfer",
+    ]);
+    await page.keyboard.press("Escape");
+    await chooser.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
   // An account that only reads has nothing to record: four entries, no Record.
   const context = await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
@@ -179,7 +209,7 @@ try {
   assert.equal(await page.evaluate(() => document.body.classList.contains("menu-open")), false);
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"), "false");
   await context.close();
-  console.log("PASS quick navigation on phones: main pages, Record by role and workspace, More sheet");
+  console.log("PASS quick navigation on phones: main pages, Record by role and workspace (Admin, Write, Read), More sheet");
 } finally {
   await browser.close();
 }

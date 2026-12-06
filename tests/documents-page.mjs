@@ -732,11 +732,11 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.id), "original-search");
   await search.fill("");
 
-  // A write account drafts a donation receipt and issues invoices; issuing a
-  // receipt, the donation originals and the templates are the administrator's.
-  const cashier = "k-" + randomUUID().slice(0, 12),
+  // A read account downloads a donation receipt but issues nothing; the donor's
+  // details stay on the server, which gives them to Admin and Write accounts.
+  const cashier = "p-" + randomUUID().slice(0, 12),
     cashierPassword = randomUUID();
-  await api("users", admin, { Name: cashier, Role: "Write", Password: cashierPassword, Event: event.ID });
+  await api("users", admin, { Name: cashier, Role: "Read", Password: cashierPassword, Event: event.ID });
   const desk = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const signedIn = await desk.request.post(url.origin + "/api/login", { headers: { Authorization: basic(cashier, cashierPassword) } });
   assert.equal(signedIn.status(), 200);
@@ -747,9 +747,9 @@ try {
   await view.locator("#documents .doc-tile", { has: view.locator('[name="doc"][value="receipt"]') }).click();
   await view.locator('#documents #doc-fields [name="donation"]').selectOption(collection.Target);
   const deskActions = view.locator("#doc-actions");
-  await deskActions.getByText("Only an administrator can issue a donation receipt.").waitFor();
-  assert.ok(await deskActions.getByRole("button", { name: "Issue original" }).isDisabled());
-  assert.ok(await deskActions.getByRole("button", { name: "Draft as PDF" }).isEnabled());
+  await deskActions.getByRole("button", { name: "Download PDF" }).waitFor();
+  assert.ok(await deskActions.getByRole("button", { name: "Download PDF" }).isEnabled());
+  assert.equal(await deskActions.getByRole("button", { name: "Issue original" }).count(), 0);
   const deskRows = view.locator(".originals tbody tr");
   const donationRow = deskRows.filter({ hasText: "Donation receipt" }).first(),
     invoiceRow = deskRows.filter({ hasText: "Sponsorship invoice" }).first();
@@ -758,7 +758,8 @@ try {
   // the list names the contact, and the preview does not show the document.
   const lockedReceipt = (await post(path, {})).entries.find((r) => r.Kind === "original" && r.Data.Number === number + 5);
   assert.ok(!lockedReceipt.Data.Note.includes("Erika") && !lockedReceipt.Data.PDF && !lockedReceipt.Data.DOCX);
-  // The write account's own session receives neither the receipt nor its correction.
+  // The read account's own session receives the receipt and its correction, but
+  // neither their files nor the donor's name, and no contact's birth date.
   const received = await desk.request.post(url.origin + "/api/" + path, { data: {} });
   assert.equal(received.status(), 200);
   const receipts = (await received.json()).entries.filter(
@@ -782,7 +783,7 @@ try {
   await page.getByRole("heading", { name: "Templates", exact: true }).waitFor();
   await audit("templates, dark");
   assert.deepEqual(errors, []);
-  console.log("PASS Documents page: choice, preview, letters archive, issued and corrected original, search, template draft and approval, donation receipt on the approved LFK form, a booking's dialog asking again, the limits of a write account, accessibility in both schemes.");
+  console.log("PASS Documents page: choice, preview, letters archive, issued and corrected original, search, template draft and approval, donation receipt on the approved LFK form, a booking's dialog asking again, the limits of a read account, accessibility in both schemes.");
 } finally {
   await browser.close();
 }

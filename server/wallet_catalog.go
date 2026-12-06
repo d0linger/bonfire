@@ -129,7 +129,7 @@ func listCatalogWallets(ctx context.Context, tx pgx.Tx, user, role, eventID stri
 		}
 		var allowed bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM events e WHERE id=$1 AND NOT general_ledger AND
-			($2='Admin' OR EXISTS(SELECT FROM grants_event g WHERE g.event=e.id AND g.username=$3)))`, eventID, role, user).Scan(&allowed)
+			($2 IN ('Admin','Write') OR EXISTS(SELECT FROM grants_event g WHERE g.event=e.id AND g.username=$3)))`, eventID, role, user).Scan(&allowed)
 		if err != nil {
 			return nil, err
 		}

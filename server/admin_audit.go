@@ -186,7 +186,13 @@ const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), 
    WHERE starts_with(a.action,prefix || ' ')
  ) management ON true
  LEFT JOIN accounts actor ON actor.id=audit_stored_actor_id(a.username)
- WHERE ($1='Admin' OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
+ -- Write keeps the books of every workspace: it sees their rows and those of
+ -- fiscal years, fire brigade accounts and the wallet list, but not sign-ins,
+ -- accounts or backups of the installation.
+ WHERE ($1='Admin' OR ($1='Write' AND (a.event IS NOT NULL OR y.id IS NOT NULL
+   OR a.entity_type IN ('fire_accounts','fire_account_links','wallet_catalog')
+   OR (a.entity_type IS NULL AND a.action IN ('Feuerwehrkonto gepflegt','Wallet created','Wallet updated','Wallet retired'))))
+   OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
  AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
  AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5) OR lower($5) IN (lower(actor.login),lower(actor.display),lower(actor.label)))
  AND ($6='' OR a.at >= (nullif($6,'')::date::timestamp AT TIME ZONE 'Europe/Vienna'))

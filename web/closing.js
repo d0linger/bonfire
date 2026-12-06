@@ -1,7 +1,7 @@
 import { closure } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
 import { eur } from "./domain.js";
-import { dat, esc, icon, named, openingState, route, own } from "./workplace.js";
+import { dat, esc, icon, keepsBooks, named, openingState, route, own } from "./workplace.js";
 
 const amount = (cents, missing = "Pending") =>
   cents == null ? '<span class="unknown">' + missing + "</span>" : esc(eur(cents));
@@ -74,7 +74,7 @@ export function closingChecklist(s, entries, year, selected, writable, admin) {
 }
 
 export function closingIssues(issues, event, spaces, role) {
-  if (!issues.length) return "<p>" + (event.General && event.Year && role !== "Admin" ? "Workspace checks passed. An administrator checks the full fiscal year before closing." : "Current closing checks passed.") + "</p>";
+  if (!issues.length) return "<p>" + (event.General && event.Year && !keepsBooks(role) ? "Workspace checks passed. An account with write access checks the full fiscal year before closing." : "Current closing checks passed.") + "</p>";
   const destinations = {
     documents: ["Dokumente", "Open documents"], wallets: ["Geldtaschen", "Open wallets"],
     payments: [event.General ? "Journal" : "Zahlungen", "Review payments"],

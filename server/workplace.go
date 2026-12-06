@@ -28,7 +28,7 @@ func (a *app) workplace(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	defer tx.Rollback(ctx)
 	var e event
 	err = tx.QueryRow(ctx, `SELECT id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,'') FROM events
- WHERE id=$1 AND ($2='Admin' OR EXISTS(SELECT 1 FROM grants_event WHERE event=$1 AND username=$3))`, id, role, user).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
+ WHERE id=$1 AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event WHERE event=$1 AND username=$3))`, id, role, user).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, problem{403, "You have no access to this workspace."}
 	}

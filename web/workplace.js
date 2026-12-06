@@ -190,9 +190,14 @@ export const consolePages = [
   ["Audit-Log", "FileText"],
   ["Systemstatus", "Activity"],
 ];
+// Admin and Write keep the books of every workspace; users, backups, the
+// system status and the protected reasons of decisions stay with Admin.
+export const keepsBooks = (role) => role === "Admin" || role === "Write";
 export const canOpenConsole = (p, role) =>
   consolePages.some(([key]) => key === p) &&
-  (role === "Admin" || (["Write", "Read"].includes(role) && ["Audit-Log", "Wallet list"].includes(p)));
+  (role === "Admin" ||
+    (keepsBooks(role) && p === "Feuerwehrkonten") ||
+    (["Write", "Read"].includes(role) && ["Audit-Log", "Wallet list"].includes(p)));
 export const sectionOf = (p) =>
   p === "Geschäftsjahre" ||
   p === "Prüfprotokoll" ||

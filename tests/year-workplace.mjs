@@ -531,20 +531,26 @@ try {
   await writer
     .locator("#login button[type=submit], #login button:not([type])")
     .click();
+  // Every fiscal year is open to Write. The year the session starts in depends on
+  // the date and on other suites, so the writer picks each year itself.
+  const writerYear = async (id) => {
+    await writer.locator("#sidebar #fiscal-switch summary").click();
+    await writer.locator('#fiscal-switch button[data-fiscal="' + id + '"]').click();
+    await writer.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  };
+  // Write keeps the books of every workspace, the general cashbook included:
+  // the one of 2047 is open again, the one of the event's year is closed.
+  await writerYear(yearB);
   await writer
     .locator("nav")
     .getByRole("button", { name: "Cashbook", exact: true })
     .click();
+  await writer.getByRole("button", { name: "Record transaction" }).waitFor();
+  await writerYear(yearA);
   await writer
-    .getByText(
-      "No general cashbook is available for this workspace.",
-    )
-    .waitFor();
-  assert.equal(
-    await writer.getByRole("button", { name: "Record transaction" }).count(),
-    0,
-  );
-  await writer.getByRole("button", { name: "Open events" }).click();
+    .locator("nav")
+    .getByRole("button", { name: "Events", exact: true })
+    .click();
   await writer.getByRole("button", { name: eventName, exact: true }).click();
   await writer
     .getByRole("button", { name: "Open event transactions" })
@@ -559,7 +565,7 @@ try {
   );
   await restricted.close();
   console.log(
-    "PASS Getrennte Kassenbuch- und Veranstaltungsbuchungen, explizite Veranstaltungswahl bei eingeschränkten Schreibrechten, Jahreswechsel, Verbindungsabbruch und mobile Ansicht.",
+    "PASS Getrennte Kassenbuch- und Veranstaltungsbuchungen, explizite Veranstaltungswahl mit Schreibrecht in allen Arbeitsbereichen, Jahreswechsel, Verbindungsabbruch und mobile Ansicht.",
   );
 } finally {
   await browser.close();

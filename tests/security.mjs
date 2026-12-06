@@ -27,7 +27,8 @@ const user = "k-" + randomUUID().slice(0, 10),
 await post(
   "users",
   { Authorization: admin },
-  { Name: user, Role: "Write", Password: pw, Event: e.ID },
+  // Admin and Write may open donor data; a read account may not.
+  { Name: user, Role: "Read", Password: pw, Event: e.ID },
 );
 const cred = { Authorization: basic(user, pw) };
 const login = await post("login", cred, {});

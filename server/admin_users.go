@@ -43,23 +43,34 @@ func (a *app) verifyAdminProof(ctx context.Context, tx pgx.Tx, r *http.Request, 
 // Admin role when admin is set, before it can queue for the installation lock.
 // It takes no row locks. Handlers re-validate the caller under the lock.
 func requireSession(ctx context.Context, tx pgx.Tx, r *http.Request, admin bool) error {
+	role, err := sessionRole(ctx, tx, r)
+	if err == nil && admin && role != roleAdmin {
+		err = problem{403, "Administrator access is required."}
+	}
+	return err
+}
+
+// requireBookkeeper is requireSession for what Admin and Write accounts share.
+func requireBookkeeper(ctx context.Context, tx pgx.Tx, r *http.Request) error {
+	role, err := sessionRole(ctx, tx, r)
+	if err == nil && !keepsBooks(role) {
+		err = problem{403, "Write access is required."}
+	}
+	return err
+}
+
+func sessionRole(ctx context.Context, tx pgx.Tx, r *http.Request) (string, error) {
 	c, err := r.Cookie("bonfire_session")
 	if err != nil || c.Value == "" {
-		return problem{401, "Sign in to continue."}
+		return "", problem{401, "Sign in to continue."}
 	}
 	var role string
 	err = tx.QueryRow(ctx, `SELECT u.role FROM sessions s JOIN users u ON u.name=s.username
 		WHERE s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required`, hash(c.Value)).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return problem{401, "Your session has expired."}
+		return "", problem{401, "Your session has expired."}
 	}
-	if err != nil {
-		return err
-	}
-	if admin && role != roleAdmin {
-		return problem{403, "Administrator access is required."}
-	}
-	return nil
+	return role, err
 }
 
 // basicProof is a Basic caller verified before the lock: the password digest
@@ -71,15 +82,16 @@ type basicProof struct {
 }
 
 // Account changes take this installation lock before they revoke credentials.
-// Check the admitted credentials again before changing fiscal structure.
-func (a *app) fiscalAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, proof basicProof) (string, error) {
+// Check the admitted credentials again before changing fiscal structure, which
+// Admin and Write accounts may do.
+func fiscalBookkeeper(ctx context.Context, tx pgx.Tx, r *http.Request, proof basicProof) (string, error) {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return "", err
 	}
 	if proof.name != "" {
-		return a.authenticatedAdministrator(ctx, tx, r, proof, "", "")
+		return basicActor(ctx, tx, proof, roleAdmin, roleWrite)
 	}
-	return accountManager(ctx, tx, r, true)
+	return bookkeeper(ctx, tx, r, true)
 }
 
 // basicAdministrator verifies legacy Basic credentials once, before the
@@ -108,21 +120,27 @@ func (a *app) basicAdministrator(ctx context.Context, r *http.Request) (basicPro
 // against, so a password or second-factor change in between voids the proof.
 func (a *app) authenticatedAdministrator(ctx context.Context, tx pgx.Tx, r *http.Request, basic basicProof, password, code string) (string, error) {
 	if _, _, ok := r.BasicAuth(); ok {
-		var actor string
-		err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND password=$2 AND account_revision=$3 AND active AND role='Admin' AND NOT password_change_required FOR UPDATE", basic.name, basic.digest, basic.revision).Scan(&actor)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", problem{401, "Sign-in failed."}
-		}
-		if err != nil {
-			return "", err
-		}
-		return actor, setAuditActor(ctx, tx, actor)
+		return basicActor(ctx, tx, basic, roleAdmin)
 	}
 	name, err := accountManager(ctx, tx, r, true)
 	if err != nil {
 		return "", err
 	}
 	return name, a.verifyAdminProof(ctx, tx, r, password, code)
+}
+
+// basicActor locks the account a Basic proof was verified for, provided it is
+// unchanged since and still holds one of the given roles.
+func basicActor(ctx context.Context, tx pgx.Tx, basic basicProof, roles ...string) (string, error) {
+	var actor string
+	err := tx.QueryRow(ctx, "SELECT name FROM users WHERE name=$1 AND password=$2 AND account_revision=$3 AND active AND role=ANY($4) AND NOT password_change_required FOR UPDATE", basic.name, basic.digest, basic.revision, roles).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", problem{401, "Sign-in failed."}
+	}
+	if err != nil {
+		return "", err
+	}
+	return actor, setAuditActor(ctx, tx, actor)
 }
 
 // lockLiveSession locks the caller's session row (FOR SHARE or FOR UPDATE)
@@ -150,35 +168,57 @@ func lockLiveSession(ctx context.Context, tx pgx.Tx, digest []byte, user, streng
 }
 
 func accountManager(ctx context.Context, tx pgx.Tx, r *http.Request, write bool) (string, error) {
-	c, err := r.Cookie("bonfire_session")
-	if err != nil || c.Value == "" {
-		return "", problem{401, "Sign in to continue."}
-	}
-	query := "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required"
-	if write {
-		query += " FOR UPDATE OF u"
-	}
-	var name, role string
-	err = tx.QueryRow(ctx, query, hash(c.Value)).Scan(&name, &role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", problem{401, "Your session has expired."}
-	}
+	name, role, err := sessionAccount(ctx, tx, r, write)
 	if err != nil {
 		return "", err
-	}
-	if write {
-		_, valid, err := lockLiveSession(ctx, tx, hash(c.Value), name, "SHARE")
-		if err != nil {
-			return "", err
-		}
-		if !valid {
-			return "", problem{401, "Session expired."}
-		}
 	}
 	if role != roleAdmin {
 		return "", problem{403, "Administrator access is required to manage users."}
 	}
 	return name, setAuditActor(ctx, tx, name)
+}
+
+// bookkeeper is accountManager for what Admin and Write accounts share.
+func bookkeeper(ctx context.Context, tx pgx.Tx, r *http.Request, write bool) (string, error) {
+	name, role, err := sessionAccount(ctx, tx, r, write)
+	if err != nil {
+		return "", err
+	}
+	if !keepsBooks(role) {
+		return "", problem{403, "Write access is required."}
+	}
+	return name, setAuditActor(ctx, tx, name)
+}
+
+// sessionAccount returns the account and role of the caller's live session.
+// With write set it locks the account row and holds the session against a
+// concurrent revocation until the transaction ends.
+func sessionAccount(ctx context.Context, tx pgx.Tx, r *http.Request, write bool) (name, role string, err error) {
+	c, err := r.Cookie("bonfire_session")
+	if err != nil || c.Value == "" {
+		return "", "", problem{401, "Sign in to continue."}
+	}
+	query := "SELECT u.name,u.role FROM sessions s JOIN users u ON u.name=s.username WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required"
+	if write {
+		query += " FOR UPDATE OF u"
+	}
+	err = tx.QueryRow(ctx, query, hash(c.Value)).Scan(&name, &role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", problem{401, "Your session has expired."}
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if write {
+		_, valid, err := lockLiveSession(ctx, tx, hash(c.Value), name, "SHARE")
+		if err != nil {
+			return "", "", err
+		}
+		if !valid {
+			return "", "", problem{401, "Session expired."}
+		}
+	}
+	return name, role, nil
 }
 
 func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
