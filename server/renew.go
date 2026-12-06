@@ -33,6 +33,9 @@ func (a *app) renew(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
 		return nil, err
 	}
+	if role, err = lockedRole(ctx, tx, name); err != nil {
+		return nil, err
+	}
 	var event, state string
 	var digest []byte
 	err = tx.QueryRow(ctx, `SELECT e.id::text,d.secret,d.incident_state FROM devices d JOIN events e ON e.id=d.event WHERE d.id=$1 AND d.username=$2 AND NOT e.closed AND NOT d.sealed AND d.incident_state IN ('','returning') AND ($3 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=d.username)) FOR UPDATE OF e,d`, q.Device, name, role).Scan(&event, &digest, &state)

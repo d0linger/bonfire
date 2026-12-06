@@ -460,6 +460,9 @@ func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
 		return nil, err
 	}
+	if role, err = lockedRole(ctx, tx, name); err != nil {
+		return nil, err
+	}
 	var e event
 	err = tx.QueryRow(ctx, "SELECT id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,'') FROM events WHERE id=$1 AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event WHERE event=$1 AND username=$3)) FOR UPDATE", in.Event, role, name).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
 	if err != nil || e.Closed {
@@ -479,6 +482,18 @@ func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		return nil, err
 	}
 	return map[string]any{"device": id, "user": name, "role": role, "event": e, "token": token, "first": block * 1000, "limit": block*1000 + capacity - 1, "paperLimit": block*1000 + 999, "expires": expiry, "donorAccess": in.Donor}, tx.Commit(ctx)
+}
+
+// lockedRole reads the account's role again once the caller holds the
+// installation lock. Account changes take that lock exclusively, so a role
+// change or deactivation committed while the request waited applies to it.
+func lockedRole(ctx context.Context, tx pgx.Tx, name string) (string, error) {
+	var role string
+	err := tx.QueryRow(ctx, "SELECT role FROM users WHERE name=$1 AND active AND NOT password_change_required", name).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", problem{401, "Sign-in failed."}
+	}
+	return role, err
 }
 func audit(ctx context.Context, tx pgx.Tx, event, user, act, subject string) error {
 	_, err := tx.Exec(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1,$2,$3,$4)", event, user, act, subject)

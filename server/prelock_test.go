@@ -183,6 +183,56 @@ func TestOnlineWriteRechecksSessionAfterEventLock(t *testing.T) {
 	}
 }
 
+// A Write account demoted to Read while its device preparation waits for the
+// installation lock is checked as Read: without a grant it gets no device.
+func TestDevicePreparationRereadsRoleUnderLock(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	year, err := f.request(ctx, a.years, "/api/years", fiscalYear{Name: "Demotion year", Starts: "2088-01-01", Ends: "2088-12-31"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.(fiscalYear).ID)
+	writer, cookie := "demoted-"+secret()[:8], secret()
+	f.value("INSERT INTO users(name,password,role) VALUES($1,'synthetic','Write') RETURNING name", writer)
+	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(cookie), writer)
+	holder, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if _, err = holder.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = holder.Exec(ctx, "UPDATE users SET role='Read' WHERE name=$1", writer); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		raw, _ := json.Marshal(map[string]string{"Event": ledger, "Name": "Synthetic device"})
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/prepare", bytes.NewReader(raw))
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: cookie})
+		_, err := a.prepare(ctx, httptest.NewRecorder(), r)
+		done <- err
+	}()
+	// Authentication has read the role Write; the request now waits for the lock.
+	for i := 0; f.value("SELECT count(*)::text FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%pg_advisory_xact_lock_shared(751025)%'") == "0"; i++ {
+		if i > 200 {
+			t.Fatal("the device preparation never waited for the installation lock")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err = holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != (problem{403, "The event is locked or has not been assigned to you."}) {
+		t.Fatalf("a demoted account prepared a device with its former role: %v", err)
+	}
+	if f.value("SELECT count(*)::text FROM devices WHERE username=$1", writer) != "0" {
+		t.Fatal("a demoted account received a device")
+	}
+}
+
 // Administrative recovery removes standing passkeys; session revocation and
 // re-enabling keep them.
 func TestAdminRecoveryRemovesPasskeys(t *testing.T) {
