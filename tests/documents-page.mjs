@@ -758,7 +758,8 @@ try {
   // the list names the contact, and the preview does not show the document.
   const lockedReceipt = (await post(path, {})).entries.find((r) => r.Kind === "original" && r.Data.Number === number + 5);
   assert.ok(!lockedReceipt.Data.Note.includes("Erika") && !lockedReceipt.Data.PDF && !lockedReceipt.Data.DOCX);
-  // The read account's own session receives neither the receipt nor its correction.
+  // The read account's own session receives the receipt and its correction, but
+  // neither their files nor the donor's name, and no contact's birth date.
   const received = await desk.request.post(url.origin + "/api/" + path, { data: {} });
   assert.equal(received.status(), 200);
   const receipts = (await received.json()).entries.filter(
