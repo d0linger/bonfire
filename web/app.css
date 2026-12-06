@@ -2667,7 +2667,7 @@ body.auth-screen {
   .menu-open aside {
     display: flex;
   }
-  .menu-open::before {
+  body:not(.auth-screen).menu-open::before {
     content: "";
     position: fixed;
     z-index: 5;

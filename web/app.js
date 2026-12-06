@@ -5016,6 +5016,8 @@ function show() {
   // Templates belong to a workspace an administrator can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   document.body.classList.toggle("auth-screen", !s && !logged);
+  // A session that ends while More is open must not leave its overlay above sign-in.
+  if (!s && !logged) closeMenu();
   notice.textContent = "";
   state.textContent = "";
   shell();

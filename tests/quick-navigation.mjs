@@ -170,6 +170,14 @@ try {
   await signIn(page, reader, readerPassword);
   assert.deepEqual(await tabs(page), ["Overview", "Cashbook", "Events", "More"]);
   assert.equal(await sideways(page), false, "reader at 360px");
+  // A session that ends while More is open leaves sign-in free to use.
+  await page.locator("#menu-toggle").click();
+  await page.locator("#fiscal-switch summary").click();
+  await context.clearCookies();
+  await page.locator('[data-fiscal="' + year.ID + '"]').click();
+  await page.locator("#login [name=user]").click({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.body.classList.contains("menu-open")), false);
+  assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"), "false");
   await context.close();
   console.log("PASS quick navigation on phones: main pages, Record by role and workspace, More sheet");
 } finally {
