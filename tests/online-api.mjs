@@ -504,13 +504,14 @@ const transfer = make("transfer", "Wechselgeld intern", 75);
 Object.assign(transfer.Data, { Account: "Tresor", To: "Festkassa" });
 const outlay = make("outlay", "Privater Einkauf", 50);
 const observedBalance = make("actual", "Istbestand", 410);
+// Write enters the opening balance, which was an administrator's step before.
+await call(path, writeSession, { Ops: [make("opening", "Anfang", 0)] });
 await send({
   Ops: [
     transfer,
     outlay,
     make("expense", "Material", 40),
     make("refund", "Rückzahlung", 15),
-    make("opening", "Anfang", 0),
     observedBalance,
   ],
 });
