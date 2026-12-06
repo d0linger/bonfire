@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, api, basic, onlineClient } from "./local-api.mjs";
+import { openPage } from "./navigation.mjs";
 
 const cashier=await onlineClient();
 const day="2818-09-02";
@@ -39,10 +40,8 @@ try{
  await page.goto(base);
  await page.locator("#menu-toggle").click();
  await page.locator("#fiscal-switch summary").click();await page.locator('[data-fiscal="'+year.ID+'"]').click();
- const nav=page.locator('nav [data-page="Veranstaltungen"]');
- await nav.waitFor({state:"hidden"});
- await page.locator("#menu-toggle").click();
- await nav.click();await page.locator('[data-space="'+event.ID+'"]').click();
+ await page.locator("#sidebar").waitFor({state:"hidden"});
+ await openPage(page,"Events");await page.locator('[data-space="'+event.ID+'"]').click();
  await page.locator('.tabs [data-page="Geldtaschen"]').click();
  const walletRow=page.getByRole("row").filter({has:page.getByRole("rowheader",{name:"Blue wallet",exact:true})});
  const cells=await walletRow.getByRole("cell").allTextContents();
