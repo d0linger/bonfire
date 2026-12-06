@@ -143,7 +143,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
       '</summary><div class="ops-extra-fields"><label>Action<input name="action" maxlength="256" value="' +
       esc(filters.action) +
       '"></label>' +
-      '<label>User<input name="user" maxlength="256" value="' +
+      '<label>User<input name="user" maxlength="512" value="' +
       esc(filters.user) +
       '"></label><label><span id="audit-outcome-label">Outcome</span><select name="outcome" aria-labelledby="audit-outcome-label">' +
       option("", "All outcomes", filters.outcome) +
