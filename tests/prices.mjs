@@ -45,17 +45,21 @@ const resolved = {
   Unit: "2 cl",
   Fields: { ...base.Fields, unitReason: "Erfundene Portionsvorgabe geprüft" },
 };
-await send(desk, rec(1, 0, resolved), 403);
-const start = await send(lead, rec(1, 0, resolved));
+const reviewer = "r-" + randomUUID().slice(0, 10);
+await api("users", admin, { Name: reviewer, Password: pw, Role: "Read", Event: event.ID });
+const reader = await onlineClient(basic(reviewer, pw));
+await send(reader, rec(1, 0, resolved), 403);
+// Write keeps the books: it approves a price, and an administrator changes it later.
+const start = await send(desk, rec(1, 0, resolved));
 const version = start.priceHistory.at(-1).Version;
 await send(
-  desk,
+  reader,
   rec(1, 1, { ...resolved, Status: "Entwurf", Note: "Fremdänderung" }),
   403,
 );
 const next = await send(
   lead,
-  rec(2, 1, { ...resolved, Amount: 320, Note: "Neuer Preisstand" }),
+  rec(1, 1, { ...resolved, Amount: 320, Note: "Neuer Preisstand" }),
 );
 const old = pricesAt(next.entries, next.priceHistory, version).find(
   (x) => x.ID === item,

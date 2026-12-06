@@ -37,7 +37,7 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 		}
 		add("balances", err)
 	}
-	if d.Role != roleAdmin {
+	if !keepsBooks(d.Role) {
 		return issues, nil
 	}
 	var year string
@@ -84,8 +84,8 @@ func requireOpenYear(ctx context.Context, tx pgx.Tx, event string) error {
 // committing both closures in the same transaction.
 func yearForClosure(ctx context.Context, tx pgx.Tx, d device) (fiscalYear, error) {
 	var y fiscalYear
-	if !d.Online || d.Role != roleAdmin {
-		return y, problem{403, "Administrator access is required to close this fiscal year."}
+	if !d.Online || !keepsBooks(d.Role) {
+		return y, problem{403, "Write access is required to close this fiscal year."}
 	}
 	err := tx.QueryRow(ctx, `SELECT y.id::text,y.name,y.starts::text,y.ends::text,y.closed FROM fiscal_years y JOIN events e ON e.fiscal_year=y.id WHERE e.id=$1 AND e.general_ledger`, d.Event).Scan(&y.ID, &y.Name, &y.Starts, &y.Ends, &y.Closed)
 	if err == pgx.ErrNoRows {

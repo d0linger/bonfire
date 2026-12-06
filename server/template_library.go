@@ -13,7 +13,7 @@ func (a *app) templateLibrary(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = accountManager(ctx, tx, r, false); err != nil {
+	if _, err = bookkeeper(ctx, tx, r, false); err != nil {
 		return nil, err
 	}
 	id := r.URL.Query().Get("id")

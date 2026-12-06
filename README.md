@@ -120,8 +120,9 @@ with a Go server and PostgreSQL.
 
 **Accounts, audit and operations**
 
-- Roles **Admin**, **Write** and **Read**, assigned per workspace; two cashiers
-  can work at the same time with separate accounts and sessions.
+- Roles **Admin**, **Write** and **Read**; Read is granted per workspace, Admin
+  and Write keep the books of every workspace. Two cashiers can work at the
+  same time with separate accounts and sessions.
 - Password, authenticator app with recovery codes, passkeys and session
   management for every account.
 - An audit log with a [field-level change history](docs/change-audit.md) that
@@ -162,8 +163,8 @@ overlays such as monitoring.
 
 First steps:
 
-1. Use **Manage fiscal years** in the sidebar to create a fiscal year, then
-   select it.
+1. Use **Manage fiscal years** in the sidebar (on phones under **More**) to
+   create a fiscal year, then select it.
 2. Open **Cashbook** and enter an opening balance.
 3. Open the booking dialog, record income or an expense and check the posted
    amount.
@@ -182,9 +183,12 @@ it.
 
 | Role | Access |
 | --- | --- |
-| **Admin** | The whole installation, including users, fiscal years, events, backups and system status. Can post, resolve conflicts and approve closings. |
-| **Write** | Records money movements and edits records in the assigned cashbooks and events, and can see their audit. |
-| **Read** | Sees the data and audit of the assigned workspaces. Postings, edits and closing approvals are blocked. |
+| **Admin** | Everything Write can do, plus users and grants, backups, system status, the audit integrity check and the protected reasons of decisions. |
+| **Write** | Keeps the books of every cashbook and event: posts, creates, edits and deletes fiscal years and events, manages fire brigade accounts and templates, approves prices, imports and periods, resolves conflicts and device incidents, closes and reopens. Sees donor reporting data and the audit of every workspace, but not the sign-ins, accounts and backups of the installation. |
+| **Read** | Sees the data and audit of the workspaces granted to it. Postings, edits and closing approvals are blocked. |
+
+Admin and Write are not separated between posting and approving; where a
+four-eyes rule is needed, arrange it outside the application.
 
 Every role manages its own password, authenticator, recovery codes, passkeys and
 sessions under **Account and security**.

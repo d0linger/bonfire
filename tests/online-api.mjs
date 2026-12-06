@@ -483,28 +483,32 @@ await api("users", admin, {
   Event: event.ID,
 });
 const writeSession = await session(basic(writer, password));
+// Write manages the fire brigade accounts; a read account neither lists nor creates one.
+const writerAccount = await call("fire-accounts", writeSession, { Action: "create", Name: "Schreibkonto " + suffix });
+const listed = (await call("fire-accounts", writeSession)).accounts.find((row) => row.ID === writerAccount);
+assert.equal(listed?.Active, true);
+await call("fire-accounts", writeSession, { Action: "edit", ID: writerAccount, Name: listed.Name, Active: false, Revision: listed.Revision });
+assert.equal((await call("fire-accounts", writeSession)).accounts.find((row) => row.ID === writerAccount).Active, false);
+await call("fire-accounts", review, undefined, 403);
+await call("fire-accounts", review, { Action: "create", Name: "Lesekonto " + suffix }, 403);
 const sponsor = make("contact", "Jahressponsor " + suffix);
 sponsor.Data.Address = "Übungsstraße 1";
 await call("online?event=" + ledger.ID, cash, { Ops: [sponsor] });
-const lookup = { Action: "sponsor-contacts" };
-const scope = { "X-Bonfire-Event": event.ID };
-const directory = await call("manage", writeSession, lookup, 200, scope);
-assert.deepEqual(
-  directory.find((c) => c.id === sponsor.Target),
-  {
-    id: sponsor.Target,
-    caption: sponsor.Data.Label + " · " + sponsor.Data.Address,
-  },
-);
-await call("manage", review, lookup, 403, scope);
-await call("manage", writeSession, lookup, 403, {
-  "X-Bonfire-Event": ledger.ID,
-});
-await call("online?event=" + ledger.ID, writeSession, {}, 403);
-assert.equal((await call(path, writeSession, {})).entries.some((row) => row.ID === sponsor.Target), false);
+// Write keeps the books of every workspace: it opens the general cashbook
+// without a grant and edits a contact recorded there, as an administrator does.
+assert.equal((await call("online?event=" + ledger.ID, writeSession, {})).role, "Write");
+assert.equal((await call(path, writeSession, {})).entries.some((row) => row.ID === sponsor.Target), true);
+// A conflict also answers 200, so the stored contact shows whose change stands.
+const sponsorNote = async () =>
+  (await call(path, writeSession, {})).entries.find((row) => row.ID === sponsor.Target).Data.Note;
 await call(path, writeSession, {
-  Ops: [{ ...sponsor, ID: randomUUID(), Base: 1, Data: { ...sponsor.Data, Label: "Unapproved change", Note: "Contact permission check" } }],
+  Ops: [{ ...sponsor, ID: randomUUID(), Base: 1, Data: { ...sponsor.Data, Note: "Edited from the event" } }],
+});
+assert.equal(await sponsorNote(), "Edited from the event");
+await call(path, review, {
+  Ops: [{ ...sponsor, ID: randomUUID(), Base: 2, Data: { ...sponsor.Data, Note: "Read-only change" } }],
 }, 403);
+assert.equal(await sponsorNote(), "Edited from the event");
 const payment = make("income", "Vereinsabend", 15);
 const posted = await call(path, writeSession, { Ops: [payment] });
 assert.equal(posted.role, "Write");
@@ -513,13 +517,14 @@ const transfer = make("transfer", "Wechselgeld intern", 75);
 Object.assign(transfer.Data, { Account: "Tresor", To: "Festkassa" });
 const outlay = make("outlay", "Privater Einkauf", 50);
 const observedBalance = make("actual", "Istbestand", 410);
+// Write enters the opening balance, which was an administrator's step before.
+await call(path, writeSession, { Ops: [make("opening", "Anfang", 0)] });
 await send({
   Ops: [
     transfer,
     outlay,
     make("expense", "Material", 40),
     make("refund", "Rückzahlung", 15),
-    make("opening", "Anfang", 0),
     observedBalance,
   ],
 });
@@ -542,10 +547,9 @@ await send({ Ops: [{ ...observedBalance, ID: randomUUID(), Base: 1, Data: { ...o
 const ledgerPath = "online?event=" + ledger.ID;
 const finalizeYear = { Action: "Geschäftsjahr abschließen" };
 await call(ledgerPath, cash, finalizeYear, 409);
-for (const scoped of [review, writeSession]) {
-  await call(path, scoped, { Action: "Abschluss" }, 403);
+await call(path, review, { Action: "Abschluss" }, 403);
+for (const scoped of [review, writeSession])
   await call("admin/users", scoped, undefined, 403);
-}
 assert.equal((await send({ Action: "Abschluss" })).closed, true);
 const originalDetails = {
   Name: event.Name,
@@ -576,7 +580,8 @@ await call(ledgerPath, cash, finalizeYear, 422);
 await call(ledgerPath, cash, {
   Ops: [make("opening", "Eröffnung", 0), make("actual", "Gezählt", 0)],
 });
-assert.equal((await call(ledgerPath, cash, finalizeYear)).yearClosed, true);
+// Write closes and reopens the fiscal year from the general cashbook it has no grant for.
+assert.equal((await call(ledgerPath, writeSession, finalizeYear)).yearClosed, true);
 await call(
   "years/edit",
   cash,
@@ -602,9 +607,9 @@ await call(
   { Ops: [make("income", "Alter Browserdialog", 10)] },
   403,
 );
-await manage(event.ID, writeSession, "reopen", "Korrektur erforderlich", 403);
-await manage(ledger.ID, cash, "year-reopen", "", 422);
-await manage(ledger.ID, cash, "year-reopen", "Beleg aus Jahresprüfung", 200);
+await manage(event.ID, writeSession, "reopen", "Korrektur erforderlich", 409);
+await manage(ledger.ID, writeSession, "year-reopen", "", 422);
+await manage(ledger.ID, writeSession, "year-reopen", "Beleg aus Jahresprüfung", 200);
 assert.equal((await send({})).closed, true);
 assert.equal((await call(ledgerPath, cash, {})).closed, false);
 await manage(event.ID, cash, "reopen", "Beleg aus Festabrechnung", 200);

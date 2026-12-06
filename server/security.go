@@ -394,7 +394,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	}
 	var options pgx.TxOptions
 	switch q.Action {
-	case "journal", "audit", "period", "journal-period", "numbers", "prior", "conflict-originals", "sponsor-contacts":
+	case "journal", "audit", "period", "journal-period", "numbers", "prior", "conflict-originals":
 		options = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	}
 	tx, err := a.db.BeginTx(ctx, options)
@@ -418,18 +418,6 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	switch q.Action {
-	case "sponsor-contacts":
-		if !d.Online || d.Closed || (d.Role != roleAdmin && d.Role != roleWrite) {
-			return nil, problem{403, "Write access to an open event is required."}
-		}
-		rows, err := tx.Query(ctx, `SELECT id,concat_ws(' · ',data->>'Label',nullif(data->>'Address',''),nullif(data->'Fields'->>'distinct','')) AS caption
-			FROM directory WHERE NOT coalesce((data->>'Retired')::boolean,false)
-			AND `+sharedSponsorDirectory+`
-			ORDER BY lower(data->>'Label'),id`, d.Event)
-		if err != nil {
-			return nil, err
-		}
-		return pgx.CollectRows(rows, pgx.RowToMap)
 	case "year-carry":
 		return carryYear(ctx, tx, d, q.Target, q.Stamp, q.AccountMap)
 	case "period-close", "period-open":
@@ -438,8 +426,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		}
 		return periodAction(ctx, tx, d, q.Action, q.Target, q.Reason)
 	case "prior":
-		if d.Role != roleAdmin {
-			return nil, problem{403, "Administrator access required."}
+		if !keepsBooks(d.Role) {
+			return nil, problem{403, "Write access is required."}
 		}
 		return prior(ctx, tx, q.Target)
 	case "conflict-originals", "conflict-file":
@@ -486,7 +474,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}
 		}
-		rows, err := tx.Query(ctx, `SELECT a.at::text,audit_stored_actor_id(a.username) AS username,a.action,
+		rows, err := tx.Query(ctx, `SELECT a.at::text,`+auditActorLabel+` AS username,a.action,
 			CASE WHEN a.action='Nachdruck' THEN `+auditPrintSubject+` ELSE a.subject END AS subject,
 			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
 			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a
@@ -525,8 +513,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		}
 		return items, nil
 	case "accounts":
-		if d.Role != roleAdmin || d.Closed {
-			return nil, problem{403, "Administrator access and an open event are required."}
+		if !keepsBooks(d.Role) || d.Closed {
+			return nil, problem{403, "Write access to an open event is required."}
 		}
 		q.Target = d.Event
 		_, err = tx.Exec(ctx, "UPDATE events SET accounts=$1 WHERE id=$2", q.Accounts, d.Event)
@@ -536,8 +524,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			q.Action = "Kontozuordnung deaktiviert"
 		}
 	case "reopen", "year-reopen":
-		if d.Role != roleAdmin {
-			return nil, problem{403, "Only administrators can reopen a closing."}
+		if !keepsBooks(d.Role) {
+			return nil, problem{403, "Write access is required to reopen a closing."}
 		}
 		q.Reason = strings.TrimSpace(q.Reason)
 		if !d.Closed || len(q.Reason) < 5 || len(q.Reason) > 1000 {

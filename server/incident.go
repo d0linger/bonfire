@@ -28,8 +28,8 @@ func incidentAction(ctx context.Context, tx pgx.Tx, d device, action, target, re
 	default:
 		return nil, fail("Unknown incident decision.")
 	}
-	if d.Role != roleAdmin {
-		return nil, problem{403, "Administrator access required."}
+	if !keepsBooks(d.Role) {
+		return nil, problem{403, "Write access is required."}
 	}
 	var seq int64
 	// Older number reports use this column as a presence marker. Keep the

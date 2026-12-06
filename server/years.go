@@ -40,15 +40,15 @@ func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	}
 	if r.Method == http.MethodGet {
 		rows, err := a.db.Query(ctx, `SELECT y.id::text,y.name,y.starts::text,y.ends::text,y.closed FROM fiscal_years y
-			WHERE $1='Admin' OR EXISTS(SELECT 1 FROM events e JOIN grants_event g ON g.event=e.id
+			WHERE $1 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM events e JOIN grants_event g ON g.event=e.id
 				WHERE e.fiscal_year=y.id AND g.username=$2) ORDER BY y.starts DESC`, role, user)
 		if err != nil {
 			return nil, err
 		}
 		return pgx.CollectRows(rows, pgx.RowToStructByPos[fiscalYear])
 	}
-	if role != roleAdmin {
-		return nil, problem{403, "Only administrators can create fiscal years."}
+	if !keepsBooks(role) {
+		return nil, problem{403, "Write access is required."}
 	}
 	var y fiscalYear
 	if err = read(r, &y); err != nil {
@@ -64,7 +64,7 @@ func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	user, err = a.fiscalAdministrator(ctx, tx, r, proof)
+	user, err = fiscalBookkeeper(ctx, tx, r, proof)
 	if err != nil {
 		return nil, err
 	}
@@ -102,13 +102,13 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err = requireSession(ctx, tx, r, true); err != nil {
+	if err = requireBookkeeper(ctx, tx, r); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
 		return nil, err
 	}
-	user, err := accountManager(ctx, tx, r, true)
+	user, err := bookkeeper(ctx, tx, r, true)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (a *app) createEvent(ctx context.Context, r *http.Request, proof basicProof
 		return e, err
 	}
 	defer tx.Rollback(ctx)
-	user, err := a.fiscalAdministrator(ctx, tx, r, proof)
+	user, err := fiscalBookkeeper(ctx, tx, r, proof)
 	if err != nil {
 		return e, err
 	}
@@ -253,8 +253,8 @@ func (a *app) assignYear(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	if role != roleAdmin {
-		return nil, problem{403, "Only administrators can assign existing workspaces."}
+	if !keepsBooks(role) {
+		return nil, problem{403, "Write access is required."}
 	}
 	var in struct{ Year, Event string }
 	if err = read(r, &in); err != nil {
@@ -268,7 +268,7 @@ func (a *app) assignYear(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	user, err := a.fiscalAdministrator(ctx, tx, r, proof)
+	user, err := fiscalBookkeeper(ctx, tx, r, proof)
 	if err != nil {
 		return nil, err
 	}

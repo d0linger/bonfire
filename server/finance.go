@@ -269,13 +269,13 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 	if o.Kind == "paper" {
 		return paperReference(ctx, tx, d, o)
 	}
-	if o.Kind == "price" && d.Role != roleAdmin {
+	if o.Kind == "price" && !keepsBooks(d.Role) {
 		var approved bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND kind='price' AND data->>'Status'='Freigegeben')", d.Event, o.Target).Scan(&approved); err != nil {
 			return false, err
 		}
 		if approved || v.Status == "Freigegeben" {
-			return false, problem{403, "An administrator must approve the price."}
+			return false, problem{403, "Write access is required to approve the price."}
 		}
 	}
 	if o.Kind == "opening" && o.Base > 0 && v.Fields["previous"] == "" {
@@ -331,7 +331,7 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		var exists bool
 		var err error
 		if ref.kind == "contact" {
-			err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM directory c WHERE c.id=$3 AND ("+contactVisible+" OR ($5 AND "+sharedSponsorDirectory+")) AND (NOT coalesce((c.data->>'Retired')::boolean,false) OR EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$4 AND data->>'Contact'=$3)))", d.Event, d.Role, ref.id, o.Target, d.Online && d.Role == roleWrite && (o.Kind == "sponsorship" || o.Kind == "payment")).Scan(&exists)
+			err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM directory c WHERE c.id=$3 AND "+contactVisible+" AND (NOT coalesce((c.data->>'Retired')::boolean,false) OR EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$4 AND data->>'Contact'=$3)))", d.Event, d.Role, ref.id, o.Target).Scan(&exists)
 		} else {
 			err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND kind=$3)", d.Event, ref.id, ref.kind).Scan(&exists)
 		}
@@ -457,8 +457,8 @@ func validateSettlement(rows []row) error {
 }
 
 func (a *app) copyEvent(ctx context.Context, tx pgx.Tx, d device, name, start, end, year string, kinds []string) (string, error) {
-	if d.Role != roleAdmin || len(name) == 0 || len(name) > 160 {
-		return "", fail("A name and administrator access are required.")
+	if !keepsBooks(d.Role) || len(name) == 0 || len(name) > 160 {
+		return "", fail("A name and write access are required.")
 	}
 	if (start != "" || end != "") && (!date(start) || !date(end) || end < start) {
 		return "", fail("Enter a valid destination period.")
@@ -551,7 +551,7 @@ func (a *app) globalPeriod(ctx context.Context, tx pgx.Tx, d device, start, end 
 		rows, err := tx.Query(ctx, `SELECT e.name AS veranstaltung,j.kind AS art,j.data->>'Date' AS datum,j.data->>'Label' AS bezeichnung,j.direction*(j.data->>'Amount')::bigint AS cent,
   CASE j.direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END AS richtung,j.revision,j.actor AS akteur,j.recorded_at::text AS angenommen,o.local_time::text AS geraetezeit,
   o.device::text AS geraet,j.target AS vorgang FROM journal_history j JOIN event_records e ON e.id=j.event LEFT JOIN operations o ON o.id=j.operation
-  WHERE j.data->>'Date' BETWEEN $1 AND $2 AND ($3='Admin' OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=$4))
+  WHERE j.data->>'Date' BETWEEN $1 AND $2 AND ($3 IN ('Admin','Write') OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=$4))
   AND ($5::uuid IS NULL OR e.fiscal_year=$5) ORDER BY j.id`, start, end, d.Role, d.User, year)
 		if err != nil {
 			return nil, err
@@ -561,7 +561,7 @@ func (a *app) globalPeriod(ctx context.Context, tx pgx.Tx, d device, start, end 
 	rows, err := tx.Query(ctx, `SELECT e.name AS veranstaltung,j.kind AS art,j.data->>'Date' AS datum,j.data->>'Label' AS bezeichnung,(j.data->>'Amount')::bigint AS cent
 		FROM entries j JOIN events e ON e.id=j.event WHERE j.data->>'Date' BETWEEN $1 AND $2
 		AND j.kind IN ('income','expense','refund','deposit','deposit-return','donation','payment','presale','card','fee','reimbursement','outlay','transfer','payout','supply','skim','return','cashback')
-		AND ($3='Admin' OR e.id IN (SELECT event FROM grants_event WHERE username=$4))
+		AND ($3 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$4))
 		AND ($5::uuid IS NULL OR e.fiscal_year=$5) ORDER BY datum,e.name,j.id`, start, end, d.Role, d.User, year)
 	if err != nil {
 		return nil, err

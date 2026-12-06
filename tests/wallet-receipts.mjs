@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, api, basic, onlineClient } from "./local-api.mjs";
+import { openPage } from "./navigation.mjs";
 
 const cashier=await onlineClient();
 const day="2818-09-02";
@@ -20,13 +21,44 @@ await cashier("online?event="+event.ID,{Ops:[make(wallet,"wallet",{Label:"Blue w
  make(randomUUID(),"skim",{Amount:3000,Wallet:wallet,Account:wallet,To:"main"}),count("Ende",15000),
  make(randomUUID(),"return",{Amount:15000,Wallet:wallet,Account:wallet,To:"main"}),
 ]});
+let writer;
 for (const role of ["Read","Write"]) {
   const limited = "receipt-"+role.toLowerCase()+"-"+randomUUID().slice(0,8), password=randomUUID();
   await api("users",admin,{Name:limited,Password:password,Role:role,Event:event.ID});
   const scoped=await onlineClient(basic(limited,password));
-  assert.deepEqual(await scoped("events/wallet-links?event="+event.ID+"&wallet="+wallet),[]);
+  const candidates=await scoped("events/wallet-links?event="+event.ID+"&wallet="+wallet);
+  if (role === "Write") {
+    // Write keeps the books of every workspace and finds the cashbook receipt without a grant.
+    assert.deepEqual(candidates.map(c=>[c.ID,c.Available]),[[receipt,6000]]);
+    writer=scoped;
+    continue;
+  }
+  assert.deepEqual(candidates,[]);
   await scoped("events/wallet-links",{Event:event.ID,Wallet:wallet,Receipt:receipt,SourceRevision:1,Counted:6000,
     Amount:6000,Revision:0,PostRevision:0,Request:randomUUID()},403);
+}
+// Write allocates a receipt in a fiscal year it holds no grant in, and the link is saved.
+// The year is separate, so the allocation below in the browser stays the first of its receipt.
+{
+  const other="2818-09-03";
+  const otherYear=await cashier("years",{Name:"Synthetic write allocation",Starts:other,Ends:other});
+  const otherEvent=await cashier("events",{Name:"Synthetic second bar",Starts:other,Ends:other,Year:otherYear.ID});
+  const otherLedger=(await cashier("events?year="+otherYear.ID)).find(e=>e.General);
+  const otherWallet=randomUUID(), otherReceipt=randomUUID();
+  const on=op=>({...op,Data:{...op.Data,Date:other}});
+  const otherCount=(Phase,Amount)=>on(make("count:"+createHash("sha256").update(otherWallet+"|"+Phase).digest("hex").slice(0,32),"count",{
+    Phase,Amount,Wallet:otherWallet,Fields:{countMode:"amount",countScope:"wallet"},
+  }));
+  await cashier("online?event="+otherLedger.ID,{Ops:[on(make(otherReceipt,"income",{Amount:6000,Label:"Second takings",Method:"Bar"}))]});
+  await cashier("online?event="+otherEvent.ID,{Ops:[on(make(otherWallet,"wallet",{Label:"Green wallet"})),otherCount("Anfang",10000),
+   on(make(randomUUID(),"supply",{Amount:2000,Account:"main",Wallet:otherWallet,To:otherWallet})),
+   on(make(randomUUID(),"skim",{Amount:3000,Wallet:otherWallet,Account:otherWallet,To:"main"})),otherCount("Ende",15000),
+   on(make(randomUUID(),"return",{Amount:15000,Wallet:otherWallet,Account:otherWallet,To:"main"})),
+  ]});
+  await writer("events/wallet-links",{Event:otherEvent.ID,Wallet:otherWallet,Receipt:otherReceipt,SourceRevision:1,Counted:6000,
+    Amount:6000,Revision:0,PostRevision:0,Request:randomUUID()});
+  const saved=await writer("events/wallet-links?event="+otherEvent.ID+"&wallet="+otherWallet);
+  assert.deepEqual(saved.map(c=>[c.ID,c.Assigned,c.Revision]),[[otherReceipt,6000,1]]);
 }
 const browser=await chromium.launch({executablePath:process.env.BONFIRE_BROWSER});
 try{
@@ -39,10 +71,8 @@ try{
  await page.goto(base);
  await page.locator("#menu-toggle").click();
  await page.locator("#fiscal-switch summary").click();await page.locator('[data-fiscal="'+year.ID+'"]').click();
- const nav=page.locator('nav [data-page="Veranstaltungen"]');
- await nav.waitFor({state:"hidden"});
- await page.locator("#menu-toggle").click();
- await nav.click();await page.locator('[data-space="'+event.ID+'"]').click();
+ await page.locator("#sidebar").waitFor({state:"hidden"});
+ await openPage(page,"Events");await page.locator('[data-space="'+event.ID+'"]').click();
  await page.locator('.tabs [data-page="Geldtaschen"]').click();
  const walletRow=page.getByRole("row").filter({has:page.getByRole("rowheader",{name:"Blue wallet",exact:true})});
  const cells=await walletRow.getByRole("cell").allTextContents();
