@@ -98,11 +98,12 @@ assert.equal(added.length, 1);
 assert.deepEqual(concurrent.flatMap(result => result.existing), added);
 assert.equal(walletEntries((await state(reader, first)).entries).length, 3);
 
-const overlap = await assign(manager, overlapping, [id, spare.ID]);
+// The Write account holds a grant for the first event only; it assigns to the overlapping one all the same.
+const overlap = await assign(writer, overlapping, [id, spare.ID]);
 assert.deepEqual(overlap.assigned, []);
 assert.deepEqual(overlap.overlaps.map(wallet => wallet.ID).sort(), [id, spare.ID].sort());
 assert.equal(walletEntries((await state(manager, overlapping)).entries).length, 0);
-const confirmed = await assign(manager, overlapping, [id], { ConfirmOverlap: true });
+const confirmed = await assign(writer, overlapping, [id], { ConfirmOverlap: true });
 assert.equal(confirmed.assigned.length, 1);
 const otherLocal = walletEntries((await state(manager, overlapping)).entries)[0];
 assert.equal(otherLocal.ID, confirmed.assigned[0]);
