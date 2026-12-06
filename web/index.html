@@ -32,15 +32,7 @@
     </aside>
     <main>
       <div class="topbar">
-        <button
-          id="menu-toggle"
-          type="button"
-          aria-label="Toggle navigation"
-          aria-expanded="false"
-          aria-controls="sidebar"
-        >
-          Menu</button
-        ><span id="station" class="station"></span><span id="crumb"></span
+        <span id="station" class="station"></span><span id="crumb"></span
         ><span id="connection"></span>
         <button
           id="language-mode"
@@ -85,6 +77,18 @@
         <article id="content" tabindex="-1"></article>
       </div>
     </main>
+    <!-- Phones: the main pages at the bottom; "More" opens the sidebar above it. -->
+    <div id="tabbar" role="navigation" aria-label="Quick navigation" hidden>
+      <span id="tab-pages"></span
+      ><button
+        id="menu-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="sidebar"
+      >
+        More
+      </button>
+    </div>
     <dialog
       id="entry-dialog"
       class="record-editor entry-modal"

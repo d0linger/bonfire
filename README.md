@@ -163,8 +163,8 @@ overlays such as monitoring.
 
 First steps:
 
-1. Use **Manage fiscal years** in the sidebar to create a fiscal year, then
-   select it.
+1. Use **Manage fiscal years** in the sidebar (on phones under **More**) to
+   create a fiscal year, then select it.
 2. Open **Cashbook** and enter an opening balance.
 3. Open the booking dialog, record income or an expense and check the posted
    amount.

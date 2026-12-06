@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, api } from "./local-api.mjs";
+import { openPage } from "./navigation.mjs";
 
 const url = process.env.BONFIRE_URL;
 if (!url || !["localhost", "127.0.0.1"].includes(new URL(url).hostname) || new URL(url).port === "8137")
@@ -27,14 +28,7 @@ try {
       () => !document.querySelector('article[aria-busy="true"]'),
     );
   };
-  const go = async (name) => {
-    if (!(await page.locator("nav").isVisible()))
-      await page.locator("#menu-toggle").click();
-    await page
-      .locator("nav")
-      .getByRole("button", { name, exact: true })
-      .click();
-  };
+  const go = (name) => openPage(page, name);
   await page.goto(url);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(password);
@@ -235,8 +229,8 @@ try {
       })
       .waitFor();
   }
-  await page.locator("#menu-toggle").click();
-  const home = page.locator("a.brand-home");
+  // On phones the overview is the first entry of the quick navigation.
+  const home = page.locator("#tabbar").getByRole("button", { name: "Overview", exact: true });
   await home.focus();
   await home.press("Enter");
   await page.getByRole("heading", { name: "Financial overview" }).waitFor();

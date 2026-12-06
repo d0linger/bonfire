@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, api, onlineClient } from "./local-api.mjs";
+import { openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), date = "2538-02-15";
@@ -27,16 +28,12 @@ async function workspace(width) {
   page.setDefaultTimeout(8000);
   await page.goto(origin);
   await login(page);
-  const openNav = async () => {
-    if (!await page.locator("nav").isVisible()) await page.locator("#menu-toggle").click();
-  };
-  await openNav();
+  await openSidebar(page);
   await page.locator("#fiscal-switch summary").click();
   await page.locator('[data-fiscal="' + year.ID + '"]').click();
   await page.waitForFunction(() => !document.querySelector('article[aria-busy=true]'));
   await page.getByRole("heading",{name:"Financial overview",exact:true}).waitFor();
-  await openNav();
-  await button(page.locator("nav"),"Cashbook").click();
+  await openPage(page, "Cashbook");
   return page;
 }
 async function fill(page, value) {

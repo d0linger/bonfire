@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin } from "./local-api.mjs";
+import { openPage, openSidebar } from "./navigation.mjs";
 
 const url = new URL(process.env.BONFIRE_URL);
 assert.equal(url.hostname, "127.0.0.1");
@@ -185,18 +186,13 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   await page.goto(url.origin);
-  async function openMenu() {
-    if (!(await page.locator("nav").isVisible()))
-      await page.locator("#menu-toggle").click();
-  }
-  await openMenu();
+  await openSidebar(page);
   await page.locator("#fiscal-switch summary").click();
   await page.locator('[data-fiscal="' + year.ID + '"]').click();
   await page.waitForFunction(
     () => !document.querySelector('article[aria-busy="true"]'),
   );
-  await openMenu();
-  await page.locator('nav [data-page="Veranstaltungen"]').click();
+  await openPage(page, "Events");
   await page.locator('[data-event-edit="' + source.ID + '"]').click();
   const editor = page.getByRole("dialog", { name: "Edit event" });
   assert.equal(

@@ -5,6 +5,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { chromium } from "./english-browser.mjs";
 import { jsPDF } from "jspdf";
 import { admin, api, onlineClient } from "./local-api.mjs";
+import { openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), day = "2851-05-02", call = await onlineClient();
@@ -43,11 +44,8 @@ try {
     await page.locator("#login [name=user]").fill(user);
     await page.locator("#login [name=pass]").fill(secret);
     await page.locator("#login button:not([type=button])").click();
-    const openNav = async () => {
-      if (!await page.locator("nav").isVisible()) await page.locator("#menu-toggle").click();
-    };
     await page.locator("#fiscal-switch").waitFor({state:"attached"});
-    await openNav();
+    await openSidebar(page);
     await page.locator("#fiscal-switch summary").click();
     await Promise.all([
       page.waitForResponse(r => r.url().includes("/api/online?event=" + ledger.ID)),
@@ -56,8 +54,7 @@ try {
     await page.waitForFunction(() => !window.document.querySelector('article[aria-busy=true]'));
     await page.getByRole("heading", {name:"Financial overview", exact:true}).waitFor();
     const go = async name => {
-      await openNav();
-      await btn(page.locator("nav"), name).click();
+      await openPage(page, name);
       await page.waitForFunction(() => !window.document.querySelector('article[aria-busy=true]'));
     };
     await go("Cashbook");
