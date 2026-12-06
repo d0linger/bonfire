@@ -580,7 +580,8 @@ await call(ledgerPath, cash, finalizeYear, 422);
 await call(ledgerPath, cash, {
   Ops: [make("opening", "Eröffnung", 0), make("actual", "Gezählt", 0)],
 });
-assert.equal((await call(ledgerPath, cash, finalizeYear)).yearClosed, true);
+// Write closes and reopens the fiscal year from the general cashbook it has no grant for.
+assert.equal((await call(ledgerPath, writeSession, finalizeYear)).yearClosed, true);
 await call(
   "years/edit",
   cash,
@@ -607,8 +608,8 @@ await call(
   403,
 );
 await manage(event.ID, writeSession, "reopen", "Korrektur erforderlich", 409);
-await manage(ledger.ID, cash, "year-reopen", "", 422);
-await manage(ledger.ID, cash, "year-reopen", "Beleg aus Jahresprüfung", 200);
+await manage(ledger.ID, writeSession, "year-reopen", "", 422);
+await manage(ledger.ID, writeSession, "year-reopen", "Beleg aus Jahresprüfung", 200);
 assert.equal((await send({})).closed, true);
 assert.equal((await call(ledgerPath, cash, {})).closed, false);
 await manage(event.ID, cash, "reopen", "Beleg aus Festabrechnung", 200);
