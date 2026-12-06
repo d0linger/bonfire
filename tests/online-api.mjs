@@ -498,12 +498,17 @@ await call("online?event=" + ledger.ID, cash, { Ops: [sponsor] });
 // without a grant and edits a contact recorded there, as an administrator does.
 assert.equal((await call("online?event=" + ledger.ID, writeSession, {})).role, "Write");
 assert.equal((await call(path, writeSession, {})).entries.some((row) => row.ID === sponsor.Target), true);
+// A conflict also answers 200, so the stored contact shows whose change stands.
+const sponsorNote = async () =>
+  (await call(path, writeSession, {})).entries.find((row) => row.ID === sponsor.Target).Data.Note;
 await call(path, writeSession, {
   Ops: [{ ...sponsor, ID: randomUUID(), Base: 1, Data: { ...sponsor.Data, Note: "Edited from the event" } }],
 });
+assert.equal(await sponsorNote(), "Edited from the event");
 await call(path, review, {
   Ops: [{ ...sponsor, ID: randomUUID(), Base: 2, Data: { ...sponsor.Data, Note: "Read-only change" } }],
 }, 403);
+assert.equal(await sponsorNote(), "Edited from the event");
 const payment = make("income", "Vereinsabend", 15);
 const posted = await call(path, writeSession, { Ops: [payment] });
 assert.equal(posted.role, "Write");
