@@ -60,12 +60,64 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range balances {
-		if b.Shared && (b.Opening == nil || b.Actual == nil || *b.Actual != b.Soll) {
-			add("annual-accounts", fail("Check the annual account reconciliation: "+b.Name))
-		}
+	for _, err := range annualAccountProblems(balances) {
+		add("annual-accounts", err)
 	}
 	return issues, nil
+}
+
+// annualAccountProblems lists what keeps the annual account reconciliation from closing.
+func annualAccountProblems(balances []accountBalance) []error {
+	var problems []error
+	for _, b := range balances {
+		if b.Shared && !b.Documented && (b.Opening == nil || b.Actual == nil || *b.Actual != b.Soll) {
+			problems = append(problems, fail("Check the annual account reconciliation: "+b.Name))
+		}
+	}
+	if err := documentedBalanceProblem(balances); err != nil {
+		problems = append(problems, err)
+	}
+	return problems
+}
+
+// documentedBalanceProblem checks the accounts of a general cashbook kept in total mode. Its
+// bookings carry no account, so no account has an expected balance of its own: once balances are
+// recorded, every documented account needs both, and together they must give the cashbook's
+// opening and observed balance. With nothing recorded the cashbook closes on its total alone.
+func documentedBalanceProblem(balances []accountBalance) error {
+	var opening, actual, ledgerOpening, ledgerActual int64
+	recorded, complete, ledgerOpened, ledgerCounted := false, true, false, false
+	for _, b := range balances {
+		switch {
+		case b.Documented:
+			recorded = recorded || b.Opening != nil || b.Actual != nil
+			if b.Opening == nil || b.Actual == nil {
+				complete = false
+				continue
+			}
+			opening += *b.Opening
+			actual += *b.Actual
+		case b.Ledger:
+			if b.Opening != nil {
+				ledgerOpening += *b.Opening
+				ledgerOpened = true
+			}
+			if b.Actual != nil {
+				ledgerActual += *b.Actual
+				ledgerCounted = true
+			}
+		}
+	}
+	if !recorded {
+		return nil
+	}
+	if !complete {
+		return fail("Record the opening and observed balance of every documented account.")
+	}
+	if !ledgerOpened || !ledgerCounted || ledgerOpening != opening || ledgerActual != actual {
+		return fail("The documented account balances do not add up to the cashbook's opening and observed balance.")
+	}
+	return nil
 }
 
 func requireOpenYear(ctx context.Context, tx pgx.Tx, event string) error {

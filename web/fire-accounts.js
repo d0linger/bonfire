@@ -43,8 +43,26 @@ export function fireDirectory(catalog, spaces, years) {
       .join("")
   );
 }
+const hasValue = (n) => n !== null && n !== undefined;
+// Documented accounts belong to a general cashbook kept in total mode and get their own table:
+// the main table's total would count their money a second time next to the cashbook total.
 export function balanceTable(items, closed) {
-  const hasValue = (n) => n !== null && n !== undefined;
+  const documented = items.filter((b) => b.Documented);
+  return (
+    reconciliationTable(
+      items.filter((b) => !b.Documented),
+      closed,
+    ) +
+    (documented.length
+      ? documentedTable(
+          documented,
+          items.filter((b) => b.Ledger),
+          closed,
+        )
+      : "")
+  );
+}
+function reconciliationTable(items, closed) {
   return (
     '<div class="list"><table><thead><tr>' +
     [
@@ -123,6 +141,72 @@ export function balanceTable(items, closed) {
       })
       .join("") +
     "<td></td></tr></tfoot></table></div>"
+  );
+}
+// The cashbook books without accounts, so these accounts have no expected balance. The status
+// follows the closing rule on the server: once balances are recorded, every account needs both,
+// and together they must give the cashbook's opening and observed balance.
+function documentedTable(items, ledgers, closed) {
+  const all = (key) =>
+    items.every((b) => hasValue(b[key]))
+      ? items.reduce((n, b) => n + b[key], 0)
+      : null;
+  const cashbook = (key) =>
+    ledgers.some((b) => hasValue(b[key]))
+      ? ledgers.reduce((n, b) => n + (b[key] ?? 0), 0)
+      : null;
+  const minus = (a, b) => (hasValue(a) && hasValue(b) ? a - b : null);
+  const opening = all("Opening"),
+    actual = all("Actual"),
+    cashOpening = cashbook("Opening"),
+    cashActual = cashbook("Actual");
+  const recorded = items.some(
+    (b) => hasValue(b.Opening) || hasValue(b.Actual),
+  );
+  const status = !recorded
+    ? "No account balances recorded yet. The fiscal year closes on the cashbook total."
+    : !hasValue(opening) || !hasValue(actual)
+      ? "Record the opening and observed balance of every documented account."
+      : opening === cashOpening && actual === cashActual
+        ? "The documented account balances add up to the cashbook's opening and observed balance."
+        : "The documented account balances do not add up to the cashbook's opening and observed balance.";
+  const cells = (values) =>
+    values
+      .map((n) => "<td>" + (n === undefined ? "" : eur(n)) + "</td>")
+      .join("");
+  return (
+    "<h3>Documented account balances</h3>" +
+    "<p>The general cashbook is kept without account assignment. Record here how its money is held at the start and end of the fiscal year.</p>" +
+    '<div class="list"><table><thead><tr>' +
+    ["Account", "Opening", "Actual", "Change over the year", ""]
+      .map((t) => "<th>" + t + "</th>")
+      .join("") +
+    "</tr></thead><tbody>" +
+    items
+      .map(
+        (b) =>
+          '<tr><th scope="row">' +
+          own(b.Name) +
+          "</th>" +
+          cells([b.Opening, b.Actual, minus(b.Actual, b.Opening)]) +
+          "<td>" +
+          (closed
+            ? ""
+            : '<div class="entry-actions"><button data-year-count="' +
+              esc(b.ID) +
+              '">Record balances</button></div>') +
+          "</td></tr>",
+      )
+      .join("") +
+    "</tbody><tfoot><tr><th>Total</th>" +
+    cells([opening, actual, minus(actual, opening)]) +
+    "<td></td></tr><tr><th>General cashbook</th>" +
+    cells([cashOpening, cashActual, minus(cashActual, cashOpening)]) +
+    "<td></td></tr><tr><th>Difference</th>" +
+    cells([minus(opening, cashOpening), minus(actual, cashActual), undefined]) +
+    "<td></td></tr></tfoot></table></div><p>" +
+    status +
+    "</p>"
   );
 }
 // spaces tells which workspace is the general cashbook, the one name the application chose.

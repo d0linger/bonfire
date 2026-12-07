@@ -25,9 +25,13 @@ type cashLine struct {
 	Event, Space, Date, Label, Kind string
 	Amount                          int64
 }
+
+// A documented account is linked to a general cashbook kept in total mode. Its bookings carry no
+// account, so the closing checks only that the documented accounts add up to the cashbook, the
+// Ledger balance.
 type accountBalance struct {
 	ID, Name                            string
-	Shared                              bool
+	Shared, Documented, Ledger          bool
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	Revision                            int
@@ -178,7 +182,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			}
 		}
 		tag, e := tx.Exec(ctx, `INSERT INTO fire_year_counts(year,account,opening,actual,revision,opening_source_year,opening_source_revision)
-   SELECT $1,$2,$3::bigint,$4::bigint,1,$7::uuid,$8::integer WHERE EXISTS(SELECT FROM fire_account_links l JOIN events e ON e.id=l.event WHERE e.fiscal_year=$1 AND l.account=$2 AND e.accounts)
+   SELECT $1,$2,$3::bigint,$4::bigint,1,$7::uuid,$8::integer WHERE EXISTS(SELECT FROM fire_account_links l JOIN events e ON e.id=l.event WHERE e.fiscal_year=$1 AND l.account=$2 AND (e.accounts OR e.general_ledger))
     AND ($5::integer=0 OR EXISTS(SELECT FROM fire_year_counts WHERE year=$1 AND account=$2 AND revision=$5))
    ON CONFLICT(year,account) DO UPDATE SET opening=excluded.opening,
       actual=CASE WHEN $6 AND excluded.actual IS NULL THEN fire_year_counts.actual ELSE excluded.actual END,
@@ -239,8 +243,12 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			if master != "" {
 				linked[key] = master
 				names[key] = name
-				if b.mode {
-					balances[master] = &accountBalance{ID: master, Name: name, Shared: true}
+				documented := b.general && !b.mode
+				if b.mode || documented {
+					if balances[master] == nil {
+						balances[master] = &accountBalance{ID: master, Name: name, Shared: true}
+					}
+					balances[master].Documented = balances[master].Documented || documented
 				}
 			}
 			continue
@@ -255,7 +263,8 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		balance := func(id string) *accountBalance {
 			key := b.Event + "/" + id
 			name := names[key]
-			if master := linked[key]; master != "" {
+			// A general cashbook in total mode books everything to its total, as checkBalance does.
+			if master := linked[key]; master != "" && (b.mode || !b.general) {
 				if balances[master] == nil {
 					balances[master] = &accountBalance{ID: master, Name: name, Shared: true}
 				}
@@ -269,7 +278,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 				name = b.Space + " · ohne Kontozuordnung"
 			}
 			if balances[key] == nil {
-				balances[key] = &accountBalance{ID: key, Name: name}
+				balances[key] = &accountBalance{ID: key, Name: name, Ledger: b.general && !b.mode}
 			}
 			return balances[key]
 		}

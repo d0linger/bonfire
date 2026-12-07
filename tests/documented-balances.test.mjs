@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { balanceTable } from "../web/fire-accounts.js";
+import { eur } from "../web/domain.js";
+
+// A general cashbook kept in total mode: one total row and two accounts that only document how
+// the money is held. Synthetic amounts in cents.
+const ledger = { ID: "ledger", Name: "General cashbook · Gesamt", Ledger: true, Opening: 10000, Actual: 10300, Incoming: 300, Outgoing: 0, Transfers: 0, Soll: 10300 };
+const account = (ID, Opening, Actual) => ({ ID, Name: ID, Shared: true, Documented: true, Opening, Actual, Incoming: 0, Outgoing: 0, Transfers: 0, Soll: Opening ?? 0 });
+
+test("documented accounts get their own table and stay out of the main total", () => {
+  const html = balanceTable([ledger, account("Savings", 6000, 6100), account("Till", 4000, 4200)], false);
+  const [top, below] = html.split("<h3>Documented account balances</h3>");
+  assert.ok(below, "The documented table is missing.");
+  assert.ok(!top.includes("Savings") && !top.includes("Till"), "A documented account appears in the main table.");
+  assert.ok(top.includes("<tfoot><tr><th>Total</th><td>" + eur(10000) + "</td>"), "The main total counts documented money.");
+  assert.ok(below.includes('data-year-count="Savings"') && below.includes('data-year-count="Till"'));
+  assert.ok(below.includes("<tr><th>Total</th><td>" + eur(10000) + "</td><td>" + eur(10300) + "</td><td>" + eur(300) + "</td>"));
+  assert.ok(below.includes("<tr><th>Difference</th><td>" + eur(0) + "</td><td>" + eur(0) + "</td><td></td>"));
+  assert.ok(below.includes("The documented account balances add up to the cashbook's opening and observed balance."));
+  assert.ok(!balanceTable([ledger, account("Savings", 6000, 6100)], true).includes("data-year-count"), "A closed year offers to record balances.");
+  assert.ok(!balanceTable([ledger], false).includes("Documented account balances"), "A cashbook without accounts shows an empty documented table.");
+});
+
+test("the documented status follows the closing rule", () => {
+  const status = (...accounts) => balanceTable([ledger, ...accounts], false);
+  assert.ok(status(account("Savings", null, null), account("Till", null, null)).includes("No account balances recorded yet."));
+  assert.ok(status(account("Savings", 6000, 6100), account("Till", 4000, null)).includes("Record the opening and observed balance of every documented account."));
+  assert.ok(status(account("Savings", 6000, 6100), account("Till", 4000, 4100)).includes("The documented account balances do not add up"));
+});

@@ -1,0 +1,129 @@
+package main
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestDocumentedBalanceProblem(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	ledger := accountBalance{Ledger: true, Opening: n(10000), Actual: n(10300)}
+	for _, c := range []struct {
+		name     string
+		accounts []accountBalance
+		want     string
+	}{
+		{"nothing recorded", []accountBalance{{Documented: true}, {Documented: true}}, ""},
+		{"one account incomplete", []accountBalance{{Documented: true, Opening: n(6000), Actual: n(6100)}, {Documented: true, Opening: n(4000)}},
+			"Record the opening and observed balance of every documented account."},
+		{"sum differs", []accountBalance{{Documented: true, Opening: n(6000), Actual: n(6100)}, {Documented: true, Opening: n(4000), Actual: n(4100)}},
+			"The documented account balances do not add up to the cashbook's opening and observed balance."},
+		{"sum matches", []accountBalance{{Documented: true, Opening: n(6000), Actual: n(6100)}, {Documented: true, Opening: n(4000), Actual: n(4200)}}, ""},
+	} {
+		got := ""
+		if err := documentedBalanceProblem(append(c.accounts, ledger)); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	recorded := []accountBalance{{Documented: true, Opening: n(10000), Actual: n(10300)}}
+	if documentedBalanceProblem(recorded) == nil {
+		t.Error("documented balances closed without a cashbook to compare them with")
+	}
+}
+
+// A general cashbook kept in total mode books without accounts. Its fire accounts only document
+// how its money is held: closing checks that they add up to the cashbook, not each account alone.
+func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
+	f := newTxFixture(t)
+	const day, next, closeYear = "2893-03-14", "2894-03-14", "Geschäftsjahr abschließen"
+	const incomplete = "Record the opening and observed balance of every documented account."
+	const differs = "The documented account balances do not add up to the cashbook's opening and observed balance."
+	call := func(fn endpoint, path string, body any) any {
+		t.Helper()
+		out, err := f.request(t.Context(), fn, path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	cashbook := func(start string) (fiscalYear, string) {
+		t.Helper()
+		year := call(f.app.years, "/api/years", fiscalYear{Name: "Documented balances " + start[:4], Starts: start, Ends: start}).(fiscalYear)
+		f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+		call(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
+		return year, "/api/online?event=" + f.event
+	}
+	account := func(body map[string]any) any { return call(f.app.fireAccounts, "/api/fire-accounts", body) }
+	year, path := cashbook(day)
+	savings := account(map[string]any{"Action": "create", "Name": "Synthetic savings 2893"}).(string)
+	till := account(map[string]any{"Action": "create", "Name": "Synthetic till 2893"}).(string)
+	for _, id := range []string{savings, till} {
+		account(map[string]any{"Action": "link", "ID": id, "Event": f.event})
+	}
+	post := func(kind string, cents int64) op {
+		return op{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: kind, Date: day, Amount: amount(cents)}}
+	}
+	call(f.app.syncEvent, path, request{Ops: []op{post("opening", 10000), post("income", 300), post("actual", 10300)}})
+	balances := func(year string) map[string]accountBalance {
+		t.Helper()
+		out := map[string]accountBalance{}
+		for _, b := range call(f.app.yearBalances, "/api/year-balances?year="+year, nil).([]accountBalance) {
+			if b.Ledger {
+				b.ID = "ledger"
+			}
+			out[b.ID] = b
+		}
+		return out
+	}
+	listed := balances(year.ID)
+	if b := listed["ledger"]; b.Opening == nil || *b.Opening != 10000 || b.Actual == nil || *b.Actual != 10300 || b.Incoming != 300 {
+		t.Fatalf("cashbook total: %+v", b)
+	}
+	for _, id := range []string{savings, till} {
+		if b := listed[id]; !b.Documented || !b.Shared || b.Opening != nil || b.Actual != nil {
+			t.Fatalf("documented account %s: %+v", id, b)
+		}
+	}
+	issues := func() []closingIssue {
+		t.Helper()
+		return call(f.app.syncEvent, path, request{ClosingPreview: true}).([]closingIssue)
+	}
+	if got := issues(); len(got) != 0 {
+		t.Fatalf("a cashbook without recorded account balances did not close on its total: %v", got)
+	}
+	count := func(id string, revision int, opening, actual int64) {
+		t.Helper()
+		account(map[string]any{"Action": "count", "Year": year.ID, "ID": id, "Revision": revision, "Opening": opening, "Actual": actual})
+	}
+	count(savings, 0, 6000, 6100)
+	if got := issues(); !slices.Contains(got, closingIssue{Area: "annual-accounts", Message: incomplete}) {
+		t.Fatalf("an account without balances did not block closing: %v", got)
+	}
+	count(till, 0, 4000, 4100)
+	if got := issues(); !slices.Contains(got, closingIssue{Area: "annual-accounts", Message: differs}) {
+		t.Fatalf("balances that miss the cashbook by 1 EUR did not block closing: %v", got)
+	}
+	if _, err := f.request(t.Context(), f.app.syncEvent, path, request{Action: closeYear}); err == nil || err.Error() != differs {
+		t.Fatalf("closing: got %v, want %q", err, differs)
+	}
+	// Each account now differs from its opening plus bookings, which it has none of; together they
+	// give the cashbook's 100.00 opening and 103.00 observed balance.
+	count(till, 1, 4000, 4200)
+	if got := issues(); len(got) != 0 {
+		t.Fatalf("matching documented balances did not pass: %v", got)
+	}
+	call(f.app.syncEvent, path, request{Action: closeYear})
+	if got := f.value("SELECT closed::text FROM fiscal_years WHERE id=$1", year.ID); got != "true" {
+		t.Fatalf("fiscal year closed: %s", got)
+	}
+	following, _ := cashbook(next)
+	account(map[string]any{"Action": "link", "ID": savings, "Event": f.event})
+	account(map[string]any{"Action": "carry", "Year": following.ID, "ID": savings, "Revision": 0})
+	carried := balances(following.ID)[savings]
+	if !carried.Documented || carried.Opening == nil || *carried.Opening != 6100 || carried.PriorActual == nil || *carried.PriorActual != 6100 {
+		t.Fatalf("carried documented balance: %+v", carried)
+	}
+}
