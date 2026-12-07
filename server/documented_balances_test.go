@@ -38,7 +38,7 @@ func TestDocumentedBalanceProblem(t *testing.T) {
 // how its money is held: closing checks that they add up to the cashbook, not each account alone.
 func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 	f := newTxFixture(t)
-	const day, next, closeYear = "2893-03-14", "2894-03-14", "Geschäftsjahr abschließen"
+	const day, next, later, closeYear = "2893-03-14", "2894-03-14", "2894-03-15", "Geschäftsjahr abschließen"
 	const incomplete = "Record the opening and observed balance of every documented account."
 	const differs = "The documented account balances do not add up to the cashbook's opening and observed balance."
 	call := func(fn endpoint, path string, body any) any {
@@ -49,15 +49,15 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 		}
 		return out
 	}
-	cashbook := func(start string) (fiscalYear, string) {
+	cashbook := func(start, end string) (fiscalYear, string) {
 		t.Helper()
-		year := call(f.app.years, "/api/years", fiscalYear{Name: "Documented balances " + start[:4], Starts: start, Ends: start}).(fiscalYear)
+		year := call(f.app.years, "/api/years", fiscalYear{Name: "Documented balances " + start[:4], Starts: start, Ends: end}).(fiscalYear)
 		f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 		call(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
 		return year, "/api/online?event=" + f.event
 	}
 	account := func(body map[string]any) any { return call(f.app.fireAccounts, "/api/fire-accounts", body) }
-	year, path := cashbook(day)
+	year, path := cashbook(day, day)
 	savings := account(map[string]any{"Action": "create", "Name": "Synthetic savings 2893"}).(string)
 	till := account(map[string]any{"Action": "create", "Name": "Synthetic till 2893"}).(string)
 	for _, id := range []string{savings, till} {
@@ -119,11 +119,20 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 	if got := f.value("SELECT closed::text FROM fiscal_years WHERE id=$1", year.ID); got != "true" {
 		t.Fatalf("fiscal year closed: %s", got)
 	}
-	following, _ := cashbook(next)
+	following, _ := cashbook(next, later)
 	account(map[string]any{"Action": "link", "ID": savings, "Event": f.event})
 	account(map[string]any{"Action": "carry", "Year": following.ID, "ID": savings, "Revision": 0})
 	carried := balances(following.ID)[savings]
 	if !carried.Documented || carried.Opening == nil || *carried.Opening != 6100 || carried.PriorActual == nil || *carried.PriorActual != 6100 {
 		t.Fatalf("carried documented balance: %+v", carried)
+	}
+	// The same account in a workspace with account assignment, declared after the cashbook's, stays
+	// documented: the cashbook's bookings carry no account, so it has no expected balance of its own.
+	fair := call(f.app.events, "/api/events", event{Name: "Documented fair", Year: following.ID, Starts: later, Ends: later}).(event)
+	f.event = fair.ID
+	call(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": true})
+	account(map[string]any{"Action": "link", "ID": savings, "Event": fair.ID})
+	if mixed := balances(following.ID)[savings]; !mixed.Documented || mixed.Opening == nil || *mixed.Opening != 6100 {
+		t.Fatalf("an account also used with account assignment lost its documented balance: %+v", mixed)
 	}
 }
