@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -60,12 +62,74 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range balances {
-		if b.Shared && (b.Opening == nil || b.Actual == nil || *b.Actual != b.Soll) {
-			add("annual-accounts", fail("Check the annual account reconciliation: "+b.Name))
-		}
+	for _, err := range annualAccountProblems(balances) {
+		add("annual-accounts", err)
 	}
 	return issues, nil
+}
+
+// annualAccountProblems lists what keeps the annual account reconciliation from closing.
+func annualAccountProblems(balances []accountBalance) []error {
+	var problems []error
+	for _, b := range balances {
+		if b.Shared && !b.Documented && (b.Opening == nil || b.Actual == nil || *b.Actual != b.Soll) {
+			problems = append(problems, fail("Check the annual account reconciliation: "+b.Name))
+		}
+	}
+	if err := documentedBalanceProblem(balances); err != nil {
+		problems = append(problems, err)
+	}
+	return problems
+}
+
+// documentedBalanceProblem checks the accounts of a general cashbook kept in total mode. Its
+// bookings carry no account, so no account has an expected balance of its own: once balances are
+// recorded for a cashbook, every account documenting it needs both, and together they must give
+// that cashbook's opening and observed balance. With nothing recorded the cashbook closes on its
+// total alone. A year with several general cashbooks compares each group of cashbooks that share
+// accounts with its own accounts.
+func documentedBalanceProblem(balances []accountBalance) error {
+	type sums struct {
+		opening, actual    int64
+		recorded, complete bool
+	}
+	documented, ledgers := map[string]*sums{}, map[string]*sums{}
+	add := func(group map[string]*sums, b accountBalance) {
+		s := group[b.Cashbook]
+		if s == nil {
+			s = &sums{complete: true}
+			group[b.Cashbook] = s
+		}
+		s.recorded = s.recorded || b.Opening != nil || b.Actual != nil
+		if b.Opening == nil || b.Actual == nil {
+			s.complete = false
+			return
+		}
+		s.opening += *b.Opening
+		s.actual += *b.Actual
+	}
+	for _, b := range balances {
+		switch {
+		case b.Documented:
+			add(documented, b)
+		case b.Ledger:
+			add(ledgers, b)
+		}
+	}
+	for _, cashbook := range slices.Sorted(maps.Keys(documented)) {
+		s := documented[cashbook]
+		if !s.recorded {
+			continue
+		}
+		if !s.complete {
+			return fail("Record the opening and observed balance of every documented account.")
+		}
+		l := ledgers[cashbook]
+		if l == nil || !l.complete || l.opening != s.opening || l.actual != s.actual {
+			return fail("The documented account balances do not add up to the cashbook's opening and observed balance.")
+		}
+	}
+	return nil
 }
 
 func requireOpenYear(ctx context.Context, tx pgx.Tx, event string) error {

@@ -25,12 +25,18 @@ type cashLine struct {
 	Event, Space, Date, Label, Kind string
 	Amount                          int64
 }
+
+// A documented account is linked to a general cashbook kept in total mode. Its bookings carry no
+// account, so the closing checks only that the documented accounts add up to the cashbook, the
+// Ledger balance. Cashbook names the group compared: cashbooks that share a documented account
+// are compared together, since that account's balance holds money of each.
 type accountBalance struct {
 	ID, Name                            string
-	Shared                              bool
+	Shared, Documented, Ledger          bool
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	Revision                            int
+	Cashbook                            string
 	Lines                               []cashLine
 }
 
@@ -178,7 +184,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			}
 		}
 		tag, e := tx.Exec(ctx, `INSERT INTO fire_year_counts(year,account,opening,actual,revision,opening_source_year,opening_source_revision)
-   SELECT $1,$2,$3::bigint,$4::bigint,1,$7::uuid,$8::integer WHERE EXISTS(SELECT FROM fire_account_links l JOIN events e ON e.id=l.event WHERE e.fiscal_year=$1 AND l.account=$2 AND e.accounts)
+   SELECT $1,$2,$3::bigint,$4::bigint,1,$7::uuid,$8::integer WHERE EXISTS(SELECT FROM fire_account_links l JOIN events e ON e.id=l.event WHERE e.fiscal_year=$1 AND l.account=$2 AND (e.accounts OR e.general_ledger))
     AND ($5::integer=0 OR EXISTS(SELECT FROM fire_year_counts WHERE year=$1 AND account=$2 AND revision=$5))
    ON CONFLICT(year,account) DO UPDATE SET opening=excluded.opening,
       actual=CASE WHEN $6 AND excluded.actual IS NULL THEN fire_year_counts.actual ELSE excluded.actual END,
@@ -220,6 +226,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 	balances := map[string]*accountBalance{}
 	linked := map[string]string{}
 	names := map[string]string{}
+	documents := map[string][]string{}
 	type booking struct {
 		cashLine
 		general, mode bool
@@ -239,8 +246,20 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			if master != "" {
 				linked[key] = master
 				names[key] = name
-				if b.mode {
-					balances[master] = &accountBalance{ID: master, Name: name, Shared: true}
+				documented := b.general && !b.mode
+				if b.mode || documented {
+					if balances[master] == nil {
+						balances[master] = &accountBalance{ID: master, Name: name, Shared: true}
+					}
+					balances[master].Documented = balances[master].Documented || documented
+					if documented {
+						documents[master] = append(documents[master], b.Event)
+						// The cashbook joins the comparison even before it has a booking: without an
+						// opening and an observed balance it then keeps its group from adding up.
+						if balances[b.Event] == nil {
+							balances[b.Event] = &accountBalance{ID: b.Event, Name: b.Space + " · Gesamt", Ledger: true}
+						}
+					}
 				}
 			}
 			continue
@@ -255,7 +274,8 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		balance := func(id string) *accountBalance {
 			key := b.Event + "/" + id
 			name := names[key]
-			if master := linked[key]; master != "" {
+			// A general cashbook in total mode books everything to its total, as checkBalance does.
+			if master := linked[key]; master != "" && (b.mode || !b.general) {
 				if balances[master] == nil {
 					balances[master] = &accountBalance{ID: master, Name: name, Shared: true}
 				}
@@ -269,7 +289,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 				name = b.Space + " · ohne Kontozuordnung"
 			}
 			if balances[key] == nil {
-				balances[key] = &accountBalance{ID: key, Name: name}
+				balances[key] = &accountBalance{ID: key, Name: name, Ledger: b.general && !b.mode}
 			}
 			return balances[key]
 		}
@@ -352,8 +372,15 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 	if err = prior.Err(); err != nil {
 		return nil, err
 	}
+	group := cashbookGroups(documents)
 	result := make([]accountBalance, 0, len(balances))
 	for _, v := range balances {
+		switch {
+		case v.Documented:
+			v.Cashbook = group(documents[v.ID][0])
+		case v.Ledger:
+			v.Cashbook = group(v.ID)
+		}
 		v.Soll = v.Incoming - v.Outgoing + v.Transfers
 		if v.Opening != nil {
 			v.Soll += *v.Opening
@@ -362,6 +389,35 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 	}
 	slices.SortFunc(result, func(a, b accountBalance) int { return strings.Compare(a.Name, b.Name) })
 	return result, rows.Err()
+}
+
+// cashbookGroups joins the general cashbooks that share a documented account and names each group
+// by its smallest cashbook ID, so the result does not depend on the order of the links.
+func cashbookGroups(documents map[string][]string) func(string) string {
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(id string) string {
+		p, ok := parent[id]
+		if !ok || p == id {
+			return id
+		}
+		root := find(p)
+		parent[id] = root
+		return root
+	}
+	for _, cashbooks := range documents {
+		for _, id := range cashbooks[1:] {
+			a, b := find(cashbooks[0]), find(id)
+			if a == b {
+				continue
+			}
+			if b < a {
+				a, b = b, a
+			}
+			parent[a], parent[b] = a, a
+		}
+	}
+	return find
 }
 
 func (a *app) yearBalances(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {

@@ -90,6 +90,9 @@ with a Go server and PostgreSQL.
 - Fire-brigade accounts (petty cash, bank and savings) mapped to each workspace,
   with an account reconciliation against a cash count or bank statement. The
   confirmed balances of the previous year can become the new opening balances.
+  A general cashbook kept without account assignment lists its accounts as
+  documented balances: once recorded, they must add up to the cashbook's
+  opening and observed balance at the year-end closing.
 - Search and filters with live totals, a detail panel showing each booking's
   source and supporting documents, and corrections that require a reason.
 
