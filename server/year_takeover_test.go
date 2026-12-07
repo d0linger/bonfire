@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 // A fiscal year that directly follows another keeps its general cashbook the same way, and one
@@ -79,8 +80,9 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 	}
 
 	// One carry: the cashbook's total and the documented accounts' openings. An opening recorded by
-	// hand stays as it is.
+	// hand stays as it is, and so does an observed balance recorded before the carry.
 	count(second, till, 0, map[string]any{"Opening": 4150})
+	count(second, savings, 0, map[string]any{"Actual": 6250})
 	lines := call(f.app.manage, "/api/manage", map[string]string{"Action": "year-carry"}).([]yearCarryLine)
 	if len(lines) != 1 || lines[0].Amount != 10300 {
 		t.Fatalf("prior-year closing: %+v", lines)
@@ -94,9 +96,15 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 		return f.value(`SELECT string_agg(a.name||'='||c.opening||'/'||(c.opening_source_year IS NOT DISTINCT FROM $2::uuid)||'/'||c.revision,',' ORDER BY a.name)
 			FROM fire_year_counts c JOIN fire_accounts a ON a.id=c.account WHERE c.year=$1`, second.ID, first.ID)
 	}
-	const carried = "Synthetic savings 2871=6100/true/1,Synthetic till 2871=4150/false/1"
+	const carried = "Synthetic savings 2871=6100/true/2,Synthetic till 2871=4150/false/1"
 	if got := counts(); got != carried {
 		t.Fatalf("account openings: got %s, want %s", got, carried)
+	}
+	if got := f.value("SELECT actual::text FROM fire_year_counts WHERE year=$1 AND account=$2", second.ID, savings); got != "6250" {
+		t.Fatalf("the carry replaced the observed balance: %s", got)
+	}
+	if got := f.value("SELECT string_agg(subject,',') FROM audit WHERE event=$1 AND action='Jahreskontenstand erfasst' AND subject LIKE $2", f.event, savings+" · Anfang 6100 Cent%"); got != savings+" · Anfang 6100 Cent · Ist 6250 Cent" {
+		t.Fatalf("audited carry: %s", got)
 	}
 	// Carrying again changes nothing.
 	call(f.app.manage, "/api/manage", carry)
@@ -110,10 +118,17 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A synthetic bookkeeping account of its own: earlier tests change the administrator's password.
+	keeper, password := uuid(), secret()
+	digest, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.value("INSERT INTO users(name,login_alias,password,role) VALUES($1,$2,$3,'Write') RETURNING name", keeper, keeper+"@example.invalid", string(digest))
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/years", bytes.NewReader(raw))
 	// An address of its own keeps the wrong passwords other tests send from limiting this sign-in.
 	r.RemoteAddr = "198.51.100.87:4000"
-	r.SetBasicAuth("leitung", os.Getenv("BONFIRE_ADMIN_PASSWORD"))
+	r.SetBasicAuth(keeper+"@example.invalid", password)
 	out, err := f.app.years(t.Context(), httptest.NewRecorder(), r)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +140,7 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 	if got := links(third); got != "Synthetic savings 2871=Synthetic savings 2871@2873-01-01,Synthetic till 2871=Synthetic till 2871@2873-01-01" {
 		t.Fatalf("accounts taken over by a Basic caller: %s", got)
 	}
-	if got := f.value("SELECT count(*)::text FROM devices WHERE event=$1 AND username='leitung' AND online_actor", third); got != "1" {
+	if got := f.value("SELECT count(*)::text FROM devices WHERE event=$1 AND username=$2 AND online_actor", third, keeper); got != "1" {
 		t.Fatalf("online devices of the creator: %s", got)
 	}
 }
