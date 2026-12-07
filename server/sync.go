@@ -877,10 +877,8 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			if err != nil {
 				return nil, err
 			}
-			for _, b := range balances {
-				if b.Shared && (b.Opening == nil || b.Actual == nil || b.Soll != *b.Actual) {
-					return nil, fail("Check the annual account reconciliation: " + b.Name)
-				}
+			if problems := annualAccountProblems(balances); len(problems) > 0 {
+				return nil, problems[0]
 			}
 		}
 	}
