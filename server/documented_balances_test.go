@@ -31,6 +31,13 @@ func TestDocumentedBalanceProblem(t *testing.T) {
 		{"shared account", []accountBalance{doc(n(30000), n(30300)), {ID: "other", Cashbook: "cashbook", Ledger: true, Opening: n(20000), Actual: n(20000)}}, ""},
 		{"shared account, one cashbook without count", []accountBalance{doc(n(30000), n(30300)), {ID: "other", Cashbook: "cashbook", Ledger: true, Opening: n(20000)}},
 			"The documented account balances do not add up to the cashbook's opening and observed balance."},
+		// A workspace with account assignment holds part of the account's money on its own opening and
+		// observed balance; the account's count includes it.
+		{"share of a workspace with account assignment", []accountBalance{{Documented: true, Cashbook: "cashbook", Opening: n(30000), Actual: n(30500), OpeningElsewhere: 20000, ActualElsewhere: 20200}}, ""},
+		{"that share left out of the count", []accountBalance{{Documented: true, Cashbook: "cashbook", Opening: n(10000), Actual: n(10300), OpeningElsewhere: 20000, ActualElsewhere: 20200}},
+			"The documented account balances do not add up to the cashbook's opening and observed balance."},
+		{"another group's share", []accountBalance{doc(n(10000), n(10300)), {ID: "other", Cashbook: "other", Ledger: true, Opening: n(0), Actual: n(0)},
+			{Documented: true, Cashbook: "other", Opening: n(500), Actual: n(700), OpeningElsewhere: 500, ActualElsewhere: 700}}, ""},
 	} {
 		got := ""
 		if err := documentedBalanceProblem(append(c.accounts, ledger)); err != nil {
@@ -148,6 +155,16 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 	account(map[string]any{"Action": "link", "ID": savings, "Event": fair.ID})
 	if mixed := balances(following.ID)[savings]; !mixed.Documented || mixed.Opening == nil || *mixed.Opening != 6100 {
 		t.Fatalf("an account also used with account assignment lost its documented balance: %+v", mixed)
+	}
+	// The fair's share of the account counts with the fair's own opening and observed balance, and its
+	// bookings stay listed under the account.
+	local := f.value("SELECT local_id::text FROM fire_account_links WHERE event=$1 AND account=$2", fair.ID, savings)
+	on := func(kind string, cents int64) op {
+		return op{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: kind, Date: later, Account: local, Amount: amount(cents)}}
+	}
+	call(f.app.syncEvent, "/api/online?event="+fair.ID, request{Ops: []op{on("opening", 500), on("income", 200), on("actual", 700)}})
+	if shared := balances(following.ID)[savings]; shared.OpeningElsewhere != 500 || shared.ActualElsewhere != 700 || shared.Opening == nil || *shared.Opening != 6100 || shared.Incoming != 200 || len(shared.Lines) != 3 {
+		t.Fatalf("the fair's share of a documented account: %+v", shared)
 	}
 }
 

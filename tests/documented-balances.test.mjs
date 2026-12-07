@@ -43,3 +43,23 @@ test("cashbooks that share a documented account are compared together", () => {
   assert.equal(html.split("<h3>Documented account balances</h3>").length, 2);
   assert.ok(html.includes("The documented account balances add up"));
 });
+
+test("a workspace with account assignment adds its share of a documented account", () => {
+  const shared = { ...account("Savings", 6500, 6800), OpeningElsewhere: 500, ActualElsewhere: 700, Incoming: 200, Lines: [{ Date: "2893-03-14", Kind: "income", Amount: 200 }] };
+  const html = balanceTable([ledger, shared, account("Till", 4000, 4200)], false);
+  assert.ok(html.includes("<tr><th>Other workspaces</th><td>" + eur(500) + "</td><td>" + eur(700) + "</td><td>" + eur(200) + "</td>"), "The other workspaces' share is missing.");
+  assert.ok(html.includes("<tr><th>Difference</th><td>" + eur(0) + "</td><td>" + eur(0) + "</td><td></td>"));
+  assert.ok(html.includes("The documented account balances add up"));
+  assert.ok(!balanceTable([ledger, { ...shared, OpeningElsewhere: 0, ActualElsewhere: 0 }, account("Till", 4000, 4200)], false).includes("The documented account balances add up"), "The share counted without a workspace holding it.");
+  assert.ok(!balanceTable([ledger, account("Savings", 6000, 6100), account("Till", 4000, 4200)], false).includes("Other workspaces"), "An empty other-workspaces row is shown.");
+});
+
+test("a documented account with bookings keeps its transactions, also in a closed year", () => {
+  const shared = { ...account("Savings", 6500, 6800), OpeningElsewhere: 500, ActualElsewhere: 700, Lines: [{ Date: "2893-03-14", Kind: "income", Amount: 200 }] };
+  for (const closed of [false, true]) {
+    const html = balanceTable([ledger, shared, account("Till", 4000, 4200)], closed);
+    assert.ok(html.includes('data-balance-lines="Savings"'), "The transactions of a documented account are missing.");
+    assert.ok(!html.includes('data-balance-lines="Till"'), "An account without bookings offers its transactions.");
+  }
+  assert.ok(!balanceTable([ledger, account("Till", 4000, 4200)], true).includes("entry-actions\"></div>"), "A closed year shows an empty action cell.");
+});

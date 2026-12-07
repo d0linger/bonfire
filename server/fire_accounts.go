@@ -29,12 +29,15 @@ type cashLine struct {
 // A documented account is linked to a general cashbook kept in total mode. Its bookings carry no
 // account, so the closing checks only that the documented accounts add up to the cashbook, the
 // Ledger balance. Cashbook names the group compared: cashbooks that share a documented account
-// are compared together, since that account's balance holds money of each.
+// are compared together, since that account's balance holds money of each. A workspace with
+// account assignment books its share of a documented account on its own opening and observed
+// balance; those count as OpeningElsewhere and ActualElsewhere.
 type accountBalance struct {
 	ID, Name                            string
 	Shared, Documented, Ledger          bool
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
+	OpeningElsewhere, ActualElsewhere   int64
 	Revision                            int
 	Cashbook                            string
 	Lines                               []cashLine
@@ -297,14 +300,18 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		n := b.Amount
 		switch b.Kind {
 		case "opening":
-			if !src.Shared || b.general {
+			if src.Documented {
+				src.OpeningElsewhere += n
+			} else if !src.Shared || b.general {
 				if src.Opening == nil {
 					src.Opening = new(int64)
 				}
 				*src.Opening += n
 			}
 		case "actual":
-			if !src.Shared {
+			if src.Documented {
+				src.ActualElsewhere += n
+			} else if !src.Shared {
 				if src.Actual == nil {
 					src.Actual = new(int64)
 				}

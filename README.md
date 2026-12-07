@@ -92,7 +92,10 @@ with a Go server and PostgreSQL.
   confirmed balances of the previous year can become the new opening balances.
   A general cashbook kept without account assignment lists its accounts as
   documented balances: once recorded, they must add up to the cashbook's
-  opening and observed balance at the year-end closing.
+  opening and observed balance at the year-end closing. Cashbooks that share a
+  documented account are checked together against their combined balance,
+  others each on their own. Money a workspace with account assignment holds on
+  such an account counts with that workspace's opening and observed balance.
 - Search and filters with live totals, a detail panel showing each booking's
   source and supporting documents, and corrections that require a reason.
 

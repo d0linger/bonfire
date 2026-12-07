@@ -85,21 +85,25 @@ func annualAccountProblems(balances []accountBalance) []error {
 // documentedBalanceProblem checks the accounts of a general cashbook kept in total mode. Its
 // bookings carry no account, so no account has an expected balance of its own: once balances are
 // recorded for a cashbook, every account documenting it needs both, and together they must give
-// that cashbook's opening and observed balance. With nothing recorded the cashbook closes on its
-// total alone. A year with several general cashbooks compares each group of cashbooks that share
-// accounts with its own accounts.
+// that cashbook's opening and observed balance plus what workspaces with account assignment hold
+// on these accounts. With nothing recorded the cashbook closes on its total alone. A year with
+// several general cashbooks compares each group of cashbooks that share accounts on its own.
 func documentedBalanceProblem(balances []accountBalance) error {
 	type sums struct {
 		opening, actual    int64
 		recorded, complete bool
 	}
-	documented, ledgers := map[string]*sums{}, map[string]*sums{}
-	add := func(group map[string]*sums, b accountBalance) {
-		s := group[b.Cashbook]
+	documented, ledgers, elsewhere := map[string]*sums{}, map[string]*sums{}, map[string]*sums{}
+	group := func(groups map[string]*sums, cashbook string) *sums {
+		s := groups[cashbook]
 		if s == nil {
 			s = &sums{complete: true}
-			group[b.Cashbook] = s
+			groups[cashbook] = s
 		}
+		return s
+	}
+	add := func(groups map[string]*sums, b accountBalance) {
+		s := group(groups, b.Cashbook)
 		s.recorded = s.recorded || b.Opening != nil || b.Actual != nil
 		if b.Opening == nil || b.Actual == nil {
 			s.complete = false
@@ -112,12 +116,15 @@ func documentedBalanceProblem(balances []accountBalance) error {
 		switch {
 		case b.Documented:
 			add(documented, b)
+			e := group(elsewhere, b.Cashbook)
+			e.opening += b.OpeningElsewhere
+			e.actual += b.ActualElsewhere
 		case b.Ledger:
 			add(ledgers, b)
 		}
 	}
 	for _, cashbook := range slices.Sorted(maps.Keys(documented)) {
-		s := documented[cashbook]
+		s, e := documented[cashbook], elsewhere[cashbook]
 		if !s.recorded {
 			continue
 		}
@@ -125,7 +132,7 @@ func documentedBalanceProblem(balances []accountBalance) error {
 			return fail("Record the opening and observed balance of every documented account.")
 		}
 		l := ledgers[cashbook]
-		if l == nil || !l.complete || l.opening != s.opening || l.actual != s.actual {
+		if l == nil || !l.complete || l.opening+e.opening != s.opening || l.actual+e.actual != s.actual {
 			return fail("The documented account balances do not add up to the cashbook's opening and observed balance.")
 		}
 	}

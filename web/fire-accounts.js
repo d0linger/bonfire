@@ -154,7 +154,8 @@ function reconciliationTable(items, closed) {
 }
 // The cashbook books without accounts, so these accounts have no expected balance. The status
 // follows the closing rule on the server: once balances are recorded, every account needs both,
-// and together they must give the cashbook's opening and observed balance.
+// and together they must give the cashbook's opening and observed balance plus what workspaces
+// with account assignment hold on these accounts.
 function documentedTable(items, ledgers, closed) {
   const all = (key) =>
     items.every((b) => hasValue(b[key]))
@@ -165,10 +166,16 @@ function documentedTable(items, ledgers, closed) {
       ? ledgers.reduce((n, b) => n + b[key], 0)
       : null;
   const minus = (a, b) => (hasValue(a) && hasValue(b) ? a - b : null);
+  const elsewhere = (key) => items.reduce((n, b) => n + (b[key] || 0), 0);
+  const plus = (a, b) => (hasValue(a) ? a + b : null);
   const opening = all("Opening"),
     actual = all("Actual"),
     cashOpening = cashbook("Opening"),
-    cashActual = cashbook("Actual");
+    cashActual = cashbook("Actual"),
+    otherOpening = elsewhere("OpeningElsewhere"),
+    otherActual = elsewhere("ActualElsewhere"),
+    expectedOpening = plus(cashOpening, otherOpening),
+    expectedActual = plus(cashActual, otherActual);
   const recorded = items.some(
     (b) => hasValue(b.Opening) || hasValue(b.Actual),
   );
@@ -176,13 +183,26 @@ function documentedTable(items, ledgers, closed) {
     ? "No account balances recorded yet. The fiscal year closes on the cashbook total."
     : !hasValue(opening) || !hasValue(actual)
       ? "Record the opening and observed balance of every documented account."
-      : opening === cashOpening && actual === cashActual
+      : opening === expectedOpening && actual === expectedActual
         ? "The documented account balances add up to the cashbook's opening and observed balance."
         : "The documented account balances do not add up to the cashbook's opening and observed balance.";
   const cells = (values) =>
     values
       .map((n) => "<td>" + (n === undefined ? "" : eur(n)) + "</td>")
       .join("");
+  // Bookings of workspaces with account assignment stay visible, also in a closed year.
+  const actions = (b) => {
+    const buttons =
+      (b.Lines?.length
+        ? '<button data-balance-lines="' + esc(b.ID) + '">Transactions</button>'
+        : "") +
+      (closed
+        ? ""
+        : '<button data-year-count="' +
+          esc(b.ID) +
+          '">Record balances</button>');
+    return buttons ? '<div class="entry-actions">' + buttons + "</div>" : "";
+  };
   return (
     "<h3>Documented account balances</h3>" +
     "<p>The general cashbook is kept without account assignment. Record here how its money is held at the start and end of the fiscal year.</p>" +
@@ -199,11 +219,7 @@ function documentedTable(items, ledgers, closed) {
           "</th>" +
           cells([b.Opening, b.Actual, minus(b.Actual, b.Opening)]) +
           "<td>" +
-          (closed
-            ? ""
-            : '<div class="entry-actions"><button data-year-count="' +
-              esc(b.ID) +
-              '">Record balances</button></div>') +
+          actions(b) +
           "</td></tr>",
       )
       .join("") +
@@ -211,8 +227,18 @@ function documentedTable(items, ledgers, closed) {
     cells([opening, actual, minus(actual, opening)]) +
     "<td></td></tr><tr><th>General cashbook</th>" +
     cells([cashOpening, cashActual, minus(cashActual, cashOpening)]) +
-    "<td></td></tr><tr><th>Difference</th>" +
-    cells([minus(opening, cashOpening), minus(actual, cashActual), undefined]) +
+    "<td></td></tr>" +
+    (otherOpening || otherActual
+      ? "<tr><th>Other workspaces</th>" +
+        cells([otherOpening, otherActual, otherActual - otherOpening]) +
+        "<td></td></tr>"
+      : "") +
+    "<tr><th>Difference</th>" +
+    cells([
+      minus(opening, expectedOpening),
+      minus(actual, expectedActual),
+      undefined,
+    ]) +
     "<td></td></tr></tfoot></table></div><p>" +
     status +
     "</p>"
