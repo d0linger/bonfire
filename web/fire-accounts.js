@@ -46,7 +46,8 @@ export function fireDirectory(catalog, spaces, years) {
 const hasValue = (n) => n !== null && n !== undefined;
 // Documented accounts belong to a general cashbook kept in total mode and get their own table:
 // the main table's total would count their money a second time next to the cashbook total. A year
-// with several general cashbooks shows one table for each, compared with that cashbook alone.
+// with several general cashbooks shows one table for each group the server compares together:
+// cashbooks that share a documented account.
 export function balanceTable(items, closed) {
   const cashbooks = new Map();
   for (const b of items.filter((b) => b.Documented))
@@ -58,10 +59,12 @@ export function balanceTable(items, closed) {
     ) +
     [...cashbooks]
       .map(([id, documented]) => {
-        const ledgers = items.filter((b) => b.Ledger && b.ID === id);
+        const ledgers = items.filter((b) => b.Ledger && b.Cashbook === id);
         return (
           (cashbooks.size > 1 && ledgers.length
-            ? "<p><strong>" + own(ledgers[0].Name) + "</strong></p>"
+            ? "<p><strong>" +
+              ledgers.map((b) => own(b.Name)).join(" + ") +
+              "</strong></p>"
             : "") + documentedTable(documented, ledgers, closed)
         );
       })
@@ -158,8 +161,8 @@ function documentedTable(items, ledgers, closed) {
       ? items.reduce((n, b) => n + b[key], 0)
       : null;
   const cashbook = (key) =>
-    ledgers.some((b) => hasValue(b[key]))
-      ? ledgers.reduce((n, b) => n + (b[key] ?? 0), 0)
+    ledgers.length && ledgers.every((b) => hasValue(b[key]))
+      ? ledgers.reduce((n, b) => n + b[key], 0)
       : null;
   const minus = (a, b) => (hasValue(a) && hasValue(b) ? a - b : null);
   const opening = all("Opening"),

@@ -7,7 +7,7 @@ import (
 
 func TestDocumentedBalanceProblem(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
-	ledger := accountBalance{ID: "cashbook", Ledger: true, Opening: n(10000), Actual: n(10300)}
+	ledger := accountBalance{ID: "cashbook", Cashbook: "cashbook", Ledger: true, Opening: n(10000), Actual: n(10300)}
 	doc := func(opening, actual *int64) accountBalance {
 		return accountBalance{Documented: true, Cashbook: "cashbook", Opening: opening, Actual: actual}
 	}
@@ -23,9 +23,13 @@ func TestDocumentedBalanceProblem(t *testing.T) {
 			"The documented account balances do not add up to the cashbook's opening and observed balance."},
 		{"sum matches", []accountBalance{doc(n(6000), n(6100)), doc(n(4000), n(4200))}, ""},
 		// A second general cashbook in the same year keeps its own total out of the comparison.
-		{"second cashbook", []accountBalance{doc(n(10000), n(10300)), {ID: "other", Ledger: true, Opening: n(20000), Actual: n(20000)}}, ""},
-		{"second cashbook's account", []accountBalance{doc(n(10000), n(10300)), {ID: "other", Ledger: true, Opening: n(20000), Actual: n(20000)},
+		{"second cashbook", []accountBalance{doc(n(10000), n(10300)), {ID: "other", Cashbook: "other", Ledger: true, Opening: n(20000), Actual: n(20000)}}, ""},
+		{"second cashbook's account", []accountBalance{doc(n(10000), n(10300)), {ID: "other", Cashbook: "other", Ledger: true, Opening: n(20000), Actual: n(20000)},
 			{Documented: true, Cashbook: "other", Opening: n(20000), Actual: n(19000)}},
+			"The documented account balances do not add up to the cashbook's opening and observed balance."},
+		// An account shared by two cashbooks holds money of both, so they are compared together.
+		{"shared account", []accountBalance{doc(n(30000), n(30300)), {ID: "other", Cashbook: "cashbook", Ledger: true, Opening: n(20000), Actual: n(20000)}}, ""},
+		{"shared account, one cashbook without count", []accountBalance{doc(n(30000), n(30300)), {ID: "other", Cashbook: "cashbook", Ledger: true, Opening: n(20000)}},
 			"The documented account balances do not add up to the cashbook's opening and observed balance."},
 	} {
 		got := ""
@@ -141,5 +145,14 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 	account(map[string]any{"Action": "link", "ID": savings, "Event": fair.ID})
 	if mixed := balances(following.ID)[savings]; !mixed.Documented || mixed.Opening == nil || *mixed.Opening != 6100 {
 		t.Fatalf("an account also used with account assignment lost its documented balance: %+v", mixed)
+	}
+}
+
+func TestCashbookGroups(t *testing.T) {
+	group := cashbookGroups(map[string][]string{"x": {"b", "a"}, "y": {"c"}, "z": {"d", "c"}, "w": {"f", "e", "b"}})
+	for id, want := range map[string]string{"a": "a", "b": "a", "e": "a", "f": "a", "c": "c", "d": "c", "g": "g"} {
+		if got := group(id); got != want {
+			t.Errorf("cashbook %s: group %s, want %s", id, got, want)
+		}
 	}
 }

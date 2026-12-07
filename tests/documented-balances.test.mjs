@@ -5,7 +5,7 @@ import { eur } from "../web/domain.js";
 
 // A general cashbook kept in total mode: one total row and two accounts that only document how
 // the money is held. Synthetic amounts in cents.
-const ledger = { ID: "ledger", Name: "General cashbook · Gesamt", Ledger: true, Opening: 10000, Actual: 10300, Incoming: 300, Outgoing: 0, Transfers: 0, Soll: 10300 };
+const ledger = { ID: "ledger", Cashbook: "ledger", Name: "General cashbook · Gesamt", Ledger: true, Opening: 10000, Actual: 10300, Incoming: 300, Outgoing: 0, Transfers: 0, Soll: 10300 };
 const account = (ID, Opening, Actual, Cashbook = "ledger") => ({ ID, Name: ID, Shared: true, Documented: true, Cashbook, Opening, Actual, Incoming: 0, Outgoing: 0, Transfers: 0, Soll: Opening ?? 0 });
 
 test("documented accounts get their own table and stay out of the main total", () => {
@@ -30,9 +30,16 @@ test("the documented status follows the closing rule", () => {
 });
 
 test("each general cashbook is compared with its own documented accounts", () => {
-  const other = { ...ledger, ID: "other", Name: "Second cashbook · Gesamt", Opening: 20000, Actual: 20000 };
+  const other = { ...ledger, ID: "other", Cashbook: "other", Name: "Second cashbook · Gesamt", Opening: 20000, Actual: 20000 };
   const html = balanceTable([ledger, other, account("Savings", 10000, 10300), account("Safe", 20000, 20000, "other")], false);
   const tables = html.split("<h3>Documented account balances</h3>").slice(1);
   assert.equal(tables.length, 2);
   assert.ok(tables.every((t) => t.includes("The documented account balances add up")), "A cashbook's total was mixed with another one's.");
+});
+
+test("cashbooks that share a documented account are compared together", () => {
+  const other = { ...ledger, ID: "other", Cashbook: "ledger", Name: "Second cashbook · Gesamt", Opening: 20000, Actual: 20000 };
+  const html = balanceTable([ledger, other, account("Savings", 30000, 30300)], false);
+  assert.equal(html.split("<h3>Documented account balances</h3>").length, 2);
+  assert.ok(html.includes("The documented account balances add up"));
 });

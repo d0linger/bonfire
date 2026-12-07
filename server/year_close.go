@@ -86,33 +86,35 @@ func annualAccountProblems(balances []accountBalance) []error {
 // bookings carry no account, so no account has an expected balance of its own: once balances are
 // recorded for a cashbook, every account documenting it needs both, and together they must give
 // that cashbook's opening and observed balance. With nothing recorded the cashbook closes on its
-// total alone. A year with several general cashbooks compares each with its own accounts.
+// total alone. A year with several general cashbooks compares each group of cashbooks that share
+// accounts with its own accounts.
 func documentedBalanceProblem(balances []accountBalance) error {
 	type sums struct {
 		opening, actual    int64
 		recorded, complete bool
 	}
-	documented := map[string]*sums{}
-	ledgers := map[string]accountBalance{}
-	for _, b := range balances {
-		if b.Ledger {
-			ledgers[b.ID] = b
-		}
-		if !b.Documented {
-			continue
-		}
-		s := documented[b.Cashbook]
+	documented, ledgers := map[string]*sums{}, map[string]*sums{}
+	add := func(group map[string]*sums, b accountBalance) {
+		s := group[b.Cashbook]
 		if s == nil {
 			s = &sums{complete: true}
-			documented[b.Cashbook] = s
+			group[b.Cashbook] = s
 		}
 		s.recorded = s.recorded || b.Opening != nil || b.Actual != nil
 		if b.Opening == nil || b.Actual == nil {
 			s.complete = false
-			continue
+			return
 		}
 		s.opening += *b.Opening
 		s.actual += *b.Actual
+	}
+	for _, b := range balances {
+		switch {
+		case b.Documented:
+			add(documented, b)
+		case b.Ledger:
+			add(ledgers, b)
+		}
 	}
 	for _, cashbook := range slices.Sorted(maps.Keys(documented)) {
 		s := documented[cashbook]
@@ -122,8 +124,8 @@ func documentedBalanceProblem(balances []accountBalance) error {
 		if !s.complete {
 			return fail("Record the opening and observed balance of every documented account.")
 		}
-		l, ok := ledgers[cashbook]
-		if !ok || l.Opening == nil || l.Actual == nil || *l.Opening != s.opening || *l.Actual != s.actual {
+		l := ledgers[cashbook]
+		if l == nil || !l.complete || l.opening != s.opening || l.actual != s.actual {
 			return fail("The documented account balances do not add up to the cashbook's opening and observed balance.")
 		}
 	}
