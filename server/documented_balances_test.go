@@ -74,10 +74,6 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 	for _, id := range []string{savings, till} {
 		account(map[string]any{"Action": "link", "ID": id, "Event": f.event})
 	}
-	post := func(kind string, cents int64) op {
-		return op{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: kind, Date: day, Amount: amount(cents)}}
-	}
-	call(f.app.syncEvent, path, request{Ops: []op{post("opening", 10000), post("income", 300), post("actual", 10300)}})
 	balances := func(year string) map[string]accountBalance {
 		t.Helper()
 		out := map[string]accountBalance{}
@@ -89,6 +85,13 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 		}
 		return out
 	}
+	if b, ok := balances(year.ID)["ledger"]; !ok || b.Opening != nil || b.Actual != nil || b.Cashbook != f.event {
+		t.Fatalf("a cashbook with documented accounts and no booking yet is missing from the comparison: %+v", b)
+	}
+	post := func(kind string, cents int64) op {
+		return op{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: kind, Date: day, Amount: amount(cents)}}
+	}
+	call(f.app.syncEvent, path, request{Ops: []op{post("opening", 10000), post("income", 300), post("actual", 10300)}})
 	listed := balances(year.ID)
 	if b := listed["ledger"]; b.Opening == nil || *b.Opening != 10000 || b.Actual == nil || *b.Actual != 10300 || b.Incoming != 300 {
 		t.Fatalf("cashbook total: %+v", b)

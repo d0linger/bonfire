@@ -254,6 +254,11 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 					balances[master].Documented = balances[master].Documented || documented
 					if documented {
 						documents[master] = append(documents[master], b.Event)
+						// The cashbook joins the comparison even before it has a booking: without an
+						// opening and an observed balance it then keeps its group from adding up.
+						if balances[b.Event] == nil {
+							balances[b.Event] = &accountBalance{ID: b.Event, Name: b.Space + " · Gesamt", Ledger: true}
+						}
 					}
 				}
 			}
