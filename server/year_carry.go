@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -117,5 +118,49 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 			return nil, err
 		}
 	}
+	if err = carryDocumentedOpenings(ctx, tx, d); err != nil {
+		return nil, err
+	}
 	return true, tx.Commit(ctx)
+}
+
+// carryDocumentedOpenings completes the carry of a general cashbook kept in total mode: each
+// documented account it uses takes its confirmed closing balance of the preceding, closed fiscal
+// year as its opening, in the same step as the cashbook's total. An account that already has an
+// opening keeps it, and one without a confirmed closing balance stays open.
+func carryDocumentedOpenings(ctx context.Context, tx pgx.Tx, d device) error {
+	if d.Accounts {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT e.fiscal_year::text,l.account::text,coalesce(c.revision,0)
+		FROM events e JOIN fire_account_links l ON l.event=e.id
+		LEFT JOIN fire_year_counts c ON c.year=e.fiscal_year AND c.account=l.account
+		WHERE e.id=$1 AND e.general_ledger AND c.opening IS NULL ORDER BY 2`, d.Event)
+	if err != nil {
+		return err
+	}
+	open, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (yearCount, error) {
+		var c yearCount
+		err := row.Scan(&c.Year, &c.Account, &c.Revision)
+		return c, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, count := range open {
+		err = count.carry(ctx, tx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err == nil {
+			err = count.save(ctx, tx)
+		}
+		if err == nil {
+			err = audit(ctx, tx, d.Event, d.User, "Jahreskontenstand erfasst", count.subject())
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

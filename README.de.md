@@ -57,7 +57,9 @@ Unter **Geschäftsjahresauswahl → Geschäftsjahre öffnen → Bearbeiten** kö
 
 Auf der Jahresübersicht oder der Übersicht einer geöffneten Veranstaltung können Admins **Anfangsbestand fehlt** anklicken. Der Dialog zeigt das Buchungsziel und schlägt den ersten Tag des angezeigten Zeitraums vor. Auch ein bestätigter Anfangsbestand von 0,00 EUR ist möglich.
 
-Am Beginn eines Arbeitsbereichs bietet der Dialog **Händisch erfassen** und **Aus Vorjahr übernehmen** an. Die Übernahme verwendet bestätigte Istbestände aus einem abgeschlossenen Vorjahreskassenbuch bzw. einer ausdrücklich ausgewählten Vorjahresveranstaltung. Auch eine freigegebene Abrechnungsperiode, die das gesamte Vorjahr umfasst, kann die Istbestände des jeweiligen Arbeitsbereichs bestätigen. Bei Kontozuordnung wählst du die Zielkonten. Prüfe Quelle und Summe und klicke auf **Anfangsbestand übernehmen**.
+Am Beginn eines Arbeitsbereichs bietet der Dialog **Händisch erfassen** und **Aus Vorjahr übernehmen** an. Die Übernahme verwendet bestätigte Istbestände aus einem abgeschlossenen Vorjahreskassenbuch bzw. einer ausdrücklich ausgewählten Vorjahresveranstaltung. Auch eine freigegebene Abrechnungsperiode, die das gesamte Vorjahr umfasst, kann die Istbestände des jeweiligen Arbeitsbereichs bestätigen. Bei Kontozuordnung wählst du die Zielkonten. Prüfe Quelle und Summe und klicke auf **Anfangsbestand übernehmen**. Läuft das allgemeine Kassenbuch ohne Kontozuordnung, übernimmt derselbe Schritt auch für jedes dokumentierte Konto den bestätigten Schlussbestand als Anfangsstand; der Dialog listet diese Konten vorher auf. Ein bereits erfasster Anfangsstand bleibt.
+
+Ein Geschäftsjahr, das am Tag nach dem Ende des vorigen beginnt, führt sein allgemeines Kassenbuch wie bisher: mit oder ohne Kontozuordnung und mit denselben aktiven Feuerwehrkonten, die beim Anlegen zugeordnet werden.
 
 Unter **Veranstaltungen → Bearbeiten** können Admins den Namen und den Zeitraum eines offenen Fests korrigieren. Die Aktion ist auch auf der Festübersicht verfügbar. Bestehende Buchungen behalten ihr Buchungsdatum. Das Audit-Log hält die ursprünglichen und die korrigierten Angaben fest.
 
