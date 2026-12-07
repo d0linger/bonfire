@@ -45,21 +45,27 @@ export function fireDirectory(catalog, spaces, years) {
 }
 const hasValue = (n) => n !== null && n !== undefined;
 // Documented accounts belong to a general cashbook kept in total mode and get their own table:
-// the main table's total would count their money a second time next to the cashbook total.
+// the main table's total would count their money a second time next to the cashbook total. A year
+// with several general cashbooks shows one table for each, compared with that cashbook alone.
 export function balanceTable(items, closed) {
-  const documented = items.filter((b) => b.Documented);
+  const cashbooks = new Map();
+  for (const b of items.filter((b) => b.Documented))
+    cashbooks.set(b.Cashbook, [...(cashbooks.get(b.Cashbook) || []), b]);
   return (
     reconciliationTable(
       items.filter((b) => !b.Documented),
       closed,
     ) +
-    (documented.length
-      ? documentedTable(
-          documented,
-          items.filter((b) => b.Ledger),
-          closed,
-        )
-      : "")
+    [...cashbooks]
+      .map(([id, documented]) => {
+        const ledgers = items.filter((b) => b.Ledger && b.ID === id);
+        return (
+          (cashbooks.size > 1 && ledgers.length
+            ? "<p><strong>" + own(ledgers[0].Name) + "</strong></p>"
+            : "") + documentedTable(documented, ledgers, closed)
+        );
+      })
+      .join("")
   );
 }
 function reconciliationTable(items, closed) {

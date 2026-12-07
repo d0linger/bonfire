@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -82,40 +84,48 @@ func annualAccountProblems(balances []accountBalance) []error {
 
 // documentedBalanceProblem checks the accounts of a general cashbook kept in total mode. Its
 // bookings carry no account, so no account has an expected balance of its own: once balances are
-// recorded, every documented account needs both, and together they must give the cashbook's
-// opening and observed balance. With nothing recorded the cashbook closes on its total alone.
+// recorded for a cashbook, every account documenting it needs both, and together they must give
+// that cashbook's opening and observed balance. With nothing recorded the cashbook closes on its
+// total alone. A year with several general cashbooks compares each with its own accounts.
 func documentedBalanceProblem(balances []accountBalance) error {
-	var opening, actual, ledgerOpening, ledgerActual int64
-	recorded, complete, ledgerOpened, ledgerCounted := false, true, false, false
+	type sums struct {
+		opening, actual    int64
+		recorded, complete bool
+	}
+	documented := map[string]*sums{}
+	ledgers := map[string]accountBalance{}
 	for _, b := range balances {
-		switch {
-		case b.Documented:
-			recorded = recorded || b.Opening != nil || b.Actual != nil
-			if b.Opening == nil || b.Actual == nil {
-				complete = false
-				continue
-			}
-			opening += *b.Opening
-			actual += *b.Actual
-		case b.Ledger:
-			if b.Opening != nil {
-				ledgerOpening += *b.Opening
-				ledgerOpened = true
-			}
-			if b.Actual != nil {
-				ledgerActual += *b.Actual
-				ledgerCounted = true
-			}
+		if b.Ledger {
+			ledgers[b.ID] = b
 		}
+		if !b.Documented {
+			continue
+		}
+		s := documented[b.Cashbook]
+		if s == nil {
+			s = &sums{complete: true}
+			documented[b.Cashbook] = s
+		}
+		s.recorded = s.recorded || b.Opening != nil || b.Actual != nil
+		if b.Opening == nil || b.Actual == nil {
+			s.complete = false
+			continue
+		}
+		s.opening += *b.Opening
+		s.actual += *b.Actual
 	}
-	if !recorded {
-		return nil
-	}
-	if !complete {
-		return fail("Record the opening and observed balance of every documented account.")
-	}
-	if !ledgerOpened || !ledgerCounted || ledgerOpening != opening || ledgerActual != actual {
-		return fail("The documented account balances do not add up to the cashbook's opening and observed balance.")
+	for _, cashbook := range slices.Sorted(maps.Keys(documented)) {
+		s := documented[cashbook]
+		if !s.recorded {
+			continue
+		}
+		if !s.complete {
+			return fail("Record the opening and observed balance of every documented account.")
+		}
+		l, ok := ledgers[cashbook]
+		if !ok || l.Opening == nil || l.Actual == nil || *l.Opening != s.opening || *l.Actual != s.actual {
+			return fail("The documented account balances do not add up to the cashbook's opening and observed balance.")
+		}
 	}
 	return nil
 }

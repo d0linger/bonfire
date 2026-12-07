@@ -28,13 +28,14 @@ type cashLine struct {
 
 // A documented account is linked to a general cashbook kept in total mode. Its bookings carry no
 // account, so the closing checks only that the documented accounts add up to the cashbook, the
-// Ledger balance.
+// Ledger balance whose ID is the account's Cashbook.
 type accountBalance struct {
 	ID, Name                            string
 	Shared, Documented, Ledger          bool
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	Revision                            int
+	Cashbook                            string
 	Lines                               []cashLine
 }
 
@@ -249,6 +250,11 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 						balances[master] = &accountBalance{ID: master, Name: name, Shared: true}
 					}
 					balances[master].Documented = balances[master].Documented || documented
+					// A year can hold more than one general cashbook. An account documents the first
+					// one it is declared in; one balance per year cannot belong to two totals.
+					if documented && balances[master].Cashbook == "" {
+						balances[master].Cashbook = b.Event
+					}
 				}
 			}
 			continue

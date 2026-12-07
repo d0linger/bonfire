@@ -7,18 +7,26 @@ import (
 
 func TestDocumentedBalanceProblem(t *testing.T) {
 	n := func(v int64) *int64 { return &v }
-	ledger := accountBalance{Ledger: true, Opening: n(10000), Actual: n(10300)}
+	ledger := accountBalance{ID: "cashbook", Ledger: true, Opening: n(10000), Actual: n(10300)}
+	doc := func(opening, actual *int64) accountBalance {
+		return accountBalance{Documented: true, Cashbook: "cashbook", Opening: opening, Actual: actual}
+	}
 	for _, c := range []struct {
 		name     string
 		accounts []accountBalance
 		want     string
 	}{
-		{"nothing recorded", []accountBalance{{Documented: true}, {Documented: true}}, ""},
-		{"one account incomplete", []accountBalance{{Documented: true, Opening: n(6000), Actual: n(6100)}, {Documented: true, Opening: n(4000)}},
+		{"nothing recorded", []accountBalance{doc(nil, nil), doc(nil, nil)}, ""},
+		{"one account incomplete", []accountBalance{doc(n(6000), n(6100)), doc(n(4000), nil)},
 			"Record the opening and observed balance of every documented account."},
-		{"sum differs", []accountBalance{{Documented: true, Opening: n(6000), Actual: n(6100)}, {Documented: true, Opening: n(4000), Actual: n(4100)}},
+		{"sum differs", []accountBalance{doc(n(6000), n(6100)), doc(n(4000), n(4100))},
 			"The documented account balances do not add up to the cashbook's opening and observed balance."},
-		{"sum matches", []accountBalance{{Documented: true, Opening: n(6000), Actual: n(6100)}, {Documented: true, Opening: n(4000), Actual: n(4200)}}, ""},
+		{"sum matches", []accountBalance{doc(n(6000), n(6100)), doc(n(4000), n(4200))}, ""},
+		// A second general cashbook in the same year keeps its own total out of the comparison.
+		{"second cashbook", []accountBalance{doc(n(10000), n(10300)), {ID: "other", Ledger: true, Opening: n(20000), Actual: n(20000)}}, ""},
+		{"second cashbook's account", []accountBalance{doc(n(10000), n(10300)), {ID: "other", Ledger: true, Opening: n(20000), Actual: n(20000)},
+			{Documented: true, Cashbook: "other", Opening: n(20000), Actual: n(19000)}},
+			"The documented account balances do not add up to the cashbook's opening and observed balance."},
 	} {
 		got := ""
 		if err := documentedBalanceProblem(append(c.accounts, ledger)); err != nil {
@@ -28,8 +36,7 @@ func TestDocumentedBalanceProblem(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
-	recorded := []accountBalance{{Documented: true, Opening: n(10000), Actual: n(10300)}}
-	if documentedBalanceProblem(recorded) == nil {
+	if documentedBalanceProblem([]accountBalance{doc(n(10000), n(10300))}) == nil {
 		t.Error("documented balances closed without a cashbook to compare them with")
 	}
 }
@@ -83,7 +90,7 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 		t.Fatalf("cashbook total: %+v", b)
 	}
 	for _, id := range []string{savings, till} {
-		if b := listed[id]; !b.Documented || !b.Shared || b.Opening != nil || b.Actual != nil {
+		if b := listed[id]; !b.Documented || !b.Shared || b.Cashbook != f.event || b.Opening != nil || b.Actual != nil {
 			t.Fatalf("documented account %s: %+v", id, b)
 		}
 	}
