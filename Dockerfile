@@ -4,7 +4,7 @@ FROM go-toolchain AS postgres-helper
 # The upstream image ships gosu 1.20 linked to Go 1.24.6. Rebuild the same release.
 RUN CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4
 
-FROM postgres:18-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 AS database
+FROM postgres:19-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f AS database
 RUN apk upgrade --no-cache && apk add --no-cache 'busybox>=1.37.0-r32' 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 COPY --from=postgres-helper /out/gosu /usr/local/bin/gosu
 RUN test "$(gosu postgres id -u)" = "$(id -u postgres)"
