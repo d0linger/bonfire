@@ -85,6 +85,7 @@ import {
   summary,
 } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
+import { letterTitles, replacementNote } from "./letter-texts.js";
 import {
   cashPayments,
   currentOriginal,
@@ -1324,9 +1325,12 @@ function formFields(k, countPhase = "") {
         '<input type="file" name="logo" accept="image/png">',
       ) +
       field("Address", "Address", "text", true) +
+      field("field_place", "Place before the date of letters") +
       field("field_IBAN", "Account / IBAN") +
       field("field_holder", "Account holder") +
+      field("field_bank", "Bank") +
       field("field_legal", "Approved invoice text") +
+      field("field_purpose", "Closing line of letters") +
       field("field_donationLegal", "Approved donation text");
   if (k === "contact")
     f +=
@@ -3274,8 +3278,7 @@ async function exportDocument(vals, workspace = "") {
   if (previous) {
     snap.previousNumber = previous;
     snap.revisionReason = vals.revisionReason;
-    const correction =
-      "Replacement for receipt " + previous + " · " + vals.revisionReason;
+    const correction = replacementNote(snap.tables?.letterhead, previous, vals.revisionReason);
     if (snap.tables) snap.tables.after.push(correction);
     else snap.lines.push(correction);
   }
@@ -3666,6 +3669,7 @@ function templatesPage() {
     accept +
     '"></label></div>';
   const changed = state.draft && cfg.File !== (approved?.Data.File || "");
+  const letter = index in letterTitles;
   return (
     pageHead(
       "Templates",
@@ -3708,20 +3712,24 @@ function templatesPage() {
       "Heading",
       "text",
       true,
-      s.drafts?.[reference] ? cfg.Label : cfg.Label || profiles[index],
+      s.drafts?.[reference] ? cfg.Label : cfg.Label || letterTitles[index] || profiles[index],
     ) +
+    // The letters are set in Calibri as in the originals, unless another face is chosen.
     select(
       "font",
       "Font",
       [
+        ...(letter ? [["carlito", "Calibri"]] : []),
         ["helvetica", "Sans Serif"],
         ["times", "Serif"],
         ["courier", "Monospace"],
       ],
-      value("font", "helvetica"),
+      value("font", letter ? "carlito" : "helvetica"),
     ) +
     // The parser drops one line break after the tag; this one goes instead of the wording's own.
-    '<label class="wide">Text<textarea name="Note" rows="3">\n' +
+    '<label class="wide">' +
+    (letter ? "Opening sentence (empty: the standard one)" : "Text") +
+    '<textarea name="Note" rows="3">\n' +
     esc(cfg.Note || "") +
     '</textarea></label><label class="file-button text-import wide">Take the text from a Word file<input type="file" name="textFile" accept=".docx"></label>' +
     (index === 3 || index === 4
@@ -3766,8 +3774,9 @@ function templatesPage() {
           ".pdf",
         )
       : "") +
-    field("footer", "Footer", "text", false, value("footer")) +
-    field("margin", "Page margin in mm", "number", true, value("margin", "15")) +
+    field("footer", letter ? "Closing line (empty: the organization's)" : "Footer", "text", false, value("footer")) +
+    // A letter keeps the margins of its originals.
+    (letter ? "" : field("margin", "Page margin in mm", "number", true, value("margin", "15"))) +
     '</div></form><div class="actions">' +
     button("templateApprove", "Approve") +
     button("library", "Take from library", true) +

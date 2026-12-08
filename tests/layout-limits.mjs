@@ -53,13 +53,14 @@ assert.ok(
       strFromU8(parts[name]).includes("Fiktive Prüffußzeile"),
   ),
 );
+// The payment confirmation is the letter still set by the table layout.
 const invoice = {
   ...snapshot,
-  index: 0,
+  index: 11,
   width: 210,
   height: 297,
   tables: {
-    invoice: true,
+    letter: true,
     meta: ["2035-09-01", "Nr. 1000"],
     address: ["Erfundene Firma", "Musteradresse 1"],
     intro: "Testpositionen",

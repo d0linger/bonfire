@@ -4,6 +4,9 @@ import { wordFiles } from "./word-profile.js";
 import { invoiceReference, exportContext } from "./context.js";
 import { t8, t9, t10 } from "bonfire:validators";
 import { tablesFor, renderTables } from "./layouts.js";
+import { letterTables, renderLetter } from "./letter.js";
+import { letterFonts } from "./letter-fonts.js";
+import { letterTitles } from "./letter-texts.js";
 import { lineCents } from "./positions.js";
 import { fillBackground } from "./lfk.js";
 import { mergeText } from "./templates.js";
@@ -52,11 +55,38 @@ export function snapshot(index, s, rows, opts) {
       (!org?.Label || !org.Address || !recipient?.Label || !recipient.Address)
     )
       throw Error("Enter the addresses of the fire brigade and the recipient.");
-    const title = index === 11 ? "Payment confirmation" : "Donation confirmation";
+    if (index === 12) {
+      const result = {
+        index,
+        profile: profileID(index),
+        title: letterTitles[12],
+        width: 210,
+        height: 297,
+        organization: org?.Label || "Fire brigade",
+        event: s.event.Name,
+        subject: chosen.ID,
+        date: today(),
+        number: opts.number || null,
+        status: opts.number ? "Original" : "Working copy",
+        font: "carlito",
+        margin: 25,
+        lines: [],
+        context: {},
+        receivedCents: v.Amount,
+        note: "",
+        footer: "",
+      };
+      result.tables = letterTables(12, result, rows, chosen.ID, {
+        recipient: opts.recipient,
+        workspaceName: s.event.Name,
+        general: s.event.General,
+      });
+      return result;
+    }
     return {
       index,
       profile: profileID(index),
-      title,
+      title: "Payment confirmation",
       width: 210,
       height: 297,
       organization: org?.Label || "Fire brigade",
@@ -98,9 +128,13 @@ export function snapshot(index, s, rows, opts) {
     tpl?.Data ||
     {};
   const org = rows.find((r) => r.Kind === "organization")?.Data;
+  // A letter keeps its German heading unless its template names another; the
+  // English profile name the editor once offered as a default is no heading.
   const title =
-    index === 0 && v.Fields?.claimType === "invoice"
-      ? "Invoice"
+    index in letterTitles
+      ? config.Label && config.Label !== profiles[index]
+        ? config.Label
+        : letterTitles[index]
       : config.Label || profiles[index];
   const [width, height] =
     index === 2
@@ -326,7 +360,7 @@ export function snapshot(index, s, rows, opts) {
     subject: chosen?.ID || null,
     templateVersion: tpl?.Revision ?? 0,
     templateVersionID: versionID,
-    font: config.Fields?.font || "helvetica",
+    font: config.Fields?.font || (index in letterTitles ? "carlito" : "helvetica"),
     margin: Math.max(8, Math.min(35, Number(config.Fields?.margin) || 15)),
     layoutMargin: config.Fields?.margin
       ? Math.max(8, Math.min(35, Number(config.Fields.margin) || 15))
@@ -352,6 +386,7 @@ export function snapshot(index, s, rows, opts) {
   result.tables = tablesFor(index, result, rows, opts.subject, {
     ...opts,
     workspaceName: s.event.Name,
+    general: s.event.General,
     starts: s.event.Starts,
     ends: s.event.Ends,
     closed: s.closed,
@@ -362,6 +397,8 @@ export function snapshot(index, s, rows, opts) {
   return result;
 }
 export async function render(s) {
+  if (s.tables?.letterhead)
+    return renderLetter(s, s.font === "carlito" ? await letterFonts() : null);
   if (s.index === 5 && s.guestCopies === 2) return guestSheets(s);
   if (s.wordLayout) return wordFiles(s.wordLayout, s.context);
   if (s.tables) return renderTables(s);

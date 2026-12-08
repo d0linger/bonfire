@@ -119,7 +119,7 @@ test("Gemeinsames Zählblatt mit erfasstem Betrag lässt unbekannte Stückzahlen
 test("Überweisungsbezug bleibt bei Altbestand verwendbar und folgt bei Originalen der zugeteilten Nummer", () => {
   const bill = { Label: "Übungsforderung" };
   assert.equal(invoiceReference(bill), bill.Label);
-  assert.equal(invoiceReference(bill, 73), "Invoice 73");
+  assert.equal(invoiceReference(bill, 73), "Rechnung 73");
   assert.equal(invoiceReference({ ...bill, Reference: "ALT-1" }, 73), "ALT-1");
   assert.equal(
     invoiceReference({ ...bill, Fields: { paymentRef: "  FEST-1 " } }, 73),
@@ -165,11 +165,9 @@ test("100 EUR Zusage, 40 EUR Zahlung und eine dokumentierte Übergabe haben getr
     "s1",
     {},
   );
-  assert.ok(
-    !bill.after.some(
-      (s) => s.includes("Payment reference") || s.includes("Due"),
-    ),
-  );
+  const said = bill.closing.map((block) => block.text || "");
+  assert.ok(said.includes("Betrag dankend erhalten."));
+  assert.ok(!said.some((s) => s.includes("Verwendungszweck") || s.includes("Zahlbar")));
 });
 test("Meldejahr separat, anonyme Spende ohne Identität, fehlende Angaben sichtbar", () => {
   const rows = [

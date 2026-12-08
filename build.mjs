@@ -73,6 +73,34 @@ await mkdir("dist/fonts", { recursive: true });
 for (const file of fontFiles)
   await copyFile(fontRoot + "files/" + file, "dist/fonts/" + file);
 await copyFile(fontRoot + "LICENSE", "dist/ibm-plex-sans-license.txt");
+// Carlito sets the letters with Calibri's widths. The browser fetches it when
+// a letter is made, so it stays out of the cached application shell; the
+// server's renderer carries it inside its bundle.
+const carlitoRoot = "node_modules/@expo-google-fonts/carlito/";
+const carlito = {
+  regular: carlitoRoot + "400Regular/Carlito_400Regular.ttf",
+  bold: carlitoRoot + "700Bold/Carlito_700Bold.ttf",
+};
+for (const [face, file] of Object.entries(carlito))
+  await copyFile(file, "dist/fonts/carlito-" + face + ".ttf");
+await copyFile(carlitoRoot + "LICENSE_FONT", "dist/carlito-license.txt");
+const embeddedFonts = {
+  name: "bonfire-embedded-fonts",
+  setup(b) {
+    b.onResolve({ filter: /\/letter-fonts\.js$/ }, () => ({
+      path: "letter-fonts",
+      namespace: "embedded-fonts",
+    }));
+    b.onLoad({ filter: /.*/, namespace: "embedded-fonts" }, async () => {
+      const fonts = {};
+      for (const [face, file] of Object.entries(carlito))
+        fonts[face] = (await readFile(file)).toString("base64");
+      return {
+        contents: "export async function letterFonts() { return " + JSON.stringify(fonts) + "; }",
+      };
+    });
+  },
+};
 const iconSizes = [32, 192, 512];
 for (const size of iconSizes) {
   const inset = 5;
@@ -164,7 +192,7 @@ await build({
 });
 await build({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
-  plugins: [validators],
+  plugins: [validators, embeddedFonts],
   entryPoints: ["web/render-original.js"],
   platform: "node",
   format: "cjs",
