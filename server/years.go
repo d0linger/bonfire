@@ -235,19 +235,41 @@ func (a *app) createEvent(ctx context.Context, r *http.Request, proof basicProof
 	if e.General {
 		return e, fail("The general cashbook is created with the fiscal year.")
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO events(id,name,starts,ends,accounts,fiscal_year)
-		SELECT $1,$2,$3,$4,$5,id FROM fiscal_years WHERE id=$6 AND starts<=$3 AND ends>=$4`,
-		e.ID, e.Name, e.Starts, e.Ends, e.Accounts, e.Year)
+	// An administrator can add an event to a closed fiscal year, so cashbook
+	// bookings can be assigned to it. It is closed from the start and takes
+	// no bookings of its own.
+	var yearClosed bool
+	if err = tx.QueryRow(ctx, "SELECT closed FROM fiscal_years WHERE id=$1", e.Year).Scan(&yearClosed); errors.Is(err, pgx.ErrNoRows) {
+		return e, fail("Select a fiscal year.")
+	} else if err != nil {
+		return e, err
+	}
+	action := "Veranstaltung im Geschäftsjahr angelegt"
+	if yearClosed {
+		var role string
+		if err = tx.QueryRow(ctx, "SELECT role FROM users WHERE name=$1", user).Scan(&role); err != nil {
+			return e, err
+		}
+		if role != roleAdmin {
+			return e, problem{403, "Only an administrator can add an event to a closed fiscal year."}
+		}
+		e.Closed, action = true, "Veranstaltung im abgeschlossenen Geschäftsjahr nachgetragen"
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO events(id,name,starts,ends,accounts,fiscal_year,closed)
+		SELECT $1,$2,$3,$4,$5,id,$7 FROM fiscal_years WHERE id=$6 AND starts<=$3 AND ends>=$4`,
+		e.ID, e.Name, e.Starts, e.Ends, e.Accounts, e.Year, e.Closed)
 	if err != nil {
 		return e, err
 	}
 	if tag.RowsAffected() == 0 {
 		return e, fail("The event must fall entirely within the selected fiscal year.")
 	}
-	if err = checkYearSetup(ctx, tx, e.ID); err != nil {
-		return e, err
+	if !yearClosed {
+		if err = checkYearSetup(ctx, tx, e.ID); err != nil {
+			return e, err
+		}
 	}
-	if err = audit(ctx, tx, e.ID, user, "Veranstaltung im Geschäftsjahr angelegt", e.Year); err != nil {
+	if err = audit(ctx, tx, e.ID, user, action, e.Year); err != nil {
 		return e, err
 	}
 	return e, tx.Commit(ctx)

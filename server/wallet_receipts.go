@@ -179,6 +179,17 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	if err != nil {
 		return nil, err
 	}
+	// A receipt assigned to an event as a whole already counts in that
+	// event's result; a wallet allocation would count it a second time.
+	if q.Amount > 0 {
+		var assigned bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_bookings WHERE ledger=$1 AND entry=$2)", source, q.Receipt).Scan(&assigned); err != nil {
+			return nil, err
+		}
+		if assigned {
+			return nil, problem{409, "This receipt is assigned to an event. Remove that assignment first."}
+		}
+	}
 	rows, err := tx.Query(ctx, `SELECT id,kind,device::text,revision,data FROM settlement_entries WHERE event=$1 AND (kind IN ('wallet','count','wallet-link') OR kind=ANY($2))`, q.Event, journalKinds)
 	if err != nil {
 		return nil, err

@@ -67,6 +67,13 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	if schema >= 36 {
 		tables = append(tables, "fire_accounts", "fire_account_links", "fire_year_counts", "event_closures", "period_closures", "audit_chain_heads")
 	}
+	// Cashbook bookings assigned to events, and results of settlement sheets.
+	if schema >= 53 {
+		tables = append(tables, "event_booking_revisions")
+	}
+	if schema >= 54 {
+		tables = append(tables, "event_result_revisions")
+	}
 	for _, table := range append(tables, "originals") {
 		rows, err := tx.Query(ctx, "SELECT sha256(convert_to(to_jsonb(r)::text,'UTF8')) FROM "+pgx.Identifier{table}.Sanitize()+" r ORDER BY 1")
 		if err != nil {

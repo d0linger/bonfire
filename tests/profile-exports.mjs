@@ -2,26 +2,59 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "./english-browser.mjs";
-import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
+import { PDFArray, PDFDocument, PDFName, decodePDFRawStream } from "pdf-lib";
 import { unzipSync, strFromU8 } from "fflate";
 import { admin } from "./local-api.mjs";
 
 // Assert text inside each generated format, including rows that used to expose
 // persisted German status and category values from otherwise English profiles.
+// The invoices are German letters in the fire brigade's layout.
 const requiredText = [
-  ["Quantity", "Outstanding amount"], ["Quantity", "Cash received on"],
+  ["Rechnung", "Anzahl", "Gesamt", "Überweisung"], ["Rechnung", "Gesamt", "bar erhalten.", "Geldtasche: Börse Blau", "Offener Betrag: EUR 60,00"],
   ["Anonymous", "Collection"], ["Price", "Juice"], ["Price", "Bread"],
   ["Drink", "Food", "Unit"], ["Yours sincerely"], ["Denomination", "Opening"],
   ["Receipts", "Shared costs"], ["Difference", "Pending"], ["Payment method", "Cash"],
 ];
 
+const streamText = (stream) => Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1");
+// Text in an embedded font is stored as glyph numbers; the font's ToUnicode
+// map turns them back into letters.
+function unicodeMaps(document, page) {
+  const maps = new Map();
+  const fonts = page.node.Resources()?.lookup(PDFName.of("Font"));
+  for (const [name, ref] of fonts?.entries() || []) {
+    const cmap = document.context.lookup(document.context.lookup(ref).get(PDFName.of("ToUnicode")));
+    if (!cmap) continue;
+    const text = streamText(cmap), map = new Map();
+    const letters = (hex) => String.fromCharCode(...hex.match(/.{4}/g).map((part) => parseInt(part, 16)));
+    for (const [, block] of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))
+      for (const [, code, unicode] of block.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g))
+        map.set(code.toLowerCase(), letters(unicode));
+    for (const [, block] of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g))
+      for (const [, from, to, start] of block.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g))
+        for (let code = parseInt(from, 16); code <= parseInt(to, 16); code++)
+          map.set(code.toString(16).padStart(from.length, "0"), String.fromCharCode(parseInt(start, 16) + code - parseInt(from, 16)));
+    maps.set(name.asString(), map);
+  }
+  return maps;
+}
 function pdfContent(document) {
   return document.getPages().flatMap(page => {
     const contents = page.node.Contents();
     const streams = contents instanceof PDFArray
       ? contents.asArray().map(ref => document.context.lookup(ref))
       : [contents];
-    return streams.map(stream => Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1"));
+    const maps = unicodeMaps(document, page);
+    return streams.map(stream => {
+      const text = streamText(stream);
+      let font;
+      const decoded = [];
+      for (const [, name, hex] of text.matchAll(/(\/[^\s/]+)\s+[\d.]+\s+Tf|<([0-9a-fA-F]+)>\s*Tj/g)) {
+        if (name) font = maps.get(name);
+        else if (font) decoded.push(hex.toLowerCase().match(/.{4}/g).map((code) => font.get(code) || "").join(""));
+      }
+      return text + "\n" + decoded.join("\n");
+    });
   }).join("\n");
 }
 
@@ -121,7 +154,7 @@ try {
   const after = await post(path,{});
   assert.equal(after.last,before.last);
   assert.equal(after.nextNumber,before.nextNumber);
-  console.log("PASS English text in all 11 PDF and DOCX profiles, page formats, partial payment amounts, and journal integrity.");
+  console.log("PASS Text in all 11 PDF and DOCX profiles, page formats, partial payment amounts, and journal integrity.");
 } finally {
   await browser.close();
 }

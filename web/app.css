@@ -3171,3 +3171,49 @@ body.auth-screen {
 .contact-list td:nth-child(2) [translate="no"] {
   white-space: pre-line;
 }
+
+/* Cashbook bookings assigned to an event */
+.event-mark {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  background: var(--neutral);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.assign-list {
+  display: grid;
+  max-height: min(48vh, 420px);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.assign-list:empty {
+  display: none;
+}
+.assign-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+}
+.assign-row:last-child {
+  border-bottom: 0;
+}
+.assign-row > span:first-of-type {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.assign-row small {
+  grid-column: 2 / -1;
+  color: var(--muted);
+}
+.assign-row small.warning {
+  color: var(--warn);
+}

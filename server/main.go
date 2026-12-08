@@ -375,6 +375,11 @@ type listedEvent struct {
 	ReceiptsCents    *int64 `json:",omitempty"`
 	PaidCents        *int64 `json:",omitempty"`
 	OutstandingCents *int64 `json:",omitempty"`
+	// A closing record exists. A closed event without one was added to a
+	// closed fiscal year and can still be deleted.
+	Documented bool `json:",omitempty"`
+	// Its result is the one its settlement sheet states.
+	SheetResult bool `json:",omitempty"`
 }
 
 func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -402,7 +407,8 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 	}
 	overview := r.URL.Query().Get("overview") == "1"
 	rows, err := a.db.Query(ctx, `SELECT e.id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,''),
-		t.receipts+(SELECT coalesce(sum(amount),0)::bigint FROM wallet_receipt_links WHERE event=e.id AND $4),t.paid,t.outstanding
+		t.receipts+(SELECT coalesce(sum(amount),0)::bigint FROM wallet_receipt_links WHERE event=e.id AND $4),t.paid,t.outstanding,
+		EXISTS(SELECT FROM event_closures WHERE event=e.id),EXISTS(SELECT FROM event_documented_results WHERE event=e.id)
 	    FROM events e LEFT JOIN LATERAL (
 			SELECT coalesce(sum(CASE WHEN kind='refund' THEN -amount ELSE amount END)
 					FILTER (WHERE kind IN ('income','donation','payment','presale','card','refund')),0)::bigint AS receipts,
@@ -411,7 +417,14 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 					FILTER (WHERE kind IN ('outlay','reimbursement')),0)::bigint AS outstanding
 			FROM (SELECT kind,(data->>'Amount')::bigint AS amount FROM entries
 				WHERE event=e.id AND $4 AND NOT e.general_ledger
-				AND kind IN ('income','donation','payment','presale','card','refund','expense','reimbursement','fee','outlay')) AS amounts
+				AND kind IN ('income','donation','payment','presale','card','refund','expense','reimbursement','fee','outlay')
+				-- Cashbook bookings assigned to the event count in its result.
+				UNION ALL SELECT j.kind,(j.data->>'Amount')::bigint FROM event_bookings b JOIN entries j ON j.event=b.ledger AND j.id=b.entry
+				WHERE b.event=e.id AND $4 AND NOT e.general_ledger
+				-- The result of a settlement sheet stands for an event without bookings.
+				UNION ALL SELECT x.kind,x.amount FROM event_documented_results s,
+					LATERAL (VALUES ('income',s.receipts),('expense',s.costs)) x(kind,amount)
+				WHERE s.event=e.id AND $4 AND NOT e.general_ledger) AS amounts
 		) t ON $4 AND NOT e.general_ledger
 	    WHERE ($1 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$2))
 	    AND (($3='' AND NOT $4) OR fiscal_year IS NOT DISTINCT FROM nullif($3,'')::uuid)
@@ -422,7 +435,7 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (listedEvent, error) {
 		var e listedEvent
 		err := row.Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year,
-			&e.ReceiptsCents, &e.PaidCents, &e.OutstandingCents)
+			&e.ReceiptsCents, &e.PaidCents, &e.OutstandingCents, &e.Documented, &e.SheetResult)
 		return e, err
 	})
 }
@@ -788,6 +801,9 @@ func main() {
 	mux.HandleFunc("POST /api/events/wallet-batch", route(a.walletBatch))
 	mux.HandleFunc("GET /api/events/wallet-links", route(a.walletLinks))
 	mux.HandleFunc("POST /api/events/wallet-links", route(a.saveWalletLink))
+	mux.HandleFunc("GET /api/events/bookings", route(a.eventBookings))
+	mux.HandleFunc("POST /api/events/bookings", route(a.saveEventBookings))
+	mux.HandleFunc("POST /api/events/result", route(a.saveEventResult))
 	mux.HandleFunc("POST /api/fire-accounts", route(a.fireAccounts))
 	mux.HandleFunc("GET /api/year-balances", route(a.yearBalances))
 	mux.HandleFunc("POST /api/years/assign", route(a.assignYear))
@@ -811,7 +827,7 @@ func main() {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if r.URL.Path == "/word-renderer.html" {
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src 'self' about:; img-src data: blob:; font-src data:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src 'self' about:; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
 		}
 		protected.ServeHTTP(w, r)
 	})}

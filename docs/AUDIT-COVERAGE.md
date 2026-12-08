@@ -40,6 +40,7 @@ Each table listed below has a row trigger for inserts, updates and deletes. A si
 | Bookings, corrections, imports, contacts, organisation and master data | `entries`, `operations`, `entry_removals`, `directory` |
 | Brigade accounts and reconciliation | `fire_accounts`, `fire_account_links`, `fire_year_counts` |
 | Event wallets, reusable wallets and bulk cash movements | `wallet_catalog`, `event_catalog_wallets`, `wallet_batch_receipts`, `wallet_receipt_revisions`, plus the underlying `entries` |
+| Cashbook bookings assigned to events and results of settlement sheets | `event_booking_revisions`, `event_result_revisions` |
 | Documents, printing, donation reports and reporting steps | `template_library`, `originals`, `print_log`, `donation_reports`, `donation_report_steps` |
 | Accounts, access grants, credentials, sessions and devices | `users`, `grants_event`, `passkeys`, `recovery_codes`, `sessions`, `devices` |
 | Backup jobs | `backup_history`. The filesystem-backed backup schedule has a separate durable delivery record. |

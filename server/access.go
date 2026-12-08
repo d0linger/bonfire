@@ -39,7 +39,7 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	var target string
-	err = tx.QueryRow(ctx, "SELECT name FROM users WHERE coalesce(login_alias,name)=$1 OR name=$1 FOR UPDATE", q.Name).Scan(&target)
+	err = tx.QueryRow(ctx, "SELECT name FROM users WHERE (coalesce(login_alias,name)=$1 OR name=$1) AND deleted_at IS NULL FOR UPDATE", q.Name).Scan(&target)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, problem{404, "Account not found."}
 	}

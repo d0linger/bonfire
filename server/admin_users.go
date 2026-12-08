@@ -236,7 +236,7 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 		ARRAY(SELECT event::text FROM grants_event WHERE username=u.name ORDER BY event),
 		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now()),
 		(SELECT count(*) FROM passkeys WHERE username=u.name)
-		FROM users u ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`)
+		FROM users u WHERE u.deleted_at IS NULL ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`)
 	if err != nil {
 		return nil, err
 	}
@@ -314,19 +314,26 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if creating {
 			q.ID = q.Login
 		}
-		var clash bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE (name=$1 OR coalesce(login_alias,name)=$1) AND (name<>$2 OR $3))`, q.Login, q.ID, creating).Scan(&clash); err != nil {
+		// NULL: the name is free; true: a deleted account still holds it.
+		var deleted *bool
+		if err = tx.QueryRow(ctx, `SELECT bool_or(deleted_at IS NOT NULL) FROM users WHERE (name=$1 OR coalesce(login_alias,name)=$1) AND (name<>$2 OR $3)`, q.Login, q.ID, creating).Scan(&deleted); err != nil {
 			return nil, err
 		}
-		if clash {
+		if deleted != nil && *deleted {
+			return nil, problem{409, "This sign-in name belonged to a deleted account and cannot be used again."}
+		}
+		if deleted != nil {
 			return nil, problem{409, "This sign-in name is already in use."}
 		}
+	}
+	if q.Action == "delete" && q.ID == self {
+		return nil, fail("You cannot delete your own account.")
 	}
 	var oldRole, oldLogin string
 	var active bool
 	var current int64
 	if !creating {
-		err = tx.QueryRow(ctx, "SELECT role,active,coalesce(login_alias,name),account_revision FROM users WHERE name=$1 FOR UPDATE", q.ID).Scan(&oldRole, &active, &oldLogin, &current)
+		err = tx.QueryRow(ctx, "SELECT role,active,coalesce(login_alias,name),account_revision FROM users WHERE name=$1 AND deleted_at IS NULL FOR UPDATE", q.ID).Scan(&oldRole, &active, &oldLogin, &current)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, problem{404, "Unknown user."}
 		}
@@ -339,7 +346,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if current != q.Version {
 			return nil, problem{409, "This account has changed. Refresh the list."}
 		}
-		if active && oldRole == roleAdmin && (q.Action == "disable" || (q.Action == "edit" && q.Role != roleAdmin)) {
+		if active && oldRole == roleAdmin && (q.Action == "disable" || q.Action == "delete" || (q.Action == "edit" && q.Role != roleAdmin)) {
 			var remaining bool
 			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE active AND role='Admin' AND name<>$1)", q.ID).Scan(&remaining); err != nil {
 				return nil, err
@@ -427,6 +434,22 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			action = "Benutzer wieder aktiviert"
 		}
 		revoke, dropPasskeys = true, !next
+	case "delete":
+		// The row stays, because bookings, reviews and log entries refer to
+		// it. Everything that let the account sign in goes for good.
+		if _, err = tx.Exec(ctx, `UPDATE users SET active=false,deleted_at=now(),password='',otp_secret=NULL,otp_last=-1,
+			password_change_required=false WHERE name=$1`, q.ID); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", q.ID); err != nil {
+			return nil, err
+		}
+		changes, err := replaceAccountGrants(ctx, tx, q.ID, nil)
+		if err != nil {
+			return nil, err
+		}
+		action = "Benutzer gelöscht" + changes
+		revoke, dropPasskeys = true, true
 	case "sessions":
 		action = "Sitzungen widerrufen"
 		revoke = true

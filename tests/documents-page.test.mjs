@@ -204,7 +204,7 @@ test("the sample bookings give every template something to show", () => {
   assert.deepEqual([kind(0), kind(1), kind(2), kind(6)], ["sponsorship", "payment", "donation", "donation"]);
   // The sample invoice by cash and the sample letter are requests the page itself could make.
   assert.equal(
-    documentRequest("invoice", { sponsorship: sampleSubject[0], method: "cash" }, rows).subject,
+    documentRequest("invoice", { sponsorship: rows.find((r) => r.ID === sampleSubject[1]).Data.Reference, method: "cash" }, rows).subject,
     sampleSubject[1],
   );
   assert.deepEqual(documentRequest("letter", { recipients: [sampleSubject[6]] }, rows).recipients, [sampleSubject[6]]);

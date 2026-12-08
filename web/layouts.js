@@ -8,21 +8,19 @@ import {
   TableRow,
   TableCell,
   WidthType,
-  ImageRun,
   PageOrientation,
   Footer,
   Header,
   PageNumber,
 } from "docx";
 import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom } from "./domain.js";
-import { lineCents } from "./positions.js";
+import { letterTables } from "./letter.js";
 import { closure } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
 const mm = (v) => Math.round((v * 1440) / 25.4);
 export function tablesFor(i, s, rows, subject, opts) {
   const row = rows.find((r) => r.ID === subject),
-    v = row?.Data || {},
-    org = rows.find((r) => r.Kind === "organization")?.Data;
+    v = row?.Data || {};
   const period = rows.find((r) => r.Kind === "period" && r.ID === opts.period);
   const list = rows.filter(
     (r) =>
@@ -30,75 +28,7 @@ export function tablesFor(i, s, rows, subject, opts) {
         (r.Data.Date >= period.Data.Date && r.Data.Date <= period.Data.To)) &&
       (!opts.bar || r.Data.Bar === opts.bar),
   );
-  if (i === 0 || i === 1) {
-    const parent = i === 1 ? rows.find((r) => r.ID === v.Reference) : row;
-    const bill = parent?.Data || {};
-    const contact = rows.find(
-      (r) => r.ID === (bill.Contact || v.Contact),
-    )?.Data;
-    const amount = bill.Amount ?? 0;
-    const paid = rows
-      .filter((r) => r.Kind === "payment" && r.Data.Reference === parent?.ID)
-      .reduce((n, r) => n + r.Data.Amount, 0);
-    return {
-      invoice: true,
-      senderAddress: org?.Address,
-      logo: org?.File || "",
-      address: [
-        contact?.Label || "Recipient pending",
-        ...(contact?.Address || "Address pending").split(/\r?\n/),
-      ],
-      meta: [s.date, s.number ? (i === 0 ? "Invoice " : "Receipt ") + s.number : s.status],
-      intro: bill.Fields?.service || bill.Label || v.Label,
-      blocks: [
-        {
-          headers: ["Quantity", "Type", "Amount"],
-          widths: [29, 93.5, 37.5],
-          rows: (bill.Lines?.length
-            ? bill.Lines
-            : [
-                {
-                  Description: bill.Label || v.Label,
-                  UnitCents: amount,
-                  QuantityMilli: 1000,
-                },
-              ]
-          )
-            .map((l) => [
-              String(l.QuantityMilli / 1000),
-              l.Description,
-              eur(lineCents(l)),
-            ])
-            .concat([["", "Total", eur(amount)]]),
-        },
-      ],
-      after: [
-        i === 1
-          ? "Cash received on " + v.Date + ": " + eur(v.Amount)
-          : "Already paid: " + eur(paid),
-        ...(i === 1
-          ? [
-              "Cash wallet: " +
-                (rows.find((r) => r.ID === v.Wallet)?.Data.Label ||
-                  "Unassigned"),
-            ]
-          : []),
-        "Outstanding amount: " + eur(amount - paid),
-        ...(i === 0 && amount > paid
-          ? [
-              bill.Fields?.due
-                ? "Due on " + bill.Fields.due
-                : "Due date pending",
-              org?.Fields?.holder,
-              org?.Fields?.IBAN,
-              "Payment reference: " + s.context["payment.reference"],
-            ]
-          : []),
-        org?.Fields?.legal,
-        s.note,
-      ].filter(Boolean),
-    };
-  }
+  if (i === 0 || i === 1) return letterTables(i, s, rows, subject, opts);
   if (i === 5) {
     const prices = rows.filter(
       (r) => r.Kind === "price" && r.Data.Status === "Freigegeben",
@@ -200,13 +130,26 @@ export function tablesFor(i, s, rows, subject, opts) {
     });
     const all = eventStatementSummary(list);
     if (!bar) {
-      const common = eventStatementSummary(list.filter((r) => !r.Data.Bar));
-      detail.push([
-        "Shared costs",
-        eur(common.receipts),
-        eur(common.costs),
-        eur(common.result),
-      ]);
+      const sheet = list.filter((r) => r.Kind === "sheet");
+      if (!sheet.length) {
+        const common = eventStatementSummary(list.filter((r) => !r.Data.Bar && r.Kind !== "assigned"));
+        detail.push([
+          "Shared costs",
+          eur(common.receipts),
+          eur(common.costs),
+          eur(common.result),
+        ]);
+      }
+      const assigned = list.filter((r) => r.Kind === "assigned");
+      if (assigned.length) {
+        const x = eventStatementSummary(assigned);
+        detail.push(["From the cashbook", eur(x.receipts), eur(x.costs), eur(x.result)]);
+      }
+      // An event without bookings has the result its settlement sheet states.
+      if (sheet.length) {
+        const x = eventStatementSummary(sheet);
+        detail.push(["According to the settlement sheet", eur(x.receipts), eur(x.costs), eur(x.result)]);
+      }
     }
     detail.push([
       bar ? "Direct surplus" : "Whole event",
@@ -287,7 +230,8 @@ export function tablesFor(i, s, rows, subject, opts) {
             .map((r) => [
               r.Data.Date,
               types[r.Kind],
-              r.Data.Label,
+              // A cashbook booking names the event it is assigned to.
+              r.Data.Label + (opts.assignments?.[r.ID]?.Name ? " · Event: " + opts.assignments[r.ID].Name : ""),
               financialLabel(r.Data.Method) || "",
               eur(r.Data.Amount),
             ]),
@@ -343,7 +287,7 @@ export async function renderTables(s) {
     });
   const left =
     s.layoutMargin ??
-    (spec.invoice || spec.letter ? 25 : s.index === 10 ? 12 : 15);
+    (spec.letter ? 25 : s.index === 10 ? 12 : 15);
   const width = s.width - left * 2;
   const top = s.layoutMargin ?? 15,
     bottom = Math.max(17, s.layoutMargin ?? 17);
@@ -378,30 +322,7 @@ export async function renderTables(s) {
     }
     word.push(point(size, t, bold));
   }
-  if (spec.invoice || spec.letter) {
-    if (spec.logo) {
-      pdf.addImage(
-        "data:image/png;base64," + spec.logo,
-        "PNG",
-        42,
-        25,
-        38,
-        25,
-        undefined,
-        "FAST",
-      );
-      word.push(
-        new Paragraph({
-          children: [
-            new ImageRun({
-              type: "png",
-              data: Uint8Array.from(atob(spec.logo), (c) => c.charCodeAt(0)),
-              transformation: { width: 120, height: 79 },
-            }),
-          ],
-        }),
-      );
-    }
+  if (spec.letter) {
     y = 66;
     flow(
       [s.organization, spec.senderAddress].filter(Boolean).join(" · "),
@@ -436,7 +357,7 @@ export async function renderTables(s) {
     flow(s.title, 16, true);
     y = Math.max(y, 125);
     flow(spec.intro, 13);
-    y = spec.letter ? y + 6 : Math.max(y + 6, 147);
+    y += 6;
   } else {
     flow(s.organization, 10);
     flow(s.title, 16, true);
@@ -445,7 +366,7 @@ export async function renderTables(s) {
     y += 4;
   }
   for (const block of spec.blocks) {
-    const font = spec.invoice ? 12 : s.index === 10 ? 9 : 10;
+    const font = s.index === 10 ? 9 : 10;
     const tables = [];
     const total = block.widths.reduce((a, b) => a + b, 0);
     const widths = block.widths.map((w) => (w * width) / total);
@@ -512,7 +433,7 @@ export async function renderTables(s) {
     y += 6;
     word.push(point(4, ""));
   }
-  for (const t of spec.after) flow(t, spec.invoice ? 11 : 10);
+  for (const t of spec.after) flow(t, 10);
   for (let i = 1; i <= pdf.getNumberOfPages(); i++) {
     pdf.setPage(i);
     pdf.setFontSize(8);
@@ -540,7 +461,7 @@ export async function renderTables(s) {
             margin: {
               left: mm(left),
               right: mm(left),
-              top: mm(s.layoutMargin ?? (spec.invoice ? 25 : 15)),
+              top: mm(s.layoutMargin ?? 15),
               bottom: mm(s.layoutMargin ?? 15),
             },
           },

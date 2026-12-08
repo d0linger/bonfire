@@ -174,10 +174,57 @@ export function summary(rows) {
     outstanding: sum(rows, ["outlay"]) - sum(rows, ["reimbursement"]),
   };
 }
+// Cashbook bookings assigned to an event, as rows of the event. Their kind
+// "assigned" keeps them out of every cashbook sum and balance; only the event
+// result counts them, by the kind they have in the cashbook.
+export function assignedRows(list = []) {
+  return list.map((b) => ({
+    ID: "assigned:" + b.ID,
+    Kind: "assigned",
+    Revision: b.SourceRevision,
+    Data: { Type: b.Kind, Date: b.Date, Label: b.Label, Category: b.Category, Amount: b.Amount },
+  }));
+}
+// The result of an event's settlement sheet, as an income and an expense row.
+// It stands for an event without bookings, so it is the event's one result;
+// like an assigned booking, it counts only in the event result.
+export function sheetRows(documented) {
+  if (!documented) return [];
+  const row = (part, Type, Amount) => ({
+    ID: "sheet:" + part,
+    Kind: "sheet",
+    Revision: 0,
+    Data: { Type, Label: documented.Source, Amount },
+  });
+  return [row("receipts", "income", documented.Receipts), row("costs", "expense", documented.Costs)];
+}
+// Everything an event's result counts besides its own bookings.
+export const eventResultRows = (s) => [...assignedRows(s.assigned), ...sheetRows(s.documented)];
+// The amount an assigned booking adds to the event result: negative for refunds, expenses and fees.
+export const assignedAmount = (r) =>
+  ({ income: 1, donation: 1, payment: 1, refund: -1, expense: -1, fee: -1 })[r.Data.Type] * (r.Data.Amount ?? 0) || 0;
+export function assignedSummary(rows) {
+  const by = (kinds) =>
+    rows
+      .filter((r) => (r.Kind === "assigned" || r.Kind === "sheet") && kinds.includes(r.Data.Type))
+      .reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
+  const receipts = by(["income", "donation", "payment"]) - by(["refund"]);
+  const costs = by(["expense", "fee"]);
+  return { receipts, costs, result: receipts - costs };
+}
 export function eventStatementSummary(rows) {
   const s = summary(rows);
   const attributed = sum(rows, ["wallet-link"]);
-  return {...s, receipts: s.receipts + attributed, ear: s.ear + attributed, result: s.result + attributed};
+  const assigned = assignedSummary(rows);
+  const receipts = attributed + assigned.receipts;
+  return {
+    ...s,
+    receipts: s.receipts + receipts,
+    paid: s.paid + assigned.costs,
+    costs: s.costs + assigned.costs,
+    ear: s.ear + receipts - assigned.costs,
+    result: s.result + receipts - assigned.costs,
+  };
 }
 export function availableNumbers(s) {
   if (

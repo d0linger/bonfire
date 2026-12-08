@@ -6,7 +6,7 @@ export function invoiceReference(bill, number) {
   return (
     bill.Fields?.paymentRef?.trim() ||
     bill.Reference?.trim() ||
-    (number ? "Invoice " + number : bill.Label)
+    (number ? "Rechnung " + number : bill.Label)
   );
 }
 
