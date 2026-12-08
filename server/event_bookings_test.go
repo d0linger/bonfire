@@ -177,11 +177,28 @@ func TestEventBookingAssignments(t *testing.T) {
 	if got := totals(late.ID) + " / " + totals(spring); got != "50000 0 / 0 0" {
 		t.Fatalf("totals after assigning in the closed year: %s", got)
 	}
+	// The event list marks an event with assigned bookings, so its page offers
+	// no deletion the server would refuse.
+	assignedMark := func(id string) bool {
+		for _, e := range call(a.events, "/api/events?overview=1&year="+y.ID, nil).([]listedEvent) {
+			if e.ID == id {
+				return e.Assigned
+			}
+		}
+		t.Fatalf("event %s is not listed", id)
+		return false
+	}
+	if !assignedMark(late.ID) {
+		t.Fatal("the event list does not mark an event with assigned bookings")
+	}
 	// Ending an assignment leaves the booking in the cashbook alone.
 	end.Event, end.Request, end.Entries[0].Revision = "", uuid(), 2
 	call(a.saveEventBookings, path, end)
 	if got := totals(late.ID); got != "0 0" {
 		t.Fatalf("totals after ending the assignment: %s", got)
+	}
+	if assignedMark(late.ID) {
+		t.Fatal("the event list still marks an event whose assignments ended")
 	}
 	if cashbook() != before {
 		t.Fatal("assignments changed the cashbook or the year's account balances")

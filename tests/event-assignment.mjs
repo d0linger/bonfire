@@ -59,6 +59,10 @@ try {
   await idle();
   const panel = page.locator(".assigned-bookings");
   await panel.getByText("No cashbook booking is assigned to this event.").waitFor();
+  // An event without assigned bookings can be deleted; one with them cannot,
+  // so neither its page nor the event list offers it.
+  const cleanup = page.locator('[data-event-cleanup="' + fair.ID + '"]');
+  assert.equal(await cleanup.count(), 1);
 
   // A bare number finds that journal position only; what was ticked stays
   // ticked while the search changes.
@@ -81,6 +85,7 @@ try {
   await panel.locator("tbody tr").nth(1).waitFor();
   assert.deepEqual(await totals(), [40000, 15000]);
   assert.ok((await page.locator(".kpi").allInnerTexts()).some((text) => text.includes(eur(25000))));
+  await cleanup.waitFor({ state: "detached" });
 
   // Removing one leaves it in the cashbook and out of the result.
   await panel.locator('[data-unassign-booking="' + band.Target + '"]').click();
@@ -90,6 +95,10 @@ try {
   await removal.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.querySelectorAll(".assigned-bookings tbody tr").length === 1);
   assert.deepEqual(await totals(), [40000, 0]);
+  await page.getByRole("button", { name: "All events in the fiscal year" }).click();
+  await idle();
+  await page.locator('[data-space="' + fair.ID + '"]').waitFor();
+  assert.equal(await cleanup.count(), 0);
 
   // The cashbook names the event at the booking and filters by it.
   await openSidebar(page);

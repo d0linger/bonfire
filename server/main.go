@@ -380,6 +380,8 @@ type listedEvent struct {
 	Documented bool `json:",omitempty"`
 	// Its result is the one its settlement sheet states.
 	SheetResult bool `json:",omitempty"`
+	// Cashbook bookings are assigned to it, so it cannot be deleted.
+	Assigned bool `json:",omitempty"`
 }
 
 func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -408,7 +410,8 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 	overview := r.URL.Query().Get("overview") == "1"
 	rows, err := a.db.Query(ctx, `SELECT e.id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,''),
 		t.receipts+(SELECT coalesce(sum(amount),0)::bigint FROM wallet_receipt_links WHERE event=e.id AND $4),t.paid,t.outstanding,
-		EXISTS(SELECT FROM event_closures WHERE event=e.id),EXISTS(SELECT FROM event_documented_results WHERE event=e.id)
+		EXISTS(SELECT FROM event_closures WHERE event=e.id),EXISTS(SELECT FROM event_documented_results WHERE event=e.id),
+		EXISTS(SELECT FROM event_bookings WHERE event=e.id)
 	    FROM events e LEFT JOIN LATERAL (
 			SELECT coalesce(sum(CASE WHEN kind='refund' THEN -amount ELSE amount END)
 					FILTER (WHERE kind IN ('income','donation','payment','presale','card','refund')),0)::bigint AS receipts,
@@ -435,7 +438,7 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (listedEvent, error) {
 		var e listedEvent
 		err := row.Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year,
-			&e.ReceiptsCents, &e.PaidCents, &e.OutstandingCents, &e.Documented, &e.SheetResult)
+			&e.ReceiptsCents, &e.PaidCents, &e.OutstandingCents, &e.Documented, &e.SheetResult, &e.Assigned)
 		return e, err
 	})
 }
