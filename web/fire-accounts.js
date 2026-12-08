@@ -44,6 +44,18 @@ export function fireDirectory(catalog, spaces, years) {
   );
 }
 const hasValue = (n) => n !== null && n !== undefined;
+// A workspace's total and its bookings without an account are named after the workspace. The name
+// the application gave the general cashbook and the added words follow the interface language.
+const parts = { total: "Total balance", unassigned: "Without account assignment" };
+export const accountName = (b) =>
+  parts[b.Part]
+    ? (appNamed({ General: b.General, Name: b.Space })
+        ? "<span>" + esc(b.Space) + "</span>"
+        : own(b.Space)) +
+      " · <span>" +
+      parts[b.Part] +
+      "</span>"
+    : own(b.Name);
 // Documented accounts belong to a general cashbook kept in total mode and get their own table:
 // the main table's total would count their money a second time next to the cashbook total. A year
 // with several general cashbooks shows one table for each group the server compares together:
@@ -63,7 +75,7 @@ export function balanceTable(items, closed) {
         return (
           (cashbooks.size > 1 && ledgers.length
             ? "<p><strong>" +
-              ledgers.map((b) => own(b.Name)).join(" + ") +
+              ledgers.map(accountName).join(" + ") +
               "</strong></p>"
             : "") + documentedTable(documented, ledgers, closed)
         );
@@ -92,7 +104,7 @@ function reconciliationTable(items, closed) {
       .map(
         (b) =>
           '<tr><th scope="row">' +
-          own(b.Name) +
+          accountName(b) +
           "</th>" +
           [
             b.Opening,

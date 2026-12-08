@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { balanceTable } from "../web/fire-accounts.js";
+import { accountName, balanceTable } from "../web/fire-accounts.js";
 import { eur } from "../web/domain.js";
 
 // A general cashbook kept in total mode: one total row and two accounts that only document how
@@ -52,6 +52,24 @@ test("a workspace with account assignment adds its share of a documented account
   assert.ok(html.includes("The documented account balances add up"));
   assert.ok(!balanceTable([ledger, { ...shared, OpeningElsewhere: 0, ActualElsewhere: 0 }, account("Till", 4000, 4200)], false).includes("The documented account balances add up"), "The share counted without a workspace holding it.");
   assert.ok(!balanceTable([ledger, account("Savings", 6000, 6100), account("Till", 4000, 4200)], false).includes("Other workspaces"), "An empty other-workspaces row is shown.");
+});
+
+test("a workspace's total follows the interface language, a name its users gave stays as written", () => {
+  const app = { Name: "General cashbook · Gesamt", Space: "General cashbook", General: true, Part: "total" };
+  assert.equal(accountName(app), "<span>General cashbook</span> · <span>Total balance</span>");
+  assert.equal(
+    accountName({ ...app, Name: "Allgemeines Kassenbuch · Gesamt", Space: "Allgemeines Kassenbuch" }),
+    '<span translate="no">Allgemeines Kassenbuch</span> · <span>Total balance</span>',
+  );
+  assert.equal(
+    accountName({ Name: "Fest · ohne Kontozuordnung", Space: "Fest", General: false, Part: "unassigned" }),
+    '<span translate="no">Fest</span> · <span>Without account assignment</span>',
+  );
+  assert.equal(accountName({ Name: "Savings", Space: "", Part: "" }), '<span translate="no">Savings</span>');
+  assert.ok(
+    balanceTable([{ ...ledger, ...app }, account("Savings", 6000, 6100)], false).includes('<th scope="row"><span>General cashbook</span> · <span>Total balance</span></th>'),
+    "The cashbook's total row is not named in the interface language.",
+  );
 });
 
 test("a documented account with bookings keeps its transactions, also in a closed year", () => {

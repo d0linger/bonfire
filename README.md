@@ -84,7 +84,9 @@ with a Go server and PostgreSQL.
 
 - Fiscal years with any start and end date, shorter or longer than twelve
   months, never overlapping. Each has a general cashbook; choose the year in the
-  sidebar.
+  sidebar. A year that starts the day after the previous one ends keeps its
+  general cashbook as before: with or without account assignment, and with the
+  same active fire-brigade accounts.
 - Income, expenses, donors, invoice issuers and purchasing notes. Internal
   transfers move balances between accounts without changing profit.
 - Fire-brigade accounts (petty cash, bank and savings) mapped to each workspace,
@@ -96,6 +98,9 @@ with a Go server and PostgreSQL.
   documented account are checked together against their combined balance,
   others each on their own. Money a workspace with account assignment holds on
   such an account counts with that workspace's opening and observed balance.
+  Carrying the cashbook's opening balance from the closed previous year also
+  carries each documented account's confirmed closing balance as its opening;
+  an opening already recorded stays.
 - Search and filters with live totals, a detail panel showing each booking's
   source and supporting documents, and corrections that require a reason.
 
