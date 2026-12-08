@@ -120,6 +120,8 @@ try {
       await edit.click();
       const form = page.locator("#record");
       await form.getByText("Practice · C7").waitFor();
+      // The imported booking has no payment method, and its correction shows none.
+      assert.equal(await form.locator("[name=Method] option:checked").innerText(), "Not specified");
       await form.locator('[name=Label]').fill(corrected);
       await form.locator('[name=Note]').fill("Description confirmed");
       await btn(form,"Save correction").click();
@@ -131,6 +133,21 @@ try {
       assert.deepEqual(saved[0].Data.Fields,imported.Data.Fields);
       assert.equal(saved[0].Data.Reference,imported.Data.Reference);
       assert.equal(saved[0].Data.ImportNote,"Checked the source");
+      assert.equal(saved[0].Data.Method ?? "","");
+      // A new booking can leave the payment method open as well.
+      const unspecified = "Unspecified method " + randomUUID();
+      await btn(page,"Record transaction").click();
+      const entry = page.getByRole("dialog",{name:"Record transaction"});
+      await entry.locator("[name=Label]").fill(unspecified);
+      await entry.getByLabel("Date",{exact:true}).fill(day);
+      await entry.locator("[name=amount]").fill("4,20");
+      await entry.locator("[name=Method]").selectOption({label:"Not specified"});
+      await btn(entry,"Save").click();
+      await entry.waitFor({state:"hidden"});
+      const recorded = (await call(path, {})).entries.find(r => r.Data.Label === unspecified);
+      assert.equal(recorded.Kind,"income");
+      assert.equal(recorded.Data.Amount,420);
+      assert.equal(recorded.Data.Method ?? "","");
       const organization = btn(page.locator("#admin-navigation"), "Organization");
       if (!await organization.isVisible()) await page.locator("#admin-navigation summary").click();
       await organization.click();

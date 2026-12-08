@@ -1467,6 +1467,7 @@ function formFields(k, countPhase = "") {
       ["Bar", "Cash"],
       ["Überweisung", "Bank transfer"],
       ["Karte", "Card"],
+      ["", "Not specified"],
     ]);
   if (
     [
