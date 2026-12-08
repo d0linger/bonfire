@@ -182,6 +182,11 @@ try {
     await eventDialog.locator(".booking-target").innerText(),
     /Event · Übung Sommerfest · Fiscal year 2046/,
   );
+  // An event counts its cash, so a new event booking names its payment method.
+  assert.deepEqual(
+    await eventDialog.locator("[name=Method] option").allInnerTexts(),
+    ["Cash", "Bank transfer", "Card"],
+  );
   await eventDialog
     .getByLabel("Description", { exact: true })
     .fill(eventBooking);
