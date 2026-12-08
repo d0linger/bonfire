@@ -4,7 +4,7 @@ import { wordFiles } from "./word-profile.js";
 import { invoiceReference, exportContext } from "./context.js";
 import { t8, t9, t10 } from "bonfire:validators";
 import { tablesFor, renderTables } from "./layouts.js";
-import { letterTables, renderLetter } from "./letter.js";
+import { headingFits, letterFace, letterTables, numberMark, renderLetter } from "./letter.js";
 import { letterFonts } from "./letter-fonts.js";
 import { letterTitles } from "./letter-texts.js";
 import { lineCents } from "./positions.js";
@@ -128,14 +128,7 @@ export function snapshot(index, s, rows, opts) {
     tpl?.Data ||
     {};
   const org = rows.find((r) => r.Kind === "organization")?.Data;
-  // A letter keeps its German heading unless its template names another; the
-  // English profile name the editor once offered as a default is no heading.
-  const title =
-    index in letterTitles
-      ? config.Label && config.Label !== profiles[index]
-        ? config.Label
-        : letterTitles[index]
-      : config.Label || profiles[index];
+  const title = index in letterTitles ? letterHeading(index, config.Label) : config.Label || profiles[index];
   const [width, height] =
     index === 2
       ? [148, 105]
@@ -396,9 +389,28 @@ export function snapshot(index, s, rows, opts) {
   });
   return result;
 }
+// A letter keeps its German heading unless its template names another; the
+// English profile name the editor once offered as a default is no heading.
+function letterHeading(index, label) {
+  return label && label !== profiles[index] ? label : letterTitles[index];
+}
+// Whether a letter template's heading fits beside the widest number the
+// device can issue, as its originals will set it.
+export async function letterHeadingFits(index, version, widest) {
+  const font = letterFace(version.Fields?.font);
+  return headingFits(
+    letterHeading(index, version.Label),
+    numberMark(widest),
+    font,
+    font === "carlito" ? await letterFonts() : null,
+  );
+}
 export async function render(s) {
-  if (s.tables?.letterhead)
-    return renderLetter(s, s.font === "carlito" ? await letterFonts() : null);
+  if (s.tables?.letterhead) {
+    // The face is resolved once, so Carlito is loaded whenever it is used.
+    const font = letterFace(s.font);
+    return renderLetter({ ...s, font }, font === "carlito" ? await letterFonts() : null);
+  }
   if (s.index === 5 && s.guestCopies === 2) return guestSheets(s);
   if (s.wordLayout) return wordFiles(s.wordLayout, s.context);
   if (s.tables) return renderTables(s);

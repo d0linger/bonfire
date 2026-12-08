@@ -26,6 +26,7 @@ import {
   WidthType,
 } from "docx";
 import { lineCents } from "./positions.js";
+import { letterErrors } from "./letter-errors.js";
 
 const months = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 // "2026-07-03" reads "03. Juli 2026", as in the originals.
@@ -46,6 +47,8 @@ export function euro(cents) {
     String(Math.abs(value) % 100).padStart(2, "0")
   );
 }
+// The mark beside the heading of an issued letter.
+export const numberMark = (number) => "Nr. " + number;
 const quantity = (milli) => String((Number(milli) || 0) / 1000).replace(".", ",") + " x";
 
 // What a letter says, in the order of the originals. s is the document's
@@ -100,7 +103,10 @@ export function letterTables(index, s, rows, subject, opts = {}) {
     closing.push({ gap: 1, text: "Spende erhalten am " + germanDate(v.Date) + "." });
   if (index !== 12 && bill.Fields?.service)
     closing.push({ gap: 1, text: "Leistungszeitraum: " + bill.Fields.service });
-  if (f.legal) closing.push({ gap: closing.length ? 1 : 2, text: f.legal, size: 11, align: "justify" });
+  // The brigade's donation confirmation states the same VAT position as its
+  // invoices. The approved donation text is the tax-deduction wording of the
+  // LFK receipt, which this confirmation is not.
+  if (f.legal)closing.push({ gap: closing.length ? 1 : 2, text: f.legal, size: 11, align: "justify" });
   if (index === 0 && amount > paid) {
     closing.push({
       gap: 2,
@@ -130,12 +136,16 @@ export function letterTables(index, s, rows, subject, opts = {}) {
     // receipt's original two lines higher.
     closingEnd: index === 1 ? 262.9 : 274.6,
     logo: org?.File || "",
+    // Without a logo, the brigade's name and address head the letter instead.
+    sender: org?.File
+      ? []
+      : [org?.Label || "", ...String(org?.Address || "").split(/\r?\n/)].filter((line) => line.trim()),
     address: [
       contact?.Label || "Empfänger offen",
       ...(contact?.Address || "Adresse offen").split(/\r?\n/),
     ].filter((line) => line.trim()),
     placeDate: [f.place, germanDate(s.date)].filter(Boolean).join(", "),
-    mark: s.number ? "Nr. " + s.number : "Entwurf",
+    mark: s.number ? numberMark(s.number) : "Entwurf",
     intro,
     items,
     total: euro(amount),
@@ -181,19 +191,42 @@ function pngSize(data) {
   return head.slice(1, 4) === "PNG" ? [number(16), number(20)] : [0, 0];
 }
 
-// fonts holds Carlito's regular and bold files in base64, needed only when
-// the letter is set in it.
-export async function renderLetter(s, fonts) {
-  const spec = s.tables,
-    face = faces[s.font] || faces.carlito;
+// The face a letter is set in. Any other value, such as one stored by an
+// older template, means Carlito.
+export const letterFace = (font) => (Object.hasOwn(faces, font) ? font : "carlito");
+// A new letter document in its face. fonts holds Carlito's regular and bold
+// files in base64, needed only when the letter is set in it.
+function letterDocument(font, fonts) {
+  const face = faces[letterFace(font)];
   const pdf = new jsPDF({ unit: "mm", format: "a4", compress: true });
   if (face === faces.carlito) {
-    if (!fonts) throw Error("The letter typeface could not be loaded.");
+    if (!fonts) throw letterErrors.typeface();
     pdf.addFileToVFS("Carlito-Regular.ttf", fonts.regular);
     pdf.addFont("Carlito-Regular.ttf", "Carlito", "normal");
     pdf.addFileToVFS("Carlito-Bold.ttf", fonts.bold);
     pdf.addFont("Carlito-Bold.ttf", "Carlito", "bold");
   }
+  return { pdf, face };
+}
+// The heading shares its line with the number mark, 14 pt bold beside 11 pt.
+function headingRoom(pdf, face, title, mark) {
+  pdf.setFont(face.pdf, "normal");
+  pdf.setFontSize(11);
+  const width = pdf.getTextWidth(mark);
+  pdf.setFont(face.pdf, "bold");
+  pdf.setFontSize(14);
+  return pdf.getTextWidth(title) + width + 4 <= measure;
+}
+// Whether a heading fits beside a number mark, checked before a template
+// with that heading is approved.
+export function headingFits(title, mark, font, fonts) {
+  const { pdf, face } = letterDocument(font, fonts);
+  return headingRoom(pdf, face, title, mark);
+}
+
+export async function renderLetter(s, fonts) {
+  const spec = s.tables,
+    { pdf, face } = letterDocument(s.font, fonts);
   const word = [];
   const limit = page.height - page.bottom;
   const height = (size) => size * face.line * PT;
@@ -237,8 +270,7 @@ export async function renderLetter(s, fonts) {
         pdf.text(part.text, x, y + baseline(size));
         x += pdf.getTextWidth(part.text);
       }
-      if (x > page.left + measure + 0.5)
-        throw Error("A line of the letter is wider than the page.");
+      if (x > page.left + measure + 0.5) throw letterErrors.wide();
       y += height(size);
       word.push(new Paragraph({ children: runs.map((part) => run(part.text, size, part.bold)) }));
       return;
@@ -260,11 +292,8 @@ export async function renderLetter(s, fonts) {
     }
   }
   function heading() {
-    use(11);
-    const mark = pdf.getTextWidth(spec.mark);
+    if (!headingRoom(pdf, face, s.title, spec.mark)) throw letterErrors.heading();
     use(14, true);
-    if (pdf.getTextWidth(s.title) + mark + 4 > measure)
-      throw Error("The heading is too long for one line next to the number.");
     room(height(14));
     pdf.text(s.title, page.left, y + baseline(14));
     use(11);
@@ -290,8 +319,7 @@ export async function renderLetter(s, fonts) {
         return { text: String(text), span, align, width, lines: pdf.splitTextToSize(String(text), width - 2 * grid.padding) };
       });
       const tall = Math.max(...boxes.map((b) => b.lines.length)) * height(14) + grid.row;
-      if (tall > limit - page.top - height(14) - grid.row)
-        throw Error("A table row exceeds the page height.");
+      if (tall > limit - page.top - height(14) - grid.row) throw letterErrors.row();
       return { boxes, tall };
     }
     function put(r, laid) {
@@ -362,11 +390,12 @@ export async function renderLetter(s, fonts) {
     return top;
   }
 
-  // The logo sits at the top margin; without one its place stays free, so the
-  // recipient is where an envelope or a fold expects it.
+  // The logo sits at the top margin. Without one, the brigade's name and
+  // address take its place, centred. Either way the recipient stays where an
+  // envelope or a fold expects it.
   if (spec.logo) {
     const [w, h] = pngSize(spec.logo);
-    if (!w || !h) throw Error("The organization logo is not a PNG image.");
+    if (!w || !h) throw letterErrors.logo();
     const scale = Math.min(logoBox.width / w, logoBox.height / h);
     const width = w * scale,
       tall = h * scale,
@@ -386,6 +415,31 @@ export async function renderLetter(s, fonts) {
         ],
       }),
     );
+  } else if (spec.sender?.length) {
+    // The name in 14 pt bold, the address below it in 11 pt.
+    const lines = spec.sender.flatMap((text, i) => {
+      use(i ? 11 : 14, !i);
+      return pdf.splitTextToSize(text, measure).map((line) => ({ line, size: i ? 11 : 14, bold: !i }));
+    });
+    const used = lines.reduce((n, l) => n + height(l.size), 0);
+    if (used > logoBox.height) throw letterErrors.sender();
+    let top = page.top;
+    lines.forEach((l, i) => {
+      use(l.size, l.bold);
+      pdf.text(l.line, page.left + measure / 2, top + baseline(l.size), { align: "center" });
+      top += height(l.size);
+      word.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: {
+            line: twips(height(l.size)),
+            lineRule: LineRuleType.EXACT,
+            after: i === lines.length - 1 ? twips(logoBox.height - used) : 0,
+          },
+          children: [run(l.line, l.size, l.bold)],
+        }),
+      );
+    });
   } else
     word.push(new Paragraph({ spacing: { line: twips(logoBox.height), lineRule: LineRuleType.EXACT } }));
   // The logo's line ends a little below the picture, in Word as in the originals.
@@ -393,7 +447,7 @@ export async function renderLetter(s, fonts) {
   blank(2);
   use(14);
   if (spec.address.flatMap((line) => pdf.splitTextToSize(line, measure)).length > 7)
-    throw Error("The recipient address exceeds the address window. Check its length and line breaks.");
+    throw letterErrors.address();
   for (const line of spec.address) paragraph({ text: line });
   paragraph({ text: spec.placeDate, align: "right" });
   blank(2);
@@ -410,13 +464,16 @@ export async function renderLetter(s, fonts) {
     blank(1);
     paragraph({ text: note, size: 11 });
   }
-  // As in the originals, the closing line ends at the foot of the page.
+  // As in the originals, the closing line ends at the foot of the page. When
+  // a blank line before it would push it alone onto a new page, it follows
+  // the body directly.
   if (spec.purpose) {
     use(11);
     const lines = String(spec.purpose)
       .split(/\r?\n/)
       .flatMap((part) => (part ? pdf.splitTextToSize(part, measure) : [""]));
-    blank(Math.max(1, Math.floor((spec.closingEnd - lines.length * height(11) - y) / height(14))));
+    if (y + height(14) + lines.length * height(11) <= limit + 0.01)
+      blank(Math.max(1, Math.floor((spec.closingEnd - lines.length * height(11) - y) / height(14))));
     paragraph({ text: spec.purpose, size: 11, align: "justify" });
   }
   const pages = pdf.getNumberOfPages();

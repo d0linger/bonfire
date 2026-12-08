@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unzipSync, strFromU8 } from "fflate";
 import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
-import { euro, germanDate, letterTables, renderLetter } from "../web/letter.js";
+import { euro, germanDate, headingFits, letterFace, letterTables, renderLetter } from "../web/letter.js";
 
 const font = (path) => readFileSync("node_modules/@expo-google-fonts/carlito/" + path).toString("base64");
 const fonts = { regular: font("400Regular/Carlito_400Regular.ttf"), bold: font("700Bold/Carlito_700Bold.ttf") };
@@ -157,4 +157,47 @@ test("a letter refuses what does not fit", async () => {
     renderLetter({ title: "Rechnung ".repeat(12), font: "carlito", tables: spec }, fonts),
     /heading is too long/,
   );
+  // The same check stops a template with such a heading before approval,
+  // measured beside the widest number the device can issue.
+  assert.equal(headingFits("Rechnung", "Nr. 1999", "carlito", fonts), true);
+  assert.equal(headingFits("Rechnung ".repeat(12), "Nr. 1999", "courier"), false);
+  const name = "Sehr lange Bezeichnung einer Rechnung im Prob";
+  assert.equal(headingFits(name, "Entwurf", "courier"), true);
+  assert.equal(headingFits(name, "Nr. 1999999", "courier"), false);
+});
+
+test("a stored face the letters do not know means Carlito", () => {
+  assert.equal(letterFace("times"), "times");
+  assert.equal(letterFace("Helvetica"), "carlito");
+  assert.equal(letterFace("constructor"), "carlito");
+  assert.equal(letterFace(undefined), "carlito");
+});
+
+test("without a logo the brigade's name and address head the letter", async () => {
+  const plain = { ...organization, Data: { ...organization.Data, File: "" } };
+  const spec = letter(0, [plain, contact, claim], "claim");
+  assert.deepEqual(spec.sender, ["Übungsfeuerwehr Musterdorf", "Feuerwehrgasse 1", "1111 Musterdorf"]);
+  assert.deepEqual(letter(0, [organization, contact, claim], "claim").sender, []);
+  const files = await renderLetter({ title: "Rechnung", font: "helvetica", tables: spec });
+  assert.match(await pdfText(files.pdf), /\(Übungsfeuerwehr Musterdorf\)/);
+  const word = strFromU8(unzipSync(new Uint8Array(await files.docx.arrayBuffer()))["word/document.xml"]);
+  for (const text of spec.sender) assert.ok(word.includes(text), text);
+  // The recipient and the table stay where the logo's letters have them.
+  const withLogo = await renderLetter({ title: "Rechnung", font: "helvetica", tables: letter(0, [organization, contact, claim], "claim") });
+  assert.equal(files.geometry.tableTop, withLogo.geometry.tableTop);
+  await assert.rejects(
+    renderLetter({ title: "Rechnung", font: "helvetica", tables: { ...spec, sender: Array(9).fill("Zeile") } }),
+    /do not fit above the recipient/,
+  );
+});
+
+test("a short closing line does not move alone onto a second page", async () => {
+  // With eleven positions the body ends so low that a blank line before the
+  // closing line would leave no room for it on the first page.
+  const lines = Array.from({ length: 11 }, (_, i) => ({ Description: "Position " + (i + 1), UnitCents: 100, QuantityMilli: 1000 }));
+  const paid = { ...claim, Data: { ...claim.Data, Amount: 1100, Lines: lines, Fields: {} } };
+  const full = row("p1", "payment", { Amount: 1100, Reference: "claim" });
+  const files = await renderLetter({ title: "Rechnung", font: "carlito", tables: letter(0, [organization, contact, paid, full], "claim") }, fonts);
+  assert.equal(files.geometry.pages, 1);
+  assert.ok(files.geometry.end <= 277, String(files.geometry.end));
 });

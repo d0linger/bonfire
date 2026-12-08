@@ -1,5 +1,7 @@
 // The letters' typeface, Carlito, loaded the first time a letter is made. The
 // server's renderer is built with the same two files embedded (see build.mjs).
+import { letterErrors } from "./letter-errors.js";
+
 let loading;
 function base64(bytes) {
   let text = "";
@@ -11,7 +13,7 @@ export function letterFonts() {
   loading ||= Promise.all(
     ["regular", "bold"].map(async (face) => {
       const response = await fetch("/fonts/carlito-" + face + ".ttf");
-      if (!response.ok) throw Error("The letter typeface could not be loaded.");
+      if (!response.ok) throw letterErrors.typeface();
       return base64(new Uint8Array(await response.arrayBuffer()));
     }),
   ).then(

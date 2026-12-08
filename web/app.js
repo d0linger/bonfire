@@ -86,6 +86,7 @@ import {
 } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
+import { letterErrors } from "./letter-errors.js";
 import {
   cashPayments,
   currentOriginal,
@@ -3876,6 +3877,14 @@ async function approveTemplate() {
         Note: draft.Note,
         Fields: draft.Fields,
       };
+    // Originals set a letter's heading beside its number, so a heading that
+    // cannot share that line is not approved. The approved version stays.
+    const index = profiles.findIndex((_, i) => profileID(i) === reference);
+    if (index in letterTitles) {
+      const { letterHeadingFits } = await import("./export.js");
+      if (!(await letterHeadingFits(index, version, s.paperLimit ?? s.limit ?? 9999999)))
+        throw letterErrors.heading();
+    }
     // An approval the server stored, but whose answer was lost, is not approved
     // a second time. The server lists a version's settings in its own order.
     const stored = s.entries.find((r) => r.ID === target),
