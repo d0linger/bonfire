@@ -2481,7 +2481,11 @@ function addYearCarryChoice(manual) {
                   documented
                     .map((b) => "<li>" + own(b.Name) + " · " + eur(b.PriorActual) + "</li>")
                     .join("") +
-                  "</ul>"
+                  "</ul>" +
+                  // The server fills exactly the accounts listed here, or asks for a fresh look.
+                  documented
+                    .map((b) => '<input type="hidden" name="documented:' + esc(b.ID) + '" value="1">')
+                    .join("")
                 : ""),
             "Carry forward opening balance",
             button("cancel", "Cancel", true),
@@ -5752,6 +5756,9 @@ async function submit(f) {
       Target: vals.source,
       Stamp: vals.stamp,
       AccountMap: accountMap,
+      Documented: Object.keys(vals)
+        .filter((k) => k.startsWith("documented:"))
+        .map((k) => k.slice(11)),
     });
     await sync();
   }

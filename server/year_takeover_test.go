@@ -87,8 +87,21 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 	if len(lines) != 1 || lines[0].Amount != 10300 {
 		t.Fatalf("prior-year closing: %+v", lines)
 	}
-	carry := map[string]string{"Action": "year-carry", "Target": lines[0].Source, "Stamp": lines[0].Stamp}
-	f.atomic(f.app.manage, "/api/manage", carry)
+	// The dialog lists only savings: till has an opening. A carry that would fill another set
+	// than the one listed writes nothing and asks for a fresh look.
+	carry := func(listed ...string) map[string]any {
+		return map[string]any{"Action": "year-carry", "Target": lines[0].Source, "Stamp": lines[0].Stamp, "Documented": listed}
+	}
+	for _, listed := range [][]string{nil, {savings, till}, {till}} {
+		_, err := f.request(t.Context(), f.app.manage, "/api/manage", carry(listed...))
+		if err == nil || err.Error() != "The documented accounts have changed. Open the carry again and review them." {
+			t.Fatalf("a carry listing %v: %v", listed, err)
+		}
+	}
+	if got := f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='opening'", f.event); got != "0" {
+		t.Fatalf("a refused carry wrote openings: %s", got)
+	}
+	f.atomic(f.app.manage, "/api/manage", carry(savings))
 	if got := f.value("SELECT string_agg(data->>'Amount',',') FROM entries WHERE event=$1 AND kind='opening'", f.event); got != "10300" {
 		t.Fatalf("cashbook opening: %s", got)
 	}
@@ -106,8 +119,8 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 	if got := f.value("SELECT string_agg(subject,',') FROM audit WHERE event=$1 AND action='Jahreskontenstand erfasst' AND subject LIKE $2", f.event, savings+" · Anfang 6100 Cent%"); got != savings+" · Anfang 6100 Cent · Ist 6250 Cent" {
 		t.Fatalf("audited carry: %s", got)
 	}
-	// Carrying again changes nothing.
-	call(f.app.manage, "/api/manage", carry)
+	// Carrying again changes nothing, as a repeated request does.
+	call(f.app.manage, "/api/manage", carry(savings))
 	if got := counts(); got != carried {
 		t.Fatalf("a repeated carry changed the account openings: %s", got)
 	}
