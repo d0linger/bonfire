@@ -23,9 +23,11 @@ const imported = (Kind, position, Label, Amount) => op(Kind, "import:" + source 
   Label, Amount, Method: "Bar", Reference: "source:" + source, Note: "Synthetic import", Fields: { sheet: "Journal", cell: String(position) },
 });
 // Journal positions 12, 112 and 7; the last names a 12 in its description.
-const takings = imported("income", 12, "Synthetic takings", 40000);
-const band = imported("expense", 112, "Synthetic band", 15000);
-const dues = imported("income", 7, "Synthetic dues 12", 2000);
+// The run's own word keeps a repeated run on the same installation apart.
+const run = "Run" + randomUUID().slice(0, 8);
+const takings = imported("income", 12, "Synthetic takings " + run, 40000);
+const band = imported("expense", 112, "Synthetic band " + run, 15000);
+const dues = imported("income", 7, "Synthetic dues 12 " + run, 2000);
 const cashbook = "online?event=" + ledger.ID;
 await call(cashbook, { Ops: [journal, takings, band, dues] });
 const booked = async () => {
@@ -68,7 +70,7 @@ try {
   await choices.filter({ hasText: "Synthetic takings" }).waitFor();
   await page.waitForFunction(() => document.querySelectorAll("#entry-dialog .assign-row").length === 1);
   await choices.filter({ hasText: "Synthetic takings" }).getByRole("checkbox").check();
-  await search.fill("Synthetic");
+  await search.fill(run);
   await page.waitForFunction(() => document.querySelectorAll("#entry-dialog .assign-row").length === 3);
   assert.equal(await choices.filter({ hasText: "Synthetic takings" }).getByRole("checkbox").isChecked(), true);
   await choices.filter({ hasText: "Synthetic band" }).getByRole("checkbox").check();

@@ -4382,11 +4382,15 @@ function closingControls() {
 function eventAdminButtons(event) {
   if (!keepsBooks(onlineUser?.role) || event.General) return "";
   const listed = events.find((e) => e.ID === event.ID) || event;
+  // The open workspace knows its closing from the last refresh; the list may be older.
+  const active = s?.event.ID === event.ID;
+  const closed = active ? s.closed : listed.Closed;
   // An event an administrator added to a closed fiscal year has no closing
   // record; the administrator can still delete it.
-  const removable = !listed.Closed || (!listed.Documented && onlineUser.role === "Admin");
+  const documented = listed.Documented || (active && s.closed && !listed.Closed);
+  const removable = !closed || (!documented && onlineUser.role === "Admin");
   return (
-    (listed.Closed
+    (closed
       ? ""
       : '<button type="button" class="secondary" aria-haspopup="dialog" data-event-edit="' +
         esc(event.ID) +
