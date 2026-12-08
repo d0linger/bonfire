@@ -14,6 +14,7 @@ const titles = {
   sessions: "Revoke sessions",
   disable: "Disable account",
   enable: "Enable account",
+  delete: "Delete account",
 };
 const summaries = {
   password:
@@ -25,6 +26,8 @@ const summaries = {
     "This disables sign-in, ends all sessions and removes the account's passkeys. Existing bookings retain their author.",
   enable:
     "This restores sign-in with the existing password, second factor and permissions. Passkeys removed when the account was disabled must be registered again.",
+  delete:
+    "This permanently removes the account's password, second factor, passkeys, sessions and workspace access, and the account leaves this list. Bookings and the activity log keep its name. The sign-in name cannot be used again.",
 };
 const button = (action, label, primary = false) =>
   '<button type="button" data-account-action="' +
@@ -60,7 +63,7 @@ const late = (time) =>
         timeStyle: "short",
       })
     : "No recorded sign-in";
-const editorActions = (user) =>
+const editorActions = (user, self) =>
   [
     button("edit", "Edit account"),
     button("password", "Reset password"),
@@ -70,6 +73,8 @@ const editorActions = (user) =>
       user.Active ? "disable" : "enable",
       user.Active ? "Disable account" : "Enable account",
     ),
+    // Nobody deletes the account they are signed in with.
+    ...(user.ID === self ? [] : [button("delete", "Delete account")]),
   ].join("");
 
 function accessFields(events, allowed) {
@@ -148,6 +153,9 @@ function editFields(action, user, events) {
       ) +
       '<label class="account-check"><input name="MustChange" type="checkbox" checked> Require a password change at next sign-in</label>';
   }
+  if (action === "delete")
+    html +=
+      '<label class="account-check"><input name="Irreversible" type="checkbox" required> I understand that the deletion cannot be undone</label>';
   return (
     html +
     field(
@@ -246,7 +254,7 @@ export async function mountUsers(host, { api }) {
         ? "<dt>Password change</dt><dd>Required at next sign-in</dd>"
         : "") +
       '</dl><div class="actions">' +
-      editorActions(user) +
+      editorActions(user, data.self) +
       "</div>"
     );
   }
