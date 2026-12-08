@@ -14,7 +14,7 @@ import (
 
 // The result of an event as its settlement sheet states it (migrations/054.sql).
 // It is the event's one result, so it is recorded only for an event that has
-// none of its own: a closed event without a closing record, without bookings
+// none of its own: a closed event without a closing record, without entries
 // and without cashbook bookings assigned to it.
 
 type eventResultChange struct {
@@ -30,10 +30,6 @@ type documentedResult struct {
 	Receipts, Costs int64
 	Source          string
 }
-
-// The kinds of an event's own entries that make up its result, as the event
-// list sums them.
-var eventResultKinds = []string{"income", "donation", "payment", "presale", "card", "refund", "expense", "reimbursement", "fee", "outlay"}
 
 const maxDocumentedCents = 100000000000
 
@@ -141,10 +137,11 @@ func sheetBlocker(ctx context.Context, tx pgx.Tx, event string) (string, error) 
 		WHEN e.general_ledger THEN 'A cashbook has no result from a settlement sheet.'
 		WHEN NOT e.closed THEN 'Only a closed event takes the result of a settlement sheet.'
 		WHEN EXISTS(SELECT FROM event_closures WHERE event=e.id) THEN 'This event was settled in BONFIRE; its result comes from its bookings.'
-		WHEN EXISTS(SELECT FROM entries WHERE event=e.id AND kind=ANY($2))
-			OR EXISTS(SELECT FROM wallet_receipt_links WHERE event=e.id AND amount>0) THEN 'This event has bookings of its own; its result comes from them.'
+		-- Any entry of its own, a wallet or a count too, means it was kept in BONFIRE.
+		WHEN EXISTS(SELECT FROM entries WHERE event=e.id)
+			OR EXISTS(SELECT FROM wallet_receipt_links WHERE event=e.id AND amount>0) THEN 'This event has entries of its own; its result comes from them.'
 		WHEN EXISTS(SELECT FROM event_bookings WHERE event=e.id) THEN 'Remove the cashbook bookings assigned to this event first.'
-		ELSE '' END FROM events e WHERE e.id=$1`, event, eventResultKinds).Scan(&blocker)
+		ELSE '' END FROM events e WHERE e.id=$1`, event).Scan(&blocker)
 	return blocker, err
 }
 

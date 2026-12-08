@@ -2151,7 +2151,7 @@
   "A cashbook has no result from a settlement sheet.": "Ein Kassenbuch hat kein Ergebnis laut Abrechnung.",
   "Only a closed event takes the result of a settlement sheet.": "Nur eine abgeschlossene Veranstaltung erhält ein Ergebnis laut Abrechnung.",
   "This event was settled in BONFIRE; its result comes from its bookings.": "Diese Veranstaltung wurde in BONFIRE abgeschlossen; ihr Ergebnis ergibt sich aus ihren Buchungen.",
-  "This event has bookings of its own; its result comes from them.": "Diese Veranstaltung hat eigene Buchungen; ihr Ergebnis ergibt sich aus ihnen.",
+  "This event has entries of its own; its result comes from them.": "Diese Veranstaltung hat eigene Einträge; ihr Ergebnis ergibt sich aus ihnen.",
   "The result from the settlement sheet changed in the meantime. Refresh the page.": "Das Ergebnis laut Abrechnung wurde inzwischen geändert. Die Seite aktualisieren.",
   "This event has no result from a settlement sheet.": "Diese Veranstaltung hat kein Ergebnis laut Abrechnung.",
   "This event has the result of its settlement sheet. Remove it before assigning bookings.": "Diese Veranstaltung hat ein Ergebnis laut Abrechnung. Es vor dem Zuordnen von Buchungen entfernen.",

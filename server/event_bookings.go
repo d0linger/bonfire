@@ -176,14 +176,6 @@ func (a *app) saveEventBookings(ctx context.Context, w http.ResponseWriter, r *h
 		if !inYear {
 			return nil, fail("Select an event of the same fiscal year.")
 		}
-		// An event with the result of its settlement sheet has that one result.
-		var documented bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_documented_results WHERE event=$1)", q.Event).Scan(&documented); err != nil {
-			return nil, err
-		}
-		if documented {
-			return nil, problem{409, "This event has the result of its settlement sheet. Remove it before assigning bookings."}
-		}
 	}
 	encoded, err := json.Marshal(q)
 	if err != nil {
@@ -204,6 +196,17 @@ func (a *app) saveEventBookings(ctx context.Context, w http.ResponseWriter, r *h
 	}
 	if closedYear && d.Role != roleAdmin {
 		return nil, problem{403, "Only an administrator can change assignments in a closed fiscal year."}
+	}
+	// An event with the result of its settlement sheet has that one result. A
+	// request accepted before that result stays a retry without changes.
+	if q.Event != "" {
+		var documented bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_documented_results WHERE event=$1)", q.Event).Scan(&documented); err != nil {
+			return nil, err
+		}
+		if documented {
+			return nil, problem{409, "This event has the result of its settlement sheet. Remove it before assigning bookings."}
+		}
 	}
 	if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", d.ID); err != nil {
 		return nil, err

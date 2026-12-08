@@ -172,6 +172,8 @@ func TestEventBookingAssignments(t *testing.T) {
 	refused(a.saveEventBookings, path, end, problem{403, "Only an administrator can change assignments in a closed fiscal year."})
 	f.cookie = admin
 	call(a.saveEventBookings, path, end)
+	accepted := end
+	accepted.Entries = append([]eventBookingTarget(nil), end.Entries...)
 	if got := totals(late.ID) + " / " + totals(spring); got != "50000 0 / 0 0" {
 		t.Fatalf("totals after assigning in the closed year: %s", got)
 	}
@@ -210,7 +212,7 @@ func TestEventBookingAssignments(t *testing.T) {
 		return eventResultChange{Request: uuid(), Event: event, Receipts: number(1), Costs: number(0), Source: "Synthetic", Reason: "Not this one"}
 	}
 	refused(a.saveEventResult, sheetPath, other(ledger), problem{409, "A cashbook has no result from a settlement sheet."})
-	refused(a.saveEventResult, sheetPath, other(summer), problem{409, "This event has bookings of its own; its result comes from them."})
+	refused(a.saveEventResult, sheetPath, other(summer), problem{409, "This event has entries of its own; its result comes from them."})
 	if got := f.atomic(a.saveEventResult, sheetPath, sheet).(map[string]any)["changed"]; got != 1 {
 		t.Fatalf("recorded %v results", got)
 	}
@@ -237,6 +239,10 @@ func TestEventBookingAssignments(t *testing.T) {
 	// nor reopened, and a change needs the revision it was based on.
 	end.Event, end.Request = late.ID, uuid()
 	refused(a.saveEventBookings, path, end, problem{409, "This event has the result of its settlement sheet. Remove it before assigning bookings."})
+	// An assignment accepted before the result stays a retry without changes.
+	if got := call(a.saveEventBookings, path, accepted).(map[string]any)["changed"]; got != 0 {
+		t.Fatalf("a retried earlier assignment changed %v bookings", got)
+	}
 	refused(a.deleteEvent, "/api/events/delete", map[string]string{"Event": late.ID}, problem{409, "Remove the result of its settlement sheet first."})
 	f.value("UPDATE fiscal_years SET closed=false WHERE id=$1 RETURNING id::text", y.ID)
 	workspace := f.event
