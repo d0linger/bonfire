@@ -11,7 +11,7 @@ var auditLabels = func() map[string]string {
 		"Andere eigene Sitzungen widerrufen": "Revoked other sessions", "Authenticator eingerichtet": "Authenticator set up", "TOTP eingerichtet": "Authenticator set up",
 		"Passkey eingerichtet": "Passkey registered", "Passkey entfernt": "Passkey removed", "Startpasswort geändert": "Initial password changed",
 		"Benutzer angelegt": "User created", "Benutzer zugewiesen": "User assigned", "Kontodaten bearbeitet": "Account updated",
-		"Benutzer gesperrt": "User disabled", "Benutzer wieder aktiviert": "User reactivated", "Sitzungen widerrufen": "Sessions revoked",
+		"Benutzer gesperrt": "User disabled", "Benutzer wieder aktiviert": "User reactivated", "Benutzer gelöscht": "User deleted", "Sitzungen widerrufen": "Sessions revoked",
 		"Passwort zurückgesetzt": "Password reset", "Zweiter Faktor und Recoverycodes zurückgesetzt": "Second factor and recovery codes reset",
 		"Zugriff zugewiesen": "Access granted", "Zugriff entzogen": "Access revoked", "Audit-CSV exportiert": "Audit log exported",
 		"Geschäftsjahr angelegt": "Fiscal year created", "Geschäftsjahr bearbeitet": "Fiscal year updated",

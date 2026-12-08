@@ -180,7 +180,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  REVOKE INSERT, UPDATE ON event_records FROM bonfire_runtime;
  GRANT UPDATE(deleted_at) ON event_records TO bonfire_runtime;
  GRANT INSERT, DELETE, UPDATE(remaining) ON login_challenges TO bonfire_runtime;
- GRANT UPDATE(otp_secret,otp_last,display_name,login_alias,password,role,active,password_change_required,account_revision,last_login_at) ON users TO bonfire_runtime;
+ GRANT UPDATE(otp_secret,otp_last,display_name,login_alias,password,role,active,password_change_required,account_revision,last_login_at,deleted_at) ON users TO bonfire_runtime;
  GRANT INSERT, DELETE ON password_changes, mfa_enrollments, passkeys, passkey_challenges TO bonfire_runtime;
  GRANT UPDATE(token) ON sessions TO bonfire_runtime;
  GRANT UPDATE(credential,last_used_at) ON passkeys TO bonfire_runtime;
