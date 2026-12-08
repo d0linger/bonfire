@@ -4385,17 +4385,19 @@ function closingControls() {
       : "")
   );
 }
-// The caller passes the closing state it has just loaded, and whether the
-// event has the result of its settlement sheet: the event list its own row,
-// the event page its workspace's refresh. The other may be older.
-function eventAdminButtons(event, closed, sheet) {
+// The caller passes the closing state it has just loaded, whether the event
+// has the result of its settlement sheet and whether cashbook bookings are
+// assigned to it: the event list its own row, the event page its workspace's
+// refresh. The other may be older.
+function eventAdminButtons(event, closed, sheet, assigned) {
   if (!keepsBooks(onlineUser?.role) || event.General) return "";
   const listed = events.find((e) => e.ID === event.ID) || event;
   // An event closed since the list was loaded has its closing record. One an
   // administrator added to a closed fiscal year has none; the administrator
   // can still delete it, once the result of its settlement sheet is removed.
+  // No event is deleted while cashbook bookings are assigned to it.
   const documented = listed.Documented || (closed && !listed.Closed);
-  const removable = !closed || (!documented && !sheet && onlineUser.role === "Admin");
+  const removable = !assigned && (!closed || (!documented && !sheet && onlineUser.role === "Admin"));
   return (
     (closed
       ? ""
@@ -4474,7 +4476,7 @@ function eventListRow(e) {
         icon("Plus") +
         "Record event transaction</button>"
       : "") +
-    eventAdminButtons(e, e.Closed, !!e.SheetResult) +
+    eventAdminButtons(e, e.Closed, !!e.SheetResult, !!e.Assigned) +
     "</div></li>"
   );
 }
@@ -5273,7 +5275,7 @@ function show() {
               "secondary",
               "CalendarDays",
             ) +
-            eventAdminButtons(s.event, s.closed, !!s.documented) +
+            eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
             (keepsBooks(s.role) ? copyForm() : "") +
             "</div>" +
             (s.assignmentLedger
