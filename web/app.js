@@ -4379,15 +4379,15 @@ function closingControls() {
       : "")
   );
 }
-function eventAdminButtons(event) {
+// The caller passes the closing state it has just loaded: the event list its
+// own row, the event page its workspace's refresh. The other may be older.
+function eventAdminButtons(event, closed) {
   if (!keepsBooks(onlineUser?.role) || event.General) return "";
   const listed = events.find((e) => e.ID === event.ID) || event;
-  // The open workspace knows its closing from the last refresh; the list may be older.
-  const active = s?.event.ID === event.ID;
-  const closed = active ? s.closed : listed.Closed;
-  // An event an administrator added to a closed fiscal year has no closing
-  // record; the administrator can still delete it.
-  const documented = listed.Documented || (active && s.closed && !listed.Closed);
+  // An event closed since the list was loaded has its closing record. One an
+  // administrator added to a closed fiscal year has none; the administrator
+  // can still delete it.
+  const documented = listed.Documented || (closed && !listed.Closed);
   const removable = !closed || (!documented && onlineUser.role === "Admin");
   return (
     (closed
@@ -4453,7 +4453,7 @@ function eventListRow(e) {
         icon("Plus") +
         "Record event transaction</button>"
       : "") +
-    eventAdminButtons(e) +
+    eventAdminButtons(e, e.Closed) +
     "</div></li>"
   );
 }
@@ -5251,7 +5251,7 @@ function show() {
               "secondary",
               "CalendarDays",
             ) +
-            eventAdminButtons(s.event) +
+            eventAdminButtons(s.event, s.closed) +
             (keepsBooks(s.role) ? copyForm() : "") +
             "</div>" +
             (s.assignmentLedger ? assignedPanel(s.assigned, mayAssign()) : "")
