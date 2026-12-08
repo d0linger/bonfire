@@ -229,10 +229,20 @@ type yearCount struct {
 }
 
 // carry takes the account's confirmed closing balance of the immediately preceding fiscal year as
-// its opening, provided that year is closed. It returns pgx.ErrNoRows when there is none.
+// its opening, provided that year is closed. It returns pgx.ErrNoRows when there is none. Without
+// an observed balance of its own, the count takes the one already recorded, which save keeps, so
+// that the audit line names it.
 func (c *yearCount) carry(ctx context.Context, tx pgx.Tx) error {
 	c.Carried = true
-	return tx.QueryRow(ctx, `SELECT c.actual,c.year::text,c.revision FROM fire_year_counts c JOIN fiscal_years y ON y.id=c.year WHERE c.account=$1 AND c.actual IS NOT NULL AND y.closed AND y.id=(SELECT id FROM fiscal_years WHERE ends<(SELECT starts FROM fiscal_years WHERE id=$2) ORDER BY ends DESC LIMIT 1)`, c.Account, c.Year).Scan(&c.Opening, &c.SourceYear, &c.SourceRevision)
+	err := tx.QueryRow(ctx, `SELECT c.actual,c.year::text,c.revision FROM fire_year_counts c JOIN fiscal_years y ON y.id=c.year WHERE c.account=$1 AND c.actual IS NOT NULL AND y.closed AND y.id=(SELECT id FROM fiscal_years WHERE ends<(SELECT starts FROM fiscal_years WHERE id=$2) ORDER BY ends DESC LIMIT 1)`, c.Account, c.Year).Scan(&c.Opening, &c.SourceYear, &c.SourceRevision)
+	if err != nil || c.Actual != nil {
+		return err
+	}
+	err = tx.QueryRow(ctx, "SELECT actual FROM fire_year_counts WHERE year=$1 AND account=$2", c.Year, c.Account).Scan(&c.Actual)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 // save stores the count if the account is used in the year and the count is still at Revision. A

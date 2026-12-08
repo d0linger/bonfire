@@ -111,6 +111,15 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 	if got := counts(); got != carried {
 		t.Fatalf("a repeated carry changed the account openings: %s", got)
 	}
+	// One account's own carry keeps a recorded observed balance too, and its audit line names it.
+	count(second, till, 1, map[string]any{"Opening": 4150, "Actual": 4300})
+	account(map[string]any{"Action": "carry", "Year": second.ID, "ID": till, "Revision": 2})
+	if got := f.value("SELECT opening||'/'||actual FROM fire_year_counts WHERE year=$1 AND account=$2", second.ID, till); got != "4200/4300" {
+		t.Fatalf("an account's own carry: %s", got)
+	}
+	if got := f.value("SELECT count(*)::text FROM audit WHERE event=$1 AND action='Jahreskontenstand erfasst' AND subject=$2", f.event, till+" · Anfang 4200 Cent · Ist 4300 Cent"); got != "1" {
+		t.Fatalf("audited account carry: %s", got)
+	}
 
 	// Account assignment is kept as well, also when a Basic caller creates the year.
 	call(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": true})

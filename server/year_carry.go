@@ -132,8 +132,7 @@ func carryDocumentedOpenings(ctx context.Context, tx pgx.Tx, d device) error {
 	if d.Accounts {
 		return nil
 	}
-	// An observed balance already recorded stays; it is read so that the audit line names it.
-	rows, err := tx.Query(ctx, `SELECT DISTINCT e.fiscal_year::text,l.account::text,c.actual,coalesce(c.revision,0)
+	rows, err := tx.Query(ctx, `SELECT DISTINCT e.fiscal_year::text,l.account::text,coalesce(c.revision,0)
 		FROM events e JOIN fire_account_links l ON l.event=e.id
 		LEFT JOIN fire_year_counts c ON c.year=e.fiscal_year AND c.account=l.account
 		WHERE e.id=$1 AND e.general_ledger AND c.opening IS NULL ORDER BY 2`, d.Event)
@@ -142,7 +141,7 @@ func carryDocumentedOpenings(ctx context.Context, tx pgx.Tx, d device) error {
 	}
 	open, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (yearCount, error) {
 		var c yearCount
-		err := row.Scan(&c.Year, &c.Account, &c.Actual, &c.Revision)
+		err := row.Scan(&c.Year, &c.Account, &c.Revision)
 		return c, err
 	})
 	if err != nil {
