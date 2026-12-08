@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assignedRows, assignedSummary, eur, eventStatementSummary, summary } from "../web/domain.js";
+import { assignedRows, assignedSummary, eur, eventResultRows, eventStatementSummary, summary } from "../web/domain.js";
 import { festivalStatement } from "../web/festabrechnung.js";
 import { tablesFor } from "../web/layouts.js";
 import { overview } from "../web/workplace.js";
-import { assignedPanel, journalPosition } from "../web/event-bookings.js";
+import { assignedPanel, journalPosition, sheetPanel } from "../web/event-bookings.js";
 
 const day = "2042-06-14";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data: { Date: day, ...Data } });
@@ -56,6 +56,41 @@ test("a bar statement leaves the assigned bookings to the whole event", () => {
     ...assignedRows(assigned)];
   const statement = tablesFor(8, { event: "Practice event" }, rows, null, { bar: "north" });
   assert.deepEqual(statement.blocks[0].rows.at(-1).slice(1), [eur(9000), eur(0), eur(9000)]);
+});
+
+// An event settled outside BONFIRE: synthetic figures of its settlement sheet.
+const documented = { Receipts: 1234567, Costs: 456789, Source: "Synthetic settlement sheet" };
+
+test("the result of a settlement sheet is the event's one figure in every statement", () => {
+  const rows = eventResultRows({ assigned: [], documented });
+  assert.deepEqual(eventResultRows({ assigned: [], documented: null }), []);
+  const result = 1234567 - 456789;
+  const money = eventStatementSummary(rows);
+  assert.deepEqual([money.receipts, money.costs, money.result, money.ear], [1234567, 456789, result, result]);
+  const statement = festivalStatement(rows);
+  assert.equal(statement.total, result);
+  assert.deepEqual(statement.result.filter((l) => l.details.length).map((l) => [l.title, l.value]), [
+    ["According to the settlement sheet", result],
+  ]);
+  const report = tablesFor(8, { event: "Practice event" }, rows, null, {});
+  // No line of the event's own bookings beside it: only the sheet and the whole event.
+  assert.deepEqual(report.blocks[0].rows, [
+    ["According to the settlement sheet", eur(1234567), eur(456789), eur(result)],
+    ["Whole event", eur(1234567), eur(456789), eur(result)],
+  ]);
+  const event = { Name: "Practice event", Starts: day, Ends: day };
+  assert.ok(overview(event, rows, 0, 0, true, true, "Admin", "", true, false).includes(eur(result)));
+  // The cashbook's sums never see it.
+  assert.deepEqual(summary(rows), summary([]));
+  // The panel shows the figures and the source as written; only an administrator changes them.
+  const panel = sheetPanel(documented, true);
+  assert.ok(panel.includes(eur(1234567)) && panel.includes(eur(456789)) && panel.includes(eur(result)));
+  assert.ok(panel.includes('<span translate="no">Synthetic settlement sheet</span>'));
+  assert.match(panel, /data-sheet-result/);
+  assert.match(panel, /data-sheet-remove/);
+  assert.doesNotMatch(sheetPanel(documented, false), /data-sheet-(result|remove)/);
+  assert.equal(sheetPanel(null, false), "");
+  assert.doesNotMatch(sheetPanel(null, true), /data-sheet-remove/);
 });
 
 test("the event panel lists assigned bookings with their journal position and signed amount", () => {

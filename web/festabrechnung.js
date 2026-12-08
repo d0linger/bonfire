@@ -76,11 +76,15 @@ export function festivalStatement(rows) {
   const assigned = by("assigned");
   if (assigned.length)
     result.push({ title: "From the cashbook", details: assigned, value: assignedSummary(assigned).result });
+  // An event without bookings has the result its settlement sheet states.
+  const sheet = by("sheet");
+  if (sheet.length)
+    result.push({ title: "According to the settlement sheet", details: sheet, value: assignedSummary(sheet).result });
   const booked = rows.filter((r) => !settlement(r));
   const total =
     derived == null && (wallets.length || counts.length)
       ? null
-      : (derived ?? 0) + summary(booked).result + assignedSummary(assigned).result;
+      : (derived ?? 0) + summary(booked).result + assignedSummary([...assigned, ...sheet]).result;
   return { cash, result, total, together };
 }
 
@@ -105,11 +109,11 @@ export function festivalPanel(rows) {
             .map(
               (r) =>
                 "<p>" +
-                esc(r.Data.Date) +
+                (r.Kind === "sheet"
+                  ? (r.Data.Type === "income" ? "Income" : "Expenses") + " · " + described(r)
+                  : esc(r.Data.Date) + " · " + described(r)) +
                 " · " +
-                described(r) +
-                " · " +
-                eur(r.Kind === "assigned" ? assignedAmount(r) : (r.Data.Amount ?? 0)) +
+                eur(r.Kind === "assigned" || r.Kind === "sheet" ? assignedAmount(r) : (r.Data.Amount ?? 0)) +
                 "</p>",
             )
             .join("") || "<p>No postings.</p>") +

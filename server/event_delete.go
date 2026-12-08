@@ -71,6 +71,7 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 	var blocker string
 	err = tx.QueryRow(ctx, `SELECT CASE
 		WHEN EXISTS(SELECT FROM event_bookings WHERE event=e.id) THEN 'Remove the cashbook bookings assigned to this event first.'
+		WHEN EXISTS(SELECT FROM event_documented_results WHERE event=e.id) THEN 'Remove the result of its settlement sheet first.'
 		WHEN EXISTS(SELECT FROM originals WHERE event=e.id) THEN 'This event has issued original documents.'
 		WHEN EXISTS(SELECT FROM donation_reports WHERE event=e.id) THEN 'This event has saved donation reviews.'
 		WHEN EXISTS(SELECT FROM event_closures WHERE event=e.id) THEN 'A documented closing record exists for this event.'

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, api } from "./local-api.mjs";
 import { openPage } from "./navigation.mjs";
+import { eur } from "../web/domain.js";
 
 const url = process.env.BONFIRE_URL;
 if (!url || !["localhost", "127.0.0.1"].includes(new URL(url).hostname) || new URL(url).port === "8137")
@@ -470,12 +471,52 @@ try {
   await button("Create event").click();
   const lateEvent = page.getByRole("dialog", { name: "Create event", exact: true });
   await lateEvent.getByText("This fiscal year is closed. The event is added closed", { exact: false }).waitFor();
-  await lateEvent.getByRole("button", { name: "Cancel", exact: true }).click();
+  // One settled outside BONFIRE takes the result of its settlement sheet as
+  // its one result, and is deleted again only without it.
+  const sheetFest = "Abrechnungsfest " + randomUUID().slice(0, 8);
+  await lateEvent.locator("[name=Name]").fill(sheetFest);
+  await lateEvent.locator("[name=Starts]").fill("2047-03-01");
+  await lateEvent.locator("[name=Ends]").fill("2047-03-01");
+  await submit("event");
   await lateEvent.waitFor({ state: "hidden" });
+  await page.getByRole("heading", { name: sheetFest, exact: true }).waitFor();
+  const sheet = page.locator(".sheet-result");
+  await sheet.getByRole("button", { name: "Record result", exact: true }).click();
+  const record = page.getByRole("dialog", { name: "Result according to the settlement sheet", exact: true });
+  await record.getByLabel("Income in EUR").fill("1234,56");
+  await record.getByLabel("Expenses in EUR").fill("234,50");
+  await record.getByLabel("Settlement sheet").fill("Synthetic settlement sheet");
+  await record.getByLabel("Reason").fill("Settled outside BONFIRE");
+  await record.getByRole("button", { name: "Save result", exact: true }).click();
+  await record.waitFor({ state: "hidden" });
+  await sheet.getByText("Synthetic settlement sheet", { exact: true }).waitFor();
+  assert.ok((await page.locator(".kpi").allInnerTexts()).some((text) => text.includes(eur(100006))));
+  // Nothing can be assigned to it then, and it cannot be deleted.
+  assert.equal(await page.locator(".assigned-bookings").count(), 0);
+  assert.equal(await button("Delete event …").count(), 0);
+  await button("All events in the fiscal year").click();
   assert.equal(await button("Record event transaction").count(), 0);
+  const sheetRow = page.getByRole("listitem").filter({ has: button(sheetFest) });
+  await sheetRow.getByText("According to the settlement sheet", { exact: true }).waitFor();
+  assert.deepEqual(await sheetRow.locator(".event-figures dd").allTextContents(), [eur(123456), eur(23450), eur(100006)]);
+  assert.equal(await sheetRow.getByRole("button", { name: "Delete event …", exact: true }).count(), 0);
+  await button(sheetFest).click();
+  await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+  const removal = page.getByRole("dialog", { name: "Remove the result of the settlement sheet", exact: true });
+  await removal.getByLabel("Reason").fill("Recorded for a test");
+  await removal.getByRole("button", { name: "Remove result", exact: true }).click();
+  await removal.waitFor({ state: "hidden" });
+  await sheet.getByRole("button", { name: "Record result", exact: true }).waitFor();
+  await page.locator(".assigned-bookings").waitFor();
+  await button("All events in the fiscal year").click();
+  const sheetID = (await (await page.request.get(url + "/api/events?year=" + yearB)).json()).find((e) => e.Name === sheetFest).ID;
+  const removed = await page.request.post(url + "/api/events/delete", { data: { Event: sheetID } });
+  assert.equal(removed.status(), 200, await removed.text());
   await button(closingFest).click();
   await page.getByRole("heading", { name: closingFest, exact: true }).waitFor();
   assert.equal(await button("Reopen event").count(), 0);
+  // Its closing record gives it its result from its bookings.
+  assert.equal(await page.locator(".sheet-result").count(), 0);
   await go("Overview");
   await closeDialog("Reopen fiscal year", "Korrektur im Test");
   await go("Events");

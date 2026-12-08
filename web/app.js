@@ -48,7 +48,7 @@ import {
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
-import { assignedPanel, assignmentFields, bindAssignmentChoices, journalPosition } from "./event-bookings.js";
+import { assignedPanel, assignmentFields, bindAssignmentChoices, journalPosition, sheetPanel } from "./event-bookings.js";
 import { denominationNeeds, financialLabel } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -84,7 +84,7 @@ import {
   today,
   eur,
   summary,
-  assignedRows,
+  eventResultRows,
 } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -233,6 +233,8 @@ function closeEditor() {
     "data-link-wallet",
     "data-assign-bookings",
     "data-unassign-booking",
+    "data-sheet-result",
+    "data-sheet-remove",
     "data-wallet-action",
     "data-catalog-edit",
     "data-year-edit",
@@ -377,6 +379,10 @@ function onlineSnapshot(out, previous = {}) {
     assigned: out.assigned || [],
     assignments: out.assignments || {},
     assignmentLedger: out.assignmentLedger || "",
+    // The result of the event's settlement sheet, if it has one.
+    documented: out.documented || null,
+    documentedRevision: out.documentedRevision || 0,
+    sheetAllowed: !!out.sheetAllowed,
     ops: [],
     prints: [],
     seq: out.last,
@@ -1994,7 +2000,7 @@ function records() {
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
       : "") +
     (page === "Perioden" && !s.event.General
-      ? festivalPanel([...rows(), ...assignedRows(s.assigned)]) + walletSettlementSummary(rows())
+      ? festivalPanel([...rows(), ...eventResultRows(s)]) + walletSettlementSummary(rows())
       : "") +
     (page === "Geldtaschen" ? walletSettlementSummary(rows()) : "") +
     (page === "Journal" && !offlineEnabled ? balanceStrip(s.event, rows()) : "") +
@@ -4379,16 +4385,17 @@ function closingControls() {
       : "")
   );
 }
-// The caller passes the closing state it has just loaded: the event list its
-// own row, the event page its workspace's refresh. The other may be older.
-function eventAdminButtons(event, closed) {
+// The caller passes the closing state it has just loaded, and whether the
+// event has the result of its settlement sheet: the event list its own row,
+// the event page its workspace's refresh. The other may be older.
+function eventAdminButtons(event, closed, sheet) {
   if (!keepsBooks(onlineUser?.role) || event.General) return "";
   const listed = events.find((e) => e.ID === event.ID) || event;
   // An event closed since the list was loaded has its closing record. One an
   // administrator added to a closed fiscal year has none; the administrator
-  // can still delete it.
+  // can still delete it, once the result of its settlement sheet is removed.
   const documented = listed.Documented || (closed && !listed.Closed);
-  const removable = !closed || (!documented && onlineUser.role === "Admin");
+  const removable = !closed || (!documented && !sheet && onlineUser.role === "Admin");
   return (
     (closed
       ? ""
@@ -4409,8 +4416,21 @@ function mayAssign() {
     !offlineEnabled &&
     !!s?.assignmentLedger &&
     !s.event.General &&
+    !s.documented &&
     keepsBooks(s.role) &&
     (!fiscalYear()?.Closed || s.role === "Admin")
+  );
+}
+// The result of a settlement sheet is recorded and changed by an administrator.
+// The server says whether the event can take one; one recorded can always be
+// changed or removed.
+function mayRecordSheet() {
+  return (
+    !offlineEnabled &&
+    !!s?.assignmentLedger &&
+    !s.event.General &&
+    s.role === "Admin" &&
+    (!!s.documented || s.sheetAllowed)
   );
 }
 function eventListRow(e) {
@@ -4445,6 +4465,7 @@ function eventListRow(e) {
     (e.OutstandingCents
       ? "<small>Unreimbursed expenses: " + eur(e.OutstandingCents) + "</small>"
       : "") +
+    (e.SheetResult ? "<small>According to the settlement sheet</small>" : "") +
     '</div><div class="event-actions">' +
     (book
       ? '<button type="button" data-book-event="' +
@@ -4453,7 +4474,7 @@ function eventListRow(e) {
         icon("Plus") +
         "Record event transaction</button>"
       : "") +
-    eventAdminButtons(e, e.Closed) +
+    eventAdminButtons(e, e.Closed, !!e.SheetResult) +
     "</div></li>"
   );
 }
@@ -5232,8 +5253,9 @@ function show() {
     page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
           { ...s.event, Closed: s.closed },
-          // The event result counts the cashbook bookings assigned to it.
-          page === "Veranstaltungen" ? [...rows(), ...assignedRows(s.assigned)] : rows(),
+          // The event result counts the cashbook bookings assigned to it, or
+          // the result of its settlement sheet.
+          page === "Veranstaltungen" ? [...rows(), ...eventResultRows(s)] : rows(),
           s.pending ?? 0,
           s.conflicts.length,
           true,
@@ -5251,10 +5273,15 @@ function show() {
               "secondary",
               "CalendarDays",
             ) +
-            eventAdminButtons(s.event, s.closed) +
+            eventAdminButtons(s.event, s.closed, !!s.documented) +
             (keepsBooks(s.role) ? copyForm() : "") +
             "</div>" +
-            (s.assignmentLedger ? assignedPanel(s.assigned, mayAssign()) : "")
+            (s.assignmentLedger
+              ? // An event has one result: assigned bookings or its settlement sheet's.
+                s.documented
+                ? sheetPanel(s.documented, mayRecordSheet())
+                : assignedPanel(s.assigned, mayAssign()) + (s.sheetAllowed ? sheetPanel(null, mayRecordSheet()) : "")
+              : "")
           : "")
       : pageHead(
           isEvent
@@ -5518,6 +5545,19 @@ async function submit(f) {
       Reason: reason,
       Entries: entries,
     });
+    await sync();
+  }
+  if (id === "event-sheet" || id === "event-sheet-remove") {
+    if (f.dataset.event !== s.event.ID || !mayRecordSheet()) throw Error("Reopen the event.");
+    const reason = (vals.reason || "").trim();
+    if (reason.length < 3) throw Error("Enter a reason.");
+    const body = { Request: f.request, Event: s.event.ID, Revision: Number(f.dataset.revision), Reason: reason };
+    if (id === "event-sheet") {
+      const source = (vals.source || "").trim();
+      if (!source) throw Error("Enter the settlement sheet the figures come from.");
+      Object.assign(body, { Receipts: cents(vals.receipts), Costs: cents(vals.costs), Source: source });
+    }
+    await api("events/result", body);
     await sync();
   }
   if (id === "wallet-receipt") {
@@ -7085,6 +7125,42 @@ document.addEventListener("click", (e) => {
       const f = entryDialog.querySelector("form");
       f.dataset.event = s.event.ID;
       f.dataset.entry = booking.ID;
+      f.request = crypto.randomUUID();
+      f.addEventListener("input", () => (f.request = crypto.randomUUID()));
+      return;
+    }
+    if ("sheetResult" in b.dataset || "sheetRemove" in b.dataset) {
+      if (!mayRecordSheet()) throw Error("Only an administrator records the result of a settlement sheet.");
+      const removing = "sheetRemove" in b.dataset,
+        d = s.documented;
+      if (removing && !d) throw Error("Refresh the workspace.");
+      const val = (n) => (n == null ? "" : (n / 100).toFixed(2));
+      openEditor(
+        b,
+        removing ? "Remove the result of the settlement sheet" : "Result according to the settlement sheet",
+        removing
+          ? "<p>" +
+              own(d.Source) +
+              " · Income " +
+              eur(d.Receipts) +
+              " · Expenses " +
+              eur(d.Costs) +
+              "</p><p>The event then has no result until bookings are assigned to it or a result is recorded again.</p>" +
+              form("event-sheet-remove", field("reason", "Reason", "text", true), "Remove result", button("cancel", "Cancel", true))
+          : "<p>The income and expenses its settlement sheet states become the result of this event. No cashbook booking can be assigned to it then.</p>" +
+              form(
+                "event-sheet",
+                field("receipts", "Income in EUR", "text", true, val(d?.Receipts)) +
+                  field("costs", "Expenses in EUR", "text", true, val(d?.Costs)) +
+                  field("source", "Settlement sheet", "text", true, d?.Source || "") +
+                  field("reason", "Reason", "text", true),
+                "Save result",
+                button("cancel", "Cancel", true),
+              ),
+      );
+      const f = entryDialog.querySelector("form");
+      f.dataset.event = s.event.ID;
+      f.dataset.revision = s.documentedRevision;
       f.request = crypto.randomUUID();
       f.addEventListener("input", () => (f.request = crypto.randomUUID()));
       return;

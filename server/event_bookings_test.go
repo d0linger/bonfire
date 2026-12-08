@@ -184,6 +184,93 @@ func TestEventBookingAssignments(t *testing.T) {
 	if cashbook() != before {
 		t.Fatal("assignments changed the cashbook or the year's account balances")
 	}
+
+	// The result of a settlement sheet stands for a closed event settled
+	// outside BONFIRE, without bookings of its own and without assigned ones.
+	// Only an administrator records it; it is then the event's one result.
+	const sheetPath = "/api/events/result"
+	sheet := eventResultChange{Request: uuid(), Event: late.ID, Receipts: number(70000), Costs: number(25000),
+		Source: "Synthetic settlement sheet", Reason: strings.Repeat("ü", 500)}
+	f.cookie = session
+	refused(a.saveEventResult, sheetPath, sheet, problem{403, "Only an administrator records the result of a settlement sheet."})
+	f.cookie = admin
+	for _, wrong := range []eventResultChange{
+		{Request: uuid(), Event: late.ID, Receipts: number(1), Source: "Synthetic", Reason: "Only one amount"},
+		{Request: uuid(), Event: late.ID, Receipts: number(-1), Costs: number(0), Source: "Synthetic", Reason: "A negative amount"},
+		{Request: uuid(), Event: late.ID, Receipts: number(1), Costs: number(maxDocumentedCents + 1), Source: "Synthetic", Reason: "Too much"},
+		{Request: uuid(), Event: late.ID, Receipts: number(1), Costs: number(0), Reason: "No source"},
+		{Request: uuid(), Event: late.ID, Receipts: number(1), Costs: number(0), Source: strings.Repeat("ö", 201), Reason: "A long source"},
+	} {
+		refused(a.saveEventResult, sheetPath, wrong, fail("Enter the income, the expenses and the settlement sheet they come from (up to 200 characters)."))
+	}
+	tooLongSheet := sheet
+	tooLongSheet.Reason = strings.Repeat("ü", 501)
+	refused(a.saveEventResult, sheetPath, tooLongSheet, fail("Give a reason (3–500 characters)."))
+	other := func(event string) eventResultChange {
+		return eventResultChange{Request: uuid(), Event: event, Receipts: number(1), Costs: number(0), Source: "Synthetic", Reason: "Not this one"}
+	}
+	refused(a.saveEventResult, sheetPath, other(ledger), problem{409, "A cashbook has no result from a settlement sheet."})
+	refused(a.saveEventResult, sheetPath, other(summer), problem{409, "This event has bookings of its own; its result comes from them."})
+	if got := f.atomic(a.saveEventResult, sheetPath, sheet).(map[string]any)["changed"]; got != 1 {
+		t.Fatalf("recorded %v results", got)
+	}
+	// The identical request again changes nothing; the same request with other details is refused.
+	if got := call(a.saveEventResult, sheetPath, sheet).(map[string]any)["changed"]; got != 0 {
+		t.Fatalf("a retried request recorded %v results again", got)
+	}
+	reused := sheet
+	reused.Source = "Another sheet"
+	refused(a.saveEventResult, sheetPath, reused, problem{409, "This request already has different details."})
+	if got := totals(late.ID); got != "70000 25000" {
+		t.Fatalf("totals with the settlement sheet's result: %s", got)
+	}
+	for _, e := range call(a.events, "/api/events?overview=1&year="+y.ID, nil).([]listedEvent) {
+		if (e.ID == late.ID) != e.SheetResult {
+			t.Fatalf("settlement sheet mark of %s: %v", e.Name, e.SheetResult)
+		}
+	}
+	lateView := call(a.syncEvent, "/api/online?event="+late.ID, request{}).(map[string]any)
+	if got := fmt.Sprint(lateView["documented"], " ", lateView["documentedRevision"], " ", lateView["sheetAllowed"]); got != "{70000 25000 Synthetic settlement sheet} 1 true" {
+		t.Fatalf("the event's view of its settlement sheet: %s", got)
+	}
+	// It has one result: no booking is assigned to it, it is neither deleted
+	// nor reopened, and a change needs the revision it was based on.
+	end.Event, end.Request = late.ID, uuid()
+	refused(a.saveEventBookings, path, end, problem{409, "This event has the result of its settlement sheet. Remove it before assigning bookings."})
+	refused(a.deleteEvent, "/api/events/delete", map[string]string{"Event": late.ID}, problem{409, "Remove the result of its settlement sheet first."})
+	f.value("UPDATE fiscal_years SET closed=false WHERE id=$1 RETURNING id::text", y.ID)
+	workspace := f.event
+	f.event = late.ID
+	refused(a.manage, "/api/manage", map[string]string{"Action": "reopen", "Reason": "Synthetic reopening"},
+		problem{409, "Remove the result of its settlement sheet before reopening this event."})
+	f.event = workspace
+	f.value("UPDATE fiscal_years SET closed=true WHERE id=$1 RETURNING id::text", y.ID)
+	changed := sheet
+	changed.Request, changed.Receipts = uuid(), number(71000)
+	refused(a.saveEventResult, sheetPath, changed, problem{409, "The result from the settlement sheet changed in the meantime. Refresh the page."})
+	changed.Revision = 1
+	call(a.saveEventResult, sheetPath, changed)
+	if got := totals(late.ID); got != "71000 25000" {
+		t.Fatalf("totals after correcting the settlement sheet's result: %s", got)
+	}
+	remove := eventResultChange{Request: uuid(), Event: late.ID, Revision: 2, Reason: "Synthetic removal reason"}
+	call(a.saveEventResult, sheetPath, remove)
+	if got := totals(late.ID); got != "0 0" {
+		t.Fatalf("totals after removing the settlement sheet's result: %s", got)
+	}
+	remove.Request, remove.Revision = uuid(), 3
+	refused(a.saveEventResult, sheetPath, remove, fail("This event has no result from a settlement sheet."))
+	if view := call(a.syncEvent, "/api/online?event="+late.ID, request{}).(map[string]any); view["documented"] != nil || view["documentedRevision"] != int64(3) {
+		t.Fatalf("the event's view after removing its settlement sheet: %v %v", view["documented"], view["documentedRevision"])
+	}
+	// The reason goes only into the protected store.
+	if got := f.value("SELECT count(*)::text FROM decision_evidence WHERE explanation='Synthetic removal reason'") + " " +
+		f.value("SELECT count(*)::text FROM audit WHERE action LIKE '%Synthetic removal%' OR changes::text LIKE '%Synthetic removal%'"); got != "1 0" {
+		t.Fatalf("protected and audited copies of the reason: %s", got)
+	}
+	if cashbook() != before {
+		t.Fatal("the settlement sheet's result changed the cashbook or the year's account balances")
+	}
 	// The added event has no closing record and nothing assigned, so an
 	// administrator removes it, even with a closed period on its day.
 	f.value(`INSERT INTO period_closures(id,period_id,version,starts,ends,reviewer,snapshot,fiscal_year)
@@ -195,7 +282,8 @@ func TestEventBookingAssignments(t *testing.T) {
 		problem{403, "Only an administrator can delete a closed event without a closing record."})
 	f.cookie = admin
 	call(a.deleteEvent, "/api/events/delete", map[string]string{"Event": late.ID})
-	for _, action := range []string{"Veranstaltung zugeordnet", "Veranstaltungszuordnung aufgehoben", "Veranstaltung im abgeschlossenen Geschäftsjahr nachgetragen"} {
+	for _, action := range []string{"Veranstaltung zugeordnet", "Veranstaltungszuordnung aufgehoben", "Veranstaltung im abgeschlossenen Geschäftsjahr nachgetragen",
+		"Ergebnis laut Abrechnung erfasst", "Ergebnis laut Abrechnung entfernt"} {
 		if f.value("SELECT count(*)::text FROM audit WHERE starts_with(action,$1)", action) == "0" {
 			t.Fatalf("no audit row %q", action)
 		}

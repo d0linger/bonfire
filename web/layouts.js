@@ -130,17 +130,25 @@ export function tablesFor(i, s, rows, subject, opts) {
     });
     const all = eventStatementSummary(list);
     if (!bar) {
-      const common = eventStatementSummary(list.filter((r) => !r.Data.Bar && r.Kind !== "assigned"));
-      detail.push([
-        "Shared costs",
-        eur(common.receipts),
-        eur(common.costs),
-        eur(common.result),
-      ]);
+      const sheet = list.filter((r) => r.Kind === "sheet");
+      if (!sheet.length) {
+        const common = eventStatementSummary(list.filter((r) => !r.Data.Bar && r.Kind !== "assigned"));
+        detail.push([
+          "Shared costs",
+          eur(common.receipts),
+          eur(common.costs),
+          eur(common.result),
+        ]);
+      }
       const assigned = list.filter((r) => r.Kind === "assigned");
       if (assigned.length) {
         const x = eventStatementSummary(assigned);
         detail.push(["From the cashbook", eur(x.receipts), eur(x.costs), eur(x.result)]);
+      }
+      // An event without bookings has the result its settlement sheet states.
+      if (sheet.length) {
+        const x = eventStatementSummary(sheet);
+        detail.push(["According to the settlement sheet", eur(x.receipts), eur(x.costs), eur(x.result)]);
       }
     }
     detail.push([

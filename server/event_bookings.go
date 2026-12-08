@@ -176,6 +176,14 @@ func (a *app) saveEventBookings(ctx context.Context, w http.ResponseWriter, r *h
 		if !inYear {
 			return nil, fail("Select an event of the same fiscal year.")
 		}
+		// An event with the result of its settlement sheet has that one result.
+		var documented bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_documented_results WHERE event=$1)", q.Event).Scan(&documented); err != nil {
+			return nil, err
+		}
+		if documented {
+			return nil, problem{409, "This event has the result of its settlement sheet. Remove it before assigning bookings."}
+		}
 	}
 	encoded, err := json.Marshal(q)
 	if err != nil {
@@ -303,5 +311,5 @@ func assignmentDetails(ctx context.Context, tx pgx.Tx, d device, out map[string]
 		return err
 	}
 	out["assignmentLedger"] = ledger
-	return nil
+	return eventResultDetails(ctx, tx, d.Event, out)
 }

@@ -185,13 +185,28 @@ export function assignedRows(list = []) {
     Data: { Type: b.Kind, Date: b.Date, Label: b.Label, Category: b.Category, Amount: b.Amount },
   }));
 }
+// The result of an event's settlement sheet, as an income and an expense row.
+// It stands for an event without bookings, so it is the event's one result;
+// like an assigned booking, it counts only in the event result.
+export function sheetRows(documented) {
+  if (!documented) return [];
+  const row = (part, Type, Amount) => ({
+    ID: "sheet:" + part,
+    Kind: "sheet",
+    Revision: 0,
+    Data: { Type, Label: documented.Source, Amount },
+  });
+  return [row("receipts", "income", documented.Receipts), row("costs", "expense", documented.Costs)];
+}
+// Everything an event's result counts besides its own bookings.
+export const eventResultRows = (s) => [...assignedRows(s.assigned), ...sheetRows(s.documented)];
 // The amount an assigned booking adds to the event result: negative for refunds, expenses and fees.
 export const assignedAmount = (r) =>
   ({ income: 1, donation: 1, payment: 1, refund: -1, expense: -1, fee: -1 })[r.Data.Type] * (r.Data.Amount ?? 0) || 0;
 export function assignedSummary(rows) {
   const by = (kinds) =>
     rows
-      .filter((r) => r.Kind === "assigned" && kinds.includes(r.Data.Type))
+      .filter((r) => (r.Kind === "assigned" || r.Kind === "sheet") && kinds.includes(r.Data.Type))
       .reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
   const receipts = by(["income", "donation", "payment"]) - by(["refund"]);
   const costs = by(["expense", "fee"]);

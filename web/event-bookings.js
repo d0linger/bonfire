@@ -1,6 +1,6 @@
 // Cashbook bookings assigned to an event. They stay in the general cashbook
 // with their amounts and count once, in the event's result.
-import { assignedAmount, assignedRows, assignedSummary, eur, types } from "./domain.js";
+import { assignedAmount, assignedRows, assignedSummary, eur, sheetRows, types } from "./domain.js";
 import { dat, esc, own } from "./workplace.js";
 
 // The position an imported booking had in its source journal.
@@ -57,6 +57,49 @@ export function assignedPanel(list = [], may = false) {
         "</tr></tfoot></table></div>"
       : "<p>No cashbook booking is assigned to this event.</p>") +
     "</section>"
+  );
+}
+
+// The result of an event's settlement sheet. An administrator records it for a
+// closed event settled outside BONFIRE, with no bookings of its own and none
+// assigned; it is then the event's one result.
+export function sheetPanel(documented, may) {
+  if (!documented && !may) return "";
+  const head =
+    '<section class="sheet-result"><div class="panel-head"><h2>Result according to the settlement sheet</h2>' +
+    (may
+      ? '<div class="actions"><button type="button" class="secondary" aria-haspopup="dialog" data-sheet-result>' +
+        (documented ? "Edit" : "Record result") +
+        "</button>" +
+        (documented
+          ? '<button type="button" class="secondary" aria-haspopup="dialog" data-sheet-remove>Remove</button>'
+          : "") +
+        "</div>"
+      : "") +
+    "</div>";
+  if (!documented)
+    return (
+      head +
+      "<p class=\"muted\">For an event settled outside BONFIRE: the income and expenses its settlement sheet states become this event's result. No cashbook booking is assigned to it then.</p></section>"
+    );
+  const total = assignedSummary(sheetRows(documented));
+  return (
+    head +
+    '<p class="muted">Source: ' +
+    own(documented.Source) +
+    "</p>" +
+    '<div class="list"><table><tbody>' +
+    '<tr><th scope="row">Income</th><td class="num">' +
+    eur(total.receipts) +
+    "</td></tr>" +
+    '<tr><th scope="row">Expenses</th><td class="num">' +
+    eur(total.costs) +
+    "</td></tr>" +
+    '</tbody><tfoot><tr><th scope="row">Result</th><td class="num' +
+    (total.result < 0 ? " negative" : "") +
+    '">' +
+    eur(total.result) +
+    "</td></tr></tfoot></table></div></section>"
   );
 }
 
