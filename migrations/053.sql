@@ -2,10 +2,11 @@
 -- fiscal year. The event's result then includes it, while the booking stays
 -- in the cashbook with its amount, so the cashbook's result and every account
 -- balance stay as they are. A booking belongs to at most one event. Every
--- change is a new revision with a reason; the latest one counts, and one
--- without an event ends the assignment. An assignment is no booking: closing
--- a year or an event leaves it changeable, by an administrator once the
--- fiscal year is closed.
+-- change is a new revision; the latest one counts, and one without an event
+-- ends the assignment. Its reason is a decision explanation, kept only in
+-- the protected store with the audit row that names the request. An
+-- assignment is no booking: closing a year or an event leaves it changeable,
+-- by an administrator once the fiscal year is closed.
 CREATE TABLE event_booking_revisions (
     request uuid NOT NULL,
     entry text NOT NULL,
@@ -15,7 +16,6 @@ CREATE TABLE event_booking_revisions (
     source_revision bigint NOT NULL CHECK (source_revision>0),
     revision bigint NOT NULL CHECK (revision>0),
     actor uuid NOT NULL REFERENCES devices,
-    reason text NOT NULL CHECK (length(reason) BETWEEN 3 AND 500),
     recorded_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (request, entry),
     UNIQUE (ledger, entry, revision),

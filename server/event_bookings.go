@@ -233,8 +233,9 @@ func (a *app) saveEventBookings(ctx context.Context, w http.ResponseWriter, r *h
 				return nil, problem{409, "A selected receipt is already allocated to event wallets. Remove that allocation first."}
 			}
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO event_booking_revisions(request,entry,digest,ledger,event,source_revision,revision,actor,reason)
-			VALUES($1,$2,$3,$4,nullif($5,'')::uuid,$6,$7,$8,$9)`, q.Request, e.ID, digest, ledger, q.Event, revision, current+1, d.ID, q.Reason); err != nil {
+		// The reason goes only into the protected store, with the audit row below.
+		if _, err = tx.Exec(ctx, `INSERT INTO event_booking_revisions(request,entry,digest,ledger,event,source_revision,revision,actor)
+			VALUES($1,$2,$3,$4,nullif($5,'')::uuid,$6,$7,$8)`, q.Request, e.ID, digest, ledger, q.Event, revision, current+1, d.ID); err != nil {
 			return nil, err
 		}
 		changed++
