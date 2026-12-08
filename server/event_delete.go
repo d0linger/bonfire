@@ -48,11 +48,20 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if general {
 		return nil, problem{409, "The general cashbook belongs to the fiscal year and cannot be deleted."}
 	}
+	// An event added closed to a closed fiscal year has no closing record and
+	// no entries; it can be deleted as long as no booking is assigned to it.
 	if closed {
-		return nil, problem{409, "This event is closed."}
+		var documented bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_closures WHERE event=$1)", in.Event).Scan(&documented); err != nil {
+			return nil, err
+		}
+		if documented {
+			return nil, problem{409, "This event is closed."}
+		}
 	}
 	var blocker string
 	err = tx.QueryRow(ctx, `SELECT CASE
+		WHEN EXISTS(SELECT FROM event_bookings WHERE event=e.id) THEN 'Remove the cashbook bookings assigned to this event first.'
 		WHEN EXISTS(SELECT FROM originals WHERE event=e.id) THEN 'This event has issued original documents.'
 		WHEN EXISTS(SELECT FROM donation_reports WHERE event=e.id) THEN 'This event has saved donation reviews.'
 		WHEN EXISTS(SELECT FROM event_closures WHERE event=e.id) THEN 'A documented closing record exists for this event.'

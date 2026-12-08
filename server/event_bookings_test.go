@@ -1,0 +1,172 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"testing"
+)
+
+// Assigning cashbook bookings to an event moves its result, never the
+// cashbook: the bookings, the cashbook's balances and the year's account
+// reconciliation stay exactly as they were.
+func TestEventBookingAssignments(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	call := func(fn endpoint, path string, body any) any {
+		t.Helper()
+		v, err := f.request(t.Context(), fn, path, body)
+		if err != nil {
+			t.Fatal(path, err)
+		}
+		return v
+	}
+	refused := func(fn endpoint, path string, body any, want error) {
+		t.Helper()
+		if _, err := f.request(t.Context(), fn, path, body); fmt.Sprint(err) != fmt.Sprint(want) {
+			t.Fatalf("%s: want %v, got %v", path, want, err)
+		}
+	}
+	const day = "2319-05-10"
+	y := call(a.years, "/api/years", fiscalYear{Name: "Assignment year", Starts: "2319-05-01", Ends: "2319-05-31"}).(fiscalYear)
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", y.ID)
+	spring := call(a.events, "/api/events", event{Name: "Spring fair", Year: y.ID, Starts: day, Ends: day}).(event).ID
+	summer := call(a.events, "/api/events", event{Name: "Summer fair", Year: y.ID, Starts: day, Ends: day}).(event).ID
+	number := func(n int64) *int64 { return &n }
+	booking := func(id, kind string, n int64) op {
+		return op{ID: uuid(), Target: id, Kind: kind, Data: data{Label: "Synthetic " + id, Date: day, Amount: number(n), Method: "Bar"}}
+	}
+	post := func(event string, ops ...op) { call(a.syncEvent, "/api/online?event="+event, request{Ops: ops}) }
+	post(ledger, booking("takings", "income", 50000), booking("supplies", "expense", 12000), booking("dues", "income", 3000),
+		op{ID: uuid(), Target: "float", Kind: "deposit", Data: data{Label: "Synthetic deposit", Date: day, Amount: number(500), Method: "Bar"}})
+	cashbook := func() string {
+		t.Helper()
+		tx, err := f.owner.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(t.Context())
+		balances, err := yearAccountBalances(t.Context(), tx, y.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(balances) + f.value("SELECT md5(string_agg(id||':'||revision||':'||data::text,',' ORDER BY id)) FROM entries WHERE event=$1", ledger)
+	}
+	before := cashbook()
+	totals := func(event string) string {
+		t.Helper()
+		for _, e := range call(a.events, "/api/events?overview=1&year="+y.ID, nil).([]listedEvent) {
+			if e.ID == event {
+				return fmt.Sprint(*e.ReceiptsCents, " ", *e.PaidCents)
+			}
+		}
+		t.Fatal("event missing from the overview")
+		return ""
+	}
+
+	// The list offers income and expenses, not the deposit.
+	const path = "/api/events/bookings"
+	listed := call(a.eventBookings, path+"?event="+spring, nil).(map[string]any)
+	if got := len(listed["bookings"].([]eventBooking)); got != 3 || listed["ledger"] != ledger {
+		t.Fatalf("assignable bookings: %d in %v", got, listed["ledger"])
+	}
+	assign := eventBookingChange{Request: uuid(), Ledger: ledger, Event: spring, Reason: "Belongs to the spring fair",
+		Entries: []eventBookingTarget{{ID: "takings", SourceRevision: 1}, {ID: "supplies", SourceRevision: 1}}}
+	if got := f.atomic(a.saveEventBookings, path, assign).(map[string]any)["changed"]; got != 2 {
+		t.Fatalf("assigned %v bookings", got)
+	}
+	// The identical request again changes nothing.
+	if got := call(a.saveEventBookings, path, assign).(map[string]any)["changed"]; got != 0 {
+		t.Fatalf("a retried request assigned %v bookings again", got)
+	}
+	if got := totals(spring); got != "50000 12000" {
+		t.Fatalf("spring fair totals with its assigned bookings: %s", got)
+	}
+	if got := totals(summer); got != "0 0" {
+		t.Fatalf("summer fair totals: %s", got)
+	}
+	if cashbook() != before {
+		t.Fatal("an assignment changed the cashbook or the year's account balances")
+	}
+	// Each side's view learns of the assignment.
+	view := call(a.syncEvent, "/api/online?event="+spring, request{}).(map[string]any)
+	if got := view["assigned"].([]eventBooking); len(got) != 2 || got[0].Label == "" {
+		t.Fatalf("assigned bookings in the event's view: %+v", got)
+	}
+	marks := call(a.syncEvent, "/api/online?event="+ledger, request{}).(map[string]any)["assignments"].(map[string]map[string]string)
+	if len(marks) != 2 || marks["takings"]["Name"] != "Spring fair" {
+		t.Fatalf("assignments in the cashbook's view: %v", marks)
+	}
+
+	// A change needs the revision it was based on.
+	move := eventBookingChange{Request: uuid(), Ledger: ledger, Event: summer, Reason: "Bought for the summer fair",
+		Entries: []eventBookingTarget{{ID: "supplies", SourceRevision: 1}}}
+	refused(a.saveEventBookings, path, move, problem{409, "An assignment changed in the meantime. Refresh the list."})
+	move.Entries[0].Revision, move.Request = 1, uuid()
+	call(a.saveEventBookings, path, move)
+	if got := totals(spring) + " / " + totals(summer); got != "50000 0 / 0 12000" {
+		t.Fatalf("totals after moving the supplies: %s", got)
+	}
+	// Only income and expenses can be assigned, and only from this year's cashbook.
+	transfer := eventBookingChange{Request: uuid(), Ledger: ledger, Event: spring, Reason: "Not a result",
+		Entries: []eventBookingTarget{{ID: "float", SourceRevision: 1}}}
+	refused(a.saveEventBookings, path, transfer, fail("Only income and expenses of the cashbook can be assigned to an event."))
+	transfer.Ledger = spring
+	refused(a.saveEventBookings, path, transfer, fail("Assign bookings of the general cashbook."))
+
+	// A receipt counts once: an assigned receipt is not allocated to a wallet,
+	// and an allocated one is not assigned.
+	count := func(w, phase string, n int64) op {
+		return op{ID: uuid(), Target: countKey("count", w, phase), Kind: "count", Data: data{Label: phase, Date: day, Amount: number(n), Wallet: w, Phase: phase, Fields: map[string]string{"countMode": "amount", "countScope": "wallet"}}}
+	}
+	post(summer, op{ID: uuid(), Target: "till", Kind: "wallet", Data: data{Label: "till", Date: day}}, count("till", "Anfang", 1000), count("till", "Ende", 4000))
+	link := walletReceiptChange{Event: summer, Wallet: "till", Receipt: "takings", Request: uuid(), Amount: 3000, Counted: 3000, SourceRevision: 1}
+	refused(a.saveWalletLink, "/api/events/wallet-links", link, problem{409, "This receipt is assigned to an event. Remove that assignment first."})
+	link.Receipt, link.Request = "dues", uuid()
+	call(a.saveWalletLink, "/api/events/wallet-links", link)
+	dues := eventBookingChange{Request: uuid(), Ledger: ledger, Event: spring, Reason: "Dues are no fair income",
+		Entries: []eventBookingTarget{{ID: "dues", SourceRevision: 1}}}
+	refused(a.saveEventBookings, path, dues, problem{409, "A selected receipt is already allocated to event wallets. Remove that allocation first."})
+
+	// An event with assigned bookings is not deleted.
+	refused(a.deleteEvent, "/api/events/delete", map[string]string{"Event": spring}, problem{409, "Remove the cashbook bookings assigned to this event first."})
+
+	// Once the year is closed, an administrator still adds an event, closed
+	// from the start, and assigns bookings to it; nobody else does.
+	f.value("UPDATE fiscal_years SET closed=true WHERE id=$1 RETURNING id::text", y.ID)
+	f.value("WITH c AS (UPDATE events SET closed=true WHERE fiscal_year=$1 RETURNING id) SELECT count(*)::text FROM c", y.ID)
+	late := call(a.events, "/api/events", event{Name: "Late fair", Year: y.ID, Starts: day, Ends: day}).(event)
+	if !late.Closed || f.value("SELECT closed::text FROM events WHERE id=$1", late.ID) != "true" {
+		t.Fatal("an event added to a closed fiscal year is open")
+	}
+	end := eventBookingChange{Request: uuid(), Ledger: ledger, Event: late.ID, Reason: "Found on the late fair's sheet",
+		Entries: []eventBookingTarget{{ID: "takings", SourceRevision: 1, Revision: 1}}}
+	writer := "writer-" + uuid()[:8]
+	call(a.editAdminUser, "/api/admin/users", changeAccount{Action: "create", Login: writer, Role: roleWrite, Password: secret(),
+		CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Synthetic bookkeeper"})
+	f.value("UPDATE users SET password_change_required=false WHERE name=$1 RETURNING name", writer)
+	admin, session := f.cookie, secret()
+	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(session), writer)
+	f.cookie = session
+	refused(a.saveEventBookings, path, end, problem{403, "Only an administrator can change assignments in a closed fiscal year."})
+	f.cookie = admin
+	call(a.saveEventBookings, path, end)
+	if got := totals(late.ID) + " / " + totals(spring); got != "50000 0 / 0 0" {
+		t.Fatalf("totals after assigning in the closed year: %s", got)
+	}
+	// Ending an assignment leaves the booking in the cashbook alone.
+	end.Event, end.Request, end.Entries[0].Revision = "", uuid(), 2
+	call(a.saveEventBookings, path, end)
+	if got := totals(late.ID); got != "0 0" {
+		t.Fatalf("totals after ending the assignment: %s", got)
+	}
+	if cashbook() != before {
+		t.Fatal("assignments changed the cashbook or the year's account balances")
+	}
+	// The added event has no closing record and nothing assigned, so it can go.
+	call(a.deleteEvent, "/api/events/delete", map[string]string{"Event": late.ID})
+	for _, action := range []string{"Veranstaltung zugeordnet", "Veranstaltungszuordnung aufgehoben", "Veranstaltung im abgeschlossenen Geschäftsjahr nachgetragen"} {
+		if f.value("SELECT count(*)::text FROM audit WHERE starts_with(action,$1)", action) == "0" {
+			t.Fatalf("no audit row %q", action)
+		}
+	}
+}
