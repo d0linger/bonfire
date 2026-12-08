@@ -10,7 +10,9 @@ import (
 func TestAdminDeletesAccount(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	user := "deleted-" + uuid()[:8] + "@example.invalid"
+	// Without an "@", only the deletion's own action label makes the audit
+	// store the account pseudonymized.
+	user := "deleted-" + uuid()[:8]
 	workspace := f.value("INSERT INTO events(id,name,starts,ends) VALUES($1,'Deletion fixture','2318-03-01','2318-03-01') RETURNING id::text", uuid())
 	q := changeAccount{Action: "create", Login: user, Label: "Synthetic leaver", Role: roleRead, Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Events: []string{workspace}, Reason: "Synthetic account"}
 	if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", q); err != nil {
