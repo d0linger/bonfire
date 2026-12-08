@@ -48,6 +48,18 @@ test("event result amount and colour use the same total after wallet receipt all
   }
 });
 
+test("the cashbook result reads as a shortfall when expenses exceed income", () => {
+  const year = { Name: "Practice cashbook", General: true, Starts: "2042-01-01", Ends: "2042-12-31" };
+  for (const [expense, label, colour] of [[300, "Net receipts", "result"], [500, "Net receipts", "result"], [700, "Shortfall", "negative"]]) {
+    const records = [
+      row("income", { Label: "Receipt", Amount: 500, Date: "2042-02-01" }, "in"),
+      row("expense", { Label: "Supplies", Amount: expense, Date: "2042-02-02" }, "out"),
+    ];
+    const html = overview(year, records, 0, 0, true, false);
+    assert.ok(html.includes('<div class="kpi ' + colour + '"><span>' + label + "</span><strong>" + eur(500 - expense) + "</strong><small>Income less expenses</small>"));
+  }
+});
+
 test("a locked, balanced workspace can have an open evidence question and no independent approval", async () => {
   const day = "2042-06-01";
   const records = [
