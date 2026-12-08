@@ -771,7 +771,9 @@ function journalTable(list, editable = []) {
     eur(totals.receipts) +
     "</dd></div><div><dt>Expenses</dt><dd>" +
     eur(totals.paid) +
-    "</dd></div><div><dt>Net receipts</dt><dd" +
+    "</dd></div><div><dt>" +
+    (totals.ear < 0 ? "Shortfall" : "Net receipts") +
+    "</dt><dd" +
     (totals.ear < 0 ? ' class="negative"' : "") +
     ">" +
     eur(totals.ear) +
