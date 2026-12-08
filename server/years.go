@@ -72,16 +72,62 @@ func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	if _, err = tx.Exec(ctx, "INSERT INTO fiscal_years(id,name,starts,ends) VALUES($1,$2,$3,$4)", y.ID, y.Name, y.Starts, y.Ends); err != nil {
 		return nil, yearWriteError(err)
 	}
+	// A year that directly follows another keeps its general cashbook the same way: with or without
+	// account assignment, and with the fire brigade accounts it uses.
+	var previous string
+	var accounts bool
+	err = tx.QueryRow(ctx, `SELECT e.id::text,e.accounts FROM fiscal_years y JOIN events e ON e.fiscal_year=y.id AND e.general_ledger
+		WHERE y.ends=$1::date-1
+		ORDER BY EXISTS(SELECT FROM audit a WHERE a.event=e.id AND a.action='Geschäftsjahr angelegt' AND a.subject=y.id::text) DESC,e.id
+		LIMIT 1`, y.Starts).Scan(&previous, &accounts)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
 	ledger := uuid()
-	_, err = tx.Exec(ctx, `INSERT INTO events(id,name,starts,ends,general_ledger,fiscal_year)
-		VALUES($1,'General cashbook',$2,$3,true,$4)`, ledger, y.Starts, y.Ends, y.ID)
+	_, err = tx.Exec(ctx, `INSERT INTO events(id,name,starts,ends,accounts,general_ledger,fiscal_year)
+		VALUES($1,'General cashbook',$2,$3,$4,true,$5)`, ledger, y.Starts, y.Ends, accounts, y.ID)
 	if err != nil {
 		return nil, err
 	}
 	if err = audit(ctx, tx, ledger, user, "Geschäftsjahr angelegt", y.ID); err != nil {
 		return nil, err
 	}
+	if previous != "" {
+		if err = inheritFireAccounts(ctx, tx, previous, ledger, user, y.Starts); err != nil {
+			return nil, err
+		}
+	}
 	return y, tx.Commit(ctx)
+}
+
+// inheritFireAccounts gives the new general cashbook a local account for each active fire brigade
+// account the previous year's cashbook uses, linked as there. The local accounts are recorded on
+// the creator's online device in the new cashbook, the one the creator uses when opening it.
+func inheritFireAccounts(ctx context.Context, tx pgx.Tx, from, to, user, start string) error {
+	rows, err := tx.Query(ctx, `SELECT a.id::text,a.name FROM fire_accounts a
+		WHERE a.active AND EXISTS(SELECT FROM fire_account_links l WHERE l.event=$1 AND l.account=a.id) ORDER BY lower(a.name),a.id`, from)
+	if err != nil {
+		return err
+	}
+	used, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ID, Name string }])
+	if err != nil || len(used) == 0 {
+		return err
+	}
+	var device string
+	err = tx.QueryRow(ctx, `INSERT INTO devices(id,username,event,name,secret,expires,online_actor)
+		VALUES($1,$2,$3,$2,''::bytea,now(),true) RETURNING id::text`, uuid(), user, to).Scan(&device)
+	if err != nil {
+		return err
+	}
+	for _, account := range used {
+		if err = linkLocalAccount(ctx, tx, to, "", device, account.ID, account.Name, start); err != nil {
+			return err
+		}
+		if err = audit(ctx, tx, to, user, "Feuerwehrkonto zugeordnet", account.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {

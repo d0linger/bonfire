@@ -31,10 +31,14 @@ type cashLine struct {
 // Ledger balance. Cashbook names the group compared: cashbooks that share a documented account
 // are compared together, since that account's balance holds money of each. A workspace with
 // account assignment books its share of a documented account on its own opening and observed
-// balance; those count as OpeningElsewhere and ActualElsewhere.
+// balance; those count as OpeningElsewhere and ActualElsewhere. Workspaces lists the cashbooks a
+// documented account belongs to. A workspace's total and its bookings without an account also
+// carry the workspace (Space, General) and Part, "total" or "unassigned", so the interface can
+// name them in its own language; Name is the German wording.
 type accountBalance struct {
-	ID, Name                            string
-	Shared, Documented, Ledger          bool
+	ID, Name, Space, Part               string
+	Workspaces                          []string
+	Shared, Documented, Ledger, General bool
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	OpeningElsewhere, ActualElsewhere   int64
@@ -148,18 +152,9 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			if exists {
 				return true, tx.Commit(ctx)
 			}
-			q.Local = uuid()
-			_, err = tx.Exec(ctx, "INSERT INTO entries(event,id,revision,device,kind,data) VALUES($1,$2,1,$3,'account',$4)", q.Event, q.Local, d.ID, data{Label: name, Date: start})
-			if err != nil {
-				return nil, err
-			}
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO fire_account_links(event,local_id,account) SELECT event,id,$3 FROM entries WHERE event=$1 AND id=$2 AND kind IN ('account','wallet') ON CONFLICT DO NOTHING`, q.Event, q.Local, q.ID)
-		if e != nil {
-			return nil, e
-		}
-		if tag.RowsAffected() != 1 {
-			return nil, problem{409, "The local account is missing or has already been assigned."}
+		if err = linkLocalAccount(ctx, tx, q.Event, q.Local, d.ID, q.ID, name, start); err != nil {
+			return nil, err
 		}
 		eventID = q.Event
 		action = "Feuerwehrkonto zugeordnet"
@@ -173,42 +168,26 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		if err != nil {
 			return nil, fail("An open fiscal year is required.")
 		}
-		var sourceYear *string
-		var sourceRevision *int
+		count := yearCount{Year: q.Year, Account: q.ID, Opening: q.Opening, Actual: q.Actual, Revision: q.Revision}
 		if q.Action == "carry" {
-			err = tx.QueryRow(ctx, `SELECT c.actual,c.year::text,c.revision FROM fire_year_counts c JOIN fiscal_years y ON y.id=c.year WHERE c.account=$1 AND c.actual IS NOT NULL AND y.closed AND y.id=(SELECT id FROM fiscal_years WHERE ends<(SELECT starts FROM fiscal_years WHERE id=$2) ORDER BY ends DESC LIMIT 1)`, q.ID, q.Year).Scan(&q.Opening, &sourceYear, &sourceRevision)
-			if err != nil {
+			if err = count.carry(ctx, tx); errors.Is(err, pgx.ErrNoRows) {
 				return nil, fail("The immediately preceding fiscal year has no confirmed closing balance.")
 			}
+			if err != nil {
+				return nil, err
+			}
 		}
-		for _, v := range []*int64{q.Opening, q.Actual} {
+		for _, v := range []*int64{count.Opening, count.Actual} {
 			if v != nil && (*v < 0 || *v > 999999999999) {
 				return nil, fail("Check the balance.")
 			}
 		}
-		tag, e := tx.Exec(ctx, `INSERT INTO fire_year_counts(year,account,opening,actual,revision,opening_source_year,opening_source_revision)
-   SELECT $1,$2,$3::bigint,$4::bigint,1,$7::uuid,$8::integer WHERE EXISTS(SELECT FROM fire_account_links l JOIN events e ON e.id=l.event WHERE e.fiscal_year=$1 AND l.account=$2 AND (e.accounts OR e.general_ledger))
-    AND ($5::integer=0 OR EXISTS(SELECT FROM fire_year_counts WHERE year=$1 AND account=$2 AND revision=$5))
-   ON CONFLICT(year,account) DO UPDATE SET opening=excluded.opening,
-      actual=CASE WHEN $6 AND excluded.actual IS NULL THEN fire_year_counts.actual ELSE excluded.actual END,
-      opening_source_year=CASE WHEN NOT $6 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_year ELSE excluded.opening_source_year END,
-      opening_source_revision=CASE WHEN NOT $6 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_revision ELSE excluded.opening_source_revision END,
-      revision=fire_year_counts.revision+1 WHERE fire_year_counts.revision=$5`, q.Year, q.ID, q.Opening, q.Actual, q.Revision, q.Action == "carry", sourceYear, sourceRevision)
-		if e != nil {
-			return nil, e
-		}
-		if tag.RowsAffected() != 1 {
-			return nil, problem{409, "The assignment or fiscal year has changed. Reload."}
+		if err = count.save(ctx, tx); err != nil {
+			return nil, err
 		}
 		eventID = ledger
 		action = "Jahreskontenstand erfasst"
-		display := func(n *int64) string {
-			if n == nil {
-				return "offen"
-			}
-			return strconv.FormatInt(*n, 10) + " Cent"
-		}
-		subject = q.ID + " · Anfang " + display(q.Opening) + " · Ist " + display(q.Actual)
+		subject = count.subject()
 	default:
 		return nil, fail("Unknown account action.")
 	}
@@ -216,6 +195,85 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		return nil, err
 	}
 	return q.ID, tx.Commit(ctx)
+}
+
+// linkLocalAccount links a workspace's local account to a fire brigade account. Without a local ID
+// it first creates the local account, named after the fire brigade account and dated date.
+func linkLocalAccount(ctx context.Context, tx pgx.Tx, event, local, device, account, name, date string) error {
+	if local == "" {
+		local = uuid()
+		if _, err := tx.Exec(ctx, "INSERT INTO entries(event,id,revision,device,kind,data) VALUES($1,$2,1,$3,'account',$4)", event, local, device, data{Label: name, Date: date}); err != nil {
+			return err
+		}
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO fire_account_links(event,local_id,account) SELECT event,id,$3 FROM entries WHERE event=$1 AND id=$2 AND kind IN ('account','wallet') ON CONFLICT DO NOTHING`, event, local, account)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return problem{409, "The local account is missing or has already been assigned."}
+	}
+	return nil
+}
+
+// yearCount is one fire brigade account's opening and observed balance in a fiscal year. Revision
+// is the stored count's revision, 0 before the first one. A carried opening names the count it
+// was taken from.
+type yearCount struct {
+	Year, Account   string
+	Opening, Actual *int64
+	Revision        int
+	Carried         bool
+	SourceYear      *string
+	SourceRevision  *int
+}
+
+// carry takes the account's confirmed closing balance of the immediately preceding fiscal year as
+// its opening, provided that year is closed. It returns pgx.ErrNoRows when there is none. Without
+// an observed balance of its own, the count takes the one already recorded, which save keeps, so
+// that the audit line names it.
+func (c *yearCount) carry(ctx context.Context, tx pgx.Tx) error {
+	c.Carried = true
+	err := tx.QueryRow(ctx, `SELECT c.actual,c.year::text,c.revision FROM fire_year_counts c JOIN fiscal_years y ON y.id=c.year WHERE c.account=$1 AND c.actual IS NOT NULL AND y.closed AND y.id=(SELECT id FROM fiscal_years WHERE ends<(SELECT starts FROM fiscal_years WHERE id=$2) ORDER BY ends DESC LIMIT 1)`, c.Account, c.Year).Scan(&c.Opening, &c.SourceYear, &c.SourceRevision)
+	if err != nil || c.Actual != nil {
+		return err
+	}
+	err = tx.QueryRow(ctx, "SELECT actual FROM fire_year_counts WHERE year=$1 AND account=$2", c.Year, c.Account).Scan(&c.Actual)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+// save stores the count if the account is used in the year and the count is still at Revision. A
+// carried opening keeps an observed balance already recorded.
+func (c yearCount) save(ctx context.Context, tx pgx.Tx) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO fire_year_counts(year,account,opening,actual,revision,opening_source_year,opening_source_revision)
+   SELECT $1,$2,$3::bigint,$4::bigint,1,$7::uuid,$8::integer WHERE EXISTS(SELECT FROM fire_account_links l JOIN events e ON e.id=l.event WHERE e.fiscal_year=$1 AND l.account=$2 AND (e.accounts OR e.general_ledger))
+    AND ($5::integer=0 OR EXISTS(SELECT FROM fire_year_counts WHERE year=$1 AND account=$2 AND revision=$5))
+   ON CONFLICT(year,account) DO UPDATE SET opening=excluded.opening,
+      actual=CASE WHEN $6 AND excluded.actual IS NULL THEN fire_year_counts.actual ELSE excluded.actual END,
+      opening_source_year=CASE WHEN NOT $6 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_year ELSE excluded.opening_source_year END,
+      opening_source_revision=CASE WHEN NOT $6 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_revision ELSE excluded.opening_source_revision END,
+      revision=fire_year_counts.revision+1 WHERE fire_year_counts.revision=$5`, c.Year, c.Account, c.Opening, c.Actual, c.Revision, c.Carried, c.SourceYear, c.SourceRevision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return problem{409, "The assignment or fiscal year has changed. Reload."}
+	}
+	return nil
+}
+
+// subject describes the count for the audit log.
+func (c yearCount) subject() string {
+	display := func(n *int64) string {
+		if n == nil {
+			return "offen"
+		}
+		return strconv.FormatInt(*n, 10) + " Cent"
+	}
+	return c.Account + " · Anfang " + display(c.Opening) + " · Ist " + display(c.Actual)
 }
 
 func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]accountBalance, error) {
@@ -260,7 +318,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 						// The cashbook joins the comparison even before it has a booking: without an
 						// opening and an observed balance it then keeps its group from adding up.
 						if balances[b.Event] == nil {
-							balances[b.Event] = &accountBalance{ID: b.Event, Name: b.Space + " · Gesamt", Ledger: true}
+							balances[b.Event] = &accountBalance{ID: b.Event, Name: b.Space + " · Gesamt", Space: b.Space, Part: "total", General: true, Ledger: true}
 						}
 					}
 				}
@@ -284,15 +342,18 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 				}
 				return balances[master]
 			}
+			part := ""
 			if !b.mode {
 				key = b.Event
 				name = b.Space + " · Gesamt"
+				part = "total"
 			}
 			if name == "" {
 				name = b.Space + " · ohne Kontozuordnung"
+				part = "unassigned"
 			}
 			if balances[key] == nil {
-				balances[key] = &accountBalance{ID: key, Name: name, Ledger: b.general && !b.mode}
+				balances[key] = &accountBalance{ID: key, Name: name, Space: b.Space, Part: part, General: b.general, Ledger: b.general && !b.mode}
 			}
 			return balances[key]
 		}
@@ -385,6 +446,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		switch {
 		case v.Documented:
 			v.Cashbook = group(documents[v.ID][0])
+			v.Workspaces = slices.Compact(slices.Sorted(slices.Values(documents[v.ID])))
 		case v.Ledger:
 			v.Cashbook = group(v.ID)
 		}

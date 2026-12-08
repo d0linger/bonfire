@@ -2403,7 +2403,22 @@ function addYearCarryChoice(manual) {
     preview.setAttribute("aria-busy", "true");
     preview.textContent = "Loading prior closing balance…";
     try {
-      sources = await api("manage", { Action: "year-carry" });
+      // A general cashbook kept in total mode carries its documented accounts' openings in the same step.
+      const documenting = workspace.General && !workspace.Accounts && workspace.Year;
+      const [found, balances] = await Promise.all([
+        api("manage", { Action: "year-carry" }),
+        documenting
+          ? api("year-balances?year=" + encodeURIComponent(workspace.Year))
+          : [],
+      ]);
+      sources = found;
+      const documented = balances.filter(
+        (b) =>
+          b.Documented &&
+          b.Workspaces?.includes(workspace.ID) &&
+          b.PriorActual != null &&
+          b.Opening == null,
+      );
       if (!preview.isConnected) return;
       if (!sources.length) {
         preview.textContent =
@@ -2460,7 +2475,18 @@ function addYearCarryChoice(manual) {
                 .join("") +
               "<p>Opening balance as of " +
               dat(workspace.Starts) +
-              "</p>",
+              "</p>" +
+              (documented.length
+                ? "<p>The documented accounts take their confirmed closing balance as their opening balance:</p><ul>" +
+                  documented
+                    .map((b) => "<li>" + own(b.Name) + " · " + eur(b.PriorActual) + "</li>")
+                    .join("") +
+                  "</ul>" +
+                  // The server fills exactly the accounts listed here, or asks for a fresh look.
+                  documented
+                    .map((b) => '<input type="hidden" name="documented:' + esc(b.ID) + '" value="1">')
+                    .join("")
+                : ""),
             "Carry forward opening balance",
             button("cancel", "Cancel", true),
           );
@@ -3941,7 +3967,8 @@ function yearForm() {
   return popupForm(
     "fiscal-year",
     "Create fiscal year",
-    yearFields(),
+    yearFields() +
+      '<p class="muted">A fiscal year that starts the day after the previous one ends keeps its general cashbook as before: with or without account assignment, and with the same treasury accounts.</p>',
     "Save fiscal year",
     true,
   );
@@ -5729,6 +5756,9 @@ async function submit(f) {
       Target: vals.source,
       Stamp: vals.stamp,
       AccountMap: accountMap,
+      Documented: Object.keys(vals)
+        .filter((k) => k.startsWith("documented:"))
+        .map((k) => k.slice(11)),
     });
     await sync();
   }

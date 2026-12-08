@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -41,7 +42,7 @@ func yearCarryLines(ctx context.Context, tx pgx.Tx, target string) ([]yearCarryL
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[yearCarryLine])
 }
 
-func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, accounts map[string]string) (any, error) {
+func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, accounts map[string]string, documented []string) (any, error) {
 	if !d.Online || !keepsBooks(d.Role) || d.Closed {
 		return nil, problem{403, "Write access and an open workspace are required to carry data forward."}
 	}
@@ -117,5 +118,80 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 			return nil, err
 		}
 	}
+	if err = carryDocumentedOpenings(ctx, tx, d, documented); err != nil {
+		return nil, err
+	}
 	return true, tx.Commit(ctx)
+}
+
+// carryDocumentedOpenings completes the carry of a general cashbook kept in total mode: each
+// documented account it uses takes its confirmed closing balance of the preceding, closed fiscal
+// year as its opening, in the same step as the cashbook's total. An account that already has an
+// opening keeps it, and one without a confirmed closing balance stays open.
+//
+// The carry dialog lists the accounts it fills, and listed names them. The step fills an account
+// only if it was listed and refuses if a listed account no longer gets this opening, so that a
+// change since the dialog opened needs a fresh look. A listed account whose opening already came
+// from the closing, as after a repeated request, counts as filled.
+func carryDocumentedOpenings(ctx context.Context, tx pgx.Tx, d device, listed []string) error {
+	var fill []yearCount
+	pending := make(map[string]bool, len(listed))
+	for _, id := range listed {
+		pending[id] = true
+	}
+	if !d.Accounts {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT e.fiscal_year::text,l.account::text,coalesce(c.revision,0),
+				c.opening IS NULL,coalesce(c.opening_source_year IS NOT NULL,false)
+			FROM events e JOIN fire_account_links l ON l.event=e.id
+			LEFT JOIN fire_year_counts c ON c.year=e.fiscal_year AND c.account=l.account
+			WHERE e.id=$1 AND e.general_ledger ORDER BY 2`, d.Event)
+		if err != nil {
+			return err
+		}
+		type candidate struct {
+			yearCount
+			open, carried bool
+		}
+		found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
+			var c candidate
+			err := row.Scan(&c.Year, &c.Account, &c.Revision, &c.open, &c.carried)
+			return c, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, c := range found {
+			if !c.open {
+				if c.carried {
+					delete(pending, c.Account)
+				}
+				continue
+			}
+			err = c.carry(ctx, tx)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !pending[c.Account] {
+				return fail("The documented accounts have changed. Open the carry again and review them.")
+			}
+			delete(pending, c.Account)
+			fill = append(fill, c.yearCount)
+		}
+	}
+	if len(pending) > 0 {
+		return fail("The documented accounts have changed. Open the carry again and review them.")
+	}
+	for _, count := range fill {
+		err := count.save(ctx, tx)
+		if err == nil {
+			err = audit(ctx, tx, d.Event, d.User, "Jahreskontenstand erfasst", count.subject())
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

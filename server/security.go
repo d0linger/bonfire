@@ -388,6 +388,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		Accounts                                 bool
 		Stamp                                    string
 		AccountMap                               map[string]string
+		Documented                               []string
 	}
 	if err := read(r, &q); err != nil {
 		return nil, err
@@ -419,7 +420,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	}
 	switch q.Action {
 	case "year-carry":
-		return carryYear(ctx, tx, d, q.Target, q.Stamp, q.AccountMap)
+		return carryYear(ctx, tx, d, q.Target, q.Stamp, q.AccountMap, q.Documented)
 	case "period-close", "period-open":
 		if d.Closed {
 			return nil, problem{409, "This workspace is closed."}
