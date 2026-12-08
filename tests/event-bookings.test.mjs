@@ -4,7 +4,7 @@ import { assignedRows, assignedSummary, eur, eventResultRows, eventStatementSumm
 import { festivalStatement } from "../web/festabrechnung.js";
 import { tablesFor } from "../web/layouts.js";
 import { overview } from "../web/workplace.js";
-import { assignedPanel, journalPosition, sheetPanel } from "../web/event-bookings.js";
+import { assignedPanel, bindAssignmentChoices, journalPosition, maxAssigned, sheetPanel } from "../web/event-bookings.js";
 
 const day = "2042-06-14";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data: { Date: day, ...Data } });
@@ -104,4 +104,58 @@ test("the event panel lists assigned bookings with their journal position and si
   assert.doesNotMatch(assignedPanel(assigned, false), /data-(un)?assign-booking/);
   assert.equal(journalPosition("import:2042:118"), "118");
   assert.equal(journalPosition("manual-entry"), "");
+});
+
+test("the dialog selects no more bookings than one request assigns", () => {
+  // A form with just the parts the dialog reads.
+  const part = () => {
+    const handlers = {};
+    return {
+      handlers,
+      hidden: false,
+      disabled: false,
+      textContent: "",
+      innerHTML: "",
+      addEventListener: (type, fn) => (handlers[type] = fn),
+    };
+  };
+  const parts = {
+    "[data-booking-list]": part(),
+    "[data-booking-sum]": part(),
+    "[data-booking-prev]": part(),
+    "[data-booking-next]": part(),
+  };
+  const form = {
+    isConnected: true,
+    querySelector: (selector) => parts[selector],
+    elements: { bookingSearch: { ...part(), value: "" }, unassignedOnly: { ...part(), checked: true }, reason: part() },
+  };
+  const bookings = Array.from({ length: maxAssigned + 1 }, (_, i) => ({
+    ID: "import:practice:" + (i + 1),
+    Kind: "income",
+    Amount: 100,
+    Date: "2042-06-01",
+    SourceRevision: 1,
+    Revision: 0,
+  }));
+  bindAssignmentChoices(form, "event", { bookings }, async () => ({ bookings: [] }));
+  const tick = (b, checked) => {
+    const box = { value: b.ID, checked };
+    parts["[data-booking-list]"].handlers.change({ target: box });
+    return box;
+  };
+  for (const b of bookings.slice(0, maxAssigned)) tick(b, true);
+  assert.equal(form.selected.size, maxAssigned);
+  const request = form.request;
+  const refused = tick(bookings[maxAssigned], true);
+  assert.equal(refused.checked, false);
+  assert.equal(form.selected.size, maxAssigned);
+  assert.equal(form.request, request);
+  assert.match(parts["[data-booking-sum]"].textContent, /^Up to 500 bookings/);
+  // Unticking stays possible, and then another booking can take its place.
+  tick(bookings[0], false);
+  assert.equal(form.selected.size, maxAssigned - 1);
+  assert.equal(tick(bookings[maxAssigned], true).checked, true);
+  assert.ok(form.selected.has(bookings[maxAssigned].ID));
+  assert.match(parts["[data-booking-sum]"].textContent, /^500 bookings selected/);
 });

@@ -144,6 +144,9 @@ function choice(b, event, selected) {
   );
 }
 
+// The most bookings one request assigns, as the server enforces it.
+export const maxAssigned = 500;
+
 // Lists a page of bookings and keeps what was ticked across searches and
 // pages, with the revision each booking and its assignment had when shown.
 export function bindAssignmentChoices(form, event, initial, fetchPage) {
@@ -222,6 +225,12 @@ export function bindAssignmentChoices(form, event, initial, fetchPage) {
   host.addEventListener("change", (e) => {
     const b = shown.find((item) => item.ID === e.target.value);
     if (!b) return;
+    if (e.target.checked && form.selected.size >= maxAssigned) {
+      // The server takes at most this many in one request; unticking stays free.
+      e.target.checked = false;
+      status.textContent = "Up to 500 bookings can be assigned at a time. Assign these first, then select the rest.";
+      return;
+    }
     if (e.target.checked)
       form.selected.set(b.ID, {
         booking: b,
