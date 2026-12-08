@@ -465,7 +465,13 @@ try {
     .waitFor();
   await go("Events");
   await button(closingFest).waitFor();
-  assert.equal(await button("Create event").count(), 0);
+  // An administrator can still add an event to the closed year, closed from
+  // the start, so cashbook bookings can be assigned to it.
+  await button("Create event").click();
+  const lateEvent = page.getByRole("dialog", { name: "Create event", exact: true });
+  await lateEvent.getByText("This fiscal year is closed. The event is added closed", { exact: false }).waitFor();
+  await lateEvent.getByRole("button", { name: "Cancel", exact: true }).click();
+  await lateEvent.waitFor({ state: "hidden" });
   assert.equal(await button("Record event transaction").count(), 0);
   await button(closingFest).click();
   await page.getByRole("heading", { name: closingFest, exact: true }).waitFor();
