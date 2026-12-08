@@ -92,6 +92,19 @@ test("a cash invoice confirms what was received", () => {
     "Teilbetrag von EUR 40,00 am 30. Mai 2042 bar erhalten.",
     "Offener Betrag: EUR 60,00",
   ]);
+  // The wallet that took the money is named under the receipt line.
+  const wallet = row("box", "wallet", { Label: "Kassa Probe" });
+  const kept = row("cash", "payment", { Amount: 4000, Method: "Bar", Reference: "claim", Wallet: "box" });
+  const spec = letter(1, [organization, contact, claim, wallet, kept], "cash");
+  assert.deepEqual(texts(spec).slice(0, 3), [
+    "Teilbetrag von EUR 40,00 am 01. Juni 2042 bar erhalten.",
+    "Geldtasche: Kassa Probe",
+    "Offener Betrag: EUR 60,00",
+  ]);
+  assert.deepEqual(spec.closing.slice(0, 3).map((block) => block.gap), [1, 0, 0]);
+  // Only a wallet row names one; an unknown reference leaves the line out.
+  const elsewhere = row("cash", "payment", { Amount: 10000, Method: "Bar", Reference: "claim", Wallet: "contact" });
+  assert.ok(!texts(letter(1, [organization, contact, claim, elsewhere], "cash")).some((t) => t.startsWith("Geldtasche")));
 });
 
 test("a donation confirmation thanks for the gift", () => {

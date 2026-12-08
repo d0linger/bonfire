@@ -10,7 +10,7 @@ import { admin } from "./local-api.mjs";
 // persisted German status and category values from otherwise English profiles.
 // The invoices are German letters in the fire brigade's layout.
 const requiredText = [
-  ["Rechnung", "Anzahl", "Gesamt", "Überweisung"], ["Rechnung", "Gesamt", "bar erhalten.", "Offener Betrag: EUR 60,00"],
+  ["Rechnung", "Anzahl", "Gesamt", "Überweisung"], ["Rechnung", "Gesamt", "bar erhalten.", "Geldtasche: Börse Blau", "Offener Betrag: EUR 60,00"],
   ["Anonymous", "Collection"], ["Price", "Juice"], ["Price", "Bread"],
   ["Drink", "Food", "Unit"], ["Yours sincerely"], ["Denomination", "Opening"],
   ["Receipts", "Shared costs"], ["Difference", "Pending"], ["Payment method", "Cash"],

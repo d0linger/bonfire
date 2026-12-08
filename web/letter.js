@@ -97,6 +97,10 @@ export function letterTables(index, s, rows, subject, opts = {}) {
             : "Betrag bar erhalten."
           : "Teilbetrag von " + euro(v.Amount) + " am " + germanDate(v.Date) + " bar erhalten.",
     });
+  // A cash receipt names the wallet that took the money; a payment kept in no
+  // wallet leaves the line out.
+  const wallet = index === 1 && rows.find((r) => r.Kind === "wallet" && r.ID === v.Wallet)?.Data.Label;
+  if (wallet) closing.push({ gap: 0, text: "Geldtasche: " + wallet });
   if (index === 1 && amount > paid)
     closing.push({ gap: 0, text: "Offener Betrag: " + euro(amount - paid) });
   if (index === 12 && v.Date && v.Date !== s.date)
@@ -106,7 +110,7 @@ export function letterTables(index, s, rows, subject, opts = {}) {
   // The brigade's donation confirmation states the same VAT position as its
   // invoices. The approved donation text is the tax-deduction wording of the
   // LFK receipt, which this confirmation is not.
-  if (f.legal)closing.push({ gap: closing.length ? 1 : 2, text: f.legal, size: 11, align: "justify" });
+  if (f.legal) closing.push({ gap: closing.length ? 1 : 2, text: f.legal, size: 11, align: "justify" });
   if (index === 0 && amount > paid) {
     closing.push({
       gap: 2,
