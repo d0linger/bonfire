@@ -1467,7 +1467,12 @@ function formFields(k, countPhase = "") {
       ["Bar", "Cash"],
       ["Überweisung", "Bank transfer"],
       ["Karte", "Card"],
-      ["", "Not specified"],
+      // Events count their cash, and a receipt without a method or a wallet
+      // stays out of that count. So only the general cashbook, which has no
+      // counts, or the correction of a booking without a method offers none.
+      ...(s.event.General || (edit && !edit.Data.Method)
+        ? [["", "Not specified"]]
+        : []),
     ]);
   if (
     [
