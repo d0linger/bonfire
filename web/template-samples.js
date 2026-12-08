@@ -7,17 +7,24 @@ export function sampleRows(day) {
   return [
     row("sample:contact", "contact", { Label: "Muster GmbH", Address: "Musterstraße 1\n1234 Musterort" }),
     row("sample:wallet", "wallet", { Label: "Musterkassa" }),
+    // One invoice still to be paid by transfer, one paid in cash, as in the originals.
     row("sample:sponsorship", "sponsorship", {
       Label: "Werbebanner",
       Amount: 10000,
       Contact: "sample:contact",
-      Fields: { service: "Werbebanner am Festgelände", due: day },
+      Fields: { service: "Festwochenende", due: day },
+    }),
+    row("sample:sponsorship-cash", "sponsorship", {
+      Label: "Plakatwerbung",
+      Amount: 5000,
+      Contact: "sample:contact",
+      Fields: { service: "Festwochenende" },
     }),
     row("sample:payment", "payment", {
-      Label: "Teilzahlung",
-      Amount: 4000,
+      Label: "Barzahlung",
+      Amount: 5000,
       Method: "Bar",
-      Reference: "sample:sponsorship",
+      Reference: "sample:sponsorship-cash",
       Wallet: "sample:wallet",
     }),
     row("sample:donation", "donation", {

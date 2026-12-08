@@ -336,9 +336,34 @@ try {
   await row.locator("button").click();
   await confirmAction("Reset password", reset);
   assert.ok((await login(basic(newLogin, reset))).data.passwordChange);
+  // Nobody is offered the deletion of the account they are signed in with.
+  await page.locator('[data-account-id="leitung"]').click();
+  await dialog.getByRole("button", { name: "Edit account" }).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Delete account" }).count(), 0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const last = await user(loginID);
+  await row.locator("button").click();
+  await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
+  await dialog.getByLabel("Reason").fill("Synthetischer Verwaltungstest");
+  await dialog.getByLabel("Your current password").fill(testPassword());
+  await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
+  // The deletion asks to confirm that it cannot be undone.
+  assert.ok(await dialog.isVisible());
+  await dialog.getByLabel("I understand that the deletion cannot be undone").check();
+  await dialog.getByRole("button", { name: "Delete account", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await row.waitFor({ state: "detached" });
+  assert.equal(await user(loginID), undefined);
+  await login(basic(newLogin, reset), 401);
+  await mutate({ Action: "enable", ID: loginID, Version: last.Version + 1 }, 404);
+  await mutate(
+    { Action: "create", Login: newLogin, Role: "Read", Password: initial },
+    409,
+  );
 } finally {
   await browser.close();
 }
 console.log(
-  "PASS Benutzerverwaltung, eigene Sitzung und Rechte, Zugriffsbereiche, stabile Kontoidentität, Passwortwechsel und Ticketablauf, Widerruf, Sperre und Schutz des letzten aktiven Admins",
+  "PASS Benutzerverwaltung, eigene Sitzung und Rechte, Zugriffsbereiche, stabile Kontoidentität, Passwortwechsel und Ticketablauf, Widerruf, Sperre, Löschen und Schutz des letzten aktiven Admins",
 );

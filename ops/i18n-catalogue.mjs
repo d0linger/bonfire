@@ -15,6 +15,8 @@ const webRoot = new URL("web/", root);
 // These modules only build documents and data files. Their strings are not interface text.
 const documentModules = new Set([
   "layouts.js",
+  "letter.js",
+  "letter-texts.js",
   "guest-sheets.js",
   "lfk.js",
   "word-profile.js",

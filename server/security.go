@@ -567,6 +567,14 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			if err = requireOpenYear(ctx, tx, d.Event); err != nil {
 				return nil, err
 			}
+			// Its settlement sheet's result stands only for a closed event.
+			var sheet bool
+			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_documented_results WHERE event=$1)", d.Event).Scan(&sheet); err != nil {
+				return nil, err
+			}
+			if sheet {
+				return nil, problem{409, "Remove the result of its settlement sheet before reopening this event."}
+			}
 			q.Action, q.Target = "Arbeitsbereich wieder geöffnet", d.Event
 		}
 		_, err = tx.Exec(ctx, "UPDATE events SET closed=false WHERE id=$1", d.Event)

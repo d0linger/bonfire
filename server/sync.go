@@ -947,6 +947,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err = onlineDetails(ctx, tx, d, out); err != nil {
 			return nil, err
 		}
+		if err = assignmentDetails(ctx, tx, d, out); err != nil {
+			return nil, err
+		}
 	}
 	if q.EvidenceSnapshot {
 		var captured time.Time

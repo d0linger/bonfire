@@ -849,11 +849,11 @@ export function overview(
     kpi("Book balance", balance, openingText, "featured") +
     kpi("Income", eur(money.receipts), "Expenses " + eur(money.paid), "") +
     kpi(
-      eventMode ? "Event result" : "Net receipts",
+      eventMode ? "Event result" : result < 0 ? "Shortfall" : "Net receipts",
       eur(result),
       eventMode
         ? "Receipts less direct and other costs"
-        : "Cash received less payments made",
+        : "Income less expenses",
       result < 0 ? "negative" : "result",
     ) +
     "</div>" +

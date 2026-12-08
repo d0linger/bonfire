@@ -30,6 +30,11 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Vienna
+    # A new PostgreSQL major version cannot open the data of the previous
+    # one; it needs an upgrade of the data first, planned on its own.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: "/"
     target-branch: dev

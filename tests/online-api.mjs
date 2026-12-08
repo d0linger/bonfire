@@ -595,12 +595,16 @@ await call(
 const manage = (id, user, Action, Reason, status) =>
   call("manage", user, { Action, Reason }, status, { "X-Bonfire-Event": id });
 await manage(event.ID, cash, "reopen", "Korrektur erforderlich", 409);
-await call(
-  "events",
-  cash,
-  { Year: year.ID, Name: "Spätes Fest", Starts: date, Ends: date },
-  409,
-);
+// Only an administrator adds an event to the closed fiscal year, closed from
+// the start, so cashbook bookings can be assigned to it; and only an
+// administrator removes it again.
+const lateEvent = { Year: year.ID, Name: "Spätes Fest", Starts: date, Ends: date };
+await call("events", writeSession, lateEvent, 403);
+const late = await call("events", cash, lateEvent);
+assert.equal(late.Closed, true);
+await call("online?event=" + late.ID, cash, { Ops: [make("income", "Spät gebucht", 10)] }, 403);
+await call("events/delete", writeSession, { Event: late.ID }, 403);
+await call("events/delete", cash, { Event: late.ID });
 await call(
   ledgerPath,
   cash,

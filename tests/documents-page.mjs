@@ -137,7 +137,7 @@ try {
 
   // A cash invoice takes the cash payment of the sponsorship; without one nothing can be issued.
   await choose("method", "cash");
-  await sheet.getByText("Cash received on").first().waitFor();
+  await sheet.getByText("bar erhalten").first().waitFor();
   await choose("sponsorship", unpaid.Target);
   await form.getByText("No cash payment is recorded for this sponsorship yet.").waitFor();
   await note.filter({ hasText: "Nothing to preview yet." }).waitFor();

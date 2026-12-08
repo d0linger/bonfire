@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { profileID, render, snapshot } from "./export.js";
+import { replacementNote } from "./letter-texts.js";
 
 async function main() {
   const { profile, event, rows, subject, number, device, user, previous, reason, donorAccess } =
@@ -14,7 +15,7 @@ async function main() {
   if (previous) {
     snap.previousNumber = previous;
     snap.revisionReason = reason;
-    (snap.tables?.after || snap.lines).push("Replacement for receipt " + previous + " · " + reason);
+    (snap.tables?.after || snap.lines).push(replacementNote(snap.tables?.letterhead, previous, reason));
   }
   const files = await render(snap);
   const pdf = Buffer.from(await files.pdf.arrayBuffer());

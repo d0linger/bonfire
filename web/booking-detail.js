@@ -28,7 +28,8 @@ export function sourceDetails(row, entries) {
     "</dl></section>";
 }
 
-export function bookingDetail(row, entries, event, workspace) {
+// assigned: the event a booking of the general cashbook is assigned to.
+export function bookingDetail(row, entries, event, workspace, assigned) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -57,7 +58,9 @@ export function bookingDetail(row, entries, event, workspace) {
     said("Account / source", lookup.get(v.Account)?.Data.Label || v.Account) +
     (v.To ? said("Destination", lookup.get(v.To)?.Data.Label || v.To) : "") +
     (contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : pair("Contact", v.Contact ? "Linked contact" : "")) +
-    (hasEventAllocations ? "" : said("Event", event.General ? "" : event.Name)) +
+    (assigned
+      ? fact("Event", assigned.Name ? own(assigned.Name) : "Assigned to an event")
+      : hasEventAllocations ? "" : said("Event", event.General ? "" : event.Name)) +
     (v.Wallet ? said("Wallet", lookup.get(v.Wallet)?.Data.Label) : "") +
     (v.Bar ? said("Bar", lookup.get(v.Bar)?.Data.Label) : "") +
     (v.Reference && !isImportedBooking(row)
