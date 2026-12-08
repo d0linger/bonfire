@@ -49,14 +49,23 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return nil, problem{409, "The general cashbook belongs to the fiscal year and cannot be deleted."}
 	}
 	// An event added closed to a closed fiscal year has no closing record and
-	// no entries; it can be deleted as long as no booking is assigned to it.
+	// no entries; it can be deleted as long as no booking is assigned to it,
+	// even where a closed period covers its days.
+	var documented bool
 	if closed {
-		var documented bool
 		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_closures WHERE event=$1)", in.Event).Scan(&documented); err != nil {
 			return nil, err
 		}
 		if documented {
 			return nil, problem{409, "This event is closed."}
+		}
+		// Only an administrator adds it, so only an administrator removes it.
+		var admin bool
+		if err = tx.QueryRow(ctx, "SELECT coalesce((SELECT role='Admin' FROM users WHERE name=$1),false)", user).Scan(&admin); err != nil {
+			return nil, err
+		}
+		if !admin {
+			return nil, problem{403, "Only an administrator can delete a closed event without a closing record."}
 		}
 	}
 	var blocker string
@@ -65,13 +74,13 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 		WHEN EXISTS(SELECT FROM originals WHERE event=e.id) THEN 'This event has issued original documents.'
 		WHEN EXISTS(SELECT FROM donation_reports WHERE event=e.id) THEN 'This event has saved donation reviews.'
 		WHEN EXISTS(SELECT FROM event_closures WHERE event=e.id) THEN 'A documented closing record exists for this event.'
-		WHEN EXISTS(SELECT FROM period_closures p WHERE p.reopened_at IS NULL
+		WHEN NOT $2 AND EXISTS(SELECT FROM period_closures p WHERE p.reopened_at IS NULL
 			AND (p.fiscal_year IS NULL OR p.fiscal_year=e.fiscal_year)
 			AND p.ends>=e.starts AND p.starts<=e.ends) THEN 'This event belongs to a closed period.'
 		WHEN EXISTS(SELECT FROM devices WHERE event=e.id AND NOT online_actor AND NOT sealed) THEN 'Prepared devices still have open offline entry for this event.'
 		WHEN EXISTS(SELECT FROM operations WHERE event=e.id AND outcome='Konflikt') THEN 'Resolve the open entry conflicts first.'
 		WHEN EXISTS(SELECT FROM entries WHERE event=e.id) THEN 'This event still has entries. Remove or transfer eligible entries first.'
-		ELSE '' END FROM events e WHERE e.id=$1`, in.Event).Scan(&blocker)
+		ELSE '' END FROM events e WHERE e.id=$1`, in.Event, closed && !documented).Scan(&blocker)
 	if err != nil {
 		return nil, err
 	}

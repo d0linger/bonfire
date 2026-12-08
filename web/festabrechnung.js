@@ -1,4 +1,4 @@
-import { counted, pooledRevenue, eur, summary } from "./domain.js";
+import { assignedAmount, assignedSummary, counted, pooledRevenue, eur, summary } from "./domain.js";
 import { described, esc } from "./workplace.js";
 
 const amount = (rows) => rows.reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
@@ -71,11 +71,16 @@ export function festivalStatement(rows) {
       ["Provider fees", "fee"],
     ].map(([t, k]) => ({ ...line(t, by(k)), value: -amount(by(k)) })),
   ];
+  // Cashbook bookings assigned to the event: never counted takings, which
+  // a wallet allocation attributes instead.
+  const assigned = by("assigned");
+  if (assigned.length)
+    result.push({ title: "From the cashbook", details: assigned, value: assignedSummary(assigned).result });
   const booked = rows.filter((r) => !settlement(r));
   const total =
     derived == null && (wallets.length || counts.length)
       ? null
-      : (derived ?? 0) + summary(booked).result;
+      : (derived ?? 0) + summary(booked).result + assignedSummary(assigned).result;
   return { cash, result, total, together };
 }
 
@@ -104,7 +109,7 @@ export function festivalPanel(rows) {
                 " · " +
                 described(r) +
                 " · " +
-                eur(r.Data.Amount ?? 0) +
+                eur(r.Kind === "assigned" ? assignedAmount(r) : (r.Data.Amount ?? 0)) +
                 "</p>",
             )
             .join("") || "<p>No postings.</p>") +

@@ -69,6 +69,20 @@ func TestEventBookingAssignments(t *testing.T) {
 	if got := len(listed["bookings"].([]eventBooking)); got != 3 || listed["ledger"] != ledger {
 		t.Fatalf("assignable bookings: %d in %v", got, listed["ledger"])
 	}
+	// A bare number finds that journal position or reference, not every text with it.
+	numbered := booking("sheet:12", "expense", 100)
+	numbered.Data.Label = "Synthetic 112"
+	referenced := booking("sheet:7", "expense", 100)
+	referenced.Data.Reference = "12"
+	post(ledger, numbered, referenced, booking("sheet:112", "expense", 100))
+	found := []string{}
+	for _, b := range call(a.eventBookings, path+"?event="+spring+"&search=12", nil).(map[string]any)["bookings"].([]eventBooking) {
+		found = append(found, b.ID)
+	}
+	if fmt.Sprint(found) != "[sheet:12 sheet:7]" {
+		t.Fatalf("bookings found by the number 12: %v", found)
+	}
+	before = cashbook()
 	assign := eventBookingChange{Request: uuid(), Ledger: ledger, Event: spring, Reason: "Belongs to the spring fair",
 		Entries: []eventBookingTarget{{ID: "takings", SourceRevision: 1}, {ID: "supplies", SourceRevision: 1}}}
 	if got := f.atomic(a.saveEventBookings, path, assign).(map[string]any)["changed"]; got != 2 {
@@ -84,13 +98,16 @@ func TestEventBookingAssignments(t *testing.T) {
 	if got := totals(summer); got != "0 0" {
 		t.Fatalf("summer fair totals: %s", got)
 	}
+	if open := call(a.eventBookings, path+"?event="+spring+"&unassigned=1", nil).(map[string]any)["bookings"].([]eventBooking); len(open) != 4 || open[0].Event != "" {
+		t.Fatalf("bookings without an event: %+v", open)
+	}
 	if cashbook() != before {
 		t.Fatal("an assignment changed the cashbook or the year's account balances")
 	}
 	// Each side's view learns of the assignment.
 	view := call(a.syncEvent, "/api/online?event="+spring, request{}).(map[string]any)
-	if got := view["assigned"].([]eventBooking); len(got) != 2 || got[0].Label == "" {
-		t.Fatalf("assigned bookings in the event's view: %+v", got)
+	if got := view["assigned"].([]eventBooking); len(got) != 2 || got[0].Label == "" || view["assignmentLedger"] != ledger {
+		t.Fatalf("assigned bookings in the event's view: %+v from %v", got, view["assignmentLedger"])
 	}
 	marks := call(a.syncEvent, "/api/online?event="+ledger, request{}).(map[string]any)["assignments"].(map[string]map[string]string)
 	if len(marks) != 2 || marks["takings"]["Name"] != "Spring fair" {
@@ -162,7 +179,16 @@ func TestEventBookingAssignments(t *testing.T) {
 	if cashbook() != before {
 		t.Fatal("assignments changed the cashbook or the year's account balances")
 	}
-	// The added event has no closing record and nothing assigned, so it can go.
+	// The added event has no closing record and nothing assigned, so an
+	// administrator removes it, even with a closed period on its day.
+	f.value(`INSERT INTO period_closures(id,period_id,version,starts,ends,reviewer,snapshot,fiscal_year)
+		VALUES($1,'assignment-cutoff',1,$2,$2,'leitung','[]',$3) RETURNING id::text`, uuid(), day, y.ID)
+	f.cookie = session
+	refused(a.events, "/api/events", event{Name: "Writer's fair", Year: y.ID, Starts: day, Ends: day},
+		problem{403, "Only an administrator can add an event to a closed fiscal year."})
+	refused(a.deleteEvent, "/api/events/delete", map[string]string{"Event": late.ID},
+		problem{403, "Only an administrator can delete a closed event without a closing record."})
+	f.cookie = admin
 	call(a.deleteEvent, "/api/events/delete", map[string]string{"Event": late.ID})
 	for _, action := range []string{"Veranstaltung zugeordnet", "Veranstaltungszuordnung aufgehoben", "Veranstaltung im abgeschlossenen Geschäftsjahr nachgetragen"} {
 		if f.value("SELECT count(*)::text FROM audit WHERE starts_with(action,$1)", action) == "0" {

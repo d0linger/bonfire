@@ -73,6 +73,8 @@ func (a *app) eventBookings(ctx context.Context, w http.ResponseWriter, r *http.
 			return nil, fail("Select a valid page.")
 		}
 	}
+	// Only bookings that no event has yet.
+	unassigned := q.Get("unassigned") == "1"
 	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -89,10 +91,14 @@ func (a *app) eventBookings(ctx context.Context, w http.ResponseWriter, r *http.
 		LEFT JOIN event_bookings b ON b.ledger=j.event AND b.entry=j.id
 		LEFT JOIN events e ON e.id=b.event
 		LEFT JOIN LATERAL (SELECT max(revision) AS revision FROM event_booking_revisions WHERE ledger=j.event AND entry=j.id) h ON true
-		WHERE j.event=$1 AND j.kind=ANY($2) AND j.data->>'Amount' IS NOT NULL
-		AND ($3='' OR strpos(lower(concat_ws(' ',j.data->>'Label',j.data->>'Date',j.data->>'Reference',
-			j.data->'Fields'->>'receipt',j.data->>'Category',e.name)),lower($3))>0)
-		ORDER BY j.data->>'Date',j.id LIMIT 201 OFFSET $4`, ledger, assignableKinds, search, page*200)
+		WHERE j.event=$1 AND j.kind=ANY($2) AND j.data->>'Amount' IS NOT NULL AND NOT ($5 AND b.event IS NOT NULL)
+		-- A bare number finds that journal position or reference exactly, so 12
+		-- does not also find 112 and every amount with a 12 in it.
+		AND ($3='' OR CASE WHEN $3 ~ '^[0-9]+$' THEN right(j.id,length($3)+1)=':'||$3
+				OR j.data->>'Reference'=$3 OR j.data->'Fields'->>'receipt'=$3
+			ELSE strpos(lower(concat_ws(' ',j.data->>'Label',j.data->>'Date',j.data->>'Reference',
+				j.data->'Fields'->>'receipt',j.data->>'Category',e.name)),lower($3))>0 END)
+		ORDER BY j.data->>'Date',j.id LIMIT 201 OFFSET $4`, ledger, assignableKinds, search, page*200, unassigned)
 	if err != nil {
 		return nil, err
 	}
@@ -285,5 +291,13 @@ func assignmentDetails(ctx context.Context, tx pgx.Tx, d device, out map[string]
 		return err
 	}
 	out["assigned"] = assigned
+	// The cashbook its bookings come from; an event outside a fiscal year has none.
+	var ledger string
+	err = tx.QueryRow(ctx, `SELECT g.id::text FROM events e JOIN events g ON g.fiscal_year=e.fiscal_year AND g.general_ledger
+		WHERE e.id=$1`, d.Event).Scan(&ledger)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	out["assignmentLedger"] = ledger
 	return nil
 }

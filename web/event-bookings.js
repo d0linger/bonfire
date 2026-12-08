@@ -1,0 +1,185 @@
+// Cashbook bookings assigned to an event. They stay in the general cashbook
+// with their amounts and count once, in the event's result.
+import { assignedAmount, assignedRows, assignedSummary, eur, types } from "./domain.js";
+import { dat, esc, own } from "./workplace.js";
+
+// The position an imported booking had in its source journal.
+export const journalPosition = (id) => (id.startsWith("import:") ? id.split(":").at(-1) : "");
+
+const signed = (b) => assignedAmount({ Data: { Type: b.Kind, Amount: b.Amount } });
+const describe = (b) =>
+  (b.Label ? own(b.Label) : "Cashbook booking") + (b.Reference ? " · " + own(b.Reference) : "");
+
+export function assignedPanel(list = [], may = false) {
+  if (!list.length && !may) return "";
+  const total = assignedSummary(assignedRows(list));
+  const rows = list
+    .map(
+      (b) =>
+        "<tr><td>" +
+        dat(b.Date) +
+        "</td><td>" +
+        esc(journalPosition(b.ID)) +
+        "</td><td>" +
+        esc(types[b.Kind] || b.Kind) +
+        "</td><td>" +
+        describe(b) +
+        '</td><td class="num">' +
+        eur(signed(b)) +
+        "</td>" +
+        (may
+          ? '<td><button type="button" class="secondary" aria-haspopup="dialog" data-unassign-booking="' +
+            esc(b.ID) +
+            '">Remove</button></td>'
+          : "") +
+        "</tr>",
+    )
+    .join("");
+  return (
+    '<section class="assigned-bookings"><div class="panel-head"><h2>Bookings from the cashbook</h2>' +
+    (may
+      ? '<button type="button" class="secondary" aria-haspopup="dialog" data-assign-bookings>Assign cashbook bookings</button>'
+      : "") +
+    "</div><p class=\"muted\">They stay in the cashbook and count once, in this event's result.</p>" +
+    (list.length
+      ? '<div class="list"><table><thead><tr><th scope="col">Date</th><th scope="col">No.</th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col" class="num">Amount</th>' +
+        (may ? '<th aria-label="Actions"></th>' : "") +
+        "</tr></thead><tbody>" +
+        rows +
+        '</tbody><tfoot><tr><th scope="row" colspan="4">Income ' +
+        eur(total.receipts) +
+        " · Expenses " +
+        eur(total.costs) +
+        '</th><td class="num">' +
+        eur(total.result) +
+        "</td>" +
+        (may ? "<td></td>" : "") +
+        "</tr></tfoot></table></div>"
+      : "<p>No cashbook booking is assigned to this event.</p>") +
+    "</section>"
+  );
+}
+
+// The dialog's fields. The bookings are listed by bindAssignmentChoices.
+export function assignmentFields() {
+  return (
+    '<label class="search">Journal number, description, date or reference<input type="search" name="bookingSearch" maxlength="160"></label>' +
+    '<label><input type="checkbox" name="unassignedOnly" checked> Only bookings without an event</label>' +
+    '<div class="assign-list" data-booking-list role="group" aria-label="Cashbook bookings"></div>' +
+    '<div class="actions"><button type="button" class="secondary" data-booking-prev>Previous bookings</button>' +
+    '<button type="button" class="secondary" data-booking-next>More bookings</button></div>' +
+    '<p data-booking-sum aria-live="polite"></p>'
+  );
+}
+
+function choice(b, event, selected) {
+  const here = b.Event === event;
+  const elsewhere = b.Event && !here;
+  return (
+    '<label class="assign-row"><input type="checkbox" value="' +
+    esc(b.ID) +
+    '"' +
+    (here ? " disabled checked" : selected.has(b.ID) ? " checked" : "") +
+    "><span>" +
+    dat(b.Date) +
+    (journalPosition(b.ID) ? " · No. " + esc(journalPosition(b.ID)) : "") +
+    " · " +
+    esc(types[b.Kind] || b.Kind) +
+    " · " +
+    describe(b) +
+    '</span><span class="num">' +
+    eur(signed(b)) +
+    "</span>" +
+    (here
+      ? "<small>Already assigned to this event</small>"
+      : elsewhere
+        ? '<small class="warning">' +
+          (b.EventName ? "Assigned to " + own(b.EventName) : "Assigned to another event") +
+          " · ticking it moves the booking here</small>"
+        : "") +
+    "</label>"
+  );
+}
+
+// Lists a page of bookings and keeps what was ticked across searches and
+// pages, with the revision each booking and its assignment had when shown.
+export function bindAssignmentChoices(form, event, initial, fetchPage) {
+  const host = form.querySelector("[data-booking-list]");
+  const status = form.querySelector("[data-booking-sum]");
+  const previous = form.querySelector("[data-booking-prev]");
+  const next = form.querySelector("[data-booking-next]");
+  const search = form.elements.bookingSearch;
+  const open = form.elements.unassignedOnly;
+  form.selected = new Map();
+  let shown = [],
+    position = 0,
+    generation = 0;
+  const fresh = () => (form.request = crypto.randomUUID());
+  function summarize() {
+    const picked = [...form.selected.values()];
+    if (!picked.length) {
+      status.textContent = shown.length ? "Tick the bookings that belong to this event." : "No matching cashbook booking.";
+      return;
+    }
+    const total = assignedSummary(
+      assignedRows(picked.map((p) => p.booking)),
+    );
+    const moving = picked.filter((p) => p.booking.Event).length;
+    status.textContent =
+      picked.length +
+      (picked.length === 1 ? " booking selected" : " bookings selected") +
+      " · Income " +
+      eur(total.receipts) +
+      " · Expenses " +
+      eur(total.costs) +
+      (moving ? " · " + moving + " of them move from another event" : "");
+  }
+  function display(page) {
+    shown = page.bookings || [];
+    host.innerHTML = shown.map((b) => choice(b, event, form.selected)).join("");
+    previous.hidden = position === 0;
+    next.hidden = !page.more;
+    summarize();
+  }
+  async function load(page) {
+    const serial = ++generation;
+    previous.disabled = next.disabled = true;
+    try {
+      const result = await fetchPage(search.value.trim(), open.checked, page);
+      if (!form.isConnected || serial !== generation) return;
+      position = page;
+      display(result);
+    } catch {
+      if (form.isConnected && serial === generation) {
+        position = 0;
+        display({ bookings: [] });
+        status.textContent = "Search failed. Change the search to retry.";
+      }
+    } finally {
+      if (serial === generation) previous.disabled = next.disabled = false;
+    }
+  }
+  host.addEventListener("change", (e) => {
+    const b = shown.find((item) => item.ID === e.target.value);
+    if (!b) return;
+    if (e.target.checked)
+      form.selected.set(b.ID, {
+        booking: b,
+        target: { ID: b.ID, SourceRevision: b.SourceRevision, Revision: b.Revision },
+      });
+    else form.selected.delete(b.ID);
+    fresh();
+    summarize();
+  });
+  form.elements.reason.addEventListener("input", fresh);
+  // Enter in the search field searches; it does not assign.
+  search.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.preventDefault();
+  });
+  search.addEventListener("input", () => load(0));
+  open.addEventListener("change", () => load(0));
+  previous.onclick = () => load(position - 1);
+  next.onclick = () => load(position + 1);
+  fresh();
+  display(initial);
+}

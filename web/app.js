@@ -48,6 +48,7 @@ import {
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
+import { assignedPanel, assignmentFields, bindAssignmentChoices, journalPosition } from "./event-bookings.js";
 import { denominationNeeds, financialLabel } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -83,6 +84,7 @@ import {
   today,
   eur,
   summary,
+  assignedRows,
 } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -229,6 +231,8 @@ function closeEditor() {
   edit = null;
   const key = [
     "data-link-wallet",
+    "data-assign-bookings",
+    "data-unassign-booking",
     "data-wallet-action",
     "data-catalog-edit",
     "data-year-edit",
@@ -368,6 +372,11 @@ function onlineSnapshot(out, previous = {}) {
     ...out,
     entries: out.entries || [],
     conflicts: out.conflicts || [],
+    // Cashbook bookings assigned to this event, or the event of each booking
+    // of the cashbook. Every response brings them whole.
+    assigned: out.assigned || [],
+    assignments: out.assignments || {},
+    assignmentLedger: out.assignmentLedger || "",
     ops: [],
     prints: [],
     seq: out.last,
@@ -626,6 +635,7 @@ function entryDescription(r) {
     (!offlineEnabled && isBookingList() && monetary.has(r.Kind)
       ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
       : described(r)) +
+    eventMark(r) +
     (r.Kind === "expense" && r.Data.Fields?.issuer
       ? " · " + own(r.Data.Fields.issuer)
       : "") +
@@ -711,7 +721,23 @@ const filterTitles = {
   method: "Payment method",
   account: "Account",
   bar: "Bar",
+  event: "Event",
 };
+// The event a booking of the general cashbook is assigned to, if any.
+const assignmentOf = (r) => (!offlineEnabled && s?.event.General ? s.assignments?.[r.ID] : undefined);
+function eventMark(r) {
+  const a = assignmentOf(r);
+  if (!a) return "";
+  return ' <span class="event-mark">' + (a.Name ? "Event: " + own(a.Name) : "Assigned to an event") + "</span>";
+}
+// The events a cashbook filter offers: none, or one of the fiscal year.
+function eventChoices() {
+  if (offlineEnabled || !s?.event.General) return [];
+  return [
+    ["none", "No event", false],
+    ...events.filter((e) => !e.General).map((e) => [e.ID, e.Name, true]),
+  ];
+}
 function activeFilters() {
   const active = filter ? [["filter", "Search: “" + verbatim(filter) + "”"]] : [];
   if (!isBookingList()) return active;
@@ -726,7 +752,11 @@ function activeFilters() {
           ? financialLabel(value)
           : key === "from" || key === "until"
             ? dat(value)
-            : verbatim(labels.get(value) || value);
+            : key === "event"
+              ? value === "none"
+                ? "No event"
+                : verbatim(events.find((e) => e.ID === value)?.Name || "Unknown event")
+              : verbatim(labels.get(value) || value);
     active.push([key, title + ": " + text]);
   }
   return active;
@@ -1647,6 +1677,7 @@ function journalFilterFields() {
         .sort()
         .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]),
     ]),
+    ...(eventChoices().length ? [["event", "Event", eventChoices()]] : []),
   ]) {
     fields += label(
       title,
@@ -1687,7 +1718,7 @@ function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
   lastBookingRow = row.ID;
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel()) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row)) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.classList.add("detail-drawer");
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
@@ -1733,6 +1764,7 @@ function records() {
     (r) =>
       kinds.includes(r.Kind) &&
       (!isBookingList() || journalMatches(r, journalFilters)) &&
+      (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
       (!filter ||
         (
           r.Data.Label +
@@ -1962,7 +1994,7 @@ function records() {
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
       : "") +
     (page === "Perioden" && !s.event.General
-      ? festivalPanel(rows()) + walletSettlementSummary(rows())
+      ? festivalPanel([...rows(), ...assignedRows(s.assigned)]) + walletSettlementSummary(rows())
       : "") +
     (page === "Geldtaschen" ? walletSettlementSummary(rows()) : "") +
     (page === "Journal" && !offlineEnabled ? balanceStrip(s.event, rows()) : "") +
@@ -4076,7 +4108,10 @@ function eventForm() {
   return popupForm(
     "event",
     "Create event",
-    eventFields("", day, day) +
+    (year?.Closed
+      ? "<p>This fiscal year is closed. The event is added closed: it takes no bookings of its own, and cashbook bookings can be assigned to it.</p>"
+      : "") +
+      eventFields("", day, day) +
       select("Accounts", "Account assignment", [
         ["", "Off"],
         ["ja", "On"],
@@ -4345,13 +4380,34 @@ function closingControls() {
   );
 }
 function eventAdminButtons(event) {
-  return keepsBooks(onlineUser?.role) && !event.Closed && !event.General
-    ? '<button type="button" class="secondary" aria-haspopup="dialog" data-event-edit="' +
+  if (!keepsBooks(onlineUser?.role) || event.General) return "";
+  const listed = events.find((e) => e.ID === event.ID) || event;
+  // An event an administrator added to a closed fiscal year has no closing
+  // record; the administrator can still delete it.
+  const removable = !listed.Closed || (!listed.Documented && onlineUser.role === "Admin");
+  return (
+    (listed.Closed
+      ? ""
+      : '<button type="button" class="secondary" aria-haspopup="dialog" data-event-edit="' +
         esc(event.ID) +
-        '">Edit</button><button type="button" class="secondary" aria-haspopup="dialog" data-event-cleanup="' +
+        '">Edit</button>') +
+    (removable
+      ? '<button type="button" class="secondary" aria-haspopup="dialog" data-event-cleanup="' +
         esc(event.ID) +
         '">Delete event …</button>'
-    : "";
+      : "")
+  );
+}
+// Assignments of cashbook bookings change in an open fiscal year by its
+// bookkeepers, in a closed one only by an administrator.
+function mayAssign() {
+  return (
+    !offlineEnabled &&
+    !!s?.assignmentLedger &&
+    !s.event.General &&
+    keepsBooks(s.role) &&
+    (!fiscalYear()?.Closed || s.role === "Admin")
+  );
 }
 function eventListRow(e) {
   const book = !e.Closed && keepsBooks(onlineUser.role);
@@ -4405,7 +4461,7 @@ async function showEventsOfYear() {
       fiscalYear()
         ? "Fiscal year " + verbatim(fiscalYear().Name)
         : "Existing workspaces",
-      fiscalYear() && !fiscalYear().Closed && keepsBooks(onlineUser.role)
+      fiscalYear() && keepsBooks(onlineUser.role) && (!fiscalYear().Closed || onlineUser.role === "Admin")
         ? eventForm()
         : "",
     ) +
@@ -5172,7 +5228,8 @@ function show() {
     page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
           { ...s.event, Closed: s.closed },
-          rows(),
+          // The event result counts the cashbook bookings assigned to it.
+          page === "Veranstaltungen" ? [...rows(), ...assignedRows(s.assigned)] : rows(),
           s.pending ?? 0,
           s.conflicts.length,
           true,
@@ -5192,7 +5249,8 @@ function show() {
             ) +
             eventAdminButtons(s.event) +
             (keepsBooks(s.role) ? copyForm() : "") +
-            "</div>"
+            "</div>" +
+            (s.assignmentLedger ? assignedPanel(s.assigned, mayAssign()) : "")
           : "")
       : pageHead(
           isEvent
@@ -5435,6 +5493,28 @@ async function submit(f) {
       });
     }
     await api("fire-accounts", body);
+  }
+  if (id === "event-bookings" || id === "event-unassign") {
+    if (f.dataset.event !== s.event.ID || !mayAssign()) throw Error("Reopen the event.");
+    const reason = (vals.reason || "").trim();
+    if (reason.length < 3) throw Error("Enter a reason.");
+    let entries;
+    if (id === "event-bookings") {
+      entries = [...f.selected.values()].map((p) => p.target);
+      if (!entries.length) throw Error("Tick the bookings that belong to this event.");
+    } else {
+      const booking = s.assigned.find((x) => x.ID === f.dataset.entry);
+      if (!booking) throw Error("Refresh the workspace.");
+      entries = [{ ID: booking.ID, SourceRevision: booking.SourceRevision, Revision: booking.Revision }];
+    }
+    await api("events/bookings", {
+      Request: f.request,
+      Ledger: id === "event-bookings" ? f.dataset.ledger : s.assignmentLedger,
+      Event: id === "event-bookings" ? s.event.ID : "",
+      Reason: reason,
+      Entries: entries,
+    });
+    await sync();
   }
   if (id === "wallet-receipt") {
     canWrite();
@@ -6950,6 +7030,59 @@ document.addEventListener("click", (e) => {
           );
         },
       );
+      return;
+    }
+    if ("assignBookings" in b.dataset) {
+      if (!mayAssign()) throw Error("Write access is required.");
+      const eventID = s.event.ID,
+        ledger = s.assignmentLedger;
+      const fetchPage = (search, unassigned, page = 0) =>
+        api("events/bookings?" + new URLSearchParams({ event: eventID, search, page, ...(unassigned ? { unassigned: 1 } : {}) }));
+      const first = await fetchPage("", true);
+      if (s.event.ID !== eventID) return;
+      if (first.ledger !== ledger) throw Error("Refresh the workspace.");
+      openEditor(
+        b,
+        "Assign cashbook bookings",
+        "<p>Tick the income and expenses of the cashbook that belong to " +
+          named(s.event) +
+          ". They stay in the cashbook and count once, in this event's result. Counted wallet takings are linked under Wallets instead.</p>" +
+          form(
+            "event-bookings",
+            assignmentFields() + field("reason", "Reason", "text", true),
+            "Assign selected bookings",
+            button("cancel", "Cancel", true),
+          ),
+      );
+      const f = entryDialog.querySelector("form");
+      f.dataset.event = eventID;
+      f.dataset.ledger = ledger;
+      bindAssignmentChoices(f, eventID, first, fetchPage);
+      return;
+    }
+    if (b.dataset.unassignBooking) {
+      if (!mayAssign()) throw Error("Write access is required.");
+      const booking = s.assigned.find((x) => x.ID === b.dataset.unassignBooking);
+      if (!booking) throw Error("Refresh the workspace.");
+      const position = journalPosition(booking.ID);
+      openEditor(
+        b,
+        "Remove assignment",
+        "<p>" +
+          dat(booking.Date) +
+          (position ? " · No. " + esc(position) : "") +
+          " · " +
+          (booking.Label ? own(booking.Label) : "Cashbook booking") +
+          " · " +
+          eur(booking.Amount) +
+          "</p><p>The booking stays in the cashbook and no longer counts in this event's result.</p>" +
+          form("event-unassign", field("reason", "Reason", "text", true), "Remove assignment", button("cancel", "Cancel", true)),
+      );
+      const f = entryDialog.querySelector("form");
+      f.dataset.event = s.event.ID;
+      f.dataset.entry = booking.ID;
+      f.request = crypto.randomUUID();
+      f.addEventListener("input", () => (f.request = crypto.randomUUID()));
       return;
     }
     if (b.dataset.linkWallet || b.dataset.settle) {

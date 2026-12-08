@@ -1,4 +1,4 @@
-import { eventStatementSummary } from "./domain.js";
+import { assignedRows, eventStatementSummary } from "./domain.js";
 import { guestSheets } from "./guest-sheets.js";
 import { wordFiles } from "./word-profile.js";
 import { invoiceReference, exportContext } from "./context.js";
@@ -31,6 +31,8 @@ export { background } from "./lfk.js";
 const fmt = (value) => (value == null ? "Outstanding" : String(value));
 import { pricesAt } from "./price-history.js";
 export function snapshot(index, s, rows, opts) {
+  // The event statement counts the cashbook bookings assigned to the event.
+  if (index === 8) rows = [...rows, ...assignedRows(s.assigned)];
   if (index >= 3 && index <= 5) {
     rows = pricesAt(rows, s.priceHistory, opts.priceVersion).filter(
       (r) => r.Kind !== "price" || r.Data.Status === "Freigegeben",
@@ -386,6 +388,7 @@ export function snapshot(index, s, rows, opts) {
     accounts: s.event.Accounts,
     pending: s.pending,
     conflicts: s.conflicts.length,
+    assignments: s.event.General ? s.assignments : undefined,
   });
   return result;
 }

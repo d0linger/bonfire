@@ -130,13 +130,18 @@ export function tablesFor(i, s, rows, subject, opts) {
     });
     const all = eventStatementSummary(list);
     if (!bar) {
-      const common = eventStatementSummary(list.filter((r) => !r.Data.Bar));
+      const common = eventStatementSummary(list.filter((r) => !r.Data.Bar && r.Kind !== "assigned"));
       detail.push([
         "Shared costs",
         eur(common.receipts),
         eur(common.costs),
         eur(common.result),
       ]);
+      const assigned = list.filter((r) => r.Kind === "assigned");
+      if (assigned.length) {
+        const x = eventStatementSummary(assigned);
+        detail.push(["From the cashbook", eur(x.receipts), eur(x.costs), eur(x.result)]);
+      }
     }
     detail.push([
       bar ? "Direct surplus" : "Whole event",
@@ -217,7 +222,8 @@ export function tablesFor(i, s, rows, subject, opts) {
             .map((r) => [
               r.Data.Date,
               types[r.Kind],
-              r.Data.Label,
+              // A cashbook booking names the event it is assigned to.
+              r.Data.Label + (opts.assignments?.[r.ID]?.Name ? " · Event: " + opts.assignments[r.ID].Name : ""),
               financialLabel(r.Data.Method) || "",
               eur(r.Data.Amount),
             ]),
