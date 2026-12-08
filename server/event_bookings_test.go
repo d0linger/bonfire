@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -115,8 +116,12 @@ func TestEventBookingAssignments(t *testing.T) {
 	}
 
 	// A change needs the revision it was based on.
-	move := eventBookingChange{Request: uuid(), Ledger: ledger, Event: summer, Reason: "Bought for the summer fair",
+	// A reason counts characters: 500 umlauts fit, 501 do not.
+	move := eventBookingChange{Request: uuid(), Ledger: ledger, Event: summer, Reason: strings.Repeat("ü", 500),
 		Entries: []eventBookingTarget{{ID: "supplies", SourceRevision: 1}}}
+	tooLong := move
+	tooLong.Reason = strings.Repeat("ü", 501)
+	refused(a.saveEventBookings, path, tooLong, fail("Select bookings and give a reason (3–500 characters)."))
 	refused(a.saveEventBookings, path, move, problem{409, "An assignment changed in the meantime. Refresh the list."})
 	move.Entries[0].Revision, move.Request = 1, uuid()
 	call(a.saveEventBookings, path, move)

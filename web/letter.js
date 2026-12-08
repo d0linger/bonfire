@@ -236,6 +236,10 @@ export async function renderLetter(s, fonts) {
     pdf.setFontSize(size);
   };
   const run = (text, size, bold = false) => new TextRun({ text: String(text), size: size * 2, bold });
+  // Word sets the last line of a paragraph at least as high as its paragraph
+  // mark. The mark takes the paragraph's size, so every line of the Word file is
+  // as high as the PDF sets it, an empty one too.
+  const mark = (size) => ({ size: size * 2 });
   let y = page.top;
   const room = (needed) => {
     if (y + needed > limit + 0.01) {
@@ -272,7 +276,7 @@ export async function renderLetter(s, fonts) {
       }
       if (x > page.left + measure + 0.5) throw letterErrors.wide();
       y += height(size);
-      word.push(new Paragraph({ children: runs.map((part) => run(part.text, size, part.bold)) }));
+      word.push(new Paragraph({ run: mark(size), children: runs.map((part) => run(part.text, size, part.bold)) }));
       return;
     }
     // A line break in the text starts a paragraph of its own, in both files.
@@ -288,7 +292,7 @@ export async function renderLetter(s, fonts) {
         else pdf.text(line, page.left, top);
         y += height(size);
       });
-      word.push(new Paragraph({ alignment: alignment[align], children: part ? [run(part, size, bold)] : [] }));
+      word.push(new Paragraph({ alignment: alignment[align], run: mark(size), children: part ? [run(part, size, bold)] : [] }));
     }
   }
   function heading() {

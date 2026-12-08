@@ -130,6 +130,12 @@ test("the letter keeps the measured layout in PDF and Word", async () => {
   assert.match(word, /<w:gridSpan w:val="2"\/>/);
   assert.match(word, /<w:jc w:val="both"\/>/);
   assert.match(word, /<w:tblHeader\/>/);
+  // Each paragraph's mark has the size of its text, so no 11pt paragraph
+  // takes the 14pt default's height and Word breaks pages where the PDF does.
+  const paragraphs = word.match(/<w:p>.*?<\/w:p>|<w:p [^>]*>.*?<\/w:p>/gs);
+  const eleven = paragraphs.filter((p) => /<w:r>.*?<w:sz w:val="22"\/>/s.test(p) && !/<w:sz w:val="28"\/>/.test(p));
+  assert.equal(eleven.length, 2, "This invoice has two paragraphs in 11pt.");
+  for (const p of eleven) assert.match(p, /<w:pPr>.*?<w:rPr>.*?<w:sz w:val="22"\/>.*?<\/w:pPr>/s);
   assert.match(strFromU8(parts["word/styles.xml"]), /w:ascii="Calibri"/);
   assert.ok(Object.keys(parts).some((name) => name.startsWith("word/media/")));
 });

@@ -136,6 +136,23 @@ export function bindAssignmentChoices(form, event, initial, fetchPage) {
   }
   function display(page) {
     shown = page.bookings || [];
+    // A booking ticked earlier may have changed since. One now assigned to this
+    // event leaves the selection; any other keeps its tick as it is now, so the
+    // request names the revisions the server holds.
+    let changed = false;
+    for (const b of shown) {
+      const picked = form.selected.get(b.ID);
+      if (!picked) continue;
+      if (b.Event === event) form.selected.delete(b.ID);
+      else if (picked.target.SourceRevision !== b.SourceRevision || picked.target.Revision !== b.Revision)
+        form.selected.set(b.ID, {
+          booking: b,
+          target: { ID: b.ID, SourceRevision: b.SourceRevision, Revision: b.Revision },
+        });
+      else continue;
+      changed = true;
+    }
+    if (changed) fresh();
     host.innerHTML = shown.map((b) => choice(b, event, form.selected)).join("");
     previous.hidden = position === 0;
     next.hidden = !page.more;
