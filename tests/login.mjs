@@ -88,30 +88,36 @@ try {
 
   // A sign-out the server never answers clears the screen at once and counts
   // as not received after its wait. The session is not resumed while the
-  // server does not answer; the next start ends it.
+  // server does not answer, in no tab; the next start ends it.
   const session = (await page.context().cookies()).find((c) => c.name === "bonfire_session")?.value;
   assert.ok(session);
   const workplace = async () => (await fetch(base + "/api/workplace", { headers: { Cookie: "bonfire_session=" + session } })).status;
+  const tab = await page.context().newPage();
+  await tab.goto(base);
+  await tab.getByRole("heading", { name: "Financial overview" }).waitFor();
   let unanswered = 0;
-  await page.route("**/api/logout", () => void unanswered++);
+  await page.context().route("**/api/logout", () => void unanswered++);
   await click("Sign out");
   await page.waitForFunction(() => !document.querySelector("nav, main, article"));
+  // The other tab follows at once and shows the sign-in.
+  await tab.locator("#login").waitFor({ timeout: 5000 });
   await page.locator("#login").waitFor({ timeout: 20000 });
   await page.reload();
   // The sign-in shows at once; the sign-out is tried again alongside, once
-  // per start: after the reload of the sign-out and after this one.
+  // per start: the other tab's, the reload after the sign-out and this one.
   await page.locator("#login").waitFor({ timeout: 5000 });
-  for (let i = 0; unanswered < 3 && i < 50; i++) await new Promise((done) => setTimeout(done, 100));
-  assert.equal(unanswered, 3);
+  for (let i = 0; unanswered < 4 && i < 50; i++) await new Promise((done) => setTimeout(done, 100));
+  assert.equal(unanswered, 4);
   assert.equal(await page.evaluate(() => localStorage.getItem("bonfire-sign-out")), "1");
   assert.equal(await workplace(), 200);
-  await page.unroute("**/api/logout");
+  await page.context().unroute("**/api/logout");
+  await tab.close();
   await page.reload();
   await page.locator("#login").waitFor();
   await page.waitForFunction(() => localStorage.getItem("bonfire-sign-out") === null);
   assert.equal(await workplace(), 401);
   console.log(
-    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in and a sign-out the server did not receive.",
+    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in and a sign-out the server did not receive, in every tab.",
   );
 } finally {
   await browser.close();

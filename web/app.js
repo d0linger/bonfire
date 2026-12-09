@@ -391,18 +391,43 @@ function forgetSignOut() {
     localStorage.removeItem(signOutKey);
   } catch { /* Nothing was kept. */ }
 }
-// A sign-out that gets no answer within this time counts as not received.
+// A sign-out that gets no answer within this time is stopped and counts as
+// not received.
 const signOutWait = 8000;
-async function finishSignOut(requested = false) {
-  if (!requested && !signOutPending()) return true;
-  try {
-    await Promise.race([api("logout", {}), new Promise((_, late) => setTimeout(late, signOutWait))]);
-  } catch {
-    return false;
-  }
-  forgetSignOut();
-  return true;
+// The sign-out request in flight. The server's answer clears the session
+// cookie, so a sign-in waits for it: a late answer would clear the new one.
+let signingOut = null;
+function finishSignOut(requested = false) {
+  if (!requested && !signOutPending()) return Promise.resolve(true);
+  signingOut ??= (async () => {
+    const stop = new AbortController();
+    const late = setTimeout(() => stop.abort(), signOutWait);
+    try {
+      const response = await fetch("/api/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(auth && { Authorization: auth }) },
+        cache: "no-store",
+        body: "{}",
+        signal: stop.signal,
+      });
+      if (!response.ok) return false;
+      clearWalletBatches();
+      forgetSignOut();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(late);
+      signingOut = null;
+    }
+  })();
+  return signingOut;
 }
+// A sign-out in another tab ends the session for every tab, also while this
+// one is still loading it: the start sees the mark and shows the sign-in.
+window.addEventListener("storage", (e) => {
+  if (e.key === signOutKey && e.newValue !== null) location.reload();
+});
 window.addEventListener("online", () => void finishSignOut());
 import { donationReport } from "./donors.js";
 const bearer = () =>
@@ -6146,6 +6171,7 @@ async function submit(f) {
     }
   }
   if (id === "login" || id === "loginFactor") {
+    await signingOut;
     const headers = { "X-Bonfire-Login": "staged" };
     if (id === "login") {
       loginIdentity = vals.user.trim();
@@ -7983,6 +8009,7 @@ document.addEventListener("click", (e) => {
         show();
         return;
       case "passkeyLogin": {
+        await signingOut;
         const result = await usePasskey(api);
         if (result.passwordChange) passwordTicket = result.passwordChange;
         else await finishRecordSignIn();
