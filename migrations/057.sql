@@ -4,8 +4,10 @@
 -- is shown. The sign-in screen is public, so is the picture.
 --
 -- An uploaded picture is stored once by its SHA-256 digest. The choice is
--- audited like every other change; the picture itself stays out of the audit
--- journal, which records the digest that names it instead.
+-- audited like every other change, and like every column outside the audit's
+-- allow list its values are masked in the change record. The journal entry
+-- "Anmeldebild geändert" names theme, choice and the full digest of a picture
+-- of one's own; the picture itself stays out of the audit journal.
 CREATE TABLE sign_in_picture_files (
     digest bytea PRIMARY KEY CHECK (octet_length(digest)=32),
     mime text NOT NULL CHECK (mime IN ('image/webp','image/jpeg','image/png')),

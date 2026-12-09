@@ -168,8 +168,8 @@ func TestSignInPictures(t *testing.T) {
 			t.Fatalf("%s: %d", path, got.Code)
 		}
 	}
-	// The audit journal names the change and the start of the picture's digest, never the picture.
-	if f.value("SELECT count(*) FROM audit WHERE action='Anmeldebild geändert' AND subject=$1 AND username='leitung'", "light · upload · "+hex.EncodeToString(sum[:8])) != "1" {
+	// The audit journal names the change and the picture's full digest, never the picture.
+	if f.value("SELECT count(*) FROM audit WHERE action='Anmeldebild geändert' AND subject=$1 AND username='leitung'", "light · upload · "+hex.EncodeToString(sum[:])) != "1" {
 		t.Fatal("The change is not in the audit journal.")
 	}
 	if f.value("SELECT count(*) FROM audit WHERE entity_type='sign_in_pictures'") != "1" {

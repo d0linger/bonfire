@@ -155,10 +155,11 @@ func (a *app) saveAppearance(ctx context.Context, _ http.ResponseWriter, r *http
 	if _, err = tx.Exec(ctx, "DELETE FROM sign_in_picture_files f WHERE NOT EXISTS(SELECT FROM sign_in_pictures p WHERE p.digest=f.digest)"); err != nil {
 		return nil, err
 	}
-	// The journal names an uploaded picture by the start of its digest.
+	// The journal names an uploaded picture by its full digest, which the
+	// change record masks like every value outside the audit's allow list.
 	subject := change.Theme + " · " + change.Choice
 	if digest != nil {
-		subject += " · " + hex.EncodeToString(digest[:8])
+		subject += " · " + hex.EncodeToString(digest)
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Anmeldebild geändert',$2)", actor, subject); err != nil {
 		return nil, err
