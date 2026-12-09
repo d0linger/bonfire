@@ -7774,7 +7774,10 @@ document.addEventListener("click", (e) => {
         download(csv(reportRows()), "Journal.csv");
         return;
       case "xlsx":
-        download(workbook(reportRows()), "Journal.xlsx");
+        download(workbook(reportRows(), {
+          definitions: rows().filter((r) => ["account", "wallet", "bar"].includes(r.Kind)),
+          assignments: s.event.General ? s.assignments : undefined,
+        }), "Journal.xlsx");
         return;
       case "evidence":
         {
@@ -7805,6 +7808,7 @@ document.addEventListener("click", (e) => {
             await evidence(workspace, scopedRows, reports, {
               allocations: workspace.allocations.filter(item => !period || (item.Date >= period.Data.Date && item.Date <= period.Data.To)),
               accountDefinitions: entries.filter(r => ["account", "wallet"].includes(r.Kind)),
+              names: entries.filter(r => ["account", "wallet", "bar"].includes(r.Kind)),
               period: selected,
               starts: period?.Data.Date || workspace.event.Starts,
               ends: period?.Data.To || workspace.event.Ends,

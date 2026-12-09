@@ -15,7 +15,7 @@ const { outputFiles } = await build({
 const server = createServer((req, res) => {
   res.setHeader(
     "Content-Type",
-    req.url === "/lib.js" ? "application/javascript" : "text/html",
+    req.url === "/lib.js" ? "application/javascript; charset=utf-8" : "text/html; charset=utf-8",
   );
   res.end(
     req.url === "/lib.js"
@@ -62,6 +62,10 @@ try {
     const withExtraColumn = b.strFromU8(contents[sheet]).replace(/<\/row>(?=<\/sheetData>)/, '<c r="AD2"><v>9999</v></c></row>');
     if (!withExtraColumn.includes("AD2")) throw Error("Invalid workbook fixture");
     const extraColumn = await check(new File([b.zipSync({ ...contents, [sheet]: b.strToU8(withExtraColumn) })], "outside-column.xlsx"));
+    // The history fixtures below reuse the export's package with one sheet of their own,
+    // without the reviewer's sheet the export adds for people.
+    contents["xl/workbook.xml"] = b.strToU8(b.strFromU8(contents["xl/workbook.xml"]).replace(/<sheet name="[^"]*" sheetId="2"[^>]*\/>/, ""));
+    delete contents["xl/worksheets/sheet2.xml"];
     contents["xl/worksheets/sheet1.xml"] = b.strToU8(
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="A2" t="inlineStr"><is><t>Übung</t></is></c><c r="B2" t="inlineStr"><is><t>15.07.</t></is></c><c r="C2"><v>3.05</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Gesamtsumme</t></is></c><c r="C3"><f>SUM(C2:C2)</f><v>8.2</v></c></row></sheetData></worksheet>',
     );

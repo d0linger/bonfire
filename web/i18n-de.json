@@ -2233,5 +2233,9 @@
   "Use an existing cashbook receipt for a wallet whose takings were already booked.": "Für eine Geldtasche, deren Einnahmen schon gebucht sind, eine vorhandene Kassenbuch-Einnahme zuordnen.",
   "Usual card provider": "Üblicher Kartenanbieter",
   "Not assigned to a bar": "Keiner Bar zugeordnet",
-  "Result after paid costs": "Ergebnis nach bezahlten Kosten"
+  "Result after paid costs": "Ergebnis nach bezahlten Kosten",
+  "Expense in EUR": "Ausgaben in EUR",
+  "Not in the totals in EUR": "Außerhalb der Summen in EUR",
+  "Reviewer view": "Prüferansicht",
+  "Attached documents": "Belege"
 }

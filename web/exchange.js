@@ -1,6 +1,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { closure } from "./context.js";
-import { types, cents } from "./domain.js";
+import { types, cents, financialLabel, outgoing, summary } from "./domain.js";
+import { inLanguage, interfaceLanguage, tr } from "./document-text.js";
 const XML = (s) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -63,12 +64,93 @@ export function csv(rows) {
     { type: "text/csv;charset=utf-8" },
   );
 }
-export function workbook(rows) {
+// The bookings with an amount in date order, numbered from 1. The reviewer's
+// sheet lists them so, and the review package names each file after the
+// number of the booking it belongs to.
+export function journalNumbers(rows) {
+  return rows
+    .filter((r) => r.Data.Amount != null && r.Kind !== "wallet-link")
+    .map((r, i) => [r, i])
+    .sort(([a, i], [b, j]) =>
+      (a.Data.Date || "").localeCompare(b.Data.Date || "") ||
+      (Number(a.Data.PostingOrder) || 0) - (Number(b.Data.PostingOrder) || 0) || i - j)
+    .map(([row], i) => ({ row, number: i + 1 }));
+}
+const serialDay = (day) => {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || "");
+  return d ? (Date.UTC(+d[1], d[2] - 1, +d[3]) - Date.UTC(1899, 11, 30)) / 86400000 : null;
+};
+const column = (j) => String.fromCharCode(65 + j);
+// The journal as a reviewer reads it: euros, the interface's terms, names
+// instead of identifiers, in date order, with the totals below. The machine
+// sheet "Journal" stays as it was, so an export can still be imported.
+function reviewerSheet(rows, names) {
+  const label = (id) => (id ? names.definitions.get(id)?.Data.Label ?? id : "");
+  const documents = new Map();
+  for (const r of rows)
+    if (r.Kind === "attachment" && r.Data.Reference)
+      documents.set(r.Data.Reference, [...(documents.get(r.Data.Reference) || []), r.Data.Filename || r.Data.Label]);
+  const headers = ["No.", "Date", "Type", "Description", "Income in EUR", "Expense in EUR", "Not in the totals in EUR",
+    "Payment method", "Account", "Destination", "Wallet", "Bar", "Event", "Category", "Note", "Attached documents"].map(tr);
+  const text = (v, style = 0) => (v === "" || v == null ? null : { t: "s", v: String(v), style });
+  const number = (v, style) => (v == null ? null : { t: "n", v, style });
+  const lines = journalNumbers(rows).map(({ row: r, number: n }) => {
+    const effect = summary([r]), counted = effect.receipts !== 0 || effect.paid !== 0;
+    const euros = r.Data.Amount / 100;
+    return [
+      number(n, 0), number(serialDay(r.Data.Date), 1) || text(r.Data.Date), text(tr(types[r.Kind] || r.Kind)), text(r.Data.Label),
+      number(counted && !outgoing(r) ? euros : null, 2), number(counted && outgoing(r) ? euros : null, 2),
+      number(counted ? null : euros, 2), text(tr(financialLabel(r.Data.Method) || "")),
+      text(label(r.Data.Account)), text(label(r.Data.To)), text(label(r.Data.Wallet)), text(label(r.Data.Bar)),
+      text(names.assignments?.[r.ID]?.Name), text(r.Data.Category), text(r.Data.Note), text((documents.get(r.ID) || []).join(", ")),
+    ];
+  });
+  const last = lines.length + 1;
+  const total = (j) => {
+    let cents = 0;
+    for (const line of lines) if (line[j]) cents += Math.round(line[j].v * 100);
+    return { t: "f", f: "SUM(" + column(j) + "2:" + column(j) + Math.max(last, 2) + ")", v: cents / 100, style: 4 };
+  };
+  const table = [headers.map((h) => text(h, 3)), ...lines,
+    [null, null, null, text(tr("Total"), 3), total(4), total(5), total(6)]];
+  const cell = (c, ref) => {
+    if (!c) return "";
+    const style = c.style ? ' s="' + c.style + '"' : "";
+    if (c.t === "s") return '<c r="' + ref + '"' + style + ' t="inlineStr"><is><t>' + XML(c.v) + "</t></is></c>";
+    if (c.t === "f") return '<c r="' + ref + '"' + style + "><f>" + c.f + "</f><v>" + c.v + "</v></c>";
+    return '<c r="' + ref + '"' + style + "><v>" + c.v + "</v></c>";
+  };
+  const widths = [6, 11, 18, 36, 13, 13, 13, 14, 18, 18, 16, 14, 22, 16, 30, 30];
+  return '<worksheet xmlns="' + ss + '"><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' +
+    widths.map((w, j) => '<col min="' + (j + 1) + '" max="' + (j + 1) + '" width="' + w + '" customWidth="1"/>').join("") +
+    "</cols><sheetData>" +
+    table.map((line, i) => '<row r="' + (i + 1) + '">' + line.map((c, j) => cell(c, column(j) + (i + 1))).join("") + "</row>").join("") +
+    "</sheetData></worksheet>";
+}
+const styles =
+  '<styleSheet xmlns="' + ss + '"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>' +
+  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5">' +
+  '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+  '<xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>' +
+  '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+// names: definitions are the accounts, wallets and bars whose names replace
+// their identifiers; assignments name the event of a cashbook booking.
+export function workbook(rows, names = {}) {
+  const language = names.language || interfaceLanguage();
+  const known = { definitions: new Map([...(names.definitions || []), ...rows]
+    .filter((r) => ["account", "wallet", "bar"].includes(r.Kind)).map((r) => [r.ID, r])), assignments: names.assignments };
+  const [reviewer, sheetName] = inLanguage(language, () => [reviewerSheet(rows, known), tr("Reviewer view")]);
   const files = {
     "[Content_Types].xml":
       '<Types xmlns="' +
       ct +
-      '"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+      '"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
     "_rels/.rels":
       '<Relationships xmlns="' +
       rel +
@@ -80,13 +162,21 @@ export function workbook(rows) {
       ss +
       '" xmlns:r="' +
       doc +
-      '"><sheets><sheet name="Journal" sheetId="1" r:id="s1"/></sheets></workbook>',
+      '"><bookViews><workbookView activeTab="1"/></bookViews><sheets><sheet name="Journal" sheetId="1" r:id="s1"/><sheet name="' +
+      XML(sheetName) +
+      '" sheetId="2" r:id="s2"/></sheets></workbook>',
     "xl/_rels/workbook.xml.rels":
       '<Relationships xmlns="' +
       rel +
       '"><Relationship Id="s1" Type="' +
       doc +
-      '/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+      '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="s2" Type="' +
+      doc +
+      '/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="st" Type="' +
+      doc +
+      '/styles" Target="styles.xml"/></Relationships>',
+    "xl/styles.xml": styles,
+    "xl/worksheets/sheet2.xml": reviewer,
     "xl/worksheets/sheet1.xml":
       '<worksheet xmlns="' +
       ss +
@@ -290,11 +380,21 @@ async function fileDigest(bytes) {
     value.toString(16).padStart(2, "0"),
   ).join("");
 }
+// A file name that unpacks as one plain file on every system.
+function plainName(name, fallback) {
+  const clean = Array.from(String(name || "").normalize("NFC"), (c) => (c < " " || c === "\u007f" ? "_" : c))
+    .join("").replace(/[<>:"/\\|?*]+/g, "_").replace(/^[\s.]+|[\s.]+$/g, "");
+  const [, stem = clean, ext = ""] = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean) || [];
+  return (stem.slice(0, 100) || fallback) + ext;
+}
 export async function evidence(s, rows, reports = {}, scope = {}) {
   const files = {
     "Journal.csv": new Uint8Array(await csv(rows).arrayBuffer()),
-    "Journal.xlsx": new Uint8Array(await workbook(rows).arrayBuffer()),
+    "Journal.xlsx": new Uint8Array(await workbook(rows, { definitions: scope.names, assignments: s.event?.General ? s.assignments : undefined }).arrayBuffer()),
   };
+  const numbered = journalNumbers(rows), width = String(numbered.length).length;
+  const numbers = new Map(numbered.map(({ row, number }) => [row.ID, String(number).padStart(width, "0")]));
+  const taken = new Set(), identities = new Set();
   for (const [name, blob] of Object.entries(reports))
     files[name] = new Uint8Array(await blob.arrayBuffer());
   const names = [];
@@ -306,10 +406,16 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
       ["File", "bin"],
     ])
       if (d[k]) {
-        const entryKey = Array.from(new TextEncoder().encode(r.ID),
-          (byte) => byte.toString(16).padStart(2, "0")).join("");
-        const path = "dateien/" + entryKey + "." + ext;
-        if (Object.hasOwn(files, path)) throw Error("Duplicate document identity in the evidence export.");
+        if (identities.has(r.ID + "\u0000" + k)) throw Error("Duplicate document identity in the evidence export.");
+        identities.add(r.ID + "\u0000" + k);
+        // A file carries the number of its booking in the reviewer's sheet and its own name.
+        const number = numbers.get(r.ID) || numbers.get(d.Reference);
+        const own = k === "File" ? plainName(d.Filename || d.Label, r.Kind) : plainName((d.Number ? "Original-" + d.Number : d.Label) + "." + ext, r.Kind);
+        const name = (number ? number + "_" : "") + (k === "File" && !/\.[A-Za-z0-9]{1,8}$/.test(own) ? own + ".bin" : own);
+        const dot = name.lastIndexOf(".");
+        let path = "dateien/" + name;
+        for (let i = 2; taken.has(path.toLowerCase()); i++) path = "dateien/" + name.slice(0, dot) + "-" + i + name.slice(dot);
+        taken.add(path.toLowerCase());
         files[path] = Uint8Array.from(atob(d[k]), (c) => c.charCodeAt(0));
         names.push({
           id: r.ID,

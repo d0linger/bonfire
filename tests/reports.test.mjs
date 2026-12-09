@@ -11,7 +11,7 @@ import { closingCountTotal, latePostings } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { tablesFor } from "../web/layouts.js";
-import { evidence } from "../web/exchange.js";
+import { csv, evidence, workbook } from "../web/exchange.js";
 import { unzipSync, strFromU8 } from "fflate";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data });
 test("January overview uses the closing balance and excludes accounts opened in February", () => {
@@ -82,6 +82,40 @@ test("a locked, balanced workspace can have an open evidence question and no ind
   const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true});
   assert.ok(report.after.includes("Independent review: not recorded"));
   assert.ok(report.after.includes("Confirm delivery · Sample note 3"));
+});
+test("the reviewer sheet lists the journal in euros and German terms, with the CSV's totals", async () => {
+  const records = [
+    row("wallet", { Label: "Blue purse" }, "w-1"),
+    row("expense", { Date: "2042-07-08", Amount: 520, Label: "Supplies", Wallet: "w-1", Method: "Bar", Note: "Receipt kept" }, "out-1"),
+    row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection", Method: "Überweisung" }, "in-1"),
+    row("count", { Date: "2042-07-08", Amount: 9000, Label: "Closing count", Phase: "Ende", Wallet: "w-1" }, "count-1"),
+    row("attachment", { Date: "2042-07-08", Label: "Receipt", Filename: "till/receipt 7.pdf", Reference: "out-1", File: btoa("synthetic") }, "att-1"),
+  ];
+  const book = unzipSync(new Uint8Array(await workbook(records, { language: "de" }).arrayBuffer()));
+  assert.match(strFromU8(book["xl/workbook.xml"]), /<sheet name="Journal" sheetId="1" r:id="s1"\/><sheet name="Prüferansicht"/);
+  const sheet = strFromU8(book["xl/worksheets/sheet2.xml"]);
+  const lines = [...sheet.matchAll(/<row r="(\d+)">(.*?)<\/row>/g)].map(([, , cells]) =>
+    Object.fromEntries([...cells.matchAll(/<c r="([A-Z])\d+"[^>]*>(?:<is><t>(.*?)<\/t><\/is>|(?:<f>.*?<\/f>)?<v>(.*?)<\/v>)<\/c>/g)]
+      .map(([, col, text, value]) => [col, text ?? Number(value)])));
+  assert.deepEqual([lines[0].A, lines[0].B, lines[0].E, lines[0].F, lines[0].K, lines[0].P],
+    ["Nr.", "Datum", "Einnahmen in EUR", "Ausgaben in EUR", "Geldtasche", "Belege"]);
+  assert.deepEqual(lines.slice(1, 4).map((l) => [l.A, l.D, l.E, l.F, l.G]),
+    [[1, "Collection", 7, undefined, undefined], [2, "Supplies", undefined, 5.2, undefined], [3, "Closing count", undefined, undefined, 90]]);
+  assert.equal(lines[1].B, 51875, "a date is a spreadsheet date: 9 January 2042");
+  assert.deepEqual([lines[2].C, lines[2].H, lines[2].K, lines[2].O, lines[2].P], ["Ausgabe", "Bar", "Blue purse", "Receipt kept", "till/receipt 7.pdf"]);
+  // The totals below the table add up to what the machine-readable CSV holds.
+  const total = lines.at(-1);
+  assert.equal(total.D, "Summe");
+  const machine = (await csv(records).text()).split("\r\n").slice(1).map((l) => Number(JSON.parse(l.split(";")[3])));
+  assert.equal(Math.round((total.E + total.F + total.G) * 100), machine.reduce((n, v) => n + v, 0));
+  assert.equal(lines.length - 2, machine.length);
+  // The review package names a receipt after its booking's number and its own name.
+  const workspace = { event: { ID: "test-event", Name: "Practice event", Starts: "2042-01-01", Ends: "2042-12-31" },
+    closed: false, ops: [], conflicts: [], pending: 0 };
+  const archive = unzipSync(new Uint8Array(await (await evidence(workspace, records, {})).arrayBuffer()));
+  assert.ok(archive["dateien/2_till_receipt 7.pdf"], Object.keys(archive).join(", "));
+  const manifest = JSON.parse(strFromU8(archive["manifest.json"]));
+  assert.deepEqual(manifest.dateien.map((f) => [f.id, f.path]), [["att-1", "dateien/2_till_receipt 7.pdf"]]);
 });
 test("journal exports identify the workspace and place early bookings first", () => {
   const records = [
