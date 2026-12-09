@@ -506,3 +506,12 @@ test("the closing check names each posting after the observed balance and offers
   const backdated = [...confirmed, row("expense", { Date: end, Label: "Cups", Amount: 500, BalanceOrder: "6" }, "out-1")];
   assert.deepEqual(latePostings(backdated, false).map((l) => l.row.ID), ["out-1"]);
 });
+test("wallets are listed as people count them", async () => {
+  const { walletDirectory } = await import("../web/wallet-catalog.js");
+  const names = ["Kassa 10", "Kassa 2", "kassa 1"];
+  const table = walletTable(names.map((Label, i) => row("wallet", { Label }, "w-" + i)));
+  const order = (html) => names.map((n) => [n, html.indexOf(">" + n + "<")]).sort((a, b) => a[1] - b[1]).map(([n]) => n);
+  assert.deepEqual(order(table), ["kassa 1", "Kassa 2", "Kassa 10"]);
+  const directory = walletDirectory(names.map((Name, i) => ({ ID: "c-" + i, Name, Active: true })), false);
+  assert.deepEqual(order(directory), ["kassa 1", "Kassa 2", "Kassa 10"]);
+});

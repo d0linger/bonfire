@@ -38,6 +38,7 @@ import {
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
 import {
+  byName,
   financialLabel,
   eur,
   outgoing,
@@ -489,7 +490,7 @@ export function moduleList(page, all) {
   );
 }
 export function walletTable(rows, actions = "") {
-  const wallets = rows.filter((r) => r.Kind === "wallet");
+  const wallets = rows.filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label));
   const allStart = poolCount(rows, "Anfang"),
     allEnd = poolCount(rows, "Ende");
   const groupsByBar = new Map();

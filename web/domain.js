@@ -59,6 +59,9 @@ export const financialLabel = (value) => Object.hasOwn(financialLabels, value) ?
 export const priceCategoryLabel = (value) =>
   value === "Getränk" || value === "Essen" ? financialLabel(value) : value;
 
+// Names in the order people count: "Kassa 2" before "Kassa 10".
+const naturalOrder = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+export const byName = (a, b) => naturalOrder.compare(a || "", b || "");
 export const groups = {
   Journal: [
     "income",

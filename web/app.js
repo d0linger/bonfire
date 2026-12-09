@@ -51,7 +51,7 @@ import {
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalPosition, sheetPanel } from "./event-bookings.js";
-import { denominationNeeds, financialLabel } from "./domain.js";
+import { byName, denominationNeeds, financialLabel } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
@@ -650,10 +650,17 @@ async function sync(extra = {}) {
 function rows() {
   return visible(s);
 }
+// Wallets are listed as people count them, in the places wallets take among
+// the other entries; those stay as recorded.
+function walletsInOrder(list) {
+  const wallets = list.filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label));
+  let next = 0;
+  return list.map((r) => (r.Kind === "wallet" ? wallets[next++] : r));
+}
 function choices(kinds, name) {
   return [
     ["", "—"],
-    ...rows()
+    ...walletsInOrder(rows()
       .filter(
         (r) =>
           kinds.includes(r.Kind) &&
@@ -662,7 +669,7 @@ function choices(kinds, name) {
             ["opening", "actual"].includes(kind) ||
             edit?.Data?.[name] === r.ID) &&
           (!r.Data.Retired || edit?.Data?.Contact === r.ID),
-      )
+      ))
       .map((r) => [
         r.ID,
         r.Kind === "contact"
