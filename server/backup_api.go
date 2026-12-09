@@ -46,8 +46,9 @@ const defaultBackupUploadBytes int64 = 512 << 20
 const backupUploadWindow = 15 * time.Minute
 
 // An archive download may outlast the server's request deadlines: it gets
-// the transfer window, and its write deadline moves on while data still
-// leaves, so only a download that stalls for backupStallWindow ends early.
+// the transfer window, and its deadlines move on while data still flows, so
+// only a download that stalls for backupStallWindow ends early, whether the
+// browser stops taking data or the worker stops sending it.
 const backupDownloadWindow = 2 * time.Hour
 const backupStallWindow = time.Minute
 
@@ -70,24 +71,31 @@ func backupUploadDeadline(w http.ResponseWriter) error {
 
 // backupDownload prepares w for an archive transfer. The read deadline must
 // move too: the server's ReadTimeout would otherwise end the request's
-// context, and with it the transfer from the worker, after 45 seconds.
-func backupDownload(w http.ResponseWriter) (io.Writer, error) {
+// context, and with it the transfer from the worker, after 45 seconds. A
+// write deadline does not wait on a read, so stop, which ends the transfer
+// from the worker, is called when no data arrives for a stall window.
+func backupDownload(w http.ResponseWriter, stop context.CancelFunc) (*downloadProgress, error) {
 	until := time.Now().Add(backupDownloadWindow)
 	control := http.NewResponseController(w)
 	if err := control.SetReadDeadline(until); err != nil {
 		return nil, err
 	}
-	return downloadProgress{w, control, until}, nil
+	return &downloadProgress{w: w, control: control, until: until, window: backupStallWindow,
+		stall: time.AfterFunc(backupStallWindow, stop)}, nil
 }
 
 type downloadProgress struct {
 	w       io.Writer
 	control *http.ResponseController
 	until   time.Time
+	window  time.Duration
+	// stall ends the transfer from the worker once no block arrived for window.
+	stall *time.Timer
 }
 
-func (p downloadProgress) Write(b []byte) (int, error) {
-	deadline := time.Now().Add(backupStallWindow)
+func (p *downloadProgress) Write(b []byte) (int, error) {
+	p.stall.Reset(p.window)
+	deadline := time.Now().Add(p.window)
 	if deadline.After(p.until) {
 		deadline = p.until
 	}
@@ -96,6 +104,9 @@ func (p downloadProgress) Write(b []byte) (int, error) {
 	}
 	return p.w.Write(b)
 }
+
+// done stops watching the transfer.
+func (p *downloadProgress) done() { p.stall.Stop() }
 
 func (a *app) registerBackup(mux *http.ServeMux) {
 	for _, pattern := range []string{"GET /api/admin/backup", "POST /api/admin/backup", "GET /api/admin/backup/file", "POST /api/admin/backup/upload"} {
@@ -125,12 +136,19 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 	if path == "" {
 		path = "/"
 	}
+	ctx := r.Context()
 	var output io.Writer = w
 	if path == "/file" {
-		if output, err = backupDownload(w); err != nil {
+		var stop context.CancelFunc
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+		progress, err := backupDownload(w, stop)
+		if err != nil {
 			http.Error(w, "Cannot initialize backup download.", http.StatusInternalServerError)
 			return
 		}
+		defer progress.done()
+		output = progress
 	}
 	var body io.Reader
 	if r.Method == "POST" {
@@ -184,7 +202,7 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 			body = bytes.NewReader(raw)
 		}
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://backup", body)
+	req, err := http.NewRequestWithContext(ctx, r.Method, "http://backup", body)
 	if err != nil {
 		http.Error(w, "Invalid job.", 400)
 		return
