@@ -50,7 +50,7 @@ import {
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
-import { assignedPanel, assignmentFields, bindAssignmentChoices, journalPosition, sheetPanel } from "./event-bookings.js";
+import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel } from "./event-bookings.js";
 import { byName, denominationNeeds, financialLabel } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -7470,7 +7470,7 @@ document.addEventListener("click", (e) => {
       if (!mayAssign()) throw Error("Write access is required.");
       const booking = s.assigned.find((x) => x.ID === b.dataset.unassignBooking);
       if (!booking) throw Error("Refresh the workspace.");
-      const position = journalPosition(booking.ID);
+      const position = journalNumber(booking);
       openEditor(
         b,
         "Remove assignment",

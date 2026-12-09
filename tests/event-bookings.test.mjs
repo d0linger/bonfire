@@ -4,14 +4,16 @@ import { assignedRows, assignedSummary, eur, eventResultRows, eventStatementSumm
 import { festivalStatement } from "../web/festabrechnung.js";
 import { tablesFor } from "../web/layouts.js";
 import { overview } from "../web/workplace.js";
-import { assignedPanel, bindAssignmentChoices, journalPosition, maxAssigned, sheetPanel } from "../web/event-bookings.js";
+import { assignedPanel, bindAssignmentChoices, journalNumber, maxAssigned, sheetPanel } from "../web/event-bookings.js";
 
 const day = "2042-06-14";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data: { Date: day, ...Data } });
 // Synthetic cashbook bookings of every kind an event can take, as the server delivers them.
+// The server numbers each booking in the cashbook; here the number is the
+// import's row plus 40, so it never equals the import key.
 const booking = (ID, Kind, Amount) => ({
   ID, Kind, Date: day, Label: "Synthetic " + Kind, Reference: "", Category: "",
-  Event: "practice", EventName: "", Amount, SourceRevision: 1, Revision: 1,
+  Event: "practice", EventName: "", Amount, SourceRevision: 1, Revision: 1, Number: 40 + Number(ID.split(":").at(-1)),
 });
 const assigned = [
   booking("import:practice:1", "income", 120000),
@@ -93,17 +95,21 @@ test("the result of a settlement sheet is the event's one figure in every statem
   assert.doesNotMatch(sheetPanel(null, true), /data-sheet-remove/);
 });
 
-test("the event panel lists assigned bookings with their journal position and signed amount", () => {
+test("the event panel lists assigned bookings with their journal number and signed amount", () => {
   assert.equal(assignedPanel([], false), "");
   const html = assignedPanel(assigned, true);
   assert.equal(html.match(/data-unassign-booking=/g).length, assigned.length);
   assert.match(html, /data-assign-bookings/);
-  assert.ok(html.includes("<td>4</td>"));
+  assert.ok(html.includes("<td>44</td>") && !html.includes("<td>4</td>"));
   assert.ok(html.includes(eur(-2500)) && html.includes(eur(-40000)));
   assert.ok(html.includes(eur(111000)));
   assert.doesNotMatch(assignedPanel(assigned, false), /data-(un)?assign-booking/);
-  assert.equal(journalPosition("import:2042:118"), "118");
-  assert.equal(journalPosition("manual-entry"), "");
+  assert.equal(journalNumber({ ID: "import:2042:0-D9", Number: 118 }), "118");
+  assert.equal(journalNumber({ ID: "manual-entry" }), "");
+  // Where an import came from is no description of the booking.
+  const sourced = assignedPanel([{ ...assigned[0], Reference: "source:" + "f".repeat(64) }], false);
+  assert.ok(!sourced.includes("source:"));
+  assert.ok(assignedPanel([{ ...assigned[0], Reference: "R-7" }], false).includes("R-7"));
 });
 
 test("the dialog selects no more bookings than one request assigns", () => {
