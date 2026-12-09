@@ -32,12 +32,17 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 	writer, cookie := "profile-writer-"+secret()[:8], secret()
 	f.value("INSERT INTO users(name,password,role) VALUES($1,'synthetic','Write') RETURNING name", writer)
 	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(cookie), writer)
+	f.value("INSERT INTO grants_event(username,event) VALUES($1,$2) RETURNING username", writer, other.ID)
 	admin := f.cookie
-	f.cookie = cookie
-	_, err := f.request(t.Context(), a.syncEvent, path, request{Ops: []op{renamed}})
-	f.cookie = admin
+	asWriter := func(q request) error {
+		f.cookie = cookie
+		defer func() { f.cookie = admin }()
+		_, err := f.request(t.Context(), a.syncEvent, path, q)
+		return err
+	}
+	const adminOnly = "Only an administrator changes the organization profile."
 	var refused problem
-	if !errors.As(err, &refused) || refused.code != 403 {
+	if err := asWriter(request{Ops: []op{renamed}}); !errors.As(err, &refused) || refused.message != adminOnly {
 		t.Fatalf("a Write account changed the organization profile: %v", err)
 	}
 
@@ -68,5 +73,37 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 	post(original)
 	if got := f.value("SELECT snapshot->>'organization' FROM originals WHERE event=$1 AND number=$2", other.ID, next); got != "Renamed brigade" {
 		t.Fatalf("an original named another sender than the installation's profile: %q", got)
+	}
+
+	// A conflict over the profile is decided by an administrator only. Adopted,
+	// it is the installation's profile from then on, although it was recorded
+	// before a newer profile was saved elsewhere.
+	device := f.value("SELECT device::text FROM operations WHERE event=$1 AND kind='organization' LIMIT 1", other.ID)
+	// The conflict is written straight into the table, as a device's stale
+	// change would have left it; its sequence lies far beyond the ones this
+	// device reaches in the test, and (device,seq) stays unique.
+	stale := uuid()
+	adopted := renamed.Data
+	adopted.Label = "Adopted brigade"
+	if _, err := f.owner.Exec(t.Context(), `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome,recorded_at)
+		VALUES($1,$2,$3,900,$4,'organization',0,'organization',$5,'Konflikt',now()-interval '1 hour')`,
+		stale, other.ID, device, hash(stale), adopted); err != nil {
+		t.Fatal(err)
+	}
+	newer := makeOp("organization", renamed.Data)
+	newer.Data.Label, newer.Data.Note, newer.Target, newer.Base = "Third brigade", "Synthetic profile update", "organization", 1
+	f.event = first
+	f.atomic(a.syncEvent, "/api/online?event="+first, request{Ops: []op{newer}})
+	f.event = other.ID
+	if label, _ := offered(post()); label != "Third brigade" {
+		t.Fatalf("the profile saved last elsewhere is not the installation's: %q", label)
+	}
+	decide := request{Resolve: stale, Choice: "übernehmen", Reason: "Synthetic profile decision", Last: 1}
+	if err := asWriter(decide); !errors.As(err, &refused) || refused.message != adminOnly {
+		t.Fatalf("a Write account decided a conflict over the organization profile: %v", err)
+	}
+	f.atomic(a.syncEvent, path, decide)
+	if label, version := offered(post()); label != "Adopted brigade" || version != other.ID+":2" {
+		t.Fatalf("an adopted profile is not the installation's: %q %q", label, version)
 	}
 }

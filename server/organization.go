@@ -9,13 +9,19 @@ import (
 )
 
 // The organization profile is the installation's: the one saved last, in
-// whichever workspace that happened. A profile stored without a recorded change
-// ranks after every saved one. The profile is no kind that moves between
-// workspaces, so its changes stay with its row.
+// whichever workspace that happened. A change counts from when it took effect:
+// an accepted change when it was recorded, an adopted conflict when it was
+// adopted, which its audited decision records. A profile stored without a
+// recorded change ranks after every saved one. The profile is no kind that
+// moves between workspaces, so its changes stay with its row.
 const profileRows = ` FROM entries p
  WHERE p.kind='organization' AND p.id='organization'
- ORDER BY (SELECT max(o.recorded_at) FROM operations o
-   WHERE o.event=p.event AND o.target='organization' AND o.kind='organization' AND o.outcome='Übernommen') DESC NULLS LAST,
+ ORDER BY (SELECT max(c.at) FROM (
+     SELECT o.recorded_at AS at FROM operations o
+      WHERE o.event=p.event AND o.target='organization' AND o.kind='organization' AND o.outcome='Übernommen'
+     UNION ALL
+     SELECT a.at FROM operations o JOIN audit a ON a.event=o.event AND a.subject=o.id::text AND a.action LIKE 'übernehmen:%'
+      WHERE o.event=p.event AND o.target='organization' AND o.kind='organization' AND o.outcome='Geklärt') c) DESC NULLS LAST,
   p.revision DESC, p.event
  LIMIT 1`
 

@@ -106,10 +106,13 @@ function reviewerSheet(rows, names) {
     ];
   });
   const last = lines.length + 1;
+  // Without bookings the total row is row 2, and a sum would refer to itself.
   const total = (j) => {
     let cents = 0;
     for (const line of lines) if (line[j]) cents += Math.round(line[j].v * 100);
-    return { t: "f", f: "SUM(" + column(j) + "2:" + column(j) + Math.max(last, 2) + ")", v: cents / 100, style: 4 };
+    return lines.length
+      ? { t: "f", f: "SUM(" + column(j) + "2:" + column(j) + last + ")", v: cents / 100, style: 4 }
+      : number(0, 4);
   };
   const table = [headers.map((h) => text(h, 3)), ...lines,
     [null, null, null, text(tr("Total"), 3), total(4), total(5), total(6)]];

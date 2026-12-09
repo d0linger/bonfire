@@ -151,6 +151,10 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		if e != nil {
 			return nil, e
 		}
+		// The cashbook may have closed while it was being locked.
+		if d.Closed {
+			return nil, problem{409, "This workspace is closed."}
+		}
 		if err = checkYearSetup(ctx, tx, ledger); err != nil {
 			return nil, err
 		}

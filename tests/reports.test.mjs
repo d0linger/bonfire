@@ -90,6 +90,12 @@ test("a locked, balanced workspace can have an open evidence question and no ind
   assert.ok(report.after.includes("Independent review: not recorded"));
   assert.ok(report.after.includes("Confirm delivery · Sample note 3"));
 });
+test("the reviewer sheet of a journal without bookings totals zero without a formula", async () => {
+  const book = unzipSync(new Uint8Array(await workbook([row("wallet", { Label: "Blue purse" }, "w-1")], { language: "en" }).arrayBuffer()));
+  const sheet = strFromU8(book["xl/worksheets/sheet2.xml"]);
+  assert.ok(!sheet.includes("<f>"), "A total without bookings refers to itself.");
+  assert.match(sheet, /<c r="E2" s="4"><v>0<\/v><\/c>/);
+});
 test("the reviewer sheet lists the journal in euros and German terms, with the CSV's totals", async () => {
   const records = [
     row("wallet", { Label: "Blue purse" }, "w-1"),

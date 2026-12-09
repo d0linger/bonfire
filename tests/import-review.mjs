@@ -21,7 +21,7 @@ const formula = (ref, f, value) => '<c r="' + ref + '"><f>' + f + "</f><v>" + va
 const sheet = (rows) =>
   '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
   rows.map((cells, i) => '<row r="' + (i + 1) + '">' + cells.join("") + "</row>").join("") + "</sheetData></worksheet>";
-const names = ["Zählung", "Kassabuch", "Notizen"];
+const names = ["Zählung", "Kassabuch", "Notizen", "Buchungen Mai"];
 const head = [text("A1", "Datum"), text("B1", "Beschreibung"), text("C1", "Einnahmen"), text("D1", "Ausgaben")];
 const workbook = Buffer.from(zipSync({
   "xl/workbook.xml": strToU8(
@@ -43,6 +43,15 @@ const workbook = Buffer.from(zipSync({
     [text("A5", "31.05."), text("B5", "Kassastand"), num("C5", 16)],
   ])),
   "xl/worksheets/sheet3.xml": strToU8(sheet([head, [text("A2", "04.05."), text("B2", "Practice note " + tag), num("C2", 1)]])),
+  // A sale of leftover stock is no balance, and a few counted notes on a sheet
+  // named as the cashbook leave its bookings to review.
+  "xl/worksheets/sheet4.xml": strToU8(sheet([
+    head,
+    [text("A2", "06.05."), text("B2", "Verkauf Restbestand"), num("C2", 5)],
+    [text("B3", "50 €"), num("C3", 100)],
+    [text("B4", "20 €"), num("C4", 40)],
+    [text("B5", "10 €"), num("C5", 30)],
+  ])),
 }));
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
@@ -127,16 +136,22 @@ try {
   await settled(page);
   assert.match(await page.locator("#importBulk").innerText(), /Skipped deliberately: Private note, no cash movement/);
 
+  await page.locator("[name=importSheet]").selectOption("Buchungen Mai");
+  await page.locator("[name=importStatus]").selectOption("review");
+  await settled(page);
+  assert.deepEqual(await shown(), ["Buchungen Mai!C2"]);
+
   // Counts and balances are no booking and offer no tick.
   await page.locator("[name=importSheet]").selectOption("");
   await page.locator("[name=importStatus]").selectOption("none");
   await settled(page);
-  assert.deepEqual((await shown()).sort(), ["Kassabuch!C5", "Zählung!B2", "Zählung!C2"]);
+  assert.deepEqual((await shown()).sort(),
+    ["Buchungen Mai!C3", "Buchungen Mai!C4", "Buchungen Mai!C5", "Kassabuch!C5", "Zählung!B2", "Zählung!C2"]);
   assert.equal(await page.locator('#importBulk [name="pick"]').count(), 0);
 
   // Reviewing the same file again shows what was imported and skipped.
   await review();
-  assert.match(await page.locator("article").innerText(), /3 imported · 1 skipped · 3 no booking/);
+  assert.match(await page.locator("article").innerText(), /3 imported · 1 skipped · 6 no booking/);
 
   const entries = (await call("online?event=" + ledger.ID, {})).entries;
   const imports = entries.filter((r) => r.ID.startsWith("import:")).map((r) => [r.Kind, r.Data.Amount, r.Data.Fields.cell]).sort();

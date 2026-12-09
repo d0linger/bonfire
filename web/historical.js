@@ -12,14 +12,15 @@ const all = (node, name) => [...node.getElementsByTagNameNS("*", name)];
 const excluded = (text) => /gemeinde|globalbudget/i.test(text);
 const money = /betrag|einnahme|ausgabe|soll|haben|eingang|ausgang/i;
 // Totals, carry-forwards and balances summarise other rows; they are no booking.
-const summarising = /summe|ergebnis|\u00fcbertrag|gesamt|saldo|bestand\b|kassastand|kontostand|\bstand (?:per|am|zum)\b/i;
+const summarising = /summe|ergebnis|\u00fcbertrag|gesamt|saldo|\b(?:kassen|kassa|anfangs|end|schluss|bar|bank|konto|buch|ist|soll)?bestand\b|kassastand|kontostand|\bstand (?:per|am|zum)\b/i;
 // A count of notes and coins lists denominations, such as "50 €" or "0,20".
 const denomination = /^\s*(?:\u20ac\s*)?(?:500|200|100|50|20|10|5|2|1|0[.,](?:50|20|10|05|02|01))(?:[.,]00)?\s*(?:\u20ac|eur|euro|cent|ct)?\s*$/i;
 const counting = /st\u00fcckelung|\bscheine?\b|\bm\u00fcnzen?\b|nominale/i;
 // Settlement and count sheets record how cash was counted, not bookings,
 // unless the sheet is named as the cashbook.
+const cashbookSheet = (name) => /journal|kassabuch|kassenbuch|buchungen/i.test(name);
 const settlementSheet = (name) =>
-  /abrechnung|z\u00e4hlung|zaehlung|kassasturz|st\u00fcckelung/i.test(name) && !/journal|kassabuch|kassenbuch|buchungen/i.test(name);
+  /abrechnung|z\u00e4hlung|zaehlung|kassasturz|st\u00fcckelung/i.test(name) && !cashbookSheet(name);
 const localDate = /^(\d{1,2})\.(\d{1,2})\.(\d{4})?$/;
 function sourceCents(value) {
   if (!/^-?\d+(?:[.,]\d{1,2})?$/.test(value)) return null;
@@ -299,8 +300,9 @@ export async function historyPreview(file, role, year) {
         });
       }
     }
-    // A count or settlement sheet holds no bookings at all.
-    if (settlementSheet(name) || countRows >= 3)
+    // A count or settlement sheet holds no bookings at all; a few counted notes
+    // on a sheet named as the cashbook leave its bookings to review.
+    if (settlementSheet(name) || (countRows >= 3 && !cashbookSheet(name)))
       for (const r of sheetResult)
         if (!r.noBooking && role !== "D8")
           Object.assign(r, { kind: "", blocked: true, noBooking: true, status: "No booking · count or settlement sheet" });

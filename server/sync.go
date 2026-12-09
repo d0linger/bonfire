@@ -685,6 +685,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, fail("This conflict is unknown or has already been resolved.")
 		}
+		// The organization profile names the sender in every workspace's
+		// documents, so only an administrator decides a conflict over it.
+		if o.Kind == "organization" && d.Role != roleAdmin {
+			return nil, problem{403, "Only an administrator changes the organization profile."}
+		}
 		if q.Choice == "übernehmen" {
 			if o.Kind == "original" && q.Last != 0 {
 				return nil, fail("An issued original cannot be changed.")

@@ -46,8 +46,9 @@ try {
   await tab(page, "Record").click();
   await page.getByRole("dialog", { name: "Record" }).waitFor();
   await page.goBack();
-  await page.getByRole("dialog").waitFor({ state: "detached" }).catch(() => {});
-  assert.equal(await page.locator("#entry-dialog[open]").count(), 0, "Back left the dialog open.");
+  // The dialog element stays in the page; Back only closes it.
+  await page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"), null, { timeout: 5000 })
+    .catch(() => assert.fail("Back left the dialog open."));
   await heading(page, "Cashbook");
   assert.match(await hash(page), /^#Journal\//);
 

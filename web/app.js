@@ -2870,7 +2870,7 @@ function importState(r, have) {
 }
 // Rows that need no decision beyond the shared review note.
 const bulkImportable = (r, state) =>
-  state === "review" && !r.formula && !!r.date && r.amount != null &&
+  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null &&
   ["income", "expense"].includes(r.kind) && (importRole !== "Journal" || r.status === "Ready for review");
 // The cashbook sheet of a workbook, or the one with the most rows to review.
 function defaultImportSheet(list) {
@@ -5087,7 +5087,11 @@ async function onlineStart(user) {
     const requested = requestedPlace();
     if (requested) {
       try {
-        if (requested.space) await selectFiscalWorkspace(requested.year, requested.space);
+        // A fiscal year without a single cashbook is named without a workspace.
+        const knownYear =
+          requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year);
+        if (requested.space || (knownYear && requested.year !== selectedYear))
+          await selectFiscalWorkspace(requested.year, requested.space);
         page = destination = requested.page;
       } catch {
         // The workspace is gone or not this account's: the default one stays.
@@ -8145,7 +8149,8 @@ window.addEventListener("popstate", (event) => {
   if (!logged || offlineEnabled || !knownPage(target.page)) return;
   restoringPlace = true;
   action(async () => {
-    if (target.space && (target.space !== s?.event.ID || target.year !== selectedYear))
+    // The fiscal year is restored also where it has no workspace to name.
+    if (target.space !== (s?.event.ID || "") || target.year !== selectedYear)
       await selectFiscalWorkspace(target.year, target.space);
     page = target.page;
     edit = null;
