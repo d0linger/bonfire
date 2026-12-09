@@ -149,4 +149,29 @@ try{
  await assign(second,"10","Keep only the amount supported by the recount");
  await page.getByText(/Linked cashbook receipts\s+€\s*10,00.*Remaining\s+€\s*0,00/).waitFor();
  console.log("PASS two allocations can be unwound through the mobile wallet dialog after a correction leaves both above the new count");
+
+ // Two counted wallets are posted in one step; change and the wallet of an expense start from what is known.
+ const fair=await cashier("events",{Name:"Synthetic two bars",Starts:day,Ends:day,Year:year.ID});
+ const red=randomUUID(), gold=randomUUID();
+ const counted=(id,Phase,Amount)=>make("count:"+createHash("sha256").update(id+"|"+Phase).digest("hex").slice(0,32),"count",{
+   Phase,Amount,Wallet:id,Fields:{countMode:"amount",countScope:"wallet"},
+ });
+ await cashier("online?event="+fair.ID,{Ops:[make(red,"wallet",{Label:"Red wallet"}),make(gold,"wallet",{Label:"Gold wallet"}),
+   counted(red,"Anfang",5000),counted(gold,"Anfang",5000),
+   make(randomUUID(),"supply",{Amount:1000,Account:"Main safe",Wallet:red,To:red}),
+   counted(red,"Ende",9000),counted(gold,"Ende",7500)]});
+ await openPage(page,"Events");await page.locator('[data-space="'+fair.ID+'"]').click();
+ await page.locator('.tabs [data-page="Geldtaschen"]').click();
+ await page.getByRole("button",{name:"Post income of all 2 counted wallets",exact:true}).click();
+ await dialog.getByText("Red wallet · € 30,00").waitFor();
+ await dialog.getByText("Gold wallet · € 25,00").waitFor();
+ await dialog.getByRole("button",{name:"Book new income of € 55,00",exact:true}).click();
+ await dialog.waitFor({state:"hidden"});
+ const posted=(await cashier("online?event="+fair.ID,{})).entries.filter(r=>r.Kind==="income").map(r=>[r.Data.Wallet,r.Data.Amount]).sort();
+ assert.deepEqual(posted,[[gold,2500],[red,3000]].sort());
+ assert.equal(await page.getByRole("button",{name:"Post income of all 2 counted wallets"}).count(),0);
+ await page.locator('[data-wallet-action="supply"]').click();
+ assert.equal(await dialog.locator("[name=Account]").inputValue(),"Main safe");
+ await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+ console.log("PASS all counted wallets posted in one step and the change source prefilled");
 }finally{await browser.close();}

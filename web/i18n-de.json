@@ -2228,5 +2228,10 @@
   "Open contacts": "Kontakte öffnen",
   "Open organization profile": "Organisationsprofil öffnen",
   "Open payments": "Zahlungen öffnen",
-  "Open prices": "Preise öffnen"
+  "Open prices": "Preise öffnen",
+  "Post income of all {} counted wallets": "Einnahmen aller {} gezählten Geldtaschen buchen",
+  "Post income of all counted wallets": "Einnahmen aller gezählten Geldtaschen buchen",
+  "The counts changed. Review the settlement again.": "Die Zählungen haben sich geändert. Bitte die Abrechnung erneut prüfen.",
+  "Use an existing cashbook receipt for a wallet whose takings were already booked.": "Für eine Geldtasche, deren Einnahmen schon gebucht sind, eine vorhandene Kassenbuch-Einnahme zuordnen.",
+  "Usual card provider": "Üblicher Kartenanbieter"
 }

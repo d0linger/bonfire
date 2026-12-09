@@ -528,6 +528,16 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0) {
   } else append(k, target, base, d);
   await commit(next);
 }
+// New entries go to the server together, in as few requests as its limit allows.
+async function queueBatch(list) {
+  canWrite();
+  for (let start = 0; start < list.length; start += 255) {
+    const next = structuredClone(s);
+    for (const [Kind, Data, Target] of list.slice(start, start + 255))
+      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base: 0, Data });
+    await commit(next);
+  }
+}
 // Reviewed import rows go to the server together, in as few requests as its
 // limit allows; the archived file comes first. A row another workspace
 // already holds comes back as a conflict and is reported.
@@ -560,12 +570,7 @@ async function importRows(list, account, reason) {
         dateOrigin: r.yearOrigin || "Source date",
       },
     }, importTarget(r)]);
-  for (let start = 0; start < pending.length; start += 255) {
-    const next = structuredClone(s);
-    for (const [Kind, Data, Target] of pending.slice(start, start + 255))
-      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base: 0, Data });
-    await commit(next);
-  }
+  await queueBatch(pending);
   const have = new Set(rows().map((x) => x.ID)),
     done = list.filter(({ r }) => have.has(importTarget(r))).length;
   importReport = done + " of " + list.length + " rows imported." +
@@ -1378,7 +1383,8 @@ function formFields(k, countPhase = "") {
       walletTopUp ? "Receiving wallet" : "Wallet",
       ["wallet"],
     );
-    if (simpleBooking) extra += wallet;
+    // In an event the wallet decides which cash a booking moves, so it stays in view.
+    if (simpleBooking && s.event.General) extra += wallet;
     else f += wallet;
     if (k === "count" && countPhase === "Anfang")
       f += '<p class="catalog-hint" hidden aria-live="polite"></p>';
@@ -1416,7 +1422,8 @@ function formFields(k, countPhase = "") {
       field("field_bank", "Bank") +
       field("field_legal", "Approved invoice text") +
       field("field_purpose", "Closing line of letters") +
-      field("field_donationLegal", "Approved donation text");
+      field("field_donationLegal", "Approved donation text") +
+      field("field_cardProvider", "Usual card provider");
   if (k === "contact")
     f +=
       field("field_salutation", "Letter salutation (optional)") +
@@ -1426,11 +1433,11 @@ function formFields(k, countPhase = "") {
         ? field("field_birth", "Date of birth for donation reporting", "date")
         : "");
   if (["card", "fee", "payout", "cashback"].includes(k))
-    f += field(
-      "field_provider",
+    f += label(
       "Card provider / settlement group",
-      "text",
-      true,
+      '<input name="field_provider" required list="card-providers" maxlength="200"><datalist id="card-providers">' +
+        knownProviders().map((v) => option(v, v, true)).join("") +
+        "</datalist>",
     );
   if (k === "presale")
     f +=
@@ -1786,6 +1793,18 @@ function inspectBooking(trigger) {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
   });
 }
+// Wallets whose takings are counted and not yet posted, with the income each
+// would book. A correction of income posted before stays with its own wallet.
+function unpostedSettlements(entries) {
+  return entries
+    .filter((r) => r.Kind === "wallet")
+    .map((wallet) => {
+      const state = cashSettlement(entries, wallet.ID),
+        end = entries.find((r) => r.Kind === "count" && r.Data.Phase === "Ende" && r.Data.Wallet === wallet.ID);
+      return { wallet, state, end, amount: state.countedCash == null ? null : state.countedCash - state.linked };
+    })
+    .filter(({ state, end, amount }) => end && !state.posted && amount > 0);
+}
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende");
   function actionRow(wallet) {
@@ -1803,12 +1822,14 @@ function walletSettlementSummary(entries) {
       eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
     return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+link+post+'</div></section>';
   }
+  const wallets = entries.filter((r) => r.Kind === "wallet");
+  const ready = pooled ? [] : unpostedSettlements(entries);
   const actions = pooled
     ? actionRow(null)
-    : entries
-        .filter((r) => r.Kind === "wallet")
-        .map(actionRow)
-        .join("");
+    : (ready.length > 1 && writableWorkspace()
+        ? '<div class="actions"><button type="button" class="strong" data-act="settleAll" aria-haspopup="dialog">Post income of all ' +
+          ready.length + " counted wallets</button></div>"
+        : "") + wallets.map(actionRow).join("");
   return walletTable(entries, actions);
 }
 function records() {
@@ -2359,8 +2380,30 @@ function openRecord(trigger, item = null) {
       addYearCarryChoice(entryDialog.querySelector("#record"));
     fields.amount.focus();
   }
-  if (!item && kind === "actual") suggestActual(record);
+  if (!item) suggestDefaults(record);
   recordBaseline = recordValues(record);
+}
+// The card providers this workspace has used, the most recent first.
+function knownProviders() {
+  const seen = recent(rows())
+    .filter((r) => ["card", "fee", "payout", "cashback"].includes(r.Kind))
+    .map((r) => r.Data.Fields?.provider?.trim())
+    .filter(Boolean);
+  return [...new Set(seen)];
+}
+const recent = (list) =>
+  [...list].sort((a, b) =>
+    (b.Data.Date || "").localeCompare(a.Data.Date || "") || (Number(b.Data.PostingOrder) || 0) - (Number(a.Data.PostingOrder) || 0));
+// A new entry starts from what was entered last time: the card provider, else
+// the organization's usual one, and the source change was last taken from.
+function suggestDefaults(form) {
+  const fields = form.elements;
+  if (fields.field_provider && !fields.field_provider.value)
+    fields.field_provider.value =
+      knownProviders()[0] || rows().find((r) => r.Kind === "organization")?.Data.Fields?.cardProvider || "";
+  if (kind === "supply" && fields.Account?.type === "text" && !fields.Account.value)
+    fields.Account.value = recent(rows()).find((r) => r.Kind === "supply" && r.Data.Account)?.Data.Account || "";
+  if (kind === "actual") suggestActual(form);
 }
 // A new observed balance starts from what the closing counts found. It is a
 // suggestion only: the person checks it against the cash and saves it.
@@ -5783,6 +5826,28 @@ async function submit(f) {
     await api("events/wallet-links",{...body,Request:f.request});
     await sync();
   }
+  if (id === "settle-all") {
+    canWrite();
+    if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
+    const ready = unpostedSettlements(rows());
+    if (JSON.stringify(ready.map(({ wallet, amount }) => [wallet.ID, amount])) !== f.dataset.plan)
+      throw Error("The counts changed. Review the settlement again.");
+    await queueBatch(ready.map(({ wallet, state, end, amount }) => [
+      "income",
+      {
+        Label: "Bar settlement " + wallet.Data.Label,
+        Date: end.Data.Date,
+        Account: wallet.ID,
+        Wallet: wallet.ID,
+        Bar: wallet.Data.Bar || "",
+        Amount: amount,
+        Method: "Bar",
+        Reference: "wallet-settlement",
+        Note: "",
+      },
+      state.target,
+    ]));
+  }
   if (id === "pooled-settlement") {
     canWrite();
     if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
@@ -6825,7 +6890,7 @@ document.addEventListener("change", (e) => {
           ![...input.options].some((option) => !option.disabled && option.value === value)) continue;
       input.value = value;
     }
-    if (kind === "actual") suggestActual(current);
+    suggestDefaults(current);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
   }
@@ -7478,6 +7543,22 @@ document.addEventListener("click", (e) => {
       case "library":
         await libraryDialog(b);
         return;
+      case "settleAll": {
+        canWrite();
+        const ready = unpostedSettlements(rows());
+        if (ready.length < 2) throw Error("Review the counts first.");
+        const total = ready.reduce((n, item) => n + item.amount, 0);
+        openEditor(b, "Post income of all counted wallets",
+          "<p>" + named(s.event) + "</p><ul>" + ready.map(({ wallet, state, amount }) =>
+            "<li>" + own(wallet.Data.Label) + " · " + esc(eur(amount)) +
+            (state.closing?.Status === "Bestätigt" ? "" : " · " + esc("Closing count has not been confirmed")) + "</li>").join("") +
+          "</ul><p>Use an existing cashbook receipt for a wallet whose takings were already booked.</p>" +
+          form("settle-all", "", "Book new income of " + eur(total), button("cancel", "Cancel", true)));
+        const f = entryDialog.querySelector("form");
+        f.dataset.event = s.event.ID;
+        f.dataset.plan = JSON.stringify(ready.map(({ wallet, amount }) => [wallet.ID, amount]));
+        return;
+      }
       case "yearBalances":
         await openBalances(b);
         return;
