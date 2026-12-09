@@ -102,6 +102,7 @@ import {
 } from "./documents.js";
 import { sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
+import { interfaceLanguage } from "./document-text.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
 const article = document.querySelector("article"),
@@ -3303,7 +3304,7 @@ async function exportDocument(vals, workspace = "") {
           ID: crypto.randomUUID(), Target: target, Kind: "original",
           Data: {
             Label: "Issue original", Date: today(), Number: number,
-            Reference: vals.subject, Fields: fields, Note: JSON.stringify({ profile: profileID(i) }),
+            Reference: vals.subject, Fields: fields, Note: JSON.stringify({ profile: profileID(i), language: interfaceLanguage() }),
           },
         }],
       });

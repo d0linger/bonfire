@@ -17,6 +17,8 @@ import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, 
 import { letterTables } from "./letter.js";
 import { closure } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
+import { documentDate, tr } from "./document-text.js";
+import { verbatim } from "./i18n.js";
 const mm = (v) => Math.round((v * 1440) / 25.4);
 export function tablesFor(i, s, rows, subject, opts) {
   const row = rows.find((r) => r.ID === subject),
@@ -35,7 +37,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     );
     const blocks = [...new Set(prices.map((r) => r.Data.Category))].map(
       (category) => ({
-        headers: [priceCategoryLabel(category), "Unit", "Price"],
+        headers: [priceCategoryLabel(category), "Unit", "Price"].map(tr),
         widths: [s.width - 105, 37, 38],
         rows: prices
           .filter((r) => r.Data.Category === category)
@@ -58,17 +60,19 @@ export function tablesFor(i, s, rows, subject, opts) {
         contact?.Label,
         ...(contact?.Address || "").split(/\r?\n/),
       ].filter(Boolean),
-      meta: [s.date],
-      intro: contact?.Fields?.salutation || "Dear supporter,",
+      meta: [documentDate(s.date)],
+      intro: contact?.Fields?.salutation || tr("Dear supporter,"),
       blocks: [],
       after: [
         s.note ||
-          "Thank you for your support " +
-            (v.Amount != null ? "of " + eur(v.Amount) : "") +
-            " at " +
-            s.event +
-            ". Your donation supports the work of our fire brigade.",
-        "Yours sincerely",
+          tr(
+            (v.Amount != null
+              ? "Thank you for your support of " + eur(v.Amount) + " at "
+              : "Thank you for your support at ") +
+              verbatim(s.event) +
+              ". Your donation supports the work of our fire brigade.",
+          ),
+        tr("Yours sincerely"),
         s.organization,
       ],
     };
@@ -88,14 +92,14 @@ export function tablesFor(i, s, rows, subject, opts) {
     const qty = (c, obj) => (obj?.Pieces ? String(obj.Pieces[c] ?? 0) : "");
     return {
       intro: row
-        ? (pooled ? "All wallets · " : "") +
-          financialLabel(v.Phase) +
+        ? (pooled ? tr("All wallets") + " · " : "") +
+          tr(financialLabel(v.Phase)) +
           " · " +
-          (financialLabel(v.Status) || "Unconfirmed")
-        : "Blank cash count",
+          tr(financialLabel(v.Status) || "Unconfirmed")
+        : tr("Blank cash count"),
       blocks: [
         {
-          headers: ["Denomination", "Planned", "Opening", "Closing", "Closing value", "Note"],
+          headers: ["Denomination", "Planned", "Opening", "Closing", "Closing value", "Note"].map(tr),
           widths: [30, 25, 30, 25, 30, 40],
           rows: denom.map((c) => [
             eur(c),
@@ -109,14 +113,14 @@ export function tablesFor(i, s, rows, subject, opts) {
       ],
       after: [
         row
-          ? "Counted total: " + eur(v.Amount)
-          : "Wallet: ____________________",
-        "Counted by: ____________________     Checked by: ____________________",
+          ? tr("Counted total") + ": " + eur(v.Amount)
+          : tr("Wallet") + ": ____________________",
+        tr("Counted by") + ": ____________________     " + tr("Checked by") + ": ____________________",
         v.Status === "Bestätigt"
-          ? "Confirmed: " +
+          ? tr("Confirmed") + ": " +
             v.Fields?.confirmedBy +
             " · " +
-            v.Fields?.confirmedAt
+            documentDate(v.Fields?.confirmedAt)
           : "",
       ].filter(Boolean),
     };
@@ -134,7 +138,7 @@ export function tablesFor(i, s, rows, subject, opts) {
       if (!sheet.length) {
         const common = eventStatementSummary(list.filter((r) => !r.Data.Bar && r.Kind !== "assigned"));
         detail.push([
-          "Shared costs",
+          tr("Shared costs"),
           eur(common.receipts),
           eur(common.costs),
           eur(common.result),
@@ -143,16 +147,16 @@ export function tablesFor(i, s, rows, subject, opts) {
       const assigned = list.filter((r) => r.Kind === "assigned");
       if (assigned.length) {
         const x = eventStatementSummary(assigned);
-        detail.push(["From the cashbook", eur(x.receipts), eur(x.costs), eur(x.result)]);
+        detail.push([tr("From the cashbook"), eur(x.receipts), eur(x.costs), eur(x.result)]);
       }
       // An event without bookings has the result its settlement sheet states.
       if (sheet.length) {
         const x = eventStatementSummary(sheet);
-        detail.push(["According to the settlement sheet", eur(x.receipts), eur(x.costs), eur(x.result)]);
+        detail.push([tr("According to the settlement sheet"), eur(x.receipts), eur(x.costs), eur(x.result)]);
       }
     }
     detail.push([
-      bar ? "Direct surplus" : "Whole event",
+      tr(bar ? "Direct surplus" : "Whole event"),
       eur(all.receipts),
       eur(all.costs),
       eur(all.result),
@@ -161,51 +165,51 @@ export function tablesFor(i, s, rows, subject, opts) {
       intro: bar ? bar.Data.Label : s.event,
       blocks: [
         {
-          headers: ["Area", "Receipts", "Costs", "Result"],
+          headers: ["Area", "Receipts", "Costs", "Result"].map(tr),
           widths: [54, 42, 42, 42],
           rows: detail,
         },
       ],
       after: [
-        "Cash surplus: " + eur(all.ear),
-        "Outstanding reimbursements: " + eur(all.outstanding),
+        tr("Cash surplus") + ": " + eur(all.ear),
+        tr("Outstanding reimbursements") + ": " + eur(all.outstanding),
       ],
     };
   }
   if (i === 9) {
     const result = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To)["report.closing"];
     const balances = result.account_lines || [{
-      label: "Total balance", theoretical_cents: result.book_balance_cents,
+      label: tr("Total balance"), theoretical_cents: result.book_balance_cents,
       actual_cents: result.actual_closing_cents, difference_cents: result.difference_cents,
     }];
     const questions = list.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
     const files = list.filter(r => ["attachment", "original"].includes(r.Kind));
     const complete = files.filter(r => r.Kind === "attachment" ? attachmentAvailable(r.Data) && !r.Data.uploadPending : r.Data.PDF && r.Data.DOCX);
     return {
-      intro: [opts.workspaceName || s.event, period?.Data.Label, period?.Data.Date || opts.starts, period?.Data.To || opts.ends].filter(Boolean).join(" · "),
+      intro: [opts.workspaceName || s.event, period?.Data.Label, documentDate(period?.Data.Date || opts.starts), documentDate(period?.Data.To || opts.ends)].filter(Boolean).join(" · "),
       blocks: [{
-        headers: ["Balance", "Expected", "Actual", "Difference"], widths: [60, 38, 38, 38],
+        headers: ["Balance", "Expected", "Actual", "Difference"].map(tr), widths: [60, 38, 38, 38],
         rows: balances.map(b => [b.label, eur(b.theoretical_cents), eur(b.actual_cents), eur(b.difference_cents)]),
       }],
       after: [
-        opts.closed ? "Workspace closed" : "Provisional statement",
-        "Independent review: not recorded",
-        "Registered documents with complete files: " + complete.length + " / " + files.length,
-        "Open source questions in scope: " + questions.length,
+        tr(opts.closed ? "Workspace closed" : "Provisional statement"),
+        tr("Independent review: not recorded"),
+        tr("Registered documents with complete files") + ": " + complete.length + " / " + files.length,
+        tr("Open source questions in scope") + ": " + questions.length,
         ...questions.map(r => r.Data.Label + " · " + r.Data.Reference),
-        "Unresolved conflicts: " + opts.conflicts,
-        "Devices awaiting confirmation: " + (opts.pending ?? "Unknown"),
+        tr("Unresolved conflicts") + ": " + opts.conflicts,
+        tr("Devices awaiting confirmation") + ": " + (opts.pending ?? tr("Unknown")),
       ],
     };
   }
   if (i === 10) {
     const dates = [period?.Data.Date || opts.starts, period?.Data.To || opts.ends]
-      .filter(Boolean).join(" – ");
+      .filter(Boolean).map((day) => documentDate(day)).join(" – ");
     return {
       intro: [opts.workspaceName || s.event, period?.Data.Label, dates].filter(Boolean).join(" · "),
       blocks: [
         {
-          headers: ["Date", "Type", "Description", "Payment method", "Amount"],
+          headers: ["Date", "Type", "Description", "Payment method", "Amount"].map(tr),
           widths: [30, 46, 118, 44, 35],
           rows: list
             .filter((r) =>
@@ -228,28 +232,30 @@ export function tablesFor(i, s, rows, subject, opts) {
             )
             .sort((a, b) => (a.Data.Date || "").localeCompare(b.Data.Date || ""))
             .map((r) => [
-              r.Data.Date,
-              types[r.Kind],
+              documentDate(r.Data.Date),
+              tr(types[r.Kind]),
               // A cashbook booking names the event it is assigned to.
-              r.Data.Label + (opts.assignments?.[r.ID]?.Name ? " · Event: " + opts.assignments[r.ID].Name : ""),
-              financialLabel(r.Data.Method) || "",
+              r.Data.Label + (opts.assignments?.[r.ID]?.Name ? " · " + tr("Event") + ": " + opts.assignments[r.ID].Name : ""),
+              tr(financialLabel(r.Data.Method) || ""),
               eur(r.Data.Amount),
             ]),
         },
         {
-          headers: ["Document", "Allocation", "Availability"],
+          headers: ["Document", "Allocation", "Availability"].map(tr),
           widths: [110, 90, 73],
           rows: list
             .filter((r) => r.Kind === "attachment")
             .map((r) => [
               r.Data.Filename || r.Data.Label,
               rows.find((x) => x.ID === r.Data.Reference)?.Data.Label ||
-                "Outstanding",
-              r.Data.uploadPending
-                ? "Local file, upload pending"
-                : r.Data.File
-                  ? "Available locally"
-                  : r.Data.FileAvailable ? "File available" : "Metadata available, file pending",
+                tr("Outstanding"),
+              tr(
+                r.Data.uploadPending
+                  ? "Local file, upload pending"
+                  : r.Data.File
+                    ? "Available locally"
+                    : r.Data.FileAvailable ? "File available" : "Metadata available, file pending",
+              ),
             ]),
         },
       ],
@@ -362,7 +368,7 @@ export async function renderTables(s) {
     flow(s.organization, 10);
     flow(s.title, 16, true);
     flow(spec.intro, 11);
-    flow(s.date + " · " + s.status, 9);
+    flow(documentDate(s.date, s.language) + " · " + s.status, 9);
     y += 4;
   }
   for (const block of spec.blocks) {

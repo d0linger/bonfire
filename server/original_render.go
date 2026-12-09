@@ -17,9 +17,14 @@ var originalRenderSlots = make(chan struct{}, maxSimultaneousOriginals)
 
 // Build the print model from the locked workspace, never from client file bytes.
 func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, subject data, previous *int64) (data, error) {
-	var selected struct{ Profile string }
+	// The language the original is written in is the one its preview was shown
+	// in; an original requested without one is German, like its letters.
+	var selected struct{ Profile, Language string }
 	if err := json.Unmarshal([]byte(requested.Note), &selected); err != nil {
 		return data{}, fail("Select an approved document profile.")
+	}
+	if selected.Language != "en" {
+		selected.Language = "de"
 	}
 	result := requested
 	if (selected.Profile == "donation_lfk_a6" || selected.Profile == "donation_confirmation_a4") && !d.Donor {
@@ -64,6 +69,7 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 		"profile": selected.Profile, "event": workspace, "rows": printRows,
 		"subject": requested.Reference, "number": requested.Number, "device": d.ID,
 		"user": d.User, "previous": previous, "reason": requested.Fields["reason"], "donorAccess": d.Donor,
+		"language": selected.Language,
 	})
 	if err != nil {
 		return data{}, err

@@ -3,7 +3,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/domain.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs tests/office-bounds.test.mjs tests/evidence.test.mjs tests/i18n.test.mjs tests/documents-page.test.mjs tests/init-env.test.mjs tests/documented-balances.test.mjs tests/letters.test.mjs tests/event-bookings.test.mjs",
+    "test": "node --test tests/domain.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs tests/office-bounds.test.mjs tests/evidence.test.mjs tests/i18n.test.mjs tests/documents-page.test.mjs tests/init-env.test.mjs tests/documented-balances.test.mjs tests/letters.test.mjs tests/event-bookings.test.mjs tests/document-language.test.mjs",
     "lint": "eslint web/*.js tests/*.mjs ops/*.mjs build.mjs eslint.config.mjs --max-warnings=0"
   },
   "dependencies": {

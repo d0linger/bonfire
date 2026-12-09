@@ -49,8 +49,8 @@ export async function guestSheets(s) {
           .at(-1)
           .push({
             name: block.headers[0],
-            unit: "Unit",
-            price: "Price",
+            unit: block.headers[1],
+            price: block.headers[2],
             bold: true,
           });
       heading = false;

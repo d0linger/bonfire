@@ -32,11 +32,14 @@ const months = {
   Nov: "Nov.",
   Dec: "Dez.",
 };
+// Calendar dates are written as 13/06/2040; German reads 13.06.2040.
 const dated = (text) =>
-  text.replace(
-    /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g,
-    (match, day, month, year) => day + ". " + months[month] + " " + year,
-  );
+  text
+    .replace(
+      /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g,
+      (match, day, month, year) => day + ". " + months[month] + " " + year,
+    )
+    .replace(/\b(\d{2})\/(\d{2})\/(\d{4})\b/g, "$1.$2.$3");
 
 const sharedWord = /^(?:Event|Version|Revision) \{\}$/;
 
@@ -131,7 +134,8 @@ export function createTranslator(dictionary) {
   }
 
   function worded(text) {
-    if (!/\p{L}/u.test(text)) return text;
+    // Without words only a date can need rewriting.
+    if (!/\p{L}/u.test(text)) return dated(text);
     const cached = cache.get(text);
     if (cached !== undefined) return cached;
     // "·" joins independent statements, each of which is translated alone.
