@@ -5721,11 +5721,12 @@ function show() {
     api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(async issues => {
       if (!checks.isConnected) return;
       // The server checks the records as they are now and names the postings
-      // after the observed balance it found. Where the records loaded here name
-      // others, they are loaded once more and the page is drawn again, so the
-      // list, the table and the verdict speak about the same records.
+      // after the observed balance it found, each with its revision. Where the
+      // records loaded here name others, or other revisions of them, they are
+      // loaded once more and the page is drawn again, so the list, the table
+      // and the verdict speak about the same records.
       const named = issues.flatMap((issue) => issue.Postings || []).sort().join(" ");
-      const listed = latePostings(rows(), event.Accounts).map((l) => l.row.ID).sort().join(" ");
+      const listed = latePostings(rows(), event.Accounts).map((l) => l.row.ID + ":" + l.row.Revision).sort().join(" ");
       const reload = event.ID + " " + named + " " + rows().length;
       if (named !== listed && closingReload !== reload && issues.some((issue) => afterObserved.includes(issue.Message))) {
         closingReload = reload;

@@ -1022,7 +1022,8 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 
 // latePostingIDs names the postings an observed balance no longer covers, by
 // the rule checkBalance applies: dated after it, or recorded after it was
-// confirmed. The web's latePostings follows the same rule.
+// confirmed. The web's latePostings follows the same rule. Each is named with
+// its revision, so a posting corrected meanwhile is named anew.
 func latePostingIDs(entries []row, accounts bool) []string {
 	observed := map[string]data{}
 	for _, r := range entries {
@@ -1059,7 +1060,7 @@ func latePostingIDs(entries []row, accounts bool) []string {
 				continue
 			}
 			if v.Date > balance.Date || v.BalanceOrder <= 0 || v.BalanceOrder >= balance.BalanceOrder {
-				late = append(late, r.ID)
+				late = append(late, fmt.Sprintf("%s:%d", r.ID, r.Revision))
 				break
 			}
 		}

@@ -12,8 +12,8 @@ import (
 
 type closingIssue struct {
 	Area, Message string
-	// Postings names the postings an observed balance no longer covers, so the
-	// checklist lists the ones this check found.
+	// Postings names the postings an observed balance no longer covers, each
+	// as ID:revision, so the checklist lists the ones this check found.
 	Postings []string `json:",omitempty"`
 }
 
