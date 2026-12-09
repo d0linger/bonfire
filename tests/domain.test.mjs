@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fiscalRange } from "../web/fiscal-picker.js";
 import {
+  visible,
   cents,
   bookingDate,
   totalPieces,
@@ -273,4 +274,28 @@ test("historical cash on a boundary date needs a known posting order", () => {
     rows[3].Data.Date="2026-05-02";
     assert.equal(pooledRevenue(rows),-100);
   }
+});
+
+test("the organization profile shown is the installation's, based on the workspace's own revision", () => {
+  const own = { ID: "organization", Kind: "organization", Revision: 2, Device: "d", Data: { Label: "Older name" } };
+  const installation = { Label: "Synthetic brigade", Address: "Fixture Street 1" };
+  const shown = visible({ entries: [own], ops: [], organization: installation, organizationVersion: "other:5" });
+  const profile = shown.find((r) => r.Kind === "organization");
+  assert.deepEqual(profile.Data, installation);
+  assert.equal(profile.Revision, 2);
+  assert.equal(profile.Version, "other:5");
+  // A workspace without a profile of its own changes it from revision 0.
+  const fresh = visible({ entries: [], ops: [], organization: installation, organizationVersion: "other:5" });
+  assert.equal(fresh.find((r) => r.Kind === "organization").Revision, 0);
+  // A change waiting in this workspace is newer than the one the server sent.
+  const pending = visible({
+    entries: [own],
+    ops: [{ Kind: "organization", Target: "organization", Base: 2, Data: { Label: "New name" } }],
+    organization: installation,
+    organizationVersion: "other:5",
+    device: "d",
+  });
+  assert.equal(pending.find((r) => r.Kind === "organization").Data.Label, "New name");
+  // Without an installation profile the workspace shows its own.
+  assert.equal(visible({ entries: [own], ops: [] }).find((r) => r.Kind === "organization").Data.Label, "Older name");
 });

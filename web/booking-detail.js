@@ -29,7 +29,8 @@ export function sourceDetails(row, entries) {
 }
 
 // assigned: the event a booking of the general cashbook is assigned to.
-export function bookingDetail(row, entries, event, workspace, assigned) {
+// canAttach: whether a receipt can be attached to the booking here.
+export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -70,5 +71,7 @@ export function bookingDetail(row, entries, event, workspace, assigned) {
     (v.Note && (!isImportedBooking(row) || row.Revision > 1) ? said(row.Revision > 1 ? "Correction reason" : "Note", v.Note) : "") +
     "</dl>" + sourceDetails(row, entries) +
     (hasEventAllocations ? '<section><h3>Event allocations</h3><div data-receipt-links role="status">Loading…</div></section>' : "") +
-    "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : "<p>No linked documents.</p>") + "</section>";
+    "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : "<p>No linked documents.</p>") +
+    (canAttach ? '<div class="actions"><button type="button" class="secondary" data-attach-to="' + esc(row.ID) + '" aria-haspopup="dialog">Attach receipt</button></div>' : "") +
+    "</section>";
 }

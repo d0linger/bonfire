@@ -8,6 +8,7 @@ import { onlineClient } from "./local-api.mjs";
 import { openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 import { eur } from "../web/domain.js";
+import { journalNumbers } from "../web/exchange.js";
 
 const origin = disposableURL(), day = "2853-08-15", call = await onlineClient();
 const year = (await call("years")).find((y) => y.Starts === day) ||
@@ -22,8 +23,8 @@ const journal = op("import-source", "source:" + source, { Label: "Synthetic jour
 const imported = (Kind, position, Label, Amount) => op(Kind, "import:" + source + ":" + position, {
   Label, Amount, Method: "Bar", Reference: "source:" + source, Note: "Synthetic import", Fields: { sheet: "Journal", cell: String(position) },
 });
-// Journal positions 12, 112 and 7; the last names a 12 in its description.
-// The run's own word keeps a repeated run on the same installation apart.
+// Source rows 12, 112 and 7; the last names a 12 in its description. The
+// run's own word keeps a repeated run on the same installation apart.
 const run = "Run" + randomUUID().slice(0, 8);
 const takings = imported("income", 12, "Synthetic takings " + run, 40000);
 const band = imported("expense", 112, "Synthetic band " + run, 15000);
@@ -35,6 +36,8 @@ const booked = async () => {
   return JSON.stringify(entries.filter((r) => r.ID.includes(source)).map((r) => [r.ID, r.Revision, r.Data]).sort());
 };
 const before = await booked();
+// The journal number of the takings, as the reviewer's sheet gives it.
+const takingsNumber = String(journalNumbers((await call(cashbook, {})).entries).find(({ row }) => row.ID === takings.Target).number);
 const totals = async () => {
   const listed = (await call("events?overview=1&year=" + year.ID)).find((e) => e.ID === fair.ID);
   return [listed.ReceiptsCents, listed.PaidCents];
@@ -64,15 +67,17 @@ try {
   const cleanup = page.locator('[data-event-cleanup="' + fair.ID + '"]');
   assert.equal(await cleanup.count(), 1);
 
-  // A bare number finds that journal position only; what was ticked stays
-  // ticked while the search changes.
+  // A bare number finds that journal number only, and the list shows it;
+  // what was ticked stays ticked while the search changes.
   await panel.getByRole("button", { name: "Assign cashbook bookings" }).click();
   const dialog = page.getByRole("dialog", { name: "Assign cashbook bookings" });
   const choices = dialog.locator(".assign-row");
   const search = dialog.getByLabel("Journal number, description, date or reference");
-  await search.fill("12");
+  await search.fill(takingsNumber);
   await choices.filter({ hasText: "Synthetic takings" }).waitFor();
   await page.waitForFunction(() => document.querySelectorAll("#entry-dialog .assign-row").length === 1);
+  const offered = await choices.first().innerText();
+  assert.ok(offered.includes("No. " + takingsNumber + " ·") && !offered.includes("source:"), offered);
   await choices.filter({ hasText: "Synthetic takings" }).getByRole("checkbox").check();
   await search.fill(run);
   await page.waitForFunction(() => document.querySelectorAll("#entry-dialog .assign-row").length === 3);

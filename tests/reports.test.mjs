@@ -6,11 +6,12 @@ import schemas from "../web/variants.json" with { type: "json" };
 import { closure, exportContext, invoiceReference } from "../web/context.js";
 import { denominationNeeds, eur, summary } from "../web/domain.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
-import { closingChecklist, closingVerdict } from "../web/closing.js";
+import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.js";
+import { closingCountTotal, latePostings, untracedObservation } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
-import { tablesFor } from "../web/layouts.js";
-import { evidence } from "../web/exchange.js";
+import { renderTables, tablesFor } from "../web/layouts.js";
+import { csv, evidence, journalNumbers, plainName, workbook } from "../web/exchange.js";
 import { unzipSync, strFromU8 } from "fflate";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data });
 test("January overview uses the closing balance and excludes accounts opened in February", () => {
@@ -58,6 +59,12 @@ test("the cashbook result reads as a shortfall when expenses exceed income", () 
     const html = overview(year, records, 0, 0, true, false);
     assert.ok(html.includes('<div class="kpi ' + colour + '"><span>' + label + "</span><strong>" + eur(500 - expense) + "</strong><small>Income less expenses</small>"));
   }
+  // Costs before the first income are no shortfall yet.
+  const early = overview(year, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")], 0, 0, true, false);
+  assert.ok(early.includes('<div class="kpi result"><span>Result so far</span><strong>' + eur(-700) + "</strong>"));
+  // A closed workspace is judged as it stands.
+  const closed = overview({ ...year, Closed: true }, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")], 0, 0, true, false);
+  assert.ok(closed.includes('<div class="kpi negative"><span>Shortfall</span><strong>' + eur(-700) + "</strong>"));
 });
 
 test("a locked, balanced workspace can have an open evidence question and no independent approval", async () => {
@@ -78,11 +85,76 @@ test("a locked, balanced workspace can have an open evidence question and no ind
   assert.equal(manifest.independentReview, "not_recorded");
   assert.equal(manifest.freigegeben, false);
   assert.equal(manifest.sourceQuestions[0].source, "Sample note 3");
-  const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true});
+  const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true, closingNote: "Agreed with the reviewers"});
+  assert.ok(report.after.includes("Closing note: Agreed with the reviewers"));
   assert.ok(report.after.includes("Independent review: not recorded"));
   assert.ok(report.after.includes("Confirm delivery · Sample note 3"));
 });
-test("journal exports identify the workspace and place early bookings first", () => {
+test("a period's bookings keep the numbers they have in the whole journal", async () => {
+  const january = row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection" }, "in-1");
+  const february = row("expense", { Date: "2042-02-08", Amount: 520, Label: "Supplies" }, "out-1");
+  assert.deepEqual(journalNumbers([february], [january, february]).map(({ row: r, number }) => [r.ID, number]), [["out-1", 2]]);
+  assert.deepEqual(journalNumbers([february]).map(({ number }) => number), [1]);
+  const book = unzipSync(new Uint8Array(await workbook([february], { language: "en", numbering: [january, february] }).arrayBuffer()));
+  assert.match(strFromU8(book["xl/worksheets/sheet2.xml"]), /<c r="A2"[^>]*><v>2<\/v><\/c>/);
+});
+test("the reviewer sheet of a journal without bookings totals zero without a formula", async () => {
+  const book = unzipSync(new Uint8Array(await workbook([row("wallet", { Label: "Blue purse" }, "w-1")], { language: "en" }).arrayBuffer()));
+  const sheet = strFromU8(book["xl/worksheets/sheet2.xml"]);
+  assert.ok(!sheet.includes("<f>"), "A total without bookings refers to itself.");
+  assert.match(sheet, /<c r="E2" s="4"><v>0<\/v><\/c>/);
+});
+test("the reviewer sheet lists the journal in euros and German terms, with the CSV's totals", async () => {
+  const records = [
+    row("wallet", { Label: "Blue purse" }, "w-1"),
+    row("expense", { Date: "2042-07-08", Amount: 520, Label: "Supplies", Wallet: "w-1", Method: "Bar", Note: "Receipt kept" }, "out-1"),
+    row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection", Method: "Überweisung" }, "in-1"),
+    row("count", { Date: "2042-07-08", Amount: 9000, Label: "Closing count", Phase: "Ende", Wallet: "w-1" }, "count-1"),
+    row("attachment", { Date: "2042-07-08", Label: "Receipt", Filename: "till/receipt 7.pdf", Reference: "out-1", File: btoa("%PDF-1.4 synthetic") }, "att-1"),
+  ];
+  const book = unzipSync(new Uint8Array(await workbook(records, { language: "de" }).arrayBuffer()));
+  assert.match(strFromU8(book["xl/workbook.xml"]), /<sheet name="Journal" sheetId="1" r:id="s1"\/><sheet name="Prüferansicht"/);
+  const sheet = strFromU8(book["xl/worksheets/sheet2.xml"]);
+  const lines = [...sheet.matchAll(/<row r="(\d+)">(.*?)<\/row>/g)].map(([, , cells]) =>
+    Object.fromEntries([...cells.matchAll(/<c r="([A-Z])\d+"[^>]*>(?:<is><t>(.*?)<\/t><\/is>|(?:<f>.*?<\/f>)?<v>(.*?)<\/v>)<\/c>/g)]
+      .map(([, col, text, value]) => [col, text ?? Number(value)])));
+  assert.deepEqual([lines[0].A, lines[0].B, lines[0].E, lines[0].F, lines[0].K, lines[0].P],
+    ["Nr.", "Datum", "Einnahmen in EUR", "Ausgaben in EUR", "Geldtasche", "Belege"]);
+  assert.deepEqual(lines.slice(1, 4).map((l) => [l.A, l.D, l.E, l.F, l.G]),
+    [[1, "Collection", 7, undefined, undefined], [2, "Supplies", undefined, 5.2, undefined], [3, "Closing count", undefined, undefined, 90]]);
+  assert.equal(lines[1].B, 51875, "a date is a spreadsheet date: 9 January 2042");
+  assert.deepEqual([lines[2].C, lines[2].H, lines[2].K, lines[2].O, lines[2].P], ["Ausgabe", "Bar", "Blue purse", "Receipt kept", "till/receipt 7.pdf"]);
+  // The totals below the table add up to what the machine-readable CSV holds.
+  const total = lines.at(-1);
+  assert.equal(total.D, "Summe");
+  const machine = (await csv(records).text()).split("\r\n").slice(1).map((l) => Number(JSON.parse(l.split(";")[3])));
+  assert.equal(Math.round((total.E + total.F + total.G) * 100), machine.reduce((n, v) => n + v, 0));
+  assert.equal(lines.length - 2, machine.length);
+  // The review package names a receipt after its booking's number and its own name.
+  const workspace = { event: { ID: "test-event", Name: "Practice event", Starts: "2042-01-01", Ends: "2042-12-31" },
+    closed: false, ops: [], conflicts: [], pending: 0 };
+  const archive = unzipSync(new Uint8Array(await (await evidence(workspace, records, {})).arrayBuffer()));
+  assert.ok(archive["dateien/2_till_receipt 7.pdf"], Object.keys(archive).join(", "));
+  const manifest = JSON.parse(strFromU8(archive["manifest.json"]));
+  assert.deepEqual(manifest.dateien.map((f) => [f.id, f.path]), [["att-1", "dateien/2_till_receipt 7.pdf"]]);
+  // A supporting document's extension follows its detected type, and a name
+  // Windows keeps for a device is changed, also where no number precedes it.
+  const named = [
+    row("attachment", { Date: "2042-07-08", Label: "Script", Filename: "receipt.bat", Reference: "out-1", File: btoa("%PDF-1.4 synthetic") }, "att-2"),
+    row("attachment", { Date: "2042-07-08", Label: "Device", Filename: "CON.pdf", Reference: "account-1", File: btoa("%PDF-1.4 synthetic") }, "att-3"),
+    // A space the type rule trims, ahead of a device name, does not hide it.
+    row("attachment", { Date: "2042-07-08", Label: "Device", Filename: String.fromCharCode(0x85) + "AUX", Reference: "account-1", File: btoa("%PDF-1.4 synthetic") }, "att-4"),
+  ];
+  const renamed = unzipSync(new Uint8Array(await (await evidence(workspace, [...records, ...named], {})).arrayBuffer()));
+  const paths = JSON.parse(strFromU8(renamed["manifest.json"])).dateien.map((f) => f.path);
+  assert.ok(paths.includes("dateien/2_receipt.bat.pdf"), paths.join(", "));
+  assert.ok(paths.includes("dateien/_CON.pdf"), paths.join(", "));
+  assert.ok(paths.includes("dateien/_AUX.pdf"), paths.join(", "));
+  assert.ok(renamed["dateien/_CON.pdf"]);
+  for (const [name, plain] of [["con", "_con"], ["COM1.tar.gz", "_COM1.tar.gz"], ["Lpt9 .pdf", "_Lpt9 .pdf"], ["console.pdf", "console.pdf"], ["Auxiliary.pdf", "Auxiliary.pdf"]])
+    assert.equal(plainName(name, "file"), plain);
+});
+test("journal exports identify the workspace and place early bookings first", async () => {
   const records = [
     row("expense", { Date: "2042-07-08", Amount: 520, Label: "Supplies" }),
     row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection" }),
@@ -98,6 +170,21 @@ test("journal exports identify the workspace and place early bookings first", ()
   });
   assert.equal(limited.intro, "Brigade cashbook · Q1 · 2042-01-01 – 2042-03-31");
   assert.deepEqual(limited.blocks[0].rows.map(line => line[2]), ["Collection"]);
+  // An empty table gives way to a sentence that says so.
+  assert.equal(journal.blocks.length, 1);
+  assert.deepEqual(journal.after, ["No supporting documents are registered."]);
+  const idle = tablesFor(10, { event: "General cashbook" }, [], "", { starts: "2042-01-01", ends: "2042-09-30" });
+  assert.deepEqual(idle.blocks, []);
+  assert.deepEqual(idle.after, ["No bookings in this period.", "No supporting documents are registered."]);
+  // A register without any table still makes both files, with the two sentences.
+  const files = await renderTables({
+    index: 10, title: "Journal and supporting documents", event: "General cashbook", organization: "Practice brigade",
+    date: "2042-09-30", status: "Draft", width: 297, height: 210, tables: idle,
+  });
+  assert.match(new TextDecoder().decode(new Uint8Array(await files.pdf.arrayBuffer()).slice(0, 5)), /^%PDF-/);
+  const word = strFromU8(unzipSync(new Uint8Array(await files.docx.arrayBuffer()))["word/document.xml"]);
+  for (const note of idle.after) assert.ok(word.includes(note), note);
+  assert.ok(!word.includes("<w:tbl>"));
 });
 test("Gemeinsames Zählblatt mit erfasstem Betrag lässt unbekannte Stückzahlen leer", () => {
   const count = row(
@@ -252,7 +339,7 @@ test("the event cash surplus includes assigned receipts exactly once", () => {
   const statement = tablesFor(8, { event: "Practice event" }, rows, null, {});
   assert.match(statement.blocks[0].rows.at(-1)[1], /5,00/);
   assert.match(statement.blocks[0].rows.at(-1)[3], /5,00/);
-  assert.match(statement.after[0], /Cash surplus: .*5,00/);
+  assert.match(statement.after[0], /Result after paid costs: .*5,00/);
   assert.equal(summary(rows).ear, 0);
 });
 
@@ -440,4 +527,54 @@ test("the wallet table names wallets whose closing count is missing while others
   );
   assert.doesNotMatch(walletTable([wallet("a"), wallet("b")]), /Closing count pending/);
   assert.doesNotMatch(walletTable([wallet("a"), wallet("b"), closing("a"), closing("b")]), /Closing count pending/);
+});
+
+test("the closing check names each posting after the observed balance and offers to confirm it again", () => {
+  const end = "2042-06-14", later = "2042-06-16";
+  const records = [
+    row("opening", { Date: "2042-06-13", Label: "Opening cash", Amount: 10000, BalanceOrder: "1" }),
+    row("income", { Date: end, Label: "Ticket sales", Amount: 50000, BalanceOrder: "2" }, "in-1"),
+    row("count", { Date: end, Phase: "Ende", Wallet: "w-1", Amount: 40000 }, "count-1"),
+    row("count", { Date: end, Phase: "Ende", Wallet: "w-2", Amount: 20000 }, "count-2"),
+    row("actual", { Date: end, Label: "Observed cash", Amount: 60000, BalanceOrder: "3" }),
+    row("fee", { Date: later, Label: "Card fee", Amount: 350, BalanceOrder: "4" }, "fee-1"),
+  ];
+  assert.equal(closingCountTotal(records), 60000, "the suggestion is the sum of the closing counts");
+  // A wallet without its closing count leaves the suggestion open; a count of zero is one.
+  const wallets = ["w-1", "w-2", "w-3"].map((id) => row("wallet", { Label: "Wallet " + id }, id));
+  assert.equal(closingCountTotal([...records, ...wallets]), null);
+  assert.equal(closingCountTotal([...records, ...wallets, row("count", { Date: end, Phase: "Ende", Wallet: "w-3", Amount: 0 }, "count-3")]), 60000);
+  const late = latePostings(records, false);
+  assert.deepEqual(late.map((l) => l.row.ID), ["fee-1"]);
+  assert.equal(late[0].actual.ID, "actual");
+  const issue = { Area: "balances", Message: "Confirm the observed balance again after the final posting." };
+  const shown = closingIssues([issue], { General: false }, [], "Write", late, true);
+  assert.match(shown, /16\/06\/2042/);
+  assert.match(shown, /Card fee/);
+  assert.match(shown, /3\.50|3,50/);
+  assert.match(shown, /data-act="reconfirmActual"/);
+  assert.doesNotMatch(closingIssues([issue], { General: false }, [], "Read", late, false), /reconfirmActual/);
+  // Once confirmed after the fee, nothing is late any more.
+  const confirmed = records.map((r) => (r.Kind === "actual" ? row("actual", { ...r.Data, Date: later, BalanceOrder: "5" }) : r));
+  assert.deepEqual(latePostings(confirmed, false), []);
+  // A posting recorded after the confirmation is late even when dated before it.
+  const backdated = [...confirmed, row("expense", { Date: end, Label: "Cups", Amount: 500, BalanceOrder: "6" }, "out-1")];
+  assert.deepEqual(latePostings(backdated, false).map((l) => l.row.ID), ["out-1"]);
+  // An observed balance recorded before the order of postings was traced is
+  // confirmed again from the same check.
+  const legacy = records.map((r) => (r.Kind === "actual" ? row("actual", { ...r.Data, BalanceOrder: undefined }) : r));
+  assert.equal(untracedObservation(legacy)?.ID, "actual");
+  assert.equal(untracedObservation(records), undefined);
+  const untraced = { Area: "balances", Message: "Reconfirm the observed balance before closing." };
+  assert.match(closingIssues([untraced], { General: false }, [], "Write", [], true), /data-act="reconfirmActual"/);
+  assert.doesNotMatch(closingIssues([untraced], { General: false }, [], "Read", [], false), /reconfirmActual/);
+});
+test("wallets are listed as people count them", async () => {
+  const { walletDirectory } = await import("../web/wallet-catalog.js");
+  const names = ["Kassa 10", "Kassa 2", "kassa 1"];
+  const table = walletTable(names.map((Label, i) => row("wallet", { Label }, "w-" + i)));
+  const order = (html) => names.map((n) => [n, html.indexOf(">" + n + "<")]).sort((a, b) => a[1] - b[1]).map(([n]) => n);
+  assert.deepEqual(order(table), ["kassa 1", "Kassa 2", "Kassa 10"]);
+  const directory = walletDirectory(names.map((Name, i) => ({ ID: "c-" + i, Name, Active: true })), false);
+  assert.deepEqual(order(directory), ["kassa 1", "Kassa 2", "Kassa 10"]);
 });

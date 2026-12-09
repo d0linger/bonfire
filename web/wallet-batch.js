@@ -1,10 +1,10 @@
-import { bookingDate, cents, denom, eur, totalPieces } from "./domain.js";
+import { bookingDate, byName, cents, denom, eur, totalPieces } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { denominationFields } from "./wallet-catalog.js";
 
 function activeWallets(entries) {
   return entries.filter((row) => row.Kind === "wallet" && !row.Data.Retired)
-    .sort((left, right) => left.Data.Label.localeCompare(right.Data.Label, "en", { numeric: true }));
+    .sort((left, right) => byName(left.Data.Label, right.Data.Label));
 }
 
 export function bulkWalletFields(event, entries, day, select, field) {

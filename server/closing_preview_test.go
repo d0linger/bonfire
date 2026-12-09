@@ -74,7 +74,7 @@ func TestDuplicateOpeningsBlockClosingEndpoints(t *testing.T) {
 		entry("opening", start, 100), entry("opening", "2831-01-02", 50), entry("actual", end, 150), period,
 	}})
 	issues := call(f.app.syncEvent, path, request{ClosingPreview: true}).([]closingIssue)
-	if !slices.Contains(issues, closingIssue{Area: "balances", Message: message}) {
+	if !slices.ContainsFunc(issues, func(i closingIssue) bool { return i.Area == "balances" && i.Message == message }) {
 		t.Errorf("closing preview missed duplicate openings: %v", issues)
 	}
 	for _, action := range []string{"Abschluss", "Geschäftsjahr abschließen"} {

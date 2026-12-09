@@ -10,6 +10,85 @@ const parse = (bytes) => {
 };
 const all = (node, name) => [...node.getElementsByTagNameNS("*", name)];
 const excluded = (text) => /gemeinde|globalbudget/i.test(text);
+const money = /betrag|einnahme|ausgabe|soll|haben|eingang|ausgang/i;
+// Totals, carry-forwards and balances summarise other rows; they are no booking.
+// A balance is named as a caption, such as "Endbestand" or a cell starting with
+// "Bestand", not in a description such as a sale "aus Bestand".
+const summarising = /summe|ergebnis|\u00fcbertrag|gesamt|saldo|\b(?:kassen|kassa|anfangs|end|schluss|bar|bank|konto|buch|ist|soll)[\s-]?bestand\b|(?:^|\u00b7)\s*bestand\b|kassastand|kontostand|\bstand (?:per|am|zum)\b/i;
+// A count of notes and coins lists denominations, such as "50 €" or "0,20",
+// under a caption such as "Scheine"; a booking that mentions coins is no count.
+const denomination = /^\s*(?:\u20ac\s*)?(?:500|200|100|50|20|10|5|2|1|0[.,](?:50|20|10|05|02|01))(?:[.,]00)?\s*(?:\u20ac|eur|euro|cent|ct)?\s*$/i;
+const counting = /st\u00fcckelung|\bscheine?\b|\bm\u00fcnzen?\b|nominale/i;
+const countCaption = /^\s*(?:st\u00fcckelung|scheine?|m\u00fcnzen?|nominale)\s*:?\s*$/i;
+// A sum over other rows, whole columns or rows, or another sheet totals them;
+// a sum within its own row is a calculation. Conditional and product sums,
+// database sums and aggregates are sums too.
+const sumFunction =
+  /\b(?:SUM|SUMME|SUMIFS?|SUMMEWENNS?|SUMPRODUCT|SUMMENPRODUKT|DSUM|DBSUMME|AGGREGATE|AGGREGAT|TEILERGEBNIS|SUBTOTAL)\s*\(/i;
+const wholeRange = /!|(?<![A-Z0-9_$])\$?[A-Z]{1,3}\s*:\s*\$?[A-Z]{1,3}(?![A-Z0-9_(])|(?<![A-Z0-9_$])\$?\d+\s*:\s*\$?\d+(?![\d(])/i;
+const referencedRows = (formula) =>
+  [...formula.matchAll(/(?<![A-Z0-9_.])\$?[A-Z]{1,3}\$?(\d+)(?![\d(A-Z_])/gi)].map((m) => Number(m[1]));
+// A reference built from text could name any rows, so its sum counts as a total.
+const builtReference = /\b(?:INDIRECT|INDIREKT|OFFSET|BEREICH\.VERSCHIEBEN)\s*\(/i;
+// Other quoted text is no reference, and a reference naming its own sheet
+// alone stays on it; one spanning sheets or naming another workbook does not.
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// A table's column, such as Tabelle1[Betrag], sums the table's rows; items of
+// the current row, [@Betrag], [@[Netto]:[Steuer]] or [[#This Row],[Betrag]],
+// stay in it. A table's name is read from its first character only, so a long
+// name is not scanned again from each of its characters.
+const currentRowItem = /(?:(?<![\w.\\])[A-Z_\\][\w.]*)?(?:\[@\[[^\]]*\](?::\[[^\]]*\])?\]|\[@[^\]]*\]|\[\[#(?:This Row|Diese Zeile)\](?:,\[[^\]]*\](?::\[[^\]]*\])?)*\])/gi;
+// A plain formula has no quoted sheet names or table references, and each of
+// its parentheses closes.
+const plainFormula = (formula) => {
+  if (/['[]/.test(formula)) return false;
+  let depth = 0;
+  for (const c of formula) {
+    if (c === "(") depth++;
+    else if (c === ")" && --depth < 0) return false;
+  }
+  return depth === 0;
+};
+// The text within the parentheses of a plain formula's sums, read in one pass.
+const sumCall = new RegExp(sumFunction.source, "gi");
+const sumArguments = (formula) => {
+  const opens = new Set(Array.from(formula.matchAll(sumCall), (m) => m.index + m[0].length - 1));
+  const frames = [];
+  let depth = 0;
+  let text = "";
+  for (let i = 0; i < formula.length; i++) {
+    const c = formula[i];
+    if (c === "(") {
+      frames.push(opens.has(i));
+      if (opens.has(i)) depth++;
+    } else if (c === ")" && frames.pop()) {
+      depth--;
+      text += ",";
+      continue;
+    }
+    if (depth) text += c;
+  }
+  return text;
+};
+// In a plain formula only what its sums reach counts, so a factor outside
+// them, such as $J$1 in SUM(C8:E8)*$J$1, leaves a sum within the row a
+// calculation. Any other formula is judged as a whole: a factor taken from a
+// quoted sheet or a table keeps the row blocked, to be entered by hand.
+export const sumsOtherRows = (formula, own, sheet) => {
+  const unquoted = formula.replace(/"(?:[^"]|"")*"/g, '""');
+  if (!sumFunction.test(unquoted)) return false;
+  if (builtReference.test(unquoted)) return true;
+  const ownSheet = new RegExp("(?<![\\w.':\\]])(?:'" + literal(sheet.replaceAll("'", "''")) + "'|" + literal(sheet) + ")!", "gi");
+  const plain = unquoted.replace(ownSheet, "").replace(currentRowItem, "0");
+  const judged = plainFormula(plain) ? sumArguments(plain) : plain;
+  if (judged.includes("[")) return true;
+  return wholeRange.test(judged) || referencedRows(judged).some((n) => n !== own);
+};
+// Settlement and count sheets record how cash was counted, not bookings,
+// unless the sheet is named as the cashbook.
+const cashbookSheet = (name) => /journal|kassabuch|kassenbuch|buchungen/i.test(name);
+const settlementSheet = (name) =>
+  /abrechnung|z\u00e4hlung|zaehlung|kassasturz|st\u00fcckelung/i.test(name) && !cashbookSheet(name);
 const localDate = /^(\d{1,2})\.(\d{1,2})\.(\d{4})?$/;
 function sourceCents(value) {
   if (!/^-?\d+(?:[.,]\d{1,2})?$/.test(value)) return null;
@@ -121,6 +200,8 @@ export async function historyPreview(file, role, year) {
       sheetRows.flatMap((r) => r.cells.map((c) => [c.ref, c])),
     );
     let headings = new Map();
+    const sheetResult = [];
+    let countRows = 0;
     for (const row of sheetRows) {
       const texts = row.cells.filter(
         (c) => ["s", "inlineStr", "str"].includes(c.type) && c.value.trim(),
@@ -160,6 +241,11 @@ export async function historyPreview(file, role, year) {
         .join(" · ")
         .slice(0, 195);
       if (!label && !headings.size) continue;
+      const counted = denomination.test(label) ||
+        cells.some((c) => (texts.includes(c) && countCaption.test(c.value)) || counting.test(headings.get(c.col) || ""));
+      if (counted) countRows++;
+      // A row with an amount in one money column leaves the other one empty.
+      const filled = cells.some((c) => money.test(headings.get(c.col) || "") && (c.value !== "" || c.formula !== null));
       let date = "",
         origin = "Check the date";
       const dates = new Set();
@@ -222,27 +308,29 @@ export async function historyPreview(file, role, year) {
           )
         )
           continue;
-        if (
-          c.value === "" &&
-          c.formula === null &&
-          !/betrag|einnahme|ausgabe|soll|haben/i.test(heading)
-        )
+        if (c.value === "" && c.formula === null && (!money.test(heading) || filled))
           continue;
         const signed = sourceCents(c.value),
           amount = signed === null ? null : Math.abs(signed);
-        const aggregate = /summe|ergebnis|übertrag|gesamt|saldo/i.test(
-          label + " " + heading,
-        );
         const check = c.formula !== null ? simpleSum(c.formula, byRef) : null;
-        const blocked =
-          role === "D8" || c.formula !== null || aggregate || signed === null || signed < 0;
-        const kind = /einnahm|eingang/i.test(heading)
-          ? "income"
-          : /ausgab|ausgang/i.test(heading)
-            ? "expense"
-            : "";
+        const total = c.formula !== null && (check !== null || sumsOtherRows(c.formula, row.number, name));
+        const aggregate = total || summarising.test(label) || summarising.test(heading);
+        const noBooking = aggregate || counted;
         const mismatch = check !== null && signed !== null && check !== signed;
-        result.push({
+        // Another formula's stored value is imported once a person has checked it.
+        // A shared formula stored without its text cannot be checked.
+        const unreadable = c.formula !== null && c.formula.trim() === "";
+        const blocked =
+          role === "D8" || mismatch || noBooking || signed === null || signed < 0 || unreadable ||
+          (c.formula !== null && c.value === "");
+        const kind = noBooking
+          ? ""
+          : /einnahm|eingang/i.test(heading)
+            ? "income"
+            : /ausgab|ausgang/i.test(heading)
+              ? "expense"
+              : "";
+        sheetResult.push({
           source: sha,
           sheet: name,
           cell: c.ref,
@@ -264,17 +352,32 @@ export async function historyPreview(file, role, year) {
               ? "Subsequent template · comparison only"
               : mismatch
                 ? "The formula and cached result differ"
-                : c.formula !== null
-                  ? "Formula · comparison only"
-                  : aggregate
-                    ? "Total or carry-forward row"
+                : aggregate
+                  ? "No booking · total, carry-forward or balance"
+                  : counted
+                    ? "No booking · count of notes and coins"
                     : amount === null
                       ? "Missing or unreadable amount"
-                      : signed < 0 ? "Negative source amount requires manual reconciliation" : "Review individual booking",
+                      : signed < 0
+                        ? "Negative source amount requires manual reconciliation"
+                        : unreadable
+                          ? "Formula text unavailable · record the booking by hand"
+                          : c.formula !== null
+                          ? "Formula · import the stored value after checking it"
+                          : "Review individual booking",
           blocked,
+          noBooking,
+          formula: c.formula !== null,
         });
       }
     }
+    // A count or settlement sheet holds no bookings at all; a few counted notes
+    // on a sheet named as the cashbook leave its bookings to review.
+    if (settlementSheet(name) || (countRows >= 3 && !cashbookSheet(name)))
+      for (const r of sheetResult)
+        if (!r.noBooking && role !== "D8")
+          Object.assign(r, { kind: "", blocked: true, noBooking: true, status: "No booking · count or settlement sheet" });
+    result.push(...sheetResult);
   }
   return result;
 }

@@ -71,6 +71,18 @@ func afterOpening(movement, opening data) bool {
 	return movement.PostingOrder == 0 || opening.PostingOrder == 0 || movement.PostingOrder > opening.PostingOrder
 }
 
+// closingCountDate is the date of a wallet's closing count, or of the count of
+// all wallets for the pooled settlement.
+func closingCountDate(rows []row, wallet string, pooled bool) string {
+	for _, r := range rows {
+		v := r.Data
+		if r.Kind == "count" && v.Phase == "Ende" && (pooled && v.Fields["countScope"] == "all" || !pooled && v.Wallet == wallet) {
+			return v.Date
+		}
+	}
+	return ""
+}
+
 func walletRevenue(rows []row, wallet string) (int64, bool) {
 	var start, end *int64
 	var opening, cutoff data
@@ -366,6 +378,15 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		}
 		if !known || v.Amount == nil || *v.Amount != total-linkedReceipts(entries, v.Wallet) {
 			return false, nil
+		}
+		// A new settlement is dated on the closing count it settles, so a count
+		// date corrected meanwhile has the settlement reviewed again. A device's
+		// queued settlement becomes a conflict, so its outbox moves on.
+		if o.Base == 0 && v.Date != closingCountDate(entries, v.Wallet, pooled) {
+			if !d.Online {
+				return false, nil
+			}
+			return false, fail("The counts changed. Review the settlement again.")
 		}
 	}
 	if o.Kind == "sponsorship" || o.Kind == "outlay" {

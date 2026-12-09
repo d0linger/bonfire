@@ -4,7 +4,8 @@ export const types = {
   handover: "Confirmed handover",
   paper: "Record paper receipt",
   organization: "Organization profile",
-  income: "Income",
+  // One booking of each: "Einnahme" beside "Ausgabe" in German.
+  income: "Income received",
   expense: "Expense",
   refund: "Customer refund",
   deposit: "Deposit received",
@@ -59,6 +60,9 @@ export const financialLabel = (value) => Object.hasOwn(financialLabels, value) ?
 export const priceCategoryLabel = (value) =>
   value === "Getränk" || value === "Essen" ? financialLabel(value) : value;
 
+// Names in the order people count: "Kassa 2" before "Kassa 10".
+const naturalOrder = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+export const byName = (a, b) => naturalOrder.compare(a || "", b || "");
 export const groups = {
   Journal: [
     "income",
@@ -131,6 +135,21 @@ export function totalPieces(p) {
 }
 export function visible(s) {
   const m = new Map(s.entries.map((r) => [r.ID, r]));
+  // The organization profile is the installation's: the server sends the one
+  // saved last, in whichever workspace. This workspace's own profile keeps its
+  // revision, on which a change made here is based; Version names the profile
+  // shown, so a change in another workspace counts as a change too.
+  if (s.organization) {
+    const own = m.get("organization");
+    m.set("organization", {
+      ID: "organization",
+      Kind: "organization",
+      Revision: own?.Revision || 0,
+      Device: own?.Device,
+      Version: s.organizationVersion,
+      Data: s.organization,
+    });
+  }
   for (const o of s.ops) {
     if (o.Kind === "attachment-file") {
       const record = m.get(o.Data.Reference);
@@ -212,6 +231,17 @@ export function assignedSummary(rows) {
   const costs = by(["expense", "fee"]);
   return { receipts, costs, result: receipts - costs };
 }
+const outflow = new Set([
+  "expense",
+  "refund",
+  "reimbursement",
+  "fee",
+  "deposit-return",
+]);
+// Money leaving the cashbook: shown with a minus sign and in the journal's Out column.
+export const outgoing = (r) => outflow.has(r.Kind);
+// An amount with the direction it moves money in.
+export const signedEur = (r) => (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
 export function eventStatementSummary(rows) {
   const s = summary(rows);
   const attributed = sum(rows, ["wallet-link"]);
@@ -319,6 +349,54 @@ export function counted(rows, wallet) {
     total += adjustment;
   }
   return total;
+}
+// The cash the closing counts found: the count of all wallets, or the sum of
+// each wallet's closing count. Unknown while a wallet's closing count is missing.
+export function closingCountTotal(rows) {
+  const pooled = poolCount(rows, "Ende");
+  if (pooled) return pooled.Data.Amount ?? null;
+  const ends = rows.filter(
+    (r) => r.Kind === "count" && r.Data.Phase === "Ende" && r.Data.Wallet && r.Data.Amount != null,
+  );
+  const counted = new Set(ends.map((r) => r.Data.Wallet));
+  if (rows.some((r) => r.Kind === "wallet" && !counted.has(r.ID))) return null;
+  return ends.length ? ends.reduce((n, r) => n + r.Data.Amount, 0) : null;
+}
+const raising = ["opening", "income", "payment", "donation", "presale", "card", "deposit"];
+const lowering = ["expense", "reimbursement", "fee", "deposit-return", "refund"];
+const moving = ["transfer", "return", "skim", "supply", "payout", "cashback"];
+// The postings an observed balance no longer covers: dated after it, or
+// recorded after it was confirmed. The server refuses to close while there are
+// any, with the same rule; the observed balance is then confirmed again.
+export function latePostings(rows, accounts) {
+  const order = (v) => Number(v.BalanceOrder) || 0;
+  const actual = new Map();
+  for (const r of rows)
+    if (r.Kind === "actual" && r.Data.Amount != null) actual.set(accounts ? r.Data.Account : "", r);
+  const late = [];
+  for (const r of rows) {
+    const v = r.Data;
+    if (v.Amount == null) continue;
+    const keys = raising.includes(r.Kind) || lowering.includes(r.Kind)
+      ? [accounts ? v.Account : ""]
+      : accounts && moving.includes(r.Kind)
+        ? [v.Account, v.To]
+        : [];
+    for (const key of keys) {
+      const observed = actual.get(key);
+      if (!observed || order(observed.Data) <= 0) continue;
+      if (v.Date > observed.Data.Date || order(v) <= 0 || order(v) >= order(observed.Data)) {
+        late.push({ row: r, actual: observed });
+        break;
+      }
+    }
+  }
+  return late.sort((a, b) => (a.row.Data.Date || "").localeCompare(b.row.Data.Date || ""));
+}
+// An observed balance recorded before the order of postings was traced. The
+// server asks for it to be confirmed again before the workspace closes.
+export function untracedObservation(rows) {
+  return rows.find((r) => r.Kind === "actual" && r.Data.Amount != null && !(Number(r.Data.BalanceOrder) > 0));
 }
 export function poolCount(rows, phase) {
   return rows.find(

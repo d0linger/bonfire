@@ -288,15 +288,40 @@ const make = (Kind, Label, Amount) => ({
   await call(prev.endpoint, cash, {
     Ops: [op("opening", 14500), op("income", 300), op("actual", 14800)],
   });
+  // A balance not yet recorded is named as missing, not as a difference.
+  const refusal = async (body) => {
+    const res = await fetch(base + "/api/" + prev.endpoint, {
+      method: "POST", headers: { Cookie: cash, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.equal(res.status, 422);
+    return res.text();
+  };
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen" }), /The observed balance is still missing: /);
   await count(prev, "count", 14500, 14799, 0);
-  await call(prev.endpoint, cash, { Action: "Geschäftsjahr abschließen" }, 422);
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen" }), /Check the annual account reconciliation: /);
   await count(prev, "count", 14500, 14800, 1);
-  await call(prev.endpoint, cash, { Action: "Geschäftsjahr abschließen" });
+  // A closing note goes with a closing only and stays short.
+  assert.match(await refusal({ ClosingNote: "Synthetic note" }), /A closing note goes with a closing/);
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen", ClosingNote: "x".repeat(501) }), /up to 500 characters/);
+  const closedYear = await call(prev.endpoint, cash, { Action: "Geschäftsjahr abschließen", ClosingNote: "Synthetic year note" });
+  assert.equal(closedYear.closingNote, "Synthetic year note");
+  // A closed cashbook keeps the note it was closed with; a later one is refused, not dropped.
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen", ClosingNote: "Late synthetic note" }), /already closed; its closing note stays as recorded/);
   await count(next, "carry", null, 14800, 0);
   const [b] = await call("year-balances?year=" + next.year, cash);
   assert.equal(b.Opening, 14800);
   assert.equal(b.Actual, 14800);
   assert.equal(b.PriorActual, 14800);
+  // One step creates an account, keeps it in the general cashbook of a fiscal
+  // year and records its opening balance there; a closed year takes none.
+  const oneStep = await call("fire-accounts", cash, { Action: "create-in-year", Name: "Synthetic cash box " + master.slice(0, 8), Year: next.year, Opening: 2500 });
+  const placed = (await call("fire-accounts", cash)).locals.filter((l) => l.Master === oneStep);
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0].Event, next.endpoint.split("=")[1]);
+  const opened = (await call("year-balances?year=" + next.year, cash)).find((x) => x.ID === oneStep);
+  assert.equal(opened.Opening, 2500);
+  await call("fire-accounts", cash, { Action: "create-in-year", Name: "Synthetic late box " + master.slice(0, 8), Year: prev.year }, 422);
+  assert.equal((await call("fire-accounts", cash)).accounts.filter((x) => x.Name === "Synthetic late box " + master.slice(0, 8)).length, 0);
 }
 const first = make("income", "Barzahlung", 100),
   other = make("income", "Zweite Zahlung", 100);
@@ -515,6 +540,15 @@ assert.equal(posted.role, "Write");
 assert.ok(posted.entries.some((row) => row.ID === payment.Target));
 const transfer = make("transfer", "Wechselgeld intern", 75);
 Object.assign(transfer.Data, { Account: "Tresor", To: "Festkassa" });
+// A transfer without one side is refused with the side that is missing.
+for (const [side, message] of [["To", "Select the destination account."], ["Account", "Select the source account."]]) {
+  const res = await fetch(base + "/api/" + path, {
+    method: "POST", headers: { Cookie: writeSession, "Content-Type": "application/json" },
+    body: JSON.stringify({ Ops: [{ ...transfer, ID: randomUUID(), Target: randomUUID(), Data: { ...transfer.Data, [side]: "" } }] }),
+  });
+  const text = await res.text();
+  assert.ok(text.includes(message), side + ": " + res.status + " " + text.slice(0, 160));
+}
 const outlay = make("outlay", "Privater Einkauf", 50);
 const observedBalance = make("actual", "Istbestand", 410);
 // Write enters the opening balance, which was an administrator's step before.

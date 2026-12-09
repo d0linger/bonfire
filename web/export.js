@@ -25,12 +25,22 @@ import {
 } from "docx";
 import { financialLabel, denom, eur, summary, types, today } from "./domain.js";
 import contracts from "./contracts.json" with { type: "json" };
-import { profiles, profileID } from "./export-profiles.js";
+import { profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
 export { background } from "./lfk.js";
-const fmt = (value) => (value == null ? "Outstanding" : String(value));
+const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
 import { pricesAt } from "./price-history.js";
+import { documentDate, inLanguage, interfaceLanguage, tr, translatedIn } from "./document-text.js";
+import { verbatim } from "./i18n.js";
+// A document is built in the language of the interface it is made in, or in
+// the one its request names, as the server does for an original.
 export function snapshot(index, s, rows, opts) {
+  const language = ["de", "en"].includes(opts.language) ? opts.language : interfaceLanguage();
+  const result = inLanguage(language, () => build(index, s, rows, opts));
+  result.language = language;
+  return result;
+}
+function build(index, s, rows, opts) {
   // The event statement counts the cashbook bookings assigned to the event,
   // or the result of its settlement sheet.
   if (index === 8) rows = [...rows, ...eventResultRows(s)];
@@ -65,12 +75,12 @@ export function snapshot(index, s, rows, opts) {
         title: letterTitles[12],
         width: 210,
         height: 297,
-        organization: org?.Label || "Fire brigade",
+        organization: org?.Label || tr("Fire brigade"),
         event: s.event.Name,
         subject: chosen.ID,
         date: today(),
         number: opts.number || null,
-        status: opts.number ? "Original" : "Working copy",
+        status: tr(opts.number ? "Original" : "Working copy"),
         font: "carlito",
         margin: 25,
         lines: [],
@@ -89,15 +99,15 @@ export function snapshot(index, s, rows, opts) {
     return {
       index,
       profile: profileID(index),
-      title: "Payment confirmation",
+      title: tr("Payment confirmation"),
       width: 210,
       height: 297,
-      organization: org?.Label || "Fire brigade",
+      organization: org?.Label || tr("Fire brigade"),
       event: s.event.Name,
       subject: chosen.ID,
       date: today(),
       number: opts.number || null,
-      status: opts.number ? "Original" : "Working copy",
+      status: tr(opts.number ? "Original" : "Working copy"),
       font: "helvetica",
       margin: 20,
       lines: [],
@@ -110,16 +120,16 @@ export function snapshot(index, s, rows, opts) {
           recipient?.Label,
           ...(recipient?.Address || "").split(/\r?\n/),
         ].filter(Boolean),
-        meta: [today(), opts.number ? "Receipt " + opts.number : "Preview"],
-        intro: "We acknowledge receipt of " + eur(v.Amount) + ".",
+        meta: [documentDate(today()), opts.number ? tr("Receipt " + opts.number) : tr("Preview")],
+        intro: tr("We acknowledge receipt of " + eur(v.Amount) + "."),
         blocks: [
           {
-            headers: ["Date", "Payment method", "Payment reference", "Received"],
+            headers: ["Date", "Payment method", "Payment reference", "Received"].map(tr),
             widths: [30, 32, 76, 32],
-            rows: [[v.Date, financialLabel(v.Method) || "—", v.Label, eur(v.Amount)]],
+            rows: [[documentDate(v.Date), tr(financialLabel(v.Method) || "—"), v.Label, eur(v.Amount)]],
           },
         ],
-        after: [org?.Label || "Fire brigade"],
+        after: [org?.Label || tr("Fire brigade")],
       },
     };
   }
@@ -131,14 +141,15 @@ export function snapshot(index, s, rows, opts) {
     tpl?.Data ||
     {};
   const org = rows.find((r) => r.Kind === "organization")?.Data;
-  const title = index in letterTitles ? letterHeading(index, config.Label) : config.Label || profiles[index];
+  const title = index in letterTitles ? letterHeading(index, config.Label) : profileHeading(index, config.Label, tr);
   const [width, height] =
     index === 2
       ? [148, 105]
-      : index === 5 &&
+      : // The guest price list is A4 unless Letter is chosen.
+        index === 5 &&
           (opts.paper === "Profil" || !opts.paper
             ? config.Fields?.paper
-            : opts.paper) !== "A4"
+            : opts.paper) === "Letter"
         ? [215.9, 279.4]
         : index === 10
           ? [297, 210]
@@ -173,11 +184,11 @@ export function snapshot(index, s, rows, opts) {
         "Enter the organization and recipient addresses before issuing the original.",
       );
     if (org?.Address) add(org.Address);
-    add(contact?.Label || "Anonymous");
+    add(contact?.Label || tr("Anonymous"));
     if (contact?.Address) add(contact.Address);
     add(v.Label);
-    add(index === 0 ? "Invoice amount" : "Received", eur(v.Amount));
-    add("Date", v.Date);
+    add(tr(index === 0 ? "Invoice amount" : "Received"), eur(v.Amount));
+    add(tr("Date"), documentDate(v.Date));
     if (index === 0) {
       for (const l of v.Lines || [])
         add(
@@ -196,17 +207,17 @@ export function snapshot(index, s, rows, opts) {
         throw Error(
           "Enter the account details, legal text, service and due date before issuing the invoice.",
         );
-      if (v.Fields?.service) add("Service", v.Fields.service);
-      if (v.Fields?.due) add("Due on", v.Fields.due);
+      if (v.Fields?.service) add(tr("Service"), v.Fields.service);
+      if (v.Fields?.due) add(tr("Due on"), documentDate(v.Fields.due));
       if (org?.Fields?.IBAN) add(org.Fields.holder, org.Fields.IBAN);
       if (org?.Fields?.legal) add(org.Fields.legal);
       const paid = rows
         .filter((r) => r.Kind === "payment" && r.Data.Reference === chosen.ID)
         .reduce((n, r) => n + r.Data.Amount, 0);
-      add("Already paid", eur(paid));
-      add("Outstanding", eur(v.Amount - paid));
+      add(tr("Already paid"), eur(paid));
+      add(tr("Outstanding"), eur(v.Amount - paid));
       if (paid < v.Amount)
-        add("Payment reference", invoiceReference(v, opts.number));
+        add(tr("Payment reference"), invoiceReference(v, opts.number));
     }
     if (index === 1) {
       const parent = rows.find((r) => r.ID === v.Reference);
@@ -219,8 +230,8 @@ export function snapshot(index, s, rows, opts) {
       const paid = rows
         .filter((r) => r.Kind === "payment" && r.Data.Reference === v.Reference)
         .reduce((n, r) => n + r.Data.Amount, 0);
-      add("Cash received", eur(v.Amount));
-      add("Remaining", eur(parent.Data.Amount - paid));
+      add(tr("Cash received"), eur(v.Amount));
+      add(tr("Remaining"), eur(parent.Data.Amount - paid));
     }
     if (index === 2 && opts.number && !config.File)
       throw Error("Add the approved LFK print background.");
@@ -233,11 +244,11 @@ export function snapshot(index, s, rows, opts) {
         "Enter the approved receipt text, donor details and collection.",
       );
     if (index === 2 && s.donorAccess && contact?.Fields?.birth)
-      add("Date of birth", contact.Fields.birth);
+      add(tr("Date of birth"), documentDate(contact.Fields.birth));
     if (index === 2 && org?.Fields?.donationLegal)
       add(org.Fields.donationLegal);
-    if (index === 2) add("Collection", v.Reference || "Unrecorded");
-    if (index === 6) add("Thank you for your support.");
+    if (index === 2) add(tr("Collection"), v.Reference || tr("Unrecorded"));
+    if (index === 6) add(tr("Thank you for your support."));
   } else if (index >= 3 && index <= 5) {
     const prices = rows.filter(
       (r) =>
@@ -257,36 +268,39 @@ export function snapshot(index, s, rows, opts) {
     if (chosen && !["count", "plan"].includes(chosen.Kind))
       throw Error("Select a cash count or change float plan.");
     add(
-      chosen
-        ? chosen.Kind === "plan"
-          ? "Plan"
-          : "Recorded count"
-        : "Blank cash count",
+      tr(
+        chosen
+          ? chosen.Kind === "plan"
+            ? "Plan"
+            : "Recorded count"
+          : "Blank cash count",
+      ),
     );
     if (chosen)
       add(
-        v.Fields?.countScope === "all" ? "All wallets" : v.Wallet,
-        financialLabel(v.Phase),
+        v.Fields?.countScope === "all" ? tr("All wallets") : v.Wallet,
+        tr(financialLabel(v.Phase)),
       );
     if (!chosen || v.Pieces)
       for (const d of denom)
         add(eur(d), chosen ? String(v.Pieces[String(d)] ?? 0) : "________");
-    if (chosen) add("Total", eur(v.Amount));
+    if (chosen) add(tr("Total"), eur(v.Amount));
   } else if (index === 8) {
-    add(opts.bar ? "Bar " + opts.bar : "Whole event");
-    add("Recorded income", eur(money.receipts));
-    add("Direct costs", eur(money.costs));
-    add("Net result from recorded entries", eur(money.result));
+    add(opts.bar ? tr("Bar " + verbatim(opts.bar)) : tr("Whole event"));
+    add(tr("Recorded income"), eur(money.receipts));
+    add(tr("Direct costs"), eur(money.costs));
+    add(tr("Net result from recorded entries"), eur(money.result));
   } else if (index === 9) {
-    add("Workspace", s.closed ? "Closed" : "Open");
-    add("Independent review", "Not recorded");
-    add("Opening balance", eur(rows.find((r) => r.Kind === "opening")?.Data.Amount));
-    add("Cash surplus", eur(money.ear));
+    add(tr("Workspace"), tr(s.closed ? "Closed" : "Open"));
+    if (s.closed && s.closingNote) add(tr("Closing note"), s.closingNote);
+    add(tr("Independent review"), tr("Not recorded"));
+    add(tr("Opening balance"), eur(rows.find((r) => r.Kind === "opening")?.Data.Amount));
+    add(tr("Result after paid costs"), eur(money.ear));
     const actuals = rows.filter((r) => r.Kind === "actual");
-    if (!actuals.length) add("Actual balance", "Outstanding");
+    if (!actuals.length) add(tr("Actual balance"), tr("Outstanding"));
     for (const a of actuals)
-      add(a.Data.Account || "Total balance", eur(a.Data.Amount));
-    add("Unresolved conflicts", s.conflicts.length);
+      add(a.Data.Account || tr("Total balance"), eur(a.Data.Amount));
+    add(tr("Unresolved conflicts"), s.conflicts.length);
   } else {
     for (const r of data.filter((r) =>
       [
@@ -305,8 +319,8 @@ export function snapshot(index, s, rows, opts) {
       ].includes(r.Kind),
     ))
       add(
-        r.Data.Date,
-        types[r.Kind],
+        documentDate(r.Data.Date),
+        tr(types[r.Kind]),
         r.Data.Label,
         r.Data.Amount == null ? "" : eur(r.Data.Amount),
       );
@@ -335,11 +349,11 @@ export function snapshot(index, s, rows, opts) {
             file: config.File,
             values: [
               eur(v.Amount),
-              opts.number || "Draft",
+              opts.number || tr("Draft"),
               [org?.Label, org?.Address].filter(Boolean).join(", "),
               [contact?.Label, contact?.Address].filter(Boolean).join(", "),
-              s.donorAccess ? contact?.Fields?.birth || "" : "",
-              today(),
+              s.donorAccess && contact?.Fields?.birth ? documentDate(contact.Fields.birth) : "",
+              documentDate(today()),
             ],
           }
         : null,
@@ -348,11 +362,11 @@ export function snapshot(index, s, rows, opts) {
     width,
     height,
     title,
-    organization: org?.Label || opts.organization || "Fire brigade",
-    event: s.event.General ? "General cashbook" : s.event.Name,
+    organization: org?.Label || opts.organization || tr("Fire brigade"),
+    event: s.event.General ? tr("General cashbook") : s.event.Name,
     date: today(),
     number: opts.number || null,
-    status: opts.number ? "Original" : "Working copy",
+    status: tr(opts.number ? "Original" : "Working copy"),
     subject: chosen?.ID || null,
     templateVersion: tpl?.Revision ?? 0,
     templateVersionID: versionID,
@@ -386,6 +400,7 @@ export function snapshot(index, s, rows, opts) {
     starts: s.event.Starts,
     ends: s.event.Ends,
     closed: s.closed,
+    closingNote: s.closed ? s.closingNote || "" : "",
     accounts: s.event.Accounts,
     pending: s.pending,
     conflicts: s.conflicts.length,
@@ -427,7 +442,7 @@ export async function render(s) {
   const header = [
     s.organization,
     s.title,
-    s.event + " · " + s.date,
+    s.event + " · " + documentDate(s.date, s.language),
     s.status + (s.number ? " " + s.number : ""),
   ];
   const doc = [];
@@ -494,7 +509,7 @@ export async function render(s) {
       for (let slot = 0; slot < Math.min(per, s.copies || per); slot++) {
         let cy = top + slot * (h + gap);
         const lines = [
-          [s.cardHeader || s.event, "Price", ""],
+          [s.cardHeader || s.event, translatedIn(s.language, "Price"), ""],
           ...content.map(([text, price]) => [text, price, ""]),
         ];
         const wordRows = [];

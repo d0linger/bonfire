@@ -2,5 +2,5 @@
 // shared with the code that issues them.
 export const letterTitles = { 0: "Rechnung", 1: "Rechnung", 12: "Spendenbestätigung" };
 // The line a document carries when it replaces an earlier original.
-export const replacementNote = (letter, previous, reason) =>
-  (letter ? "Ersetzt Nr. " : "Replacement for receipt ") + previous + " · " + reason;
+export const replacementNote = (letter, previous, reason, language = "en") =>
+  (letter || language === "de" ? "Ersetzt Nr. " : "Replacement for receipt ") + previous + " · " + reason;

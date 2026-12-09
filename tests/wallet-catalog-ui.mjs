@@ -46,8 +46,13 @@ try {
   await page.locator('[data-space="' + event.ID + '"]').click();
   await button(page.locator(".tabs"), "Wallets").click();
   await button(page, "Add from wallet list").click();
-  await dialog.getByRole("checkbox", { name: new RegExp(first) }).check();
-  await dialog.getByRole("checkbox", { name: new RegExp(second) }).check();
+  // Ticks given the moment the list appears, one right after the other, all stay.
+  const choice = (name) => dialog.locator(".catalog-choices label").filter({ hasText: name });
+  await choice(first).waitFor();
+  for (const box of [await choice(first).boundingBox(), await choice(second).boundingBox()])
+    await page.mouse.click(box.x + 12, box.y + box.height / 2);
+  for (const name of [first, second])
+    assert.ok(await dialog.getByRole("checkbox", { name: new RegExp(name) }).isChecked(), name);
   assert.ok(await dialog.evaluate(el => el.getBoundingClientRect().right <= innerWidth + 1));
   const eventState = () => manager("online?event=" + event.ID, {});
   const beforeAssignment = (await eventState()).entries;

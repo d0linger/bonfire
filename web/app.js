@@ -1,7 +1,7 @@
 import { cashSettlement, allocationFields, bindReceiptChoices } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { fiscalPicker } from "./fiscal-picker.js";
-import { closingChecklist, closingIssues, closingVerdict } from "./closing.js";
+import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
 import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines } from "./fire-accounts.js";
@@ -22,6 +22,8 @@ import {
   panelHeading,
   titleOf,
   sectionOf,
+  modules,
+  consolePages,
   route,
   navigation,
   quickNavigation,
@@ -48,8 +50,8 @@ import {
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
-import { assignedPanel, assignmentFields, bindAssignmentChoices, journalPosition, sheetPanel } from "./event-bookings.js";
-import { denominationNeeds, financialLabel } from "./domain.js";
+import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel } from "./event-bookings.js";
+import { byName, denominationNeeds, financialLabel } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
@@ -85,6 +87,9 @@ import {
   eur,
   summary,
   eventResultRows,
+  closingCountTotal,
+  latePostings,
+  untracedObservation,
 } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -102,6 +107,7 @@ import {
 } from "./documents.js";
 import { sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
+import { interfaceLanguage } from "./document-text.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
 const article = document.querySelector("article"),
@@ -115,7 +121,12 @@ const wording = (mine) =>
   mine === "lead" ? ' data-wording="lead"' : mine ? ' translate="no"' : "";
 const option = (v, t, mine) =>
   "<option" + wording(mine) + ' value="' + esc(v) + '">' + esc(t) + "</option>";
-const label = (t, c) => "<label>" + esc(t) + c + "</label>";
+// A required control marks its label with a star drawn by the style sheet, so
+// the label's text and name stay as they are; the control tells assistive
+// technology itself.
+const requiredControl = /^<(?:input|select|textarea)\b[^>]*\s(?:aria-)?required\b/;
+const label = (t, c) =>
+  "<label>" + (requiredControl.test(c) ? '<span class="required-label">' + esc(t) + "</span>" : esc(t)) + c + "</label>";
 const field = (n, t, type = "text", req = false, value = "") =>
   label(
     t,
@@ -129,12 +140,14 @@ const field = (n, t, type = "text", req = false, value = "") =>
       (req ? "required" : "") +
       ">",
   );
-const select = (n, t, choices, selected) =>
+// A required choice keeps its empty entry, so the form names what is missing
+// instead of the browser; aria-required marks it like a required input.
+const select = (n, t, choices, selected, required = false) =>
   label(
     t,
     '<select name="' +
       esc(n) +
-      '" aria-label="' + esc(t) + '">' +
+      '" aria-label="' + esc(t) + '"' + (required ? ' aria-required="true"' : "") + ">" +
       choices
         .map(([v, l, mine]) =>
           selected !== undefined && v === selected
@@ -382,6 +395,8 @@ function onlineSnapshot(out, previous = {}) {
     // The result of the event's settlement sheet, if it has one.
     documented: out.documented || null,
     documentedRevision: out.documentedRevision || 0,
+    // The note of the workspace's last closing, while it is closed.
+    closingNote: out.closingNote || "",
     sheetAllowed: !!out.sheetAllowed,
     ops: [],
     prints: [],
@@ -484,9 +499,9 @@ function onOverview() {
 }
 function editableKinds() {
   if (!writableWorkspace()) return [];
-  return !offlineEnabled && onOverview()
-    ? ["opening"]
-    : recordKinds(page, !offlineEnabled);
+  // Only an administrator changes the installation's organization profile.
+  return (!offlineEnabled && onOverview() ? ["opening"] : recordKinds(page, !offlineEnabled))
+    .filter((kind) => kind !== "organization" || s.role === "Admin");
 }
 function canWrite() {
   if (!writableWorkspace())
@@ -522,6 +537,66 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0) {
     });
   } else append(k, target, base, d);
   await commit(next);
+}
+// New entries go to the server together, in as few requests as its limit allows.
+async function queueBatch(list) {
+  canWrite();
+  for (let start = 0; start < list.length; start += 255) {
+    const next = structuredClone(s);
+    for (const [Kind, Data, Target] of list.slice(start, start + 255))
+      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base: 0, Data });
+    await commit(next);
+  }
+}
+// Reviewed import rows go to the server together, in as few requests as its
+// limit allows; the archived file comes first. A row another workspace
+// already holds refuses the request it is in, so that request's rows are sent
+// again one by one: the others are saved and the refused one is reported.
+async function importRows(list, account, reason) {
+  canWrite();
+  const source = "source:" + list[0].r.source,
+    pending = [];
+  if (!rows().some((x) => x.ID === source))
+    pending.push(["import-source", {
+      Label: "Verified import source",
+      Date: today(),
+      Reference: list[0].r.source,
+      Filename: importFile.name,
+      File: await b64(importFile),
+      Status: importRole,
+    }, source]);
+  for (const { r, kind, date } of list)
+    pending.push([kind, {
+      Label: r.label,
+      Date: date,
+      Amount: r.amount,
+      Account: account,
+      Reference: source,
+      Note: reason,
+      Fields: {
+        cell: r.cell || String(r.row),
+        sheet: r.sheet || "Journal",
+        original: r.raw ?? String(r.amount),
+        sourceColumn: r.column || "",
+        dateOrigin: r.yearOrigin || "Source date",
+      },
+    }, importTarget(r)]);
+  const refused = (err) => {
+    if (err.status !== 409) throw err;
+  };
+  for (let start = 0; start < pending.length; start += 255) {
+    const chunk = pending.slice(start, start + 255);
+    try {
+      await queueBatch(chunk);
+    } catch (err) {
+      refused(err);
+      for (const item of chunk) await queueBatch([item]).catch(refused);
+    }
+  }
+  const have = new Set(rows().map((x) => x.ID)),
+    left = list.filter(({ r }) => !have.has(importTarget(r))).map(({ r }) => importPlace(r));
+  importReport = list.length - left.length + " of " + list.length + " rows imported." +
+    (left.length ? " Refused, for example because another workspace already holds them: " + verbatim(left.join(", ")) + ". Review them one by one." : "");
 }
 async function sync(extra = {}) {
   if (!offlineEnabled) {
@@ -590,10 +665,17 @@ async function sync(extra = {}) {
 function rows() {
   return visible(s);
 }
+// Wallets are listed as people count them, in the places wallets take among
+// the other entries; those stay as recorded.
+function walletsInOrder(list) {
+  const wallets = list.filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label));
+  let next = 0;
+  return list.map((r) => (r.Kind === "wallet" ? wallets[next++] : r));
+}
 function choices(kinds, name) {
   return [
     ["", "—"],
-    ...rows()
+    ...walletsInOrder(rows()
       .filter(
         (r) =>
           kinds.includes(r.Kind) &&
@@ -602,7 +684,7 @@ function choices(kinds, name) {
             ["opening", "actual"].includes(kind) ||
             edit?.Data?.[name] === r.ID) &&
           (!r.Data.Retired || edit?.Data?.Contact === r.ID),
-      )
+      ))
       .map((r) => [
         r.ID,
         r.Kind === "contact"
@@ -615,8 +697,8 @@ function choices(kinds, name) {
       ]),
   ];
 }
-function refs(name, title, kinds, alwaysSearch = false) {
-  const dropdown = select(name, title, choices(kinds, name));
+function refs(name, title, kinds, alwaysSearch = false, required = false) {
+  const dropdown = select(name, title, choices(kinds, name), undefined, required);
   if (
     name !== "Contact" ||
     (!alwaysSearch && !rows().some((r) => r.Kind === "contact"))
@@ -810,9 +892,10 @@ function journalTable(list, editable = []) {
     "</dd></div><div><dt>Expenses</dt><dd>" +
     eur(totals.paid) +
     "</dd></div><div><dt>" +
-    (totals.ear < 0 ? "Shortfall" : "Net receipts") +
+    // Judged once income is booked or the workspace is closed, as on the overview.
+    (!totals.receipts && !s.closed ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts") +
     "</dt><dd" +
-    (totals.ear < 0 ? ' class="negative"' : "") +
+    (totals.ear < 0 && (totals.receipts || s.closed) ? ' class="negative"' : "") +
     ">" +
     eur(totals.ear) +
     "</dd></div></dl></div></div>";
@@ -1059,7 +1142,7 @@ function devicePage() {
             ),
           ) +
           "</pre></details>" +
-          (keepsBooks(s.role) && !s.recovery && !s.closed
+          (keepsBooks(s.role) && !s.recovery && !s.closed && (c.Kind !== "organization" || s.role === "Admin")
             ? form(
                 "resolve-" + c.ID,
                 select("choice", "Decision", [
@@ -1330,7 +1413,8 @@ function formFields(k, countPhase = "") {
       walletTopUp ? "Receiving wallet" : "Wallet",
       ["wallet"],
     );
-    if (simpleBooking) extra += wallet;
+    // In an event the wallet decides which cash a booking moves, so it stays in view.
+    if (simpleBooking && s.event.General) extra += wallet;
     else f += wallet;
     if (k === "count" && countPhase === "Anfang")
       f += '<p class="catalog-hint" hidden aria-live="polite"></p>';
@@ -1368,7 +1452,8 @@ function formFields(k, countPhase = "") {
       field("field_bank", "Bank") +
       field("field_legal", "Approved invoice text") +
       field("field_purpose", "Closing line of letters") +
-      field("field_donationLegal", "Approved donation text");
+      field("field_donationLegal", "Approved donation text") +
+      field("field_cardProvider", "Usual card provider");
   if (k === "contact")
     f +=
       field("field_salutation", "Letter salutation (optional)") +
@@ -1378,11 +1463,11 @@ function formFields(k, countPhase = "") {
         ? field("field_birth", "Date of birth for donation reporting", "date")
         : "");
   if (["card", "fee", "payout", "cashback"].includes(k))
-    f += field(
-      "field_provider",
+    f += label(
       "Card provider / settlement group",
-      "text",
-      true,
+      '<input name="field_provider" required list="card-providers" maxlength="200"><datalist id="card-providers">' +
+        knownProviders().map((v) => option(v, v, true)).join("") +
+        "</datalist>",
     );
   if (k === "presale")
     f +=
@@ -1438,13 +1523,16 @@ function formFields(k, countPhase = "") {
       field("field_due", "Due date", "date") +
       field("field_service", "Service period") +
       field("field_paymentRef", "Bank transfer reference");
-  if (k === "price")
+  if (k === "price") {
     f +=
       field("field_guest", "Guest-facing name") +
-      field("field_allergens", "Confirmed allergens") +
+      field("field_allergens", "Confirmed allergens");
+    // Only a price whose sources disagree on the unit needs these.
+    extra +=
       field("field_unitA", "Unit in the first source (when resolving a discrepancy)") +
       field("field_unitB", "Conflicting source information") +
       field("field_unitReason", "Reason for the agreed sale unit");
+  }
   if (k === "contact") {
     const legacy =
       edit?.Data.Address &&
@@ -1474,9 +1562,10 @@ function formFields(k, countPhase = "") {
         ...choices(["wallet"]).filter(([id]) => id),
       ]);
     if (s.event.Accounts)
-      f += refs("Account", sourceLabel, ["account", "wallet"]);
+      f += refs("Account", sourceLabel, ["account", "wallet"], false,
+        walletTopUp || ["transfer", "payout", "income", "expense", "reimbursement", "fee", "card", "donation", "payment", "presale"].includes(k));
     else if (simpleBooking) extra += field("Account", "Account / source");
-    else f += field("Account", sourceLabel, "text", walletTopUp);
+    else f += field("Account", sourceLabel, "text", walletTopUp || ["transfer", "payout"].includes(k));
   }
   if (
     !walletTopUp &&
@@ -1487,6 +1576,8 @@ function formFields(k, countPhase = "") {
           "To",
           k === "cashback" ? "Terminal clearing account" : "Destination account",
           k === "cashback" ? ["account"] : ["account", "wallet"],
+          false,
+          true,
         )
       : field(
           "To",
@@ -1648,7 +1739,7 @@ function formFields(k, countPhase = "") {
   return f;
 }
 function recordDateField(k, phase) {
-  const title = k === "period" ? "Period start" : "Date";
+  const title = k === "period" ? "Period start" : k === "price" ? "Valid from" : "Date";
   if (offlineEnabled) return field("Date", title, "date", true, today());
   const ordinary = monetary.has(k) && k !== "price" || ["count", "paper"].includes(k);
   if (!ordinary) return field("Date", title, "date", true, defaultDay(s.event));
@@ -1724,7 +1815,8 @@ function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
   lastBookingRow = row.ID;
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row)) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
+  const canAttach = editableKinds().includes("attachment") && row.Kind !== "attachment";
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.classList.add("detail-drawer");
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
@@ -1737,6 +1829,18 @@ function inspectBooking(trigger) {
   }).catch(err => {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
   });
+}
+// Wallets whose takings are counted and not yet posted, with the income each
+// would book. A correction of income posted before stays with its own wallet.
+function unpostedSettlements(entries) {
+  return entries
+    .filter((r) => r.Kind === "wallet")
+    .map((wallet) => {
+      const state = cashSettlement(entries, wallet.ID),
+        end = entries.find((r) => r.Kind === "count" && r.Data.Phase === "Ende" && r.Data.Wallet === wallet.ID);
+      return { wallet, state, end, amount: state.countedCash == null ? null : state.countedCash - state.linked };
+    })
+    .filter(({ state, end, amount }) => end && !state.posted && amount > 0);
 }
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende");
@@ -1755,12 +1859,14 @@ function walletSettlementSummary(entries) {
       eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
     return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+link+post+'</div></section>';
   }
+  const wallets = entries.filter((r) => r.Kind === "wallet");
+  const ready = pooled ? [] : unpostedSettlements(entries);
   const actions = pooled
     ? actionRow(null)
-    : entries
-        .filter((r) => r.Kind === "wallet")
-        .map(actionRow)
-        .join("");
+    : (ready.length > 1 && writableWorkspace()
+        ? '<div class="actions"><button type="button" class="strong" data-act="settleAll" aria-haspopup="dialog">Post income of all ' +
+          ready.length + " counted wallets</button></div>"
+        : "") + wallets.map(actionRow).join("");
   return walletTable(entries, actions);
 }
 function records() {
@@ -2036,7 +2142,7 @@ function records() {
 // The fields scroll inside .form-body so the action bar stays reachable without covering a control.
 function recordForm(countPhase = "") {
   return (
-    '<form id="record"><div class="form-body"><div class="form">' +
+    '<form id="record"><div class="form-body"><p class="form-legend">Fields marked * are required.</p><div class="form">' +
     formFields(kind, countPhase) +
     '</div></div><div class="actions"><button>' +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
@@ -2057,6 +2163,9 @@ function entryLabel(page) {
       Kontakte: "Add contact",
       Spenden: "Record donation",
       Preise: "Add price",
+      Verwaltung: rows().some((r) => r.Kind === "organization")
+        ? "Edit organization profile"
+        : "Record organization profile",
     }[page] || "Add entry"
   );
 }
@@ -2184,17 +2293,15 @@ function walletActions() {
     "</div></details></section>"
   );
 }
+// The transactions in groups as the work comes: every day, sponsorship, at an
+// event, and the rare cases last.
 function bookingTypeSelector(kinds) {
-  const basic = ["income", "expense", "donation"];
-  const sponsorship = ["sponsorship", "payment"];
   const sections = [
-    ["Income and expenses", basic],
-    ["Sponsorship and invoices", sponsorship],
-    [
-      "More actions",
-      kinds.filter((k) => !basic.includes(k) && !sponsorship.includes(k)),
-    ],
+    ["Everyday", ["income", "expense", "donation", "transfer", "refund", "attachment"]],
+    ["Sponsorship and invoices", ["sponsorship", "payment"]],
+    ["At events", ["card", "fee", "payout", "cashback", "presale", "deposit", "deposit-return", "supply", "skim", "return"]],
   ];
+  sections.push(["Special cases", kinds.filter((k) => !sections.some(([, items]) => items.includes(k)))]);
   return label(
     "Transaction",
     '<select name="type">' +
@@ -2229,9 +2336,16 @@ function openRecord(trigger, item = null) {
   );
   if (walletKind && (page !== "Geldtaschen" || !kinds.includes(walletKind)))
     return;
+  // A receipt attached from a booking's details belongs to that booking.
+  const attachTo = !item && kinds.includes("attachment") ? rows().find((r) => r.ID === trigger?.dataset.attachTo) : null;
+  if (attachTo) {
+    kind = "attachment";
+    // Focus goes back to the booking in the list, as the details close.
+    trigger = article.querySelector('[data-booking-detail="' + CSS.escape(attachTo.ID) + '"]') || trigger;
+  }
   kind = item?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
   const selector =
-    kinds.length > 1 && page !== "Geldtaschen"
+    !attachTo && kinds.length > 1 && page !== "Geldtaschen"
       ? !offlineEnabled && isBookingList()
         ? bookingTypeSelector(kinds)
         : select(
@@ -2244,13 +2358,16 @@ function openRecord(trigger, item = null) {
     trigger,
     item
       ? types[kind] + " correct"
-      : walletKind
-        ? sourceText(trigger)
-        : entryLabel(page),
+      : attachTo
+        ? "Attach receipt"
+        : walletKind
+          ? sourceText(trigger)
+          : entryLabel(page),
     recordForm(countPhase),
     (offlineEnabled
       ? ""
-      : '<p class="booking-target">Booking destination <strong>' +
+      : // A price is no booking: it belongs to the workspace it is entered in.
+        '<p class="booking-target">' + (kind === "price" ? "Workspace" : "Booking destination") + " <strong>" +
         esc(workspaceLabel()) +
         "</strong></p>") + selector,
   );
@@ -2262,6 +2379,12 @@ function openRecord(trigger, item = null) {
   }
   const record = entryDialog.querySelector("#record");
   if (item) fillRecord(record);
+  if (attachTo) {
+    record.elements.Reference.value = attachTo.ID;
+    if (record.elements.Label && !record.elements.Label.value) record.elements.Label.value = attachTo.Data.Label || "";
+    if (record.elements.Date && attachTo.Data.Date) record.elements.Date.value = attachTo.Data.Date;
+    record.querySelector("[name=file]")?.focus();
+  }
   if (record.elements.field_countMode) {
     const fields = record.elements;
     if (fields.field_countScope) {
@@ -2308,8 +2431,43 @@ function openRecord(trigger, item = null) {
       addYearCarryChoice(entryDialog.querySelector("#record"));
     fields.amount.focus();
   }
+  if (!item) suggestDefaults(record);
   recordBaseline = recordValues(record);
 }
+// The card providers this workspace has used, the most recent first.
+function knownProviders() {
+  const seen = recent(rows())
+    .filter((r) => ["card", "fee", "payout", "cashback"].includes(r.Kind))
+    .map((r) => r.Data.Fields?.provider?.trim())
+    .filter(Boolean);
+  return [...new Set(seen)];
+}
+const recent = (list) =>
+  [...list].sort((a, b) =>
+    (b.Data.Date || "").localeCompare(a.Data.Date || "") || (Number(b.Data.PostingOrder) || 0) - (Number(a.Data.PostingOrder) || 0));
+// A new entry starts from what was entered last time: the card provider, else
+// the organization's usual one, and the source change was last taken from.
+function suggestDefaults(form) {
+  const fields = form.elements;
+  if (fields.field_provider && !fields.field_provider.value)
+    fields.field_provider.value =
+      knownProviders()[0] || rows().find((r) => r.Kind === "organization")?.Data.Fields?.cardProvider || "";
+  if (kind === "supply" && fields.Account?.type === "text" && !fields.Account.value)
+    fields.Account.value = recent(rows()).find((r) => r.Kind === "supply" && r.Data.Account)?.Data.Account || "";
+  if (kind === "actual") suggestActual(form);
+}
+// A new observed balance starts from what the closing counts found. It is a
+// suggestion only: the person checks it against the cash and saves it.
+function suggestActual(form) {
+  const counted = s.event.Accounts ? null : closingCountTotal(rows());
+  if (counted == null || !form.elements.amount || form.elements.amount.value) return;
+  form.elements.amount.value = amountInput(counted);
+  form.elements.amount.insertAdjacentHTML(
+    "afterend",
+    '<small class="field-hint">Prefilled from the closing counts. Check it against the cash before saving.</small>',
+  );
+}
+const amountInput = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(2, "0");
 
 async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
@@ -2706,71 +2864,129 @@ function exchange() {
               ),
             "Review file",
           ) +
-            (imported.length
-              ? "<p>" +
-                imported.length +
-                ' source rows</p><div class="list"><table><tr><th>Source</th><th>Sheet / row</th><th>Date</th><th>Date source</th><th>Original</th><th>Description</th><th>Type</th><th>Amount</th><th>Review status</th></tr>' +
-                imported
-                  .map(
-                    (r) =>
-                      "<tr>" +
-                      [
-                        importRole,
-                        r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
-                        r.date || "Pending",
-                        r.yearOrigin || "Source date",
-                        r.cached != null
-                          ? verbatim(r.raw) +
-                            " · Cache " +
-                            (r.cached || "missing") +
-                            (r.calculatedCent != null
-                              ? " · Recalculated " + eur(r.calculatedCent)
-                              : "") +
-                            (r.differenceCent
-                              ? " · Difference " + eur(r.differenceCent)
-                              : "")
-                          : r.raw != null
-                            ? verbatim(r.raw)
-                            : r.amount == null
-                              ? "Pending"
-                              : String(r.amount),
-                        verbatim(r.label),
-                        types[r.kind] || "Allocation pending",
-                        eur(r.amount),
-                        r.status,
-                      ]
-                        .map((v) => "<td>" + esc(v) + "</td>")
-                        .join("") +
-                      "</tr>",
-                  )
-                  .join("") +
-                "</table></div>" +
-                popupForm(
-                  "importRow",
-                  "Review import row",
-                  select(
-                    "ix",
-                    "Individually reviewed row",
-                    [["", "Select a source row"], ...imported.map((r, i) => [
-                      i,
-                      (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) +
-                        " · " +
-                        verbatim(r.label),
-                    ])],
-                  ) +
-                    select("kind", "Booking type", [
-                      ["", "Select a booking type"],
-                      ["income", "Income"],
-                      ["expense", "Expense"],
-                    ]) +
-                    field("date", "Verified booking date", "date", true) +
-                    field("account", "Account") +
-                    field("reason", "Review note / decision", "text", true),
-                  "Import reviewed row",
-                )
-              : ""),
+            (imported.length ? importReview() : ""),
         )
       : "")
+  );
+}
+// The rows of a reviewed file: what is still to review, what is no booking,
+// what was imported or deliberately skipped. Keys stay those of the preview.
+let importView = { sheet: "", status: "review" },
+  importReport = "";
+const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
+const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
+const importPlace = (r) => (r.sheet ? r.sheet + "!" + r.cell : "Row " + r.row);
+function importState(r, have) {
+  if (have.has(importTarget(r))) return "imported";
+  if (have.has(skipTarget(r))) return "skipped";
+  return r.noBooking ? "none" : r.blocked ? "check" : "review";
+}
+// Rows that need no decision beyond the shared review note.
+const bulkImportable = (r, state) =>
+  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null &&
+  ["income", "expense"].includes(r.kind) && (importRole !== "Journal" || r.status === "Ready for review");
+// The cashbook sheet of a workbook, or the one with the most rows to review.
+function defaultImportSheet(list) {
+  const sheets = [...new Set(list.map((r) => r.sheet).filter(Boolean))];
+  const named = sheets.find((name) => /journal|kassabuch|kassenbuch|buchungen/i.test(name));
+  if (named || !sheets.length) return named || "";
+  const open = (name) => list.filter((r) => r.sheet === name && !r.blocked).length;
+  return sheets.reduce((best, name) => (open(name) > open(best) ? name : best), sheets[0]);
+}
+function importReview() {
+  const have = new Set(rows().map((r) => r.ID)),
+    states = imported.map((r) => importState(r, have)),
+    sheets = [...new Set(imported.map((r) => r.sheet).filter(Boolean))],
+    count = (state) => states.filter((v) => v === state).length;
+  const shown = imported
+    .map((r, i) => [r, i, states[i]])
+    .filter(([r, , state]) =>
+      (!importView.sheet || r.sheet === importView.sheet) &&
+      (importView.status === "all" || state === importView.status));
+  const skipped = new Map(rows().filter((r) => r.Kind === "source-question" && r.ID.startsWith("skip:")).map((r) => [r.ID, r.Data.Note]));
+  const stateText = (r, state) =>
+    state === "imported" ? "Imported" : state === "skipped" ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "") : r.status;
+  const original = (r) =>
+    r.cached != null
+      ? verbatim(r.raw) + " · Cache " + (r.cached || "missing") +
+        (r.calculatedCent != null ? " · Recalculated " + eur(r.calculatedCent) : "") +
+        (r.differenceCent ? " · Difference " + eur(r.differenceCent) : "")
+      : r.raw != null ? verbatim(r.raw) : r.amount == null ? "Pending" : String(r.amount);
+  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped"].includes(states[i]));
+  return (
+    '<p role="status">' + esc(imported.length + " source rows · " + count("review") + " to review · " +
+      count("imported") + " imported · " + count("skipped") + " skipped · " + count("none") + " no booking") + "</p>" +
+    (importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
+    '<div class="import-filters">' +
+    (sheets.length
+      ? select("importSheet", "Sheet", [["", "All sheets"], ...sheets.map((name) => [name, verbatim(name)])], importView.sheet)
+      : "") +
+    select("importStatus", "Status", [
+      ["review", "To review"],
+      ["none", "No booking"],
+      ["check", "Needs checking"],
+      ["imported", "Imported"],
+      ["skipped", "Skipped"],
+      ["all", "All rows"],
+    ], importView.status) +
+    "</div>" +
+    '<form id="importBulk"><div class="list"><table><tr><th>Import</th><th>Sheet / row</th><th>Date</th><th>Date source</th><th>Original</th><th>Description</th><th>Type</th><th>Amount</th><th>Review status</th></tr>' +
+    shown
+      .map(([r, i, state]) =>
+        "<tr><td>" +
+        (bulkImportable(r, state)
+          ? '<input type="checkbox" name="pick" value="' + i + '" aria-label="' + esc(importPlace(r)) + '">'
+          : "") +
+        "</td>" +
+        [
+          r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
+          r.date || "Pending",
+          r.yearOrigin || "Source date",
+          original(r),
+          verbatim(r.label),
+          r.noBooking ? "No booking" : types[r.kind] || "Allocation pending",
+          eur(r.amount),
+          stateText(r, state),
+        ].map((v) => "<td>" + esc(v) + "</td>").join("") +
+        "</tr>")
+      .join("") +
+    "</table></div>" +
+    (shown.some(([r, , state]) => bulkImportable(r, state))
+      ? '<div class="form">' +
+        (s.event.Accounts ? field("account", "Account", "text", true) : "") +
+        field("reason", "Review note for the ticked rows", "text", true) +
+        '</div><div class="actions"><button type="button" class="secondary" data-act="pickImportRows">Tick all rows shown</button><button>Import ticked rows</button></div>'
+      : '<p>No row shown can be imported together. Review rows one by one below.</p>') +
+    "</form>" +
+    '<div class="actions">' +
+    popupForm(
+      "importRow",
+      "Review import row",
+      select("ix", "Individually reviewed row", [
+        ["", "Select a source row"],
+        ...open.map(([r, i]) => [i, (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) + " · " + verbatim(r.label)]),
+      ]) +
+        select("kind", "Booking type", [
+          ["", "Select a booking type"],
+          ["income", "Income"],
+          ["expense", "Expense"],
+        ]) +
+        field("date", "Verified booking date", "date", true) +
+        field("account", "Account") +
+        field("reason", "Review note / decision", "text", true) +
+        '<label><input type="checkbox" name="formulaChecked"> I checked the formula and import its stored value</label>',
+      "Import reviewed row",
+    ) +
+    popupForm(
+      "importSkip",
+      "Skip a row deliberately",
+      select("ix", "Row not to import", [
+        ["", "Select a source row"],
+        ...open.map(([r, i]) => [i, (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) + " · " + verbatim(r.label)]),
+      ]) + field("reason", "Why it is not imported", "text", true),
+      "Record as skipped",
+    ) +
+    "</div>"
   );
 }
 function reportRows(entries = rows(), selected = chosenPeriod) {
@@ -2784,8 +3000,12 @@ function reportRows(entries = rows(), selected = chosenPeriod) {
 }
 // The choice on the Documents page survives a re-render; another workspace starts fresh.
 let documentChoice = { event: "", doc: "invoice", values: {}, confirming: false },
+  // The request whose original the preview found incomplete, and why.
+  originalBlocked = null,
   templateChoice = "",
   proofRevision = 0,
+  // The language the preview was last drawn in.
+  proofLanguage = "",
   draftTimer = 0;
 function chosenDocument() {
   if (documentChoice.event !== s.event.ID)
@@ -2922,7 +3142,7 @@ function documentFields(kind) {
   if (kind.id === "guests") {
     if (!chosenDocument().paperChosen)
       values.paper =
-        approvedTemplate(profileID(5))?.Data.Fields?.paper === "A4" ? "A4" : "Letter";
+        approvedTemplate(profileID(5))?.Data.Fields?.paper === "Letter" ? "Letter" : "A4";
     return (
       priceVersion +
       documentSelect("guestCopies", "Copies per sheet", [
@@ -2930,8 +3150,8 @@ function documentFields(kind) {
         ["2", "Two copies"],
       ]) +
       documentSelect("paper", "Paper size", [
-        ["Letter", "Letter"],
         ["A4", "A4"],
+        ["Letter", "Letter"],
       ])
     );
   }
@@ -3003,7 +3223,8 @@ function originalSources(request) {
     approvedTemplate(profileID(request.profile)),
     ...payments,
   ]
-    .map((r) => (r ? r.ID + "@" + r.Revision : ""))
+    .map((r) => (r ? r.ID + "@" + (r.Version || r.Revision) : ""))
+    .concat(interfaceLanguage())
     .join(" ");
 }
 function documentActions(kind, request) {
@@ -3107,15 +3328,53 @@ function originalButtons(item) {
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
   article.querySelector("#doc-actions button:not([disabled])")?.focus();
+// A document that cannot be made keeps its buttons, disabled, with the reason
+// beside them and a way to where it is put right.
+function documentFix(message) {
+  if (/price/i.test(message)) return s.event.General ? null : ["Preise", "Open prices"];
+  if (/cash donation|cash payment|related transaction|corresponding payment/i.test(message))
+    return [s.event.General ? "Journal" : "Zahlungen", s.event.General ? "Open cashbook" : "Open payments"];
+  if (/recipient|donor/i.test(message)) return ["Kontakte", "Open contacts"];
+  // The approved print background is uploaded with the receipt template.
+  if (/print background/i.test(message)) return canManageTemplates() ? ["Vorlagen", "Manage templates"] : null;
+  if (/organization|account details|legal text|receipt text|fire brigade/i.test(message))
+    return ["Verwaltung", "Open organization profile"];
+  if (/cash count|change float/i.test(message)) return s.event.General ? null : ["Geldtaschen", "Open wallets"];
+  return null;
+}
+function blockDocumentActions(message, acts) {
+  const actions = article.querySelector("#doc-actions");
+  if (!actions || !message) return;
+  for (const act of acts)
+    for (const b of actions.querySelectorAll('[data-act="' + act + '"]')) b.disabled = true;
+  actions.querySelector(".doc-blocked")?.remove();
+  const fix = documentFix(message);
+  actions.insertAdjacentHTML(
+    "beforeend",
+    '<p class="doc-blocked">' + esc(message) + (fix ? " " + route(fix[0], fix[1]) : "") + "</p>",
+  );
+}
+// A document that can be made but lacks something worth knowing says so
+// beside its buttons, with a way to where it is added, and blocks nothing.
+function noteDocument(message) {
+  const actions = article.querySelector("#doc-actions");
+  if (!actions || actions.querySelector(".doc-blocked, .doc-note")) return;
+  const fix = documentFix(message);
+  actions.insertAdjacentHTML(
+    "beforeend",
+    '<p class="doc-note">' + esc(message) + (fix ? " " + route(fix[0], fix[1]) : "") + "</p>",
+  );
+}
 function paintDocumentForm(focus = "") {
   const form = article.querySelector("#documents");
   if (!form) return;
   const kind = documentKind(chosenDocument().doc);
   form.querySelector("#doc-fields").innerHTML = documentFields(kind);
-  form.querySelector("#doc-actions").innerHTML = documentActions(
-    kind,
-    documentRequestOf(form),
-  );
+  const request = documentRequestOf(form);
+  form.querySelector("#doc-actions").innerHTML = documentActions(kind, request);
+  // What the preview found missing for an original still holds when the buttons are drawn again.
+  if (originalBlocked?.request === JSON.stringify(request))
+    blockDocumentActions(originalBlocked.message, ["docConfirm", "docIssue"]);
   if (focus) form.querySelector(focus)?.focus();
 }
 // A template is shown with sample bookings, so the preview has a recipient, an
@@ -3146,6 +3405,7 @@ function templateSnapshot(snapshot, index, source = s) {
 // said in its place instead of raising an error on the page.
 async function refreshProof() {
   const revision = ++proofRevision;
+  proofLanguage = interfaceLanguage();
   const host = article.querySelector("#proof-sheet"),
     status = article.querySelector("#proof-status"),
     note = article.querySelector("#proof-note");
@@ -3174,6 +3434,7 @@ async function refreshProof() {
     } else {
       const kind = documentKind(chosenDocument().doc),
         request = documentRequestOf(form);
+      originalBlocked = null;
       if (kind.id === "letter" && !request.recipients.length)
         return tell("Choose at least one recipient.");
       if (kind.original && !request.subject)
@@ -3182,13 +3443,34 @@ async function refreshProof() {
       host.setAttribute("aria-busy", "true");
       status.textContent = "Loading…";
       note.hidden = true;
+      article.querySelector("#doc-actions .doc-note")?.remove();
       issued = kind.original ? currentOriginal(rows(), request.subject) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
       if (issued && !issued.row.Data.DOCX)
         return tell("The archived original is not shown while reporting data is locked.");
       name = issued ? issued.name : kind.name;
-      if (!issued) snap = snapshot(request.profile, s, rows(), { ...request, number: null });
+      if (!issued) {
+        try {
+          snap = snapshot(request.profile, s, rows(), { ...request, number: null });
+        } catch (err) {
+          blockDocumentActions(err.message, ["docDownload", "docConfirm"]);
+          throw err;
+        }
+        // An original needs more than its draft: say so before Issue is pressed.
+        // A donor's details are unlocked by Issue itself, so they are checked then.
+        if (kind.original && writableWorkspace() && availableNumbers(s) &&
+            (s.donorAccess || ![2, 12].includes(request.profile)))
+          try {
+            snapshot(request.profile, s, rows(), { ...request, number: s.nextNumber });
+          } catch (err) {
+            originalBlocked = { request: JSON.stringify(request), message: err.message };
+            blockDocumentActions(err.message, ["docConfirm", "docIssue"]);
+          }
+        // An invoice without the approved invoice text carries no tax note.
+        if ([0, 1].includes(request.profile) && !rows().find((r) => r.Kind === "organization")?.Data.Fields?.legal)
+          noteDocument("No approved invoice text is stored in the organization profile, so this invoice carries no tax note.");
+      }
     }
     const docx = issued
       ? from64(
@@ -3300,7 +3582,11 @@ async function exportDocument(vals, workspace = "") {
           ID: crypto.randomUUID(), Target: target, Kind: "original",
           Data: {
             Label: "Issue original", Date: today(), Number: number,
-            Reference: vals.subject, Fields: fields, Note: JSON.stringify({ profile: profileID(i) }),
+            Reference: vals.subject, Fields: fields,
+            Note: JSON.stringify({
+              profile: profileID(i), language: interfaceLanguage(),
+              organization: rows().find((r) => r.ID === "organization")?.Version || "",
+            }),
           },
         }],
       });
@@ -3317,7 +3603,7 @@ async function exportDocument(vals, workspace = "") {
   if (previous) {
     snap.previousNumber = previous;
     snap.revisionReason = vals.revisionReason;
-    const correction = replacementNote(snap.tables?.letterhead, previous, vals.revisionReason);
+    const correction = replacementNote(snap.tables?.letterhead, previous, vals.revisionReason, snap.language);
     if (snap.tables) snap.tables.after.push(correction);
     else snap.lines.push(correction);
   }
@@ -3637,18 +3923,22 @@ function originalsPanel() {
     "</p></section>"
   );
 }
+// Price cards and lists belong to an event; the cashbook has no prices to print.
+const offeredDocument = (k) => !(s.event.General && k.group === "Prices");
 function docs() {
+  if (!offeredDocument(documentKind(chosenDocument().doc))) chosenDocument().doc = "invoice";
   const kind = documentKind(chosenDocument().doc);
   return (
     '<div class="document-studio"><section class="doc-create"><h2>Create document</h2><form id="documents"><p class="doc-step" id="doc-step-1"><span aria-hidden="true">1</span>What would you like to create?</p><div role="radiogroup" aria-labelledby="doc-step-1">' +
     documentGroups
+      .filter((group) => documentKinds.some((k) => k.group === group && offeredDocument(k)))
       .map(
         (group) =>
           '<fieldset class="doc-group"><legend>' +
           group +
           '</legend><div class="doc-tiles">' +
           documentKinds
-            .filter((k) => k.group === group)
+            .filter((k) => k.group === group && offeredDocument(k))
             .map(
               (k) =>
                 '<label class="doc-tile"><input type="radio" name="doc" value="' +
@@ -3781,10 +4071,10 @@ function templatesPage() {
           "paper",
           "Default paper size",
           [
-            ["Letter", "Letter"],
             ["A4", "A4"],
+            ["Letter", "Letter"],
           ],
-          value("paper", "Letter"),
+          value("paper", "A4"),
         )
       : "") +
     (index === 6
@@ -4359,7 +4649,10 @@ function closingControls() {
         "</p>" +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
-          : "") +
+          : s.closed
+            ? ""
+            : label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea>') +
+              '<p class="hint">Printed in the closing report, for example what was agreed with the auditors.</p>') +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -4818,6 +5111,20 @@ async function onlineStart(user) {
           "");
     await selectFiscalWorkspace(yearID);
     logged = true;
+    // A reload or a link opens the page it names, where this account may.
+    const requested = requestedPlace();
+    if (requested) {
+      try {
+        // A fiscal year without a single cashbook is named without a workspace.
+        const knownYear =
+          requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year);
+        if (requested.space || (knownYear && requested.year !== selectedYear))
+          await selectFiscalWorkspace(requested.year, requested.space);
+        page = destination = requested.page;
+      } catch {
+        // The workspace is gone or not this account's: the default one stays.
+      }
+    }
     return;
   }
   events = await api("events");
@@ -4915,7 +5222,7 @@ function shell() {
   );
   const org = s
     ? rows().find((r) => r.Kind === "organization")?.Data
-    : onlineData?.entries.find((r) => r.Kind === "organization")?.Data;
+    : onlineData?.organization;
   document.querySelector("#crumb").textContent =
     (org?.Label ? verbatim(org.Label) : "Fire Brigade Finance") +
     "   /   " +
@@ -5100,11 +5407,45 @@ async function openBalances(trigger) {
   );
 }
 let closingReturn = null;
+// The closing checklist loads the workspace again once for these records.
+let closingReload = "";
+// Each page of a workspace has its own entry in the browser's history and its
+// own address, such as #Journal/<fiscal year>/<workspace>, so Back returns to
+// the previous page and a reload opens the same one.
+let restoringPlace = false;
+const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "" });
+const hashOf = (place) => "#" + [place.page, place.year, place.space].map(encodeURIComponent).join("/");
+// A page the navigation leads to and this account may open.
+const knownPage = (p) =>
+  typeof p === "string" &&
+  p !== "Einrichtung" &&
+  (p === "Konto und Sicherheit" || modules.some(([key]) => key === sectionOf(p))) &&
+  (!consolePages.some(([key]) => key === p) || canOpenConsole(p, onlineUser?.role));
+function rememberPlace() {
+  if (offlineEnabled || !logged || restoringPlace) return;
+  const place = placeOf(),
+    current = history.state;
+  if (current?.page === place.page && current.year === place.year && current.space === place.space) return;
+  history.pushState(place, "", hashOf(place));
+}
+function requestedPlace() {
+  const parts = location.hash.slice(1).split("/").map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return "";
+    }
+  });
+  const [requested, year = "", space = ""] = parts;
+  if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
+  return { page: requested, year, space };
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
+  rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
   if (!s && !logged) closeMenu();
@@ -5157,13 +5498,16 @@ function show() {
     }).catch((err) => { if (host.isConnected) host.textContent = err.message; });
     return;
   }
-  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role)) {
+  // The page may come from the address, so only an administration view of
+  // its own is called.
+  const adminView = Object.hasOwn(adminViews, page) ? adminViews[page] : undefined;
+  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role) && typeof adminView === "function") {
     article.innerHTML = '<div class="admin-console" aria-live="polite"></div>';
     const host = article.firstElementChild;
     const search = adminSearch;
     adminSearch = "";
     Promise.resolve(
-      adminViews[page](host, { api, identity: onlineUser, search }),
+      adminView(host, { api, identity: onlineUser, search }),
     ).catch((err) => {
       if (host.isConnected)
         notice.textContent =
@@ -5374,9 +5718,33 @@ function show() {
     const event = s.event;
     // The verdict speaks about the balances in the table above it, so it uses the same ones.
     const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
-    api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(issues => {
+    api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(async issues => {
       if (!checks.isConnected) return;
-      checks.innerHTML = closingIssues(issues, event, events, s.role);
+      // The server checks the records as they are now and names the postings
+      // after the observed balance it found, each with its revision. Where the
+      // records loaded here name others, or other revisions of them, they are
+      // loaded once more and the page is drawn again, so the list, the table
+      // and the verdict speak about the same records.
+      const named = issues.flatMap((issue) => issue.Postings || []).sort().join(" ");
+      const listed = latePostings(rows(), event.Accounts).map((l) => l.row.ID + ":" + l.row.Revision).sort().join(" ");
+      const reload = event.ID + " " + named + " " + rows().length;
+      if (named !== listed && closingReload !== reload && issues.some((issue) => afterObserved.includes(issue.Message))) {
+        closingReload = reload;
+        const loaded = s;
+        try {
+          const fresh = onlineSnapshot(await workspaceRequest(event.ID, {}), loaded);
+          // A workspace chosen or loaded meanwhile is not replaced by this answer.
+          if (s === loaded && checks.isConnected) {
+            s = fresh;
+            show();
+            return;
+          }
+        } catch {
+          // Drawn from the records at hand.
+        }
+        if (!checks.isConnected) return;
+      }
+      checks.innerHTML = closingIssues(issues, event, events, s.role, latePostings(rows(), event.Accounts), writableWorkspace());
       const verdict = article.querySelector("#closing-verdict");
       if (verdict) {
         verdict.innerHTML = closingVerdict(issues, balance);
@@ -5428,6 +5796,9 @@ function fillRecord(f) {
         if (f.elements["coin" + coin]) f.elements["coin" + coin].value = n;
   }
   if (f?.elements.Note) f.elements.Note.value = "";
+  // A price that settled a unit discrepancy shows how it was settled.
+  if (edit.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
+    f.querySelector("details.record-extra")?.setAttribute("open", "");
   if (f.querySelector("#count-total")) updateCount(f);
 }
 let backgroundSync;
@@ -5509,7 +5880,11 @@ async function submit(f) {
       body.Active = vals.Active !== "false";
       body.Revision = Number(f.dataset.revision || 0);
       body.ID = f.dataset.master;
-      body.Action = body.ID ? "edit" : "create";
+      body.Action = body.ID ? "edit" : vals.Year ? "create-in-year" : "create";
+      if (vals.Amount && body.Action === "create")
+        throw Error("Select the fiscal year of the opening balance, or leave the amount empty.");
+      body.Opening = body.Action === "create-in-year" && vals.Amount ? cents(vals.Amount) : null;
+      delete body.Amount;
     }
     if (id === "fire-link") {
       body.Action = "link";
@@ -5574,6 +5949,28 @@ async function submit(f) {
       CorrectPosted:!!f.elements.CorrectPosted?.checked};
     await api("events/wallet-links",{...body,Request:f.request});
     await sync();
+  }
+  if (id === "settle-all") {
+    canWrite();
+    if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
+    const ready = unpostedSettlements(rows());
+    if (JSON.stringify(ready.map(({ wallet, end, amount }) => [wallet.ID, end.Data.Date, amount])) !== f.dataset.plan)
+      throw Error("The counts changed. Review the settlement again.");
+    await queueBatch(ready.map(({ wallet, state, end, amount }) => [
+      "income",
+      {
+        Label: "Bar settlement " + wallet.Data.Label,
+        Date: end.Data.Date,
+        Account: wallet.ID,
+        Wallet: wallet.ID,
+        Bar: wallet.Data.Bar || "",
+        Amount: amount,
+        Method: "Bar",
+        Reference: "wallet-settlement",
+        Note: "",
+      },
+      state.target,
+    ]));
   }
   if (id === "pooled-settlement") {
     canWrite();
@@ -5961,7 +6358,8 @@ async function submit(f) {
       );
       await sync();
     } else {
-      await sync({ Action: vals.action });
+      const note = (vals.closingNote || "").trim();
+      await sync({ Action: vals.action, ...(note ? { ClosingNote: note } : {}) });
     }
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
     events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
@@ -6006,6 +6404,8 @@ async function submit(f) {
     imported = result;
     importFile = vals.file;
     importRole = vals.sourceRole;
+    importView = { sheet: defaultImportSheet(result), status: "review" };
+    importReport = "";
   }
   if (id === "dispatch") {
     const target = "dispatch:" + vals.original,
@@ -6040,45 +6440,46 @@ async function submit(f) {
     const r = imported[Number(vals.ix)];
     if (!r || r.blocked || r.amount == null || importRole === "D8")
       throw Error("This source row is blocked from posting.");
+    if (r.formula && vals.formulaChecked !== "on")
+      throw Error("Check the formula and its stored value, then tick the confirmation.");
     if (s.event.Accounts && !vals.account)
       throw Error("Account allocation required.");
-    const source = "source:" + r.source,
-      target = "import:" + r.source + ":" + (r.key || r.row);
-    if (rows().some((x) => x.ID === target))
-      throw Error("This source item was already imported.");
-    if (!rows().some((x) => x.ID === source))
-      await queue(
-        "import-source",
-        {
-          Label: "Verified import source",
-          Date: today(),
-          Reference: r.source,
-          Filename: importFile.name,
-          File: await b64(importFile),
-          Status: importRole,
-        },
-        source,
-      );
+    const have = new Set(rows().map((x) => x.ID));
+    if (importState(r, have) === "imported") throw Error("This source item was already imported.");
+    await importRows([{ r, kind: vals.kind, date: vals.date }], vals.account, vals.reason);
+  }
+  if (id === "importBulk") {
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
+    const have = new Set(rows().map((x) => x.ID));
+    const picked = new FormData(f).getAll("pick").map((ix) => imported[Number(ix)])
+      .filter((r) => r && bulkImportable(r, importState(r, have)));
+    if (!picked.length) throw Error("Tick the rows to import.");
+    if (s.event.Accounts && !vals.account) throw Error("Account allocation required.");
+    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), vals.account, vals.reason);
+  }
+  if (id === "importSkip") {
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
+    const r = imported[Number(vals.ix)];
+    if (vals.ix === "" || !r) throw Error("Select the row that is not imported.");
+    if (vals.reason.trim().length < 3) throw Error("Enter why the row is not imported.");
+    const have = new Set(rows().map((x) => x.ID));
+    if (["imported", "skipped"].includes(importState(r, have)))
+      throw Error("This row was already imported or skipped.");
+    // A resolved source question records the decision with its reason; it is
+    // part of the review package and does not hold up closing.
     await queue(
-      vals.kind,
+      "source-question",
       {
-        Label: r.label,
-        Date: vals.date,
-        Amount: r.amount,
-        Account: vals.account,
-        Reference: source,
-        Note: vals.reason,
-        Fields: {
-          cell: r.cell || String(r.row),
-          sheet: r.sheet || "Journal",
-          original: r.raw ?? String(r.amount),
-          sourceColumn: r.column || "",
-          dateOrigin: r.yearOrigin || "Source date",
-        },
+        Label: ("Not imported: " + importPlace(r) + " · " + r.label).slice(0, 200),
+        Date: today(),
+        Reference: (importPlace(r) + " · " + importFile.name).slice(0, 500),
+        Status: "Resolved",
+        Note: vals.reason.trim(),
+        Fields: { sourceFile: r.source, sheet: r.sheet || "Journal", cell: r.cell || String(r.row) },
       },
-      target,
+      skipTarget(r),
     );
-    r.status = "Imported";
+    importReport = "Recorded as skipped: " + verbatim(importPlace(r)) + ".";
   }
   if (id === "filter") {
     if (vals.from && vals.until && vals.from > vals.until)
@@ -6300,6 +6701,14 @@ async function submit(f) {
       const wallet = rows().find((r) => r.ID === d.Wallet);
       if (!wallet) throw Error("Select a wallet.");
     }
+    if (["transfer", "payout", "skim", "supply", "return"].includes(kind)) {
+      // An empty side is named by its label, as the form shows it.
+      const named = (name) => f.elements[name]?.closest("label")?.firstChild?.textContent?.trim();
+      if (!d.Account && named("Account")) throw Error('Fill in "' + verbatim(named("Account")) + '".');
+      if (!d.To && named("To")) throw Error('Fill in "' + verbatim(named("To")) + '".');
+      if (!d.Account || !d.To || d.Account === d.To)
+        throw Error("Select different source and destination accounts.");
+    }
     if (
       s.event.Accounts &&
       [
@@ -6316,11 +6725,6 @@ async function submit(f) {
       !d.Account
     )
       throw Error("Select an account.");
-    if (
-      ["transfer", "payout", "skim", "supply", "return"].includes(kind) &&
-      (!d.Account || !d.To || d.Account === d.To)
-    )
-      throw Error("Select different source and destination accounts.");
     if (kind === "period" && (!d.To || d.Date > d.To))
       throw Error("Check the end date.");
     if (d.Allocations) {
@@ -6422,6 +6826,11 @@ async function submit(f) {
   show();
 }
 document.addEventListener("change", (e) => {
+  if (e.target.name === "importSheet" || e.target.name === "importStatus") {
+    importView = { ...importView, [e.target.name === "importSheet" ? "sheet" : "status"]: e.target.value };
+    show();
+    article.querySelector('[name="' + e.target.name + '"]')?.focus();
+  }
   if (e.target.form?.id === "importRow" && e.target.name === "ix") {
     const row = e.target.value === "" ? null : imported[Number(e.target.value)];
     e.target.form.elements.kind.value = ["income", "expense"].includes(row?.kind) ? row.kind : "";
@@ -6609,6 +7018,7 @@ document.addEventListener("change", (e) => {
           ![...input.options].some((option) => !option.disabled && option.value === value)) continue;
       input.value = value;
     }
+    suggestDefaults(current);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
   }
@@ -6735,9 +7145,12 @@ document.addEventListener("click", (e) => {
       f.elements.Event.onchange = refresh;
       refresh();
     } else {
+      // A new account is set up in one step: named, kept in the general
+      // cashbook of a fiscal year and given its opening balance there.
+      const open = years.filter((y) => !y.Closed && y.ID !== legacyGroup);
       openEditor(
         b,
-        master ? "Edit treasury account" : "Create treasury account",
+        master ? "Edit bank account or cash box" : "Create bank account or cash box",
         form(
           "fire-master",
           field("Name", "Account name", "text", true, master?.Name || "") +
@@ -6746,13 +7159,19 @@ document.addEventListener("click", (e) => {
                   ["true", "Active"],
                   ["false", "Inactive"],
                 ])
-              : ""),
+              : select("Year", "Fiscal year", [
+                  ...open.map((y) => [y.ID, y.Name, true]),
+                  ["", "Not in a fiscal year yet"],
+                ]) +
+                label("Opening balance in EUR (optional)", '<input name="Amount" inputmode="decimal" placeholder="0,00">') +
+                '<p class="hint">The account is kept in the general cashbook of the fiscal year, with its opening balance there. An event uses it through "Use in workspace".</p>'),
           "Save",
         ),
       );
       const f = entryDialog.querySelector("form");
       f.dataset.master = master?.ID || "";
       f.dataset.revision = master?.Revision || 0;
+      if (!master && open.some((y) => y.ID === selectedYear)) f.elements.Year.value = selectedYear;
       if (master) f.elements.Active.value = String(master.Active);
     }
     return;
@@ -6989,6 +7408,12 @@ document.addEventListener("click", (e) => {
       openCatalogEditor(b);
       return;
     }
+    if (b.dataset.act === "pickImportRows") {
+      const boxes = [...article.querySelectorAll('#importBulk [name="pick"]')];
+      const all = boxes.every((box) => box.checked);
+      for (const box of boxes) box.checked = !all;
+      return;
+    }
     if (b.dataset.act === "bulkWallets") {
       canWrite();
       if (offlineEnabled || s.event.General || page !== "Geldtaschen") return;
@@ -7042,6 +7467,10 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.bookingDetail) {
       inspectBooking(b);
+      return;
+    }
+    if (b.dataset.attachTo) {
+      openRecord(b);
       return;
     }
     if (b.dataset.edit) {
@@ -7110,7 +7539,7 @@ document.addEventListener("click", (e) => {
       if (!mayAssign()) throw Error("Write access is required.");
       const booking = s.assigned.find((x) => x.ID === b.dataset.unassignBooking);
       if (!booking) throw Error("Refresh the workspace.");
-      const position = journalPosition(booking.ID);
+      const position = journalNumber(booking);
       openEditor(
         b,
         "Remove assignment",
@@ -7255,6 +7684,22 @@ document.addEventListener("click", (e) => {
       case "library":
         await libraryDialog(b);
         return;
+      case "settleAll": {
+        canWrite();
+        const ready = unpostedSettlements(rows());
+        if (ready.length < 2) throw Error("Review the counts first.");
+        const total = ready.reduce((n, item) => n + item.amount, 0);
+        openEditor(b, "Post income of all counted wallets",
+          "<p>" + named(s.event) + "</p><ul>" + ready.map(({ wallet, state, end, amount }) =>
+            "<li>" + own(wallet.Data.Label) + " · " + esc(dat(end.Data.Date)) + " · " + esc(eur(amount)) +
+            (state.closing?.Status === "Bestätigt" ? "" : " · " + esc("Closing count has not been confirmed")) + "</li>").join("") +
+          "</ul><p>Use an existing cashbook receipt for a wallet whose takings were already booked.</p>" +
+          form("settle-all", "", "Book new income of " + eur(total), button("cancel", "Cancel", true)));
+        const f = entryDialog.querySelector("form");
+        f.dataset.event = s.event.ID;
+        f.dataset.plan = JSON.stringify(ready.map(({ wallet, end, amount }) => [wallet.ID, end.Data.Date, amount]));
+        return;
+      }
       case "yearBalances":
         await openBalances(b);
         return;
@@ -7286,8 +7731,41 @@ document.addEventListener("click", (e) => {
           article
         ).focus();
         return;
+      case "reconfirmActual": {
+        // The observed balance is confirmed again, dated no earlier than the
+        // last posting it has to cover, from what the closing counts found.
+        const late = latePostings(rows(), s.event.Accounts);
+        const observed = late[0]?.actual || untracedObservation(rows());
+        if (!observed || !writableWorkspace()) return;
+        kind = "actual";
+        openRecord(article.querySelector('[data-act="focusEntry"]'), observed);
+        const form = entryDialog.querySelector("#record");
+        if (!form) return;
+        const last = late
+          .filter((l) => l.actual === observed)
+          .map((l) => l.row.Data.Date)
+          .sort()
+          .at(-1);
+        if (last && last > form.elements.Date.value) form.elements.Date.value = last;
+        const counted = s.event.Accounts ? null : closingCountTotal(rows());
+        if (counted != null && counted !== observed.Data.Amount) {
+          form.elements.amount.value = amountInput(counted);
+          form.elements.amount.insertAdjacentHTML(
+            "afterend",
+            '<small class="field-hint">Prefilled from the closing counts; confirmed before: ' + esc(eur(observed.Data.Amount)) +
+              ". Check it against the cash before saving.</small>",
+          );
+        }
+        return;
+      }
       case "focusEntry":
-        openRecord(b);
+        // The organization profile is one record: the button changes it.
+        openRecord(
+          b,
+          page === "Verwaltung"
+            ? rows().find((r) => r.Kind === "organization") || null
+            : null,
+        );
         return;
       case "quickRecord":
         closeMenu();
@@ -7352,8 +7830,9 @@ document.addEventListener("click", (e) => {
           if (String(s.nextNumber) !== b.dataset.number)
             await askAgain("The receipt number has changed. Check the number and confirm again.");
           // The preview and the question showed the booking as it was before,
-          // or without its reporting data.
-          if (unlocked || originalSources(request) !== b.dataset.sources)
+          // without its reporting data, or in another language than the one
+          // now chosen, whether it was chosen before the question or after it.
+          if (unlocked || originalSources(request) !== b.dataset.sources || proofLanguage !== interfaceLanguage())
             await askAgain("The details of this document have changed. Check them and confirm again.");
         }
         try {
@@ -7361,6 +7840,12 @@ document.addEventListener("click", (e) => {
             { ...request, format: original ? "Original" : b.dataset.format },
             s.event.ID,
           );
+        } catch (err) {
+          // The organization profile was changed elsewhere after the question:
+          // the page shows the changed one, to be checked and confirmed again.
+          if (original && err?.message === "The details of this document have changed. Check them and confirm again.")
+            await refreshForOriginal(request.profile);
+          throw err;
         } finally {
           // An original changes the list and the next number; a draft changes nothing.
           if (original) {
@@ -7437,25 +7922,32 @@ document.addEventListener("click", (e) => {
         download(csv(reportRows()), "Journal.csv");
         return;
       case "xlsx":
-        download(workbook(reportRows()), "Journal.xlsx");
+        download(workbook(reportRows(), {
+          definitions: rows().filter((r) => ["account", "wallet", "bar"].includes(r.Kind)),
+          assignments: s.event.General ? s.assignments : undefined,
+          numbering: rows(),
+        }), "Journal.xlsx");
         return;
       case "evidence":
         {
           const selected = chosenPeriod;
           const workspace = onlineSnapshot(await api("online?event=" + encodeURIComponent(s.event.ID), {EvidenceSnapshot:true}));
-          const entries = workspace.entries;
+          // The reports name the installation's organization profile as sender;
+          // the package lists and archives the workspace's own records only.
+          const entries = visible({ ...workspace, organization: undefined });
+          const sender = visible(workspace);
           const scopedRows = reportRows(entries, selected);
           const period = entries.find(r => r.Kind === "period" && r.ID === selected);
           const reports = {},
             templates = {};
           const organization =
-            entries.find((r) => r.Kind === "organization")?.Data.Label || "";
+            sender.find((r) => r.Kind === "organization")?.Data.Label || "";
           const { snapshot, render: renderDocument } = await import("./export.js");
           for (const [i, name] of [
             [9, "Review-report"],
             [10, "Document-register"],
           ]) {
-            const snap = snapshot(i, workspace, entries, {
+            const snap = snapshot(i, workspace, sender, {
               period: selected,
               organization,
             });
@@ -7468,6 +7960,8 @@ document.addEventListener("click", (e) => {
             await evidence(workspace, scopedRows, reports, {
               allocations: workspace.allocations.filter(item => !period || (item.Date >= period.Data.Date && item.Date <= period.Data.To)),
               accountDefinitions: entries.filter(r => ["account", "wallet"].includes(r.Kind)),
+              names: entries.filter(r => ["account", "wallet", "bar"].includes(r.Kind)),
+              numbering: entries,
               period: selected,
               starts: period?.Data.Date || workspace.event.Starts,
               ends: period?.Data.To || workspace.event.Ends,
@@ -7706,6 +8200,58 @@ function closeMenu() {
   document.body.classList.remove("menu-open");
   document.querySelector("#menu-toggle").setAttribute("aria-expanded", "false");
 }
+
+// Back closes an open dialog or the menu first and stays on the page; then it
+// returns to the previous page. The entry the application was opened with lies
+// below the first page, so Back from there leaves the application.
+window.addEventListener("popstate", (event) => {
+  if (entryDialog.open || document.body.classList.contains("menu-open")) {
+    if (entryDialog.open && !busy) dismissEditor();
+    closeMenu();
+    const place = placeOf();
+    history.pushState(place, "", hashOf(place));
+    return;
+  }
+  const target = event.state;
+  if (!target?.page) {
+    if (logged) history.back();
+    return;
+  }
+  if (!logged || offlineEnabled || !knownPage(target.page)) return;
+  restoringPlace = true;
+  let restored = false;
+  action(async () => {
+    // The fiscal year is restored also where it has no workspace to name.
+    if (target.space !== (s?.event.ID || "") || target.year !== selectedYear)
+      await selectFiscalWorkspace(target.year, target.space);
+    page = target.page;
+    edit = null;
+    filter = "";
+    journalFilters = {};
+    show();
+    restored = true;
+  }).finally(() => {
+    restoringPlace = false;
+    const place = placeOf();
+    // Back while another action runs is not taken, as while a dialog is open:
+    // the page stays and the entry below it still leads back.
+    if (restored) history.replaceState(place, "", hashOf(place));
+    else history.pushState(place, "", hashOf(place));
+  });
+});
+
+// A link to a place on the page, such as the skip link, moves the focus there
+// without a history entry, so the address keeps naming the page and Back keeps
+// its meaning.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.('a[href^="#"]');
+  const place = link && document.getElementById(link.getAttribute("href").slice(1));
+  if (!place) return;
+  event.preventDefault();
+  if (!place.hasAttribute("tabindex")) place.setAttribute("tabindex", "-1");
+  place.focus();
+  place.scrollIntoView({ block: "start" });
+});
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {
   const open = document.body.classList.toggle("menu-open");

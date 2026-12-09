@@ -139,7 +139,7 @@ try {
   const details = page.getByRole("dialog", { name: "Booking details" });
   await details.waitFor();
   assert.ok(await editor.evaluate((el) => el.classList.contains("detail-drawer")));
-  assert.equal(compact(await details.locator(".booking-amount").innerText()), "€50,00Income·Cash");
+  assert.equal(compact(await details.locator(".booking-amount").innerText()), "€50,00Incomereceived·Cash");
   const panel = await editor.boundingBox();
   assert.ok(Math.abs(panel.x + panel.width - 1440) < 2 && panel.height >= 899, "The details span the right edge.");
   await audit("booking details");
@@ -189,6 +189,47 @@ try {
   await verdict
     .getByText("Book balance and actual balance agree. A balanced total does not replace the other checks.")
     .waitFor();
+  // A posting after the observed balance is named, and the balance is confirmed again
+  // from the closing check: nothing is saved before Save.
+  const late = rec("expense", "Late card fee", { Date: second, Amount: 500, Method: "Überweisung" });
+  await call(route, { Ops: [late] });
+  await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
+  // The fee also changed the balance, so the check names the difference.
+  const issue = page.locator('#closing-checks [data-closing-issue="The balance differs or an account assignment is missing."]');
+  await issue.waitFor();
+  assert.match(await issue.locator(".late-postings").innerText(), new RegExp("Late card fee " + tag + ".*5[.,]00"));
+  // A second late posting from another session is named as well, although the
+  // page had loaded only the first: the checks load the records they found.
+  await call(route, { Ops: [rec("expense", "Late bank fee", { Date: second, Amount: 250, Method: "Überweisung" })] });
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.locator('nav [data-page="Perioden"]').click();
+  await issue.locator(".late-postings").getByText(new RegExp("Late bank fee " + tag)).waitFor();
+  assert.match(await issue.locator(".late-postings").innerText(), new RegExp("Late card fee " + tag));
+  // A late posting corrected in another session is listed as corrected.
+  await call(route, { Ops: [{ ...late, ID: randomUUID(), Seq: ++seq, Base: 1, Data: { ...late.Data, Amount: 700, Note: "Fee corrected after the statement" } }] });
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.locator('nav [data-page="Perioden"]').click();
+  await issue.locator(".late-postings").getByText(new RegExp("Late card fee " + tag + ".*7[.,]00")).waitFor();
+  const before = (await call(route, {})).entries.length;
+  await issue.getByRole("button", { name: "Confirm the observed balance again", exact: true }).click();
+  const dialog = page.locator("#entry-dialog[open]");
+  await dialog.locator("#record").waitFor();
+  assert.equal(await dialog.locator("[name=Date]").inputValue(), second);
+  await dialog.locator('[data-act="cancel"]').first().click();
+  await dialog.waitFor({ state: "detached" }).catch(() => {});
+  assert.equal((await call(route, {})).entries.length, before, "Opening the dialog saved an entry.");
+  await issue.getByRole("button", { name: "Confirm the observed balance again", exact: true }).click();
+  await dialog.locator("#record").waitFor();
+  await dialog.locator("[name=amount]").fill("128,00");
+  await dialog.locator("[name=Note]").fill("Counted again after the card fee");
+  // The checks drawn before saving are marked, so only the verdict of the
+  // checks run after it counts.
+  await page.evaluate(() => document.querySelector("#closing-verdict")?.setAttribute("data-before", ""));
+  await dialog.getByRole("button", { name: "Save correction", exact: true }).click();
+  await dialog.waitFor({ state: "detached" }).catch(() => {});
+  await recon.getByText("Balanced", { exact: true }).waitFor();
+  await page.locator("#closing-verdict:not([data-before]):not([hidden])").waitFor();
+  assert.equal(await issue.count(), 0, "the confirmed balance still misses the late fee");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await audit("closing at phone width");
