@@ -165,11 +165,46 @@ try {
   await dark.getByRole("button", { name: "Save", exact: true }).click();
   await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
 
+  // A save's answer changes only its own theme, also when Appearance was left
+  // and opened again before it arrived and a later save there changed the
+  // other theme.
+  let holdSave = true, saveReached, releaseSave, saveAnswered;
+  const saveSent = new Promise((done) => (saveReached = done));
+  const saveHeld = new Promise((done) => (releaseSave = done));
+  const saveDone = new Promise((done) => (saveAnswered = done));
+  await page.route("**/api/admin/appearance", async (route) => {
+    if (!holdSave) return route.fallback();
+    holdSave = false;
+    const response = await route.fetch();
+    saveReached();
+    await saveHeld;
+    await route.fulfill({ response });
+    saveAnswered();
+  });
+  await dark.getByRole("button", { name: "Save", exact: true }).click();
+  await saveSent;
+  const heading = view.getByRole("heading", { name: "Appearance", exact: true, level: 1 });
+  if (!(await group.evaluate((details) => details.open))) await group.locator("summary").click();
+  await group.getByRole("button", { name: "Audit log", exact: true }).click();
+  await heading.waitFor({ state: "detached" });
+  if (!(await group.evaluate((details) => details.open))) await group.locator("summary").click();
+  await group.getByRole("button", { name: "Appearance", exact: true }).click();
+  await heading.waitFor();
+  await light.getByRole("radio", { name: "Flat drawing" }).check();
+  await light.getByRole("button", { name: "Save", exact: true }).click();
+  await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
+  releaseSave();
+  await saveDone;
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+  const reopened = await page.evaluate(() => ["light", "dark"].map((theme) => document.documentElement.style.getPropertyValue("--backdrop-" + theme)));
+  assert.deepEqual(reopened, ['url("/backdrops/flaechig-light.webp")', "none"]);
+  await page.unroute("**/api/admin/appearance");
+
   // Signed out, the sign-in page shows the new choices; phones leave the picture out.
   await context.clearCookies();
   await page.reload();
   await page.locator("#login").waitFor();
-  await page.waitForFunction((address) => getComputedStyle(document.body, "::before").backgroundImage.includes(address), saved.light.url);
+  await page.waitForFunction(() => getComputedStyle(document.body, "::before").backgroundImage.includes("/backdrops/flaechig-light.webp"));
   await theme("dark");
   assert.equal((await backdrop()).image, "none");
   await theme("light");

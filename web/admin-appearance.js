@@ -17,27 +17,29 @@ const limit = 1536 * 1024;
 const widest = 2560;
 const address = /^\/(?:backdrops|api\/appearance\/file)\/[\w.-]+$/;
 
-export function applyBackdrop(pictures) {
-  for (const [theme] of themes) {
-    const url = pictures?.[theme]?.url;
-    document.documentElement.style.setProperty(
-      "--backdrop-" + theme,
-      typeof url === "string" && address.test(url) ? 'url("' + url + '")' : "none",
-    );
-  }
+// For each theme, the number of the save whose answer the page shows, 0 before
+// any. Saves are numbered as they are sent, also across panels opened again;
+// an answer is shown only for its own theme and only if no later save of that
+// theme is shown already.
+const shown = { light: 0, dark: 0 };
+let sent = 0;
+
+function showPicture(theme, picture) {
+  const url = picture?.url;
+  document.documentElement.style.setProperty(
+    "--backdrop-" + theme,
+    typeof url === "string" && address.test(url) ? 'url("' + url + '")' : "none",
+  );
 }
 
 let requested = false;
-// Saves made in this page. An answer requested before a save shows older
-// pictures than the save already applied, and is left out.
-let saves = 0;
 export function loadBackdrop(api) {
   if (requested) return;
   requested = true;
-  const since = saves;
+  // A theme saved in this page meanwhile keeps the save's newer picture.
   api("appearance").then(
     (pictures) => {
-      if (saves === since) applyBackdrop(pictures);
+      for (const [theme] of themes) if (!shown[theme]) showPicture(theme, pictures?.[theme]);
     },
     () => {
       requested = false;
@@ -146,10 +148,13 @@ export async function mountAppearance(host, { api }) {
       // Only the saved theme is taken from the answer: an answer that arrives
       // after one of a later save of the other theme would show that one's
       // older picture.
+      const number = ++sent;
       const saved = await api("admin/appearance", body);
       pictures = { ...pictures, [theme]: saved[theme] };
-      saves++;
-      applyBackdrop(pictures);
+      if (number > shown[theme]) {
+        shown[theme] = number;
+        showPicture(theme, saved[theme]);
+      }
       // Only the saved panel is drawn again: the other one keeps what was
       // chosen there and not saved yet.
       form.closest(".ap-theme").outerHTML = panel(theme, themes.find(([key]) => key === theme)[1]);
