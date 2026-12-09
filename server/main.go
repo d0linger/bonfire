@@ -81,7 +81,7 @@ func route(fn endpoint) http.HandlerFunc {
 					// query; the ID in the answer finds this line in the log.
 					requestID := uuid()
 					w.Header().Set("X-Request-ID", requestID)
-					log.Printf("request failed route=%q id=%s class=%T", r.Pattern, requestID, err)
+					log.Printf("request failed route=%q id=%s class=%T", r.Pattern, requestID, err) // #nosec G706 -- r.Pattern is the pattern the route was registered with, never request data, and %q quotes it.
 				}
 			}
 			if r.Method == http.MethodPost && r.URL.Path == "/api/online" && p.code >= 500 {
