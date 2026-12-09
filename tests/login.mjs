@@ -104,10 +104,11 @@ try {
   await page.locator("#login").waitFor({ timeout: 20000 });
   await page.reload();
   // The sign-in shows at once; the sign-out is tried again alongside, once
-  // per start: the other tab's, the reload after the sign-out and this one.
+  // per start, and the tabs take turns: the sign-out itself, then the other
+  // tab's start, then this start; the start before it left with its reload.
   await page.locator("#login").waitFor({ timeout: 5000 });
-  for (let i = 0; unanswered < 4 && i < 50; i++) await new Promise((done) => setTimeout(done, 100));
-  assert.equal(unanswered, 4);
+  for (let i = 0; unanswered < 3 && i < 300; i++) await new Promise((done) => setTimeout(done, 100));
+  assert.equal(unanswered, 3);
   assert.equal(await page.evaluate(() => localStorage.getItem("bonfire-sign-out")), "1");
   assert.equal(await workplace(), 200);
   await page.context().unroute("**/api/logout");

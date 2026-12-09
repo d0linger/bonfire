@@ -394,12 +394,32 @@ function forgetSignOut() {
 // A sign-out that gets no answer within this time is stopped and counts as
 // not received.
 const signOutWait = 8000;
-// The sign-out request in flight. The server's answer clears the session
-// cookie, so a sign-in waits for it: a late answer would clear the new one.
-let signingOut = null;
+// Sign-outs and the answers that sign in take turns across all tabs of this
+// browser: they share the session cookie, and a sign-out's answer clears it,
+// so a late one would clear a new sign-in. Without Web Locks, which need a
+// secure connection, the turns are kept within this tab.
+let localTurn = Promise.resolve();
+function sessionTurn(work) {
+  if (navigator.locks) return navigator.locks.request("bonfire-session", work);
+  const result = localTurn.then(work);
+  localTurn = result.catch(() => {});
+  return result;
+}
+// signInTurn sends a request whose answer may sign in. A completed sign-in has
+// replaced the session cookie, and with it a pending sign-out, which it
+// forgets within its turn: no tab sends that sign-out with the new cookie.
+function signInTurn(send, signedIn) {
+  return sessionTurn(async () => {
+    const answer = await send();
+    if (await signedIn(answer)) forgetSignOut();
+    return answer;
+  });
+}
 function finishSignOut(requested = false) {
   if (!requested && !signOutPending()) return Promise.resolve(true);
-  signingOut ??= (async () => {
+  return sessionTurn(async () => {
+    // A sign-in or a sign-out in another tab may have had the turn before.
+    if (!requested && !signOutPending()) return true;
     const stop = new AbortController();
     const late = setTimeout(() => stop.abort(), signOutWait);
     try {
@@ -419,10 +439,8 @@ function finishSignOut(requested = false) {
       return false;
     } finally {
       clearTimeout(late);
-      signingOut = null;
     }
-  })();
-  return signingOut;
+  });
 }
 // A sign-out in another tab ends the session for every tab, also while this
 // one is still loading it: the start sees the mark and shows the sign-in.
@@ -2569,7 +2587,6 @@ function suggestActual(form) {
 const amountInput = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(2, "0");
 
 async function finishRecordSignIn() {
-  forgetSignOut();
   await onlineStart(await api("workplace"));
   page = destination;
   const draft = suspendedRecord;
@@ -6172,7 +6189,6 @@ async function submit(f) {
     }
   }
   if (id === "login" || id === "loginFactor") {
-    await signingOut;
     const headers = { "X-Bonfire-Login": "staged" };
     if (id === "login") {
       loginIdentity = vals.user.trim();
@@ -6182,10 +6198,14 @@ async function submit(f) {
       headers.Authorization = "Bonfire-Challenge " + loginChallenge;
       headers["X-Bonfire-OTP"] = vals.otp.trim();
     }
-    const res = await fetch("/api/login", {
-      method: "POST",
-      headers,
-    });
+    const res = await signInTurn(
+      () => fetch("/api/login", { method: "POST", headers }),
+      async (answer) => {
+        if (!answer.ok) return false;
+        const result = await answer.clone().json();
+        return !result.challenge && !result.passwordChange;
+      },
+    );
     if (!res.ok) {
       if (res.status === 410) {
         loginChallenge = "";
@@ -8010,8 +8030,11 @@ document.addEventListener("click", (e) => {
         show();
         return;
       case "passkeyLogin": {
-        await signingOut;
-        const result = await usePasskey(api);
+        const result = await usePasskey((path, body) =>
+          path.endsWith("/finish")
+            ? signInTurn(() => api(path, body), (answer) => !answer.passwordChange)
+            : api(path, body),
+        );
         if (result.passwordChange) passwordTicket = result.passwordChange;
         else await finishRecordSignIn();
         show();
