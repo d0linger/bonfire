@@ -106,4 +106,24 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 	if label, version := offered(post()); label != "Adopted brigade" || version != other.ID+":2" {
 		t.Fatalf("an adopted profile is not the installation's: %q %q", label, version)
 	}
+
+	// A change whose transaction started before one saved meanwhile in another
+	// workspace would rank below it although committed last; it is refused, to
+	// be saved again. The change elsewhere is written straight into the table
+	// as started later than any request of this test.
+	overtaking := uuid()
+	if _, err := f.owner.Exec(t.Context(), `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome,recorded_at)
+		VALUES($1,$2,$3,901,$4,'organization',2,'organization',$5,'Übernommen',now()+interval '1 hour')`,
+		overtaking, other.ID, device, hash(overtaking), adopted); err != nil {
+		t.Fatal(err)
+	}
+	late := makeOp("organization", renamed.Data)
+	late.Data.Label, late.Data.Note, late.Target, late.Base = "Late brigade", "Synthetic late update", "organization", 2
+	f.event = first
+	if _, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+first, request{Ops: []op{late}}); !errors.As(err, &refused) || refused.code != 409 || refused.message != overtakenProfileChange {
+		t.Fatalf("a profile change overtaken elsewhere was saved: %v", err)
+	}
+	if got := f.value("SELECT data->>'Label' FROM entries WHERE event=$1 AND kind='organization' ORDER BY revision DESC LIMIT 1", first); got != "Third brigade" {
+		t.Fatalf("the refused profile change was stored: %q", got)
+	}
 }

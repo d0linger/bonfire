@@ -25,7 +25,7 @@ import {
 } from "docx";
 import { financialLabel, denom, eur, summary, types, today } from "./domain.js";
 import contracts from "./contracts.json" with { type: "json" };
-import { profiles, profileID } from "./export-profiles.js";
+import { profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
 export { background } from "./lfk.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
@@ -141,7 +141,7 @@ function build(index, s, rows, opts) {
     tpl?.Data ||
     {};
   const org = rows.find((r) => r.Kind === "organization")?.Data;
-  const title = index in letterTitles ? letterHeading(index, config.Label) : config.Label || tr(profiles[index]);
+  const title = index in letterTitles ? letterHeading(index, config.Label) : profileHeading(index, config.Label, tr);
   const [width, height] =
     index === 2
       ? [148, 105]

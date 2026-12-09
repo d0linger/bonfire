@@ -340,7 +340,7 @@ Alle Punkte V1–V22 und H in einem Branch und einem PR nach `dev`, wegen des Pr
 | V6 | Gesperrte Knöpfe mit Grund und Link zur Stelle, an der es behoben wird. Preisdokumente nur in Veranstaltungen. | — |
 | V7 | Einnahmen aller gezählten Geldtaschen in einem Schritt; Kartenanbieter als Vorschlagsliste mit üblichem Anbieter im Profil; letzte Werte vorbelegt; Geldtasche bei Ausgaben im Fest sichtbar. | Vor dem Buchen wird der Plan erneut geprüft. |
 | V8 | „Ergebnis nach bezahlten Kosten“ und „Keiner Bar zugeordnet“; Vorzeichen im Belegregister. | — |
-| V9 | Blatt „Prüferansicht“ im XLSX (Euro, deutsche Begriffe, Namen, sortiert, Summenzeile mit Formeln); Belegdateien als `<Journalnr>_<Name>`. | Die Journalnummer ist die Position in der Prüferansicht des ganzen Arbeitsbereichs; mit gewähltem Zeitraum zählt die Ansicht innerhalb des Zeitraums. Das CSV bleibt maschinell. |
+| V9 | Blatt „Prüferansicht“ im XLSX (Euro, deutsche Begriffe, Namen, sortiert, Summenzeile mit Formeln); Belegdateien als `<Journalnr>_<Name>`. | Die Journalnummer ist die Position in der Prüferansicht des ganzen Arbeitsbereichs; auch mit gewähltem Zeitraum behält jede Buchung ihre Nummer. Das CSV bleibt maschinell. |
 | V10 | Optionaler Abschlussvermerk (bis 500 Zeichen) im bestehenden Dialog, gedruckt im Abschlussbericht; Meldungen „Anfangsbestand fehlt noch“ und „Istbestand fehlt noch“. | Neue Spalte über Migration 056; der Audit-Auslöser bleibt unverändert. |
 | V11 | „Bankkonto oder Kasse anlegen“ mit Geschäftsjahr und optionalem Anfangsbestand in einem Schritt. | Neue Serveraktion `create-in-year`, mit denselben Prüfungen und Audit-Einträgen wie die drei Einzelschritte. |
 | V12 | „Beleg anhängen“ direkt in den Buchungsdetails. | — |
@@ -351,7 +351,7 @@ Alle Punkte V1–V22 und H in einem Branch und einem PR nach `dev`, wegen des Pr
 | V17 | Natürliche Sortierung der Geldtaschen in Liste, Tabelle, Auswahl und Sammeldialog. | — |
 | V18 | Vorgänge in vier Gruppen (Alltag, Sponsoring und Rechnungen, Bei Veranstaltungen, Sonderfälle); „Einnahme“ in der Einzahl. | Summen heißen weiter „Einnahmen“. |
 | V19 | Klärungsfelder unter „Weitere Angaben“; „Arbeitsbereich“ statt „Buchungsziel“; Datum „Gültig ab“. | „Note“ war schon übersetzt. Das Datum bleibt Pflicht und vorbelegt. |
-| V20 | Journalnummer statt Zellreferenz in Liste, Zuordnungs- und Entfernen-Dialog; Suche nach der Nummer. | Der Server nummeriert wie die Prüferansicht ohne gewählten Zeitraum. Der Quellbezug steht nur in den Details. |
+| V20 | Journalnummer statt Zellreferenz in Liste, Zuordnungs- und Entfernen-Dialog; Suche nach der Nummer. | Der Server nummeriert wie die Prüferansicht; dieselbe Nummer steht auch in Exporten eines Zeitraums. Der Quellbezug steht nur in den Details. |
 | V21 | 44 px für Buchungstexte, Filter, Chips, Sortierknöpfe und „Anfangsbestand fehlt“ auf schmalen und Touch-Bildschirmen. | Desktop mit Maus bleibt dicht. |
 | V22 | „Bisheriges Ergebnis“ ohne rote Wertung, bis Einnahmen gebucht sind; Satz statt leerer Tabelle im Belegregister; Trennlinien in der Abschlussprüfung. | Der Sprunglink war vorhanden; ein Test sichert ihn jetzt ab. |
 | H | Nicht nachstellbar. Ein Regressionstest setzt Häkchen sofort beim Öffnen. | Mit Maus und Touch, deutsch und englisch, sofort und nach dem Öffnen: Der Dialog wird nicht neu aufgebaut, kein Häkchen geht verloren. Der erste Fehlschlag waren Klicks unterhalb des sichtbaren Bereichs. |

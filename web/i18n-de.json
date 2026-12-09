@@ -2158,6 +2158,8 @@
   "Edit organization profile": "Organisationsprofil bearbeiten",
   "Record organization profile": "Organisationsprofil erfassen",
   "Only an administrator changes the organization profile.": "Nur ein Administrator kann das Organisationsprofil ändern.",
+  "The organization profile was changed in another workspace meanwhile. Reload and save it again.": "Das Organisationsprofil wurde inzwischen in einem anderen Arbeitsbereich geändert. Neu laden und erneut speichern.",
+  "The general cashbook is already closed; its closing note stays as recorded.": "Das allgemeine Kassenbuch ist bereits abgeschlossen; seine Abschlussnotiz bleibt wie erfasst.",
   "Thank you for your support.": "Vielen Dank für Ihre Unterstützung.",
   "Dear supporter,": "Sehr geehrte Damen und Herren,",
   "Yours sincerely": "Mit freundlichen Grüßen",

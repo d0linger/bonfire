@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { tablesFor } from "../web/layouts.js";
 import { createTranslator } from "../web/i18n.js";
 import { documentDate, inLanguage, interfaceLanguage, tr } from "../web/document-text.js";
+import { profileHeading } from "../web/export-profiles.js";
+import { replacementNote } from "../web/letter-texts.js";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 const german = JSON.parse(await read("../web/i18n-de.json"));
@@ -90,8 +92,23 @@ test("English documents keep their wording and ISO dates", () => {
   assert.equal(documentDate(day, "en"), day);
   assert.equal(documentDate(day, "de"), "13.06.2042");
   assert.equal(documentDate("not a date", "de"), "not a date");
+  // A moment, such as when a count was confirmed, shows the local day it fell on.
+  const confirmed = new Date(2042, 5, 13, 23, 30).toISOString();
+  assert.equal(documentDate(confirmed, "de"), "13.06.2042");
+  assert.equal(documentDate(confirmed, "en"), day);
   const records = [row("income", { Date: day, Label: "Ticket sales", Amount: 5000 }, "in-1")];
   const journal = tablesFor(10, { event: "Practice event" }, records, "", { starts: day, ends: day });
   assert.equal(journal.blocks[0].rows[0][0], day);
   assert.deepEqual(journal.blocks[0].headers, ["Date", "Type", "Description", "Payment method", "Amount"]);
+});
+
+test("a built-in heading and a replacement note follow the document's language", () => {
+  const german = (text) => inLanguage("de", () => tr(text));
+  assert.equal(profileHeading(7, "Cash denomination count", german), "Zählblatt mit Stückelung");
+  assert.equal(profileHeading(7, "", german), "Zählblatt mit Stückelung");
+  assert.equal(profileHeading(7, "Kassasturz Sommerfest", german), "Kassasturz Sommerfest");
+  assert.equal(profileHeading(7, "Cash denomination count", (text) => text), "Cash denomination count");
+  assert.equal(replacementNote(false, 12, "Synthetic reason", "de"), "Ersetzt Nr. 12 · Synthetic reason");
+  assert.equal(replacementNote(false, 12, "Synthetic reason", "en"), "Replacement for receipt 12 · Synthetic reason");
+  assert.equal(replacementNote(true, 12, "Synthetic reason", "en"), "Ersetzt Nr. 12 · Synthetic reason");
 });

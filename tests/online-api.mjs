@@ -305,6 +305,8 @@ const make = (Kind, Label, Amount) => ({
   assert.match(await refusal({ Action: "Geschäftsjahr abschließen", ClosingNote: "x".repeat(501) }), /up to 500 characters/);
   const closedYear = await call(prev.endpoint, cash, { Action: "Geschäftsjahr abschließen", ClosingNote: "Synthetic year note" });
   assert.equal(closedYear.closingNote, "Synthetic year note");
+  // A closed cashbook keeps the note it was closed with; a later one is refused, not dropped.
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen", ClosingNote: "Late synthetic note" }), /already closed; its closing note stays as recorded/);
   await count(next, "carry", null, 14800, 0);
   const [b] = await call("year-balances?year=" + next.year, cash);
   assert.equal(b.Opening, 14800);

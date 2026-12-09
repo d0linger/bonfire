@@ -66,15 +66,18 @@ export function csv(rows) {
 }
 // The bookings with an amount in date order, numbered from 1. The reviewer's
 // sheet lists them so, and the review package names each file after the
-// number of the booking it belongs to.
-export function journalNumbers(rows) {
-  return rows
+// number of the booking it belongs to. Bookings of a period keep the numbers
+// they have among all bookings of the workspace, so each number names one booking.
+export function journalNumbers(rows, all = rows) {
+  const chosen = all === rows ? null : new Set(rows.map((r) => r.ID));
+  return all
     .filter((r) => r.Data.Amount != null && r.Kind !== "wallet-link")
     .map((r, i) => [r, i])
     .sort(([a, i], [b, j]) =>
       (a.Data.Date || "").localeCompare(b.Data.Date || "") ||
       (Number(a.Data.PostingOrder) || 0) - (Number(b.Data.PostingOrder) || 0) || i - j)
-    .map(([row], i) => ({ row, number: i + 1 }));
+    .map(([row], i) => ({ row, number: i + 1 }))
+    .filter(({ row }) => !chosen || chosen.has(row.ID));
 }
 const serialDay = (day) => {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || "");
@@ -94,7 +97,7 @@ function reviewerSheet(rows, names) {
     "Payment method", "Account", "Destination", "Wallet", "Bar", "Event", "Category", "Note", "Attached documents"].map(tr);
   const text = (v, style = 0) => (v === "" || v == null ? null : { t: "s", v: String(v), style });
   const number = (v, style) => (v == null ? null : { t: "n", v, style });
-  const lines = journalNumbers(rows).map(({ row: r, number: n }) => {
+  const lines = journalNumbers(rows, names.numbering).map(({ row: r, number: n }) => {
     const effect = summary([r]), counted = effect.receipts !== 0 || effect.paid !== 0;
     const euros = r.Data.Amount / 100;
     return [
@@ -147,7 +150,8 @@ const styles =
 export function workbook(rows, names = {}) {
   const language = names.language || interfaceLanguage();
   const known = { definitions: new Map([...(names.definitions || []), ...rows]
-    .filter((r) => ["account", "wallet", "bar"].includes(r.Kind)).map((r) => [r.ID, r])), assignments: names.assignments };
+    .filter((r) => ["account", "wallet", "bar"].includes(r.Kind)).map((r) => [r.ID, r])), assignments: names.assignments,
+    numbering: names.numbering };
   const [reviewer, sheetName] = inLanguage(language, () => [reviewerSheet(rows, known), tr("Reviewer view")]);
   const files = {
     "[Content_Types].xml":
@@ -393,9 +397,9 @@ function plainName(name, fallback) {
 export async function evidence(s, rows, reports = {}, scope = {}) {
   const files = {
     "Journal.csv": new Uint8Array(await csv(rows).arrayBuffer()),
-    "Journal.xlsx": new Uint8Array(await workbook(rows, { definitions: scope.names, assignments: s.event?.General ? s.assignments : undefined }).arrayBuffer()),
+    "Journal.xlsx": new Uint8Array(await workbook(rows, { definitions: scope.names, assignments: s.event?.General ? s.assignments : undefined, numbering: scope.numbering }).arrayBuffer()),
   };
-  const numbered = journalNumbers(rows), width = String(numbered.length).length;
+  const numbered = journalNumbers(rows, scope.numbering), width = String(numbered.at(-1)?.number ?? 0).length;
   const numbers = new Map(numbered.map(({ row, number }) => [row.ID, String(number).padStart(width, "0")]));
   const taken = new Set(), identities = new Set();
   for (const [name, blob] of Object.entries(reports))

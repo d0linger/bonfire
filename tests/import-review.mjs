@@ -43,14 +43,18 @@ const workbook = Buffer.from(zipSync({
     [text("A5", "31.05."), text("B5", "Kassastand"), num("C5", 16)],
   ])),
   "xl/worksheets/sheet3.xml": strToU8(sheet([head, [text("A2", "04.05."), text("B2", "Practice note " + tag), num("C2", 1)]])),
-  // A sale of leftover stock is no balance, and a few counted notes on a sheet
-  // named as the cashbook leave its bookings to review.
+  // A sale of leftover stock or from stock is no balance, coins bought are no
+  // count, a sum within its own row is no total, and a few counted notes on a
+  // sheet named as the cashbook leave its bookings to review.
   "xl/worksheets/sheet4.xml": strToU8(sheet([
     head,
     [text("A2", "06.05."), text("B2", "Verkauf Restbestand"), num("C2", 5)],
     [text("B3", "50 €"), num("C3", 100)],
     [text("B4", "20 €"), num("C4", 40)],
     [text("B5", "10 €"), num("C5", 30)],
+    [text("A6", "07.05."), text("B6", "Verkauf aus Bestand"), num("C6", 4)],
+    [text("A7", "08.05."), text("B7", "Kauf Münzen für Tombola"), '<c r="C7"/>', num("D7", 3)],
+    [text("A8", "09.05."), text("B8", "Ticketverkauf"), formula("C8", "SUM(2,3)", "5")],
   ])),
 }));
 
@@ -139,7 +143,7 @@ try {
   await page.locator("[name=importSheet]").selectOption("Buchungen Mai");
   await page.locator("[name=importStatus]").selectOption("review");
   await settled(page);
-  assert.deepEqual(await shown(), ["Buchungen Mai!C2"]);
+  assert.deepEqual(await shown(), ["Buchungen Mai!C2", "Buchungen Mai!C6", "Buchungen Mai!D7", "Buchungen Mai!C8"]);
 
   // Counts and balances are no booking and offer no tick.
   await page.locator("[name=importSheet]").selectOption("");

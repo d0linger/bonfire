@@ -12,10 +12,18 @@ const all = (node, name) => [...node.getElementsByTagNameNS("*", name)];
 const excluded = (text) => /gemeinde|globalbudget/i.test(text);
 const money = /betrag|einnahme|ausgabe|soll|haben|eingang|ausgang/i;
 // Totals, carry-forwards and balances summarise other rows; they are no booking.
-const summarising = /summe|ergebnis|\u00fcbertrag|gesamt|saldo|\b(?:kassen|kassa|anfangs|end|schluss|bar|bank|konto|buch|ist|soll)?bestand\b|kassastand|kontostand|\bstand (?:per|am|zum)\b/i;
-// A count of notes and coins lists denominations, such as "50 €" or "0,20".
+// A balance is named as a caption, such as "Endbestand" or a cell starting with
+// "Bestand", not in a description such as a sale "aus Bestand".
+const summarising = /summe|ergebnis|\u00fcbertrag|gesamt|saldo|\b(?:kassen|kassa|anfangs|end|schluss|bar|bank|konto|buch|ist|soll)[\s-]?bestand\b|(?:^|\u00b7)\s*bestand\b|kassastand|kontostand|\bstand (?:per|am|zum)\b/i;
+// A count of notes and coins lists denominations, such as "50 €" or "0,20",
+// under a caption such as "Scheine"; a booking that mentions coins is no count.
 const denomination = /^\s*(?:\u20ac\s*)?(?:500|200|100|50|20|10|5|2|1|0[.,](?:50|20|10|05|02|01))(?:[.,]00)?\s*(?:\u20ac|eur|euro|cent|ct)?\s*$/i;
 const counting = /st\u00fcckelung|\bscheine?\b|\bm\u00fcnzen?\b|nominale/i;
+const countCaption = /^\s*(?:st\u00fcckelung|scheine?|m\u00fcnzen?|nominale)\s*:?\s*$/i;
+// A sum over other rows totals them; a sum within its own row is a calculation.
+const sumFunction = /\b(?:SUM|SUMME|TEILERGEBNIS|SUBTOTAL)\s*\(/i;
+const referencedRows = (formula) =>
+  [...formula.matchAll(/(?<![A-Z0-9_.])\$?[A-Z]{1,3}\$?(\d+)(?![\d(A-Z_])/gi)].map((m) => Number(m[1]));
 // Settlement and count sheets record how cash was counted, not bookings,
 // unless the sheet is named as the cashbook.
 const cashbookSheet = (name) => /journal|kassabuch|kassenbuch|buchungen/i.test(name);
@@ -173,8 +181,8 @@ export async function historyPreview(file, role, year) {
         .join(" · ")
         .slice(0, 195);
       if (!label && !headings.size) continue;
-      const counted = denomination.test(label) || counting.test(label) ||
-        cells.some((c) => counting.test(headings.get(c.col) || ""));
+      const counted = denomination.test(label) ||
+        cells.some((c) => (texts.includes(c) && countCaption.test(c.value)) || counting.test(headings.get(c.col) || ""));
       if (counted) countRows++;
       // A row with an amount in one money column leaves the other one empty.
       const filled = cells.some((c) => money.test(headings.get(c.col) || "") && (c.value !== "" || c.formula !== null));
@@ -245,9 +253,9 @@ export async function historyPreview(file, role, year) {
         const signed = sourceCents(c.value),
           amount = signed === null ? null : Math.abs(signed);
         const check = c.formula !== null ? simpleSum(c.formula, byRef) : null;
-        const total = c.formula !== null &&
-          (check !== null || /\b(?:SUM|SUMME|TEILERGEBNIS|SUBTOTAL)\s*\(/i.test(c.formula));
-        const aggregate = total || summarising.test(label + " " + heading);
+        const total = c.formula !== null && (check !== null || (sumFunction.test(c.formula) &&
+          referencedRows(c.formula).some((n) => n !== row.number)));
+        const aggregate = total || summarising.test(label) || summarising.test(heading);
         const noBooking = aggregate || counted;
         const mismatch = check !== null && signed !== null && check !== signed;
         // Another formula's stored value is imported once a person has checked it.

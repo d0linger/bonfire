@@ -544,6 +544,11 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	if d.Online && outcome == "Konflikt" {
 		return problem{409, "This entry conflicts with the current records. Refresh and check its details."}
 	}
+	if o.Kind == "organization" && outcome == "Übernommen" {
+		if err = profileChangeInTurn(ctx, tx, d.Event); err != nil {
+			return err
+		}
+	}
 	if o.Kind == "original" && outcome == "Konflikt" {
 		if o.Data.Number < d.Block*1000 || o.Data.Number >= d.Block*1000+d.DigitalCount {
 			return fail("This number is outside the range reserved for the device.")
@@ -689,6 +694,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		// documents, so only an administrator decides a conflict over it.
 		if o.Kind == "organization" && d.Role != roleAdmin {
 			return nil, problem{403, "Only an administrator changes the organization profile."}
+		}
+		if o.Kind == "organization" && q.Choice == "übernehmen" {
+			if err = profileChangeInTurn(ctx, tx, d.Event); err != nil {
+				return nil, err
+			}
 		}
 		if q.Choice == "übernehmen" {
 			if o.Kind == "original" && q.Last != 0 {
@@ -907,6 +917,10 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	alreadyClosed := d.Closed
+	// The note is stored with the general cashbook's closing; one already closed keeps its own.
+	if q.ClosingNote != "" && q.Action == closeYear && alreadyClosed {
+		return nil, fail("The general cashbook is already closed; its closing note stays as recorded.")
+	}
 	if q.Action == "Abschluss" || q.Action == closeYear && !alreadyClosed {
 		if !keepsBooks(d.Role) {
 			return nil, problem{403, "Write access is required to close this workspace."}

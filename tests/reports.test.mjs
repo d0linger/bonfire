@@ -11,7 +11,7 @@ import { closingCountTotal, latePostings } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { renderTables, tablesFor } from "../web/layouts.js";
-import { csv, evidence, workbook } from "../web/exchange.js";
+import { csv, evidence, journalNumbers, workbook } from "../web/exchange.js";
 import { unzipSync, strFromU8 } from "fflate";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data });
 test("January overview uses the closing balance and excludes accounts opened in February", () => {
@@ -89,6 +89,14 @@ test("a locked, balanced workspace can have an open evidence question and no ind
   assert.ok(report.after.includes("Closing note: Agreed with the reviewers"));
   assert.ok(report.after.includes("Independent review: not recorded"));
   assert.ok(report.after.includes("Confirm delivery · Sample note 3"));
+});
+test("a period's bookings keep the numbers they have in the whole journal", async () => {
+  const january = row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection" }, "in-1");
+  const february = row("expense", { Date: "2042-02-08", Amount: 520, Label: "Supplies" }, "out-1");
+  assert.deepEqual(journalNumbers([february], [january, february]).map(({ row: r, number }) => [r.ID, number]), [["out-1", 2]]);
+  assert.deepEqual(journalNumbers([february]).map(({ number }) => number), [1]);
+  const book = unzipSync(new Uint8Array(await workbook([february], { language: "en", numbering: [january, february] }).arrayBuffer()));
+  assert.match(strFromU8(book["xl/worksheets/sheet2.xml"]), /<c r="A2"[^>]*><v>2<\/v><\/c>/);
 });
 test("the reviewer sheet of a journal without bookings totals zero without a formula", async () => {
   const book = unzipSync(new Uint8Array(await workbook([row("wallet", { Label: "Blue purse" }, "w-1")], { language: "en" }).arrayBuffer()));

@@ -16,7 +16,7 @@ async function main() {
   if (previous) {
     snap.previousNumber = previous;
     snap.revisionReason = reason;
-    (snap.tables?.after || snap.lines).push(replacementNote(snap.tables?.letterhead, previous, reason));
+    (snap.tables?.after || snap.lines).push(replacementNote(snap.tables?.letterhead, previous, reason, snap.language));
   }
   const files = await render(snap);
   const pdf = Buffer.from(await files.pdf.arrayBuffer());

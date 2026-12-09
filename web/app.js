@@ -549,7 +549,8 @@ async function queueBatch(list) {
 }
 // Reviewed import rows go to the server together, in as few requests as its
 // limit allows; the archived file comes first. A row another workspace
-// already holds comes back as a conflict and is reported.
+// already holds refuses the request it is in, so that request's rows are sent
+// again one by one: the others are saved and the refused one is reported.
 async function importRows(list, account, reason) {
   canWrite();
   const source = "source:" + list[0].r.source,
@@ -579,7 +580,18 @@ async function importRows(list, account, reason) {
         dateOrigin: r.yearOrigin || "Source date",
       },
     }, importTarget(r)]);
-  await queueBatch(pending);
+  const refused = (err) => {
+    if (err.status !== 409) throw err;
+  };
+  for (let start = 0; start < pending.length; start += 255) {
+    const chunk = pending.slice(start, start + 255);
+    try {
+      await queueBatch(chunk);
+    } catch (err) {
+      refused(err);
+      for (const item of chunk) await queueBatch([item]).catch(refused);
+    }
+  }
   const have = new Set(rows().map((x) => x.ID)),
     done = list.filter(({ r }) => have.has(importTarget(r))).length;
   importReport = done + " of " + list.length + " rows imported." +
@@ -2987,6 +2999,8 @@ function reportRows(entries = rows(), selected = chosenPeriod) {
 }
 // The choice on the Documents page survives a re-render; another workspace starts fresh.
 let documentChoice = { event: "", doc: "invoice", values: {}, confirming: false },
+  // The request whose original the preview found incomplete, and why.
+  originalBlocked = null,
   templateChoice = "",
   proofRevision = 0,
   draftTimer = 0;
@@ -3350,10 +3364,11 @@ function paintDocumentForm(focus = "") {
   if (!form) return;
   const kind = documentKind(chosenDocument().doc);
   form.querySelector("#doc-fields").innerHTML = documentFields(kind);
-  form.querySelector("#doc-actions").innerHTML = documentActions(
-    kind,
-    documentRequestOf(form),
-  );
+  const request = documentRequestOf(form);
+  form.querySelector("#doc-actions").innerHTML = documentActions(kind, request);
+  // What the preview found missing for an original still holds when the buttons are drawn again.
+  if (originalBlocked?.request === JSON.stringify(request))
+    blockDocumentActions(originalBlocked.message, ["docConfirm", "docIssue"]);
   if (focus) form.querySelector(focus)?.focus();
 }
 // A template is shown with sample bookings, so the preview has a recipient, an
@@ -3412,6 +3427,7 @@ async function refreshProof() {
     } else {
       const kind = documentKind(chosenDocument().doc),
         request = documentRequestOf(form);
+      originalBlocked = null;
       if (kind.id === "letter" && !request.recipients.length)
         return tell("Choose at least one recipient.");
       if (kind.original && !request.subject)
@@ -3441,7 +3457,8 @@ async function refreshProof() {
           try {
             snapshot(request.profile, s, rows(), { ...request, number: s.nextNumber });
           } catch (err) {
-            blockDocumentActions(err.message, ["docConfirm"]);
+            originalBlocked = { request: JSON.stringify(request), message: err.message };
+            blockDocumentActions(err.message, ["docConfirm", "docIssue"]);
           }
         // An invoice without the approved invoice text carries no tax note.
         if ([0, 1].includes(request.profile) && !rows().find((r) => r.Kind === "organization")?.Data.Fields?.legal)
@@ -3575,7 +3592,7 @@ async function exportDocument(vals, workspace = "") {
   if (previous) {
     snap.previousNumber = previous;
     snap.revisionReason = vals.revisionReason;
-    const correction = replacementNote(snap.tables?.letterhead, previous, vals.revisionReason);
+    const correction = replacementNote(snap.tables?.letterhead, previous, vals.revisionReason, snap.language);
     if (snap.tables) snap.tables.after.push(correction);
     else snap.lines.push(correction);
   }
@@ -7862,6 +7879,7 @@ document.addEventListener("click", (e) => {
         download(workbook(reportRows(), {
           definitions: rows().filter((r) => ["account", "wallet", "bar"].includes(r.Kind)),
           assignments: s.event.General ? s.assignments : undefined,
+          numbering: rows(),
         }), "Journal.xlsx");
         return;
       case "evidence":
@@ -7894,6 +7912,7 @@ document.addEventListener("click", (e) => {
               allocations: workspace.allocations.filter(item => !period || (item.Date >= period.Data.Date && item.Date <= period.Data.To)),
               accountDefinitions: entries.filter(r => ["account", "wallet"].includes(r.Kind)),
               names: entries.filter(r => ["account", "wallet", "bar"].includes(r.Kind)),
+              numbering: entries,
               period: selected,
               starts: period?.Data.Date || workspace.event.Starts,
               ends: period?.Data.To || workspace.event.Ends,
@@ -8151,7 +8170,9 @@ window.addEventListener("popstate", (event) => {
   }
   if (!logged || offlineEnabled || !knownPage(target.page)) return;
   restoringPlace = true;
+  let restored = false;
   action(async () => {
+    restored = true;
     // The fiscal year is restored also where it has no workspace to name.
     if (target.space !== (s?.event.ID || "") || target.year !== selectedYear)
       await selectFiscalWorkspace(target.year, target.space);
@@ -8163,16 +8184,24 @@ window.addEventListener("popstate", (event) => {
   }).finally(() => {
     restoringPlace = false;
     const place = placeOf();
-    history.replaceState(place, "", hashOf(place));
+    // Back while another action runs is not taken, as while a dialog is open:
+    // the page stays and the entry below it still leads back.
+    if (restored) history.replaceState(place, "", hashOf(place));
+    else history.pushState(place, "", hashOf(place));
   });
 });
 
-// The skip link moves the focus to the content without a history entry, so
-// the address keeps naming the page and Back keeps its meaning.
-document.querySelector("a.skip")?.addEventListener("click", (event) => {
+// A link to a place on the page, such as the skip link, moves the focus there
+// without a history entry, so the address keeps naming the page and Back keeps
+// its meaning.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.('a[href^="#"]');
+  const place = link && document.getElementById(link.getAttribute("href").slice(1));
+  if (!place) return;
   event.preventDefault();
-  article.focus();
-  article.scrollIntoView({ block: "start" });
+  if (!place.hasAttribute("tabindex")) place.setAttribute("tabindex", "-1");
+  place.focus();
+  place.scrollIntoView({ block: "start" });
 });
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {

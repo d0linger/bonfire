@@ -39,9 +39,16 @@ export function tr(text) {
 export const translatedIn = (language, text) => inLanguage(language, () => tr(text));
 
 // A calendar date as the language writes it: 13.06.2040 in German. English
-// documents keep the ISO form they always had.
+// documents keep the ISO form they always had. A moment, such as when a count
+// was confirmed, shows the local day it fell on.
 export function documentDate(value, language = active) {
-  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ""));
-  if (!day || language !== "de") return value ?? "";
+  let text = String(value ?? "");
+  const moment = /^\d{4}-\d{2}-\d{2}T/.test(text) ? new Date(text) : null;
+  if (moment && !Number.isNaN(moment.getTime()))
+    text = moment.getFullYear() + "-" + String(moment.getMonth() + 1).padStart(2, "0") + "-" +
+      String(moment.getDate()).padStart(2, "0");
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!day) return value ?? "";
+  if (language !== "de") return text;
   return day[3] + "." + day[2] + "." + day[1];
 }

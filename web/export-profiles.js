@@ -12,6 +12,10 @@ export const profiles = [
   "Closing reconciliation",
   "Journal and supporting documents",
 ];
+// A heading left as the built-in one is the profile's name, in the document's
+// language; a heading of one's own stays as written.
+export const profileHeading = (index, label, translate) =>
+  label && label !== profiles[index] ? label : translate(profiles[index]);
 export const profileID = (i) =>
   i === 11
     ? "payment_confirmation_a4"
