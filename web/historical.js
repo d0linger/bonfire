@@ -41,6 +41,8 @@ const currentRowItem = /(?:(?<![\w.\\])[A-Z_\\][\w.]*)?(?:\[@\[[^\]]*\](?::\[[^\
 // The text within the parentheses of the formula's sums. A factor outside
 // them, such as $J$1 in SUM(C8:E8)*$J$1, does not make a sum reach other rows.
 // The formula is read once, so nested or unclosed sums cost no second pass.
+// A quoted sheet name, such as 'FY)2026', may hold parentheses: it is taken
+// as it stands and opens or closes nothing.
 const sumCall = new RegExp(sumFunction.source, "gi");
 const sumArguments = (formula) => {
   const opens = new Set(Array.from(formula.matchAll(sumCall), (m) => m.index + m[0].length - 1));
@@ -49,6 +51,13 @@ const sumArguments = (formula) => {
   let text = "";
   for (let i = 0; i < formula.length; i++) {
     const c = formula[i];
+    if (c === "'") {
+      let end = i + 1;
+      while (end < formula.length && !(formula[end] === "'" && formula[end + 1] !== "'")) end += formula[end] === "'" ? 2 : 1;
+      if (depth) text += formula.slice(i, end + 1);
+      i = end;
+      continue;
+    }
     if (c === "(") {
       frames.push(opens.has(i));
       if (opens.has(i)) depth++;

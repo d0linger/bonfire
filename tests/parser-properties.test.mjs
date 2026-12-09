@@ -95,6 +95,11 @@ test("a historical sum is a total when it reaches beyond its own row", () => {
     ["SUM(C8,MAX(C2:C7))", true],
     ["SUM(C8:E8)*Tabelle1[Kurs]", false],
     ["SUM(C8:E8,Tabelle1[Betrag])", true],
+    // Parentheses in a quoted sheet name open or close nothing.
+    ["SUM('FY)2026'!C2:C7)", true],
+    ["SUM('Q(1'!C8)", true],
+    ["SUM('It''s (Mai)'!C8)", true],
+    ["SUM('Buchungen Mai'!C8:E8)*'Kurs (EUR)'!B1", false],
   ]) assert.equal(sumsOtherRows(formula, 8, sheet), total, formula);
   // Unclosed and deeply nested sums are read in one pass.
   const nested = "SUM(".repeat(20000) + "C8";
