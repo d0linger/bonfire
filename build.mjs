@@ -159,6 +159,19 @@ for (const path of ["build.mjs", "package-lock.json", ...inputs]) {
         .digest(),
     );
 }
+// Every package whose code a build ships, for the notices that travel with it:
+// the runtime packages of the lockfile, since jszip and html2canvas arrive as
+// prebuilt files with their dependencies inside, and whatever a build reads.
+const shipped = new Set(
+  Object.keys(lock.packages).filter((path) => path && !lock.packages[path].dev && !path.includes("node_modules/@types/")),
+);
+async function bundle(options) {
+  const { metafile } = await build({ ...options, metafile: true });
+  for (const input of Object.keys(metafile.inputs)) {
+    const root = input.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1];
+    if (root) shipped.add(root);
+  }
+}
 const renderBuild = {
   sourceSHA256: inputHash.digest("hex"),
   brandSHA256: brandHash,
@@ -169,7 +182,7 @@ const renderBuild = {
     ]),
   ),
 };
-await build({
+await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
   plugins: [validators],
   entryPoints: ["web/app.js"],
@@ -180,21 +193,21 @@ await build({
   target: "es2022",
   outfile: "dist/app.js",
 });
-await build({
+await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
   plugins: [validators],
   entryPoints: ["web/export.js"],
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
 });
-await build({
+await bundle({
   entryPoints: ["web/word-renderer.js", "web/theme.js"],
   bundle: true,
   minify: true,
   target: "es2022",
   outdir: "dist",
 });
-await build({
+await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
   plugins: [validators, embeddedFonts],
   entryPoints: ["web/render-original.js"],
@@ -204,9 +217,36 @@ await build({
   minify: true,
   outfile: "render-original.cjs",
 });
+// The copyright and license notices of the shipped packages, as their
+// authors wrote them. A package without a notice file stops the build.
+const licenseName = /^(?:licen[cs]e|copying|copyright|notice)(?:[._-]|$)/i;
+const notices = new Map();
+for (const root of [...shipped].sort()) {
+  const pkg = JSON.parse(await readFile(root + "/package.json", "utf8"));
+  if (notices.has(pkg.name + "@" + pkg.version)) continue;
+  const names = (await readdir(root, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && licenseName.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  const texts = await Promise.all(names.map((name) => readFile(root + "/" + name, "utf8")));
+  // qrcode-generator states its copyright and MIT license only in the head
+  // of its source; the MIT terms themselves come from another MIT package.
+  if (!texts.length && pkg.name === "qrcode-generator") {
+    const head = (await readFile(root + "/dist/qrcode.mjs", "utf8")).match(/^\/\/-+\r?\n([\s\S]*?)\r?\n\/\/-+/)?.[1];
+    const mit = await readFile("node_modules/pdf-lib/LICENSE.md", "utf8");
+    const terms = mit.indexOf("Permission is hereby granted");
+    if (!head?.includes("Copyright") || pkg.license !== "MIT" || terms < 0) throw Error("Missing third-party notice for " + pkg.name);
+    texts.push(head.replace(/^\/\/ ?/gm, ""), mit.slice(terms));
+  }
+  // isarray keeps its MIT notice in the README.
+  if (!texts.length && pkg.name === "isarray") texts.push((await readFile(root + "/README.md", "utf8")).split("## License")[1] ?? "");
+  if (!texts.length || texts.some((text) => !text.trim())) throw Error("Missing third-party notice for " + pkg.name);
+  notices.set(pkg.name + "@" + pkg.version, pkg.name + " " + pkg.version + " (" + pkg.license + ")\n\n" + texts.join("\n\n").trim());
+}
+await writeFile("dist/third-party-notices.txt", [...notices.values()].join("\n\n--------------------\n\n") + "\n");
 const files = [...staticFiles, ...iconSizes.map((n) => "icon-" + n + ".png"),
   "app.css", "app.js", "export.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
-  "ibm-plex-sans-license.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
+  "ibm-plex-sans-license.txt", "third-party-notices.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(await readFile("dist/" + f));
 hash.update(await readFile("web/sw.js"));

@@ -300,5 +300,6 @@ Physical printing and real-device acceptance are tracked separately.
 ## License
 
 The repository has no project license file yet. Third-party components keep
-their own licenses. [Issues](https://github.com/d0linger/bonfire/issues) ·
+their own licenses; the build collects the notices of every bundled package in
+`third-party-notices.txt`, served with the application. [Issues](https://github.com/d0linger/bonfire/issues) ·
 [Releases](https://github.com/d0linger/bonfire/releases)
