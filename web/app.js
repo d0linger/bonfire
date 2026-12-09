@@ -22,6 +22,8 @@ import {
   panelHeading,
   titleOf,
   sectionOf,
+  modules,
+  consolePages,
   route,
   navigation,
   quickNavigation,
@@ -4837,6 +4839,16 @@ async function onlineStart(user) {
           "");
     await selectFiscalWorkspace(yearID);
     logged = true;
+    // A reload or a link opens the page it names, where this account may.
+    const requested = requestedPlace();
+    if (requested) {
+      try {
+        if (requested.space) await selectFiscalWorkspace(requested.year, requested.space);
+        page = destination = requested.page;
+      } catch {
+        // The workspace is gone or not this account's: the default one stays.
+      }
+    }
     return;
   }
   events = await api("events");
@@ -5119,11 +5131,43 @@ async function openBalances(trigger) {
   );
 }
 let closingReturn = null;
+// Each page of a workspace has its own entry in the browser's history and its
+// own address, such as #Journal/<fiscal year>/<workspace>, so Back returns to
+// the previous page and a reload opens the same one.
+let restoringPlace = false;
+const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "" });
+const hashOf = (place) => "#" + [place.page, place.year, place.space].map(encodeURIComponent).join("/");
+// A page the navigation leads to and this account may open.
+const knownPage = (p) =>
+  typeof p === "string" &&
+  p !== "Einrichtung" &&
+  (p === "Konto und Sicherheit" || modules.some(([key]) => key === sectionOf(p))) &&
+  (!consolePages.some(([key]) => key === p) || canOpenConsole(p, onlineUser?.role));
+function rememberPlace() {
+  if (offlineEnabled || !logged || restoringPlace) return;
+  const place = placeOf(),
+    current = history.state;
+  if (current?.page === place.page && current.year === place.year && current.space === place.space) return;
+  history.pushState(place, "", hashOf(place));
+}
+function requestedPlace() {
+  const parts = location.hash.slice(1).split("/").map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return "";
+    }
+  });
+  const [requested, year = "", space = ""] = parts;
+  if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
+  return { page: requested, year, space };
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
+  rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
   if (!s && !logged) closeMenu();
@@ -7756,6 +7800,39 @@ function closeMenu() {
   document.body.classList.remove("menu-open");
   document.querySelector("#menu-toggle").setAttribute("aria-expanded", "false");
 }
+
+// Back closes an open dialog or the menu first and stays on the page; then it
+// returns to the previous page. The entry the application was opened with lies
+// below the first page, so Back from there leaves the application.
+window.addEventListener("popstate", (event) => {
+  if (entryDialog.open || document.body.classList.contains("menu-open")) {
+    if (entryDialog.open && !busy) dismissEditor();
+    closeMenu();
+    const place = placeOf();
+    history.pushState(place, "", hashOf(place));
+    return;
+  }
+  const target = event.state;
+  if (!target?.page) {
+    if (logged) history.back();
+    return;
+  }
+  if (!logged || offlineEnabled || !knownPage(target.page)) return;
+  restoringPlace = true;
+  action(async () => {
+    if (target.space && (target.space !== s?.event.ID || target.year !== selectedYear))
+      await selectFiscalWorkspace(target.year, target.space);
+    page = target.page;
+    edit = null;
+    filter = "";
+    journalFilters = {};
+    show();
+  }).finally(() => {
+    restoringPlace = false;
+    const place = placeOf();
+    history.replaceState(place, "", hashOf(place));
+  });
+});
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {
   const open = document.body.classList.toggle("menu-open");
