@@ -72,7 +72,16 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 func annualAccountProblems(balances []accountBalance) []error {
 	var problems []error
 	for _, b := range balances {
-		if b.Shared && !b.Documented && (b.Opening == nil || b.Actual == nil || *b.Actual != b.Soll) {
+		if !b.Shared || b.Documented {
+			continue
+		}
+		// A balance not yet recorded is named as such, not as a difference.
+		switch {
+		case b.Opening == nil:
+			problems = append(problems, fail("The opening balance is still missing: "+b.Name))
+		case b.Actual == nil:
+			problems = append(problems, fail("The observed balance is still missing: "+b.Name))
+		case *b.Actual != b.Soll:
 			problems = append(problems, fail("Check the annual account reconciliation: "+b.Name))
 		}
 	}

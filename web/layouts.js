@@ -194,6 +194,7 @@ export function tablesFor(i, s, rows, subject, opts) {
       }],
       after: [
         tr(opts.closed ? "Workspace closed" : "Provisional statement"),
+        ...(opts.closed && opts.closingNote ? [tr("Closing note") + ": " + opts.closingNote] : []),
         tr("Independent review: not recorded"),
         tr("Registered documents with complete files") + ": " + complete.length + " / " + files.length,
         tr("Open source questions in scope") + ": " + questions.length,

@@ -2237,5 +2237,11 @@
   "Expense in EUR": "Ausgaben in EUR",
   "Not in the totals in EUR": "Außerhalb der Summen in EUR",
   "Reviewer view": "Prüferansicht",
-  "Attached documents": "Belege"
+  "Attached documents": "Belege",
+  "A closing note goes with a closing and has up to 500 characters.": "Ein Abschlussvermerk gehört zu einem Abschluss und hat höchstens 500 Zeichen.",
+  "Closing note": "Abschlussvermerk",
+  "Closing note (optional)": "Abschlussvermerk (optional)",
+  "Printed in the closing report, for example what was agreed with the auditors.": "Wird im Abschlussbericht gedruckt, zum Beispiel was mit den Kassenprüfern vereinbart wurde.",
+  "The observed balance is still missing: {}": "Istbestand fehlt noch: {}",
+  "The opening balance is still missing: {}": "Anfangsbestand fehlt noch: {}"
 }

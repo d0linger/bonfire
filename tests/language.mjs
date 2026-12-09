@@ -177,6 +177,7 @@ try {
   // The closing form waits in a template and names the fiscal year once it opens.
   await page.getByRole("button", { name: "Geschäftsjahr abschließen", exact: true }).click();
   await dialog.getByText(/^Language exercise · /).waitFor();
+  await dialog.getByLabel("Abschlussvermerk (optional)").waitFor();
   await unframed("closing form");
   await dialog.getByRole("button", { name: "Abbrechen", exact: true }).click();
   // Stacked table cells take their caption from an attribute, which follows the language too.

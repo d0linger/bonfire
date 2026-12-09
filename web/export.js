@@ -291,6 +291,7 @@ function build(index, s, rows, opts) {
     add(tr("Net result from recorded entries"), eur(money.result));
   } else if (index === 9) {
     add(tr("Workspace"), tr(s.closed ? "Closed" : "Open"));
+    if (s.closed && s.closingNote) add(tr("Closing note"), s.closingNote);
     add(tr("Independent review"), tr("Not recorded"));
     add(tr("Opening balance"), eur(rows.find((r) => r.Kind === "opening")?.Data.Amount));
     add(tr("Result after paid costs"), eur(money.ear));
@@ -398,6 +399,7 @@ function build(index, s, rows, opts) {
     starts: s.event.Starts,
     ends: s.event.Ends,
     closed: s.closed,
+    closingNote: s.closed ? s.closingNote || "" : "",
     accounts: s.event.Accounts,
     pending: s.pending,
     conflicts: s.conflicts.length,

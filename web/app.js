@@ -387,6 +387,8 @@ function onlineSnapshot(out, previous = {}) {
     // The result of the event's settlement sheet, if it has one.
     documented: out.documented || null,
     documentedRevision: out.documentedRevision || 0,
+    // The note of the workspace's last closing, while it is closed.
+    closingNote: out.closingNote || "",
     sheetAllowed: !!out.sheetAllowed,
     ops: [],
     prints: [],
@@ -4568,7 +4570,10 @@ function closingControls() {
         "</p>" +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
-          : "") +
+          : s.closed
+            ? ""
+            : label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea>') +
+              '<p class="hint">Printed in the closing report, for example what was agreed with the auditors.</p>') +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -6234,7 +6239,8 @@ async function submit(f) {
       );
       await sync();
     } else {
-      await sync({ Action: vals.action });
+      const note = (vals.closingNote || "").trim();
+      await sync({ Action: vals.action, ...(note ? { ClosingNote: note } : {}) });
     }
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
     events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);

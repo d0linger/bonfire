@@ -79,7 +79,8 @@ test("a locked, balanced workspace can have an open evidence question and no ind
   assert.equal(manifest.independentReview, "not_recorded");
   assert.equal(manifest.freigegeben, false);
   assert.equal(manifest.sourceQuestions[0].source, "Sample note 3");
-  const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true});
+  const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true, closingNote: "Agreed with the reviewers"});
+  assert.ok(report.after.includes("Closing note: Agreed with the reviewers"));
   assert.ok(report.after.includes("Independent review: not recorded"));
   assert.ok(report.after.includes("Confirm delivery · Sample note 3"));
 });

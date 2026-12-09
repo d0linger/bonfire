@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -59,6 +60,7 @@ type request struct {
 	ReceiptOnly                                           bool
 	ClosingPreview                                        bool
 	EvidenceSnapshot                                      bool
+	ClosingNote                                           string
 }
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
@@ -602,6 +604,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	defer tx.Rollback(ctx)
 	const closeYear = "Geschäftsjahr abschließen"
+	// A closing note goes with a closing only, and stays short enough for the report.
+	q.ClosingNote = strings.TrimSpace(q.ClosingNote)
+	if q.ClosingNote != "" && (q.Action != "Abschluss" && q.Action != closeYear || utf8.RuneCountInString(q.ClosingNote) > 500) {
+		return nil, fail("A closing note goes with a closing and has up to 500 characters.")
+	}
 	if q.Action == closeYear {
 		// yearForClosure admits only Admin and Write accounts, also for an
 		// already closed cashbook, so the role is checked before the exclusive lock.
@@ -906,7 +913,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err = checkBalance(entries, d.Accounts); err != nil {
 			return nil, err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4 FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts)
+		_, err = tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode,note) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4,NULLIF($5,'') FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts, q.ClosingNote)
 		if err != nil {
 			return nil, err
 		}
@@ -946,7 +953,18 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
+	closingNote := ""
+	if d.Closed {
+		var note *string
+		err = tx.QueryRow(ctx, "SELECT note FROM event_closures WHERE event=$1 ORDER BY version DESC LIMIT 1", d.Event).Scan(&note)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if note != nil {
+			closingNote = *note
+		}
+	}
+	out := map[string]any{"closingNote": closingNote, "priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
 	// Documents of every workspace name the organization as last recorded.
 	if profile, found, err := installationProfile(ctx, tx); err != nil {
 		return nil, err

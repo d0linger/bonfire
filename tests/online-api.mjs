@@ -288,10 +288,23 @@ const make = (Kind, Label, Amount) => ({
   await call(prev.endpoint, cash, {
     Ops: [op("opening", 14500), op("income", 300), op("actual", 14800)],
   });
+  // A balance not yet recorded is named as missing, not as a difference.
+  const refusal = async (body) => {
+    const res = await fetch(base + "/api/" + prev.endpoint, {
+      method: "POST", headers: { Cookie: cash, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.equal(res.status, 422);
+    return res.text();
+  };
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen" }), /The observed balance is still missing: /);
   await count(prev, "count", 14500, 14799, 0);
-  await call(prev.endpoint, cash, { Action: "Geschäftsjahr abschließen" }, 422);
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen" }), /Check the annual account reconciliation: /);
   await count(prev, "count", 14500, 14800, 1);
-  await call(prev.endpoint, cash, { Action: "Geschäftsjahr abschließen" });
+  // A closing note goes with a closing only and stays short.
+  assert.match(await refusal({ ClosingNote: "Synthetic note" }), /A closing note goes with a closing/);
+  assert.match(await refusal({ Action: "Geschäftsjahr abschließen", ClosingNote: "x".repeat(501) }), /up to 500 characters/);
+  const closedYear = await call(prev.endpoint, cash, { Action: "Geschäftsjahr abschließen", ClosingNote: "Synthetic year note" });
+  assert.equal(closedYear.closingNote, "Synthetic year note");
   await count(next, "carry", null, 14800, 0);
   const [b] = await call("year-balances?year=" + next.year, cash);
   assert.equal(b.Opening, 14800);
