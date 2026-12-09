@@ -5468,13 +5468,16 @@ function show() {
     }).catch((err) => { if (host.isConnected) host.textContent = err.message; });
     return;
   }
-  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role)) {
+  // The page may come from the address, so only an administration view of
+  // its own is called.
+  const adminView = Object.hasOwn(adminViews, page) ? adminViews[page] : undefined;
+  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role) && typeof adminView === "function") {
     article.innerHTML = '<div class="admin-console" aria-live="polite"></div>';
     const host = article.firstElementChild;
     const search = adminSearch;
     adminSearch = "";
     Promise.resolve(
-      adminViews[page](host, { api, identity: onlineUser, search }),
+      adminView(host, { api, identity: onlineUser, search }),
     ).catch((err) => {
       if (host.isConnected)
         notice.textContent =
