@@ -128,6 +128,28 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 		t.Fatalf("an adopted profile is not the installation's: %q %q", label, version)
 	}
 
+	// A change elsewhere stamped at the very moment this transaction started
+	// cannot be ranked before it either, so it refuses the change as well. It
+	// is checked before any change stamped later is written, so the equal
+	// moment alone decides.
+	tx, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	tie := uuid()
+	if _, err = tx.Exec(t.Context(), `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome,recorded_at)
+		VALUES($1,$2,$3,903,$4,'organization',2,'organization',$5,'Übernommen',now())`,
+		tie, other.ID, device, hash(tie), adopted); err != nil {
+		t.Fatal(err)
+	}
+	if err = profileChangeInTurn(t.Context(), tx, first); !errors.As(err, &refused) || refused.code != 409 || refused.message != overtakenProfileChange {
+		t.Fatalf("a profile change stamped at the same moment elsewhere was not refused: %v", err)
+	}
+	if err = tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
 	// A change whose transaction started before one saved meanwhile in another
 	// workspace would rank below it although committed last; it is refused, to
 	// be saved again. The change elsewhere is written straight into the table
@@ -164,23 +186,4 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 		t.Fatalf("the refused adoption resolved the conflict: %q", got)
 	}
 
-	// A change elsewhere stamped at the very moment this transaction started
-	// cannot be ranked before it either, so it refuses the change as well.
-	tx, err := f.owner.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	tie := uuid()
-	if _, err = tx.Exec(t.Context(), `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome,recorded_at)
-		VALUES($1,$2,$3,903,$4,'organization',2,'organization',$5,'Übernommen',now())`,
-		tie, other.ID, device, hash(tie), adopted); err != nil {
-		t.Fatal(err)
-	}
-	if err = profileChangeInTurn(t.Context(), tx, first); !errors.As(err, &refused) || refused.code != 409 || refused.message != overtakenProfileChange {
-		t.Fatalf("a profile change stamped at the same moment elsewhere was not refused: %v", err)
-	}
-	if err = tx.Rollback(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 }

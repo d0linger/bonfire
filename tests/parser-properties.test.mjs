@@ -79,4 +79,10 @@ test("a historical sum is a total when it reaches beyond its own row", () => {
     ["SUM(Tabelle1[[#Data],[Netto]:[Steuer]])", true],
     ["C2+C3", false],
   ]) assert.equal(sumsOtherRows(formula, 8, sheet), total, formula);
+  // A long name is read once, not again from each of its characters: the
+  // scan stays well below a second, where it once took seconds.
+  const long = "SUM(" + "A".repeat(32768) + ")";
+  const started = performance.now();
+  assert.equal(sumsOtherRows(long, 8, sheet), false);
+  assert.ok(performance.now() - started < 250, "a long name must not be scanned again from each character");
 });

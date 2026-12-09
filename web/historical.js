@@ -33,8 +33,9 @@ const builtReference = /\b(?:INDIRECT|INDIREKT|OFFSET|BEREICH\.VERSCHIEBEN)\s*\(
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A table's column, such as Tabelle1[Betrag], sums the table's rows; items of
 // the current row, [@Betrag], [@[Netto]:[Steuer]] or [[#This Row],[Betrag]],
-// stay in it.
-const currentRowItem = /(?:[A-Z_\\][\w.]*)?(?:\[@\[[^\]]*\](?::\[[^\]]*\])?\]|\[@[^\]]*\]|\[\[#(?:This Row|Diese Zeile)\](?:,\[[^\]]*\](?::\[[^\]]*\])?)*\])/gi;
+// stay in it. A table's name is read from its first character only, so a long
+// name is not scanned again from each of its characters.
+const currentRowItem = /(?:(?<![\w.\\])[A-Z_\\][\w.]*)?(?:\[@\[[^\]]*\](?::\[[^\]]*\])?\]|\[@[^\]]*\]|\[\[#(?:This Row|Diese Zeile)\](?:,\[[^\]]*\](?::\[[^\]]*\])?)*\])/gi;
 export const sumsOtherRows = (formula, own, sheet) => {
   const unquoted = formula.replace(/"(?:[^"]|"")*"/g, '""');
   if (!sumFunction.test(unquoted)) return false;
