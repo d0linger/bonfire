@@ -13,6 +13,7 @@
   "No account balances recorded yet. The fiscal year closes on the cashbook total.": "Noch keine Kontostände erfasst. Das Geschäftsjahr schließt mit dem Gesamtstand des Kassenbuchs ab.",
   "No verification since startup": "Seit dem Start noch nicht geprüft",
   "Invalid journal page.": "Ungültige Journalseite.",
+  "Reload BONFIRE to read the journal page by page.": "BONFIRE neu laden, um das Journal seitenweise zu lesen.",
   "Record the opening and observed balance of every documented account.": "Für jedes dokumentierte Konto den Anfangsbestand und den festgestellten Bestand erfassen.",
   "The documented account balances add up to the cashbook's opening and observed balance.": "Die dokumentierten Kontostände ergeben zusammen den Anfangsbestand und den festgestellten Bestand des Kassenbuchs.",
   "The documented account balances do not add up to the cashbook's opening and observed balance.": "Die dokumentierten Kontostände ergeben zusammen nicht den Anfangsbestand und den festgestellten Bestand des Kassenbuchs.",
