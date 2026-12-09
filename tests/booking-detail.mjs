@@ -62,6 +62,10 @@ try {
     await page.locator("#filter [name=filter]").fill(caption);
     await btn(page.locator("#filter"), "Filter").click();
     const row = page.locator('[data-booking-detail="' + id + '"]');
+    // On a phone the booking text, the filter and its chip are 44 pixels tall.
+    if (width === 390)
+      for (const target of [row, page.locator(".filter-box summary"), page.locator(".chips .chip").first()])
+        assert.ok((await target.boundingBox()).height >= 44, await target.innerText());
     await row.click();
     const dialog = page.getByRole("dialog", {name:"Booking details"});
     await dialog.getByText("Practice · C7").waitFor();

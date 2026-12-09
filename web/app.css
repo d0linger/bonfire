@@ -3205,6 +3205,30 @@ body.auth-screen {
     clip-path: inset(50%);
   }
 }
+/* On a phone or touch screen the small text targets are 44 pixels tall, so a
+   finger finds them: booking texts, filters and their chips, the sort buttons
+   and the note that the opening balance is missing. */
+@media (max-width: 600px), (pointer: coarse) {
+  .booking-description,
+  .kpi .opening-action,
+  .text-button,
+  .sort,
+  .chip {
+    min-height: 44px;
+  }
+  .booking-description,
+  .kpi .opening-action {
+    display: inline-flex;
+    align-items: center;
+  }
+  /* A summary keeps its disclosure marker, so padding makes it taller. */
+  .filter-box > summary,
+  .record-extra > summary {
+    min-height: 44px;
+    padding-block: 12px;
+    box-sizing: border-box;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .ui-icon {
     transition: transform 0.12s ease;
