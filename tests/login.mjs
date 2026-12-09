@@ -117,8 +117,44 @@ try {
   await page.locator("#login").waitFor();
   await page.waitForFunction(() => localStorage.getItem("bonfire-sign-out") === null);
   assert.equal(await workplace(), 401);
+
+  // A sign-in waits for a sign-out that another tab still has open: that
+  // answer clears the session cookie and would otherwise clear the new one.
+  const recover = async (index) => {
+    await page.locator("#loginFactor input").waitFor();
+    await click("Use a recovery code");
+    await factor.fill(recovery[index]);
+    await click("Verify");
+    await page.getByRole("heading", { name: "Financial overview" }).waitFor();
+  };
+  await login();
+  await recover(1);
+  const other = await page.context().newPage();
+  await other.goto(base);
+  await other.getByRole("heading", { name: "Financial overview" }).waitFor();
+  const held = [];
+  await page.context().route("**/api/logout", (route) => void held.push(route));
+  let signIns = 0;
+  page.on("request", (request) => void (new URL(request.url()).pathname === "/api/login" && signIns++));
+  // A sign-out made elsewhere: the other tab follows it and its request stays open.
+  await page.evaluate(() => localStorage.setItem("bonfire-sign-out", "1"));
+  for (let i = 0; held.length < 1 && i < 50; i++) await new Promise((done) => setTimeout(done, 100));
+  assert.equal(held.length, 1);
+  await page.reload();
+  await page.locator("#login").waitFor({ timeout: 5000 });
+  await login();
+  await new Promise((done) => setTimeout(done, 1000));
+  assert.equal(signIns, 0);
+  // The answer arrives; only then does the sign-in go out, and this tab's own
+  // start finds the sign-out finished and sends none.
+  await held[0].continue();
+  await recover(2);
+  assert.equal(held.length, 1);
+  assert.equal((await page.request.get(base + "/api/workplace")).status(), 200);
+  await page.context().unroute("**/api/logout");
+  await other.close();
   console.log(
-    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in and a sign-out the server did not receive, in every tab.",
+    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in, a sign-out the server did not receive, in every tab, and a sign-in that waits for another tab's sign-out.",
   );
 } finally {
   await browser.close();

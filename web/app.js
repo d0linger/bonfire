@@ -396,15 +396,14 @@ function forgetSignOut() {
 // not received.
 const signOutWait = 8000;
 // Sign-outs and the answers that sign in take turns across all tabs of this
-// browser: they share the session cookie, and a sign-out's answer clears it,
-// so a late one would clear a new sign-in. Without Web Locks, which need a
-// secure connection, the turns are kept within this tab.
-let localTurn = Promise.resolve();
+// browser through a Web Lock: they share the session cookie, and a sign-out's
+// answer clears it, so a late one would clear a new sign-in. The session
+// cookie is only kept over a secure connection, where every browser BONFIRE
+// supports offers Web Locks; a page without them holds no session.
 function sessionTurn(work) {
-  if (navigator.locks) return navigator.locks.request("bonfire-session", work);
-  const result = localTurn.then(work);
-  localTurn = result.catch(() => {});
-  return result;
+  if (!navigator.locks)
+    return Promise.reject(new Error("Signing in needs a secure connection (HTTPS) and a current browser."));
+  return navigator.locks.request("bonfire-session", work);
 }
 // signInTurn sends a request whose answer may sign in. A completed sign-in has
 // replaced the session cookie, and with it a pending sign-out, which it
@@ -452,7 +451,7 @@ function finishSignOut(requested = false) {
     } finally {
       clearTimeout(late);
     }
-  });
+  }).catch(() => false);
 }
 // A sign-out in another tab ends the session for every tab, also while this
 // one is still loading it: the start sees the mark and shows the sign-in.
