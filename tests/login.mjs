@@ -85,8 +85,26 @@ try {
   await factor.fill(recovery[0]);
   await click("Verify");
   await page.getByRole("heading", { name: "Financial overview" }).waitFor();
+
+  // A sign-out whose request fails still clears the screen. The session is
+  // not resumed while the server cannot be reached; the next start ends it.
+  const session = (await page.context().cookies()).find((c) => c.name === "bonfire_session")?.value;
+  assert.ok(session);
+  const workplace = async () => (await fetch(base + "/api/workplace", { headers: { Cookie: "bonfire_session=" + session } })).status;
+  await page.route("**/api/logout", (route) => route.abort());
+  await click("Sign out");
+  await page.locator("#login").waitFor();
+  await page.reload();
+  await page.locator("#login").waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem("bonfire-sign-out")), "1");
+  assert.equal(await workplace(), 200);
+  await page.unroute("**/api/logout");
+  await page.reload();
+  await page.locator("#login").waitFor();
+  await page.waitForFunction(() => localStorage.getItem("bonfire-sign-out") === null);
+  assert.equal(await workplace(), 401);
   console.log(
-    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry and mobile sign-in.",
+    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in and a sign-out the server did not receive.",
   );
 } finally {
   await browser.close();

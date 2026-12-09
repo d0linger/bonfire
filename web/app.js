@@ -365,6 +365,34 @@ async function api(path, body, token = auth) {
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
   return result;
 }
+// A sign-out whose request did not reach the server is finished later: until
+// the server has ended the session, this browser does not resume it, and the
+// next start and the next reconnect try again. A new sign-in replaces the
+// session cookie and with it the pending sign-out.
+const signOutKey = "bonfire-sign-out";
+function signOutPending() {
+  try {
+    return localStorage.getItem(signOutKey) !== null;
+  } catch {
+    return false;
+  }
+}
+function forgetSignOut() {
+  try {
+    localStorage.removeItem(signOutKey);
+  } catch { /* Nothing was kept. */ }
+}
+async function finishSignOut(requested = false) {
+  if (!requested && !signOutPending()) return true;
+  try {
+    await api("logout", {});
+  } catch {
+    return false;
+  }
+  forgetSignOut();
+  return true;
+}
+window.addEventListener("online", () => void finishSignOut());
 import { donationReport } from "./donors.js";
 const bearer = () =>
   offlineEnabled ? "Bearer " + s.device + "." + s.token : "";
@@ -5093,6 +5121,7 @@ function prepareView() {
   );
 }
 async function onlineStart(user) {
+  forgetSignOut();
   onlineUser = user;
   if (!offlineEnabled) {
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
@@ -7920,7 +7949,14 @@ document.addEventListener("click", (e) => {
         return;
       }
       case "lock":
-        if (logged) await api("logout", {});
+        // The screen is cleared even when the server cannot be reached.
+        if (logged) {
+          try {
+            localStorage.setItem(signOutKey, "1");
+          } catch { /* Without storage the reload alone clears the screen. */ }
+          clearWalletBatches();
+          await finishSignOut(true);
+        }
         location.reload();
         return;
       case "csv":
@@ -8173,8 +8209,7 @@ if (offlineEnabled) {
 }
 if (!saved) {
   try {
-    const identity = await api("workplace");
-    await onlineStart(identity);
+    if (await finishSignOut()) await onlineStart(await api("workplace"));
   } catch {
     /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
   }
