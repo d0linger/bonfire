@@ -130,6 +130,12 @@ try {
   await login();
   await recover(1);
   const other = await page.context().newPage();
+  // The other tab keeps its sign-out open for as long as the test holds it:
+  // the time limit, which the scenario above covers, must not end it first
+  // on a slow run.
+  await other.addInitScript(() => {
+    AbortController.prototype.abort = function () {};
+  });
   await other.goto(base);
   await other.getByRole("heading", { name: "Financial overview" }).waitFor();
   const held = [];

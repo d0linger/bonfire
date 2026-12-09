@@ -121,7 +121,9 @@ try {
   await dark.getByRole("button", { name: "Save", exact: true }).click();
   await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
   release();
-  await light.locator(".ap-preview img").waitFor();
+  // The light panel showed a built-in picture before: its preview names the
+  // uploaded file once the held answer has arrived.
+  await light.locator('.ap-preview img[src^="/api/appearance/file/"]').waitFor();
   await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
   // The keyboard stays in the panel saved last: the late answer leaves it there.
   await page.waitForFunction(() => document.activeElement?.matches('[data-ap-form="dark"] button.primary'));
