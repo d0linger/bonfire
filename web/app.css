@@ -1228,6 +1228,14 @@ tbody tr:last-child > * {
   margin: 8px 0 0;
   font-size: 13px;
 }
+.journal-more {
+  align-items: center;
+  margin-top: 12px;
+}
+.journal-more p {
+  margin: 0;
+  font-size: 13px;
+}
 .journal td .outside-mark {
   margin-left: 1px;
 }

@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chromium } from "./english-browser.mjs";
+import { admin, onlineClient } from "./local-api.mjs";
+
+// A large cashbook draws its first 200 entries; the counts and totals cover
+// all of them, and "Show more" draws the rest where reading left off.
+const day = "2818-05-04";
+const call = await onlineClient();
+const year = await call("years", { Name: "Journal window exercise", Starts: day, Ends: day });
+const ledger = (await call("events")).find((e) => e.Year === year.ID && e.General);
+assert.ok(ledger, "The fiscal year needs its general cashbook.");
+const tag = randomUUID().slice(0, 8);
+const total = 205;
+const ops = Array.from({ length: total }, (_, i) => ({
+  ID: randomUUID(),
+  Seq: i + 1,
+  Target: randomUUID(),
+  Base: 0,
+  Kind: "income",
+  Data: { Date: day, Label: "Synthetic sale " + i + " " + tag, Amount: 100, Method: "Bar", Category: "Fest" },
+}));
+await call("online?event=" + ledger.ID, { Ops: ops });
+
+const compact = (text) => text.replace(/\s/g, "");
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const base = process.env.BONFIRE_URL;
+  const login = await context.request.post(base + "/api/login", { headers: { Authorization: admin } });
+  assert.equal(login.status(), 200);
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  await page.goto(base);
+  await page.locator("#fiscal-switch summary").click();
+  await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').click();
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
+
+  const rows = page.locator(".journal tbody tr");
+  const more = page.locator('[data-act="moreEntries"]');
+  assert.equal(await page.locator(".journal-basis strong").innerText(), total + " entries");
+  assert.equal(await rows.count(), 200);
+  assert.equal(compact((await page.locator(".sums dd").allInnerTexts())[0]), "€205,00");
+  await page.getByText("The table lists 200 of 205 entries; the totals include all of them.", { exact: true }).waitFor();
+  assert.equal(await more.innerText(), "Show 5 more");
+
+  await more.click();
+  assert.equal(await rows.count(), total);
+  assert.equal(await more.count(), 0);
+  // Focus is on the first entry added, so reading goes on where it stopped.
+  assert.equal(await page.evaluate(() => document.activeElement?.closest("tr") === document.querySelectorAll(".journal tbody tr")[200]), true);
+
+  // Another order starts again with the first window.
+  await page.locator('[data-act="journalSort"]').click();
+  assert.equal(await rows.count(), 200);
+  assert.deepEqual(errors, []);
+  console.log("PASS journal window: 200 of 205 entries drawn, totals of all, show more and reset on a new order");
+} finally {
+  await browser.close();
+}

@@ -830,6 +830,11 @@ function contactsTable(list, editable = []) {
   );
 }
 let journalSort = "desc";
+// The journal table draws a window of its sorted entries, so a large workspace
+// stays quick to show; the counts and totals cover all of them. Another
+// workspace, page, search, filter or order starts again with the first window.
+const journalWindow = 200;
+let journalShown = { key: "", count: journalWindow };
 const filterTitles = {
   from: "From",
   until: "To",
@@ -942,6 +947,9 @@ function journalTable(list, editable = []) {
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
+  const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
+  if (journalShown.key !== key) journalShown = { key, count: journalWindow };
+  const hidden = Math.max(0, sorted.length - journalShown.count);
   return (
     basis +
     '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
@@ -952,6 +960,7 @@ function journalTable(list, editable = []) {
     icon(journalSort === "desc" ? "ArrowDown" : "ArrowUp") +
     '</button></th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col">Payment method</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     sorted
+      .slice(0, journalShown.count)
       .map((r) => {
         const amount = r.Data.Amount == null ? "" : flowAmount(r),
           out = amount !== "" && outgoing(r),
@@ -992,10 +1001,34 @@ function journalTable(list, editable = []) {
     '</td><td class="num">' +
     eur(totals.paid) +
     "</td><td></td></tr></tfoot></table></div>" +
+    (hidden
+      ? '<div class="actions journal-more"><button type="button" class="secondary" data-act="moreEntries">Show ' +
+        Math.min(hidden, journalWindow) +
+        ' more</button><p class="muted">The table lists ' +
+        (sorted.length - hidden) +
+        " of " +
+        sorted.length +
+        " entries; the totals include all of them.</p></div>"
+      : "") +
     (outside
       ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
       : "")
   );
+}
+// Redraws the journal; what is typed into the filter form but not applied yet stays.
+function redrawJournal(article) {
+  const drafted = article.querySelector("#filter");
+  const draft = drafted ? [...new FormData(drafted)] : [];
+  const expanded = drafted?.querySelector("details")?.open;
+  show();
+  const form = article.querySelector("#filter");
+  for (const [name, value] of draft) {
+    const field = form?.elements.namedItem(name);
+    if (field && "value" in field) field.value = value;
+  }
+  // An active filter opens the further filters on redraw; a person who closed them keeps them closed.
+  const further = form?.querySelector("details");
+  if (further && expanded !== undefined) further.open = expanded;
 }
 function entryActions(r, editable) {
   return (
@@ -7100,20 +7133,17 @@ document.addEventListener("click", (e) => {
   }
   if (b.dataset.act === "journalSort") {
     journalSort = journalSort === "desc" ? "asc" : "desc";
-    // Reordering redraws the page; what is typed into the filter form but not applied yet stays.
-    const drafted = article.querySelector("#filter");
-    const draft = drafted ? [...new FormData(drafted)] : [];
-    const expanded = drafted?.querySelector("details")?.open;
-    show();
-    const form = article.querySelector("#filter");
-    for (const [name, value] of draft) {
-      const field = form?.elements.namedItem(name);
-      if (field && "value" in field) field.value = value;
-    }
-    // An active filter opens the further filters on redraw; a person who closed them keeps them closed.
-    const further = form?.querySelector("details");
-    if (further && expanded !== undefined) further.open = expanded;
+    redrawJournal(article);
     article.querySelector('[data-act="journalSort"]')?.focus();
+    return;
+  }
+  if (b.dataset.act === "moreEntries") {
+    const shown = journalShown.count;
+    journalShown.count += journalWindow;
+    redrawJournal(article);
+    // Reading goes on at the first entry added, or at the button for the next ones.
+    const added = article.querySelectorAll(".entry-list.journal tbody tr")[shown];
+    (added?.querySelector("button, a") || article.querySelector('[data-act="moreEntries"]'))?.focus();
     return;
   }
   if (b.dataset.decision) {
