@@ -72,7 +72,6 @@ function base64(bytes) {
 
 export async function mountAppearance(host, { api }) {
   let pictures = await api("appearance");
-  let notice = "";
   host.classList.add("ap");
   function panel(theme, label) {
     const current = pictures[theme] || {};
@@ -103,15 +102,11 @@ export async function mountAppearance(host, { api }) {
       '</fieldset><label>Picture from this computer<input type="file" name="picture" accept="image/webp,image/jpeg,image/png"></label><p class="muted">WebP, JPEG or PNG of at least 960 × 540 pixels. Wider pictures are reduced to 2560 pixels.</p><button class="primary">Save</button></form></section>'
     );
   }
-  function render() {
-    host.innerHTML =
-      '<div class="page-head"><div><h1>Appearance</h1><p>The picture behind the sign-in card, for light and for dark mode.</p></div></div><p class="ap-public">Everyone who opens the sign-in page sees this picture, also without an account. Only use a picture you may show publicly.</p><p role="status" aria-live="polite">' +
-      esc(notice) +
-      '</p><div class="ap-themes">' +
-      themes.map(([theme, label]) => panel(theme, label)).join("") +
-      "</div>";
-  }
-  render();
+  host.innerHTML =
+    '<div class="page-head"><div><h1>Appearance</h1><p>The picture behind the sign-in card, for light and for dark mode.</p></div></div><p class="ap-public">Everyone who opens the sign-in page sees this picture, also without an account. Only use a picture you may show publicly.</p><p role="status" aria-live="polite"></p><div class="ap-themes">' +
+    themes.map(([theme, label]) => panel(theme, label)).join("") +
+    "</div>";
+  const status = host.querySelector('[role="status"]');
   // Picking a file chooses the picture of your own.
   host.onchange = (e) => {
     const form = e.target.closest("[data-ap-form]");
@@ -135,10 +130,14 @@ export async function mountAppearance(host, { api }) {
       }
       pictures = await api("admin/appearance", body);
       applyBackdrop(pictures);
-      notice = "Saved. The sign-in page shows the new picture.";
+      // Only the saved panel is drawn again: the other one keeps what was
+      // chosen there and not saved yet.
+      form.closest(".ap-theme").outerHTML = panel(theme, themes.find(([key]) => key === theme)[1]);
+      status.textContent = "Saved. The sign-in page shows the new picture.";
     } catch (err) {
-      notice = err.message;
+      // The form keeps its choice and file for another attempt.
+      status.textContent = err.message;
+      if (submitter) submitter.disabled = false;
     }
-    if (host.isConnected) render();
   };
 }

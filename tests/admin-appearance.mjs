@@ -75,13 +75,16 @@ try {
   await light.getByRole("button", { name: "Save", exact: true }).click();
   await view.getByText("Use a picture of at least 960 × 540 pixels.", { exact: true }).waitFor();
   assert.equal((await call("appearance")).light.choice, "linie");
+  // The refused form keeps its choice for another attempt.
+  assert.equal(await light.getByRole("radio", { name: "Picture of your own" }).isChecked(), true);
 
+  // A choice made in the other panel and not saved yet survives a save.
+  await dark.getByRole("radio", { name: "No picture" }).check();
   await light.locator("input[type=file]").setInputFiles({ name: "synthetic.png", mimeType: "image/png", buffer: picture });
   await light.getByRole("button", { name: "Save", exact: true }).click();
   await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
-  await dark.getByRole("radio", { name: "No picture" }).check();
+  assert.equal(await dark.getByRole("radio", { name: "No picture" }).isChecked(), true);
   await dark.getByRole("button", { name: "Save", exact: true }).click();
-  await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
   // The message stays from the first save, so wait for the new preview itself.
   await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
   assert.equal(await dark.locator(".ap-preview img").count(), 0);
