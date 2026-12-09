@@ -56,16 +56,25 @@ async function prepare(file) {
   });
   // Only the width is limited: a tall picture keeps the width it needs.
   const scale = Math.min(1, widest / bitmap.width);
+  const width = Math.round(bitmap.width * scale);
+  const height = Math.round(bitmap.height * scale);
+  // The server's limits apply to the reduced picture. They are checked before
+  // it is drawn, so a picture far too tall never takes up a canvas.
+  const refused =
+    width < 960 || height < 540
+      ? "Use a picture of at least 960 × 540 pixels once reduced to 2560 pixels wide."
+      : height > 4096
+        ? "Use a picture of at most 4096 pixels high once reduced to 2560 pixels wide."
+        : "";
+  if (refused) {
+    bitmap.close();
+    throw new Error(refused);
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
-  // The server's limits apply to the reduced picture.
-  if (canvas.width < 960 || canvas.height < 540)
-    throw new Error("Use a picture of at least 960 × 540 pixels once reduced to 2560 pixels wide.");
-  if (canvas.height > 4096)
-    throw new Error("Use a picture of at most 4096 pixels high once reduced to 2560 pixels wide.");
   // A browser that cannot write WebP returns PNG instead; JPEG is the fallback.
   for (const [type, quality] of [
     ["image/webp", 0.86],
