@@ -314,7 +314,7 @@ if (!offlineEnabled && navigator.serviceWorker)
     .getRegistration()
     .then((registration) => registration?.update())
     .catch(() => {});
-async function api(path, body, token = auth) {
+async function api(path, body, token = auth, signal = undefined) {
   const headers = { "Content-Type": "application/json" };
   if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
   if (token) headers.Authorization = token;
@@ -331,6 +331,7 @@ async function api(path, body, token = auth) {
     headers,
     cache: "no-store",
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
   if (!response.ok) {
     const message = (await response.text().catch(() => response.statusText)).slice(0, 240);
@@ -407,12 +408,21 @@ function sessionTurn(work) {
 }
 // signInTurn sends a request whose answer may sign in. A completed sign-in has
 // replaced the session cookie, and with it a pending sign-out, which it
-// forgets within its turn: no tab sends that sign-out with the new cookie.
+// forgets within its turn: no tab sends that sign-out with the new cookie. A
+// request without an answer in time is stopped, which ends the turn and keeps
+// a late answer from setting a cookie.
+const signInWait = 20000;
 function signInTurn(send, signedIn) {
   return sessionTurn(async () => {
-    const answer = await send();
-    if (await signedIn(answer)) forgetSignOut();
-    return answer;
+    const stop = new AbortController();
+    const late = setTimeout(() => stop.abort(new Error("The server did not answer the sign-in in time. Try again.")), signInWait);
+    try {
+      const answer = await send(stop.signal);
+      if (await signedIn(answer)) forgetSignOut();
+      return answer;
+    } finally {
+      clearTimeout(late);
+    }
   });
 }
 function finishSignOut(requested = false) {
@@ -6199,7 +6209,7 @@ async function submit(f) {
       headers["X-Bonfire-OTP"] = vals.otp.trim();
     }
     const res = await signInTurn(
-      () => fetch("/api/login", { method: "POST", headers }),
+      (signal) => fetch("/api/login", { method: "POST", headers, signal }),
       async (answer) => {
         if (!answer.ok) return false;
         const result = await answer.clone().json();
@@ -8032,7 +8042,7 @@ document.addEventListener("click", (e) => {
       case "passkeyLogin": {
         const result = await usePasskey((path, body) =>
           path.endsWith("/finish")
-            ? signInTurn(() => api(path, body), (answer) => !answer.passwordChange)
+            ? signInTurn((signal) => api(path, body, auth, signal), (answer) => !answer.passwordChange)
             : api(path, body),
         );
         if (result.passwordChange) passwordTicket = result.passwordChange;

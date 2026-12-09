@@ -37,6 +37,7 @@
   "The organization logo is not a PNG image.": "Das Organisationslogo ist kein PNG-Bild.",
   "The organization's name and address do not fit above the recipient.": "Name und Adresse der Organisation haben über dem Empfänger keinen Platz.",
   "The recipient address exceeds the address window. Check its length and line breaks.": "Die Empfängeradresse passt nicht in das Adressfenster. Länge und Zeilenumbrüche prüfen.",
+  "The server did not answer the sign-in in time. Try again.": "Der Server hat die Anmeldung nicht rechtzeitig beantwortet. Bitte erneut versuchen.",
   "Without account assignment": "ohne Kontozuordnung",
   "{} → Destination account": "{} → Zielkonto",
   "{} active / {} open / {} maximum": "{} aktiv / {} offen / {} maximal",
