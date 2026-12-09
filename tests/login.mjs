@@ -86,16 +86,20 @@ try {
   await click("Verify");
   await page.getByRole("heading", { name: "Financial overview" }).waitFor();
 
-  // A sign-out whose request fails still clears the screen. The session is
-  // not resumed while the server cannot be reached; the next start ends it.
+  // A sign-out the server never answers clears the screen at once and counts
+  // as not received after its wait. The session is not resumed while the
+  // server does not answer; the next start ends it.
   const session = (await page.context().cookies()).find((c) => c.name === "bonfire_session")?.value;
   assert.ok(session);
   const workplace = async () => (await fetch(base + "/api/workplace", { headers: { Cookie: "bonfire_session=" + session } })).status;
-  await page.route("**/api/logout", (route) => route.abort());
+  let unanswered = 0;
+  await page.route("**/api/logout", () => void unanswered++);
   await click("Sign out");
-  await page.locator("#login").waitFor();
+  await page.waitForFunction(() => !document.querySelector("nav, main, article"));
+  await page.locator("#login").waitFor({ timeout: 20000 });
   await page.reload();
-  await page.locator("#login").waitFor();
+  await page.locator("#login").waitFor({ timeout: 20000 });
+  assert.equal(unanswered, 2);
   assert.equal(await page.evaluate(() => localStorage.getItem("bonfire-sign-out")), "1");
   assert.equal(await workplace(), 200);
   await page.unroute("**/api/logout");

@@ -367,12 +367,21 @@ async function api(path, body, token = auth) {
 }
 // A sign-out whose request did not reach the server is finished later: until
 // the server has ended the session, this browser does not resume it, and the
-// next start and the next reconnect try again. A new sign-in replaces the
-// session cookie and with it the pending sign-out.
+// next start and the next reconnect try again. The mark is shared by all tabs.
+// A new sign-in replaces the session cookie and with it the pending sign-out.
 const signOutKey = "bonfire-sign-out";
 function signOutPending() {
   try {
     return localStorage.getItem(signOutKey) !== null;
+  } catch {
+    return false;
+  }
+}
+// keepSignOut marks the sign-out as pending; false when the browser keeps no data.
+function keepSignOut() {
+  try {
+    localStorage.setItem(signOutKey, "1");
+    return true;
   } catch {
     return false;
   }
@@ -382,10 +391,12 @@ function forgetSignOut() {
     localStorage.removeItem(signOutKey);
   } catch { /* Nothing was kept. */ }
 }
+// A sign-out that gets no answer within this time counts as not received.
+const signOutWait = 8000;
 async function finishSignOut(requested = false) {
   if (!requested && !signOutPending()) return true;
   try {
-    await api("logout", {});
+    await Promise.race([api("logout", {}), new Promise((_, late) => setTimeout(late, signOutWait))]);
   } catch {
     return false;
   }
@@ -2532,6 +2543,7 @@ function suggestActual(form) {
 const amountInput = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(2, "0");
 
 async function finishRecordSignIn() {
+  forgetSignOut();
   await onlineStart(await api("workplace"));
   page = destination;
   const draft = suspendedRecord;
@@ -5154,7 +5166,6 @@ function prepareView() {
   );
 }
 async function onlineStart(user) {
-  forgetSignOut();
   onlineUser = user;
   if (!offlineEnabled) {
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
@@ -7979,13 +7990,26 @@ document.addEventListener("click", (e) => {
         return;
       }
       case "lock":
-        // The screen is cleared even when the server cannot be reached.
+        // Nothing of the workspace stays on screen while the sign-out runs,
+        // also when the server does not answer.
         if (logged) {
-          try {
-            localStorage.setItem(signOutKey, "1");
-          } catch { /* Without storage the reload alone clears the screen. */ }
+          document.body.replaceChildren();
+          const kept = keepSignOut();
           clearWalletBatches();
-          await finishSignOut(true);
+          if (!(await finishSignOut(true)) && !kept) {
+            // Without stored data nothing carries the pending sign-out over a
+            // reload, which would resume the session: this page tries again.
+            const note = document.createElement("p");
+            note.textContent = "Signed out on this device. The server has not confirmed it yet; BONFIRE tries again while this page stays open.";
+            document.body.append(note);
+            const retry = setInterval(async () => {
+              if (await finishSignOut(true)) {
+                clearInterval(retry);
+                location.reload();
+              }
+            }, 15000);
+            return;
+          }
         }
         location.reload();
         return;
@@ -8239,7 +8263,12 @@ if (offlineEnabled) {
 }
 if (!saved) {
   try {
-    if (await finishSignOut()) await onlineStart(await api("workplace"));
+    if (await finishSignOut()) {
+      const identity = await api("workplace");
+      // Another tab may have signed out while this one waited for the answer.
+      if (!signOutPending()) await onlineStart(identity);
+      else await finishSignOut();
+    }
   } catch {
     /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
   }

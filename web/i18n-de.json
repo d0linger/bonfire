@@ -17,6 +17,7 @@
   "Save session duration": "Sitzungsdauer speichern",
   "Session duration changed": "Sitzungsdauer geändert",
   "Session duration saved. It applies to sign-ins from now on.": "Sitzungsdauer gespeichert. Sie gilt für Anmeldungen ab jetzt.",
+  "Signed out on this device. The server has not confirmed it yet; BONFIRE tries again while this page stays open.": "Auf diesem Gerät abgemeldet. Der Server hat es noch nicht bestätigt; BONFIRE versucht es erneut, solange diese Seite offen bleibt.",
   "The documented accounts have changed. Open the carry again and review them.": "Die dokumentierten Konten haben sich geändert. Öffne die Übernahme erneut und prüfe sie.",
   "Next journal page": "Nächste Journalseite",
   "No account balances recorded yet. The fiscal year closes on the cashbook total.": "Noch keine Kontostände erfasst. Das Geschäftsjahr schließt mit dem Gesamtstand des Kassenbuchs ab.",
