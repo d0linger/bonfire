@@ -1507,13 +1507,16 @@ function formFields(k, countPhase = "") {
       field("field_due", "Due date", "date") +
       field("field_service", "Service period") +
       field("field_paymentRef", "Bank transfer reference");
-  if (k === "price")
+  if (k === "price") {
     f +=
       field("field_guest", "Guest-facing name") +
-      field("field_allergens", "Confirmed allergens") +
+      field("field_allergens", "Confirmed allergens");
+    // Only a price whose sources disagree on the unit needs these.
+    extra +=
       field("field_unitA", "Unit in the first source (when resolving a discrepancy)") +
       field("field_unitB", "Conflicting source information") +
       field("field_unitReason", "Reason for the agreed sale unit");
+  }
   if (k === "contact") {
     const legacy =
       edit?.Data.Address &&
@@ -1717,7 +1720,7 @@ function formFields(k, countPhase = "") {
   return f;
 }
 function recordDateField(k, phase) {
-  const title = k === "period" ? "Period start" : "Date";
+  const title = k === "period" ? "Period start" : k === "price" ? "Valid from" : "Date";
   if (offlineEnabled) return field("Date", title, "date", true, today());
   const ordinary = monetary.has(k) && k !== "price" || ["count", "paper"].includes(k);
   if (!ordinary) return field("Date", title, "date", true, defaultDay(s.event));
@@ -2344,7 +2347,8 @@ function openRecord(trigger, item = null) {
     recordForm(countPhase),
     (offlineEnabled
       ? ""
-      : '<p class="booking-target">Booking destination <strong>' +
+      : // A price is no booking: it belongs to the workspace it is entered in.
+        '<p class="booking-target">' + (kind === "price" ? "Workspace" : "Booking destination") + " <strong>" +
         esc(workspaceLabel()) +
         "</strong></p>") + selector,
   );
@@ -5725,6 +5729,9 @@ function fillRecord(f) {
         if (f.elements["coin" + coin]) f.elements["coin" + coin].value = n;
   }
   if (f?.elements.Note) f.elements.Note.value = "";
+  // A price that settled a unit discrepancy shows how it was settled.
+  if (edit.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
+    f.querySelector("details.record-extra")?.setAttribute("open", "");
   if (f.querySelector("#count-total")) updateCount(f);
 }
 let backgroundSync;

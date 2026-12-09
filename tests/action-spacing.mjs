@@ -298,6 +298,19 @@ try {
       .first()
       .click();
     await check(key);
+    if (key === "Preise") {
+      // A price names its workspace, dates its validity and keeps the unit clarification aside.
+      await page.getByRole("button", { name: "Add price", exact: true }).first().click();
+      const dialog = page.getByRole("dialog");
+      assert.match(await dialog.locator(".booking-target").innerText(), /^Workspace\s/);
+      await dialog.getByLabel("Valid from", { exact: true }).waitFor();
+      const clarification = dialog.getByLabel("Conflicting source information");
+      assert.equal(await clarification.isVisible(), false);
+      await dialog.locator(".record-extra summary").click();
+      await clarification.waitFor();
+      await page.locator("#record [data-act=cancel]").click();
+      await dialog.waitFor({ state: "hidden" });
+    }
     if (key === "Zahlungen") {
       const dialog = page.getByRole("dialog");
       for (const [type, title] of [
