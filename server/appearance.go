@@ -10,7 +10,6 @@ import (
 	"image"
 	_ "image/jpeg" // DecodeConfig reads the size of an uploaded JPEG.
 	_ "image/png"  // DecodeConfig reads the size of an uploaded PNG.
-	"log"
 	"net/http"
 	"time"
 
@@ -90,9 +89,9 @@ func (a *app) appearanceFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		failedRequests.Add(1)
-		log.Printf("sign-in picture failed (%T)", err)
-		http.Error(w, "The database operation failed.", http.StatusInternalServerError)
+		// The shared handler counts the failure and logs it with the ID the
+		// answer carries.
+		route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) { return nil, err })(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", kind)
