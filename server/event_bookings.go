@@ -33,9 +33,11 @@ type eventBookingTarget struct {
 }
 
 // One cashbook booking as the assignment list shows it.
+// Number is the booking's journal number: its place in the fiscal year's
+// cashbook by date and posting order, as the reviewer's sheet numbers it.
 type eventBooking struct {
 	ID, Kind, Date, Label, Reference, Category, Event, EventName string
-	Amount, SourceRevision, Revision                             int64
+	Amount, SourceRevision, Revision, Number                     int64
 }
 
 // The general cashbook of an event's fiscal year, or the cashbook itself.
@@ -85,17 +87,23 @@ func (a *app) eventBookings(ctx context.Context, w http.ResponseWriter, r *http.
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT j.id,j.kind,coalesce(j.data->>'Date',''),coalesce(j.data->>'Label',''),
+	// The journal numbers follow the reviewer's sheet: every entry with an
+	// amount by date, posting order and identifier.
+	rows, err := tx.Query(ctx, `WITH numbered AS (SELECT id,row_number() OVER (ORDER BY coalesce(data->>'Date',''),
+			coalesce((data->>'PostingOrder')::numeric,0),id) AS number
+		FROM settlement_entries WHERE event=$1 AND data->>'Amount' IS NOT NULL AND kind<>'wallet-link')
+		SELECT j.id,j.kind,coalesce(j.data->>'Date',''),coalesce(j.data->>'Label',''),
 		coalesce(nullif(j.data->>'Reference',''),j.data->'Fields'->>'receipt',''),coalesce(j.data->>'Category',''),
-		coalesce(b.event::text,''),coalesce(e.name,''),(j.data->>'Amount')::bigint,j.revision,coalesce(h.revision,0)
+		coalesce(b.event::text,''),coalesce(e.name,''),(j.data->>'Amount')::bigint,j.revision,coalesce(h.revision,0),n.number
 		FROM entries j
+		JOIN numbered n ON n.id=j.id
 		LEFT JOIN event_bookings b ON b.ledger=j.event AND b.entry=j.id
 		LEFT JOIN events e ON e.id=b.event
 		LEFT JOIN LATERAL (SELECT max(revision) AS revision FROM event_booking_revisions WHERE ledger=j.event AND entry=j.id) h ON true
 		WHERE j.event=$1 AND j.kind=ANY($2) AND j.data->>'Amount' IS NOT NULL AND NOT ($5 AND b.event IS NOT NULL)
-		-- A bare number finds that journal position or reference exactly, so 12
+		-- A bare number finds that journal number or reference exactly, so 12
 		-- does not also find 112 and every amount with a 12 in it.
-		AND ($3='' OR CASE WHEN $3 ~ '^[0-9]+$' THEN right(j.id,length($3)+1)=':'||$3
+		AND ($3='' OR CASE WHEN $3 ~ '^[0-9]+$' THEN n.number::text=$3
 				OR j.data->>'Reference'=$3 OR j.data->'Fields'->>'receipt'=$3
 			ELSE strpos(lower(concat_ws(' ',j.data->>'Label',j.data->>'Date',j.data->>'Reference',
 				j.data->'Fields'->>'receipt',j.data->>'Category',e.name)),lower($3))>0 END)
@@ -293,10 +301,15 @@ func assignmentDetails(ctx context.Context, tx pgx.Tx, d device, out map[string]
 		out["assignments"] = assignments
 		return nil
 	}
-	rows, err := tx.Query(ctx, `SELECT j.id,j.kind,coalesce(j.data->>'Date',''),
+	rows, err := tx.Query(ctx, `WITH numbered AS (SELECT event,id,row_number() OVER (PARTITION BY event
+			ORDER BY coalesce(data->>'Date',''),coalesce((data->>'PostingOrder')::numeric,0),id) AS number
+		FROM settlement_entries WHERE event IN (SELECT ledger FROM event_bookings WHERE event=$1)
+			AND data->>'Amount' IS NOT NULL AND kind<>'wallet-link')
+		SELECT j.id,j.kind,coalesce(j.data->>'Date',''),
 		CASE WHEN `+strings.Replace(visible, "%s", "b.ledger", 1)+` THEN coalesce(j.data->>'Label','') ELSE '' END,
-		'',coalesce(j.data->>'Category',''),b.event::text,'',(j.data->>'Amount')::bigint,j.revision,b.revision
+		'',coalesce(j.data->>'Category',''),b.event::text,'',(j.data->>'Amount')::bigint,j.revision,b.revision,coalesce(n.number,0)
 		FROM event_bookings b JOIN entries j ON j.event=b.ledger AND j.id=b.entry
+		LEFT JOIN numbered n ON n.event=b.ledger AND n.id=b.entry
 		WHERE b.event=$1 ORDER BY j.data->>'Date',j.id`, d.Event, d.Role, d.User)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -59,6 +60,7 @@ type request struct {
 	ReceiptOnly                                           bool
 	ClosingPreview                                        bool
 	EvidenceSnapshot                                      bool
+	ClosingNote                                           string
 }
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
@@ -182,8 +184,16 @@ func validate(o op, accounts bool) error {
 	if accounts && slices.Contains(strings.Fields("income expense refund deposit deposit-return reimbursement fee card payout donation payment presale"), o.Kind) && v.Account == "" {
 		return fail("Select an account for this entry.")
 	}
-	if slices.Contains([]string{"transfer", "payout", "skim", "supply", "return", "cashback"}, o.Kind) && (v.Account == "" || v.To == "" || v.To == v.Account) {
-		return fail("Select different source and destination accounts.")
+	if slices.Contains([]string{"transfer", "payout", "skim", "supply", "return", "cashback"}, o.Kind) {
+		// An empty side is named, so the message says which field to fill in.
+		switch {
+		case v.Account == "":
+			return fail("Select the source account.")
+		case v.To == "":
+			return fail("Select the destination account.")
+		case v.To == v.Account:
+			return fail("Select different source and destination accounts.")
+		}
 	}
 	if (o.Kind == "supply" && v.To != v.Wallet) || ((o.Kind == "skim" || o.Kind == "return") && v.Account != v.Wallet) {
 		return fail("The cash movement must use the selected wallet as its cash endpoint.")
@@ -511,6 +521,10 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	if d.Closed || d.Sealed || (d.Role != roleAdmin && d.Role != roleWrite) {
 		return problem{403, "Entry is locked."}
 	}
+	// The organization profile names the sender in every workspace's documents.
+	if o.Kind == "organization" && d.Role != roleAdmin {
+		return problem{403, "Only an administrator changes the organization profile."}
+	}
 	if o.Seq != d.Last+1 {
 		return fail("The device sequence is incomplete.")
 	}
@@ -529,6 +543,11 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	}
 	if d.Online && outcome == "Konflikt" {
 		return problem{409, "This entry conflicts with the current records. Refresh and check its details."}
+	}
+	if o.Kind == "organization" && outcome == "Übernommen" {
+		if err = profileChangeInTurn(ctx, tx, d.Event); err != nil {
+			return err
+		}
 	}
 	if o.Kind == "original" && outcome == "Konflikt" {
 		if o.Data.Number < d.Block*1000 || o.Data.Number >= d.Block*1000+d.DigitalCount {
@@ -598,6 +617,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	defer tx.Rollback(ctx)
 	const closeYear = "Geschäftsjahr abschließen"
+	// A closing note goes with a closing only, and stays short enough for the report.
+	q.ClosingNote = strings.TrimSpace(q.ClosingNote)
+	if q.ClosingNote != "" && (q.Action != "Abschluss" && q.Action != closeYear || utf8.RuneCountInString(q.ClosingNote) > 500) {
+		return nil, fail("A closing note goes with a closing and has up to 500 characters.")
+	}
 	if q.Action == closeYear {
 		// yearForClosure admits only Admin and Write accounts, also for an
 		// already closed cashbook, so the role is checked before the exclusive lock.
@@ -665,6 +689,16 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		err = tx.QueryRow(ctx, "SELECT o.id::text,o.target,o.kind,o.data,x.id::text,x.username,u.role,x.donor_access,x.block,x.incident_state,o.seq,x.digital_count FROM operations o JOIN devices x ON x.id=o.device JOIN users u ON u.name=x.username WHERE o.id=$1 AND o.event=$2 AND o.outcome='Konflikt'", q.Resolve, d.Event).Scan(&o.ID, &o.Target, &o.Kind, &o.Data, &origin.ID, &origin.User, &origin.Role, &origin.Donor, &origin.Block, &origin.IncidentState, &o.Seq, &origin.DigitalCount)
 		if err != nil {
 			return nil, fail("This conflict is unknown or has already been resolved.")
+		}
+		// The organization profile names the sender in every workspace's
+		// documents, so only an administrator decides a conflict over it.
+		if o.Kind == "organization" && d.Role != roleAdmin {
+			return nil, problem{403, "Only an administrator changes the organization profile."}
+		}
+		if o.Kind == "organization" && q.Choice == "übernehmen" {
+			if err = profileChangeInTurn(ctx, tx, d.Event); err != nil {
+				return nil, err
+			}
 		}
 		if q.Choice == "übernehmen" {
 			if o.Kind == "original" && q.Last != 0 {
@@ -883,6 +917,10 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	alreadyClosed := d.Closed
+	// The note is stored with the general cashbook's closing; one already closed keeps its own.
+	if q.ClosingNote != "" && q.Action == closeYear && alreadyClosed {
+		return nil, fail("The general cashbook is already closed; its closing note stays as recorded.")
+	}
 	if q.Action == "Abschluss" || q.Action == closeYear && !alreadyClosed {
 		if !keepsBooks(d.Role) {
 			return nil, problem{403, "Write access is required to close this workspace."}
@@ -902,7 +940,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err = checkBalance(entries, d.Accounts); err != nil {
 			return nil, err
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4 FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts)
+		_, err = tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode,note) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4,NULLIF($5,'') FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts, q.ClosingNote)
 		if err != nil {
 			return nil, err
 		}
@@ -942,7 +980,24 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
+	closingNote := ""
+	if d.Closed {
+		var note *string
+		err = tx.QueryRow(ctx, "SELECT note FROM event_closures WHERE event=$1 ORDER BY version DESC LIMIT 1", d.Event).Scan(&note)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if note != nil {
+			closingNote = *note
+		}
+	}
+	out := map[string]any{"closingNote": closingNote, "priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
+	// Documents of every workspace name the organization as last recorded.
+	if profile, found, err := installationProfile(ctx, tx); err != nil {
+		return nil, err
+	} else if found {
+		out["organization"], out["organizationVersion"] = profile.Data, profile.Version
+	}
 	if d.Online {
 		if err = onlineDetails(ctx, tx, d, out); err != nil {
 			return nil, err
@@ -964,6 +1019,55 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	return out, tx.Commit(ctx)
 }
+
+// latePostingIDs names the postings an observed balance no longer covers, by
+// the rule checkBalance applies: dated after it, or recorded after it was
+// confirmed. The web's latePostings follows the same rule. Each is named with
+// its revision, so a posting corrected meanwhile is named anew.
+func latePostingIDs(entries []row, accounts bool) []string {
+	observed := map[string]data{}
+	for _, r := range entries {
+		if r.Kind == "actual" && r.Data.Amount != nil {
+			key := ""
+			if accounts {
+				key = r.Data.Account
+			}
+			observed[key] = r.Data
+		}
+	}
+	late := []string{}
+	for _, r := range entries {
+		v := r.Data
+		if v.Amount == nil {
+			continue
+		}
+		var keys []string
+		switch r.Kind {
+		case "opening", "income", "payment", "donation", "presale", "card", "deposit",
+			"expense", "reimbursement", "fee", "deposit-return", "refund":
+			keys = []string{""}
+			if accounts {
+				keys = []string{v.Account}
+			}
+		case "transfer", "return", "skim", "supply", "payout", "cashback":
+			if accounts {
+				keys = []string{v.Account, v.To}
+			}
+		}
+		for _, key := range keys {
+			balance, ok := observed[key]
+			if !ok || balance.BalanceOrder <= 0 {
+				continue
+			}
+			if v.Date > balance.Date || v.BalanceOrder <= 0 || v.BalanceOrder >= balance.BalanceOrder {
+				late = append(late, fmt.Sprintf("%s:%d", r.ID, r.Revision))
+				break
+			}
+		}
+	}
+	return late
+}
+
 func checkBalance(entries []row, accounts bool) error {
 	configured := map[string]bool{}
 	if accounts {

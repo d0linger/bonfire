@@ -13,7 +13,7 @@ const requiredText = [
   ["Rechnung", "Anzahl", "Gesamt", "Überweisung"], ["Rechnung", "Gesamt", "bar erhalten.", "Geldtasche: Börse Blau", "Offener Betrag: EUR 60,00"],
   ["Anonymous", "Collection"], ["Price", "Juice"], ["Price", "Bread"],
   ["Drink", "Food", "Unit"], ["Yours sincerely"], ["Denomination", "Opening"],
-  ["Receipts", "Shared costs"], ["Difference", "Pending"], ["Payment method", "Cash"],
+  ["Receipts", "Not assigned to a bar"], ["Difference", "Pending"], ["Payment method", "Cash"],
 ];
 
 const streamText = (stream) => Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1");
@@ -132,7 +132,8 @@ try {
       await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
       if (format === "PDF") {
         const pdf = await PDFDocument.load(bytes);
-        const [width,height] = {2:[148,105],5:[216,279],10:[297,210]}[i] || [210,297];
+        // The guest price list is A4 like the others unless Letter is chosen.
+        const [width,height] = {2:[148,105],10:[297,210]}[i] || [210,297];
         for (const sheet of pdf.getPages()) {
           assert.equal(Math.round(sheet.getWidth()*25.4/72),width);
           assert.equal(Math.round(sheet.getHeight()*25.4/72),height);

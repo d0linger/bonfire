@@ -62,6 +62,10 @@ try {
     await page.locator("#filter [name=filter]").fill(caption);
     await btn(page.locator("#filter"), "Filter").click();
     const row = page.locator('[data-booking-detail="' + id + '"]');
+    // On a phone the booking text, the filter and its chip are 44 pixels tall.
+    if (width === 390)
+      for (const target of [row, page.locator(".filter-box summary"), page.locator(".chips .chip").first()])
+        assert.ok((await target.boundingBox()).height >= 44, await target.innerText());
     await row.click();
     const dialog = page.getByRole("dialog", {name:"Booking details"});
     await dialog.getByText("Practice · C7").waitFor();
@@ -95,6 +99,8 @@ try {
     assert.equal((await page.request.get(url.href + "&download=1")).headers()["content-disposition"].split(";")[0],"attachment");
     url.searchParams.set("file", unrelated.Target);
     assert.equal((await page.request.get(url.href)).status(),404);
+    // Whoever keeps the books attaches a receipt from the details; a reader cannot.
+    assert.equal(await dialog.getByRole("button",{name:"Attach receipt"}).count(), user === reader ? 0 : 1);
     if (user === reader) {
       assert.equal(await dialog.getByText("synthetic.xlsx").count(),0);
       const blocked = await page.request.post(origin + "/api/" + path, {data:{Ops:[{...imported,ID:randomUUID(),Base:2}]}});
@@ -138,6 +144,11 @@ try {
       const unspecified = "Unspecified method " + randomUUID();
       await btn(page,"Record transaction").click();
       const entry = page.getByRole("dialog",{name:"Record transaction"});
+      // Required fields carry a mark the form explains; the name read out stays the label.
+      await entry.getByText("Fields marked * are required.").waitFor();
+      // The star is drawn, and its empty alternative text keeps it out of the field's name.
+      assert.match(await entry.locator("label:has([name=amount]) .required-label").evaluate((el) => getComputedStyle(el, "::after").content), /^"\*"/);
+      await entry.getByLabel("Amount in EUR", {exact:true}).waitFor();
       await entry.locator("[name=Label]").fill(unspecified);
       await entry.getByLabel("Date",{exact:true}).fill(day);
       await entry.locator("[name=amount]").fill("4,20");
@@ -148,6 +159,22 @@ try {
       assert.equal(recorded.Kind,"income");
       assert.equal(recorded.Data.Amount,420);
       assert.equal(recorded.Data.Method ?? "","");
+      const filterText = page.locator("#filter [name=filter]");
+      if (!await filterText.isVisible()) await page.locator(".filter-box summary").click();
+      await filterText.fill(unspecified);
+      await btn(page.locator("#filter"), "Filter").click();
+      await btn(page,unspecified).click();
+      await btn(dialog,"Attach receipt").click();
+      const attach = page.getByRole("dialog",{name:"Attach receipt"});
+      await attach.locator("[name=file]").setInputFiles({name:"attached-receipt.pdf",mimeType:"application/pdf",buffer:pdf});
+      assert.equal(await attach.locator("[name=Reference]").inputValue(), recorded.ID);
+      await btn(attach,"Save").click();
+      await attach.waitFor({state:"hidden"});
+      const attached = (await call(path, {})).entries.find(r => r.Kind === "attachment" && r.Data.Reference === recorded.ID);
+      assert.equal(attached?.Data.Filename,"attached-receipt.pdf");
+      await btn(page,unspecified).click();
+      await dialog.getByText("attached-receipt.pdf").waitFor();
+      await btn(dialog,"Back to entries").click();
       const organization = btn(page.locator("#admin-navigation"), "Organization");
       if (!await organization.isVisible()) await page.locator("#admin-navigation summary").click();
       await organization.click();

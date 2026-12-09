@@ -133,6 +133,15 @@ try {
   assert.deepEqual(await buttons(), ["Issue original", "Draft as PDF", "Draft as Word"]);
   assert.match(await actions.innerText(), new RegExp("receipt number " + number + " "));
   assert.equal(await page.getByText("No original has been issued yet.").count(), 1);
+  // A document that cannot be made says why beside its disabled buttons and leads to the fix.
+  await pick("food");
+  const blocked = actions.locator(".doc-blocked");
+  await blocked.getByText("Approve event prices before generating a price list.").waitFor();
+  assert.ok(await actions.getByRole("button", { name: "Download PDF", exact: true }).isDisabled());
+  await blocked.getByRole("button", { name: "Open prices", exact: true }).waitFor();
+  await pick("invoice");
+  await previewed("Sponsorship invoice · A4 · Standard template");
+  assert.equal(await actions.locator(".doc-blocked").count(), 0);
   await audit("documents without originals");
 
   // A cash invoice takes the cash payment of the sponsorship; without one nothing can be issued.
@@ -172,9 +181,10 @@ try {
   assert.equal(await form.locator('#doc-fields [name="donation"] option').count(), 3);
   await previewed("Donation receipt · A6 · Standard template");
   await pick("guests");
-  await previewed("Guest price list · Letter · Standard template");
-  await choose("paper", "A4");
+  // A guest price list is A4 unless Letter is chosen.
   await previewed("Guest price list · A4 · Standard template");
+  await choose("paper", "Letter");
+  await previewed("Guest price list · Letter · Standard template");
   await pick("journal");
   await previewed("Journal and supporting documents · A4 landscape · Standard template");
   assert.deepEqual(await buttons(), ["Download PDF", "Download Word"]);
@@ -568,6 +578,24 @@ try {
   await choose("method", "transfer");
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 3);
+  // A language chosen after the preview was drawn, after the question or before
+  // it, draws the preview again and asks again: the original reads like it.
+  const language = page.locator("#language-mode");
+  await language.click();
+  await page.waitForFunction(() => document.documentElement.lang === "de");
+  await actions.locator('[data-act="docIssue"]').click();
+  await page.locator("#notice").filter({ hasText: "Die Angaben zu diesem Dokument haben sich geändert." }).waitFor();
+  await settled();
+  await actions.locator('[data-act="docCancel"]').click();
+  await language.click();
+  await page.waitForFunction(() => document.documentElement.lang === "en");
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  await asked(number + 3);
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "The details of this document have changed." }).waitFor();
+  await settled();
+  await asked(number + 3);
+  assert.equal((await post(path, {})).nextNumber, number + 3, "a question asked again issued nothing");
   const invoice = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(invoice.name.endsWith("-" + (number + 3) + ".pdf"), invoice.name);
   await settled();
@@ -774,8 +802,35 @@ try {
   await view.locator("#proof-note").filter({ hasText: "The archived original is not shown while reporting data is locked." }).waitFor();
   assert.equal(await donationRow.getByRole("button", { name: "Correct" }).count(), 0);
   assert.ok(await invoiceRow.getByRole("button", { name: "PDF" }).isEnabled());
+  // Without the approved invoice text a draft invoice says it carries no tax note,
+  // and stays available.
+  const plain = entry("sponsorship", "Synthetic sign without tax note", {
+    Amount: 1200, Contact: patron.Target, Fields: { service: "Schild", due: day },
+  });
+  await post(path, { Ops: [plain] });
+  await view.route("**/api/online?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    // The installation's profile comes with every workspace.
+    if (body.organization) body.organization = { ...body.organization, Fields: { ...body.organization.Fields, legal: "" } };
+    await route.fulfill({ response, json: body });
+  });
+  await open(view);
+  await view.locator("#documents .doc-tile", { has: view.locator('[name="doc"][value="invoice"]') }).click();
+  await view.locator('#documents #doc-fields [name="sponsorship"]').selectOption(plain.Target);
+  const taxNote = deskActions.locator(".doc-note");
+  await taxNote.getByText("No approved invoice text is stored in the organization profile, so this invoice carries no tax note.").waitFor();
+  assert.ok(await deskActions.getByRole("button", { name: "Download PDF" }).isEnabled());
+  await view.unroute("**/api/online?*");
   await desk.close();
 
+  // The general cashbook has no prices, so it offers no price documents.
+  await page.locator('nav [data-page="Journal"]').click();
+  await settled(page);
+  await page.locator('nav [data-page="Dokumente"]').click();
+  await form.waitFor();
+  assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Reports"]);
+  await open(page);
   // Both pages read in the dark scheme as well.
   await page.emulateMedia({ colorScheme: "dark" });
   await audit("documents, dark");

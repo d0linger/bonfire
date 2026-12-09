@@ -179,7 +179,7 @@ a {
 .skip:focus {
   top: 10px;
 }
-:is(button, input, select, textarea, summary, a):focus-visible {
+:is(button, input, select, textarea, summary, a, .wallet-table):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -1668,6 +1668,13 @@ section .statement-line {
   border-radius: var(--radius-lg);
   overflow-x: auto;
 }
+/* The closing checklist holds several checks one after another; a rule and
+   room above each heading after the first keep them apart. */
+section[aria-labelledby="closing-title"] > h3 ~ h3 {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
 #closing-checks ul {
   margin: 0;
   padding: 0;
@@ -1693,6 +1700,29 @@ section .statement-line {
 }
 #closing-checks li .actions:empty {
   display: none;
+}
+.import-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0;
+}
+#closing-checks .late-detail {
+  flex-basis: 100%;
+  font-weight: 400;
+}
+#closing-checks .late-detail p {
+  margin: 0 0 4px;
+}
+#closing-checks .late-postings {
+  padding-left: 1.2em;
+  border: 0;
+  list-style: disc;
+}
+#closing-checks .late-postings li {
+  display: list-item;
+  padding: 2px 0;
+  border: 0;
 }
 #closing-checks li:focus {
   outline: 2px solid var(--focus);
@@ -1994,6 +2024,26 @@ section .statement-line {
 #doc-actions > .actions {
   padding-top: 16px;
   border-top: 1px solid var(--line);
+}
+.required-label::after {
+  content: "*";
+  content: "*" / "";
+  margin-left: 2px;
+  color: var(--warn);
+}
+.form-legend {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.doc-blocked,
+.doc-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0 0;
+  color: var(--warn);
 }
 .doc-hint {
   margin: 8px 0 0;
@@ -3160,6 +3210,30 @@ body.auth-screen {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+/* On a phone or touch screen the small text targets are 44 pixels tall, so a
+   finger finds them: booking texts, filters and their chips, the sort buttons
+   and the note that the opening balance is missing. */
+@media (max-width: 600px), (pointer: coarse) {
+  .booking-description,
+  .kpi .opening-action,
+  .text-button,
+  .sort,
+  .chip {
+    min-height: 44px;
+  }
+  .booking-description,
+  .kpi .opening-action {
+    display: inline-flex;
+    align-items: center;
+  }
+  /* A summary keeps its disclosure marker, so padding makes it taller. */
+  .filter-box > summary,
+  .record-extra > summary {
+    min-height: 44px;
+    padding-block: 12px;
+    box-sizing: border-box;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

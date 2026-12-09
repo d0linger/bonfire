@@ -3,12 +3,14 @@
 import { assignedAmount, assignedRows, assignedSummary, eur, sheetRows, types } from "./domain.js";
 import { dat, esc, own } from "./workplace.js";
 
-// The position an imported booking had in its source journal.
-export const journalPosition = (id) => (id.startsWith("import:") ? id.split(":").at(-1) : "");
+// The booking's journal number, its place in the fiscal year's cashbook as the
+// reviewer's sheet numbers it. Where an import came from shows in its details.
+export const journalNumber = (b) => (b.Number ? String(b.Number) : "");
 
 const signed = (b) => assignedAmount({ Data: { Type: b.Kind, Amount: b.Amount } });
 const describe = (b) =>
-  (b.Label ? own(b.Label) : "Cashbook booking") + (b.Reference ? " · " + own(b.Reference) : "");
+  (b.Label ? own(b.Label) : "Cashbook booking") +
+  (b.Reference && !b.Reference.startsWith("source:") ? " · " + own(b.Reference) : "");
 
 export function assignedPanel(list = [], may = false) {
   if (!list.length && !may) return "";
@@ -19,7 +21,7 @@ export function assignedPanel(list = [], may = false) {
         "<tr><td>" +
         dat(b.Date) +
         "</td><td>" +
-        esc(journalPosition(b.ID)) +
+        esc(journalNumber(b)) +
         "</td><td>" +
         esc(types[b.Kind] || b.Kind) +
         "</td><td>" +
@@ -125,7 +127,7 @@ function choice(b, event, selected) {
     (here ? " disabled checked" : selected.has(b.ID) ? " checked" : "") +
     "><span>" +
     dat(b.Date) +
-    (journalPosition(b.ID) ? " · No. " + esc(journalPosition(b.ID)) : "") +
+    (journalNumber(b) ? " · No. " + esc(journalNumber(b)) : "") +
     " · " +
     esc(types[b.Kind] || b.Kind) +
     " · " +

@@ -70,18 +70,20 @@ func TestEventBookingAssignments(t *testing.T) {
 	if got := len(listed["bookings"].([]eventBooking)); got != 3 || listed["ledger"] != ledger {
 		t.Fatalf("assignable bookings: %d in %v", got, listed["ledger"])
 	}
-	// A bare number finds that journal position or reference, not every text with it.
+	// A bare number finds that journal number or reference, not every text
+	// with it. The three bookings, the dues and the deposit come first, all on
+	// one day, so the first of these is number 5.
 	numbered := booking("sheet:12", "expense", 100)
-	numbered.Data.Label = "Synthetic 112"
+	numbered.Data.Label = "Synthetic 5 and 15"
 	referenced := booking("sheet:7", "expense", 100)
-	referenced.Data.Reference = "12"
+	referenced.Data.Reference = "5"
 	post(ledger, numbered, referenced, booking("sheet:112", "expense", 100))
 	found := []string{}
-	for _, b := range call(a.eventBookings, path+"?event="+spring+"&search=12", nil).(map[string]any)["bookings"].([]eventBooking) {
-		found = append(found, b.ID)
+	for _, b := range call(a.eventBookings, path+"?event="+spring+"&search=5", nil).(map[string]any)["bookings"].([]eventBooking) {
+		found = append(found, fmt.Sprint(b.ID, "=", b.Number))
 	}
-	if fmt.Sprint(found) != "[sheet:12 sheet:7]" {
-		t.Fatalf("bookings found by the number 12: %v", found)
+	if fmt.Sprint(found) != "[sheet:12=5 sheet:7=6]" {
+		t.Fatalf("bookings found by the number 5: %v", found)
 	}
 	before = cashbook()
 	assign := eventBookingChange{Request: uuid(), Ledger: ledger, Event: spring, Reason: "Belongs to the spring fair",
@@ -107,7 +109,8 @@ func TestEventBookingAssignments(t *testing.T) {
 	}
 	// Each side's view learns of the assignment.
 	view := call(a.syncEvent, "/api/online?event="+spring, request{}).(map[string]any)
-	if got := view["assigned"].([]eventBooking); len(got) != 2 || got[0].Label == "" || view["assignmentLedger"] != ledger {
+	// Supplies, number 2, comes before takings, number 1, on the same day by name.
+	if got := view["assigned"].([]eventBooking); len(got) != 2 || got[0].Label == "" || got[0].Number != 2 || got[1].Number != 1 || view["assignmentLedger"] != ledger {
 		t.Fatalf("assigned bookings in the event's view: %+v from %v", got, view["assignmentLedger"])
 	}
 	marks := call(a.syncEvent, "/api/online?event="+ledger, request{}).(map[string]any)["assignments"].(map[string]map[string]string)

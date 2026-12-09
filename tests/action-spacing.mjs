@@ -298,6 +298,19 @@ try {
       .first()
       .click();
     await check(key);
+    if (key === "Preise") {
+      // A price names its workspace, dates its validity and keeps the unit clarification aside.
+      await page.getByRole("button", { name: "Add price", exact: true }).first().click();
+      const dialog = page.getByRole("dialog");
+      assert.match(await dialog.locator(".booking-target").innerText(), /^Workspace\s/);
+      await dialog.getByLabel("Valid from", { exact: true }).waitFor();
+      const clarification = dialog.getByLabel("Conflicting source information");
+      assert.equal(await clarification.isVisible(), false);
+      await dialog.locator(".record-extra summary").click();
+      await clarification.waitFor();
+      await page.locator("#record [data-act=cancel]").click();
+      await dialog.waitFor({ state: "hidden" });
+    }
     if (key === "Zahlungen") {
       const dialog = page.getByRole("dialog");
       for (const [type, title] of [
@@ -653,10 +666,13 @@ try {
       await page
         .getByRole("button", { name: "Create account", exact: true })
         .click();
-      const editor = page.getByRole("dialog");
+      const editor = page.getByRole("dialog", { name: "Create bank account or cash box" });
       await editor
         .getByLabel("Account name")
         .fill("Übungskonto " + event.ID.slice(0, 8));
+      // Kept out of any fiscal year here, so the year's balances stay as the other views expect.
+      await editor.getByLabel("Fiscal year").selectOption("");
+      await editor.getByLabel("Opening balance in EUR (optional)").waitFor();
       await editor.locator("button:not([type=button])").click();
       await editor.waitFor({ state: "hidden" });
       await page

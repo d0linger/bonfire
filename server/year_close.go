@@ -12,6 +12,9 @@ import (
 
 type closingIssue struct {
 	Area, Message string
+	// Postings names the postings an observed balance no longer covers, each
+	// as ID:revision, so the checklist lists the ones this check found.
+	Postings []string `json:",omitempty"`
 }
 
 // A preview uses the same rules as closing. The final write checks them again under lock.
@@ -19,13 +22,15 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 	issues := []closingIssue{}
 	add := func(area string, err error) {
 		if err != nil {
-			issues = append(issues, closingIssue{area, err.Error()})
+			issues = append(issues, closingIssue{Area: area, Message: err.Error()})
 		}
 	}
 	if pending != 0 || conflicts != 0 {
 		add("discrepancies", fail("Finish recording on all devices and resolve outstanding discrepancies."))
 	}
-	add("balances", checkBalance(entries, d.Accounts))
+	if err := checkBalance(entries, d.Accounts); err != nil {
+		issues = append(issues, closingIssue{Area: "balances", Message: err.Error(), Postings: latePostingIDs(entries, d.Accounts)})
+	}
 	if err := completeAttachments(entries); err != nil {
 		add("documents", err)
 	} else {
@@ -72,7 +77,16 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 func annualAccountProblems(balances []accountBalance) []error {
 	var problems []error
 	for _, b := range balances {
-		if b.Shared && !b.Documented && (b.Opening == nil || b.Actual == nil || *b.Actual != b.Soll) {
+		if !b.Shared || b.Documented {
+			continue
+		}
+		// A balance not yet recorded is named as such, not as a difference.
+		switch {
+		case b.Opening == nil:
+			problems = append(problems, fail("The opening balance is still missing: "+b.Name))
+		case b.Actual == nil:
+			problems = append(problems, fail("The observed balance is still missing: "+b.Name))
+		case *b.Actual != b.Soll:
 			problems = append(problems, fail("Check the annual account reconciliation: "+b.Name))
 		}
 	}

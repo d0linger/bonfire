@@ -38,8 +38,10 @@ import {
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
 import {
+  byName,
   financialLabel,
   eur,
+  outgoing,
   eventStatementSummary,
   summary,
   groups,
@@ -366,15 +368,7 @@ export const recordKinds = (p, online = false) =>
   })[p] ||
   groups[p] ||
   [];
-const outflow = new Set([
-  "expense",
-  "refund",
-  "reimbursement",
-  "fee",
-  "deposit-return",
-]);
-// Money leaving the cashbook: shown with a minus sign and in the journal's Out column.
-export const outgoing = (r) => outflow.has(r.Kind);
+export { outgoing };
 export function flowAmount(r) {
   return r.Data.Amount == null
     ? "—"
@@ -496,7 +490,7 @@ export function moduleList(page, all) {
   );
 }
 export function walletTable(rows, actions = "") {
-  const wallets = rows.filter((r) => r.Kind === "wallet");
+  const wallets = rows.filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label));
   const allStart = poolCount(rows, "Anfang"),
     allEnd = poolCount(rows, "Ende");
   const groupsByBar = new Map();
@@ -608,7 +602,8 @@ export function walletTable(rows, actions = "") {
     head("Wallets") +
     (wallets.length || allStart || allEnd
       ? pendingNote +
-        '<div class="list wallet-table"><table><thead><tr><th scope="col">Area</th><th scope="col" class="num">Opening balance</th><th scope="col" class="num">Closing count</th><th scope="col" class="num">Returned since count</th><th scope="col" class="num">Still held</th><th scope="col" class="num">Cash takings</th></tr></thead><tbody>' +
+        // The table scrolls sideways on a phone, so the keyboard can reach and scroll it too.
+        '<div class="list wallet-table" tabindex="0" role="region" aria-label="Wallets, scrollable sideways"><table><thead><tr><th scope="col">Area</th><th scope="col" class="num">Opening balance</th><th scope="col" class="num">Closing count</th><th scope="col" class="num">Returned since count</th><th scope="col" class="num">Still held</th><th scope="col" class="num">Cash takings</th></tr></thead><tbody>' +
         subtotal("All wallets", wallets, true, "total-row") +
         [...groupsByBar]
           .map(
@@ -848,13 +843,15 @@ export function overview(
     '<div class="kpis">' +
     kpi("Book balance", balance, openingText, "featured") +
     kpi("Income", eur(money.receipts), "Expenses " + eur(money.paid), "") +
+    // A result is judged once income is booked or the workspace is closed:
+    // costs before the first takings are no shortfall yet.
     kpi(
-      eventMode ? "Event result" : result < 0 ? "Shortfall" : "Net receipts",
+      eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts",
       eur(result),
       eventMode
         ? "Receipts less direct and other costs"
         : "Income less expenses",
-      result < 0 ? "negative" : "result",
+      result < 0 && (money.receipts || e.Closed) ? "negative" : "result",
     ) +
     "</div>" +
     '<div class="columns"><section>' +

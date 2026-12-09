@@ -15,15 +15,48 @@ const maxSimultaneousOriginals = 2
 
 var originalRenderSlots = make(chan struct{}, maxSimultaneousOriginals)
 
+// changedDocumentDetails asks for the preview and the question again: the
+// organization profile changed after the question was asked.
+const changedDocumentDetails = "The details of this document have changed. Check them and confirm again."
+
 // Build the print model from the locked workspace, never from client file bytes.
 func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, subject data, previous *int64) (data, error) {
-	var selected struct{ Profile string }
+	// The language the original is written in is the one its preview was shown
+	// in; an original requested without one is German, like its letters.
+	var selected struct {
+		Profile, Language string
+		Organization      *string
+	}
 	if err := json.Unmarshal([]byte(requested.Note), &selected); err != nil {
 		return data{}, fail("Select an approved document profile.")
+	}
+	if selected.Language != "en" {
+		selected.Language = "de"
 	}
 	result := requested
 	if (selected.Profile == "donation_lfk_a6" || selected.Profile == "donation_confirmation_a4") && !d.Donor {
 		return data{}, problem{http.StatusForbidden, "The document profile is unavailable."}
+	}
+	// The original names the organization profile its question showed. Profile
+	// changes wait for this transaction, so the profile compared is the one
+	// rendered; one changed since the question is checked and confirmed again.
+	// The lock is only tried: while a change is being saved, the profile is
+	// about to change, and waiting could block that change's transaction.
+	if selected.Organization != nil {
+		var free bool
+		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended('organization-profile',0))").Scan(&free); err != nil {
+			return data{}, err
+		}
+		if !free {
+			return data{}, problem{http.StatusConflict, changedDocumentDetails}
+		}
+		current, _, err := installationProfile(ctx, tx)
+		if err != nil {
+			return data{}, err
+		}
+		if current.Version != *selected.Organization {
+			return data{}, problem{http.StatusConflict, changedDocumentDetails}
+		}
 	}
 	select {
 	case originalRenderSlots <- struct{}{}:
@@ -45,10 +78,12 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 			return data{}, err
 		}
 	}
+	// The organization profile is the installation's, wherever it was recorded.
 	rows, err := tx.Query(ctx, `SELECT id,kind,device::text,revision,data FROM entries
-		WHERE event=$1 AND (id IN ($2,$3,$4) OR kind='organization'
+		WHERE event=$1 AND (id IN ($2,$3,$4)
 		  OR (kind='template' AND data->>'Reference'=$5)
 		  OR (kind='payment' AND data->>'Reference' IN ($2,$3)))
+		UNION ALL (`+latestProfile+`)
 		UNION ALL SELECT id,'contact',device::text,revision,data FROM directory WHERE id IN ($6,$7)
 		ORDER BY id`, d.Event, requested.Reference, parent, subject.Wallet, selected.Profile, subject.Contact, parentContact)
 	if err != nil {
@@ -62,6 +97,7 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 		"profile": selected.Profile, "event": workspace, "rows": printRows,
 		"subject": requested.Reference, "number": requested.Number, "device": d.ID,
 		"user": d.User, "previous": previous, "reason": requested.Fields["reason"], "donorAccess": d.Donor,
+		"language": selected.Language,
 	})
 	if err != nil {
 		return data{}, err

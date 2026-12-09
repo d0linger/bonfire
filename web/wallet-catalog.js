@@ -1,4 +1,4 @@
-import { cents, denom, eur, totalPieces } from "./domain.js";
+import { byName, cents, denom, eur, totalPieces } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
@@ -11,7 +11,7 @@ export function walletDirectory(wallets, editable) {
   if (!wallets.length) return header + "<section><h2>No reusable wallets yet</h2><p>Add the physical wallets you use at events here.</p></section>";
   return header + '<section><div class="list"><table><thead><tr><th>Wallet</th><th>Usual bar</th><th>Suggested float</th><th>Status</th>' +
     (editable ? '<th>Actions</th>' : "") + "</tr></thead><tbody>" +
-    wallets.map((w) => '<tr><th scope="row">' + own(w.Name) +
+    [...wallets].sort((a, b) => byName(a.Name, b.Name)).map((w) => '<tr><th scope="row">' + own(w.Name) +
       (w.Note ? '<small class="catalog-note">' + own(w.Note) + '</small>' : '') +
       '</th><td>' + (w.DefaultBar ? own(w.DefaultBar) : "—") + '</td><td>' + (w.FloatCents == null ? "—" : eur(w.FloatCents)) +
       '</td><td>' + (w.Active ? "Active" : "Retired") + '</td>' +

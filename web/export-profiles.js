@@ -5,13 +5,17 @@ export const profiles = [
   "Donation receipt · A6",
   "Drinks price cards · 3 per page",
   "Food price cards · 7 per page",
-  "Guest price list · Letter",
+  "Guest price list",
   "Thank-you letter",
   "Cash denomination count",
   "Event financial statement",
   "Closing reconciliation",
   "Journal and supporting documents",
 ];
+// A heading left as the built-in one is the profile's name, in the document's
+// language; a heading of one's own stays as written.
+export const profileHeading = (index, label, translate) =>
+  label && label !== profiles[index] ? label : translate(profiles[index]);
 export const profileID = (i) =>
   i === 11
     ? "payment_confirmation_a4"

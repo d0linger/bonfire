@@ -440,11 +440,13 @@ try {
   }
   await go("Events");
   await button(closingFest).click();
-  const closeDialog = async (name, reason) => {
+  const closeDialog = async (name, reason, note) => {
     await button(name).click();
     const dialog = page.getByRole("dialog", { name, exact: true });
     if (reason)
       await dialog.getByLabel("Reason for reopening").fill(reason);
+    if (note)
+      await dialog.getByLabel("Closing note (optional)").fill(note);
     await dialog.getByRole("button", { name, exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
   };
@@ -456,8 +458,11 @@ try {
   await question.getByLabel("Source reference").fill("Synthetic note 27");
   await submit("record");
   await page.getByRole("listitem").filter({hasText: "Synthetic note 27"}).waitFor();
-  await closeDialog("Close event");
+  await closeDialog("Close event", "", "  Synthetic note agreed with the reviewers  ");
   await page.getByText("No independent approval recorded.").waitFor();
+  // The note of the closing comes back with the closed workspace, for the closing report.
+  const closedFest = await page.request.post(url + "/api/online?event=" + fest.ID, { data: {} });
+  assert.equal((await closedFest.json()).closingNote, "Synthetic note agreed with the reviewers");
   await button("Reopen event").waitFor();
   await go("Overview");
   await closeDialog("Close fiscal year");
