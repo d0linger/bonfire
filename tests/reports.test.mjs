@@ -7,11 +7,11 @@ import { closure, exportContext, invoiceReference } from "../web/context.js";
 import { denominationNeeds, eur, summary } from "../web/domain.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
 import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.js";
-import { closingCountTotal, latePostings } from "../web/domain.js";
+import { closingCountTotal, latePostings, untracedObservation } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { renderTables, tablesFor } from "../web/layouts.js";
-import { csv, evidence, journalNumbers, workbook } from "../web/exchange.js";
+import { csv, evidence, journalNumbers, plainName, workbook } from "../web/exchange.js";
 import { unzipSync, strFromU8 } from "fflate";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data });
 test("January overview uses the closing balance and excludes accounts opened in February", () => {
@@ -110,7 +110,7 @@ test("the reviewer sheet lists the journal in euros and German terms, with the C
     row("expense", { Date: "2042-07-08", Amount: 520, Label: "Supplies", Wallet: "w-1", Method: "Bar", Note: "Receipt kept" }, "out-1"),
     row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection", Method: "Überweisung" }, "in-1"),
     row("count", { Date: "2042-07-08", Amount: 9000, Label: "Closing count", Phase: "Ende", Wallet: "w-1" }, "count-1"),
-    row("attachment", { Date: "2042-07-08", Label: "Receipt", Filename: "till/receipt 7.pdf", Reference: "out-1", File: btoa("synthetic") }, "att-1"),
+    row("attachment", { Date: "2042-07-08", Label: "Receipt", Filename: "till/receipt 7.pdf", Reference: "out-1", File: btoa("%PDF-1.4 synthetic") }, "att-1"),
   ];
   const book = unzipSync(new Uint8Array(await workbook(records, { language: "de" }).arrayBuffer()));
   assert.match(strFromU8(book["xl/workbook.xml"]), /<sheet name="Journal" sheetId="1" r:id="s1"\/><sheet name="Prüferansicht"/);
@@ -137,6 +137,19 @@ test("the reviewer sheet lists the journal in euros and German terms, with the C
   assert.ok(archive["dateien/2_till_receipt 7.pdf"], Object.keys(archive).join(", "));
   const manifest = JSON.parse(strFromU8(archive["manifest.json"]));
   assert.deepEqual(manifest.dateien.map((f) => [f.id, f.path]), [["att-1", "dateien/2_till_receipt 7.pdf"]]);
+  // A supporting document's extension follows its detected type, and a name
+  // Windows keeps for a device is changed, also where no number precedes it.
+  const named = [
+    row("attachment", { Date: "2042-07-08", Label: "Script", Filename: "receipt.bat", Reference: "out-1", File: btoa("%PDF-1.4 synthetic") }, "att-2"),
+    row("attachment", { Date: "2042-07-08", Label: "Device", Filename: "CON.pdf", Reference: "account-1", File: btoa("%PDF-1.4 synthetic") }, "att-3"),
+  ];
+  const renamed = unzipSync(new Uint8Array(await (await evidence(workspace, [...records, ...named], {})).arrayBuffer()));
+  const paths = JSON.parse(strFromU8(renamed["manifest.json"])).dateien.map((f) => f.path);
+  assert.ok(paths.includes("dateien/2_receipt.bat.pdf"), paths.join(", "));
+  assert.ok(paths.includes("dateien/_CON.pdf"), paths.join(", "));
+  assert.ok(renamed["dateien/_CON.pdf"]);
+  for (const [name, plain] of [["con", "_con"], ["COM1.tar.gz", "_COM1.tar.gz"], ["Lpt9 .pdf", "_Lpt9 .pdf"], ["console.pdf", "console.pdf"], ["Auxiliary.pdf", "Auxiliary.pdf"]])
+    assert.equal(plainName(name, "file"), plain);
 });
 test("journal exports identify the workspace and place early bookings first", async () => {
   const records = [
@@ -524,6 +537,10 @@ test("the closing check names each posting after the observed balance and offers
     row("fee", { Date: later, Label: "Card fee", Amount: 350, BalanceOrder: "4" }, "fee-1"),
   ];
   assert.equal(closingCountTotal(records), 60000, "the suggestion is the sum of the closing counts");
+  // A wallet without its closing count leaves the suggestion open; a count of zero is one.
+  const wallets = ["w-1", "w-2", "w-3"].map((id) => row("wallet", { Label: "Wallet " + id }, id));
+  assert.equal(closingCountTotal([...records, ...wallets]), null);
+  assert.equal(closingCountTotal([...records, ...wallets, row("count", { Date: end, Phase: "Ende", Wallet: "w-3", Amount: 0 }, "count-3")]), 60000);
   const late = latePostings(records, false);
   assert.deepEqual(late.map((l) => l.row.ID), ["fee-1"]);
   assert.equal(late[0].actual.ID, "actual");
@@ -540,6 +557,14 @@ test("the closing check names each posting after the observed balance and offers
   // A posting recorded after the confirmation is late even when dated before it.
   const backdated = [...confirmed, row("expense", { Date: end, Label: "Cups", Amount: 500, BalanceOrder: "6" }, "out-1")];
   assert.deepEqual(latePostings(backdated, false).map((l) => l.row.ID), ["out-1"]);
+  // An observed balance recorded before the order of postings was traced is
+  // confirmed again from the same check.
+  const legacy = records.map((r) => (r.Kind === "actual" ? row("actual", { ...r.Data, BalanceOrder: undefined }) : r));
+  assert.equal(untracedObservation(legacy)?.ID, "actual");
+  assert.equal(untracedObservation(records), undefined);
+  const untraced = { Area: "balances", Message: "Reconfirm the observed balance before closing." };
+  assert.match(closingIssues([untraced], { General: false }, [], "Write", [], true), /data-act="reconfirmActual"/);
+  assert.doesNotMatch(closingIssues([untraced], { General: false }, [], "Read", [], false), /reconfirmActual/);
 });
 test("wallets are listed as people count them", async () => {
   const { walletDirectory } = await import("../web/wallet-catalog.js");

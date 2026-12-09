@@ -31,12 +31,16 @@ const builtReference = /\b(?:INDIRECT|INDIREKT|OFFSET|BEREICH\.VERSCHIEBEN)\s*\(
 // Other quoted text is no reference, and a reference naming its own sheet
 // alone stays on it; one spanning sheets or naming another workbook does not.
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// A table's column, such as Tabelle1[Betrag], sums the table's rows; an item
+// of the current row, [@Betrag] or [[#This Row],[Betrag]], stays in it.
+const currentRowItem = /(?:[A-Z_\\][\w.]*)?(?:\[@\[[^\]]*\]\]|\[@[^\]]*\]|\[\[#(?:This Row|Diese Zeile)\](?:,\[[^\]]*\])*\])/gi;
 export const sumsOtherRows = (formula, own, sheet) => {
   const unquoted = formula.replace(/"(?:[^"]|"")*"/g, '""');
   if (!sumFunction.test(unquoted)) return false;
   if (builtReference.test(unquoted)) return true;
   const ownSheet = new RegExp("(?<![\\w.':\\]])(?:'" + literal(sheet.replaceAll("'", "''")) + "'|" + literal(sheet) + ")!", "gi");
-  const plain = unquoted.replace(ownSheet, "");
+  const plain = unquoted.replace(ownSheet, "").replace(currentRowItem, "0");
+  if (plain.includes("[")) return true;
   return wholeRange.test(plain) || referencedRows(plain).some((n) => n !== own);
 };
 // Settlement and count sheets record how cash was counted, not bookings,
@@ -273,8 +277,10 @@ export async function historyPreview(file, role, year) {
         const noBooking = aggregate || counted;
         const mismatch = check !== null && signed !== null && check !== signed;
         // Another formula's stored value is imported once a person has checked it.
+        // A shared formula stored without its text cannot be checked.
+        const unreadable = c.formula !== null && c.formula.trim() === "";
         const blocked =
-          role === "D8" || mismatch || noBooking || signed === null || signed < 0 ||
+          role === "D8" || mismatch || noBooking || signed === null || signed < 0 || unreadable ||
           (c.formula !== null && c.value === "");
         const kind = noBooking
           ? ""
@@ -313,7 +319,9 @@ export async function historyPreview(file, role, year) {
                       ? "Missing or unreadable amount"
                       : signed < 0
                         ? "Negative source amount requires manual reconciliation"
-                        : c.formula !== null
+                        : unreadable
+                          ? "Formula text unavailable · record the booking by hand"
+                          : c.formula !== null
                           ? "Formula · import the stored value after checking it"
                           : "Review individual booking",
           blocked,

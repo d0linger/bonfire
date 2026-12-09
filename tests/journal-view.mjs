@@ -210,10 +210,14 @@ try {
   await dialog.locator("#record").waitFor();
   await dialog.locator("[name=amount]").fill("132,50");
   await dialog.locator("[name=Note]").fill("Counted again after the card fee");
+  // The checks drawn before saving are marked, so only the verdict of the
+  // checks run after it counts.
+  await page.evaluate(() => document.querySelector("#closing-verdict")?.setAttribute("data-before", ""));
   await dialog.getByRole("button", { name: "Save correction", exact: true }).click();
   await dialog.waitFor({ state: "detached" }).catch(() => {});
   await recon.getByText("Balanced", { exact: true }).waitFor();
-  await issue.waitFor({ state: "detached" });
+  await page.locator("#closing-verdict:not([data-before]):not([hidden])").waitFor();
+  assert.equal(await issue.count(), 0, "the confirmed balance still misses the late fee");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await audit("closing at phone width");

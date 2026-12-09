@@ -37,7 +37,12 @@ export function tablesFor(i, s, rows, subject, opts) {
     );
     const blocks = [...new Set(prices.map((r) => r.Data.Category))].map(
       (category) => ({
-        headers: [priceCategoryLabel(category), "Unit", "Price"].map(tr),
+        // A category of its own keeps its name; the built-in ones are translated.
+        headers: [
+          priceCategoryLabel(category) === category ? category : tr(priceCategoryLabel(category)),
+          tr("Unit"),
+          tr("Price"),
+        ],
         widths: [s.width - 105, 37, 38],
         rows: prices
           .filter((r) => r.Data.Category === category)
@@ -183,6 +188,8 @@ export function tablesFor(i, s, rows, subject, opts) {
       label: tr("Total balance"), theoretical_cents: result.book_balance_cents,
       actual_cents: result.actual_closing_cents, difference_cents: result.difference_cents,
     }];
+    // A balance not observed yet is named in the document's language.
+    const amount = (cents) => (cents == null ? tr("Pending") : eur(cents));
     const questions = list.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
     const files = list.filter(r => ["attachment", "original"].includes(r.Kind));
     const complete = files.filter(r => r.Kind === "attachment" ? attachmentAvailable(r.Data) && !r.Data.uploadPending : r.Data.PDF && r.Data.DOCX);
@@ -190,7 +197,7 @@ export function tablesFor(i, s, rows, subject, opts) {
       intro: [opts.workspaceName || s.event, period?.Data.Label, documentDate(period?.Data.Date || opts.starts), documentDate(period?.Data.To || opts.ends)].filter(Boolean).join(" · "),
       blocks: [{
         headers: ["Balance", "Expected", "Actual", "Difference"].map(tr), widths: [60, 38, 38, 38],
-        rows: balances.map(b => [b.label, eur(b.theoretical_cents), eur(b.actual_cents), eur(b.difference_cents)]),
+        rows: balances.map(b => [b.label, amount(b.theoretical_cents), amount(b.actual_cents), amount(b.difference_cents)]),
       }],
       after: [
         tr(opts.closed ? "Workspace closed" : "Provisional statement"),

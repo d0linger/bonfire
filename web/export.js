@@ -352,7 +352,7 @@ function build(index, s, rows, opts) {
               opts.number || tr("Draft"),
               [org?.Label, org?.Address].filter(Boolean).join(", "),
               [contact?.Label, contact?.Address].filter(Boolean).join(", "),
-              s.donorAccess ? contact?.Fields?.birth || "" : "",
+              s.donorAccess && contact?.Fields?.birth ? documentDate(contact.Fields.birth) : "",
               documentDate(today()),
             ],
           }

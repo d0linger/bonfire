@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { tablesFor } from "../web/layouts.js";
+import { priceCategoryLabel } from "../web/domain.js";
 import { createTranslator } from "../web/i18n.js";
 import { documentDate, inLanguage, interfaceLanguage, tr } from "../web/document-text.js";
 import { profileHeading } from "../web/export-profiles.js";
@@ -70,6 +71,25 @@ test("documents built in German read German and write dates as 13.06.2042", () =
   for (const doc of [statement, closing, journal])
     for (const text of [doc.intro, ...doc.after, ...doc.blocks.flatMap((b) => b.headers)])
       assert.doesNotMatch(String(text), english);
+});
+
+test("a price category of its own keeps its name and an open balance reads German", () => {
+  const prices = [
+    row("price", { Status: "Freigegeben", Category: "Getränk", Label: "Water", Amount: 200 }, "p-1"),
+    row("price", { Status: "Freigegeben", Category: "Income", Label: "Raffle ticket", Amount: 100 }, "p-2"),
+  ];
+  const list = inLanguage("de", () => tablesFor(5, { event: "Practice event", width: 180 }, prices, "", {}));
+  assert.deepEqual(list.blocks.map((b) => b.headers), [
+    [translate(priceCategoryLabel("Getränk")), "Einheit", "Preis"],
+    ["Income", "Einheit", "Preis"],
+  ]);
+  const unobserved = [row("opening", { Date: day, Label: "Opening cash", Amount: 500, BalanceOrder: "1" })];
+  const closing = inLanguage("de", () =>
+    tablesFor(9, { event: "Practice event" }, unobserved, "", { workspaceName: "Practice event", starts: day, ends: day }),
+  );
+  const cells = closing.blocks[0].rows.flat();
+  assert.ok(cells.includes("Offen"), cells.join(" | "));
+  assert.ok(!cells.includes("Pending"), cells.join(" | "));
 });
 
 test("a name inside a translated sentence stays as written", () => {

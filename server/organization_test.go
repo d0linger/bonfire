@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 )
 
@@ -75,6 +76,26 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 		t.Fatalf("an original named another sender than the installation's profile: %q", got)
 	}
 
+	// An original names the profile its question showed: asked with a profile
+	// changed since, it is refused, to be checked and confirmed again, and takes
+	// no number.
+	third := makeOp("sponsorship", data{Label: "Third invoice", Amount: amount(5000), Contact: contact.Target, Fields: map[string]string{"service": "Synthetic service", "due": day}})
+	post(third)
+	number := post()["nextNumber"].(int64)
+	asked := makeOp("original", data{Label: "Third invoice", Reference: third.Target, Number: number, Note: `{"profile":"invoice_transfer_a4","organization":"` + first + `:1"}`})
+	asked.Target = "original:" + third.Target
+	if _, err := f.request(t.Context(), a.syncEvent, path, request{Ops: []op{asked}}); !errors.As(err, &refused) || refused.code != 409 || refused.message != changedDocumentDetails {
+		t.Fatalf("an original was issued with a profile changed since its question: %v", err)
+	}
+	if got := f.value("SELECT count(*)::text FROM originals WHERE event=$1 AND number=$2", other.ID, number); got != "0" {
+		t.Fatalf("the refused original took its number: %s", got)
+	}
+	asked.Data.Note = `{"profile":"invoice_transfer_a4","organization":"` + other.ID + `:1"}`
+	post(asked)
+	if got := f.value("SELECT snapshot->>'organization' FROM originals WHERE event=$1 AND number=$2", other.ID, number); got != "Renamed brigade" {
+		t.Fatalf("an original asked with the current profile was not issued: %q", got)
+	}
+
 	// A conflict over the profile is decided by an administrator only. Adopted,
 	// it is the installation's profile from then on, although it was recorded
 	// before a newer profile was saved elsewhere.
@@ -141,5 +162,25 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 	}
 	if got := f.value("SELECT outcome FROM operations WHERE id=$1", pending); got != "Konflikt" {
 		t.Fatalf("the refused adoption resolved the conflict: %q", got)
+	}
+
+	// A change elsewhere stamped at the very moment this transaction started
+	// cannot be ranked before it either, so it refuses the change as well.
+	tx, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	tie := uuid()
+	if _, err = tx.Exec(t.Context(), `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome,recorded_at)
+		VALUES($1,$2,$3,903,$4,'organization',2,'organization',$5,'Übernommen',now())`,
+		tie, other.ID, device, hash(tie), adopted); err != nil {
+		t.Fatal(err)
+	}
+	if err = profileChangeInTurn(t.Context(), tx, first); !errors.As(err, &refused) || refused.code != 409 || refused.message != overtakenProfileChange {
+		t.Fatalf("a profile change stamped at the same moment elsewhere was not refused: %v", err)
+	}
+	if err = tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }

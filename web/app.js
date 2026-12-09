@@ -1,7 +1,7 @@
 import { cashSettlement, allocationFields, bindReceiptChoices } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { fiscalPicker } from "./fiscal-picker.js";
-import { closingChecklist, closingIssues, closingVerdict } from "./closing.js";
+import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
 import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines } from "./fire-accounts.js";
@@ -89,6 +89,7 @@ import {
   eventResultRows,
   closingCountTotal,
   latePostings,
+  untracedObservation,
 } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -498,9 +499,9 @@ function onOverview() {
 }
 function editableKinds() {
   if (!writableWorkspace()) return [];
-  return !offlineEnabled && onOverview()
-    ? ["opening"]
-    : recordKinds(page, !offlineEnabled);
+  // Only an administrator changes the installation's organization profile.
+  return (!offlineEnabled && onOverview() ? ["opening"] : recordKinds(page, !offlineEnabled))
+    .filter((kind) => kind !== "organization" || s.role === "Admin");
 }
 function canWrite() {
   if (!writableWorkspace())
@@ -1141,7 +1142,7 @@ function devicePage() {
             ),
           ) +
           "</pre></details>" +
-          (keepsBooks(s.role) && !s.recovery && !s.closed
+          (keepsBooks(s.role) && !s.recovery && !s.closed && (c.Kind !== "organization" || s.role === "Admin")
             ? form(
                 "resolve-" + c.ID,
                 select("choice", "Decision", [
@@ -3221,6 +3222,7 @@ function originalSources(request) {
     ...payments,
   ]
     .map((r) => (r ? r.ID + "@" + (r.Version || r.Revision) : ""))
+    .concat(interfaceLanguage())
     .join(" ");
 }
 function documentActions(kind, request) {
@@ -3331,7 +3333,9 @@ function documentFix(message) {
   if (/cash donation|cash payment|related transaction|corresponding payment/i.test(message))
     return [s.event.General ? "Journal" : "Zahlungen", s.event.General ? "Open cashbook" : "Open payments"];
   if (/recipient|donor/i.test(message)) return ["Kontakte", "Open contacts"];
-  if (/organization|account details|legal text|receipt text|print background|fire brigade/i.test(message))
+  // The approved print background is uploaded with the receipt template.
+  if (/print background/i.test(message)) return canManageTemplates() ? ["Vorlagen", "Manage templates"] : null;
+  if (/organization|account details|legal text|receipt text|fire brigade/i.test(message))
     return ["Verwaltung", "Open organization profile"];
   if (/cash count|change float/i.test(message)) return s.event.General ? null : ["Geldtaschen", "Open wallets"];
   return null;
@@ -3575,7 +3579,11 @@ async function exportDocument(vals, workspace = "") {
           ID: crypto.randomUUID(), Target: target, Kind: "original",
           Data: {
             Label: "Issue original", Date: today(), Number: number,
-            Reference: vals.subject, Fields: fields, Note: JSON.stringify({ profile: profileID(i), language: interfaceLanguage() }),
+            Reference: vals.subject, Fields: fields,
+            Note: JSON.stringify({
+              profile: profileID(i), language: interfaceLanguage(),
+              organization: rows().find((r) => r.ID === "organization")?.Version || "",
+            }),
           },
         }],
       });
@@ -5396,6 +5404,8 @@ async function openBalances(trigger) {
   );
 }
 let closingReturn = null;
+// The closing checklist loads the workspace again once for these records.
+let closingReload = "";
 // Each page of a workspace has its own entry in the browser's history and its
 // own address, such as #Journal/<fiscal year>/<workspace>, so Back returns to
 // the previous page and a reload opens the same one.
@@ -5705,9 +5715,24 @@ function show() {
     const event = s.event;
     // The verdict speaks about the balances in the table above it, so it uses the same ones.
     const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
-    api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(issues => {
+    api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(async issues => {
       if (!checks.isConnected) return;
-      checks.innerHTML = closingIssues(issues, event, events, s.role, latePostings(rows(), event.Accounts), writableWorkspace());
+      const late = latePostings(rows(), event.Accounts);
+      // The server checks the records as they are now. Postings after the observed
+      // balance that this page has not loaded yet are loaded once, and the page is
+      // drawn again, so the list names them beside the verdict about them.
+      const reload = event.ID + " " + rows().length;
+      if (!late.length && closingReload !== reload && issues.some((issue) => afterObserved.includes(issue.Message))) {
+        closingReload = reload;
+        try {
+          await sync();
+        } catch {
+          // Drawn again from the records at hand.
+        }
+        if (checks.isConnected && s?.event.ID === event.ID) show();
+        return;
+      }
+      checks.innerHTML = closingIssues(issues, event, events, s.role, late, writableWorkspace());
       const verdict = article.querySelector("#closing-verdict");
       if (verdict) {
         verdict.innerHTML = closingVerdict(issues, balance);
@@ -5844,6 +5869,8 @@ async function submit(f) {
       body.Revision = Number(f.dataset.revision || 0);
       body.ID = f.dataset.master;
       body.Action = body.ID ? "edit" : vals.Year ? "create-in-year" : "create";
+      if (vals.Amount && body.Action === "create")
+        throw Error("Select the fiscal year of the opening balance, or leave the amount empty.");
       body.Opening = body.Action === "create-in-year" && vals.Amount ? cents(vals.Amount) : null;
       delete body.Amount;
     }
@@ -5915,7 +5942,7 @@ async function submit(f) {
     canWrite();
     if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
     const ready = unpostedSettlements(rows());
-    if (JSON.stringify(ready.map(({ wallet, amount }) => [wallet.ID, amount])) !== f.dataset.plan)
+    if (JSON.stringify(ready.map(({ wallet, end, amount }) => [wallet.ID, end.Data.Date, amount])) !== f.dataset.plan)
       throw Error("The counts changed. Review the settlement again.");
     await queueBatch(ready.map(({ wallet, state, end, amount }) => [
       "income",
@@ -6662,6 +6689,14 @@ async function submit(f) {
       const wallet = rows().find((r) => r.ID === d.Wallet);
       if (!wallet) throw Error("Select a wallet.");
     }
+    if (["transfer", "payout", "skim", "supply", "return"].includes(kind)) {
+      // An empty side is named by its label, as the form shows it.
+      const named = (name) => f.elements[name]?.closest("label")?.firstChild?.textContent?.trim();
+      if (!d.Account && named("Account")) throw Error('Fill in "' + verbatim(named("Account")) + '".');
+      if (!d.To && named("To")) throw Error('Fill in "' + verbatim(named("To")) + '".');
+      if (!d.Account || !d.To || d.Account === d.To)
+        throw Error("Select different source and destination accounts.");
+    }
     if (
       s.event.Accounts &&
       [
@@ -6678,14 +6713,6 @@ async function submit(f) {
       !d.Account
     )
       throw Error("Select an account.");
-    if (["transfer", "payout", "skim", "supply", "return"].includes(kind)) {
-      // An empty side is named by its label, as the form shows it.
-      const named = (name) => f.elements[name]?.closest("label")?.firstChild?.textContent?.trim();
-      if (!d.Account && named("Account")) throw Error('Fill in "' + verbatim(named("Account")) + '".');
-      if (!d.To && named("To")) throw Error('Fill in "' + verbatim(named("To")) + '".');
-      if (!d.Account || !d.To || d.Account === d.To)
-        throw Error("Select different source and destination accounts.");
-    }
     if (kind === "period" && (!d.To || d.Date > d.To))
       throw Error("Check the end date.");
     if (d.Allocations) {
@@ -7651,14 +7678,14 @@ document.addEventListener("click", (e) => {
         if (ready.length < 2) throw Error("Review the counts first.");
         const total = ready.reduce((n, item) => n + item.amount, 0);
         openEditor(b, "Post income of all counted wallets",
-          "<p>" + named(s.event) + "</p><ul>" + ready.map(({ wallet, state, amount }) =>
-            "<li>" + own(wallet.Data.Label) + " · " + esc(eur(amount)) +
+          "<p>" + named(s.event) + "</p><ul>" + ready.map(({ wallet, state, end, amount }) =>
+            "<li>" + own(wallet.Data.Label) + " · " + esc(dat(end.Data.Date)) + " · " + esc(eur(amount)) +
             (state.closing?.Status === "Bestätigt" ? "" : " · " + esc("Closing count has not been confirmed")) + "</li>").join("") +
           "</ul><p>Use an existing cashbook receipt for a wallet whose takings were already booked.</p>" +
           form("settle-all", "", "Book new income of " + eur(total), button("cancel", "Cancel", true)));
         const f = entryDialog.querySelector("form");
         f.dataset.event = s.event.ID;
-        f.dataset.plan = JSON.stringify(ready.map(({ wallet, amount }) => [wallet.ID, amount]));
+        f.dataset.plan = JSON.stringify(ready.map(({ wallet, end, amount }) => [wallet.ID, end.Data.Date, amount]));
         return;
       }
       case "yearBalances":
@@ -7696,7 +7723,7 @@ document.addEventListener("click", (e) => {
         // The observed balance is confirmed again, dated no earlier than the
         // last posting it has to cover, from what the closing counts found.
         const late = latePostings(rows(), s.event.Accounts);
-        const observed = late[0]?.actual;
+        const observed = late[0]?.actual || untracedObservation(rows());
         if (!observed || !writableWorkspace()) return;
         kind = "actual";
         openRecord(article.querySelector('[data-act="focusEntry"]'), observed);
@@ -7800,6 +7827,12 @@ document.addEventListener("click", (e) => {
             { ...request, format: original ? "Original" : b.dataset.format },
             s.event.ID,
           );
+        } catch (err) {
+          // The organization profile was changed elsewhere after the question:
+          // the page shows the changed one, to be checked and confirmed again.
+          if (original && err?.message === "The details of this document have changed. Check them and confirm again.")
+            await refreshForOriginal(request.profile);
+          throw err;
         } finally {
           // An original changes the list and the next number; a draft changes nothing.
           if (original) {
@@ -7886,19 +7919,22 @@ document.addEventListener("click", (e) => {
         {
           const selected = chosenPeriod;
           const workspace = onlineSnapshot(await api("online?event=" + encodeURIComponent(s.event.ID), {EvidenceSnapshot:true}));
-          const entries = visible(workspace);
+          // The reports name the installation's organization profile as sender;
+          // the package lists and archives the workspace's own records only.
+          const entries = visible({ ...workspace, organization: undefined });
+          const sender = visible(workspace);
           const scopedRows = reportRows(entries, selected);
           const period = entries.find(r => r.Kind === "period" && r.ID === selected);
           const reports = {},
             templates = {};
           const organization =
-            entries.find((r) => r.Kind === "organization")?.Data.Label || "";
+            sender.find((r) => r.Kind === "organization")?.Data.Label || "";
           const { snapshot, render: renderDocument } = await import("./export.js");
           for (const [i, name] of [
             [9, "Review-report"],
             [10, "Document-register"],
           ]) {
-            const snap = snapshot(i, workspace, entries, {
+            const snap = snapshot(i, workspace, sender, {
               period: selected,
               organization,
             });
@@ -8172,7 +8208,6 @@ window.addEventListener("popstate", (event) => {
   restoringPlace = true;
   let restored = false;
   action(async () => {
-    restored = true;
     // The fiscal year is restored also where it has no workspace to name.
     if (target.space !== (s?.event.ID || "") || target.year !== selectedYear)
       await selectFiscalWorkspace(target.year, target.space);
@@ -8181,6 +8216,7 @@ window.addEventListener("popstate", (event) => {
     filter = "";
     journalFilters = {};
     show();
+    restored = true;
   }).finally(() => {
     restoringPlace = false;
     const place = placeOf();

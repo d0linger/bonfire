@@ -2,6 +2,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { closure } from "./context.js";
 import { types, cents, financialLabel, outgoing, summary } from "./domain.js";
 import { inLanguage, interfaceLanguage, tr } from "./document-text.js";
+import { evidenceMime, evidenceName } from "./evidence.js";
 const XML = (s) =>
   String(s ?? "").replace(
     /[&<>"']/g,
@@ -387,12 +388,15 @@ async function fileDigest(bytes) {
     value.toString(16).padStart(2, "0"),
   ).join("");
 }
+// Windows keeps these names for devices, with or without an extension.
+const deviceName = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])\s*(?:\.|$)/i;
 // A file name that unpacks as one plain file on every system.
-function plainName(name, fallback) {
+export function plainName(name, fallback) {
   const clean = Array.from(String(name || "").normalize("NFC"), (c) => (c < " " || c === "\u007f" ? "_" : c))
     .join("").replace(/[<>:"/\\|?*]+/g, "_").replace(/^[\s.]+|[\s.]+$/g, "");
   const [, stem = clean, ext = ""] = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean) || [];
-  return (stem.slice(0, 100) || fallback) + ext;
+  const plain = (stem.slice(0, 100) || fallback) + ext;
+  return deviceName.test(plain) ? "_" + plain : plain;
 }
 export async function evidence(s, rows, reports = {}, scope = {}) {
   const files = {
@@ -417,8 +421,13 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
         identities.add(r.ID + "\u0000" + k);
         // A file carries the number of its booking in the reviewer's sheet and its own name.
         const number = numbers.get(r.ID) || numbers.get(d.Reference);
-        const own = k === "File" ? plainName(d.Filename || d.Label, r.Kind) : plainName((d.Number ? "Original-" + d.Number : d.Label) + "." + ext, r.Kind);
-        const name = (number ? number + "_" : "") + (k === "File" && !/\.[A-Za-z0-9]{1,8}$/.test(own) ? own + ".bin" : own);
+        // A supporting document keeps its name, but its extension follows the
+        // detected type, as when it is downloaded alone, so a chosen name
+        // cannot pick another program to open it.
+        const own = k === "File"
+          ? evidenceName(plainName(d.Filename || d.Label, r.Kind), evidenceMime(d[k]))
+          : plainName((d.Number ? "Original-" + d.Number : d.Label) + "." + ext, r.Kind);
+        const name = (number ? number + "_" : "") + own;
         const dot = name.lastIndexOf(".");
         let path = "dateien/" + name;
         for (let i = 2; taken.has(path.toLowerCase()); i++) path = "dateien/" + name.slice(0, dot) + "-" + i + name.slice(dot);
@@ -467,6 +476,8 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
       {
         stand: s.synced || null,
         geraet: s.device,
+        // The installation's organization profile the reports name as sender.
+        organisationsprofil: s.organizationVersion || null,
         vorgaenge: rows.map((r) => ({
           id: r.ID,
           revision: r.Revision,

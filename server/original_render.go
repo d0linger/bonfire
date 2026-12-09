@@ -15,11 +15,18 @@ const maxSimultaneousOriginals = 2
 
 var originalRenderSlots = make(chan struct{}, maxSimultaneousOriginals)
 
+// changedDocumentDetails asks for the preview and the question again: the
+// organization profile changed after the question was asked.
+const changedDocumentDetails = "The details of this document have changed. Check them and confirm again."
+
 // Build the print model from the locked workspace, never from client file bytes.
 func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, subject data, previous *int64) (data, error) {
 	// The language the original is written in is the one its preview was shown
 	// in; an original requested without one is German, like its letters.
-	var selected struct{ Profile, Language string }
+	var selected struct {
+		Profile, Language string
+		Organization      *string
+	}
 	if err := json.Unmarshal([]byte(requested.Note), &selected); err != nil {
 		return data{}, fail("Select an approved document profile.")
 	}
@@ -29,6 +36,21 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 	result := requested
 	if (selected.Profile == "donation_lfk_a6" || selected.Profile == "donation_confirmation_a4") && !d.Donor {
 		return data{}, problem{http.StatusForbidden, "The document profile is unavailable."}
+	}
+	// The original names the organization profile its question showed. Profile
+	// changes wait for this transaction, so the profile compared is the one
+	// rendered; one changed since the question is checked and confirmed again.
+	if selected.Organization != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended('organization-profile',0))"); err != nil {
+			return data{}, err
+		}
+		current, _, err := installationProfile(ctx, tx)
+		if err != nil {
+			return data{}, err
+		}
+		if current.Version != *selected.Organization {
+			return data{}, problem{http.StatusConflict, changedDocumentDetails}
+		}
 	}
 	select {
 	case originalRenderSlots <- struct{}{}:

@@ -351,13 +351,15 @@ export function counted(rows, wallet) {
   return total;
 }
 // The cash the closing counts found: the count of all wallets, or the sum of
-// each wallet's closing count. Unknown while no closing count is recorded.
+// each wallet's closing count. Unknown while a wallet's closing count is missing.
 export function closingCountTotal(rows) {
   const pooled = poolCount(rows, "Ende");
   if (pooled) return pooled.Data.Amount ?? null;
   const ends = rows.filter(
     (r) => r.Kind === "count" && r.Data.Phase === "Ende" && r.Data.Wallet && r.Data.Amount != null,
   );
+  const counted = new Set(ends.map((r) => r.Data.Wallet));
+  if (rows.some((r) => r.Kind === "wallet" && !counted.has(r.ID))) return null;
   return ends.length ? ends.reduce((n, r) => n + r.Data.Amount, 0) : null;
 }
 const raising = ["opening", "income", "payment", "donation", "presale", "card", "deposit"];
@@ -390,6 +392,11 @@ export function latePostings(rows, accounts) {
     }
   }
   return late.sort((a, b) => (a.row.Data.Date || "").localeCompare(b.row.Data.Date || ""));
+}
+// An observed balance recorded before the order of postings was traced. The
+// server asks for it to be confirmed again before the workspace closes.
+export function untracedObservation(rows) {
+  return rows.find((r) => r.Kind === "actual" && r.Data.Amount != null && !(Number(r.Data.BalanceOrder) > 0));
 }
 export function poolCount(rows, phase) {
   return rows.find(

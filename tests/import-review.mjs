@@ -57,6 +57,10 @@ const workbook = Buffer.from(zipSync({
     [text("A7", "08.05."), text("B7", "Kauf Münzen für Tombola"), '<c r="C7"/>', num("D7", 3)],
     [text("A8", "09.05."), text("B8", "Ticketverkauf"), formula("C8", "SUM('Buchungen Mai'!B8:B8,2,IF(1=1,3,&quot;A:A&quot;))", "5")],
     [text("A9", "10.05."), text("B9", "Veranstaltungen"), formula("C9", "SUM(Kassabuch!C:C)", "20")],
+    // A shared formula stored without its text stays to be recorded by hand,
+    // and a sum over a table's column is a total.
+    [text("A10", "11.05."), text("B10", "Spende"), '<c r="C10"><f t="shared" si="0"/><v>5</v></c>'],
+    [text("A11", "12.05."), text("B11", "Abendkassa"), formula("C11", "SUM(Tabelle1[Betrag])", "9")],
   ])),
 }));
 
@@ -145,19 +149,20 @@ try {
   await page.locator("[name=importSheet]").selectOption("Buchungen Mai");
   await page.locator("[name=importStatus]").selectOption("review");
   await settled(page);
-  assert.deepEqual(await shown(), ["Buchungen Mai!C2", "Buchungen Mai!C6", "Buchungen Mai!D7", "Buchungen Mai!C8"]);
+  assert.deepEqual(await shown(), ["Buchungen Mai!C2", "Buchungen Mai!C6", "Buchungen Mai!D7", "Buchungen Mai!C8", "Buchungen Mai!C10"]);
+  assert.match(await page.locator("#importBulk").innerText(), /Formula text unavailable · record the booking by hand/);
 
   // Counts and balances are no booking and offer no tick.
   await page.locator("[name=importSheet]").selectOption("");
   await page.locator("[name=importStatus]").selectOption("none");
   await settled(page);
   assert.deepEqual((await shown()).sort(),
-    ["Buchungen Mai!C3", "Buchungen Mai!C4", "Buchungen Mai!C5", "Buchungen Mai!C9", "Kassabuch!C5", "Zählung!B2", "Zählung!C2"]);
+    ["Buchungen Mai!C11", "Buchungen Mai!C3", "Buchungen Mai!C4", "Buchungen Mai!C5", "Buchungen Mai!C9", "Kassabuch!C5", "Zählung!B2", "Zählung!C2"]);
   assert.equal(await page.locator('#importBulk [name="pick"]').count(), 0);
 
   // Reviewing the same file again shows what was imported and skipped.
   await review();
-  assert.match(await page.locator("article").innerText(), /3 imported · 1 skipped · 7 no booking/);
+  assert.match(await page.locator("article").innerText(), /3 imported · 1 skipped · 8 no booking/);
 
   const entries = (await call("online?event=" + ledger.ID, {})).entries;
   const imports = entries.filter((r) => r.ID.startsWith("import:")).map((r) => [r.Kind, r.Data.Amount, r.Data.Fields.cell]).sort();
