@@ -380,8 +380,12 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			return false, nil
 		}
 		// A new settlement is dated on the closing count it settles, so a count
-		// date corrected meanwhile has the settlement reviewed again.
+		// date corrected meanwhile has the settlement reviewed again. A device's
+		// queued settlement becomes a conflict, so its outbox moves on.
 		if o.Base == 0 && v.Date != closingCountDate(entries, v.Wallet, pooled) {
+			if !d.Online {
+				return false, nil
+			}
 			return false, fail("The counts changed. Review the settlement again.")
 		}
 	}
