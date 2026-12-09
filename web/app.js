@@ -2271,17 +2271,15 @@ function walletActions() {
     "</div></details></section>"
   );
 }
+// The transactions in groups as the work comes: every day, sponsorship, at an
+// event, and the rare cases last.
 function bookingTypeSelector(kinds) {
-  const basic = ["income", "expense", "donation"];
-  const sponsorship = ["sponsorship", "payment"];
   const sections = [
-    ["Income and expenses", basic],
-    ["Sponsorship and invoices", sponsorship],
-    [
-      "More actions",
-      kinds.filter((k) => !basic.includes(k) && !sponsorship.includes(k)),
-    ],
+    ["Everyday", ["income", "expense", "donation", "transfer", "refund", "attachment"]],
+    ["Sponsorship and invoices", ["sponsorship", "payment"]],
+    ["At events", ["card", "fee", "payout", "cashback", "presale", "deposit", "deposit-return", "supply", "skim", "return"]],
   ];
+  sections.push(["Special cases", kinds.filter((k) => !sections.some(([, items]) => items.includes(k)))]);
   return label(
     "Transaction",
     '<select name="type">' +

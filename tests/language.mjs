@@ -114,7 +114,7 @@ try {
   );
   assert.equal(await page.getByLabel("Nach Bezeichnung oder Kategorie suchen").count(), 1);
   const row = (label) => table.locator("tbody tr").filter({ has: page.getByRole("button", { name: label, exact: true }) });
-  assert.match(await row(ownWords[0]).innerText(), /Einnahmen[\s\S]*Bar/);
+  assert.match(await row(ownWords[0]).innerText(), /Einnahme[\s\S]*Bar/);
   assert.match(await row(ownWords[1]).innerText(), /Ausgabe[\s\S]*Überweisung/);
   assert.equal(await table.getByText("Speichern", { exact: true }).count(), 0, "A description was translated.");
   assert.equal(await table.getByText("Fassung 7", { exact: true }).count(), 0, "A description was translated.");
@@ -127,7 +127,9 @@ try {
   assert.equal(await dialog.getByRole("button", { name: "Speichern", exact: true }).count(), 1);
   assert.ok((await dialog.locator("[name=type] option").allInnerTexts()).includes("Ausgabe"));
   // The headings of the option groups are attributes and follow the language as well.
-  assert.equal(await dialog.locator("[name=type] optgroup").first().getAttribute("label"), "Einnahmen und Ausgaben");
+  assert.deepEqual(await dialog.locator("[name=type] optgroup").evaluateAll((groups) => groups.map((g) => g.label)),
+    ["Alltag", "Sponsoring und Rechnungen", "Bei Veranstaltungen", "Sonderfälle"]);
+  assert.equal(await dialog.locator('[name=type] option[value="income"]').innerText(), "Einnahme");
   // The destination names the fiscal year inside a sentence; the name stays, the wording follows.
   assert.match(await dialog.locator(".booking-target").innerText(), /Allgemeines Kassenbuch · Geschäftsjahr Language exercise/);
   await unframed("German record dialog");

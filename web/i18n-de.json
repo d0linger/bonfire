@@ -810,7 +810,6 @@
   "Inactive": "Inaktiv",
   "Incident and known discrepancy": "Vorfall und bekannte Abweichung",
   "Income": "Einnahmen",
-  "Income and expenses": "Einnahmen und Ausgaben",
   "Income less expenses": "Einnahmen abzüglich Ausgaben",
   "Incoming": "Eingehend",
   "Incomplete export data: {}": "Unvollständige Exportdaten: {}",
@@ -2253,5 +2252,9 @@
   "Fields marked * are required.": "Mit * gekennzeichnete Felder sind Pflichtfelder.",
   "Fill in \"{}\".": "Bitte „{}“ ausfüllen.",
   "Select the source account.": "Das Quellkonto auswählen.",
-  "Select the destination account.": "Das Zielkonto auswählen."
+  "Select the destination account.": "Das Zielkonto auswählen.",
+  "At events": "Bei Veranstaltungen",
+  "Everyday": "Alltag",
+  "Income received": "Einnahme",
+  "Special cases": "Sonderfälle"
 }

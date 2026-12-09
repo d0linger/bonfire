@@ -139,7 +139,7 @@ try {
   const details = page.getByRole("dialog", { name: "Booking details" });
   await details.waitFor();
   assert.ok(await editor.evaluate((el) => el.classList.contains("detail-drawer")));
-  assert.equal(compact(await details.locator(".booking-amount").innerText()), "€50,00Income·Cash");
+  assert.equal(compact(await details.locator(".booking-amount").innerText()), "€50,00Incomereceived·Cash");
   const panel = await editor.boundingBox();
   assert.ok(Math.abs(panel.x + panel.width - 1440) < 2 && panel.height >= 899, "The details span the right edge.");
   await audit("booking details");

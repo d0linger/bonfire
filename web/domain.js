@@ -4,7 +4,8 @@ export const types = {
   handover: "Confirmed handover",
   paper: "Record paper receipt",
   organization: "Organization profile",
-  income: "Income",
+  // One booking of each: "Einnahme" beside "Ausgabe" in German.
+  income: "Income received",
   expense: "Expense",
   refund: "Customer refund",
   deposit: "Deposit received",
