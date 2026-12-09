@@ -310,6 +310,16 @@ const make = (Kind, Label, Amount) => ({
   assert.equal(b.Opening, 14800);
   assert.equal(b.Actual, 14800);
   assert.equal(b.PriorActual, 14800);
+  // One step creates an account, keeps it in the general cashbook of a fiscal
+  // year and records its opening balance there; a closed year takes none.
+  const oneStep = await call("fire-accounts", cash, { Action: "create-in-year", Name: "Synthetic cash box " + master.slice(0, 8), Year: next.year, Opening: 2500 });
+  const placed = (await call("fire-accounts", cash)).locals.filter((l) => l.Master === oneStep);
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0].Event, next.endpoint.split("=")[1]);
+  const opened = (await call("year-balances?year=" + next.year, cash)).find((x) => x.ID === oneStep);
+  assert.equal(opened.Opening, 2500);
+  await call("fire-accounts", cash, { Action: "create-in-year", Name: "Synthetic late box " + master.slice(0, 8), Year: prev.year }, 422);
+  assert.equal((await call("fire-accounts", cash)).accounts.filter((x) => x.Name === "Synthetic late box " + master.slice(0, 8)).length, 0);
 }
 const first = make("income", "Barzahlung", 100),
   other = make("income", "Zweite Zahlung", 100);

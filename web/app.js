@@ -5765,7 +5765,9 @@ async function submit(f) {
       body.Active = vals.Active !== "false";
       body.Revision = Number(f.dataset.revision || 0);
       body.ID = f.dataset.master;
-      body.Action = body.ID ? "edit" : "create";
+      body.Action = body.ID ? "edit" : vals.Year ? "create-in-year" : "create";
+      body.Opening = body.Action === "create-in-year" && vals.Amount ? cents(vals.Amount) : null;
+      delete body.Amount;
     }
     if (id === "fire-link") {
       body.Action = "link";
@@ -7023,9 +7025,12 @@ document.addEventListener("click", (e) => {
       f.elements.Event.onchange = refresh;
       refresh();
     } else {
+      // A new account is set up in one step: named, kept in the general
+      // cashbook of a fiscal year and given its opening balance there.
+      const open = years.filter((y) => !y.Closed && y.ID !== legacyGroup);
       openEditor(
         b,
-        master ? "Edit treasury account" : "Create treasury account",
+        master ? "Edit bank account or cash box" : "Create bank account or cash box",
         form(
           "fire-master",
           field("Name", "Account name", "text", true, master?.Name || "") +
@@ -7034,13 +7039,19 @@ document.addEventListener("click", (e) => {
                   ["true", "Active"],
                   ["false", "Inactive"],
                 ])
-              : ""),
+              : select("Year", "Fiscal year", [
+                  ...open.map((y) => [y.ID, y.Name, true]),
+                  ["", "Not in a fiscal year yet"],
+                ]) +
+                label("Opening balance in EUR (optional)", '<input name="Amount" inputmode="decimal" placeholder="0,00">') +
+                '<p class="hint">The account is kept in the general cashbook of the fiscal year, with its opening balance there. An event uses it through "Use in workspace".</p>'),
           "Save",
         ),
       );
       const f = entryDialog.querySelector("form");
       f.dataset.master = master?.ID || "";
       f.dataset.revision = master?.Revision || 0;
+      if (!master && open.some((y) => y.ID === selectedYear)) f.elements.Year.value = selectedYear;
       if (master) f.elements.Active.value = String(master.Active);
     }
     return;

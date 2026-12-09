@@ -653,10 +653,13 @@ try {
       await page
         .getByRole("button", { name: "Create account", exact: true })
         .click();
-      const editor = page.getByRole("dialog");
+      const editor = page.getByRole("dialog", { name: "Create bank account or cash box" });
       await editor
         .getByLabel("Account name")
         .fill("Übungskonto " + event.ID.slice(0, 8));
+      // Kept out of any fiscal year here, so the year's balances stay as the other views expect.
+      await editor.getByLabel("Fiscal year").selectOption("");
+      await editor.getByLabel("Opening balance in EUR (optional)").waitFor();
       await editor.locator("button:not([type=button])").click();
       await editor.waitFor({ state: "hidden" });
       await page

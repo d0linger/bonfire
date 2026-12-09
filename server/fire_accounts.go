@@ -126,6 +126,59 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 		action = "Feuerwehrkonto gepflegt"
 		subject = q.ID
+	case "create-in-year":
+		// One step for a new account: it is created, kept in the general cashbook
+		// of the chosen fiscal year and, if given, takes its opening balance there.
+		name := strings.TrimSpace(q.Name)
+		if name == "" || len(name) > 160 {
+			return nil, fail("Enter an account name.")
+		}
+		if !idPattern.MatchString(q.Year) {
+			return nil, fail("Select a fiscal year and account.")
+		}
+		if q.Opening != nil && (*q.Opening < 0 || *q.Opening > 999999999999) {
+			return nil, fail("Check the balance.")
+		}
+		var ledger, start string
+		err = tx.QueryRow(ctx, `SELECT e.id::text,e.starts::text FROM events e JOIN fiscal_years y ON e.fiscal_year=y.id WHERE y.id=$1 AND NOT y.closed AND NOT e.closed AND e.general_ledger ORDER BY e.id LIMIT 1`, q.Year).Scan(&ledger, &start)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fail("An open fiscal year is required.")
+		}
+		if err != nil {
+			return nil, err
+		}
+		d, e := lockOnlineEvent(ctx, tx, r, ledger)
+		if e != nil {
+			return nil, e
+		}
+		if err = checkYearSetup(ctx, tx, ledger); err != nil {
+			return nil, err
+		}
+		q.ID = uuid()
+		if _, err = tx.Exec(ctx, "INSERT INTO fire_accounts(id,name) VALUES($1,$2)", q.ID, name); err != nil {
+			var dbErr *pgconn.PgError
+			if errors.As(err, &dbErr) && dbErr.Code == "23505" {
+				return nil, problem{409, "This account name is already in use."}
+			}
+			return nil, err
+		}
+		if err = linkLocalAccount(ctx, tx, ledger, "", d.ID, q.ID, name, start); err != nil {
+			return nil, err
+		}
+		// Each part is audited as it would be on its own.
+		if _, err = tx.Exec(ctx, "INSERT INTO audit(event,username,action,subject) VALUES(NULL,$1,'Feuerwehrkonto gepflegt',$2),($3,$1,'Feuerwehrkonto zugeordnet',$2)", user, q.ID, ledger); err != nil {
+			return nil, err
+		}
+		if q.Opening == nil {
+			return q.ID, tx.Commit(ctx)
+		}
+		count := yearCount{Year: q.Year, Account: q.ID, Opening: q.Opening}
+		if err = count.save(ctx, tx); err != nil {
+			return nil, err
+		}
+		eventID = ledger
+		action = "Jahreskontenstand erfasst"
+		subject = count.subject()
 	case "link":
 		if !idPattern.MatchString(q.ID) || !idPattern.MatchString(q.Event) {
 			return nil, fail("Select a fire brigade account and workspace.")
