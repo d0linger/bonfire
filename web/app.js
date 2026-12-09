@@ -120,7 +120,12 @@ const wording = (mine) =>
   mine === "lead" ? ' data-wording="lead"' : mine ? ' translate="no"' : "";
 const option = (v, t, mine) =>
   "<option" + wording(mine) + ' value="' + esc(v) + '">' + esc(t) + "</option>";
-const label = (t, c) => "<label>" + esc(t) + c + "</label>";
+// A required control marks its label with a star drawn by the style sheet, so
+// the label's text and name stay as they are; the control tells assistive
+// technology itself.
+const requiredControl = /^<(?:input|select|textarea)\b[^>]*\srequired\b/;
+const label = (t, c) =>
+  "<label>" + (requiredControl.test(c) ? '<span class="required-label">' + esc(t) + "</span>" : esc(t)) + c + "</label>";
 const field = (n, t, type = "text", req = false, value = "") =>
   label(
     t,
@@ -1533,7 +1538,7 @@ function formFields(k, countPhase = "") {
     if (s.event.Accounts)
       f += refs("Account", sourceLabel, ["account", "wallet"]);
     else if (simpleBooking) extra += field("Account", "Account / source");
-    else f += field("Account", sourceLabel, "text", walletTopUp);
+    else f += field("Account", sourceLabel, "text", walletTopUp || ["transfer", "payout"].includes(k));
   }
   if (
     !walletTopUp &&
@@ -2108,7 +2113,7 @@ function records() {
 // The fields scroll inside .form-body so the action bar stays reachable without covering a control.
 function recordForm(countPhase = "") {
   return (
-    '<form id="record"><div class="form-body"><div class="form">' +
+    '<form id="record"><div class="form-body"><p class="form-legend">Fields marked * are required.</p><div class="form">' +
     formFields(kind, countPhase) +
     '</div></div><div class="actions"><button>' +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
@@ -6631,11 +6636,14 @@ async function submit(f) {
       !d.Account
     )
       throw Error("Select an account.");
-    if (
-      ["transfer", "payout", "skim", "supply", "return"].includes(kind) &&
-      (!d.Account || !d.To || d.Account === d.To)
-    )
-      throw Error("Select different source and destination accounts.");
+    if (["transfer", "payout", "skim", "supply", "return"].includes(kind)) {
+      // An empty side is named by its label, as the form shows it.
+      const named = (name) => f.elements[name]?.closest("label")?.firstChild?.textContent?.trim();
+      if (!d.Account && named("Account")) throw Error('Fill in "' + named("Account") + '".');
+      if (!d.To && named("To")) throw Error('Fill in "' + named("To") + '".');
+      if (!d.Account || !d.To || d.Account === d.To)
+        throw Error("Select different source and destination accounts.");
+    }
     if (kind === "period" && (!d.To || d.Date > d.To))
       throw Error("Check the end date.");
     if (d.Allocations) {

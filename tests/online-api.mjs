@@ -538,6 +538,15 @@ assert.equal(posted.role, "Write");
 assert.ok(posted.entries.some((row) => row.ID === payment.Target));
 const transfer = make("transfer", "Wechselgeld intern", 75);
 Object.assign(transfer.Data, { Account: "Tresor", To: "Festkassa" });
+// A transfer without one side is refused with the side that is missing.
+for (const [side, message] of [["To", "Select the destination account."], ["Account", "Select the source account."]]) {
+  const res = await fetch(base + "/api/" + path, {
+    method: "POST", headers: { Cookie: writeSession, "Content-Type": "application/json" },
+    body: JSON.stringify({ Ops: [{ ...transfer, ID: randomUUID(), Target: randomUUID(), Data: { ...transfer.Data, [side]: "" } }] }),
+  });
+  const text = await res.text();
+  assert.ok(text.includes(message), side + ": " + res.status + " " + text.slice(0, 160));
+}
 const outlay = make("outlay", "Privater Einkauf", 50);
 const observedBalance = make("actual", "Istbestand", 410);
 // Write enters the opening balance, which was an administrator's step before.

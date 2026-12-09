@@ -2018,6 +2018,17 @@ section .statement-line {
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+.required-label::after {
+  content: "*";
+  content: "*" / "";
+  margin-left: 2px;
+  color: var(--warn);
+}
+.form-legend {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
 .doc-blocked,
 .doc-note {
   display: flex;

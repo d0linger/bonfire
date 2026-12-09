@@ -140,6 +140,10 @@ try {
       const unspecified = "Unspecified method " + randomUUID();
       await btn(page,"Record transaction").click();
       const entry = page.getByRole("dialog",{name:"Record transaction"});
+      // Required fields carry a mark the form explains; the name read out stays the label.
+      await entry.getByText("Fields marked * are required.").waitFor();
+      assert.equal(await entry.locator("label:has([name=amount]) .required-label").evaluate((el) => getComputedStyle(el, "::after").content), '"*" / ""');
+      await entry.getByLabel("Amount in EUR", {exact:true}).waitFor();
       await entry.locator("[name=Label]").fill(unspecified);
       await entry.getByLabel("Date",{exact:true}).fill(day);
       await entry.locator("[name=amount]").fill("4,20");

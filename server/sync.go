@@ -184,8 +184,16 @@ func validate(o op, accounts bool) error {
 	if accounts && slices.Contains(strings.Fields("income expense refund deposit deposit-return reimbursement fee card payout donation payment presale"), o.Kind) && v.Account == "" {
 		return fail("Select an account for this entry.")
 	}
-	if slices.Contains([]string{"transfer", "payout", "skim", "supply", "return", "cashback"}, o.Kind) && (v.Account == "" || v.To == "" || v.To == v.Account) {
-		return fail("Select different source and destination accounts.")
+	if slices.Contains([]string{"transfer", "payout", "skim", "supply", "return", "cashback"}, o.Kind) {
+		// An empty side is named, so the message says which field to fill in.
+		switch {
+		case v.Account == "":
+			return fail("Select the source account.")
+		case v.To == "":
+			return fail("Select the destination account.")
+		case v.To == v.Account:
+			return fail("Select different source and destination accounts.")
+		}
 	}
 	if (o.Kind == "supply" && v.To != v.Wallet) || ((o.Kind == "skim" || o.Kind == "return") && v.Account != v.Wallet) {
 		return fail("The cash movement must use the selected wallet as its cash endpoint.")
