@@ -189,6 +189,31 @@ try {
   await verdict
     .getByText("Book balance and actual balance agree. A balanced total does not replace the other checks.")
     .waitFor();
+  // A posting after the observed balance is named, and the balance is confirmed again
+  // from the closing check: nothing is saved before Save.
+  const late = rec("expense", "Late card fee", { Date: second, Amount: 500, Method: "Überweisung" });
+  await call(route, { Ops: [late] });
+  await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
+  // The fee also changed the balance, so the check names the difference.
+  const issue = page.locator('#closing-checks [data-closing-issue="The balance differs or an account assignment is missing."]');
+  await issue.waitFor();
+  assert.match(await issue.locator(".late-postings").innerText(), new RegExp("Late card fee " + tag + ".*5[.,]00"));
+  const before = (await call(route, {})).entries.length;
+  await issue.getByRole("button", { name: "Confirm the observed balance again", exact: true }).click();
+  const dialog = page.locator("#entry-dialog[open]");
+  await dialog.locator("#record").waitFor();
+  assert.equal(await dialog.locator("[name=Date]").inputValue(), second);
+  await dialog.locator('[data-act="cancel"]').first().click();
+  await dialog.waitFor({ state: "detached" }).catch(() => {});
+  assert.equal((await call(route, {})).entries.length, before, "Opening the dialog saved an entry.");
+  await issue.getByRole("button", { name: "Confirm the observed balance again", exact: true }).click();
+  await dialog.locator("#record").waitFor();
+  await dialog.locator("[name=amount]").fill("132,50");
+  await dialog.locator("[name=Note]").fill("Counted again after the card fee");
+  await dialog.getByRole("button", { name: "Save correction", exact: true }).click();
+  await dialog.waitFor({ state: "detached" }).catch(() => {});
+  await recon.getByText("Balanced", { exact: true }).waitFor();
+  await issue.waitFor({ state: "detached" });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await audit("closing at phone width");

@@ -73,8 +73,12 @@ export function closingChecklist(s, entries, year, selected, writable, admin) {
       '</select></label><div class="actions"><button type="button" class="secondary" data-act="evidence">Download review package</button></div>' : '') + '</section>';
 }
 
-// The server's message when postings follow the observed balance.
-const afterObserved = "Confirm the observed balance again after the final posting.";
+// The server's messages when the observed balance no longer covers the postings:
+// they follow it, or they changed the balance since it was confirmed.
+const afterObserved = [
+  "Confirm the observed balance again after the final posting.",
+  "The balance differs or an account assignment is missing.",
+];
 
 export function closingIssues(issues, event, spaces, role, late = [], writable = false) {
   if (!issues.length) return "<p>" + (event.General && event.Year && !keepsBooks(role) ? "Workspace checks passed. An account with write access checks the full fiscal year before closing." : "Current closing checks passed.") + "</p>";
@@ -95,11 +99,11 @@ export function closingIssues(issues, event, spaces, role, late = [], writable =
     // Name each posting the observed balance does not cover, such as a card
     // fee booked days after the event, and offer to confirm the balance again.
     let detail = "";
-    if (issue.Message === afterObserved && late.length) {
-      detail = '<p>Postings after the observed balance:</p><ul class="late-postings">' + late.map(({ row }) =>
-        '<li>' + esc(dat(row.Data.Date)) + ' · ' + esc(types[row.Kind] || row.Kind) + ' · ' + own(row.Data.Label) + ' · ' + esc(eur(row.Data.Amount)) + '</li>').join("") + '</ul>';
+    if (afterObserved.includes(issue.Message) && late.length) {
+      detail = '<div class="late-detail"><p>Postings after the observed balance:</p><ul class="late-postings">' + late.map(({ row }) =>
+        '<li>' + esc(dat(row.Data.Date)) + ' · ' + esc(types[row.Kind] || row.Kind) + ' · ' + own(row.Data.Label) + ' · ' + esc(eur(row.Data.Amount)) + '</li>').join("") + '</ul></div>';
       if (writable) link = '<button type="button" class="secondary" data-act="reconfirmActual">Confirm the observed balance again</button>' + link;
     }
-    return '<li tabindex="-1" data-closing-issue="' + esc(issue.Message) + '">' + esc(issue.Message) + detail + '<div class="actions">' + link + '</div></li>';
+    return '<li tabindex="-1" data-closing-issue="' + esc(issue.Message) + '">' + esc(issue.Message) + '<div class="actions">' + link + '</div>' + detail + '</li>';
   }).join("") + '</ul>';
 }

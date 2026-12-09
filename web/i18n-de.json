@@ -2193,5 +2193,5 @@
   "Confirm the observed balance again": "Istbestand neu bestätigen",
   "Postings after the observed balance:": "Buchungen nach dem Istbestand:",
   "Prefilled from the closing counts. Check it against the cash before saving.": "Aus den Endzählungen vorbelegt. Vor dem Speichern mit dem Bargeld abgleichen.",
-  "The closing counts found {}.": "Die Endzählungen ergaben {}."
+  "Prefilled from the closing counts; confirmed before: {}. Check it against the cash before saving.": "Aus den Endzählungen vorbelegt; bisher bestätigt: {}. Vor dem Speichern mit dem Bargeld abgleichen."
 }

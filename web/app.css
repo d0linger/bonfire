@@ -1694,6 +1694,23 @@ section .statement-line {
 #closing-checks li .actions:empty {
   display: none;
 }
+#closing-checks .late-detail {
+  flex-basis: 100%;
+  font-weight: 400;
+}
+#closing-checks .late-detail p {
+  margin: 0 0 4px;
+}
+#closing-checks .late-postings {
+  padding-left: 1.2em;
+  border: 0;
+  list-style: disc;
+}
+#closing-checks .late-postings li {
+  display: list-item;
+  padding: 2px 0;
+  border: 0;
+}
 #closing-checks li:focus {
   outline: 2px solid var(--focus);
   outline-offset: -2px;

@@ -7352,7 +7352,7 @@ document.addEventListener("click", (e) => {
         return;
       case "reconfirmActual": {
         // The observed balance is confirmed again, dated no earlier than the
-        // last posting it has to cover. Its amount stays the confirmed one.
+        // last posting it has to cover, from what the closing counts found.
         const late = latePostings(rows(), s.event.Accounts);
         const observed = late[0]?.actual;
         if (!observed || !writableWorkspace()) return;
@@ -7367,11 +7367,14 @@ document.addEventListener("click", (e) => {
           .at(-1);
         if (last && last > form.elements.Date.value) form.elements.Date.value = last;
         const counted = s.event.Accounts ? null : closingCountTotal(rows());
-        if (counted != null && counted !== observed.Data.Amount)
+        if (counted != null && counted !== observed.Data.Amount) {
+          form.elements.amount.value = amountInput(counted);
           form.elements.amount.insertAdjacentHTML(
             "afterend",
-            '<small class="field-hint">The closing counts found ' + esc(eur(counted)) + ".</small>",
+            '<small class="field-hint">Prefilled from the closing counts; confirmed before: ' + esc(eur(observed.Data.Amount)) +
+              ". Check it against the cash before saving.</small>",
           );
+        }
         return;
       }
       case "focusEntry":
