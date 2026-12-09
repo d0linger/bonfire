@@ -44,8 +44,8 @@ const workbook = Buffer.from(zipSync({
   ])),
   "xl/worksheets/sheet3.xml": strToU8(sheet([head, [text("A2", "04.05."), text("B2", "Practice note " + tag), num("C2", 1)]])),
   // A sale of leftover stock or from stock is no balance, coins bought are no
-  // count, a sum within its own row is no total while a sum over a whole column
-  // is, and a few counted notes on a sheet named as the cashbook leave its
+  // count, a sum within its own row is no total, even naming its sheet or
+  // quoting a range, while a sum over a whole column is, and a few counted notes on a sheet named as the cashbook leave its
   // bookings to review.
   "xl/worksheets/sheet4.xml": strToU8(sheet([
     head,
@@ -55,7 +55,7 @@ const workbook = Buffer.from(zipSync({
     [text("B5", "10 €"), num("C5", 30)],
     [text("A6", "07.05."), text("B6", "Verkauf aus Bestand"), num("C6", 4)],
     [text("A7", "08.05."), text("B7", "Kauf Münzen für Tombola"), '<c r="C7"/>', num("D7", 3)],
-    [text("A8", "09.05."), text("B8", "Ticketverkauf"), formula("C8", "SUM(2,3)", "5")],
+    [text("A8", "09.05."), text("B8", "Ticketverkauf"), formula("C8", "SUM('Buchungen Mai'!B8:B8,2,IF(1=1,3,&quot;A:A&quot;))", "5")],
     [text("A9", "10.05."), text("B9", "Veranstaltungen"), formula("C9", "SUM(Kassabuch!C:C)", "20")],
   ])),
 }));

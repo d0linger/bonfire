@@ -26,8 +26,14 @@ const sumFunction = /\b(?:SUM|SUMME|TEILERGEBNIS|SUBTOTAL)\s*\(/i;
 const wholeRange = /!|(?<![A-Z0-9_$])\$?[A-Z]{1,3}\s*:\s*\$?[A-Z]{1,3}(?![A-Z0-9_(])|(?<![A-Z0-9_$])\$?\d+\s*:\s*\$?\d+(?![\d(])/i;
 const referencedRows = (formula) =>
   [...formula.matchAll(/(?<![A-Z0-9_.])\$?[A-Z]{1,3}\$?(\d+)(?![\d(A-Z_])/gi)].map((m) => Number(m[1]));
-const sumsOtherRows = (formula, own) =>
-  sumFunction.test(formula) && (wholeRange.test(formula) || referencedRows(formula).some((n) => n !== own));
+// Quoted text is no reference, and a reference naming its own sheet stays on it.
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const sumsOtherRows = (formula, own, sheet) => {
+  if (!sumFunction.test(formula)) return false;
+  const ownSheet = new RegExp("(?:'" + literal(sheet.replaceAll("'", "''")) + "'|(?<![\\w.'])" + literal(sheet) + ")!", "gi");
+  const plain = formula.replace(/"(?:[^"]|"")*"/g, '""').replace(ownSheet, "");
+  return wholeRange.test(plain) || referencedRows(plain).some((n) => n !== own);
+};
 // Settlement and count sheets record how cash was counted, not bookings,
 // unless the sheet is named as the cashbook.
 const cashbookSheet = (name) => /journal|kassabuch|kassenbuch|buchungen/i.test(name);
@@ -257,7 +263,7 @@ export async function historyPreview(file, role, year) {
         const signed = sourceCents(c.value),
           amount = signed === null ? null : Math.abs(signed);
         const check = c.formula !== null ? simpleSum(c.formula, byRef) : null;
-        const total = c.formula !== null && (check !== null || sumsOtherRows(c.formula, row.number));
+        const total = c.formula !== null && (check !== null || sumsOtherRows(c.formula, row.number, name));
         const aggregate = total || summarising.test(label) || summarising.test(heading);
         const noBooking = aggregate || counted;
         const mismatch = check !== null && signed !== null && check !== signed;
