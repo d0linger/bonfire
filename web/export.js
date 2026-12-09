@@ -145,10 +145,11 @@ function build(index, s, rows, opts) {
   const [width, height] =
     index === 2
       ? [148, 105]
-      : index === 5 &&
+      : // The guest price list is A4 unless Letter is chosen.
+        index === 5 &&
           (opts.paper === "Profil" || !opts.paper
             ? config.Fields?.paper
-            : opts.paper) !== "A4"
+            : opts.paper) === "Letter"
         ? [215.9, 279.4]
         : index === 10
           ? [297, 210]

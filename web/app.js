@@ -3105,7 +3105,7 @@ function documentFields(kind) {
   if (kind.id === "guests") {
     if (!chosenDocument().paperChosen)
       values.paper =
-        approvedTemplate(profileID(5))?.Data.Fields?.paper === "A4" ? "A4" : "Letter";
+        approvedTemplate(profileID(5))?.Data.Fields?.paper === "Letter" ? "Letter" : "A4";
     return (
       priceVersion +
       documentSelect("guestCopies", "Copies per sheet", [
@@ -3113,8 +3113,8 @@ function documentFields(kind) {
         ["2", "Two copies"],
       ]) +
       documentSelect("paper", "Paper size", [
-        ["Letter", "Letter"],
         ["A4", "A4"],
+        ["Letter", "Letter"],
       ])
     );
   }
@@ -4023,10 +4023,10 @@ function templatesPage() {
           "paper",
           "Default paper size",
           [
-            ["Letter", "Letter"],
             ["A4", "A4"],
+            ["Letter", "Letter"],
           ],
-          value("paper", "Letter"),
+          value("paper", "A4"),
         )
       : "") +
     (index === 6

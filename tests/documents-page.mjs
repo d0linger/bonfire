@@ -181,9 +181,10 @@ try {
   assert.equal(await form.locator('#doc-fields [name="donation"] option').count(), 3);
   await previewed("Donation receipt · A6 · Standard template");
   await pick("guests");
-  await previewed("Guest price list · Letter · Standard template");
-  await choose("paper", "A4");
+  // A guest price list is A4 unless Letter is chosen.
   await previewed("Guest price list · A4 · Standard template");
+  await choose("paper", "Letter");
+  await previewed("Guest price list · Letter · Standard template");
   await pick("journal");
   await previewed("Journal and supporting documents · A4 landscape · Standard template");
   assert.deepEqual(await buttons(), ["Download PDF", "Download Word"]);

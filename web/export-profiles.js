@@ -5,7 +5,7 @@ export const profiles = [
   "Donation receipt · A6",
   "Drinks price cards · 3 per page",
   "Food price cards · 7 per page",
-  "Guest price list · Letter",
+  "Guest price list",
   "Thank-you letter",
   "Cash denomination count",
   "Event financial statement",
