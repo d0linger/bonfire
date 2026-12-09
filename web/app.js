@@ -972,6 +972,11 @@ function filterChips() {
 }
 // The journal totals reuse summary(), the calculation behind the overview figures.
 function journalTable(list, editable = []) {
+  const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
+  if (journalShown.key !== key) journalShown = { key, count: journalWindow };
+  // A table that lists part of the entries says that the totals cover all of them.
+  const totalsOf =
+    list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
   const kinds = recordKinds(page, !offlineEnabled),
     all = rows().filter((r) => kinds.includes(r.Kind)).length,
     totals = summary(list),
@@ -987,7 +992,9 @@ function journalTable(list, editable = []) {
     (chips ? "" : " · no filters active") +
     "</span></p>" +
     chips +
-    '</div><div><p class="sums-caption">Totals of the entries shown</p><dl class="sums"><div><dt>Income</dt><dd>' +
+    '</div><div><p class="sums-caption">' +
+    (totalsOf || "Totals of the entries shown") +
+    '</p><dl class="sums"><div><dt>Income</dt><dd>' +
     eur(totals.receipts) +
     "</dd></div><div><dt>Expenses</dt><dd>" +
     eur(totals.paid) +
@@ -1013,8 +1020,6 @@ function journalTable(list, editable = []) {
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
-  const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
-  if (journalShown.key !== key) journalShown = { key, count: journalWindow };
   const hidden = Math.max(0, sorted.length - journalShown.count);
   return (
     basis +
@@ -1059,10 +1064,9 @@ function journalTable(list, editable = []) {
         );
       })
       .join("") +
-    '</tbody><tfoot><tr><th scope="row" colspan="4">Totals of the ' +
-    list.length +
-    (list.length === 1 ? " entry" : " entries") +
-    ' shown</th><td class="num">' +
+    '</tbody><tfoot><tr><th scope="row" colspan="4">' +
+    (totalsOf || "Totals of the " + list.length + (list.length === 1 ? " entry" : " entries") + " shown") +
+    '</th><td class="num">' +
     eur(totals.receipts) +
     '</td><td class="num">' +
     eur(totals.paid) +

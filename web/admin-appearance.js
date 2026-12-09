@@ -157,10 +157,14 @@ export async function mountAppearance(host, { api }) {
       }
       // Only the saved panel is drawn again: the other one keeps what was
       // chosen there and not saved yet.
-      form.closest(".ap-theme").outerHTML = panel(theme, themes.find(([key]) => key === theme)[1]);
+      const own = form.closest(".ap-theme");
+      // The keyboard goes on at the saved panel's button, which is replaced,
+      // unless it has moved to the other panel meanwhile.
+      const active = document.activeElement;
+      const refocus = !active || active === document.body || own.contains(active);
+      own.outerHTML = panel(theme, themes.find(([key]) => key === theme)[1]);
       status.textContent = "Saved. The sign-in page shows the new picture.";
-      // The keyboard goes on at the saved panel's button, which was replaced.
-      host.querySelector('[data-ap-form="' + theme + '"] button.primary')?.focus();
+      if (refocus) host.querySelector('[data-ap-form="' + theme + '"] button.primary')?.focus();
     } catch (err) {
       // The form keeps its choice and file for another attempt.
       status.textContent = err.message;

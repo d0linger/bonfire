@@ -47,10 +47,17 @@ try {
   assert.equal(compact((await page.locator(".sums dd").allInnerTexts())[0]), "€205,00");
   await page.getByText("The table lists 200 of 205 entries; the totals include all of them.", { exact: true }).waitFor();
   assert.equal(await more.innerText(), "Show 5 more");
+  // While the table lists part of them, the totals name all entries.
+  const caption = page.locator(".sums-caption");
+  const footer = page.locator(".journal tfoot th");
+  assert.equal(await caption.textContent(), "Totals of all 205 entries");
+  assert.equal(await footer.textContent(), "Totals of all 205 entries");
 
   await more.click();
   assert.equal(await rows.count(), total);
   assert.equal(await more.count(), 0);
+  assert.equal(await caption.textContent(), "Totals of the entries shown");
+  assert.equal(await footer.textContent(), "Totals of the 205 entries shown");
   // Focus is on the first entry added, so reading goes on where it stopped.
   assert.equal(await page.evaluate(() => document.activeElement?.closest("tr") === document.querySelectorAll(".journal tbody tr")[200]), true);
 

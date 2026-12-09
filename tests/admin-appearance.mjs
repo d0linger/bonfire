@@ -123,8 +123,8 @@ try {
   release();
   await light.locator(".ap-preview img").waitFor();
   await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
-  // The keyboard goes on at the saved panel's button.
-  await page.waitForFunction(() => document.activeElement?.matches('[data-ap-form="light"] button.primary'));
+  // The keyboard stays in the panel saved last: the late answer leaves it there.
+  await page.waitForFunction(() => document.activeElement?.matches('[data-ap-form="dark"] button.primary'));
   assert.equal(await dark.getByRole("radio", { name: "No picture" }).isChecked(), true);
   assert.equal(await dark.locator(".ap-preview img").count(), 0);
   // The late answer for the light theme left the dark one as saved after it.
@@ -158,6 +158,8 @@ try {
   await dark.locator("input[type=file]").setInputFiles({ name: "tall.png", mimeType: "image/png", buffer: await gradient(1000, 3000) });
   await dark.getByRole("button", { name: "Save", exact: true }).click();
   await dark.locator(".ap-preview img").waitFor();
+  // The keyboard goes on at the saved panel's button.
+  await page.waitForFunction(() => document.activeElement?.matches('[data-ap-form="dark"] button.primary'));
   const tall = await fetch(new URL((await call("appearance")).dark.url, url));
   const tallMeta = await sharp(Buffer.from(await tall.arrayBuffer())).metadata();
   assert.deepEqual([tallMeta.width, tallMeta.height], [1000, 3000]);

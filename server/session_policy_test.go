@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -68,6 +69,14 @@ func TestSessionDuration(t *testing.T) {
 		t.Fatalf("default: cookie %d s, session %d min, listed %v", first.MaxAge, minutes, listed())
 	}
 
+	// The tests share one database: a test stopped before its reset below
+	// must not leave the longer sign-in to the tests after it. Without a row
+	// a sign-in lasts the default 30 minutes.
+	t.Cleanup(func() {
+		if _, err := f.owner.Exec(context.Background(), "DELETE FROM session_policy WHERE minutes<>30"); err != nil {
+			t.Error(err)
+		}
+	})
 	refused(sessionPolicyChange{Minutes: 45, CurrentPassword: admin}, 422)
 	refused(sessionPolicyChange{Minutes: 240, CurrentPassword: "not the password"}, 403)
 
