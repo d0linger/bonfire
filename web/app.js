@@ -409,8 +409,10 @@ function sessionTurn(work) {
 // signInTurn sends a request whose answer may sign in. A completed sign-in has
 // replaced the session cookie, and with it a pending sign-out, which it
 // forgets within its turn: no tab sends that sign-out with the new cookie. A
-// request without an answer in time is stopped, which ends the turn and keeps
-// a late answer from setting a cookie.
+// request without an answer in time is stopped, which ends the turn. Stopped
+// before its answer arrived, it sets no cookie; stopped while its answer was
+// still being read, it keeps the pending sign-out, which then ends the new
+// session too: the browser stays signed out.
 const signInWait = 20000;
 function signInTurn(send, signedIn) {
   return sessionTurn(async () => {
