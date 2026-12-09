@@ -40,9 +40,15 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 	// The original names the organization profile its question showed. Profile
 	// changes wait for this transaction, so the profile compared is the one
 	// rendered; one changed since the question is checked and confirmed again.
+	// The lock is only tried: while a change is being saved, the profile is
+	// about to change, and waiting could block that change's transaction.
 	if selected.Organization != nil {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended('organization-profile',0))"); err != nil {
+		var free bool
+		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared(hashtextextended('organization-profile',0))").Scan(&free); err != nil {
 			return data{}, err
+		}
+		if !free {
+			return data{}, problem{http.StatusConflict, changedDocumentDetails}
 		}
 		current, _, err := installationProfile(ctx, tx)
 		if err != nil {

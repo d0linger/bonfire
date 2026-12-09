@@ -168,8 +168,10 @@ try{
  await openPage(page,"Events");await page.locator('[data-space="'+fair.ID+'"]').click();
  await page.locator('.tabs [data-page="Geldtaschen"]').click();
  await page.getByRole("button",{name:"Post income of all 2 counted wallets",exact:true}).click();
- await dialog.getByText("Red wallet · € 30,00").waitFor();
- await dialog.getByText("Gold wallet · € 25,00").waitFor();
+ // Each wallet is listed with the date of its closing count, which the posting takes.
+ const countDay=day.split("-").reverse().join("/");
+ await dialog.getByText("Red wallet · "+countDay+" · € 30,00").waitFor();
+ await dialog.getByText("Gold wallet · "+countDay+" · € 25,00").waitFor();
  await dialog.getByRole("button",{name:"Book new income of € 55,00",exact:true}).click();
  await dialog.waitFor({state:"hidden"});
  const posted=(await cashier("online?event="+fair.ID,{})).entries.filter(r=>r.Kind==="income").map(r=>[r.Data.Wallet,r.Data.Amount]).sort();

@@ -149,7 +149,11 @@ try {
   await page.locator("[name=importSheet]").selectOption("Buchungen Mai");
   await page.locator("[name=importStatus]").selectOption("review");
   await settled(page);
-  assert.deepEqual(await shown(), ["Buchungen Mai!C2", "Buchungen Mai!C6", "Buchungen Mai!D7", "Buchungen Mai!C8", "Buchungen Mai!C10"]);
+  assert.deepEqual(await shown(), ["Buchungen Mai!C2", "Buchungen Mai!C6", "Buchungen Mai!D7", "Buchungen Mai!C8"]);
+  // A formula stored without its text needs checking and is recorded by hand.
+  await page.locator("[name=importStatus]").selectOption("check");
+  await settled(page);
+  assert.deepEqual(await shown(), ["Buchungen Mai!C10"]);
   assert.match(await page.locator("#importBulk").innerText(), /Formula text unavailable · record the booking by hand/);
 
   // Counts and balances are no booking and offer no tick.

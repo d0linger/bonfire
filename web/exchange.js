@@ -395,9 +395,9 @@ export function plainName(name, fallback) {
   const clean = Array.from(String(name || "").normalize("NFC"), (c) => (c < " " || c === "\u007f" ? "_" : c))
     .join("").replace(/[<>:"/\\|?*]+/g, "_").replace(/^[\s.]+|[\s.]+$/g, "");
   const [, stem = clean, ext = ""] = /^(.*?)(\.[A-Za-z0-9]{1,8})?$/.exec(clean) || [];
-  const plain = (stem.slice(0, 100) || fallback) + ext;
-  return deviceName.test(plain) ? "_" + plain : plain;
+  return notDevice((stem.slice(0, 100) || fallback) + ext);
 }
+const notDevice = (name) => (deviceName.test(name) ? "_" + name : name);
 export async function evidence(s, rows, reports = {}, scope = {}) {
   const files = {
     "Journal.csv": new Uint8Array(await csv(rows).arrayBuffer()),
@@ -425,7 +425,7 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
         // detected type, as when it is downloaded alone, so a chosen name
         // cannot pick another program to open it.
         const own = k === "File"
-          ? evidenceName(plainName(d.Filename || d.Label, r.Kind), evidenceMime(d[k]))
+          ? notDevice(evidenceName(plainName(d.Filename || d.Label, r.Kind), evidenceMime(d[k])))
           : plainName((d.Number ? "Original-" + d.Number : d.Label) + "." + ext, r.Kind);
         const name = (number ? number + "_" : "") + own;
         const dot = name.lastIndexOf(".");

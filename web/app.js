@@ -5724,15 +5724,21 @@ function show() {
       const reload = event.ID + " " + rows().length;
       if (!late.length && closingReload !== reload && issues.some((issue) => afterObserved.includes(issue.Message))) {
         closingReload = reload;
+        const loaded = s;
         try {
-          await sync();
+          const fresh = onlineSnapshot(await workspaceRequest(event.ID, {}), loaded);
+          // A workspace chosen or loaded meanwhile is not replaced by this answer.
+          if (s === loaded && checks.isConnected) {
+            s = fresh;
+            show();
+            return;
+          }
         } catch {
-          // Drawn again from the records at hand.
+          // Drawn from the records at hand.
         }
-        if (checks.isConnected && s?.event.ID === event.ID) show();
-        return;
+        if (!checks.isConnected) return;
       }
-      checks.innerHTML = closingIssues(issues, event, events, s.role, late, writableWorkspace());
+      checks.innerHTML = closingIssues(issues, event, events, s.role, latePostings(rows(), event.Accounts), writableWorkspace());
       const verdict = article.querySelector("#closing-verdict");
       if (verdict) {
         verdict.innerHTML = closingVerdict(issues, balance);

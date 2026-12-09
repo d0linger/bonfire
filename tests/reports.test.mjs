@@ -142,11 +142,14 @@ test("the reviewer sheet lists the journal in euros and German terms, with the C
   const named = [
     row("attachment", { Date: "2042-07-08", Label: "Script", Filename: "receipt.bat", Reference: "out-1", File: btoa("%PDF-1.4 synthetic") }, "att-2"),
     row("attachment", { Date: "2042-07-08", Label: "Device", Filename: "CON.pdf", Reference: "account-1", File: btoa("%PDF-1.4 synthetic") }, "att-3"),
+    // A space the type rule trims, ahead of a device name, does not hide it.
+    row("attachment", { Date: "2042-07-08", Label: "Device", Filename: String.fromCharCode(0x85) + "AUX", Reference: "account-1", File: btoa("%PDF-1.4 synthetic") }, "att-4"),
   ];
   const renamed = unzipSync(new Uint8Array(await (await evidence(workspace, [...records, ...named], {})).arrayBuffer()));
   const paths = JSON.parse(strFromU8(renamed["manifest.json"])).dateien.map((f) => f.path);
   assert.ok(paths.includes("dateien/2_receipt.bat.pdf"), paths.join(", "));
   assert.ok(paths.includes("dateien/_CON.pdf"), paths.join(", "));
+  assert.ok(paths.includes("dateien/_AUX.pdf"), paths.join(", "));
   assert.ok(renamed["dateien/_CON.pdf"]);
   for (const [name, plain] of [["con", "_con"], ["COM1.tar.gz", "_COM1.tar.gz"], ["Lpt9 .pdf", "_Lpt9 .pdf"], ["console.pdf", "console.pdf"], ["Auxiliary.pdf", "Auxiliary.pdf"]])
     assert.equal(plainName(name, "file"), plain);
