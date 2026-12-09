@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +31,10 @@ func (s *statusSequence) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if r.Header.Get("X-Bonfire-Actor") != operatorActor {
 		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader("no actor"))}, nil
+	}
+	// Waiting for a restore reads the job history without the archive list.
+	if r.URL.Path != "/" || r.URL.RawQuery != "files=none" {
+		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader("archive list requested"))}, nil
 	}
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(raw))}, nil
 }
@@ -115,6 +121,30 @@ func TestWorkerReadyReadsTheStatus(t *testing.T) {
 		if err := workerReady([]byte(tc.status)); (err == nil) != tc.ready {
 			t.Errorf("%s: %v", tc.status, err)
 		}
+	}
+}
+
+// The health check reads one value: it answers while the archive directory
+// cannot be read, where the full status fails.
+func TestWorkerReadinessNeedsNoArchiveList(t *testing.T) {
+	b := &backupWorker{storageDir: filepath.Join(t.TempDir(), "missing"), ready: true}
+	serve := func(handler http.HandlerFunc, target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest(http.MethodGet, target, nil))
+		return w
+	}
+	if w := serve(b.status, "/"); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("the full status read a missing archive directory: %d", w.Code)
+	}
+	if w := serve(b.readiness, "/ready"); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"ready":true}` {
+		t.Fatalf("readiness answered %d %q", w.Code, w.Body.String())
+	}
+	if w := serve(b.status, "/?files=none"); w.Code != http.StatusOK || workerReady(w.Body.Bytes()) != nil {
+		t.Fatalf("the status without archives answered %d %q", w.Code, w.Body.String())
+	}
+	b.ready = false
+	if w := serve(b.readiness, "/ready"); workerReady(w.Body.Bytes()) == nil {
+		t.Fatal("a worker that has not migrated reported ready")
 	}
 }
 
