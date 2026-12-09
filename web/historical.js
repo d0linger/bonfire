@@ -21,8 +21,10 @@ const denomination = /^\s*(?:\u20ac\s*)?(?:500|200|100|50|20|10|5|2|1|0[.,](?:50
 const counting = /st\u00fcckelung|\bscheine?\b|\bm\u00fcnzen?\b|nominale/i;
 const countCaption = /^\s*(?:st\u00fcckelung|scheine?|m\u00fcnzen?|nominale)\s*:?\s*$/i;
 // A sum over other rows, whole columns or rows, or another sheet totals them;
-// a sum within its own row is a calculation.
-const sumFunction = /\b(?:SUM|SUMME|TEILERGEBNIS|SUBTOTAL)\s*\(/i;
+// a sum within its own row is a calculation. Conditional and product sums,
+// database sums and aggregates are sums too.
+const sumFunction =
+  /\b(?:SUM|SUMME|SUMIFS?|SUMMEWENNS?|SUMPRODUCT|SUMMENPRODUKT|DSUM|DBSUMME|AGGREGATE|AGGREGAT|TEILERGEBNIS|SUBTOTAL)\s*\(/i;
 const wholeRange = /!|(?<![A-Z0-9_$])\$?[A-Z]{1,3}\s*:\s*\$?[A-Z]{1,3}(?![A-Z0-9_(])|(?<![A-Z0-9_$])\$?\d+\s*:\s*\$?\d+(?![\d(])/i;
 const referencedRows = (formula) =>
   [...formula.matchAll(/(?<![A-Z0-9_.])\$?[A-Z]{1,3}\$?(\d+)(?![\d(A-Z_])/gi)].map((m) => Number(m[1]));

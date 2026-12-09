@@ -78,6 +78,14 @@ test("a historical sum is a total when it reaches beyond its own row", () => {
     ["SUM(Tabelle1[@[Netto]:[Steuer]])", false],
     ["SUM(Tabelle1[[#Data],[Netto]:[Steuer]])", true],
     ["C2+C3", false],
+    ["SUMIF(C2:C7,\">0\",C2:C7)", true],
+    ["SUMMEWENN(C2:C7;\">0\")", true],
+    ["SUMIFS(D:D,B:B,\"Fest\")", true],
+    ["SUMPRODUCT(C2:C7,D2:D7)", true],
+    ["_xlfn.AGGREGATE(9,6,C2:C7)", true],
+    ["DSUM(A1:D7,\"Betrag\",F1:F2)", true],
+    ["SUMIFS(C8:E8,B8:D8,\">0\")", false],
+    ["SUMPRODUCT(C8:E8,C8:E8)", false],
   ]) assert.equal(sumsOtherRows(formula, 8, sheet), total, formula);
   // A long name is read once, not again from each of its characters: the
   // scan stays well below a second, where it once took seconds.
