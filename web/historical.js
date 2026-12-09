@@ -38,14 +38,37 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // stay in it. A table's name is read from its first character only, so a long
 // name is not scanned again from each of its characters.
 const currentRowItem = /(?:(?<![\w.\\])[A-Z_\\][\w.]*)?(?:\[@\[[^\]]*\](?::\[[^\]]*\])?\]|\[@[^\]]*\]|\[\[#(?:This Row|Diese Zeile)\](?:,\[[^\]]*\](?::\[[^\]]*\])?)*\])/gi;
+// The text within the parentheses of the formula's sums. A factor outside
+// them, such as $J$1 in SUM(C8:E8)*$J$1, does not make a sum reach other rows.
+// The formula is read once, so nested or unclosed sums cost no second pass.
+const sumCall = new RegExp(sumFunction.source, "gi");
+const sumArguments = (formula) => {
+  const opens = new Set(Array.from(formula.matchAll(sumCall), (m) => m.index + m[0].length - 1));
+  const frames = [];
+  let depth = 0;
+  let text = "";
+  for (let i = 0; i < formula.length; i++) {
+    const c = formula[i];
+    if (c === "(") {
+      frames.push(opens.has(i));
+      if (opens.has(i)) depth++;
+    } else if (c === ")" && frames.pop()) {
+      depth--;
+      text += ",";
+      continue;
+    }
+    if (depth) text += c;
+  }
+  return text;
+};
 export const sumsOtherRows = (formula, own, sheet) => {
   const unquoted = formula.replace(/"(?:[^"]|"")*"/g, '""');
   if (!sumFunction.test(unquoted)) return false;
   if (builtReference.test(unquoted)) return true;
   const ownSheet = new RegExp("(?<![\\w.':\\]])(?:'" + literal(sheet.replaceAll("'", "''")) + "'|" + literal(sheet) + ")!", "gi");
-  const plain = unquoted.replace(ownSheet, "").replace(currentRowItem, "0");
-  if (plain.includes("[")) return true;
-  return wholeRange.test(plain) || referencedRows(plain).some((n) => n !== own);
+  const summed = sumArguments(unquoted.replace(ownSheet, "").replace(currentRowItem, "0"));
+  if (summed.includes("[")) return true;
+  return wholeRange.test(summed) || referencedRows(summed).some((n) => n !== own);
 };
 // Settlement and count sheets record how cash was counted, not bookings,
 // unless the sheet is named as the cashbook.

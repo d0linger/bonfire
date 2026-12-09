@@ -86,7 +86,21 @@ test("a historical sum is a total when it reaches beyond its own row", () => {
     ["DSUM(A1:D7,\"Betrag\",F1:F2)", true],
     ["SUMIFS(C8:E8,B8:D8,\">0\")", false],
     ["SUMPRODUCT(C8:E8,C8:E8)", false],
+    // A factor outside the sum leaves a sum within the row a calculation;
+    // what the sum itself reaches still decides.
+    ["SUMPRODUCT(C8:E8)*$J$1", false],
+    ["ROUND(SUM(C8:E8)*Kurs!B1,2)", false],
+    ["$J$1*SUM(C2:C7)", true],
+    ["SUM(C8,SUM(C2:C7))", true],
+    ["SUM(C8,MAX(C2:C7))", true],
+    ["SUM(C8:E8)*Tabelle1[Kurs]", false],
+    ["SUM(C8:E8,Tabelle1[Betrag])", true],
   ]) assert.equal(sumsOtherRows(formula, 8, sheet), total, formula);
+  // Unclosed and deeply nested sums are read in one pass.
+  const nested = "SUM(".repeat(20000) + "C8";
+  const begun = performance.now();
+  assert.equal(sumsOtherRows(nested, 8, sheet), false);
+  assert.ok(performance.now() - begun < 250, "nested sums must be read in one pass");
   // A long name is read once, not again from each of its characters: the
   // scan stays well below a second, where it once took seconds.
   const long = "SUM(" + "A".repeat(32768) + ")";
