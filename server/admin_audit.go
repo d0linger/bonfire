@@ -55,18 +55,24 @@ func logDeniedLogin(ctx context.Context, db factorExecutor, r *http.Request) err
 	return nil
 }
 
+// getOnly answers HEAD on a GET route whose GET changes state or leaves a
+// record, which a request for the headers alone must not do.
+func getOnly(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Allow", http.MethodGet)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusMethodNotAllowed)
+}
+
 func (a *app) registerAdminAudit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/audit", route(a.adminAudit))
 	mux.HandleFunc("GET /api/admin/audit/decision", route(a.adminDecision))
 	// ServeMux also matches HEAD on a GET route. Only an actual detail read
-	// should create a decision-disclosure event.
-	mux.HandleFunc("HEAD /api/admin/audit/decision", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Allow", http.MethodGet)
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-	})
+	// should create a decision-disclosure event, and only an actual check
+	// recomputes the chains and replaces the last verification.
+	mux.HandleFunc("HEAD /api/admin/audit/decision", getOnly)
 	mux.HandleFunc("POST /api/admin/audit/export", route(a.adminAudit))
 	mux.HandleFunc("GET /api/admin/audit/integrity", route(a.adminIntegrity))
+	mux.HandleFunc("HEAD /api/admin/audit/integrity", getOnly)
 	mux.HandleFunc("GET /api/admin/status", route(a.adminStatus))
 }
 

@@ -45,6 +45,12 @@ var backupTransport = &http.Transport{
 const defaultBackupUploadBytes int64 = 512 << 20
 const backupUploadWindow = 15 * time.Minute
 
+// An archive download may outlast the server's request deadlines: it gets
+// the transfer window, and its write deadline moves on while data still
+// leaves, so only a download that stalls for backupStallWindow ends early.
+const backupDownloadWindow = 2 * time.Hour
+const backupStallWindow = time.Minute
+
 func backupUploadLimit() int64 {
 	if value, err := strconv.ParseInt(os.Getenv("BONFIRE_BACKUP_UPLOAD_MAX_BYTES"), 10, 64); err == nil &&
 		value >= 36 && value <= archiveLimit+(64<<20) {
@@ -62,10 +68,42 @@ func backupUploadDeadline(w http.ResponseWriter) error {
 	return controller.SetWriteDeadline(deadline)
 }
 
+// backupDownload prepares w for an archive transfer. The read deadline must
+// move too: the server's ReadTimeout would otherwise end the request's
+// context, and with it the transfer from the worker, after 45 seconds.
+func backupDownload(w http.ResponseWriter) (io.Writer, error) {
+	until := time.Now().Add(backupDownloadWindow)
+	control := http.NewResponseController(w)
+	if err := control.SetReadDeadline(until); err != nil {
+		return nil, err
+	}
+	return downloadProgress{w, control, until}, nil
+}
+
+type downloadProgress struct {
+	w       io.Writer
+	control *http.ResponseController
+	until   time.Time
+}
+
+func (p downloadProgress) Write(b []byte) (int, error) {
+	deadline := time.Now().Add(backupStallWindow)
+	if deadline.After(p.until) {
+		deadline = p.until
+	}
+	if err := p.control.SetWriteDeadline(deadline); err != nil {
+		return 0, err
+	}
+	return p.w.Write(b)
+}
+
 func (a *app) registerBackup(mux *http.ServeMux) {
 	for _, pattern := range []string{"GET /api/admin/backup", "POST /api/admin/backup", "GET /api/admin/backup/file", "POST /api/admin/backup/upload"} {
 		mux.HandleFunc(pattern, a.proxyBackup)
 	}
+	// ServeMux also matches HEAD on a GET route. Only a download writes the
+	// download receipt, so a request for the headers alone is refused.
+	mux.HandleFunc("HEAD /api/admin/backup/file", getOnly)
 }
 
 func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +124,13 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/admin/backup")
 	if path == "" {
 		path = "/"
+	}
+	var output io.Writer = w
+	if path == "/file" {
+		if output, err = backupDownload(w); err != nil {
+			http.Error(w, "Cannot initialize backup download.", http.StatusInternalServerError)
+			return
+		}
 	}
 	var body io.Reader
 	if r.Method == "POST" {
@@ -190,7 +235,8 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(res.StatusCode)
-	if _, err := io.Copy(w, out); err != nil {
+	// The wrapper hides the body's WriteTo, so every block passes downloadProgress.
+	if _, err := io.Copy(output, struct{ io.Reader }{out}); err != nil {
 		panic(http.ErrAbortHandler)
 	}
 }
