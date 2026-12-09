@@ -3,13 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -138,6 +141,52 @@ func TestSessionDuration(t *testing.T) {
 	f.atomic(a.changeSessionPolicy, "/api/admin/session-policy", sessionPolicyChange{Minutes: defaultSessionMinutes, CurrentPassword: admin})
 	if _, minutes := signIn(); minutes != 30 || f.value("SELECT count(*)::text FROM audit WHERE action='Sitzungsdauer geändert' AND subject='240 → 30 min'") != "1" {
 		t.Fatalf("The default is not back: %d min", minutes)
+	}
+
+	// An administrator with a second factor also confirms the change with a
+	// code: without one, or with a wrong one, the duration stays.
+	previous := f.value("SELECT coalesce(otp_secret,'') FROM users WHERE name='leitung'")
+	seed := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("synthetic-policy-factor"))
+	sealed, err := a.totp.seal("leitung", "active", seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, step := range []struct {
+			sql  string
+			args []any
+		}{
+			{"UPDATE users SET otp_secret=NULLIF($1,''),otp_last=-1 WHERE name='leitung'", []any{previous}},
+			{"DELETE FROM otp_failures WHERE identity=$1", []any{otpBudgetKey("leitung", sealed)}},
+		} {
+			if _, err := f.owner.Exec(context.Background(), step.sql, step.args...); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	f.value("UPDATE users SET otp_secret=$1,otp_last=-1 WHERE name='leitung' RETURNING name", sealed)
+	now := time.Now().Unix() / 30
+	wrong := ""
+	for candidate := 0; wrong == ""; candidate++ {
+		wrong = fmt.Sprintf("%06d", candidate)
+		for step := now - 2; step <= now+3; step++ {
+			if syntheticTOTP(seed, step) == wrong {
+				wrong = ""
+			}
+		}
+	}
+	for _, code := range []string{"", wrong} {
+		_, err := f.request(t.Context(), a.changeSessionPolicy, "/api/admin/session-policy", sessionPolicyChange{Minutes: 60, CurrentPassword: admin, Code: code})
+		var p problem
+		if !errors.As(err, &p) || p.code != 403 || listed() != 30 {
+			t.Fatalf("code %q: expected 403 and 30 minutes, got %v and %v", code, err, listed())
+		}
+	}
+	// A plain request: the factor's attempt record is kept outside the
+	// change's transaction, so the interruption check of atomic does not apply.
+	saved, err = f.request(t.Context(), a.changeSessionPolicy, "/api/admin/session-policy", sessionPolicyChange{Minutes: 60, CurrentPassword: admin, Code: syntheticTOTP(seed, now)})
+	if err != nil || saved.(map[string]int)["sessionMinutes"] != 60 || listed() != 60 {
+		t.Fatalf("Not saved with a valid code: %v, %v", saved, err)
 	}
 
 	// Only an administrator chooses the duration.
