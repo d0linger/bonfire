@@ -26,9 +26,10 @@ const profileRows = ` FROM entries p
  LIMIT 1`
 
 // overtakenProfileChange is refused: the changes rank by when their
-// transactions started, so a change that started first but is committed after
-// one saved meanwhile in another workspace would not count although it is the
-// last. Profile changes take turns, and such a change is saved again.
+// transactions started, so a change that started first, or at the same moment,
+// but is committed after one saved meanwhile in another workspace would not
+// count although it is the last. Profile changes take turns, and such a change
+// is saved again.
 const overtakenProfileChange = "The organization profile was changed in another workspace meanwhile. Reload and save it again."
 
 func profileChangeInTurn(ctx context.Context, tx pgx.Tx, event string) error {
@@ -37,9 +38,9 @@ func profileChangeInTurn(ctx context.Context, tx pgx.Tx, event string) error {
 	}
 	var overtaken bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM operations o
-	  WHERE o.event<>$1 AND o.target='organization' AND o.kind='organization' AND o.outcome='Übernommen' AND o.recorded_at>now())
+	  WHERE o.event<>$1 AND o.target='organization' AND o.kind='organization' AND o.outcome='Übernommen' AND o.recorded_at>=now())
 	 OR EXISTS(SELECT 1 FROM operations o JOIN audit a ON a.event=o.event AND a.subject=o.id::text AND a.action LIKE 'übernehmen:%'
-	  WHERE o.event<>$1 AND o.target='organization' AND o.kind='organization' AND o.outcome='Geklärt' AND a.at>now())`, event).Scan(&overtaken); err != nil {
+	  WHERE o.event<>$1 AND o.target='organization' AND o.kind='organization' AND o.outcome='Geklärt' AND a.at>=now())`, event).Scan(&overtaken); err != nil {
 		return err
 	}
 	if overtaken {

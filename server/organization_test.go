@@ -126,4 +126,20 @@ func (f *transactionFixture) checkInstallationProfile(year, day string) {
 	if got := f.value("SELECT data->>'Label' FROM entries WHERE event=$1 AND kind='organization' ORDER BY revision DESC LIMIT 1", first); got != "Third brigade" {
 		t.Fatalf("the refused profile change was stored: %q", got)
 	}
+
+	// Adopting a conflict over the profile is such a change too.
+	firstDevice := f.value("SELECT device::text FROM operations WHERE event=$1 AND kind='organization' LIMIT 1", first)
+	pending := uuid()
+	if _, err := f.owner.Exec(t.Context(), `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome,recorded_at)
+		VALUES($1,$2,$3,902,$4,'organization',0,'organization',$5,'Konflikt',now()-interval '1 hour')`,
+		pending, first, firstDevice, hash(pending), late.Data); err != nil {
+		t.Fatal(err)
+	}
+	adopt := request{Resolve: pending, Choice: "übernehmen", Reason: "Synthetic late decision", Last: 2}
+	if _, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+first, adopt); !errors.As(err, &refused) || refused.code != 409 || refused.message != overtakenProfileChange {
+		t.Fatalf("an adoption overtaken elsewhere was saved: %v", err)
+	}
+	if got := f.value("SELECT outcome FROM operations WHERE id=$1", pending); got != "Konflikt" {
+		t.Fatalf("the refused adoption resolved the conflict: %q", got)
+	}
 }

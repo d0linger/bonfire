@@ -593,9 +593,9 @@ async function importRows(list, account, reason) {
     }
   }
   const have = new Set(rows().map((x) => x.ID)),
-    done = list.filter(({ r }) => have.has(importTarget(r))).length;
-  importReport = done + " of " + list.length + " rows imported." +
-    (done < list.length ? " The others were refused, for example because another workspace already holds them; review them one by one." : "");
+    left = list.filter(({ r }) => !have.has(importTarget(r))).map(({ r }) => importPlace(r));
+  importReport = list.length - left.length + " of " + list.length + " rows imported." +
+    (left.length ? " Refused, for example because another workspace already holds them: " + verbatim(left.join(", ")) + ". Review them one by one." : "");
 }
 async function sync(extra = {}) {
   if (!offlineEnabled) {

@@ -2192,7 +2192,7 @@
   "Prefilled from the closing counts; confirmed before: {}. Check it against the cash before saving.": "Aus den Endzählungen vorbelegt; bisher bestätigt: {}. Vor dem Speichern mit dem Bargeld abgleichen.",
   "{} no booking": "{} keine Buchung",
   "{} of {} rows imported.": "{} von {} Zeilen übernommen.",
-  "{} of {} rows imported. The others were refused, for example because another workspace already holds them; review them one by one.": "{} von {} Zeilen übernommen. Die übrigen wurden abgelehnt, etwa weil ein anderer Arbeitsbereich sie schon enthält; bitte einzeln prüfen.",
+  "{} of {} rows imported. Refused, for example because another workspace already holds them: {}. Review them one by one.": "{} von {} Zeilen übernommen. Abgelehnt, etwa weil ein anderer Arbeitsbereich sie schon enthält: {}. Bitte einzeln prüfen.",
   "{} to review": "{} zu prüfen",
   "All rows": "Alle Zeilen",
   "All sheets": "Alle Blätter",
