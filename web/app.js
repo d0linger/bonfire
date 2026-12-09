@@ -410,7 +410,8 @@ function finishSignOut(requested = false) {
         body: "{}",
         signal: stop.signal,
       });
-      if (!response.ok) return false;
+      // Only the server's own answer counts, not a page of a proxy or portal.
+      if (!response.ok || (await response.json()) !== true) return false;
       clearWalletBatches();
       forgetSignOut();
       return true;
