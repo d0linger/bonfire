@@ -305,6 +305,7 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	h.Due = !next.After(now)
 	return h
 }
+
 // readiness answers the health check with one value, whatever the size of
 // the archive list or the state of the storage.
 func (b *backupWorker) readiness(w http.ResponseWriter, _ *http.Request) {
