@@ -100,7 +100,7 @@ Unter **Verwaltung → Benutzer** wählt ein Admin die Rolle und die freigegeben
 
 Alle drei Rollen verwalten ihr eigenes Passwort, MFA, Passkeys und ihre Sitzungen unter **Konto und Sicherheit**. Bei der Aktualisierung übernimmt BONFIRE bestehende Konten und Zuweisungen. **Leitung** wird **Admin**, **Kassa** wird **Write** und **Prüfung** wird **Read**. Abschlüsse und Ausnahmeentscheidungen bei Gerätevorfällen geben Admin- und Write-Konten frei. Zwischen Buchen und Freigeben trennen diese beiden Rollen nicht: Wer ein Vier-Augen-Prinzip braucht, regelt es organisatorisch. Der bisherige Anmeldename bleibt gültig.
 
-Die Sicherungen umfassen den gesamten Serverbestand mit seinen Geschäftsjahren. Eine Restore-Probe läuft in einer getrennten Datenbank. Die [Anleitung für Backup und Wiederherstellung](docs/VERWALTUNG-BACKUP.md) beschreibt Verschlüsselung, Schlüsselverwahrung und S3-Konfiguration. Die [Anleitung für Audit und Systemstatus](docs/VERWALTUNG-AUDIT.md) erklärt Filter, Rechte und Integritätsprüfungen.
+Die Sicherungen umfassen den gesamten Serverbestand mit seinen Geschäftsjahren. Eine Restore-Probe läuft in einer getrennten Datenbank. Die [Anleitung für Backup und Wiederherstellung](docs/VERWALTUNG-BACKUP.md) beschreibt Verschlüsselung, Schlüsselverwahrung und S3-Konfiguration. Die [Anleitung für Audit und Systemstatus](docs/VERWALTUNG-AUDIT.md) erklärt Filter, Rechte und Integritätsprüfungen. Das öffentliche Bild hinter der Anmeldekarte wählt **Admin** unter **Verwaltung → Erscheinungsbild** ([Anleitung](docs/VERWALTUNG-ANMELDEBILD.md)).
 
 Für einen vollständigen S3-Probelauf mit einem lokalen S3-kompatiblen Dienst und einem eigenen Test-Bucket `./ops/accept-s3.ps1` ausführen.
 

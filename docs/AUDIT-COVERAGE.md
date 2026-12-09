@@ -44,6 +44,7 @@ Each table listed below has a row trigger for inserts, updates and deletes. A si
 | Documents, printing, donation reports and reporting steps | `template_library`, `originals`, `print_log`, `donation_reports`, `donation_report_steps` |
 | Accounts, access grants, credentials, sessions and devices | `users`, `grants_event`, `passkeys`, `recovery_codes`, `sessions`, `devices` |
 | Backup jobs | `backup_history`. The filesystem-backed backup schedule has a separate durable delivery record. |
+| Sign-in pictures | `sign_in_pictures`, plus the event "Anmeldebild geändert" that names the start of an uploaded picture's SHA-256. The picture bytes in `sign_in_picture_files` stay out of the journal; the registry test lists that table as excluded. |
 
 Migration 039 adds `decision_evidence` for administrator-reviewed explanations. Each explanation is stored with its semantic audit event in the same transaction. An expanded audit event can retrieve the explanation through a separate administrator-only request. The general audit feed and CSV omit its contents.
 

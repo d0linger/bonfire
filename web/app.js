@@ -10,6 +10,7 @@ import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
 import { mountBackup } from "./admin-backup.js";
+import { loadBackdrop, mountAppearance } from "./admin-appearance.js";
 import { mountUsers, mountPasswordChange } from "./admin-users.js";
 import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
 import contracts from "./contracts.json" with { type: "json" };
@@ -5360,6 +5361,7 @@ const adminViews = {
   Backup: mountBackup,
   "Audit-Log": mountAudit,
   Systemstatus: mountStatus,
+  Erscheinungsbild: mountAppearance,
 };
 let adminSearch = "",
   passwordTicket = "";
@@ -5448,7 +5450,10 @@ function show() {
   rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
-  if (!s && !logged) closeMenu();
+  if (!s && !logged) {
+    closeMenu();
+    if (!offlineEnabled) loadBackdrop(api);
+  }
   notice.textContent = "";
   state.textContent = "";
   shell();

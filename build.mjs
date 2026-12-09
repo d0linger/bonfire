@@ -127,6 +127,10 @@ const staticFiles = [
 ];
 for (const file of staticFiles)
   await copyFile("web/" + file, "dist/" + file);
+// The built-in pictures behind the sign-in card.
+await mkdir("dist/backdrops", { recursive: true });
+for (const file of (await readdir("web/backdrops")).filter((name) => name.endsWith(".webp")))
+  await copyFile("web/backdrops/" + file, "dist/backdrops/" + file);
 const styles = [
   "app.css",
   ...(await readdir("web"))

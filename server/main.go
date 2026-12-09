@@ -787,6 +787,7 @@ func main() {
 	a.registerAccountSecurity(mux)
 	a.registerPasskeys(mux)
 	a.registerAdminAudit(mux)
+	a.registerAppearance(mux)
 	mux.HandleFunc("POST /api/donation-reports", route(a.donationReports))
 	mux.HandleFunc("POST /api/login", route(a.login))
 	mux.HandleFunc("POST /api/logout", route(a.logout))

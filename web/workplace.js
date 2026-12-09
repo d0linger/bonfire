@@ -34,6 +34,7 @@ import {
   ArrowUp,
   TriangleAlert,
   ArrowLeftRight,
+  Image,
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
@@ -88,6 +89,7 @@ const shapes = {
   ArrowUp,
   TriangleAlert,
   ArrowLeftRight,
+  Image,
 };
 export function icon(name) {
   return (
@@ -191,6 +193,7 @@ export const consolePages = [
   ["Benutzer", "Users"],
   ["Audit-Log", "FileText"],
   ["Systemstatus", "Activity"],
+  ["Erscheinungsbild", "Image"],
 ];
 // Admin and Write keep the books of every workspace; users, backups, the
 // system status and the protected reasons of decisions stay with Admin.
@@ -215,7 +218,7 @@ export const sectionOf = (p) =>
             ? "Dokumente"
             : p;
 export const titleOf = (p) =>
-  ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Benutzer: "Users", Systemstatus: "System status",
+  ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
     "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security"}[p] ||
     modules.find(([k]) => k === sectionOf(p))?.[1] || p);
 export const route = (p, t, css = "secondary", ico = "") =>
@@ -271,7 +274,7 @@ export function navigation(
               (key === page ? ' aria-current="page"' : "") +
               ">" +
               icon(glyph) +
-              ({Verwaltung: "Organization", Benutzer: "Users", Feuerwehrkonten: "Fire brigade accounts", "Audit-Log": "Audit log", Systemstatus: "System status"}[key] || key) +
+              ({Verwaltung: "Organization", Benutzer: "Users", Feuerwehrkonten: "Fire brigade accounts", "Audit-Log": "Audit log", Systemstatus: "System status", Erscheinungsbild: "Appearance"}[key] || key) +
               "</button>",
           )
           .join("") +

@@ -245,6 +245,7 @@ diagnostics.
 | [Operations](docs/BETRIEB.md) | Roles, backup checks and day-to-day operation |
 | [Backup and restore](docs/VERWALTUNG-BACKUP.md) | Encryption, key custody and S3 |
 | [Audit and monitoring](docs/VERWALTUNG-AUDIT.md) | Filters, permissions and integrity checks |
+| [Sign-in picture](docs/VERWALTUNG-ANMELDEBILD.md) | The public picture behind the sign-in card |
 | [Independent backup verification](docs/OPERATOR-RECOVERY.md) | Operator backups and separate custody of recovery keys |
 
 Most operator guides are in German, as is the
