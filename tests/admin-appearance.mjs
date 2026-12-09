@@ -120,7 +120,12 @@ try {
   assert.deepEqual(problems, []);
 } finally {
   await browser.close();
-  for (const theme of ["light", "dark"]) await call("admin/appearance", { theme, choice: "linie" });
+  // Each theme is reset on its own, and a failed reset must not hide the test's own error;
+  // the check below still fails the run when a reset did not take.
+  for (const theme of ["light", "dark"])
+    await call("admin/appearance", { theme, choice: "linie" }).catch((err) => console.error(`Reset of ${theme} failed: ${err.message}`));
 }
-assert.equal((await call("appearance")).light.choice, "linie");
+const reset = await call("appearance");
+assert.equal(reset.light.choice, "linie");
+assert.equal(reset.dark.choice, "linie");
 console.log("PASS sign-in pictures: built-in default, own picture re-encoded and served, no picture, public view");
