@@ -2189,5 +2189,9 @@
   "Thank you for your support at {}. Your donation supports the work of our fire brigade.": "Vielen Dank für Ihre Unterstützung bei {}. Ihre Spende unterstützt die Arbeit unserer Feuerwehr.",
   "Local file, upload pending": "Lokale Datei, Hochladen ausstehend",
   "Available locally": "Lokal vorhanden",
-  "Metadata available, file pending": "Angaben vorhanden, Datei ausstehend"
+  "Metadata available, file pending": "Angaben vorhanden, Datei ausstehend",
+  "Confirm the observed balance again": "Istbestand neu bestätigen",
+  "Postings after the observed balance:": "Buchungen nach dem Istbestand:",
+  "Prefilled from the closing counts. Check it against the cash before saving.": "Aus den Endzählungen vorbelegt. Vor dem Speichern mit dem Bargeld abgleichen.",
+  "The closing counts found {}.": "Die Endzählungen ergaben {}."
 }

@@ -6,7 +6,8 @@ import schemas from "../web/variants.json" with { type: "json" };
 import { closure, exportContext, invoiceReference } from "../web/context.js";
 import { denominationNeeds, eur, summary } from "../web/domain.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
-import { closingChecklist, closingVerdict } from "../web/closing.js";
+import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.js";
+import { closingCountTotal, latePostings } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { tablesFor } from "../web/layouts.js";
@@ -440,4 +441,33 @@ test("the wallet table names wallets whose closing count is missing while others
   );
   assert.doesNotMatch(walletTable([wallet("a"), wallet("b")]), /Closing count pending/);
   assert.doesNotMatch(walletTable([wallet("a"), wallet("b"), closing("a"), closing("b")]), /Closing count pending/);
+});
+
+test("the closing check names each posting after the observed balance and offers to confirm it again", () => {
+  const end = "2042-06-14", later = "2042-06-16";
+  const records = [
+    row("opening", { Date: "2042-06-13", Label: "Opening cash", Amount: 10000, BalanceOrder: "1" }),
+    row("income", { Date: end, Label: "Ticket sales", Amount: 50000, BalanceOrder: "2" }, "in-1"),
+    row("count", { Date: end, Phase: "Ende", Wallet: "w-1", Amount: 40000 }, "count-1"),
+    row("count", { Date: end, Phase: "Ende", Wallet: "w-2", Amount: 20000 }, "count-2"),
+    row("actual", { Date: end, Label: "Observed cash", Amount: 60000, BalanceOrder: "3" }),
+    row("fee", { Date: later, Label: "Card fee", Amount: 350, BalanceOrder: "4" }, "fee-1"),
+  ];
+  assert.equal(closingCountTotal(records), 60000, "the suggestion is the sum of the closing counts");
+  const late = latePostings(records, false);
+  assert.deepEqual(late.map((l) => l.row.ID), ["fee-1"]);
+  assert.equal(late[0].actual.ID, "actual");
+  const issue = { Area: "balances", Message: "Confirm the observed balance again after the final posting." };
+  const shown = closingIssues([issue], { General: false }, [], "Write", late, true);
+  assert.match(shown, /16\/06\/2042/);
+  assert.match(shown, /Card fee/);
+  assert.match(shown, /3\.50|3,50/);
+  assert.match(shown, /data-act="reconfirmActual"/);
+  assert.doesNotMatch(closingIssues([issue], { General: false }, [], "Read", late, false), /reconfirmActual/);
+  // Once confirmed after the fee, nothing is late any more.
+  const confirmed = records.map((r) => (r.Kind === "actual" ? row("actual", { ...r.Data, Date: later, BalanceOrder: "5" }) : r));
+  assert.deepEqual(latePostings(confirmed, false), []);
+  // A posting recorded after the confirmation is late even when dated before it.
+  const backdated = [...confirmed, row("expense", { Date: end, Label: "Cups", Amount: 500, BalanceOrder: "6" }, "out-1")];
+  assert.deepEqual(latePostings(backdated, false).map((l) => l.row.ID), ["out-1"]);
 });

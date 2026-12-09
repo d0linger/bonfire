@@ -85,6 +85,8 @@ import {
   eur,
   summary,
   eventResultRows,
+  closingCountTotal,
+  latePostings,
 } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -2312,8 +2314,21 @@ function openRecord(trigger, item = null) {
       addYearCarryChoice(entryDialog.querySelector("#record"));
     fields.amount.focus();
   }
+  if (!item && kind === "actual") suggestActual(record);
   recordBaseline = recordValues(record);
 }
+// A new observed balance starts from what the closing counts found. It is a
+// suggestion only: the person checks it against the cash and saves it.
+function suggestActual(form) {
+  const counted = s.event.Accounts ? null : closingCountTotal(rows());
+  if (counted == null || !form.elements.amount || form.elements.amount.value) return;
+  form.elements.amount.value = amountInput(counted);
+  form.elements.amount.insertAdjacentHTML(
+    "afterend",
+    '<small class="field-hint">Prefilled from the closing counts. Check it against the cash before saving.</small>',
+  );
+}
+const amountInput = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(2, "0");
 
 async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
@@ -5380,7 +5395,7 @@ function show() {
     const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
     api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(issues => {
       if (!checks.isConnected) return;
-      checks.innerHTML = closingIssues(issues, event, events, s.role);
+      checks.innerHTML = closingIssues(issues, event, events, s.role, latePostings(rows(), event.Accounts), writableWorkspace());
       const verdict = article.querySelector("#closing-verdict");
       if (verdict) {
         verdict.innerHTML = closingVerdict(issues, balance);
@@ -6613,6 +6628,7 @@ document.addEventListener("change", (e) => {
           ![...input.options].some((option) => !option.disabled && option.value === value)) continue;
       input.value = value;
     }
+    if (kind === "actual") suggestActual(current);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
   }
@@ -7290,6 +7306,30 @@ document.addEventListener("click", (e) => {
           article
         ).focus();
         return;
+      case "reconfirmActual": {
+        // The observed balance is confirmed again, dated no earlier than the
+        // last posting it has to cover. Its amount stays the confirmed one.
+        const late = latePostings(rows(), s.event.Accounts);
+        const observed = late[0]?.actual;
+        if (!observed || !writableWorkspace()) return;
+        kind = "actual";
+        openRecord(article.querySelector('[data-act="focusEntry"]'), observed);
+        const form = entryDialog.querySelector("#record");
+        if (!form) return;
+        const last = late
+          .filter((l) => l.actual === observed)
+          .map((l) => l.row.Data.Date)
+          .sort()
+          .at(-1);
+        if (last && last > form.elements.Date.value) form.elements.Date.value = last;
+        const counted = s.event.Accounts ? null : closingCountTotal(rows());
+        if (counted != null && counted !== observed.Data.Amount)
+          form.elements.amount.insertAdjacentHTML(
+            "afterend",
+            '<small class="field-hint">The closing counts found ' + esc(eur(counted)) + ".</small>",
+          );
+        return;
+      }
       case "focusEntry":
         // The organization profile is one record: the button changes it.
         openRecord(

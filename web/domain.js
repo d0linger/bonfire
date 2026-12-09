@@ -335,6 +335,47 @@ export function counted(rows, wallet) {
   }
   return total;
 }
+// The cash the closing counts found: the count of all wallets, or the sum of
+// each wallet's closing count. Unknown while no closing count is recorded.
+export function closingCountTotal(rows) {
+  const pooled = poolCount(rows, "Ende");
+  if (pooled) return pooled.Data.Amount ?? null;
+  const ends = rows.filter(
+    (r) => r.Kind === "count" && r.Data.Phase === "Ende" && r.Data.Wallet && r.Data.Amount != null,
+  );
+  return ends.length ? ends.reduce((n, r) => n + r.Data.Amount, 0) : null;
+}
+const raising = ["opening", "income", "payment", "donation", "presale", "card", "deposit"];
+const lowering = ["expense", "reimbursement", "fee", "deposit-return", "refund"];
+const moving = ["transfer", "return", "skim", "supply", "payout", "cashback"];
+// The postings an observed balance no longer covers: dated after it, or
+// recorded after it was confirmed. The server refuses to close while there are
+// any, with the same rule; the observed balance is then confirmed again.
+export function latePostings(rows, accounts) {
+  const order = (v) => Number(v.BalanceOrder) || 0;
+  const actual = new Map();
+  for (const r of rows)
+    if (r.Kind === "actual" && r.Data.Amount != null) actual.set(accounts ? r.Data.Account : "", r);
+  const late = [];
+  for (const r of rows) {
+    const v = r.Data;
+    if (v.Amount == null) continue;
+    const keys = raising.includes(r.Kind) || lowering.includes(r.Kind)
+      ? [accounts ? v.Account : ""]
+      : accounts && moving.includes(r.Kind)
+        ? [v.Account, v.To]
+        : [];
+    for (const key of keys) {
+      const observed = actual.get(key);
+      if (!observed || order(observed.Data) <= 0) continue;
+      if (v.Date > observed.Data.Date || order(v) <= 0 || order(v) >= order(observed.Data)) {
+        late.push({ row: r, actual: observed });
+        break;
+      }
+    }
+  }
+  return late.sort((a, b) => (a.row.Data.Date || "").localeCompare(b.row.Data.Date || ""));
+}
 export function poolCount(rows, phase) {
   return rows.find(
     (r) =>
