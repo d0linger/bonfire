@@ -93,8 +93,9 @@ func TestSessionDuration(t *testing.T) {
 	}
 
 	// A new password replaces the session's token; the new cookie lasts as
-	// long as the session, not the default 30 minutes. The tests share one
-	// database, so this account of its own changes its password, not leitung.
+	// long as the session has left: neither the default 30 minutes nor a
+	// fresh 240. The tests share one database, so this account of its own
+	// changes its password, not leitung.
 	owner, password := "session-owner-"+uuid(), "synthetic session passphrase"
 	digest, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	if err != nil {
@@ -102,7 +103,7 @@ func TestSessionDuration(t *testing.T) {
 	}
 	session := &http.Cookie{Name: "bonfire_session", Value: secret()}
 	f.value("INSERT INTO users(name,password,role) VALUES($1,$2,'Write') RETURNING name", owner, string(digest))
-	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '240 minutes') RETURNING username", hash(session.Value), owner)
+	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '120 minutes') RETURNING username", hash(session.Value), owner)
 	raw, err := json.Marshal(accountCommand{Action: "password", Password: password, NewPassword: "synthetic replacement passphrase"})
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +120,7 @@ func TestSessionDuration(t *testing.T) {
 			rotated = c
 		}
 	}
-	if rotated == nil || rotated.MaxAge < 239*60 || rotated.MaxAge > 240*60 || left(t, f, rotated.Value) != 240 {
+	if rotated == nil || rotated.MaxAge < 119*60 || rotated.MaxAge > 120*60 || left(t, f, rotated.Value) != 120 {
 		t.Fatalf("The replaced token does not keep the session's end: %+v", rotated)
 	}
 
