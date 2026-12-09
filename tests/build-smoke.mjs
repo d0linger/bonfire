@@ -76,6 +76,12 @@ assert.ok(shell.includes("/third-party-notices.txt"), "Uncached third-party noti
 const notices = await readFile(new URL("third-party-notices.txt", dist), "utf8");
 for (const holder of ["Andrew Dillon", "2016 Dolan", "2012 Niklas von Hertzen", "2009 Kazuhiko Arase", "Feross Aboukhadijeh", "Permission is hereby granted"])
   assert.ok(notices.includes(holder), `The third-party notices lack ${holder}`);
+// So are the notices that prebuilt packages carry inside them, which esbuild
+// keeps at the end of each script.
+for (const script of ["app.js", "export.js", "word-renderer.js"]) {
+  const kept = (await readFile(new URL(script, dist), "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
+  assert.ok(kept && notices.includes(kept.trim()), `The third-party notices lack those kept in ${script}`);
+}
 for (const script of scripts.filter((file) => file !== "sw.js")) {
   assert.ok(shell.includes("/" + script.replaceAll("\\", "/")), `Uncached script ${script}`);
 }

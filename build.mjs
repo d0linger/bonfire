@@ -243,7 +243,14 @@ for (const root of [...shipped].sort()) {
   if (!texts.length || texts.some((text) => !text.trim())) throw Error("Missing third-party notice for " + pkg.name);
   notices.set(pkg.name + "@" + pkg.version, pkg.name + " " + pkg.version + " (" + pkg.license + ")\n\n" + texts.join("\n\n").trim());
 }
-await writeFile("dist/third-party-notices.txt", [...notices.values()].join("\n\n--------------------\n\n") + "\n");
+// Prebuilt packages such as docx also carry code of others with its own
+// notices. esbuild keeps those at the end of each script; they travel here too.
+const kept = [];
+for (const script of ["dist/app.js", "dist/export.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
+  const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
+  if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
+}
+await writeFile("dist/third-party-notices.txt", [...notices.values(), ...kept].join("\n\n--------------------\n\n") + "\n");
 const files = [...staticFiles, ...iconSizes.map((n) => "icon-" + n + ".png"),
   "app.css", "app.js", "export.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
   "ibm-plex-sans-license.txt", "third-party-notices.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
