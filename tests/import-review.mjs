@@ -44,8 +44,9 @@ const workbook = Buffer.from(zipSync({
   ])),
   "xl/worksheets/sheet3.xml": strToU8(sheet([head, [text("A2", "04.05."), text("B2", "Practice note " + tag), num("C2", 1)]])),
   // A sale of leftover stock or from stock is no balance, coins bought are no
-  // count, a sum within its own row is no total, and a few counted notes on a
-  // sheet named as the cashbook leave its bookings to review.
+  // count, a sum within its own row is no total while a sum over a whole column
+  // is, and a few counted notes on a sheet named as the cashbook leave its
+  // bookings to review.
   "xl/worksheets/sheet4.xml": strToU8(sheet([
     head,
     [text("A2", "06.05."), text("B2", "Verkauf Restbestand"), num("C2", 5)],
@@ -55,6 +56,7 @@ const workbook = Buffer.from(zipSync({
     [text("A6", "07.05."), text("B6", "Verkauf aus Bestand"), num("C6", 4)],
     [text("A7", "08.05."), text("B7", "Kauf Münzen für Tombola"), '<c r="C7"/>', num("D7", 3)],
     [text("A8", "09.05."), text("B8", "Ticketverkauf"), formula("C8", "SUM(2,3)", "5")],
+    [text("A9", "10.05."), text("B9", "Veranstaltungen"), formula("C9", "SUM(Kassabuch!C:C)", "20")],
   ])),
 }));
 
@@ -150,12 +152,12 @@ try {
   await page.locator("[name=importStatus]").selectOption("none");
   await settled(page);
   assert.deepEqual((await shown()).sort(),
-    ["Buchungen Mai!C3", "Buchungen Mai!C4", "Buchungen Mai!C5", "Kassabuch!C5", "Zählung!B2", "Zählung!C2"]);
+    ["Buchungen Mai!C3", "Buchungen Mai!C4", "Buchungen Mai!C5", "Buchungen Mai!C9", "Kassabuch!C5", "Zählung!B2", "Zählung!C2"]);
   assert.equal(await page.locator('#importBulk [name="pick"]').count(), 0);
 
   // Reviewing the same file again shows what was imported and skipped.
   await review();
-  assert.match(await page.locator("article").innerText(), /3 imported · 1 skipped · 6 no booking/);
+  assert.match(await page.locator("article").innerText(), /3 imported · 1 skipped · 7 no booking/);
 
   const entries = (await call("online?event=" + ledger.ID, {})).entries;
   const imports = entries.filter((r) => r.ID.startsWith("import:")).map((r) => [r.Kind, r.Data.Amount, r.Data.Fields.cell]).sort();

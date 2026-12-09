@@ -20,10 +20,14 @@ const summarising = /summe|ergebnis|\u00fcbertrag|gesamt|saldo|\b(?:kassen|kassa
 const denomination = /^\s*(?:\u20ac\s*)?(?:500|200|100|50|20|10|5|2|1|0[.,](?:50|20|10|05|02|01))(?:[.,]00)?\s*(?:\u20ac|eur|euro|cent|ct)?\s*$/i;
 const counting = /st\u00fcckelung|\bscheine?\b|\bm\u00fcnzen?\b|nominale/i;
 const countCaption = /^\s*(?:st\u00fcckelung|scheine?|m\u00fcnzen?|nominale)\s*:?\s*$/i;
-// A sum over other rows totals them; a sum within its own row is a calculation.
+// A sum over other rows, whole columns or rows, or another sheet totals them;
+// a sum within its own row is a calculation.
 const sumFunction = /\b(?:SUM|SUMME|TEILERGEBNIS|SUBTOTAL)\s*\(/i;
+const wholeRange = /!|(?<![A-Z0-9_$])\$?[A-Z]{1,3}\s*:\s*\$?[A-Z]{1,3}(?![A-Z0-9_(])|(?<![A-Z0-9_$])\$?\d+\s*:\s*\$?\d+(?![\d(])/i;
 const referencedRows = (formula) =>
   [...formula.matchAll(/(?<![A-Z0-9_.])\$?[A-Z]{1,3}\$?(\d+)(?![\d(A-Z_])/gi)].map((m) => Number(m[1]));
+const sumsOtherRows = (formula, own) =>
+  sumFunction.test(formula) && (wholeRange.test(formula) || referencedRows(formula).some((n) => n !== own));
 // Settlement and count sheets record how cash was counted, not bookings,
 // unless the sheet is named as the cashbook.
 const cashbookSheet = (name) => /journal|kassabuch|kassenbuch|buchungen/i.test(name);
@@ -253,8 +257,7 @@ export async function historyPreview(file, role, year) {
         const signed = sourceCents(c.value),
           amount = signed === null ? null : Math.abs(signed);
         const check = c.formula !== null ? simpleSum(c.formula, byRef) : null;
-        const total = c.formula !== null && (check !== null || (sumFunction.test(c.formula) &&
-          referencedRows(c.formula).some((n) => n !== row.number)));
+        const total = c.formula !== null && (check !== null || sumsOtherRows(c.formula, row.number));
         const aggregate = total || summarising.test(label) || summarising.test(heading);
         const noBooking = aggregate || counted;
         const mismatch = check !== null && signed !== null && check !== signed;
