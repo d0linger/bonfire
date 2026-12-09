@@ -131,6 +131,21 @@ export function totalPieces(p) {
 }
 export function visible(s) {
   const m = new Map(s.entries.map((r) => [r.ID, r]));
+  // The organization profile is the installation's: the server sends the one
+  // saved last, in whichever workspace. This workspace's own profile keeps its
+  // revision, on which a change made here is based; Version names the profile
+  // shown, so a change in another workspace counts as a change too.
+  if (s.organization) {
+    const own = m.get("organization");
+    m.set("organization", {
+      ID: "organization",
+      Kind: "organization",
+      Revision: own?.Revision || 0,
+      Device: own?.Device,
+      Version: s.organizationVersion,
+      Data: s.organization,
+    });
+  }
   for (const o of s.ops) {
     if (o.Kind === "attachment-file") {
       const record = m.get(o.Data.Reference);

@@ -2057,6 +2057,9 @@ function entryLabel(page) {
       Kontakte: "Add contact",
       Spenden: "Record donation",
       Preise: "Add price",
+      Verwaltung: rows().some((r) => r.Kind === "organization")
+        ? "Edit organization profile"
+        : "Record organization profile",
     }[page] || "Add entry"
   );
 }
@@ -3003,7 +3006,7 @@ function originalSources(request) {
     approvedTemplate(profileID(request.profile)),
     ...payments,
   ]
-    .map((r) => (r ? r.ID + "@" + r.Revision : ""))
+    .map((r) => (r ? r.ID + "@" + (r.Version || r.Revision) : ""))
     .join(" ");
 }
 function documentActions(kind, request) {
@@ -4915,7 +4918,7 @@ function shell() {
   );
   const org = s
     ? rows().find((r) => r.Kind === "organization")?.Data
-    : onlineData?.entries.find((r) => r.Kind === "organization")?.Data;
+    : onlineData?.organization;
   document.querySelector("#crumb").textContent =
     (org?.Label ? verbatim(org.Label) : "Fire Brigade Finance") +
     "   /   " +
@@ -7287,7 +7290,13 @@ document.addEventListener("click", (e) => {
         ).focus();
         return;
       case "focusEntry":
-        openRecord(b);
+        // The organization profile is one record: the button changes it.
+        openRecord(
+          b,
+          page === "Verwaltung"
+            ? rows().find((r) => r.Kind === "organization") || null
+            : null,
+        );
         return;
       case "quickRecord":
         closeMenu();
@@ -7443,7 +7452,7 @@ document.addEventListener("click", (e) => {
         {
           const selected = chosenPeriod;
           const workspace = onlineSnapshot(await api("online?event=" + encodeURIComponent(s.event.ID), {EvidenceSnapshot:true}));
-          const entries = workspace.entries;
+          const entries = visible(workspace);
           const scopedRows = reportRows(entries, selected);
           const period = entries.find(r => r.Kind === "period" && r.ID === selected);
           const reports = {},

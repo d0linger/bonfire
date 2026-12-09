@@ -54,5 +54,13 @@ func (a *app) workplace(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"user": user, "role": role, "event": e, "entries": entries, "pending": pending, "conflicts": conflicts}, tx.Commit(ctx)
+	out := map[string]any{"user": user, "role": role, "event": e, "entries": entries, "pending": pending, "conflicts": conflicts}
+	profile, found, err := installationProfile(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		out["organization"] = map[string]any{"Label": profile.Data.Label, "Logo": profile.Data.File}
+	}
+	return out, tx.Commit(ctx)
 }

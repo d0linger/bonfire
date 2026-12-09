@@ -1,0 +1,46 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The organization profile is the installation's: the one saved last, in
+// whichever workspace that happened. A profile stored without a recorded change
+// ranks after every saved one. The profile is no kind that moves between
+// workspaces, so its changes stay with its row.
+const profileRows = ` FROM entries p
+ WHERE p.kind='organization' AND p.id='organization'
+ ORDER BY (SELECT max(o.recorded_at) FROM operations o
+   WHERE o.event=p.event AND o.target='organization' AND o.kind='organization' AND o.outcome='Übernommen') DESC NULLS LAST,
+  p.revision DESC, p.event
+ LIMIT 1`
+
+// latestProfile reads the installation's profile as an entry row.
+const latestProfile = `SELECT p.id,p.kind,p.device::text,p.revision,p.data` + profileRows
+
+// profile is the installation's organization profile with the workspace and
+// revision it was read from, so a change anywhere gives it a new version.
+type profile struct {
+	Data    data
+	Version string
+}
+
+// installationProfile returns the installation's organization profile; found
+// is false while none is recorded anywhere.
+func installationProfile(ctx context.Context, tx pgx.Tx) (p profile, found bool, err error) {
+	var source string
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT p.data,p.event::text,p.revision`+profileRows).Scan(&p.Data, &source, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return profile{}, false, nil
+	}
+	if err != nil {
+		return profile{}, false, err
+	}
+	p.Version = source + ":" + strconv.FormatInt(revision, 10)
+	return p, true, nil
+}

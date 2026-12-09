@@ -45,10 +45,12 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 			return data{}, err
 		}
 	}
+	// The organization profile is the installation's, wherever it was recorded.
 	rows, err := tx.Query(ctx, `SELECT id,kind,device::text,revision,data FROM entries
-		WHERE event=$1 AND (id IN ($2,$3,$4) OR kind='organization'
+		WHERE event=$1 AND (id IN ($2,$3,$4)
 		  OR (kind='template' AND data->>'Reference'=$5)
 		  OR (kind='payment' AND data->>'Reference' IN ($2,$3)))
+		UNION ALL (`+latestProfile+`)
 		UNION ALL SELECT id,'contact',device::text,revision,data FROM directory WHERE id IN ($6,$7)
 		ORDER BY id`, d.Event, requested.Reference, parent, subject.Wallet, selected.Profile, subject.Contact, parentContact)
 	if err != nil {

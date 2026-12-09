@@ -2159,5 +2159,8 @@
   "Remove the result of its settlement sheet first.": "Zuerst das Ergebnis laut Abrechnung entfernen.",
   "Remove the result of its settlement sheet before reopening this event.": "Vor dem Wiedereröffnen dieser Veranstaltung das Ergebnis laut Abrechnung entfernen.",
   "Settlement sheet result recorded": "Ergebnis laut Abrechnung erfasst",
-  "Settlement sheet result removed": "Ergebnis laut Abrechnung entfernt"
+  "Settlement sheet result removed": "Ergebnis laut Abrechnung entfernt",
+  "Edit organization profile": "Organisationsprofil bearbeiten",
+  "Record organization profile": "Organisationsprofil erfassen",
+  "Only an administrator changes the organization profile.": "Nur ein Administrator kann das Organisationsprofil ändern."
 }

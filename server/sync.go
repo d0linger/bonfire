@@ -511,6 +511,10 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	if d.Closed || d.Sealed || (d.Role != roleAdmin && d.Role != roleWrite) {
 		return problem{403, "Entry is locked."}
 	}
+	// The organization profile names the sender in every workspace's documents.
+	if o.Kind == "organization" && d.Role != roleAdmin {
+		return problem{403, "Only an administrator changes the organization profile."}
+	}
 	if o.Seq != d.Last+1 {
 		return fail("The device sequence is incomplete.")
 	}
@@ -943,6 +947,12 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return nil, err
 	}
 	out := map[string]any{"priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
+	// Documents of every workspace name the organization as last recorded.
+	if profile, found, err := installationProfile(ctx, tx); err != nil {
+		return nil, err
+	} else if found {
+		out["organization"], out["organizationVersion"] = profile.Data, profile.Version
+	}
 	if d.Online {
 		if err = onlineDetails(ctx, tx, d, out); err != nil {
 			return nil, err
