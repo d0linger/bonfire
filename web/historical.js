@@ -26,11 +26,15 @@ const sumFunction = /\b(?:SUM|SUMME|TEILERGEBNIS|SUBTOTAL)\s*\(/i;
 const wholeRange = /!|(?<![A-Z0-9_$])\$?[A-Z]{1,3}\s*:\s*\$?[A-Z]{1,3}(?![A-Z0-9_(])|(?<![A-Z0-9_$])\$?\d+\s*:\s*\$?\d+(?![\d(])/i;
 const referencedRows = (formula) =>
   [...formula.matchAll(/(?<![A-Z0-9_.])\$?[A-Z]{1,3}\$?(\d+)(?![\d(A-Z_])/gi)].map((m) => Number(m[1]));
-// Quoted text is no reference, and a reference naming its own sheet stays on it.
+// A reference built from text could name any rows, so its sum counts as a total.
+const builtReference = /\b(?:INDIRECT|INDIREKT|OFFSET|BEREICH\.VERSCHIEBEN)\s*\(/i;
+// Other quoted text is no reference, and a reference naming its own sheet
+// alone stays on it; one spanning sheets or naming another workbook does not.
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const sumsOtherRows = (formula, own, sheet) => {
+export const sumsOtherRows = (formula, own, sheet) => {
   if (!sumFunction.test(formula)) return false;
-  const ownSheet = new RegExp("(?:'" + literal(sheet.replaceAll("'", "''")) + "'|(?<![\\w.'])" + literal(sheet) + ")!", "gi");
+  if (builtReference.test(formula)) return true;
+  const ownSheet = new RegExp("(?<![\\w.':\\]])(?:'" + literal(sheet.replaceAll("'", "''")) + "'|" + literal(sheet) + ")!", "gi");
   const plain = formula.replace(/"(?:[^"]|"")*"/g, '""').replace(ownSheet, "");
   return wholeRange.test(plain) || referencedRows(plain).some((n) => n !== own);
 };

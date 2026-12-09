@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cents } from "../web/domain.js";
 import { csv, preview } from "../web/exchange.js";
+import { sumsOtherRows } from "../web/historical.js";
 import { mergeText } from "../web/templates.js";
 
 test("generated receipt amounts, CSV labels and template values round-trip", async () => {
@@ -52,4 +53,22 @@ test("historical German journal headers retain their amount units", async () => 
   }
   const mixed = new File(["Datum;Art;Description;Amount_Cents"], "journal.csv");
   await assert.rejects(preview(mixed, []), /Expected columns/);
+});
+
+test("a historical sum is a total when it reaches beyond its own row", () => {
+  const sheet = "Buchungen Mai";
+  for (const [formula, total] of [
+    ["SUM(C2:C7)", true],
+    ["SUM(Kassabuch!C:C)", true],
+    ["SUM($C:$C)", true],
+    ["SUM(2:9)", true],
+    ["SUM(Januar:Kassabuch!D8)", true],
+    ["SUM([Book.xlsx]Kassabuch!D8)", true],
+    ["SUM(INDIRECT(\"C8\"))", true],
+    ["SUM(2,3)", false],
+    ["SUM(C8:E8)", false],
+    ["SUM('Buchungen Mai'!B8:B8,2,IF(1=1,3,\"A:A\"))", false],
+    ["SUM(IF(1=1,2,\"!\"),3)", false],
+    ["C2+C3", false],
+  ]) assert.equal(sumsOtherRows(formula, 8, sheet), total, formula);
 });
