@@ -167,22 +167,19 @@ try {
   await dark.getByRole("button", { name: "Save", exact: true }).click();
   await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
 
-  // A save's answer changes only its own theme, also when Appearance was left
-  // and opened again before it arrived and a later save there changed the
-  // other theme.
-  let holdSave = true, saveReached, releaseSave, saveAnswered;
+  // Appearance left and opened again while a save has not reached the server
+  // yet waits for that save, and then shows what it saved.
+  let holdSave = true, saveReached, releaseSave;
   const saveSent = new Promise((done) => (saveReached = done));
   const saveHeld = new Promise((done) => (releaseSave = done));
-  const saveDone = new Promise((done) => (saveAnswered = done));
   await page.route("**/api/admin/appearance", async (route) => {
     if (!holdSave) return route.fallback();
     holdSave = false;
-    const response = await route.fetch();
     saveReached();
     await saveHeld;
-    await route.fulfill({ response });
-    saveAnswered();
+    await route.continue();
   });
+  await dark.getByRole("radio", { name: "Flat drawing" }).check();
   await dark.getByRole("button", { name: "Save", exact: true }).click();
   await saveSent;
   const heading = view.getByRole("heading", { name: "Appearance", exact: true, level: 1 });
@@ -191,22 +188,24 @@ try {
   await heading.waitFor({ state: "detached" });
   if (!(await group.evaluate((details) => details.open))) await group.locator("summary").click();
   await group.getByRole("button", { name: "Appearance", exact: true }).click();
-  await heading.waitFor();
-  await light.getByRole("radio", { name: "Flat drawing" }).check();
-  await light.getByRole("button", { name: "Save", exact: true }).click();
-  await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
+  await view.getByText("Saving the picture…", { exact: true }).waitFor();
+  assert.equal(await heading.count(), 0);
   releaseSave();
-  await saveDone;
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+  await heading.waitFor();
+  assert.equal(await dark.getByRole("radio", { name: "Flat drawing" }).isChecked(), true);
+  assert.equal(await dark.locator(".ap-preview img").getAttribute("src"), "/backdrops/flaechig-dark.webp");
   const reopened = await page.evaluate(() => ["light", "dark"].map((theme) => document.documentElement.style.getPropertyValue("--backdrop-" + theme)));
-  assert.deepEqual(reopened, ['url("/backdrops/flaechig-light.webp")', "none"]);
+  assert.deepEqual(reopened, ['url("' + saved.light.url + '")', 'url("/backdrops/flaechig-dark.webp")']);
   await page.unroute("**/api/admin/appearance");
+  await dark.getByRole("radio", { name: "No picture" }).check();
+  await dark.getByRole("button", { name: "Save", exact: true }).click();
+  await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
 
   // Signed out, the sign-in page shows the new choices; phones leave the picture out.
   await context.clearCookies();
   await page.reload();
   await page.locator("#login").waitFor();
-  await page.waitForFunction(() => getComputedStyle(document.body, "::before").backgroundImage.includes("/backdrops/flaechig-light.webp"));
+  await page.waitForFunction((address) => getComputedStyle(document.body, "::before").backgroundImage.includes(address), saved.light.url);
   await theme("dark");
   assert.equal((await backdrop()).image, "none");
   await theme("light");

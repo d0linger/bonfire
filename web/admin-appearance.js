@@ -94,7 +94,15 @@ function base64(bytes) {
   return btoa(text);
 }
 
+// Saves still on their way, also those of a panel left meanwhile. A panel
+// opened again waits for them, so it reads and shows what they saved.
+const pending = new Set();
+
 export async function mountAppearance(host, { api }) {
+  if (pending.size) {
+    host.textContent = "Saving the picture…";
+    await Promise.allSettled(pending);
+  }
   let pictures = await api("appearance");
   host.classList.add("ap");
   function panel(theme, label) {
@@ -137,10 +145,16 @@ export async function mountAppearance(host, { api }) {
     if (form && e.target.name === "picture" && e.target.files.length)
       form.querySelector('input[value="upload"]').checked = true;
   };
-  host.onsubmit = async (e) => {
+  host.onsubmit = (e) => {
     const form = e.target.closest("[data-ap-form]");
     if (!form) return;
     e.preventDefault();
+    const saving = save(form);
+    pending.add(saving);
+    const done = () => pending.delete(saving);
+    saving.then(done, done);
+  };
+  async function save(form) {
     const theme = form.dataset.apForm;
     const choice = new FormData(form).get("choice");
     const file = form.elements.picture.files[0];
@@ -179,5 +193,5 @@ export async function mountAppearance(host, { api }) {
       status.textContent = err.message;
       for (const control of controls) control.disabled = false;
     }
-  };
+  }
 }
