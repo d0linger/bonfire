@@ -8,13 +8,13 @@
   },
   "dependencies": {
     "@expo-google-fonts/carlito": "0.4.1",
-    "@fontsource/ibm-plex-sans": "5.3.0",
+    "@fontsource/ibm-plex-sans": "5.3.1",
     "docx": "^9",
     "docx-preview": "0.4.1",
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.4",
     "html2canvas": "1.4.1",
     "jspdf": "^4",
-    "lucide": "1.86.0",
+    "lucide": "1.89.0",
     "pdf-lib": "^1.17.1",
     "qrcode-generator": "2.0.4"
   },
