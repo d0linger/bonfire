@@ -50,8 +50,11 @@ async function prepare(file) {
   canvas.height = Math.round(bitmap.height * scale);
   canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
+  // The server's limits apply to the reduced picture.
   if (canvas.width < 960 || canvas.height < 540)
     throw new Error("Use a picture of at least 960 × 540 pixels.");
+  if (canvas.height > 4096)
+    throw new Error("Use a picture of at most 4096 pixels high once reduced to 2560 pixels wide.");
   // A browser that cannot write WebP returns PNG instead; JPEG is the fallback.
   for (const [type, quality] of [
     ["image/webp", 0.86],
@@ -100,7 +103,7 @@ export async function mountAppearance(host, { api }) {
             "</label>",
         )
         .join("") +
-      '</fieldset><label>Picture from this computer<input type="file" name="picture" accept="image/webp,image/jpeg,image/png"></label><p class="muted">WebP, JPEG or PNG of at least 960 × 540 pixels. Wider pictures are reduced to 2560 pixels.</p><button class="primary">Save</button></form></section>'
+      '</fieldset><label>Picture from this computer<input type="file" name="picture" accept="image/webp,image/jpeg,image/png"></label><p class="muted">WebP, JPEG or PNG. Wider pictures are reduced to 2560 pixels; the result must be at least 960 × 540 and at most 4096 pixels high.</p><button class="primary">Save</button></form></section>'
     );
   }
   host.innerHTML =

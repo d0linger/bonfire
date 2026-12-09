@@ -39,6 +39,8 @@
   "The organization's name and address do not fit above the recipient.": "Name und Adresse der Organisation haben über dem Empfänger keinen Platz.",
   "The recipient address exceeds the address window. Check its length and line breaks.": "Die Empfängeradresse passt nicht in das Adressfenster. Länge und Zeilenumbrüche prüfen.",
   "The server did not answer the sign-in in time. Try again.": "Der Server hat die Anmeldung nicht rechtzeitig beantwortet. Bitte erneut versuchen.",
+  "Use a picture of at most 4096 pixels high once reduced to 2560 pixels wide.": "Verwenden Sie ein Bild, das auf 2560 Pixel Breite verkleinert höchstens 4096 Pixel hoch ist.",
+  "WebP, JPEG or PNG. Wider pictures are reduced to 2560 pixels; the result must be at least 960 × 540 and at most 4096 pixels high.": "WebP, JPEG oder PNG. Breitere Bilder werden auf 2560 Pixel verkleinert; danach muss das Bild mindestens 960 × 540 Pixel groß und höchstens 4096 Pixel hoch sein.",
   "Without account assignment": "ohne Kontozuordnung",
   "{} → Destination account": "{} → Zielkonto",
   "{} active / {} open / {} maximum": "{} aktiv / {} offen / {} maximal",
@@ -2302,6 +2304,5 @@
   "This file is no picture the browser can open.": "Diese Datei ist kein Bild, das der Browser öffnen kann.",
   "Upload a WebP, JPEG or PNG picture.": "Laden Sie ein Bild im Format WebP, JPEG oder PNG hoch.",
   "Use a picture of at least 960 × 540 and at most 4096 × 4096 pixels.": "Verwenden Sie ein Bild mit mindestens 960 × 540 und höchstens 4096 × 4096 Pixeln.",
-  "Use a picture of at least 960 × 540 pixels.": "Verwenden Sie ein Bild mit mindestens 960 × 540 Pixeln.",
-  "WebP, JPEG or PNG of at least 960 × 540 pixels. Wider pictures are reduced to 2560 pixels.": "WebP, JPEG oder PNG mit mindestens 960 × 540 Pixeln. Größere Bilder werden auf 2560 Pixel verkleinert."
+  "Use a picture of at least 960 × 540 pixels.": "Verwenden Sie ein Bild mit mindestens 960 × 540 Pixeln."
 }

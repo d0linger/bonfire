@@ -77,6 +77,11 @@ try {
   assert.equal((await call("appearance")).light.choice, "linie");
   // The refused form keeps its choice for another attempt.
   assert.equal(await light.getByRole("radio", { name: "Picture of your own" }).isChecked(), true);
+  // So is one taller than the server takes once it is reduced.
+  await light.locator("input[type=file]").setInputFiles({ name: "tall.png", mimeType: "image/png", buffer: await gradient(960, 4200) });
+  await light.getByRole("button", { name: "Save", exact: true }).click();
+  await view.getByText("Use a picture of at most 4096 pixels high once reduced to 2560 pixels wide.", { exact: true }).waitFor();
+  assert.equal((await call("appearance")).light.choice, "linie");
 
   // A choice made in the other panel and not saved yet survives a save.
   await dark.getByRole("radio", { name: "No picture" }).check();
