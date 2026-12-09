@@ -783,6 +783,26 @@ try {
   await view.locator("#proof-note").filter({ hasText: "The archived original is not shown while reporting data is locked." }).waitFor();
   assert.equal(await donationRow.getByRole("button", { name: "Correct" }).count(), 0);
   assert.ok(await invoiceRow.getByRole("button", { name: "PDF" }).isEnabled());
+  // Without the approved invoice text a draft invoice says it carries no tax note,
+  // and stays available.
+  const plain = entry("sponsorship", "Synthetic sign without tax note", {
+    Amount: 1200, Contact: patron.Target, Fields: { service: "Schild", due: day },
+  });
+  await post(path, { Ops: [plain] });
+  await view.route("**/api/online?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    // The installation's profile comes with every workspace.
+    if (body.organization) body.organization = { ...body.organization, Fields: { ...body.organization.Fields, legal: "" } };
+    await route.fulfill({ response, json: body });
+  });
+  await open(view);
+  await view.locator("#documents .doc-tile", { has: view.locator('[name="doc"][value="invoice"]') }).click();
+  await view.locator('#documents #doc-fields [name="sponsorship"]').selectOption(plain.Target);
+  const taxNote = deskActions.locator(".doc-note");
+  await taxNote.getByText("No approved invoice text is stored in the organization profile, so this invoice carries no tax note.").waitFor();
+  assert.ok(await deskActions.getByRole("button", { name: "Download PDF" }).isEnabled());
+  await view.unroute("**/api/online?*");
   await desk.close();
 
   // The general cashbook has no prices, so it offers no price documents.

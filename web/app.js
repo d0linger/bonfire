@@ -3314,6 +3314,17 @@ function blockDocumentActions(message, acts) {
     '<p class="doc-blocked">' + esc(message) + (fix ? " " + route(fix[0], fix[1]) : "") + "</p>",
   );
 }
+// A document that can be made but lacks something worth knowing says so
+// beside its buttons, with a way to where it is added, and blocks nothing.
+function noteDocument(message) {
+  const actions = article.querySelector("#doc-actions");
+  if (!actions || actions.querySelector(".doc-blocked, .doc-note")) return;
+  const fix = documentFix(message);
+  actions.insertAdjacentHTML(
+    "beforeend",
+    '<p class="doc-note">' + esc(message) + (fix ? " " + route(fix[0], fix[1]) : "") + "</p>",
+  );
+}
 function paintDocumentForm(focus = "") {
   const form = article.querySelector("#documents");
   if (!form) return;
@@ -3389,6 +3400,7 @@ async function refreshProof() {
       host.setAttribute("aria-busy", "true");
       status.textContent = "Loading…";
       note.hidden = true;
+      article.querySelector("#doc-actions .doc-note")?.remove();
       issued = kind.original ? currentOriginal(rows(), request.subject) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
@@ -3411,6 +3423,9 @@ async function refreshProof() {
           } catch (err) {
             blockDocumentActions(err.message, ["docConfirm"]);
           }
+        // An invoice without the approved invoice text carries no tax note.
+        if ([0, 1].includes(request.profile) && !rows().find((r) => r.Kind === "organization")?.Data.Fields?.legal)
+          noteDocument("No approved invoice text is stored in the organization profile, so this invoice carries no tax note.");
       }
     }
     const docx = issued
