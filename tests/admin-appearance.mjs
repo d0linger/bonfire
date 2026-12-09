@@ -73,7 +73,7 @@ try {
   await light.locator("input[type=file]").setInputFiles({ name: "small.png", mimeType: "image/png", buffer: small });
   assert.equal(await light.getByRole("radio", { name: "Picture of your own" }).isChecked(), true);
   await light.getByRole("button", { name: "Save", exact: true }).click();
-  await view.getByText("Use a picture of at least 960 × 540 pixels.", { exact: true }).waitFor();
+  await view.getByText("Use a picture of at least 960 × 540 pixels once reduced to 2560 pixels wide.", { exact: true }).waitFor();
   assert.equal((await call("appearance")).light.choice, "linie");
   // The refused form keeps its choice for another attempt.
   assert.equal(await light.getByRole("radio", { name: "Picture of your own" }).isChecked(), true);

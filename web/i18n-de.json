@@ -2304,5 +2304,5 @@
   "This file is no picture the browser can open.": "Diese Datei ist kein Bild, das der Browser öffnen kann.",
   "Upload a WebP, JPEG or PNG picture.": "Laden Sie ein Bild im Format WebP, JPEG oder PNG hoch.",
   "Use a picture of at least 960 × 540 and at most 4096 × 4096 pixels.": "Verwenden Sie ein Bild mit mindestens 960 × 540 und höchstens 4096 × 4096 Pixeln.",
-  "Use a picture of at least 960 × 540 pixels.": "Verwenden Sie ein Bild mit mindestens 960 × 540 Pixeln."
+  "Use a picture of at least 960 × 540 pixels once reduced to 2560 pixels wide.": "Verwenden Sie ein Bild, das auf 2560 Pixel Breite verkleinert mindestens 960 × 540 Pixel groß ist."
 }

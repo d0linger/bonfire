@@ -52,7 +52,7 @@ async function prepare(file) {
   bitmap.close();
   // The server's limits apply to the reduced picture.
   if (canvas.width < 960 || canvas.height < 540)
-    throw new Error("Use a picture of at least 960 × 540 pixels.");
+    throw new Error("Use a picture of at least 960 × 540 pixels once reduced to 2560 pixels wide.");
   if (canvas.height > 4096)
     throw new Error("Use a picture of at most 4096 pixels high once reduced to 2560 pixels wide.");
   // A browser that cannot write WebP returns PNG instead; JPEG is the fallback.
