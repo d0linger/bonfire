@@ -32,10 +32,11 @@ const builtReference = /\b(?:INDIRECT|INDIREKT|OFFSET|BEREICH\.VERSCHIEBEN)\s*\(
 // alone stays on it; one spanning sheets or naming another workbook does not.
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const sumsOtherRows = (formula, own, sheet) => {
-  if (!sumFunction.test(formula)) return false;
-  if (builtReference.test(formula)) return true;
+  const unquoted = formula.replace(/"(?:[^"]|"")*"/g, '""');
+  if (!sumFunction.test(unquoted)) return false;
+  if (builtReference.test(unquoted)) return true;
   const ownSheet = new RegExp("(?<![\\w.':\\]])(?:'" + literal(sheet.replaceAll("'", "''")) + "'|" + literal(sheet) + ")!", "gi");
-  const plain = formula.replace(/"(?:[^"]|"")*"/g, '""').replace(ownSheet, "");
+  const plain = unquoted.replace(ownSheet, "");
   return wholeRange.test(plain) || referencedRows(plain).some((n) => n !== own);
 };
 // Settlement and count sheets record how cash was counted, not bookings,

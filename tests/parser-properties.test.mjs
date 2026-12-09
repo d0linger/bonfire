@@ -69,6 +69,7 @@ test("a historical sum is a total when it reaches beyond its own row", () => {
     ["SUM(C8:E8)", false],
     ["SUM('Buchungen Mai'!B8:B8,2,IF(1=1,3,\"A:A\"))", false],
     ["SUM(IF(1=1,2,\"!\"),3)", false],
+    ["SUM(IF(1=1,2,\"INDIRECT(\"),3)", false],
     ["C2+C3", false],
   ]) assert.equal(sumsOtherRows(formula, 8, sheet), total, formula);
 });
