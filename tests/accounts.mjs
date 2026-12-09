@@ -90,7 +90,7 @@ const correction = rec(
   1,
 );
 await send(a, correction);
-const journal = await api("manage", auth(a), { Action: "journal" });
+const journal = await api("manage", auth(a), { Action: "journal", After: "0" });
 assert.ok(journal.some((x) => x.action.startsWith("Storno")));
 const delivery = {
   Wallet: wallet.Target,

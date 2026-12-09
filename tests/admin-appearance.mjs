@@ -83,6 +83,8 @@ try {
   await light.locator("input[type=file]").setInputFiles({ name: "synthetic.png", mimeType: "image/png", buffer: picture });
   await light.getByRole("button", { name: "Save", exact: true }).click();
   await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
+  // The keyboard goes on at the saved panel's button.
+  await page.waitForFunction(() => document.activeElement?.matches('[data-ap-form="light"] button.primary'));
   assert.equal(await dark.getByRole("radio", { name: "No picture" }).isChecked(), true);
   await dark.getByRole("button", { name: "Save", exact: true }).click();
   // The message stays from the first save, so wait for the new preview itself.

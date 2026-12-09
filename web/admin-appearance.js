@@ -134,6 +134,8 @@ export async function mountAppearance(host, { api }) {
       // chosen there and not saved yet.
       form.closest(".ap-theme").outerHTML = panel(theme, themes.find(([key]) => key === theme)[1]);
       status.textContent = "Saved. The sign-in page shows the new picture.";
+      // The keyboard goes on at the saved panel's button, which was replaced.
+      host.querySelector('[data-ap-form="' + theme + '"] button.primary')?.focus();
     } catch (err) {
       // The form keeps its choice and file for another attempt.
       status.textContent = err.message;
