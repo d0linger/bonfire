@@ -59,6 +59,9 @@ test("the cashbook result reads as a shortfall when expenses exceed income", () 
     const html = overview(year, records, 0, 0, true, false);
     assert.ok(html.includes('<div class="kpi ' + colour + '"><span>' + label + "</span><strong>" + eur(500 - expense) + "</strong><small>Income less expenses</small>"));
   }
+  // Costs before the first income are no shortfall yet.
+  const early = overview(year, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")], 0, 0, true, false);
+  assert.ok(early.includes('<div class="kpi result"><span>Result so far</span><strong>' + eur(-700) + "</strong>"));
 });
 
 test("a locked, balanced workspace can have an open evidence question and no independent approval", async () => {
@@ -134,6 +137,12 @@ test("journal exports identify the workspace and place early bookings first", ()
   });
   assert.equal(limited.intro, "Brigade cashbook · Q1 · 2042-01-01 – 2042-03-31");
   assert.deepEqual(limited.blocks[0].rows.map(line => line[2]), ["Collection"]);
+  // An empty table gives way to a sentence that says so.
+  assert.equal(journal.blocks.length, 1);
+  assert.deepEqual(journal.after, ["No supporting documents are registered."]);
+  const idle = tablesFor(10, { event: "General cashbook" }, [], "", { starts: "2042-01-01", ends: "2042-09-30" });
+  assert.deepEqual(idle.blocks, []);
+  assert.deepEqual(idle.after, ["No bookings in this period.", "No supporting documents are registered."]);
 });
 test("Gemeinsames Zählblatt mit erfasstem Betrag lässt unbekannte Stückzahlen leer", () => {
   const count = row(

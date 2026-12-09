@@ -98,6 +98,16 @@ try {
   assert.equal(login.status(), 200);
   const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   await page.goto(base);
+  // The first Tab of a page reaches the skip link, which leads to the content.
+  await page.locator("#fiscal-switch summary").waitFor();
+  await settled();
+  await page.keyboard.press("Tab");
+  const skip = page.locator("a.skip");
+  assert.equal(await page.evaluate(() => document.activeElement.className), "skip");
+  assert.equal((await skip.innerText()).trim(), "Zum Inhalt springen");
+  assert.ok((await skip.boundingBox()).y >= 0, "The focused skip link is on the screen.");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "content");
   await page.locator("#fiscal-switch summary").click();
   await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').click();
   await settled();

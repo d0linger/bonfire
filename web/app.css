@@ -1668,6 +1668,13 @@ section .statement-line {
   border-radius: var(--radius-lg);
   overflow-x: auto;
 }
+/* The closing checklist holds several checks one after another; a rule and
+   room above each heading after the first keep them apart. */
+section[aria-labelledby="closing-title"] > h3 ~ h3 {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
 #closing-checks ul {
   margin: 0;
   padding: 0;

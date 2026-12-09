@@ -2257,5 +2257,8 @@
   "Everyday": "Alltag",
   "Income received": "Einnahme",
   "Special cases": "Sonderfälle",
-  "Valid from": "Gültig ab"
+  "Valid from": "Gültig ab",
+  "No bookings in this period.": "In diesem Zeitraum gibt es keine Buchungen.",
+  "No supporting documents are registered.": "Es sind keine Belege erfasst.",
+  "Result so far": "Bisheriges Ergebnis"
 }

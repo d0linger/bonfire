@@ -877,9 +877,10 @@ function journalTable(list, editable = []) {
     "</dd></div><div><dt>Expenses</dt><dd>" +
     eur(totals.paid) +
     "</dd></div><div><dt>" +
-    (totals.ear < 0 ? "Shortfall" : "Net receipts") +
+    // Judged once income is booked, as on the overview.
+    (!totals.receipts ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts") +
     "</dt><dd" +
-    (totals.ear < 0 ? ' class="negative"' : "") +
+    (totals.ear < 0 && totals.receipts ? ' class="negative"' : "") +
     ">" +
     eur(totals.ear) +
     "</dd></div></dl></div></div>";

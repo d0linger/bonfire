@@ -207,7 +207,9 @@ export function tablesFor(i, s, rows, subject, opts) {
   if (i === 10) {
     const dates = [period?.Data.Date || opts.starts, period?.Data.To || opts.ends]
       .filter(Boolean).map((day) => documentDate(day)).join(" – ");
-    return {
+    // An empty table gives way to a sentence that says it is empty.
+    const notes = [tr("No bookings in this period."), tr("No supporting documents are registered.")];
+    const register = {
       intro: [opts.workspaceName || s.event, period?.Data.Label, dates].filter(Boolean).join(" · "),
       blocks: [
         {
@@ -263,6 +265,9 @@ export function tablesFor(i, s, rows, subject, opts) {
       ],
       after: [],
     };
+    register.after = register.blocks.map((block, n) => (block.rows.length ? "" : notes[n])).filter(Boolean);
+    register.blocks = register.blocks.filter((block) => block.rows.length);
+    return register;
   }
   return null;
 }
