@@ -124,15 +124,21 @@ export async function mountAppearance(host, { api }) {
     const theme = form.dataset.apForm;
     const choice = new FormData(form).get("choice");
     const file = form.elements.picture.files[0];
-    const submitter = e.submitter;
-    if (submitter) submitter.disabled = true;
+    // The saved panel stays as it was sent until the answer arrives; the
+    // other panel stays open and may save at the same time.
+    const controls = [...form.elements].filter((control) => !control.disabled);
+    for (const control of controls) control.disabled = true;
     try {
       const body = { theme, choice };
       if (choice === "upload") {
         if (!file) throw new Error("Choose a picture from this computer.");
         body.picture = base64(await prepare(file));
       }
-      pictures = await api("admin/appearance", body);
+      // Only the saved theme is taken from the answer: an answer that arrives
+      // after one of a later save of the other theme would show that one's
+      // older picture.
+      const saved = await api("admin/appearance", body);
+      pictures = { ...pictures, [theme]: saved[theme] };
       applyBackdrop(pictures);
       // Only the saved panel is drawn again: the other one keeps what was
       // chosen there and not saved yet.
@@ -143,7 +149,7 @@ export async function mountAppearance(host, { api }) {
     } catch (err) {
       // The form keeps its choice and file for another attempt.
       status.textContent = err.message;
-      if (submitter) submitter.disabled = false;
+      for (const control of controls) control.disabled = false;
     }
   };
 }

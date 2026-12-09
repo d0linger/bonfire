@@ -83,18 +83,35 @@ try {
   await view.getByText("Use a picture of at most 4096 pixels high once reduced to 2560 pixels wide.", { exact: true }).waitFor();
   assert.equal((await call("appearance")).light.choice, "linie");
 
-  // A choice made in the other panel and not saved yet survives a save.
+  // The other panel stays open while one saves, and its choice survives that
+  // save, also when it is saved in between and the first answer comes last.
+  let sent, release;
+  const reached = new Promise((done) => (sent = done));
+  const held = new Promise((done) => (release = done));
+  await page.route("**/api/admin/appearance", async (route) => {
+    const response = await route.fetch();
+    sent();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
   await dark.getByRole("radio", { name: "No picture" }).check();
   await light.locator("input[type=file]").setInputFiles({ name: "synthetic.png", mimeType: "image/png", buffer: picture });
   await light.getByRole("button", { name: "Save", exact: true }).click();
+  // The saved panel stays as it was sent until its answer arrives.
+  await light.locator("input[type=file]:disabled").waitFor();
+  assert.equal(await light.getByRole("radio", { name: "No picture" }).isDisabled(), true);
+  await reached;
+  await dark.getByRole("button", { name: "Save", exact: true }).click();
+  await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
+  release();
+  await light.locator(".ap-preview img").waitFor();
   await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
   // The keyboard goes on at the saved panel's button.
   await page.waitForFunction(() => document.activeElement?.matches('[data-ap-form="light"] button.primary'));
   assert.equal(await dark.getByRole("radio", { name: "No picture" }).isChecked(), true);
-  await dark.getByRole("button", { name: "Save", exact: true }).click();
-  // The message stays from the first save, so wait for the new preview itself.
-  await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
   assert.equal(await dark.locator(".ap-preview img").count(), 0);
+  // The late answer for the light theme left the dark one as saved after it.
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--backdrop-dark")), "none");
 
   const saved = await call("appearance");
   assert.equal(saved.light.choice, "upload");
