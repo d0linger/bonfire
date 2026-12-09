@@ -38,37 +38,26 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // stay in it. A table's name is read from its first character only, so a long
 // name is not scanned again from each of its characters.
 const currentRowItem = /(?:(?<![\w.\\])[A-Z_\\][\w.]*)?(?:\[@\[[^\]]*\](?::\[[^\]]*\])?\]|\[@[^\]]*\]|\[\[#(?:This Row|Diese Zeile)\](?:,\[[^\]]*\](?::\[[^\]]*\])?)*\])/gi;
-// The text within the parentheses of the formula's sums. A factor outside
-// them, such as $J$1 in SUM(C8:E8)*$J$1, does not make a sum reach other rows.
-// The formula is read once, so nested or unclosed sums cost no second pass.
-// A quoted sheet name, such as 'FY)2026', and a table reference, such as
-// Tab[Betrag (netto)], may hold parentheses: they are taken as they stand and
-// open or close nothing. Within a table reference an apostrophe escapes the
-// next character, as in DeptSales['#OfItems], and starts no sheet name.
+// A plain formula has no quoted sheet names or table references, and each of
+// its parentheses closes.
+const plainFormula = (formula) => {
+  if (/['[]/.test(formula)) return false;
+  let depth = 0;
+  for (const c of formula) {
+    if (c === "(") depth++;
+    else if (c === ")" && --depth < 0) return false;
+  }
+  return depth === 0;
+};
+// The text within the parentheses of a plain formula's sums, read in one pass.
 const sumCall = new RegExp(sumFunction.source, "gi");
 const sumArguments = (formula) => {
   const opens = new Set(Array.from(formula.matchAll(sumCall), (m) => m.index + m[0].length - 1));
   const frames = [];
   let depth = 0;
-  let brackets = 0;
   let text = "";
   for (let i = 0; i < formula.length; i++) {
     const c = formula[i];
-    if (brackets || c === "[") {
-      const piece = c === "'" ? formula.slice(i, i + 2) : c;
-      if (c === "'") i++;
-      else if (c === "[") brackets++;
-      else if (c === "]") brackets--;
-      if (depth) text += piece;
-      continue;
-    }
-    if (c === "'") {
-      let end = i + 1;
-      while (end < formula.length && !(formula[end] === "'" && formula[end + 1] !== "'")) end += formula[end] === "'" ? 2 : 1;
-      if (depth) text += formula.slice(i, end + 1);
-      i = end;
-      continue;
-    }
     if (c === "(") {
       frames.push(opens.has(i));
       if (opens.has(i)) depth++;
@@ -81,14 +70,19 @@ const sumArguments = (formula) => {
   }
   return text;
 };
+// In a plain formula only what its sums reach counts, so a factor outside
+// them, such as $J$1 in SUM(C8:E8)*$J$1, leaves a sum within the row a
+// calculation. Any other formula is judged as a whole: a factor taken from a
+// quoted sheet or a table keeps the row blocked, to be entered by hand.
 export const sumsOtherRows = (formula, own, sheet) => {
   const unquoted = formula.replace(/"(?:[^"]|"")*"/g, '""');
   if (!sumFunction.test(unquoted)) return false;
   if (builtReference.test(unquoted)) return true;
   const ownSheet = new RegExp("(?<![\\w.':\\]])(?:'" + literal(sheet.replaceAll("'", "''")) + "'|" + literal(sheet) + ")!", "gi");
-  const summed = sumArguments(unquoted.replace(ownSheet, "").replace(currentRowItem, "0"));
-  if (summed.includes("[")) return true;
-  return wholeRange.test(summed) || referencedRows(summed).some((n) => n !== own);
+  const plain = unquoted.replace(ownSheet, "").replace(currentRowItem, "0");
+  const judged = plainFormula(plain) ? sumArguments(plain) : plain;
+  if (judged.includes("[")) return true;
+  return wholeRange.test(judged) || referencedRows(judged).some((n) => n !== own);
 };
 // Settlement and count sheets record how cash was counted, not bookings,
 // unless the sheet is named as the cashbook.
