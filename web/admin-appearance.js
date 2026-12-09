@@ -43,7 +43,8 @@ async function prepare(file) {
   const bitmap = await createImageBitmap(file).catch(() => {
     throw new Error("This file is no picture the browser can open.");
   });
-  const scale = Math.min(1, widest / Math.max(bitmap.width, bitmap.height));
+  // Only the width is limited: a tall picture keeps the width it needs.
+  const scale = Math.min(1, widest / bitmap.width);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);

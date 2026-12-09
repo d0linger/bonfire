@@ -5,7 +5,7 @@ Hinter der Anmeldekarte zeigt BONFIRE ein Bild, getrennt für den hellen und den
 ## Auswahl
 
 - **Linienzeichnung** und **Flächige Zeichnung** sind mitgeliefert und liegen unter `/backdrops/`.
-- **Eigenes Bild** lädt ein Bild von diesem Computer hoch: WebP, JPEG oder PNG mit mindestens 960 × 540 Pixeln. Der Browser verkleinert es auf höchstens 2560 Pixel und speichert es neu als WebP, ersatzweise als JPEG. Dabei fallen Metadaten der Datei weg, etwa Aufnahmeort und -zeit. Der Server nimmt höchstens 1,5 MB an und liest nur den Dateikopf.
+- **Eigenes Bild** lädt ein Bild von diesem Computer hoch: WebP, JPEG oder PNG mit mindestens 960 × 540 Pixeln. Der Browser verkleinert es auf höchstens 2560 Pixel Breite und speichert es neu als WebP, ersatzweise als JPEG. Dabei fallen Metadaten der Datei weg, etwa Aufnahmeort und -zeit. Der Server nimmt höchstens 1,5 MB an und liest nur den Dateikopf.
 - **Kein Bild** zeigt die einfarbige Seite.
 
 Auf Bildschirmen unter 760 Pixeln Breite und im Druck bleibt das Bild weg.

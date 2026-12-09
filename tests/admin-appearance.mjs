@@ -109,6 +109,17 @@ try {
   const audit = await call("admin/audit?q=" + encodeURIComponent("Sign-in picture changed"));
   assert.ok(JSON.stringify(audit).includes("light · upload · "));
 
+  // Only the width is limited: a tall picture keeps the width it has.
+  await dark.locator("input[type=file]").setInputFiles({ name: "tall.png", mimeType: "image/png", buffer: await gradient(1000, 3000) });
+  await dark.getByRole("button", { name: "Save", exact: true }).click();
+  await dark.locator(".ap-preview img").waitFor();
+  const tall = await fetch(new URL((await call("appearance")).dark.url, url));
+  const tallMeta = await sharp(Buffer.from(await tall.arrayBuffer())).metadata();
+  assert.deepEqual([tallMeta.width, tallMeta.height], [1000, 3000]);
+  await dark.getByRole("radio", { name: "No picture" }).check();
+  await dark.getByRole("button", { name: "Save", exact: true }).click();
+  await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
+
   // Signed out, the sign-in page shows the new choices; phones leave the picture out.
   await context.clearCookies();
   await page.reload();
