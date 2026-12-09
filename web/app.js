@@ -8263,11 +8263,14 @@ if (offlineEnabled) {
 }
 if (!saved) {
   try {
-    if (await finishSignOut()) {
+    // A pending sign-out never resumes the session, so the sign-in shows at
+    // once and the sign-out is finished alongside.
+    if (signOutPending()) void finishSignOut();
+    else {
       const identity = await api("workplace");
       // Another tab may have signed out while this one waited for the answer.
       if (!signOutPending()) await onlineStart(identity);
-      else await finishSignOut();
+      else void finishSignOut();
     }
   } catch {
     /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
