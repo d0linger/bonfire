@@ -13,7 +13,7 @@ import {
   Header,
   PageNumber,
 } from "docx";
-import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom } from "./domain.js";
+import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, signedEur } from "./domain.js";
 import { letterTables } from "./letter.js";
 import { closure } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
@@ -137,8 +137,9 @@ export function tablesFor(i, s, rows, subject, opts) {
       const sheet = list.filter((r) => r.Kind === "sheet");
       if (!sheet.length) {
         const common = eventStatementSummary(list.filter((r) => !r.Data.Bar && r.Kind !== "assigned"));
+        // Bookings of no bar: costs and receipts both, such as a shared purchase or a donation.
         detail.push([
-          tr("Shared costs"),
+          tr("Not assigned to a bar"),
           eur(common.receipts),
           eur(common.costs),
           eur(common.result),
@@ -171,7 +172,7 @@ export function tablesFor(i, s, rows, subject, opts) {
         },
       ],
       after: [
-        tr("Cash surplus") + ": " + eur(all.ear),
+        tr("Result after paid costs") + ": " + eur(all.ear),
         tr("Outstanding reimbursements") + ": " + eur(all.outstanding),
       ],
     };
@@ -237,7 +238,7 @@ export function tablesFor(i, s, rows, subject, opts) {
               // A cashbook booking names the event it is assigned to.
               r.Data.Label + (opts.assignments?.[r.ID]?.Name ? " · " + tr("Event") + ": " + opts.assignments[r.ID].Name : ""),
               tr(financialLabel(r.Data.Method) || ""),
-              eur(r.Data.Amount),
+              signedEur(r),
             ]),
         },
         {

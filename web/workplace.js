@@ -40,6 +40,7 @@ import { verbatim } from "./i18n.js";
 import {
   financialLabel,
   eur,
+  outgoing,
   eventStatementSummary,
   summary,
   groups,
@@ -366,15 +367,7 @@ export const recordKinds = (p, online = false) =>
   })[p] ||
   groups[p] ||
   [];
-const outflow = new Set([
-  "expense",
-  "refund",
-  "reimbursement",
-  "fee",
-  "deposit-return",
-]);
-// Money leaving the cashbook: shown with a minus sign and in the journal's Out column.
-export const outgoing = (r) => outflow.has(r.Kind);
+export { outgoing };
 export function flowAmount(r) {
   return r.Data.Amount == null
     ? "—"

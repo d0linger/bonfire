@@ -47,7 +47,9 @@ test("documents built in German read German and write dates as 13.06.2042", () =
   const statement = inLanguage("de", () => tablesFor(8, { event: "Practice event" }, records, "", opts));
   assert.deepEqual(statement.blocks[0].headers, ["Bereich", "Einnahmen", "Kosten", "Ergebnis"]);
   assert.ok(statement.blocks[0].rows.some((r) => r[0] === "Gesamte Veranstaltung"));
-  assert.ok(statement.after[0].startsWith("Barüberschuss: "));
+  assert.ok(statement.after[0].startsWith("Ergebnis nach bezahlten Kosten: "));
+  // An event's bookings of no bar may include receipts, so they are not named costs.
+  assert.ok(statement.blocks[0].rows.some((r) => r[0] === "Keiner Bar zugeordnet"));
   const closing = inLanguage("de", () => tablesFor(9, { event: "Practice event" }, records, "", opts));
   assert.deepEqual(closing.blocks[0].headers, ["Bestand", "Soll", "Ist", "Differenz"]);
   assert.ok(closing.intro.includes("13.06.2042"));
@@ -58,7 +60,11 @@ test("documents built in German read German and write dates as 13.06.2042", () =
   const [first] = journal.blocks[0].rows;
   assert.equal(first[0], "13.06.2042");
   assert.equal(first[2], "Ticket sales", "a booking's own label stays as written");
-  const english = /\b(Shared costs|Whole event|Receipts|Costs|Balance|Expected|Provisional|Independent review|Outstanding)\b/;
+  // The register signs what leaves the cashbook.
+  const amounts = Object.fromEntries(journal.blocks[0].rows.map((r) => [r[2], r[4]]));
+  assert.match(amounts.Cups, /^−.*12,00/);
+  assert.match(amounts["Ticket sales"], /^[^−].*50,00/);
+  const english = /\b(Not assigned to a bar|Result after paid costs|Whole event|Receipts|Costs|Balance|Expected|Provisional|Independent review|Outstanding)\b/;
   for (const doc of [statement, closing, journal])
     for (const text of [doc.intro, ...doc.after, ...doc.blocks.flatMap((b) => b.headers)])
       assert.doesNotMatch(String(text), english);
@@ -80,7 +86,7 @@ test("a name inside a translated sentence stays as written", () => {
 
 test("English documents keep their wording and ISO dates", () => {
   assert.equal(interfaceLanguage(), "en", "outside a browser the sources' wording is kept");
-  assert.equal(inLanguage("en", () => tr("Shared costs")), "Shared costs");
+  assert.equal(inLanguage("en", () => tr("Not assigned to a bar")), "Not assigned to a bar");
   assert.equal(documentDate(day, "en"), day);
   assert.equal(documentDate(day, "de"), "13.06.2042");
   assert.equal(documentDate("not a date", "de"), "not a date");

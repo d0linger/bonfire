@@ -293,7 +293,7 @@ function build(index, s, rows, opts) {
     add(tr("Workspace"), tr(s.closed ? "Closed" : "Open"));
     add(tr("Independent review"), tr("Not recorded"));
     add(tr("Opening balance"), eur(rows.find((r) => r.Kind === "opening")?.Data.Amount));
-    add(tr("Cash surplus"), eur(money.ear));
+    add(tr("Result after paid costs"), eur(money.ear));
     const actuals = rows.filter((r) => r.Kind === "actual");
     if (!actuals.length) add(tr("Actual balance"), tr("Outstanding"));
     for (const a of actuals)

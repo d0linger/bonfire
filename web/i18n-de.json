@@ -331,7 +331,6 @@
   "Cash payment": "Barzahlung",
   "Cash received": "Bar erhalten",
   "Cash settlement for all wallets": "Barabrechnung für alle Geldtaschen",
-  "Cash surplus": "Barüberschuss",
   "Cash takings": "Bareinnahmen",
   "Cash takings from counts": "Bareinnahmen aus Zählungen",
   "Cash takings stay open until every closing count is recorded.": "Die Bareinnahmen bleiben offen, bis jede Endzählung erfasst ist.",
@@ -2168,7 +2167,6 @@
   "Counted total": "Gezählte Summe",
   "Counted by": "Gezählt von",
   "Checked by": "Geprüft von",
-  "Shared costs": "Gemeinsame Kosten",
   "Outstanding reimbursements": "Offene Erstattungen",
   "Registered documents with complete files": "Erfasste Belege mit vollständigen Dateien",
   "Open source questions in scope": "Offene Quellenfragen im Zeitraum",
@@ -2233,5 +2231,7 @@
   "Post income of all counted wallets": "Einnahmen aller gezählten Geldtaschen buchen",
   "The counts changed. Review the settlement again.": "Die Zählungen haben sich geändert. Bitte die Abrechnung erneut prüfen.",
   "Use an existing cashbook receipt for a wallet whose takings were already booked.": "Für eine Geldtasche, deren Einnahmen schon gebucht sind, eine vorhandene Kassenbuch-Einnahme zuordnen.",
-  "Usual card provider": "Üblicher Kartenanbieter"
+  "Usual card provider": "Üblicher Kartenanbieter",
+  "Not assigned to a bar": "Keiner Bar zugeordnet",
+  "Result after paid costs": "Ergebnis nach bezahlten Kosten"
 }

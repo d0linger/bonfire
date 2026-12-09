@@ -227,6 +227,17 @@ export function assignedSummary(rows) {
   const costs = by(["expense", "fee"]);
   return { receipts, costs, result: receipts - costs };
 }
+const outflow = new Set([
+  "expense",
+  "refund",
+  "reimbursement",
+  "fee",
+  "deposit-return",
+]);
+// Money leaving the cashbook: shown with a minus sign and in the journal's Out column.
+export const outgoing = (r) => outflow.has(r.Kind);
+// An amount with the direction it moves money in.
+export const signedEur = (r) => (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
 export function eventStatementSummary(rows) {
   const s = summary(rows);
   const attributed = sum(rows, ["wallet-link"]);

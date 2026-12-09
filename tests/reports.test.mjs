@@ -253,7 +253,7 @@ test("the event cash surplus includes assigned receipts exactly once", () => {
   const statement = tablesFor(8, { event: "Practice event" }, rows, null, {});
   assert.match(statement.blocks[0].rows.at(-1)[1], /5,00/);
   assert.match(statement.blocks[0].rows.at(-1)[3], /5,00/);
-  assert.match(statement.after[0], /Cash surplus: .*5,00/);
+  assert.match(statement.after[0], /Result after paid costs: .*5,00/);
   assert.equal(summary(rows).ear, 0);
 });
 

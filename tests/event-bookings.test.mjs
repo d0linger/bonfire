@@ -41,7 +41,7 @@ test("an event counts its assigned cashbook bookings once, alike in every statem
     [eur(152500), eur(41500), eur(111000)],
   );
   assert.deepEqual(
-    statement.blocks[0].rows.find((r) => r[0] === "Shared costs").slice(1),
+    statement.blocks[0].rows.find((r) => r[0] === "Not assigned to a bar").slice(1),
     [eur(10000), eur(4000), eur(6000)],
   );
   // The overview tile of the event shows the same result.

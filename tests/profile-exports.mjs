@@ -13,7 +13,7 @@ const requiredText = [
   ["Rechnung", "Anzahl", "Gesamt", "Überweisung"], ["Rechnung", "Gesamt", "bar erhalten.", "Geldtasche: Börse Blau", "Offener Betrag: EUR 60,00"],
   ["Anonymous", "Collection"], ["Price", "Juice"], ["Price", "Bread"],
   ["Drink", "Food", "Unit"], ["Yours sincerely"], ["Denomination", "Opening"],
-  ["Receipts", "Shared costs"], ["Difference", "Pending"], ["Payment method", "Cash"],
+  ["Receipts", "Not assigned to a bar"], ["Difference", "Pending"], ["Payment method", "Cash"],
 ];
 
 const streamText = (stream) => Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1");
