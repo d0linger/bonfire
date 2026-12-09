@@ -42,7 +42,8 @@ try {
     return { image: style.backgroundImage, display: style.display };
   });
   const theme = async (value) => {
-    const toggle = page.getByRole("button", { name: value === "dark" ? "Dark mode" : "Light mode", exact: true });
+    // The switch keeps its name and reports dark mode as pressed.
+    const toggle = page.getByRole("button", { name: "Dark mode", exact: true });
     if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== value) await toggle.click();
     await page.waitForFunction((v) => document.documentElement.dataset.theme === v, value);
   };
@@ -81,7 +82,9 @@ try {
   await dark.getByRole("radio", { name: "No picture" }).check();
   await dark.getByRole("button", { name: "Save", exact: true }).click();
   await view.getByText("Saved. The sign-in page shows the new picture.", { exact: true }).waitFor();
-  assert.equal(await dark.getByText("No picture", { exact: true }).count(), 2);
+  // The message stays from the first save, so wait for the new preview itself.
+  await dark.locator(".ap-preview").getByText("No picture", { exact: true }).waitFor();
+  assert.equal(await dark.locator(".ap-preview img").count(), 0);
 
   const saved = await call("appearance");
   assert.equal(saved.light.choice, "upload");
