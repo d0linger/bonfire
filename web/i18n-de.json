@@ -2246,5 +2246,6 @@
   "Edit bank account or cash box": "Bankkonto oder Kasse bearbeiten",
   "Not in a fiscal year yet": "Noch in keinem Geschäftsjahr",
   "Opening balance in EUR (optional)": "Anfangsbestand in EUR (optional)",
-  "The account is kept in the general cashbook of the fiscal year, with its opening balance there. An event uses it through \"Use in workspace\".": "Das Konto wird im Allgemeinen Kassenbuch des Geschäftsjahres geführt, mit seinem Anfangsbestand dort. Eine Veranstaltung verwendet es über „Im Arbeitsbereich verwenden“."
+  "The account is kept in the general cashbook of the fiscal year, with its opening balance there. An event uses it through \"Use in workspace\".": "Das Konto wird im Allgemeinen Kassenbuch des Geschäftsjahres geführt, mit seinem Anfangsbestand dort. Eine Veranstaltung verwendet es über „Im Arbeitsbereich verwenden“.",
+  "Attach receipt": "Beleg anhängen"
 }

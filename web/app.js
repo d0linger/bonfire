@@ -1781,7 +1781,8 @@ function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
   lastBookingRow = row.ID;
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row)) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
+  const canAttach = editableKinds().includes("attachment") && row.Kind !== "attachment";
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.classList.add("detail-drawer");
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
@@ -2303,9 +2304,16 @@ function openRecord(trigger, item = null) {
   );
   if (walletKind && (page !== "Geldtaschen" || !kinds.includes(walletKind)))
     return;
+  // A receipt attached from a booking's details belongs to that booking.
+  const attachTo = !item && kinds.includes("attachment") ? rows().find((r) => r.ID === trigger?.dataset.attachTo) : null;
+  if (attachTo) {
+    kind = "attachment";
+    // Focus goes back to the booking in the list, as the details close.
+    trigger = article.querySelector('[data-booking-detail="' + CSS.escape(attachTo.ID) + '"]') || trigger;
+  }
   kind = item?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
   const selector =
-    kinds.length > 1 && page !== "Geldtaschen"
+    !attachTo && kinds.length > 1 && page !== "Geldtaschen"
       ? !offlineEnabled && isBookingList()
         ? bookingTypeSelector(kinds)
         : select(
@@ -2318,9 +2326,11 @@ function openRecord(trigger, item = null) {
     trigger,
     item
       ? types[kind] + " correct"
-      : walletKind
-        ? sourceText(trigger)
-        : entryLabel(page),
+      : attachTo
+        ? "Attach receipt"
+        : walletKind
+          ? sourceText(trigger)
+          : entryLabel(page),
     recordForm(countPhase),
     (offlineEnabled
       ? ""
@@ -2336,6 +2346,12 @@ function openRecord(trigger, item = null) {
   }
   const record = entryDialog.querySelector("#record");
   if (item) fillRecord(record);
+  if (attachTo) {
+    record.elements.Reference.value = attachTo.ID;
+    if (record.elements.Label && !record.elements.Label.value) record.elements.Label.value = attachTo.Data.Label || "";
+    if (record.elements.Date && attachTo.Data.Date) record.elements.Date.value = attachTo.Data.Date;
+    record.querySelector("[name=file]")?.focus();
+  }
   if (record.elements.field_countMode) {
     const fields = record.elements;
     if (fields.field_countScope) {
@@ -7347,6 +7363,10 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.bookingDetail) {
       inspectBooking(b);
+      return;
+    }
+    if (b.dataset.attachTo) {
+      openRecord(b);
       return;
     }
     if (b.dataset.edit) {
