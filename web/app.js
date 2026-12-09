@@ -528,6 +528,49 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0) {
   } else append(k, target, base, d);
   await commit(next);
 }
+// Reviewed import rows go to the server together, in as few requests as its
+// limit allows; the archived file comes first. A row another workspace
+// already holds comes back as a conflict and is reported.
+async function importRows(list, account, reason) {
+  canWrite();
+  const source = "source:" + list[0].r.source,
+    pending = [];
+  if (!rows().some((x) => x.ID === source))
+    pending.push(["import-source", {
+      Label: "Verified import source",
+      Date: today(),
+      Reference: list[0].r.source,
+      Filename: importFile.name,
+      File: await b64(importFile),
+      Status: importRole,
+    }, source]);
+  for (const { r, kind, date } of list)
+    pending.push([kind, {
+      Label: r.label,
+      Date: date,
+      Amount: r.amount,
+      Account: account,
+      Reference: source,
+      Note: reason,
+      Fields: {
+        cell: r.cell || String(r.row),
+        sheet: r.sheet || "Journal",
+        original: r.raw ?? String(r.amount),
+        sourceColumn: r.column || "",
+        dateOrigin: r.yearOrigin || "Source date",
+      },
+    }, importTarget(r)]);
+  for (let start = 0; start < pending.length; start += 255) {
+    const next = structuredClone(s);
+    for (const [Kind, Data, Target] of pending.slice(start, start + 255))
+      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base: 0, Data });
+    await commit(next);
+  }
+  const have = new Set(rows().map((x) => x.ID)),
+    done = list.filter(({ r }) => have.has(importTarget(r))).length;
+  importReport = done + " of " + list.length + " rows imported." +
+    (done < list.length ? " The others were refused, for example because another workspace already holds them; review them one by one." : "");
+}
 async function sync(extra = {}) {
   if (!offlineEnabled) {
     s = onlineSnapshot(await workspaceRequest(s.event.ID, extra), s);
@@ -2727,71 +2770,129 @@ function exchange() {
               ),
             "Review file",
           ) +
-            (imported.length
-              ? "<p>" +
-                imported.length +
-                ' source rows</p><div class="list"><table><tr><th>Source</th><th>Sheet / row</th><th>Date</th><th>Date source</th><th>Original</th><th>Description</th><th>Type</th><th>Amount</th><th>Review status</th></tr>' +
-                imported
-                  .map(
-                    (r) =>
-                      "<tr>" +
-                      [
-                        importRole,
-                        r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
-                        r.date || "Pending",
-                        r.yearOrigin || "Source date",
-                        r.cached != null
-                          ? verbatim(r.raw) +
-                            " · Cache " +
-                            (r.cached || "missing") +
-                            (r.calculatedCent != null
-                              ? " · Recalculated " + eur(r.calculatedCent)
-                              : "") +
-                            (r.differenceCent
-                              ? " · Difference " + eur(r.differenceCent)
-                              : "")
-                          : r.raw != null
-                            ? verbatim(r.raw)
-                            : r.amount == null
-                              ? "Pending"
-                              : String(r.amount),
-                        verbatim(r.label),
-                        types[r.kind] || "Allocation pending",
-                        eur(r.amount),
-                        r.status,
-                      ]
-                        .map((v) => "<td>" + esc(v) + "</td>")
-                        .join("") +
-                      "</tr>",
-                  )
-                  .join("") +
-                "</table></div>" +
-                popupForm(
-                  "importRow",
-                  "Review import row",
-                  select(
-                    "ix",
-                    "Individually reviewed row",
-                    [["", "Select a source row"], ...imported.map((r, i) => [
-                      i,
-                      (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) +
-                        " · " +
-                        verbatim(r.label),
-                    ])],
-                  ) +
-                    select("kind", "Booking type", [
-                      ["", "Select a booking type"],
-                      ["income", "Income"],
-                      ["expense", "Expense"],
-                    ]) +
-                    field("date", "Verified booking date", "date", true) +
-                    field("account", "Account") +
-                    field("reason", "Review note / decision", "text", true),
-                  "Import reviewed row",
-                )
-              : ""),
+            (imported.length ? importReview() : ""),
         )
       : "")
+  );
+}
+// The rows of a reviewed file: what is still to review, what is no booking,
+// what was imported or deliberately skipped. Keys stay those of the preview.
+let importView = { sheet: "", status: "review" },
+  importReport = "";
+const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
+const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
+const importPlace = (r) => (r.sheet ? r.sheet + "!" + r.cell : "Row " + r.row);
+function importState(r, have) {
+  if (have.has(importTarget(r))) return "imported";
+  if (have.has(skipTarget(r))) return "skipped";
+  return r.noBooking ? "none" : r.blocked ? "check" : "review";
+}
+// Rows that need no decision beyond the shared review note.
+const bulkImportable = (r, state) =>
+  state === "review" && !r.formula && !!r.date && r.amount != null &&
+  ["income", "expense"].includes(r.kind) && (importRole !== "Journal" || r.status === "Ready for review");
+// The cashbook sheet of a workbook, or the one with the most rows to review.
+function defaultImportSheet(list) {
+  const sheets = [...new Set(list.map((r) => r.sheet).filter(Boolean))];
+  const named = sheets.find((name) => /journal|kassabuch|kassenbuch|buchungen/i.test(name));
+  if (named || !sheets.length) return named || "";
+  const open = (name) => list.filter((r) => r.sheet === name && !r.blocked).length;
+  return sheets.reduce((best, name) => (open(name) > open(best) ? name : best), sheets[0]);
+}
+function importReview() {
+  const have = new Set(rows().map((r) => r.ID)),
+    states = imported.map((r) => importState(r, have)),
+    sheets = [...new Set(imported.map((r) => r.sheet).filter(Boolean))],
+    count = (state) => states.filter((v) => v === state).length;
+  const shown = imported
+    .map((r, i) => [r, i, states[i]])
+    .filter(([r, , state]) =>
+      (!importView.sheet || r.sheet === importView.sheet) &&
+      (importView.status === "all" || state === importView.status));
+  const skipped = new Map(rows().filter((r) => r.Kind === "source-question" && r.ID.startsWith("skip:")).map((r) => [r.ID, r.Data.Note]));
+  const stateText = (r, state) =>
+    state === "imported" ? "Imported" : state === "skipped" ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "") : r.status;
+  const original = (r) =>
+    r.cached != null
+      ? verbatim(r.raw) + " · Cache " + (r.cached || "missing") +
+        (r.calculatedCent != null ? " · Recalculated " + eur(r.calculatedCent) : "") +
+        (r.differenceCent ? " · Difference " + eur(r.differenceCent) : "")
+      : r.raw != null ? verbatim(r.raw) : r.amount == null ? "Pending" : String(r.amount);
+  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped"].includes(states[i]));
+  return (
+    '<p role="status">' + esc(imported.length + " source rows · " + count("review") + " to review · " +
+      count("imported") + " imported · " + count("skipped") + " skipped · " + count("none") + " no booking") + "</p>" +
+    (importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
+    '<div class="import-filters">' +
+    (sheets.length
+      ? select("importSheet", "Sheet", [["", "All sheets"], ...sheets.map((name) => [name, verbatim(name)])], importView.sheet)
+      : "") +
+    select("importStatus", "Status", [
+      ["review", "To review"],
+      ["none", "No booking"],
+      ["check", "Needs checking"],
+      ["imported", "Imported"],
+      ["skipped", "Skipped"],
+      ["all", "All rows"],
+    ], importView.status) +
+    "</div>" +
+    '<form id="importBulk"><div class="list"><table><tr><th>Import</th><th>Sheet / row</th><th>Date</th><th>Date source</th><th>Original</th><th>Description</th><th>Type</th><th>Amount</th><th>Review status</th></tr>' +
+    shown
+      .map(([r, i, state]) =>
+        "<tr><td>" +
+        (bulkImportable(r, state)
+          ? '<input type="checkbox" name="pick" value="' + i + '" aria-label="' + esc(importPlace(r)) + '">'
+          : "") +
+        "</td>" +
+        [
+          r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
+          r.date || "Pending",
+          r.yearOrigin || "Source date",
+          original(r),
+          verbatim(r.label),
+          r.noBooking ? "No booking" : types[r.kind] || "Allocation pending",
+          eur(r.amount),
+          stateText(r, state),
+        ].map((v) => "<td>" + esc(v) + "</td>").join("") +
+        "</tr>")
+      .join("") +
+    "</table></div>" +
+    (shown.some(([r, , state]) => bulkImportable(r, state))
+      ? '<div class="form">' +
+        (s.event.Accounts ? field("account", "Account", "text", true) : "") +
+        field("reason", "Review note for the ticked rows", "text", true) +
+        '</div><div class="actions"><button type="button" class="secondary" data-act="pickImportRows">Tick all rows shown</button><button>Import ticked rows</button></div>'
+      : '<p>No row shown can be imported together. Review rows one by one below.</p>') +
+    "</form>" +
+    '<div class="actions">' +
+    popupForm(
+      "importRow",
+      "Review import row",
+      select("ix", "Individually reviewed row", [
+        ["", "Select a source row"],
+        ...open.map(([r, i]) => [i, (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) + " · " + verbatim(r.label)]),
+      ]) +
+        select("kind", "Booking type", [
+          ["", "Select a booking type"],
+          ["income", "Income"],
+          ["expense", "Expense"],
+        ]) +
+        field("date", "Verified booking date", "date", true) +
+        field("account", "Account") +
+        field("reason", "Review note / decision", "text", true) +
+        '<label><input type="checkbox" name="formulaChecked"> I checked the formula and import its stored value</label>',
+      "Import reviewed row",
+    ) +
+    popupForm(
+      "importSkip",
+      "Skip a row deliberately",
+      select("ix", "Row not to import", [
+        ["", "Select a source row"],
+        ...open.map(([r, i]) => [i, (r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row) + " · " + verbatim(r.label)]),
+      ]) + field("reason", "Why it is not imported", "text", true),
+      "Record as skipped",
+    ) +
+    "</div>"
   );
 }
 function reportRows(entries = rows(), selected = chosenPeriod) {
@@ -6069,6 +6170,8 @@ async function submit(f) {
     imported = result;
     importFile = vals.file;
     importRole = vals.sourceRole;
+    importView = { sheet: defaultImportSheet(result), status: "review" };
+    importReport = "";
   }
   if (id === "dispatch") {
     const target = "dispatch:" + vals.original,
@@ -6103,45 +6206,46 @@ async function submit(f) {
     const r = imported[Number(vals.ix)];
     if (!r || r.blocked || r.amount == null || importRole === "D8")
       throw Error("This source row is blocked from posting.");
+    if (r.formula && vals.formulaChecked !== "on")
+      throw Error("Check the formula and its stored value, then tick the confirmation.");
     if (s.event.Accounts && !vals.account)
       throw Error("Account allocation required.");
-    const source = "source:" + r.source,
-      target = "import:" + r.source + ":" + (r.key || r.row);
-    if (rows().some((x) => x.ID === target))
-      throw Error("This source item was already imported.");
-    if (!rows().some((x) => x.ID === source))
-      await queue(
-        "import-source",
-        {
-          Label: "Verified import source",
-          Date: today(),
-          Reference: r.source,
-          Filename: importFile.name,
-          File: await b64(importFile),
-          Status: importRole,
-        },
-        source,
-      );
+    const have = new Set(rows().map((x) => x.ID));
+    if (importState(r, have) === "imported") throw Error("This source item was already imported.");
+    await importRows([{ r, kind: vals.kind, date: vals.date }], vals.account, vals.reason);
+  }
+  if (id === "importBulk") {
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
+    const have = new Set(rows().map((x) => x.ID));
+    const picked = new FormData(f).getAll("pick").map((ix) => imported[Number(ix)])
+      .filter((r) => r && bulkImportable(r, importState(r, have)));
+    if (!picked.length) throw Error("Tick the rows to import.");
+    if (s.event.Accounts && !vals.account) throw Error("Account allocation required.");
+    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), vals.account, vals.reason);
+  }
+  if (id === "importSkip") {
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
+    const r = imported[Number(vals.ix)];
+    if (vals.ix === "" || !r) throw Error("Select the row that is not imported.");
+    if (vals.reason.trim().length < 3) throw Error("Enter why the row is not imported.");
+    const have = new Set(rows().map((x) => x.ID));
+    if (["imported", "skipped"].includes(importState(r, have)))
+      throw Error("This row was already imported or skipped.");
+    // A resolved source question records the decision with its reason; it is
+    // part of the review package and does not hold up closing.
     await queue(
-      vals.kind,
+      "source-question",
       {
-        Label: r.label,
-        Date: vals.date,
-        Amount: r.amount,
-        Account: vals.account,
-        Reference: source,
-        Note: vals.reason,
-        Fields: {
-          cell: r.cell || String(r.row),
-          sheet: r.sheet || "Journal",
-          original: r.raw ?? String(r.amount),
-          sourceColumn: r.column || "",
-          dateOrigin: r.yearOrigin || "Source date",
-        },
+        Label: ("Not imported: " + importPlace(r) + " · " + r.label).slice(0, 200),
+        Date: today(),
+        Reference: (importPlace(r) + " · " + importFile.name).slice(0, 500),
+        Status: "Resolved",
+        Note: vals.reason.trim(),
+        Fields: { sourceFile: r.source, sheet: r.sheet || "Journal", cell: r.cell || String(r.row) },
       },
-      target,
+      skipTarget(r),
     );
-    r.status = "Imported";
+    importReport = "Recorded as skipped: " + verbatim(importPlace(r)) + ".";
   }
   if (id === "filter") {
     if (vals.from && vals.until && vals.from > vals.until)
@@ -6485,6 +6589,11 @@ async function submit(f) {
   show();
 }
 document.addEventListener("change", (e) => {
+  if (e.target.name === "importSheet" || e.target.name === "importStatus") {
+    importView = { ...importView, [e.target.name === "importSheet" ? "sheet" : "status"]: e.target.value };
+    show();
+    article.querySelector('[name="' + e.target.name + '"]')?.focus();
+  }
   if (e.target.form?.id === "importRow" && e.target.name === "ix") {
     const row = e.target.value === "" ? null : imported[Number(e.target.value)];
     e.target.form.elements.kind.value = ["income", "expense"].includes(row?.kind) ? row.kind : "";
@@ -7051,6 +7160,12 @@ document.addEventListener("click", (e) => {
   action(async () => {
     if (b.dataset.catalogEdit) {
       openCatalogEditor(b);
+      return;
+    }
+    if (b.dataset.act === "pickImportRows") {
+      const boxes = [...article.querySelectorAll('#importBulk [name="pick"]')];
+      const all = boxes.every((box) => box.checked);
+      for (const box of boxes) box.checked = !all;
       return;
     }
     if (b.dataset.act === "bulkWallets") {

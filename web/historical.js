@@ -10,6 +10,16 @@ const parse = (bytes) => {
 };
 const all = (node, name) => [...node.getElementsByTagNameNS("*", name)];
 const excluded = (text) => /gemeinde|globalbudget/i.test(text);
+const money = /betrag|einnahme|ausgabe|soll|haben|eingang|ausgang/i;
+// Totals, carry-forwards and balances summarise other rows; they are no booking.
+const summarising = /summe|ergebnis|\u00fcbertrag|gesamt|saldo|bestand\b|kassastand|kontostand|\bstand (?:per|am|zum)\b/i;
+// A count of notes and coins lists denominations, such as "50 €" or "0,20".
+const denomination = /^\s*(?:\u20ac\s*)?(?:500|200|100|50|20|10|5|2|1|0[.,](?:50|20|10|05|02|01))(?:[.,]00)?\s*(?:\u20ac|eur|euro|cent|ct)?\s*$/i;
+const counting = /st\u00fcckelung|\bscheine?\b|\bm\u00fcnzen?\b|nominale/i;
+// Settlement and count sheets record how cash was counted, not bookings,
+// unless the sheet is named as the cashbook.
+const settlementSheet = (name) =>
+  /abrechnung|z\u00e4hlung|zaehlung|kassasturz|st\u00fcckelung/i.test(name) && !/journal|kassabuch|kassenbuch|buchungen/i.test(name);
 const localDate = /^(\d{1,2})\.(\d{1,2})\.(\d{4})?$/;
 function sourceCents(value) {
   if (!/^-?\d+(?:[.,]\d{1,2})?$/.test(value)) return null;
@@ -121,6 +131,8 @@ export async function historyPreview(file, role, year) {
       sheetRows.flatMap((r) => r.cells.map((c) => [c.ref, c])),
     );
     let headings = new Map();
+    const sheetResult = [];
+    let countRows = 0;
     for (const row of sheetRows) {
       const texts = row.cells.filter(
         (c) => ["s", "inlineStr", "str"].includes(c.type) && c.value.trim(),
@@ -160,6 +172,11 @@ export async function historyPreview(file, role, year) {
         .join(" · ")
         .slice(0, 195);
       if (!label && !headings.size) continue;
+      const counted = denomination.test(label) || counting.test(label) ||
+        cells.some((c) => counting.test(headings.get(c.col) || ""));
+      if (counted) countRows++;
+      // A row with an amount in one money column leaves the other one empty.
+      const filled = cells.some((c) => money.test(headings.get(c.col) || "") && (c.value !== "" || c.formula !== null));
       let date = "",
         origin = "Check the date";
       const dates = new Set();
@@ -222,27 +239,28 @@ export async function historyPreview(file, role, year) {
           )
         )
           continue;
-        if (
-          c.value === "" &&
-          c.formula === null &&
-          !/betrag|einnahme|ausgabe|soll|haben/i.test(heading)
-        )
+        if (c.value === "" && c.formula === null && (!money.test(heading) || filled))
           continue;
         const signed = sourceCents(c.value),
           amount = signed === null ? null : Math.abs(signed);
-        const aggregate = /summe|ergebnis|übertrag|gesamt|saldo/i.test(
-          label + " " + heading,
-        );
         const check = c.formula !== null ? simpleSum(c.formula, byRef) : null;
-        const blocked =
-          role === "D8" || c.formula !== null || aggregate || signed === null || signed < 0;
-        const kind = /einnahm|eingang/i.test(heading)
-          ? "income"
-          : /ausgab|ausgang/i.test(heading)
-            ? "expense"
-            : "";
+        const total = c.formula !== null &&
+          (check !== null || /\b(?:SUM|SUMME|TEILERGEBNIS|SUBTOTAL)\s*\(/i.test(c.formula));
+        const aggregate = total || summarising.test(label + " " + heading);
+        const noBooking = aggregate || counted;
         const mismatch = check !== null && signed !== null && check !== signed;
-        result.push({
+        // Another formula's stored value is imported once a person has checked it.
+        const blocked =
+          role === "D8" || mismatch || noBooking || signed === null || signed < 0 ||
+          (c.formula !== null && c.value === "");
+        const kind = noBooking
+          ? ""
+          : /einnahm|eingang/i.test(heading)
+            ? "income"
+            : /ausgab|ausgang/i.test(heading)
+              ? "expense"
+              : "";
+        sheetResult.push({
           source: sha,
           sheet: name,
           cell: c.ref,
@@ -264,17 +282,29 @@ export async function historyPreview(file, role, year) {
               ? "Subsequent template · comparison only"
               : mismatch
                 ? "The formula and cached result differ"
-                : c.formula !== null
-                  ? "Formula · comparison only"
-                  : aggregate
-                    ? "Total or carry-forward row"
+                : aggregate
+                  ? "No booking · total, carry-forward or balance"
+                  : counted
+                    ? "No booking · count of notes and coins"
                     : amount === null
                       ? "Missing or unreadable amount"
-                      : signed < 0 ? "Negative source amount requires manual reconciliation" : "Review individual booking",
+                      : signed < 0
+                        ? "Negative source amount requires manual reconciliation"
+                        : c.formula !== null
+                          ? "Formula · import the stored value after checking it"
+                          : "Review individual booking",
           blocked,
+          noBooking,
+          formula: c.formula !== null,
         });
       }
     }
+    // A count or settlement sheet holds no bookings at all.
+    if (settlementSheet(name) || countRows >= 3)
+      for (const r of sheetResult)
+        if (!r.noBooking && role !== "D8")
+          Object.assign(r, { kind: "", blocked: true, noBooking: true, status: "No booking · count or settlement sheet" });
+    result.push(...sheetResult);
   }
   return result;
 }

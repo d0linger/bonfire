@@ -1694,6 +1694,12 @@ section .statement-line {
 #closing-checks li .actions:empty {
   display: none;
 }
+.import-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 8px 0;
+}
 #closing-checks .late-detail {
   flex-basis: 100%;
   font-weight: 400;

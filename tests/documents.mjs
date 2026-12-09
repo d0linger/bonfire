@@ -121,6 +121,45 @@ try {
       if (sparseRows.some((r) => /^[CD]\d+$/.test(r.cell)))
         throw Error("A sparse mixed row erased the budget headings");
     }
+    // A workbook with a cashbook, a count sheet and a settlement sheet: only the
+    // cashbook holds bookings; totals, balances and counts are no booking, an
+    // empty opposite column is no row, and a formula's stored value is offered.
+    const workbookXml = (sheets) =>
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+      sheets.map((name, i) => '<sheet name="' + name + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join("") + "</sheets></workbook>";
+    const relsXml = (count) =>
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      Array.from({ length: count }, (_, i) => '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>').join("") +
+      "</Relationships>";
+    const sheetXml = (rows) =>
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+      rows.map((cells, i) => '<row r="' + (i + 1) + '">' + cells.join("") + "</row>").join("") + "</sheetData></worksheet>";
+    const num = (ref, v) => '<c r="' + ref + '"><v>' + v + "</v></c>";
+    const formulaCell = (ref, f, v) => '<c r="' + ref + '"><f>' + f + "</f><v>" + v + "</v></c>";
+    const head = [textCell("A1", "Datum"), textCell("B1", "Beschreibung"), textCell("C1", "Einnahmen"), textCell("D1", "Ausgaben")];
+    const mixed = {
+      "xl/workbook.xml": b.strToU8(workbookXml(["Zählung", "Kassabuch", "Notizen"])),
+      "xl/_rels/workbook.xml.rels": b.strToU8(relsXml(3)),
+      "xl/worksheets/sheet1.xml": b.strToU8(sheetXml([
+        [textCell("A1", "Schein"), textCell("B1", "Anzahl"), textCell("C1", "Betrag")],
+        [textCell("A2", "50 €"), num("B2", 3), num("C2", 150)],
+        [textCell("A3", "20 €"), num("B3", 2), num("C3", 40)],
+        [textCell("A4", "0,50"), num("B4", 4), num("C4", 2)],
+      ])),
+      "xl/worksheets/sheet2.xml": b.strToU8(sheetXml([
+        head,
+        [textCell("A2", "01.05."), textCell("B2", "Practice sale"), num("C2", 12.5), '<c r="D2"/>'],
+        [textCell("A3", "02.05."), textCell("B3", "Practice purchase"), '<c r="C3"/>', num("D3", 4)],
+        [textCell("A4", "03.05."), textCell("B4", "Shared practice cost"), formulaCell("C4", "3*2.5", "7.5")],
+        [textCell("A5", "31.05."), textCell("B5", "Kassastand"), num("C5", 16)],
+        [textCell("B6", "Summe"), formulaCell("C6", "SUM(C2:C4)", "20")],
+      ])),
+      "xl/worksheets/sheet3.xml": b.strToU8(sheetXml([
+        head,
+        [textCell("A2", "04.05."), textCell("B2", "Practice note"), num("C2", 1)],
+      ])),
+    };
+    const sheetsResult = await b.historyPreview(new File([b.zipSync(mixed)], "mixed.xlsx"), "D1", "2025");
     const doc = (x, styles, parts = {}) =>
       new File(
         [
@@ -219,6 +258,7 @@ try {
       historical: d1.map((r) => [r.cell, r.date, r.amount, r.blocked]),
       allD8: d8.every((r) => r.blocked),
       comparison: [d1[1].calculatedCent, d1[1].differenceCent, d1[1].cached],
+      sheets: sheetsResult.map((r) => [r.sheet, r.cell, r.kind, r.amount, r.blocked, !!r.noBooking, !!r.formula, r.key]),
       variant: alternative.map((r) => [
         r.cell,
         r.kind,
@@ -246,6 +286,22 @@ try {
   ]);
   assert.equal(result.allD8, true);
   assert.deepEqual(result.comparison, [305, 515, "8.2"]);
+  assert.deepEqual(result.sheets, [
+    // The count sheet holds no booking, the counted pieces included.
+    ["Zählung", "B2", "", 300, true, true, false, "0-B2"],
+    ["Zählung", "C2", "", 15000, true, true, false, "0-C2"],
+    ["Zählung", "B3", "", 200, true, true, false, "0-B3"],
+    ["Zählung", "C3", "", 4000, true, true, false, "0-C3"],
+    ["Zählung", "B4", "", 400, true, true, false, "0-B4"],
+    ["Zählung", "C4", "", 200, true, true, false, "0-C4"],
+    // The cashbook: one row per booking, no row for the empty opposite column.
+    ["Kassabuch", "C2", "income", 1250, false, false, false, "1-C2"],
+    ["Kassabuch", "D3", "expense", 400, false, false, false, "1-D3"],
+    ["Kassabuch", "C4", "income", 750, false, false, true, "1-C4"],
+    ["Kassabuch", "C5", "", 1600, true, true, false, "1-C5"],
+    ["Kassabuch", "C6", "", 2000, true, true, true, "1-C6"],
+    ["Notizen", "C2", "income", 100, false, false, false, "2-C2"],
+  ]);
   assert.deepEqual(result.variant, [
     ["C2", "expense", 0, false, "Excel date"],
     ["C3", "expense", null, true, "Check the date"],
