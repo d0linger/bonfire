@@ -83,14 +83,16 @@ func TestArchiveDownloadDeadlineFollowsProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(w.write) != 2 || w.write[0].Before(start.Add(backupStallWindow)) || w.write[1].After(time.Now().Add(backupStallWindow)) {
+	// The first deadline is set before any block, so a first block that
+	// arrives after the server's own write timeout can still move it.
+	if len(w.write) != 3 || w.write[1].Before(start.Add(backupStallWindow)) || w.write[2].After(time.Now().Add(backupStallWindow)) {
 		t.Fatalf("write deadlines %v do not follow the blocks", w.write)
 	}
 	ending := downloadProgress{w: w, control: http.NewResponseController(w), until: start.Add(time.Second),
 		window: backupStallWindow, stall: time.AfterFunc(time.Hour, func() {})}
 	defer ending.done()
-	if _, err := ending.Write([]byte("block")); err != nil || !w.write[2].Equal(start.Add(time.Second)) {
-		t.Fatalf("the last deadline %v passed the transfer window: %v", w.write[2], err)
+	if _, err := ending.Write([]byte("block")); err != nil || !w.write[3].Equal(start.Add(time.Second)) {
+		t.Fatalf("the last deadline %v passed the transfer window: %v", w.write[3], err)
 	}
 }
 

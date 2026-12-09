@@ -71,13 +71,19 @@ func backupUploadDeadline(w http.ResponseWriter) error {
 
 // backupDownload prepares w for an archive transfer. The read deadline must
 // move too: the server's ReadTimeout would otherwise end the request's
-// context, and with it the transfer from the worker, after 45 seconds. A
-// write deadline does not wait on a read, so stop, which ends the transfer
-// from the worker, is called when no data arrives for a stall window.
+// context, and with it the transfer from the worker, after 45 seconds. The
+// write deadline starts a stall window from now, not from the request, as a
+// passed deadline cannot be moved. A write deadline does not wait on a read,
+// so stop, which ends the transfer from the worker, is called when no data
+// arrives for a stall window.
 func backupDownload(w http.ResponseWriter, stop context.CancelFunc) (*downloadProgress, error) {
-	until := time.Now().Add(backupDownloadWindow)
+	now := time.Now()
+	until := now.Add(backupDownloadWindow)
 	control := http.NewResponseController(w)
 	if err := control.SetReadDeadline(until); err != nil {
+		return nil, err
+	}
+	if err := control.SetWriteDeadline(now.Add(backupStallWindow)); err != nil {
 		return nil, err
 	}
 	return &downloadProgress{w: w, control: control, until: until, window: backupStallWindow,
