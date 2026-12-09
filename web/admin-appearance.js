@@ -28,12 +28,21 @@ export function applyBackdrop(pictures) {
 }
 
 let requested = false;
+// Saves made in this page. An answer requested before a save shows older
+// pictures than the save already applied, and is left out.
+let saves = 0;
 export function loadBackdrop(api) {
   if (requested) return;
   requested = true;
-  api("appearance").then(applyBackdrop, () => {
-    requested = false;
-  });
+  const since = saves;
+  api("appearance").then(
+    (pictures) => {
+      if (saves === since) applyBackdrop(pictures);
+    },
+    () => {
+      requested = false;
+    },
+  );
 }
 
 // The browser decodes the picture, reduces it to the width a screen needs and
@@ -139,6 +148,7 @@ export async function mountAppearance(host, { api }) {
       // older picture.
       const saved = await api("admin/appearance", body);
       pictures = { ...pictures, [theme]: saved[theme] };
+      saves++;
       applyBackdrop(pictures);
       // Only the saved panel is drawn again: the other one keeps what was
       // chosen there and not saved yet.

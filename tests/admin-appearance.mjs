@@ -48,6 +48,23 @@ try {
     await page.waitForFunction((v) => document.documentElement.dataset.theme === v, value);
   };
 
+  // The sign-in page's first answer about the pictures is held until after the
+  // saves below: arriving late, it must not bring back the older pictures.
+  let firstAnswered, releaseFirst;
+  const firstDone = new Promise((done) => (firstAnswered = done));
+  const firstHeld = new Promise((done) => (releaseFirst = done));
+  // The route stays in place until then: one that ends after its first use
+  // can let the held request through.
+  let first = true;
+  await page.route("**/api/appearance", async (route) => {
+    if (!first) return route.fallback();
+    first = false;
+    const response = await route.fetch();
+    await firstHeld;
+    await route.fulfill({ response });
+    firstAnswered();
+  });
+
   await page.goto(url.href);
   await page.locator("#login").waitFor();
   assert.match((await backdrop()).image, /\/backdrops\/linie-light\.webp"\)$/);
@@ -114,6 +131,12 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--backdrop-dark")), "none");
 
   const saved = await call("appearance");
+  // The held first answer arrives now and leaves the saved pictures shown.
+  releaseFirst();
+  await firstDone;
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+  const shown = await page.evaluate(() => ["light", "dark"].map((theme) => document.documentElement.style.getPropertyValue("--backdrop-" + theme)));
+  assert.deepEqual(shown, ['url("' + saved.light.url + '")', "none"]);
   assert.equal(saved.light.choice, "upload");
   assert.match(saved.light.url, /^\/api\/appearance\/file\/[0-9a-f]{64}$/);
   assert.deepEqual(saved.dark, { choice: "none" });

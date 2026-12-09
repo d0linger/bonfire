@@ -128,8 +128,9 @@ func TestSignInPictures(t *testing.T) {
 		if !errors.As(err, &p) || p.code != code {
 			t.Fatalf("%+v: expected %d, got %v", body.Choice, code, err)
 		}
+		after := f.snapshot()
 		for name, was := range before {
-			if f.snapshot()[name] != was {
+			if after[name] != was {
 				t.Fatalf("A refused change altered %s", name)
 			}
 		}
