@@ -3229,6 +3229,30 @@ function originalButtons(item) {
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
   article.querySelector("#doc-actions button:not([disabled])")?.focus();
+// A document that cannot be made keeps its buttons, disabled, with the reason
+// beside them and a way to where it is put right.
+function documentFix(message) {
+  if (/price/i.test(message)) return s.event.General ? null : ["Preise", "Open prices"];
+  if (/cash donation|cash payment|related transaction|corresponding payment/i.test(message))
+    return [s.event.General ? "Journal" : "Zahlungen", s.event.General ? "Open cashbook" : "Open payments"];
+  if (/recipient|donor/i.test(message)) return ["Kontakte", "Open contacts"];
+  if (/organization|account details|legal text|receipt text|print background|fire brigade/i.test(message))
+    return ["Verwaltung", "Open organization profile"];
+  if (/cash count|change float/i.test(message)) return s.event.General ? null : ["Geldtaschen", "Open wallets"];
+  return null;
+}
+function blockDocumentActions(message, acts) {
+  const actions = article.querySelector("#doc-actions");
+  if (!actions || !message) return;
+  for (const act of acts)
+    for (const b of actions.querySelectorAll('[data-act="' + act + '"]')) b.disabled = true;
+  actions.querySelector(".doc-blocked")?.remove();
+  const fix = documentFix(message);
+  actions.insertAdjacentHTML(
+    "beforeend",
+    '<p class="doc-blocked">' + esc(message) + (fix ? " " + route(fix[0], fix[1]) : "") + "</p>",
+  );
+}
 function paintDocumentForm(focus = "") {
   const form = article.querySelector("#documents");
   if (!form) return;
@@ -3310,7 +3334,23 @@ async function refreshProof() {
       if (issued && !issued.row.Data.DOCX)
         return tell("The archived original is not shown while reporting data is locked.");
       name = issued ? issued.name : kind.name;
-      if (!issued) snap = snapshot(request.profile, s, rows(), { ...request, number: null });
+      if (!issued) {
+        try {
+          snap = snapshot(request.profile, s, rows(), { ...request, number: null });
+        } catch (err) {
+          blockDocumentActions(err.message, ["docDownload", "docConfirm"]);
+          throw err;
+        }
+        // An original needs more than its draft: say so before Issue is pressed.
+        // A donor's details are unlocked by Issue itself, so they are checked then.
+        if (kind.original && writableWorkspace() && availableNumbers(s) &&
+            (s.donorAccess || ![2, 12].includes(request.profile)))
+          try {
+            snapshot(request.profile, s, rows(), { ...request, number: s.nextNumber });
+          } catch (err) {
+            blockDocumentActions(err.message, ["docConfirm"]);
+          }
+      }
     }
     const docx = issued
       ? from64(
@@ -3759,18 +3799,22 @@ function originalsPanel() {
     "</p></section>"
   );
 }
+// Price cards and lists belong to an event; the cashbook has no prices to print.
+const offeredDocument = (k) => !(s.event.General && k.group === "Prices");
 function docs() {
+  if (!offeredDocument(documentKind(chosenDocument().doc))) chosenDocument().doc = "invoice";
   const kind = documentKind(chosenDocument().doc);
   return (
     '<div class="document-studio"><section class="doc-create"><h2>Create document</h2><form id="documents"><p class="doc-step" id="doc-step-1"><span aria-hidden="true">1</span>What would you like to create?</p><div role="radiogroup" aria-labelledby="doc-step-1">' +
     documentGroups
+      .filter((group) => documentKinds.some((k) => k.group === group && offeredDocument(k)))
       .map(
         (group) =>
           '<fieldset class="doc-group"><legend>' +
           group +
           '</legend><div class="doc-tiles">' +
           documentKinds
-            .filter((k) => k.group === group)
+            .filter((k) => k.group === group && offeredDocument(k))
             .map(
               (k) =>
                 '<label class="doc-tile"><input type="radio" name="doc" value="' +

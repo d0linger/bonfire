@@ -2018,6 +2018,14 @@ section .statement-line {
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
+.doc-blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0 0;
+  color: var(--warn);
+}
 .doc-hint {
   margin: 8px 0 0;
   color: var(--muted);

@@ -2224,5 +2224,9 @@
   "Tick the rows to import.": "Bitte die zu übernehmenden Zeilen ankreuzen.",
   "To review": "Zu prüfen",
   "total, carry-forward or balance": "Summe, Übertrag oder Saldo",
-  "Why it is not imported": "Grund, warum sie nicht übernommen wird"
+  "Why it is not imported": "Grund, warum sie nicht übernommen wird",
+  "Open contacts": "Kontakte öffnen",
+  "Open organization profile": "Organisationsprofil öffnen",
+  "Open payments": "Zahlungen öffnen",
+  "Open prices": "Preise öffnen"
 }

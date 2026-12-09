@@ -133,6 +133,15 @@ try {
   assert.deepEqual(await buttons(), ["Issue original", "Draft as PDF", "Draft as Word"]);
   assert.match(await actions.innerText(), new RegExp("receipt number " + number + " "));
   assert.equal(await page.getByText("No original has been issued yet.").count(), 1);
+  // A document that cannot be made says why beside its disabled buttons and leads to the fix.
+  await pick("food");
+  const blocked = actions.locator(".doc-blocked");
+  await blocked.getByText("Approve event prices before generating a price list.").waitFor();
+  assert.ok(await actions.getByRole("button", { name: "Download PDF", exact: true }).isDisabled());
+  await blocked.getByRole("button", { name: "Open prices", exact: true }).waitFor();
+  await pick("invoice");
+  await previewed("Sponsorship invoice · A4 · Standard template");
+  assert.equal(await actions.locator(".doc-blocked").count(), 0);
   await audit("documents without originals");
 
   // A cash invoice takes the cash payment of the sponsorship; without one nothing can be issued.
@@ -776,6 +785,13 @@ try {
   assert.ok(await invoiceRow.getByRole("button", { name: "PDF" }).isEnabled());
   await desk.close();
 
+  // The general cashbook has no prices, so it offers no price documents.
+  await page.locator('nav [data-page="Journal"]').click();
+  await settled(page);
+  await page.locator('nav [data-page="Dokumente"]').click();
+  await form.waitFor();
+  assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Reports"]);
+  await open(page);
   // Both pages read in the dark scheme as well.
   await page.emulateMedia({ colorScheme: "dark" });
   await audit("documents, dark");
