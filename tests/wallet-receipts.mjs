@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, api, basic, onlineClient } from "./local-api.mjs";
 import { openPage } from "./navigation.mjs";
+import AxeBuilder from "@axe-core/playwright";
 
 const cashier=await onlineClient();
 const day="2818-09-02";
@@ -76,6 +77,10 @@ try{
  await page.locator('.tabs [data-page="Geldtaschen"]').click();
  const walletRow=page.getByRole("row").filter({has:page.getByRole("rowheader",{name:"Blue wallet",exact:true})});
  const cells=await walletRow.getByRole("cell").allTextContents();
+ // The table scrolls sideways on a phone; the keyboard reaches it as a named region.
+ const scroll=await new AxeBuilder({page}).withRules(["scrollable-region-focusable"]).analyze();
+ assert.deepEqual(scroll.violations.map(v=>v.id),[]);
+ await page.getByRole("region",{name:"Wallets, scrollable sideways"}).waitFor();
  assert.deepEqual(cells.map(s=>s.replace(/\s/g,"").split("·")[0]),["€100,00","€150,00","€150,00","€0,00","€60,00"]);
  await page.getByRole("button",{name:"Assign existing receipt",exact:true}).click();
  const dialog=page.getByRole("dialog");

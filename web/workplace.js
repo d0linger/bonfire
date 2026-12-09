@@ -601,7 +601,8 @@ export function walletTable(rows, actions = "") {
     head("Wallets") +
     (wallets.length || allStart || allEnd
       ? pendingNote +
-        '<div class="list wallet-table"><table><thead><tr><th scope="col">Area</th><th scope="col" class="num">Opening balance</th><th scope="col" class="num">Closing count</th><th scope="col" class="num">Returned since count</th><th scope="col" class="num">Still held</th><th scope="col" class="num">Cash takings</th></tr></thead><tbody>' +
+        // The table scrolls sideways on a phone, so the keyboard can reach and scroll it too.
+        '<div class="list wallet-table" tabindex="0" role="region" aria-label="Wallets, scrollable sideways"><table><thead><tr><th scope="col">Area</th><th scope="col" class="num">Opening balance</th><th scope="col" class="num">Closing count</th><th scope="col" class="num">Returned since count</th><th scope="col" class="num">Still held</th><th scope="col" class="num">Cash takings</th></tr></thead><tbody>' +
         subtotal("All wallets", wallets, true, "total-row") +
         [...groupsByBar]
           .map(

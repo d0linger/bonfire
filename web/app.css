@@ -179,7 +179,7 @@ a {
 .skip:focus {
   top: 10px;
 }
-:is(button, input, select, textarea, summary, a):focus-visible {
+:is(button, input, select, textarea, summary, a, .wallet-table):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
