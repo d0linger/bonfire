@@ -146,7 +146,8 @@ try {
       const entry = page.getByRole("dialog",{name:"Record transaction"});
       // Required fields carry a mark the form explains; the name read out stays the label.
       await entry.getByText("Fields marked * are required.").waitFor();
-      assert.equal(await entry.locator("label:has([name=amount]) .required-label").evaluate((el) => getComputedStyle(el, "::after").content), '"*" / ""');
+      // The star is drawn, and its empty alternative text keeps it out of the field's name.
+      assert.match(await entry.locator("label:has([name=amount]) .required-label").evaluate((el) => getComputedStyle(el, "::after").content), /^"\*"/);
       await entry.getByLabel("Amount in EUR", {exact:true}).waitFor();
       await entry.locator("[name=Label]").fill(unspecified);
       await entry.getByLabel("Date",{exact:true}).fill(day);

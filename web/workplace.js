@@ -843,15 +843,15 @@ export function overview(
     '<div class="kpis">' +
     kpi("Book balance", balance, openingText, "featured") +
     kpi("Income", eur(money.receipts), "Expenses " + eur(money.paid), "") +
-    // A result is judged once income is booked: costs before the first
-    // takings are no shortfall yet.
+    // A result is judged once income is booked or the workspace is closed:
+    // costs before the first takings are no shortfall yet.
     kpi(
-      eventMode ? "Event result" : !money.receipts ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts",
+      eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts",
       eur(result),
       eventMode
         ? "Receipts less direct and other costs"
         : "Income less expenses",
-      result < 0 && money.receipts ? "negative" : "result",
+      result < 0 && (money.receipts || e.Closed) ? "negative" : "result",
     ) +
     "</div>" +
     '<div class="columns"><section>' +

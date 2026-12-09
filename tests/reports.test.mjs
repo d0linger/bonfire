@@ -10,7 +10,7 @@ import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.
 import { closingCountTotal, latePostings } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
-import { tablesFor } from "../web/layouts.js";
+import { renderTables, tablesFor } from "../web/layouts.js";
 import { csv, evidence, workbook } from "../web/exchange.js";
 import { unzipSync, strFromU8 } from "fflate";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data });
@@ -62,6 +62,9 @@ test("the cashbook result reads as a shortfall when expenses exceed income", () 
   // Costs before the first income are no shortfall yet.
   const early = overview(year, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")], 0, 0, true, false);
   assert.ok(early.includes('<div class="kpi result"><span>Result so far</span><strong>' + eur(-700) + "</strong>"));
+  // A closed workspace is judged as it stands.
+  const closed = overview({ ...year, Closed: true }, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")], 0, 0, true, false);
+  assert.ok(closed.includes('<div class="kpi negative"><span>Shortfall</span><strong>' + eur(-700) + "</strong>"));
 });
 
 test("a locked, balanced workspace can have an open evidence question and no independent approval", async () => {
@@ -121,7 +124,7 @@ test("the reviewer sheet lists the journal in euros and German terms, with the C
   const manifest = JSON.parse(strFromU8(archive["manifest.json"]));
   assert.deepEqual(manifest.dateien.map((f) => [f.id, f.path]), [["att-1", "dateien/2_till_receipt 7.pdf"]]);
 });
-test("journal exports identify the workspace and place early bookings first", () => {
+test("journal exports identify the workspace and place early bookings first", async () => {
   const records = [
     row("expense", { Date: "2042-07-08", Amount: 520, Label: "Supplies" }),
     row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection" }),
@@ -143,6 +146,15 @@ test("journal exports identify the workspace and place early bookings first", ()
   const idle = tablesFor(10, { event: "General cashbook" }, [], "", { starts: "2042-01-01", ends: "2042-09-30" });
   assert.deepEqual(idle.blocks, []);
   assert.deepEqual(idle.after, ["No bookings in this period.", "No supporting documents are registered."]);
+  // A register without any table still makes both files, with the two sentences.
+  const files = await renderTables({
+    index: 10, title: "Journal and supporting documents", event: "General cashbook", organization: "Practice brigade",
+    date: "2042-09-30", status: "Draft", width: 297, height: 210, tables: idle,
+  });
+  assert.match(new TextDecoder().decode(new Uint8Array(await files.pdf.arrayBuffer()).slice(0, 5)), /^%PDF-/);
+  const word = strFromU8(unzipSync(new Uint8Array(await files.docx.arrayBuffer()))["word/document.xml"]);
+  for (const note of idle.after) assert.ok(word.includes(note), note);
+  assert.ok(!word.includes("<w:tbl>"));
 });
 test("Gemeinsames Zählblatt mit erfasstem Betrag lässt unbekannte Stückzahlen leer", () => {
   const count = row(

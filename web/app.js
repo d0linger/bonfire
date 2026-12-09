@@ -123,7 +123,7 @@ const option = (v, t, mine) =>
 // A required control marks its label with a star drawn by the style sheet, so
 // the label's text and name stay as they are; the control tells assistive
 // technology itself.
-const requiredControl = /^<(?:input|select|textarea)\b[^>]*\srequired\b/;
+const requiredControl = /^<(?:input|select|textarea)\b[^>]*\s(?:aria-)?required\b/;
 const label = (t, c) =>
   "<label>" + (requiredControl.test(c) ? '<span class="required-label">' + esc(t) + "</span>" : esc(t)) + c + "</label>";
 const field = (n, t, type = "text", req = false, value = "") =>
@@ -139,12 +139,14 @@ const field = (n, t, type = "text", req = false, value = "") =>
       (req ? "required" : "") +
       ">",
   );
-const select = (n, t, choices, selected) =>
+// A required choice keeps its empty entry, so the form names what is missing
+// instead of the browser; aria-required marks it like a required input.
+const select = (n, t, choices, selected, required = false) =>
   label(
     t,
     '<select name="' +
       esc(n) +
-      '" aria-label="' + esc(t) + '">' +
+      '" aria-label="' + esc(t) + '"' + (required ? ' aria-required="true"' : "") + ">" +
       choices
         .map(([v, l, mine]) =>
           selected !== undefined && v === selected
@@ -682,8 +684,8 @@ function choices(kinds, name) {
       ]),
   ];
 }
-function refs(name, title, kinds, alwaysSearch = false) {
-  const dropdown = select(name, title, choices(kinds, name));
+function refs(name, title, kinds, alwaysSearch = false, required = false) {
+  const dropdown = select(name, title, choices(kinds, name), undefined, required);
   if (
     name !== "Contact" ||
     (!alwaysSearch && !rows().some((r) => r.Kind === "contact"))
@@ -877,10 +879,10 @@ function journalTable(list, editable = []) {
     "</dd></div><div><dt>Expenses</dt><dd>" +
     eur(totals.paid) +
     "</dd></div><div><dt>" +
-    // Judged once income is booked, as on the overview.
-    (!totals.receipts ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts") +
+    // Judged once income is booked or the workspace is closed, as on the overview.
+    (!totals.receipts && !s.closed ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts") +
     "</dt><dd" +
-    (totals.ear < 0 && totals.receipts ? ' class="negative"' : "") +
+    (totals.ear < 0 && (totals.receipts || s.closed) ? ' class="negative"' : "") +
     ">" +
     eur(totals.ear) +
     "</dd></div></dl></div></div>";
@@ -1547,7 +1549,8 @@ function formFields(k, countPhase = "") {
         ...choices(["wallet"]).filter(([id]) => id),
       ]);
     if (s.event.Accounts)
-      f += refs("Account", sourceLabel, ["account", "wallet"]);
+      f += refs("Account", sourceLabel, ["account", "wallet"], false,
+        walletTopUp || ["transfer", "payout", "income", "expense", "reimbursement", "fee", "card", "donation", "payment", "presale"].includes(k));
     else if (simpleBooking) extra += field("Account", "Account / source");
     else f += field("Account", sourceLabel, "text", walletTopUp || ["transfer", "payout"].includes(k));
   }
@@ -1560,6 +1563,8 @@ function formFields(k, countPhase = "") {
           "To",
           k === "cashback" ? "Terminal clearing account" : "Destination account",
           k === "cashback" ? ["account"] : ["account", "wallet"],
+          false,
+          true,
         )
       : field(
           "To",
@@ -6652,8 +6657,8 @@ async function submit(f) {
     if (["transfer", "payout", "skim", "supply", "return"].includes(kind)) {
       // An empty side is named by its label, as the form shows it.
       const named = (name) => f.elements[name]?.closest("label")?.firstChild?.textContent?.trim();
-      if (!d.Account && named("Account")) throw Error('Fill in "' + named("Account") + '".');
-      if (!d.To && named("To")) throw Error('Fill in "' + named("To") + '".');
+      if (!d.Account && named("Account")) throw Error('Fill in "' + verbatim(named("Account")) + '".');
+      if (!d.To && named("To")) throw Error('Fill in "' + verbatim(named("To")) + '".');
       if (!d.Account || !d.To || d.Account === d.To)
         throw Error("Select different source and destination accounts.");
     }
@@ -8152,6 +8157,14 @@ window.addEventListener("popstate", (event) => {
     const place = placeOf();
     history.replaceState(place, "", hashOf(place));
   });
+});
+
+// The skip link moves the focus to the content without a history entry, so
+// the address keeps naming the page and Back keeps its meaning.
+document.querySelector("a.skip")?.addEventListener("click", (event) => {
+  event.preventDefault();
+  article.focus();
+  article.scrollIntoView({ block: "start" });
 });
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {

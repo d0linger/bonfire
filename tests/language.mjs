@@ -14,6 +14,11 @@ const ledger = (await call("events")).find((e) => e.Year === year.ID && e.Genera
 // A second fiscal year without records shows the journal's empty state.
 const idle = await call("years", { Name: "Language exercise, idle", Starts: "2832-04-06", Ends: "2832-04-07" });
 assert.ok(ledger, "The fiscal year needs its general cashbook.");
+// The idle year assigns accounts, so its booking form offers accounts to choose.
+const idleLedger = (await call("events")).find((e) => e.Year === idle.ID && e.General);
+await call("manage", { Action: "accounts", Accounts: true, Reason: "Synthetic language exercise." }, 200, {
+  "X-Bonfire-Event": idleLedger.ID,
+});
 let seq = 0;
 const rec = (Kind, Label, Data = {}) => ({
   ID: randomUUID(),
@@ -106,8 +111,12 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement.className), "skip");
   assert.equal((await skip.innerText()).trim(), "Zum Inhalt springen");
   assert.ok((await skip.boundingBox()).y >= 0, "The focused skip link is on the screen.");
+  const place = await page.evaluate(() => [location.hash, history.length]);
   await page.keyboard.press("Enter");
   assert.equal(await page.evaluate(() => document.activeElement.id), "content");
+  await settled();
+  // The jump adds no history entry, so the address still names the page.
+  assert.deepEqual(await page.evaluate(() => [location.hash, history.length]), place);
   await page.locator("#fiscal-switch summary").click();
   await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').click();
   await settled();
@@ -244,6 +253,19 @@ try {
   await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
   await marker.click();
   await page.getByText("Keine Einträge.", { exact: true }).waitFor();
+  // A transfer without its source names the empty field by its German label.
+  await page.getByRole("button", { name: "Buchung erfassen", exact: true }).click();
+  await dialog.locator("[name=type]").selectOption("transfer");
+  const source = dialog.getByRole("combobox", { name: "Konto / Quelle", exact: true });
+  assert.equal(await source.getAttribute("aria-required"), "true");
+  assert.equal(await dialog.getByRole("combobox", { name: "Zielkonto", exact: true }).getAttribute("aria-required"), "true");
+  await dialog.getByLabel("Bezeichnung", { exact: true }).fill("Umbuchung zur Probe");
+  await dialog.getByLabel("Betrag in EUR", { exact: true }).fill("5");
+  await dialog.locator("[name=Date]").fill("2832-04-06");
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
+  await dialog.getByRole("alert").getByText("Bitte „Konto / Quelle“ ausfüllen.", { exact: true }).waitFor();
+  await unframed("German required field message");
+  await dialog.getByRole("button", { name: "Abbrechen", exact: true }).click();
 
   // The role list reads German and still submits the roles the server knows.
   await page.evaluate(() => document.querySelector('[data-page="Benutzer"]').click());
