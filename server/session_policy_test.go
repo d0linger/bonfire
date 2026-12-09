@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 // The session duration an administrator chooses applies to sign-ins from then
@@ -91,13 +93,22 @@ func TestSessionDuration(t *testing.T) {
 	}
 
 	// A new password replaces the session's token; the new cookie lasts as
-	// long as the session, not the default 30 minutes.
-	raw, err := json.Marshal(accountCommand{Action: "password", Password: admin, NewPassword: "synthetic replacement passphrase"})
+	// long as the session, not the default 30 minutes. The tests share one
+	// database, so this account of its own changes its password, not leitung.
+	owner, password := "session-owner-"+uuid(), "synthetic session passphrase"
+	digest, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &http.Cookie{Name: "bonfire_session", Value: secret()}
+	f.value("INSERT INTO users(name,password,role) VALUES($1,$2,'Write') RETURNING name", owner, string(digest))
+	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '240 minutes') RETURNING username", hash(session.Value), owner)
+	raw, err := json.Marshal(accountCommand{Action: "password", Password: password, NewPassword: "synthetic replacement passphrase"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/account/security", bytes.NewReader(raw))
-	r.AddCookie(second)
+	r.AddCookie(session)
 	w := httptest.NewRecorder()
 	if _, err := a.changeAccountSecurity(t.Context(), w, r); err != nil {
 		t.Fatal(err)
@@ -110,6 +121,12 @@ func TestSessionDuration(t *testing.T) {
 	}
 	if rotated == nil || rotated.MaxAge < 239*60 || rotated.MaxAge > 240*60 || left(t, f, rotated.Value) != 240 {
 		t.Fatalf("The replaced token does not keep the session's end: %+v", rotated)
+	}
+
+	// Back to the default, which the other tests of the shared database expect.
+	f.atomic(a.changeSessionPolicy, "/api/admin/session-policy", sessionPolicyChange{Minutes: defaultSessionMinutes, CurrentPassword: admin})
+	if _, minutes := signIn(); minutes != 30 || f.value("SELECT count(*)::text FROM audit WHERE action='Sitzungsdauer geändert' AND subject='240 → 30 min'") != "1" {
+		t.Fatalf("The default is not back: %d min", minutes)
 	}
 
 	// Only an administrator chooses the duration.
