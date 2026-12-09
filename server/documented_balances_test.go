@@ -120,11 +120,11 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 		account(map[string]any{"Action": "count", "Year": year.ID, "ID": id, "Revision": revision, "Opening": opening, "Actual": actual})
 	}
 	count(savings, 0, 6000, 6100)
-	if got := issues(); !slices.Contains(got, closingIssue{Area: "annual-accounts", Message: incomplete}) {
+	if got := issues(); !slices.ContainsFunc(got, func(i closingIssue) bool { return i.Area == "annual-accounts" && i.Message == incomplete }) {
 		t.Fatalf("an account without balances did not block closing: %v", got)
 	}
 	count(till, 0, 4000, 4100)
-	if got := issues(); !slices.Contains(got, closingIssue{Area: "annual-accounts", Message: differs}) {
+	if got := issues(); !slices.ContainsFunc(got, func(i closingIssue) bool { return i.Area == "annual-accounts" && i.Message == differs }) {
 		t.Fatalf("balances that miss the cashbook by 1 EUR did not block closing: %v", got)
 	}
 	if _, err := f.request(t.Context(), f.app.syncEvent, path, request{Action: closeYear}); err == nil || err.Error() != differs {

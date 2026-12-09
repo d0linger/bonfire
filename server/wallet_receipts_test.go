@@ -3,6 +3,7 @@ package main
 import (
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -86,6 +87,12 @@ func TestWalletReceiptLinks(t *testing.T) {
 	residual.Data.Wallet = "drinks"
 	residual.Data.Account = "drinks"
 	residual.Data.Reference = "wallet-settlement"
+	// A settlement dated other than its closing count is reviewed again.
+	misdated := residual
+	misdated.ID, misdated.Data.Date = uuid(), priorDay
+	if _, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+e, request{Ops: []op{misdated}}); err == nil || !strings.Contains(err.Error(), "The counts changed. Review the settlement again.") {
+		t.Fatalf("a settlement dated other than its closing count was saved: %v", err)
+	}
 	post(e, residual)
 	snapshots := func() []row {
 		t.Helper()

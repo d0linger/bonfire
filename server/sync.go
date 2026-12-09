@@ -1019,6 +1019,54 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	return out, tx.Commit(ctx)
 }
+
+// latePostingIDs names the postings an observed balance no longer covers, by
+// the rule checkBalance applies: dated after it, or recorded after it was
+// confirmed. The web's latePostings follows the same rule.
+func latePostingIDs(entries []row, accounts bool) []string {
+	observed := map[string]data{}
+	for _, r := range entries {
+		if r.Kind == "actual" && r.Data.Amount != nil {
+			key := ""
+			if accounts {
+				key = r.Data.Account
+			}
+			observed[key] = r.Data
+		}
+	}
+	late := []string{}
+	for _, r := range entries {
+		v := r.Data
+		if v.Amount == nil {
+			continue
+		}
+		var keys []string
+		switch r.Kind {
+		case "opening", "income", "payment", "donation", "presale", "card", "deposit",
+			"expense", "reimbursement", "fee", "deposit-return", "refund":
+			keys = []string{""}
+			if accounts {
+				keys = []string{v.Account}
+			}
+		case "transfer", "return", "skim", "supply", "payout", "cashback":
+			if accounts {
+				keys = []string{v.Account, v.To}
+			}
+		}
+		for _, key := range keys {
+			balance, ok := observed[key]
+			if !ok || balance.BalanceOrder <= 0 {
+				continue
+			}
+			if v.Date > balance.Date || v.BalanceOrder <= 0 || v.BalanceOrder >= balance.BalanceOrder {
+				late = append(late, r.ID)
+				break
+			}
+		}
+	}
+	return late
+}
+
 func checkBalance(entries []row, accounts bool) error {
 	configured := map[string]bool{}
 	if accounts {

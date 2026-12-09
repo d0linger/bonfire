@@ -3004,6 +3004,8 @@ let documentChoice = { event: "", doc: "invoice", values: {}, confirming: false 
   originalBlocked = null,
   templateChoice = "",
   proofRevision = 0,
+  // The language the preview was last drawn in.
+  proofLanguage = "",
   draftTimer = 0;
 function chosenDocument() {
   if (documentChoice.event !== s.event.ID)
@@ -3403,6 +3405,7 @@ function templateSnapshot(snapshot, index, source = s) {
 // said in its place instead of raising an error on the page.
 async function refreshProof() {
   const revision = ++proofRevision;
+  proofLanguage = interfaceLanguage();
   const host = article.querySelector("#proof-sheet"),
     status = article.querySelector("#proof-status"),
     note = article.querySelector("#proof-note");
@@ -5717,12 +5720,14 @@ function show() {
     const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
     api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(async issues => {
       if (!checks.isConnected) return;
-      const late = latePostings(rows(), event.Accounts);
-      // The server checks the records as they are now. Postings after the observed
-      // balance that this page has not loaded yet are loaded once, and the page is
-      // drawn again, so the list names them beside the verdict about them.
-      const reload = event.ID + " " + rows().length;
-      if (!late.length && closingReload !== reload && issues.some((issue) => afterObserved.includes(issue.Message))) {
+      // The server checks the records as they are now and names the postings
+      // after the observed balance it found. Where the records loaded here name
+      // others, they are loaded once more and the page is drawn again, so the
+      // list, the table and the verdict speak about the same records.
+      const named = issues.flatMap((issue) => issue.Postings || []).sort().join(" ");
+      const listed = latePostings(rows(), event.Accounts).map((l) => l.row.ID).sort().join(" ");
+      const reload = event.ID + " " + named + " " + rows().length;
+      if (named !== listed && closingReload !== reload && issues.some((issue) => afterObserved.includes(issue.Message))) {
         closingReload = reload;
         const loaded = s;
         try {
@@ -7824,8 +7829,9 @@ document.addEventListener("click", (e) => {
           if (String(s.nextNumber) !== b.dataset.number)
             await askAgain("The receipt number has changed. Check the number and confirm again.");
           // The preview and the question showed the booking as it was before,
-          // or without its reporting data.
-          if (unlocked || originalSources(request) !== b.dataset.sources)
+          // without its reporting data, or in another language than the one
+          // now chosen, whether it was chosen before the question or after it.
+          if (unlocked || originalSources(request) !== b.dataset.sources || proofLanguage !== interfaceLanguage())
             await askAgain("The details of this document have changed. Check them and confirm again.");
         }
         try {

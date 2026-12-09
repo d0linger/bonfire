@@ -578,6 +578,24 @@ try {
   await choose("method", "transfer");
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 3);
+  // A language chosen after the preview was drawn, after the question or before
+  // it, draws the preview again and asks again: the original reads like it.
+  const language = page.locator("#language-mode");
+  await language.click();
+  await page.waitForFunction(() => document.documentElement.lang === "de");
+  await actions.locator('[data-act="docIssue"]').click();
+  await page.locator("#notice").filter({ hasText: "Die Angaben zu diesem Dokument haben sich geändert." }).waitFor();
+  await settled();
+  await actions.locator('[data-act="docCancel"]').click();
+  await language.click();
+  await page.waitForFunction(() => document.documentElement.lang === "en");
+  await actions.getByRole("button", { name: "Issue original" }).click();
+  await asked(number + 3);
+  await confirm.getByRole("button", { name: "Yes, issue" }).click();
+  await page.locator("#notice").filter({ hasText: "The details of this document have changed." }).waitFor();
+  await settled();
+  await asked(number + 3);
+  assert.equal((await post(path, {})).nextNumber, number + 3, "a question asked again issued nothing");
   const invoice = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(invoice.name.endsWith("-" + (number + 3) + ".pdf"), invoice.name);
   await settled();

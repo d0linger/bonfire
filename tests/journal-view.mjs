@@ -198,6 +198,13 @@ try {
   const issue = page.locator('#closing-checks [data-closing-issue="The balance differs or an account assignment is missing."]');
   await issue.waitFor();
   assert.match(await issue.locator(".late-postings").innerText(), new RegExp("Late card fee " + tag + ".*5[.,]00"));
+  // A second late posting from another session is named as well, although the
+  // page had loaded only the first: the checks load the records they found.
+  await call(route, { Ops: [rec("expense", "Late bank fee", { Date: second, Amount: 250, Method: "Überweisung" })] });
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.locator('nav [data-page="Perioden"]').click();
+  await issue.locator(".late-postings").getByText(new RegExp("Late bank fee " + tag)).waitFor();
+  assert.match(await issue.locator(".late-postings").innerText(), new RegExp("Late card fee " + tag));
   const before = (await call(route, {})).entries.length;
   await issue.getByRole("button", { name: "Confirm the observed balance again", exact: true }).click();
   const dialog = page.locator("#entry-dialog[open]");
@@ -208,7 +215,7 @@ try {
   assert.equal((await call(route, {})).entries.length, before, "Opening the dialog saved an entry.");
   await issue.getByRole("button", { name: "Confirm the observed balance again", exact: true }).click();
   await dialog.locator("#record").waitFor();
-  await dialog.locator("[name=amount]").fill("132,50");
+  await dialog.locator("[name=amount]").fill("130,00");
   await dialog.locator("[name=Note]").fill("Counted again after the card fee");
   // The checks drawn before saving are marked, so only the verdict of the
   // checks run after it counts.
