@@ -117,3 +117,9 @@
 .account-editor [role="alert"] {
   color: var(--red);
 }
+.session-policy {
+  max-width: 34rem;
+}
+.session-policy [role="alert"]:empty {
+  display: none;
+}

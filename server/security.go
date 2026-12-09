@@ -189,14 +189,14 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		}
 		return map[string]string{"passwordChange": token}, tx.Commit(ctx)
 	}
-	token, err = createAccountSession(ctx, tx, r, candidate)
+	token, age, err := createAccountSession(ctx, tx, r, candidate)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	setAccountSessionCookie(w, r, token)
+	setAccountSessionCookie(w, r, token, age)
 	return role, nil
 }
 

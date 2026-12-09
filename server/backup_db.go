@@ -78,6 +78,9 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	if schema >= 57 {
 		tables = append(tables, "sign_in_pictures", "sign_in_picture_files")
 	}
+	if schema >= 58 {
+		tables = append(tables, "session_policy")
+	}
 	for _, table := range append(tables, "originals") {
 		rows, err := tx.Query(ctx, "SELECT sha256(convert_to(to_jsonb(r)::text,'UTF8')) FROM "+pgx.Identifier{table}.Sanitize()+" r ORDER BY 1")
 		if err != nil {

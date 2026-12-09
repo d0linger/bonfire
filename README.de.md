@@ -92,6 +92,8 @@ Für Passkeys lokal immer dieselbe Adresse verwenden: `http://localhost:8137`. E
 
 Unter **Verwaltung → Benutzer** wählt ein Admin die Rolle und die freigegebenen Arbeitsbereiche eines Kontos. Freigaben wirken nur für **Read**: Admin und Write arbeiten in allen Arbeitsbereichen.
 
+Unter **Verwaltung → Benutzer → Anmelderichtlinie** legt ein Admin die Sitzungsdauer fest: 30 Minuten (Standard), 1, 2, 4, 8 oder 12 Stunden. Die Änderung verlangt das eigene Passwort und bei aktivierter Zwei-Faktor-Anmeldung einen Code; das Audit-Protokoll zeigt „Sitzungsdauer geändert“. Die Dauer gilt für Anmeldungen ab der Änderung, offene Sitzungen behalten ihr Ende. Das Ende steht mit der Anmeldung fest: Arbeiten in BONFIRE verlängert eine Sitzung nicht.
+
 | Rolle | Berechtigung |
 | --- | --- |
 | **Admin** | Alles, was Write darf. Dazu Benutzer und Freigaben, Backups, Systemstatus, die Integritätsprüfung des Audits und die geschützten Begründungen von Entscheidungen. |

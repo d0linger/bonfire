@@ -99,13 +99,13 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 		}
 		return nil, problem{403, "Sign in with the temporary password to set a new password."}
 	}
-	token, err := createAccountSession(ctx, tx, r, u.id)
+	token, age, err := createAccountSession(ctx, tx, r, u.id)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	setAccountSessionCookie(w, r, token)
+	setAccountSessionCookie(w, r, token, age)
 	return role, nil
 }

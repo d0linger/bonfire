@@ -37,6 +37,11 @@ const button = (action, label, primary = false) =>
   '">' +
   label +
   "</button>";
+// The session durations an administrator can choose, in minutes; the server
+// holds the same list.
+const sessionChoices = [30, 60, 120, 240, 480, 720];
+const duration = (minutes) =>
+  minutes < 60 ? minutes + " minutes" : minutes === 60 ? "1 hour" : minutes / 60 + " hours";
 const person = (user) => user.Label || user.Login;
 const state = (txt, good) =>
   '<span class="account-status' +
@@ -191,11 +196,33 @@ export async function mountUsers(host, { api }) {
       esc(message) +
       "</p>";
     if (view === "policy") {
+      const mfa = data.users.find((account) => account.ID === data.self)?.MFA;
       root.insertAdjacentHTML(
         "beforeend",
         '<section><h2>Sign-in policy</h2><dl class="account-facts"><dt>Password</dt><dd>14 to 72 bytes</dd>' +
-          "<dt>Session duration</dt><dd>30 minutes</dd><dt>Second factor</dt><dd>Authenticator code or single-use recovery code, when enabled</dd>" +
-          "<dt>Temporary password</dt><dd>Users must change their temporary password before opening a workspace.</dd></dl></section>",
+          "<dt>Session duration</dt><dd>" +
+          duration(data.sessionMinutes) +
+          "</dd><dt>Second factor</dt><dd>Authenticator code or single-use recovery code, when enabled</dd>" +
+          "<dt>Temporary password</dt><dd>Users must change their temporary password before opening a workspace.</dd></dl></section>" +
+          '<section><h2 id="session-policy-title">Change the session duration</h2><form class="session-policy" aria-labelledby="session-policy-title">' +
+          "<p>How long a sign-in lasts before BONFIRE asks for the password again. Working in BONFIRE does not extend it. A new duration applies to sign-ins from then on; sessions already open keep their end.</p>" +
+          '<label>Session duration<select name="Minutes">' +
+          sessionChoices
+            .map(
+              (minutes) =>
+                '<option value="' +
+                minutes +
+                '"' +
+                (minutes === data.sessionMinutes ? " selected" : "") +
+                ">" +
+                duration(minutes) +
+                "</option>",
+            )
+            .join("") +
+          "</select></label>" +
+          '<label>Your current password<input name="CurrentPassword" type="password" autocomplete="current-password" required></label>' +
+          (mfa ? '<label>Your authenticator or recovery code<input name="Code" required autocomplete="one-time-code"></label>' : "") +
+          '<p role="alert"></p><div class="actions"><button>Save session duration</button></div></form></section>',
       );
       return;
     }
@@ -409,6 +436,31 @@ export async function mountUsers(host, { api }) {
         saving = false;
       }
     } else if (action === "create") editor(action);
+  });
+  root.addEventListener("submit", async (e) => {
+    const form = e.target.closest(".session-policy");
+    if (!form) return;
+    e.preventDefault();
+    if (saving) return;
+    const f = new FormData(form);
+    const submitter = e.submitter;
+    saving = true;
+    if (submitter) submitter.disabled = true;
+    try {
+      const result = await api("admin/session-policy", {
+        Minutes: Number(f.get("Minutes")),
+        CurrentPassword: f.get("CurrentPassword"),
+        Code: f.get("Code") || "",
+      });
+      data.sessionMinutes = result.sessionMinutes;
+      render("Session duration saved. It applies to sign-ins from now on.");
+      root.querySelector(".session-policy select")?.focus();
+    } catch (error) {
+      form.querySelector("[role=alert]").textContent = error.message;
+      if (submitter) submitter.disabled = false;
+    } finally {
+      saving = false;
+    }
   });
   try {
     await refresh();
