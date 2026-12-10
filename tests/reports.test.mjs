@@ -85,6 +85,10 @@ test("a locked, balanced workspace can have an open evidence question and no ind
   assert.equal(manifest.independentReview, "not_recorded");
   assert.equal(manifest.freigegeben, false);
   assert.equal(manifest.sourceQuestions[0].source, "Sample note 3");
+  // German names for the reader; the technical journal kept for a re-import.
+  const names = Object.keys(unzipSync(new Uint8Array(await archive.arrayBuffer())));
+  for (const name of ["Prüfbericht.pdf", "Belegverzeichnis.docx", "Kassenbuch.csv", "technisch/Journal.csv"]) assert.ok(names.includes(name), name);
+  assert.equal(manifest.paketstatus, "Technisch vollständig · unabhängige Prüfung nicht erfasst");
   const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true, closingNote: "Agreed with the reviewers"});
   assert.ok(report.after.includes("Closing note: Agreed with the reviewers"));
   assert.ok(report.after.includes("Independent review: not recorded"));
@@ -163,15 +167,17 @@ test("journal exports identify the workspace and place early bookings first", as
     starts: "2042-01-01", ends: "2042-09-30",
   });
   assert.equal(journal.intro, "General cashbook · 2042-01-01 – 2042-09-30");
-  assert.deepEqual(journal.blocks[0].rows.map(line => line[2]), ["Collection", "Supplies"]);
+  assert.deepEqual(journal.blocks[0].rows.map(line => line[3]), ["Collection", "Supplies"]);
   const period = row("period", { Label: "Q1", Date: "2042-01-01", To: "2042-03-31" });
   const limited = tablesFor(10, { event: "General cashbook" }, [...records, period], "", {
     period: period.ID, workspaceName: "Brigade cashbook",
   });
   assert.equal(limited.intro, "Brigade cashbook · Q1 · 2042-01-01 – 2042-03-31");
-  assert.deepEqual(limited.blocks[0].rows.map(line => line[2]), ["Collection"]);
+  assert.deepEqual(limited.blocks[0].rows.map(line => line[3]), ["Collection"]);
+  // Numbers are those of the whole journal, so a period keeps them.
+  assert.deepEqual(journal.blocks[0].rows.map(line => line[0]), ["1", "2"]);
   // An empty table gives way to a sentence that says so.
-  assert.equal(journal.blocks.length, 1);
+  assert.equal(journal.blocks.length, 2);
   assert.deepEqual(journal.after, ["No supporting documents are registered."]);
   const idle = tablesFor(10, { event: "General cashbook" }, [], "", { starts: "2042-01-01", ends: "2042-09-30" });
   assert.deepEqual(idle.blocks, []);

@@ -2434,5 +2434,13 @@
   "The others stay drafts until their unit and range are set.": "Die übrigen bleiben Entwürfe, bis Einheit und Sortiment gesetzt sind.",
   "Reopen the account reconciliation.": "Den Kontenabgleich erneut öffnen.",
   "Assigned to an event in a closed fiscal year": "Veranstaltung zugeordnet im abgeschlossenen Geschäftsjahr",
-  "Event assignment removed in a closed fiscal year": "Veranstaltungszuordnung aufgehoben im abgeschlossenen Geschäftsjahr"
+  "Event assignment removed in a closed fiscal year": "Veranstaltungszuordnung aufgehoben im abgeschlossenen Geschäftsjahr",
+  "Event named on the document (optional)": "Auf dem Dokument genannte Veranstaltung (optional)",
+  "Thank-you letters": "Dankschreiben",
+  "Summary": "Übersicht",
+  "Book balance at the end": "Buchbestand am Ende",
+  "Each workspace and each device sign-in receives a block of its own thousand numbers, so no receipt number is issued twice.": "Jeder Arbeitsbereich und jede Geräteanmeldung erhält einen eigenen Tausenderblock, damit keine Belegnummer doppelt vergeben wird.",
+  "Record sponsorship": "Sponsoring erfassen",
+  "Open donations": "Spenden öffnen",
+  "No donation with a linked contact is recorded yet. Correct a donation on the Donations page and choose its donor.": "Es ist noch keine Spende mit verknüpftem Kontakt erfasst. Auf der Seite Spenden eine Spende berichtigen und ihren Spender wählen."
 }

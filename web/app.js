@@ -706,6 +706,29 @@ async function workspaceRequest(id, body) {
     throw err;
   }
 }
+// A document's file is named as a treasurer files it: what it is, for whom,
+// its date and its number, or that it is a draft, so two drafts no longer
+// overwrite each other.
+function documentFile(title, subjectID, date, number, ext) {
+  const subject = rows().find((r) => r.ID === subjectID);
+  const claim = subject?.Kind === "payment" ? rows().find((r) => r.ID === subject.Data.Reference) : subject;
+  const contact = rows().find((r) => r.Kind === "contact" && r.ID === (subject?.Data.Contact || claim?.Data.Contact));
+  return fileName([title, contact?.Data.Label, date, number ? translatedIn(interfaceLanguage(), "No.") + " " + number : translatedIn(interfaceLanguage(), "Draft")], ext);
+}
+const fileName = (parts, ext) =>
+  parts
+    .filter(Boolean)
+    .map((part) =>
+      Array.from(String(part), (c) => (c < " " || '\\/:*?"<>|'.includes(c) ? "" : c))
+        .join("")
+        .trim()
+        .replace(/\s+/g, "-"),
+    )
+    .filter(Boolean)
+    .join("_")
+    .slice(0, 150) +
+  "." +
+  ext;
 async function reprint(row, format) {
   if (!row.Data[format])
     throw Error("This original requires a receipt profile.");
@@ -728,7 +751,7 @@ async function reprint(row, format) {
         ? "application/pdf"
         : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ),
-    "Receipt-" + row.Data.Number + "." + format.toLowerCase(),
+    documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()),
   );
 }
 // An answer for a sign-in that has ended in the meantime.
@@ -1916,6 +1939,16 @@ function formFields(k, countPhase = "") {
         ["Offen", "Zugesagt", "Zurückgezogen"].map((v) => [v, financialLabel(v)]),
       ) +
       field("field_due", "Due date", "date") +
+      // A claim in the cashbook may name the event the thanks or the invoice
+      // refers to; inside an event that is the event itself.
+      (!offlineEnabled && s.event.General
+        ? label(
+            "Event named on the document (optional)",
+            '<input name="field_event" list="claim-events" maxlength="200"><datalist id="claim-events">' +
+              events.filter((e) => !e.General).map((e) => option(e.Name, e.Name, true)).join("") +
+              "</datalist>",
+          )
+        : "") +
       field("field_service", "Service period") +
       field("field_paymentRef", "Bank transfer reference");
   if (k === "price") {
@@ -2748,10 +2781,10 @@ function openQuickRecord(trigger) {
 }
 // A choice opens the page that records it with its own entry dialog, as if
 // its button there had been pressed.
-function quickRecord(choice) {
+function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p === choice.dataset.quickPage && k === choice.dataset.quickKind)) {
   const wanted = choice.dataset.quickKind;
   const target = choice.dataset.quickPage;
-  if (!quickRecordChoices().some(([p, k]) => p === target && k === wanted)) return;
+  if (!offered) return;
   closeEditor();
   page = target;
   filter = "";
@@ -2765,6 +2798,8 @@ function quickRecord(choice) {
     if (trigger) return openRecord(trigger);
     return;
   }
+  // A page alone, such as the donations to correct one of them.
+  if (!wanted) return;
   kind = wanted;
   return openRecord(article.querySelector('[data-act="focusEntry"]'));
 }
@@ -3705,6 +3740,14 @@ function documentFields(kind) {
   const of = (...kinds) =>
     list.filter((r) => kinds.includes(r.Kind) && !r.Data.Retired);
   const note = (text) => '<p class="muted wide">' + text + "</p>";
+  // Where a document lacks its booking, a button leads to where it is entered.
+  const book = s.event.General ? "Journal" : "Zahlungen";
+  const missing = (text, target, k, label) =>
+    '<div class="wide doc-missing"><p class="muted">' + text + "</p>" +
+    (writableWorkspace() && (!k || recordKinds(target, true).includes(k))
+      ? '<button type="button" class="secondary" data-act="docRecord" data-quick-page="' + esc(target) + '" data-quick-kind="' + esc(k) + '">' + label + "</button>"
+      : "") +
+    "</div>";
   // Bookings are listed by who and what, in the order a person looks them up.
   const byID = new Map(list.map((r) => [r.ID, r]));
   const captioned = (records) =>
@@ -3723,7 +3766,7 @@ function documentFields(kind) {
   if (kind.id === "invoice") {
     const claims = of("sponsorship");
     if (!claims.length)
-      return note("No sponsorship is recorded in this workspace yet.");
+      return missing("No sponsorship is recorded in this workspace yet.", book, "sponsorship", "Record sponsorship");
     const options = captioned(claims),
       chosen = options.some(([id]) => id === values.sponsorship)
         ? values.sponsorship
@@ -3755,7 +3798,7 @@ function documentFields(kind) {
   }
   if (kind.id === "receipt") {
     const gifts = of("donation");
-    if (!gifts.length) return note("No donation is recorded in this workspace yet.");
+    if (!gifts.length) return missing("No donation is recorded in this workspace yet.", book, "donation", "Record donation");
     const options = captioned(gifts),
       gift = byID.get(options.some(([id]) => id === values.donation) ? values.donation : options[0][0]);
     // An issued original keeps its form; otherwise a donor with an address
@@ -3792,7 +3835,9 @@ function documentFields(kind) {
             )
             .join("") +
           "</fieldset>"
-      : note("No donation with a linked contact is recorded yet.");
+      : of("donation").length
+        ? missing("No donation with a linked contact is recorded yet. Correct a donation on the Donations page and choose its donor.", "Spenden", "", "Open donations")
+        : missing("No donation with a linked contact is recorded yet.", book, "donation", "Record donation");
   }
   if (kind.id === "drinks" || kind.id === "food")
     return priceVersion || note("The current approved prices are used.");
@@ -4176,12 +4221,15 @@ async function exportDocument(vals, workspace = "") {
     for (const subject of vals.recipients) {
       const snap = snapshot(6, s, rows(), { subject });
       const { pdf, docx } = await renderDocument(snap);
-      files[subject + ".pdf"] = new Uint8Array(await pdf.arrayBuffer());
-      files[subject + ".docx"] = new Uint8Array(await docx.arrayBuffer());
+      // Named for the recipient; the same contact twice keeps both letters.
+      let name = documentFile(snap.title, subject, snap.date, null, "").slice(0, -1);
+      if (files[name + ".pdf"]) name += "_" + subject.slice(0, 8);
+      files[name + ".pdf"] = new Uint8Array(await pdf.arrayBuffer());
+      files[name + ".docx"] = new Uint8Array(await docx.arrayBuffer());
     }
     download(
       new Blob([zipSync(files)], { type: "application/zip" }),
-      "Thank-you-letters.zip",
+      fileName([translatedIn(interfaceLanguage(), "Thank-you letters")], "zip"),
     );
     return;
   }
@@ -4249,7 +4297,7 @@ async function exportDocument(vals, workspace = "") {
       });
       const issued = rows().find((r) => r.ID === target);
       if (!issued?.Data.PDF) throw Error("The issued original could not be loaded.");
-      download(from64(issued.Data.PDF, "application/pdf"), profileID(i) + "-" + number + ".pdf");
+      download(from64(issued.Data.PDF, "application/pdf"), documentFile(issued.Data.Label, vals.subject, issued.Data.Date, number, "pdf"));
       return;
     }
   }
@@ -4316,13 +4364,7 @@ async function exportDocument(vals, workspace = "") {
     await commit(next);
   }
   const ext = vals.format === "DOCX" ? "docx" : "pdf";
-  download(
-    blobs[ext],
-    profileID(i) +
-      (snap.number ? "-" + snap.number : "-draft") +
-      "." +
-      ext,
-  );
+  download(blobs[ext], documentFile(snap.title, vals.subject, snap.date, snap.number, ext));
 }
 // Reporting data stays locked until an Admin or Write account asks for it; a
 // donation receipt needs it for the donor's details.
@@ -4436,6 +4478,16 @@ async function openRecordDocument(trigger) {
   proof.textContent = "Print preview";
   const host = document.createElement("div");
   f.querySelector("[data-receipt-preview]").after(proof, host);
+  // A draft can be saved before the original is issued, as on the Documents page.
+  if (writableWorkspace()) {
+    const draft = document.createElement("button");
+    draft.type = "button";
+    draft.className = "secondary";
+    draft.textContent = "Draft as PDF";
+    proof.after(draft);
+    draft.onclick = () =>
+      action(() => exportDocument({ ...Object.fromEntries(new FormData(f)), format: "PDF" }, s.event.ID));
+  }
   proof.onclick = () =>
     action(async () => {
       const snap = snapshot(i, s, rows(), Object.fromEntries(new FormData(f)));
@@ -4577,11 +4629,16 @@ function originalsPanel() {
     (numbers
       ? "Next receipt number: " + s.nextNumber + " · " + numbers + " numbers available"
       : "No receipt numbers are available.") +
-    "</p></section>"
+    "</p>" +
+    // Why another workspace counts from another thousand.
+    '<p class="doc-hint">Each workspace and each device sign-in receives a block of its own thousand numbers, so no receipt number is issued twice.</p>' +
+    "</section>"
   );
 }
 // Price cards and lists belong to an event; the cashbook has no prices to print.
-const offeredDocument = (k) => !(s.event.General && k.group === "Prices");
+// The general cashbook has no prices, no wallets to count and no event to
+// settle: those documents belong to events.
+const offeredDocument = (k) => !(s.event.General && (k.group === "Prices" || k.id === "count" || k.id === "statement"));
 function docs() {
   if (!offeredDocument(documentKind(chosenDocument().doc))) chosenDocument().doc = "invoice";
   const kind = documentKind(chosenDocument().doc);
@@ -4631,6 +4688,12 @@ function templateChip(reference) {
       : '<span class="st">Standard</span>';
 }
 // One template at a time: the list on the left, its settings and a preview on the right.
+// The built-in heading is shown in the interface language and saved as the
+// built-in one while it is left as it is, so documents still print it in
+// their own language; a heading of one's own stays as written.
+const builtInHeading = (index) => letterTitles[index] || profiles[index];
+const shownHeading = (index, label) =>
+  label && label !== builtInHeading(index) ? label : translatedIn(interfaceLanguage(), builtInHeading(index));
 function templatesPage() {
   let index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
   if (index < 0) {
@@ -4698,7 +4761,7 @@ function templatesPage() {
       "Heading",
       "text",
       true,
-      s.drafts?.[reference] ? cfg.Label : cfg.Label || letterTitles[index] || profiles[index],
+      s.drafts?.[reference] && !cfg.Label ? "" : shownHeading(index, cfg.Label),
     ) +
     // The letters are set in Calibri as in the originals, unless another face is chosen.
     select(
@@ -4806,7 +4869,10 @@ async function saveTemplateDraft(form, file) {
       ...s.drafts,
       [reference]: {
         Reference: reference,
-        Label: vals.Label,
+        Label: (() => {
+          const index = profiles.findIndex((_, i) => profileID(i) === reference);
+          return index >= 0 && vals.Label === shownHeading(index, "") ? builtInHeading(index) : vals.Label;
+        })(),
         Note: vals.Note,
         File: file ?? (before ? before.File : approved?.Data.File || ""),
         baseRevision: before?.baseRevision ?? approved?.Revision ?? 0,
@@ -8432,7 +8498,7 @@ document.addEventListener("click", (e) => {
       const row = rows().find((r) => r.ID === b.dataset.shareOriginal);
       const file = new File(
         [from64(row.Data.PDF, "application/pdf")],
-        "Receipt-" + row.Data.Number + ".pdf",
+        documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, "pdf"),
         { type: "application/pdf" },
       );
       if (!navigator.canShare?.({ files: [file] }))
@@ -8797,6 +8863,12 @@ document.addEventListener("click", (e) => {
         return;
       case "quickKind":
         await quickRecord(b);
+        return;
+      // From the Documents page to where its missing booking is entered.
+      case "docRecord":
+        if (!writableWorkspace()) return;
+        if (b.dataset.quickKind && !recordKinds(b.dataset.quickPage, true).includes(b.dataset.quickKind)) return;
+        await quickRecord(b, true);
         return;
       case "docConfirm":
       case "docCancel": {

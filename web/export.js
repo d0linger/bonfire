@@ -8,6 +8,9 @@ import { addCarlito, headingFits, letterFace, letterTables, numberMark, renderLe
 import { letterFonts } from "./letter-fonts.js";
 import { letterTitles } from "./letter-texts.js";
 import { lineCents } from "./positions.js";
+// The general cashbook carries the name the application gave it; documents
+// print that name in their own language, a name of one's own as written.
+const printedWorkspace = (event) => (event.General && event.Name === "General cashbook" ? tr("General cashbook") : event.Name);
 import { fillBackground } from "./lfk.js";
 import { mergeText } from "./templates.js";
 import { jsPDF } from "jspdf";
@@ -107,7 +110,7 @@ function build(index, s, rows, opts) {
       result.tables = letterTables(12, result, rows, chosen.ID, {
         logo: own?.File || "",
         recipient: opts.recipient,
-        workspaceName: s.event.Name,
+        workspaceName: printedWorkspace(s.event),
         general: s.event.General,
       });
       return result;
@@ -387,7 +390,7 @@ function build(index, s, rows, opts) {
       : null,
     footer: config.Fields?.footer || "",
     wordLayout: index === 6 ? config.File || null : null,
-    cardHeader: config.Fields?.header || s.event.Name,
+    cardHeader: config.Fields?.header || printedWorkspace(s.event),
     guestCopies: index === 5 && Number(opts.guestCopies) === 2 ? 2 : 1,
     copies,
     priceCards,
@@ -406,7 +409,7 @@ function build(index, s, rows, opts) {
   result.tables = tablesFor(index, result, rows, opts.subject, {
     ...opts,
     logo: ownLogo,
-    workspaceName: s.event.Name,
+    workspaceName: printedWorkspace(s.event),
     general: s.event.General,
     starts: s.event.Starts,
     ends: s.event.Ends,
@@ -452,6 +455,8 @@ export async function render(s) {
     orientation: s.width > s.height ? "landscape" : "portrait",
     compress: true,
   }));
+  // The title shows in a viewer's window and in the file's properties.
+  pdf.setProperties({ title: s.title || "" });
   if (fonts) addCarlito(pdf, fonts);
   const family = fonts ? "Carlito" : s.font === "carlito" ? "helvetica" : s.font;
   const wordFont = { carlito: "Calibri", helvetica: "Arial", times: "Times New Roman", courier: "Courier New" }[s.font];
@@ -504,8 +509,7 @@ export async function render(s) {
       top = per === 3 ? 15 : 12.5,
       gap = per === 3 ? 14 : 5.5,
       h = per === 3 ? 74 : 33,
-      w = per === 3 ? 125 : 130,
-      rh = h / (cap + 1);
+      w = per === 3 ? 125 : 130;
     for (let offset = 0; offset < s.lines.length; offset += cap) {
       if (offset) {
         pdf.addPage();
@@ -517,15 +521,27 @@ export async function render(s) {
             const split = line.lastIndexOf("   ");
             return split < 0 ? [line, ""] : [line.slice(0, split), line.slice(split + 3)];
           });
-      while (content.length < cap) content.push(["", ""]);
-      // As measured on the originals: drinks in 11 pt, food in 13 pt, the
-      // header in bold with its second cell over the price and the free column.
-      const size = per === 3 ? 11 : 13;
+      // A card lists its items in large type, without empty rows: the rows
+      // share the card's height up to a comfortable line, and the type grows
+      // with them. Long names fall back to the measured sizes of the originals,
+      // drinks in 11 pt and food in 13 pt.
+      const rh = Math.min(h / (content.length + 1), per === 3 ? 13 : 8.5);
+      const first = s.firstColumn || 60;
+      const fits = (pt) =>
+        [[s.cardHeader || s.event, w], ...content.flatMap(([text, price]) => [[text, first], [price, w - first]])].every(([text, room]) => {
+          pdf.setFont(family, "bold");
+          pdf.setFontSize(pt);
+          return pdf.getTextWidth(text || "") <= room - 3;
+        });
+      let size = Math.min(26, Math.floor(rh * 1.9));
+      const least = per === 3 ? 11 : 13;
+      while (size > least && !fits(size)) size--;
+      size = Math.max(size, least);
       for (let slot = 0; slot < Math.min(per, s.copies || per); slot++) {
         let cy = top + slot * (h + gap);
         const lines = [
           [s.cardHeader || s.event, ""],
-          ...content.map(([text, price]) => [text, price, ""]),
+          ...content.map(([text, price]) => [text, price]),
         ];
         const wordRows = [];
         for (const [row, cells] of lines.entries()) {
@@ -533,8 +549,8 @@ export async function render(s) {
           const bold = row === 0;
           pdf.setFont(family, bold ? "bold" : "normal");
           pdf.setFontSize(size);
-          const first = s.firstColumn || 60;
-          const widths = bold ? [first, w - first] : [first, 25, w - first - 25];
+          // The header spans the card; an item and its price share a row.
+          const widths = bold ? [w] : [first, w - first];
           const wordCells = [];
           for (let j = 0; j < widths.length; j++) {
             const text = cells[j] || "";
@@ -554,7 +570,7 @@ export async function render(s) {
             wordCells.push(
               new TableCell({
                 width: { size: mm(widths[j]), type: WidthType.DXA },
-                columnSpan: bold && j === 1 ? 2 : undefined,
+                columnSpan: bold ? 2 : undefined,
                 children: [
                   new Paragraph({
                     alignment: price ? AlignmentType.RIGHT : AlignmentType.LEFT,

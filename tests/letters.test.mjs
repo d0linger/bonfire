@@ -99,19 +99,31 @@ test("a cash invoice confirms what was received", () => {
   assert.equal(texts(letter(1, [organization, contact, claim, wired], "cash"))[0], "Betrag per Überweisung erhalten.");
   const plain = row("cash", "payment", { Amount: 10000, Reference: "claim" });
   assert.equal(texts(letter(1, [organization, contact, claim, plain], "cash"))[0], "Betrag erhalten.");
-  // The wallet that took the money is named under the receipt line.
+  // The wallet that took the money is an internal detail and not printed.
   const wallet = row("box", "wallet", { Label: "Kassa Probe" });
   const kept = row("cash", "payment", { Amount: 4000, Method: "Bar", Reference: "claim", Wallet: "box" });
   const spec = letter(1, [organization, contact, claim, wallet, kept], "cash");
-  assert.deepEqual(texts(spec).slice(0, 3), [
+  assert.deepEqual(texts(spec).slice(0, 2), [
     "Teilbetrag von EUR 40,00 am 01. Juni 2042 bar erhalten.",
-    "Geldtasche: Kassa Probe",
     "Offener Betrag: EUR 60,00",
   ]);
-  assert.deepEqual(spec.closing.slice(0, 3).map((block) => block.gap), [1, 0, 0]);
-  // Only a wallet row names one; an unknown reference leaves the line out.
-  const elsewhere = row("cash", "payment", { Amount: 10000, Method: "Bar", Reference: "claim", Wallet: "contact" });
-  assert.ok(!texts(letter(1, [organization, contact, claim, elsewhere], "cash")).some((t) => t.startsWith("Geldtasche")));
+  assert.deepEqual(spec.closing.slice(0, 2).map((block) => block.gap), [1, 0]);
+  assert.ok(!texts(spec).some((t) => t.startsWith("Geldtasche")));
+});
+
+test("an outgoing invoice bills its lines and a cashbook claim names its event", () => {
+  const goods = row("goods", "sponsorship", {
+    Label: "Zeltverleih", Amount: 30000, Contact: "contact",
+    Lines: [{ Description: "Zelt", QuantityMilli: 2000, UnitCents: 15000 }],
+    Fields: { claimType: "invoice", event: "Herbstfest Probe" },
+  });
+  const spec = letter(0, [organization, contact, goods], "goods", { workspaceName: "Kassenbuch", general: true });
+  assert.equal(spec.intro, "Wir stellen Ihnen folgende Leistungen in Rechnung (Veranstaltung „Herbstfest Probe“):");
+  assert.deepEqual(spec.items, [["2 x", "Zelt · je EUR 150,00", "EUR 300,00"]]);
+  assert.equal(spec.purpose, "");
+  // Without bank details the request marks where they belong.
+  const bare = { ...organization, Data: { ...organization.Data, Fields: { ...organization.Data.Fields, IBAN: "" } } };
+  assert.ok(texts(letter(0, [bare, contact, goods], "goods")).includes("[Bankverbindung fehlt: im Organisationsprofil ergänzen]"));
 });
 
 test("a donation confirmation thanks for the gift", () => {
