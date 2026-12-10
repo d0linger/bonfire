@@ -17,6 +17,7 @@
   "Save session duration": "Sitzungsdauer speichern",
   "Session duration changed": "Sitzungsdauer geändert",
   "Session duration saved. It applies to sign-ins from now on.": "Sitzungsdauer gespeichert. Sie gilt für Anmeldungen ab jetzt.",
+  "Signed out on this device. The server has not confirmed it yet; reloading this page would resume the session.": "Auf diesem Gerät abgemeldet. Der Server hat es noch nicht bestätigt; ein Neuladen dieser Seite würde die Sitzung fortsetzen.",
   "Signing in needs a secure connection (HTTPS) and a current browser.": "Die Anmeldung braucht eine sichere Verbindung (HTTPS) und einen aktuellen Browser.",
   "The documented accounts have changed. Open the carry again and review them.": "Die dokumentierten Konten haben sich geändert. Öffne die Übernahme erneut und prüfe sie.",
   "Next journal page": "Nächste Journalseite",

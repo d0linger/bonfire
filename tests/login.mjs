@@ -221,8 +221,9 @@ try {
   }
 
   // Where the browser keeps no local data, a cookie carries the pending
-  // sign-out: the next start does not resume the session, and a sign-in in
-  // another tab replaces the mark, so no tab later ends that newer session.
+  // sign-out: the next start does not resume the session, a sign-in in
+  // another tab replaces the mark, so no tab later ends that newer session,
+  // and open tabs hear of the sign-out and leave the session.
   const bare = await browser.newContext();
   try {
     await bare.addInitScript(() => {
@@ -233,24 +234,41 @@ try {
       };
     });
     await bare.clock.install();
-    let unreachable = true;
+    let unreachable = false;
     let reached = 0;
     await bare.route("**/api/logout", (route) => (unreachable ? route.abort() : (reached++, route.continue())));
-    const marked = async () => (await bare.cookies()).some((c) => c.name === "bonfire-sign-out");
+    const marked = async () => (await bare.cookies()).some((c) => c.name === "__Host-bonfire-sign-out");
+    const overview = (tab) => tab.getByRole("heading", { name: "Financial overview" }).waitFor();
     const signIn = async (tab) => {
       await tab.locator("#login [name=user]").fill(plain);
       await tab.locator("#login [name=pass]").fill(plainPassword);
       await tab.getByRole("button", { name: "Sign in", exact: true }).click();
-      await tab.getByRole("heading", { name: "Financial overview" }).waitFor();
+      await overview(tab);
+    };
+    const signOut = async (tab) => {
+      await tab.getByRole("button", { name: "Sign out", exact: true }).click();
+      await tab.locator("#login").waitFor();
     };
     const first = await bare.newPage();
     await first.goto(base);
     await signIn(first);
-    await first.getByRole("button", { name: "Sign out", exact: true }).click();
-    await first.locator("#login").waitFor();
-    assert.equal(await marked(), true);
     const second = await bare.newPage();
     await second.goto(base);
+    await overview(second);
+    // A confirmed sign-out leaves no mark behind and still reaches the other tab.
+    await signOut(first);
+    await second.locator("#login").waitFor();
+    assert.equal(await marked(), false);
+    assert.equal(reached, 1);
+    await signIn(first);
+    await second.reload();
+    await overview(second);
+    // One the server did not receive stays marked until a sign-in replaces it.
+    unreachable = true;
+    reached = 0;
+    await signOut(first);
+    assert.equal(await marked(), true);
+    await second.locator("#login").waitFor();
     await signIn(second);
     assert.equal(await marked(), false);
     unreachable = false;

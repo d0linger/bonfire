@@ -375,9 +375,18 @@ async function api(path, body, token = auth, signal = undefined) {
 // A new sign-in replaces the session cookie and with it the pending sign-out.
 // Where the browser keeps no local data, a cookie of the page carries the mark
 // instead, which every tab reads within its turn; it outlasts the longest
-// session the sign-in policy allows, 12 hours.
+// session the sign-in policy allows, 12 hours. Its __Host- name keeps it to
+// this host: no neighbouring domain sets or hides it.
 const signOutKey = "bonfire-sign-out";
-const signOutCookie = signOutKey + "=1";
+const signOutCookieName = "__Host-" + signOutKey;
+const signOutCookie = signOutCookieName + "=1";
+// The cookie raises no storage event: the other tabs hear of the sign-out on
+// this channel instead, and start again, which finds the mark or no session.
+// Every browser with Web Locks, which signing in needs, has the channel too.
+const signOutNews = typeof BroadcastChannel === "function" ? new BroadcastChannel(signOutKey) : null;
+signOutNews?.addEventListener("message", (e) => {
+  if (e.data === "signed-out") location.reload();
+});
 function signOutCookieKept() {
   try {
     return document.cookie.split("; ").includes(signOutCookie);
@@ -401,6 +410,7 @@ function keepSignOut() {
     try {
       document.cookie = signOutCookie + "; Path=/; Max-Age=43200; SameSite=Strict; Secure";
     } catch { /* Then nothing carries the mark. */ }
+    signOutNews?.postMessage("signed-out");
     return signOutCookieKept();
   }
 }
@@ -408,8 +418,11 @@ function forgetSignOut() {
   try {
     localStorage.removeItem(signOutKey);
   } catch { /* Nothing was kept there. */ }
-  if (signOutCookieKept())
-    document.cookie = signOutKey + "=; Path=/; Max-Age=0; SameSite=Strict; Secure";
+  if (signOutCookieKept()) {
+    try {
+      document.cookie = signOutCookieName + "=; Path=/; Max-Age=0; SameSite=Strict; Secure";
+    } catch { /* The mark stays: the next start ends the session rather than keep it. */ }
+  }
 }
 // A sign-out that gets no answer within this time is stopped and counts as
 // not received.
@@ -8103,12 +8116,27 @@ document.addEventListener("click", (e) => {
         // also when the server does not answer. A kept mark is checked within
         // the turn: a sign-in in another tab before it has replaced both the
         // session and the mark, and is not ended. Where nothing can be kept,
-        // the one request goes out regardless.
+        // the request goes out regardless, and a reload would resume the
+        // session: until the server confirms, the page stays empty and tries
+        // again only when asked to.
         if (logged) {
           document.body.replaceChildren();
           const kept = keepSignOut();
           clearWalletBatches();
-          await finishSignOut(!kept);
+          if (!(await finishSignOut(!kept)) && !kept) {
+            const note = document.createElement("p");
+            note.textContent = "Signed out on this device. The server has not confirmed it yet; reloading this page would resume the session.";
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.textContent = "Retry";
+            retry.addEventListener("click", async () => {
+              retry.disabled = true;
+              if (await finishSignOut(true)) location.reload();
+              else retry.disabled = false;
+            });
+            document.body.append(note, retry);
+            return;
+          }
         }
         location.reload();
         return;
