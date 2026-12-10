@@ -30,8 +30,7 @@ func (a *app) sessionState(ctx context.Context, w http.ResponseWriter, r *http.R
 		FROM sessions s JOIN users u ON u.name=s.username
 		WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required`
 	if r.Method == http.MethodPost {
-		// The clock is read when the row is updated, after any wait for its
-		// lock, so a sign-in that ended meanwhile is not renewed.
+		// The clock is read once the session is locked.
 		query = `UPDATE sessions s SET expires=greatest(s.expires,least(clock_timestamp()+make_interval(mins=>coalesce((SELECT minutes FROM session_policy),$2)),
 			s.started_at+interval '` + sessionCap + `'))
 		FROM users u WHERE u.name=s.username AND s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required
@@ -40,6 +39,15 @@ func (a *app) sessionState(ctx context.Context, w http.ResponseWriter, r *http.R
 	args := []any{hash(cookie.Value)}
 	if r.Method == http.MethodPost {
 		args = append(args, defaultSessionMinutes)
+		// The session is locked before its end is read, in the order
+		// lockLiveSession takes, so a wait for it cannot renew a sign-in that
+		// ended meanwhile.
+		if _, err = tx.Exec(ctx, "SELECT 1 FROM users u JOIN sessions s ON s.username=u.name WHERE s.token=$1 FOR KEY SHARE OF u", args[0]); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, "SELECT 1 FROM sessions WHERE token=$1 FOR NO KEY UPDATE", args[0]); err != nil {
+			return nil, err
+		}
 	}
 	var seconds int
 	var renewable bool

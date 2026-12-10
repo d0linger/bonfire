@@ -113,7 +113,7 @@ test("a long category heading wraps on the page, and the Word copy keeps every c
   const files = await guestPoster({ index: 5, event: "Practice fest", font: "helvetica", width: 210, height: 297, tables });
   const text = await drawn(files.pdf);
   // Each heading line is drawn on its own and stays between the margins.
-  const lines = [...text.matchAll(/([\d.]+) ([\d.]+) Td\s*\((ALKOHOLFREIE|[^)]*SPEZIALIT)/g)];
+  const lines = [...text.matchAll(/(?<![\d.-])(-?[\d.]+) (-?[\d.]+) Td\s*\((ALKOHOLFREIE|[^)]*SPEZIALIT)/g)];
   assert.ok(lines.length >= 2, "the heading takes more than one line");
   for (const [, x] of lines) assert.ok(Number(x) > 0, "a heading line starts on the page");
   const xml = strFromU8(unzipSync(new Uint8Array(await files.docx.arrayBuffer()))["word/document.xml"]);

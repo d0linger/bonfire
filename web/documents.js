@@ -30,20 +30,14 @@ const addressedDonor = (rows, donation) => {
   return !!contact?.Data.Address?.trim();
 };
 // The form a donation receipt takes unless one is chosen: the form of its
-// issued original, so that the original is what the page shows; otherwise the
-// A4 letter for a donor with an address and the LFK form for others.
+// newest original, told by its number series, which stays readable while
+// reporting data is locked, so that the original is what the page shows;
+// otherwise the A4 letter for a donor with an address and the LFK form for others.
 export const receiptForm = (rows, donation) => {
-  for (const r of rows) {
-    if (r.Kind !== "original" || r.Data.Reference !== donation) continue;
-    let profile = "";
-    try {
-      profile = JSON.parse(r.Data.Note || "{}").profile || "";
-    } catch {
-      /* An unreadable note names no form. */
-    }
-    if (profile === "donation_lfk_a6") return "lfk";
-    if (profile === "donation_confirmation_a4") return "letter";
-  }
+  const issued = rows
+    .filter((r) => r.Kind === "original" && r.Data.Reference === donation && Number.isSafeInteger(r.Data.Number))
+    .sort((a, b) => b.Data.Number - a.Data.Number)[0];
+  if (issued) return isConfirmation(issued) ? "letter" : "lfk";
   return addressedDonor(rows, donation) ? "letter" : "lfk";
 };
 export const documentKind = (id) => documentKinds.find((kind) => kind.id === id) || documentKinds[0];

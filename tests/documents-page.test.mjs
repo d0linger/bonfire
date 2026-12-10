@@ -86,6 +86,12 @@ test("a choice that names no fitting booking falls back to none", () => {
   const addressed = [...bookings, { ID: "postal", Kind: "contact", Data: { Label: "Donor", Address: "Street 1" } },
     { ID: "named", Kind: "donation", Data: { Label: "Named gift", Contact: "postal", Amount: 100 } }];
   assert.equal(documentRequest("receipt", { donation: "named" }, addressed).profile, 12);
+  // An issued original keeps its form, read from its number series even
+  // while its details are locked.
+  const lfk = [...addressed, { ID: "original:1", Kind: "original", Data: { Reference: "named", Number: 7 } }];
+  assert.equal(documentRequest("receipt", { donation: "named" }, lfk).profile, 2);
+  const a4 = [...bookings, { ID: "original:2", Kind: "original", Data: { Reference: "collection", Number: 8, Fields: { series: "confirmation" } } }];
+  assert.equal(documentRequest("receipt", { donation: "collection" }, a4).profile, 12);
   const letters = documentRequest("letter", { recipients: ["gift", "claim", "gone"] }, bookings);
   assert.deepEqual([letters.profile, letters.recipients, letters.subject], [6, ["gift"], "gift"]);
   assert.deepEqual(documentRequest("letter", { recipients: "gift" }, bookings).recipients, ["gift"]);
