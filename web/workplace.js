@@ -674,6 +674,12 @@ export function balanceStrip(e, rows) {
     cell("Opening balance", start) +
     cell("Income", money.receipts) +
     cell("Expenses", money.paid) +
+    // The result of the whole workspace, judged as in the journal totals.
+    cell(
+      !money.receipts && !e.Closed ? "Result so far" : money.ear < 0 ? "Shortfall" : "Net receipts",
+      money.ear,
+      money.ear < 0 && (money.receipts || e.Closed) ? "negative" : "",
+    ) +
     cell("Book balance", duplicate ? null : report.book_balance_cents, "total") +
     "</dl>" +
     (lines ? '<ul class="account-lines" aria-label="Book balance by account">' + lines + "</ul>" : "") +

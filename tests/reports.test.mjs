@@ -459,8 +459,11 @@ test("the cashbook strip repeats the overview figures and keeps an unknown balan
     row("sponsorship", { Label: "Receivable without cash effect", Amount: 7000, Date: "2026-02-03" }),
   ];
   const strip = balanceStrip(ledger, records);
-  for (const [title, cents] of [["Opening balance", 10000], ["Income", 5000], ["Expenses", 1250], ["Book balance", 13750]])
+  for (const [title, cents] of [["Opening balance", 10000], ["Income", 5000], ["Expenses", 1250], ["Net receipts", 3750], ["Book balance", 13750]])
     assert.ok(strip.includes("<dt>" + title + "</dt><dd>" + eur(cents) + "</dd>"), title);
+  // The year's result stands beside the book balance, a shortfall marked as such.
+  const short = balanceStrip(ledger, [...records, row("expense", { Label: "Large purchase", Amount: 9000, Date: "2026-02-04" })]);
+  assert.ok(short.includes('<div class="negative"><dt>Shortfall</dt><dd>' + eur(-5250) + "</dd>"), short);
   assert.ok(overview(ledger, records, 0, 0, true).includes("<span>Book balance</span><strong>" + eur(13750) + "</strong>"));
   const unopened = balanceStrip(ledger, records.slice(1));
   assert.ok(unopened.includes('<dt>Book balance</dt><dd><span class="unknown">Pending</span></dd>'));

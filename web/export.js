@@ -1,16 +1,17 @@
 import { eventResultRows, eventStatementSummary } from "./domain.js";
-import { guestSheets } from "./guest-sheets.js";
+import { guestPoster, guestSheets } from "./guest-sheets.js";
 import { wordFiles } from "./word-profile.js";
 import { invoiceReference, exportContext } from "./context.js";
 import { t8, t9, t10 } from "bonfire:validators";
 import { tablesFor, renderTables } from "./layouts.js";
-import { headingFits, letterFace, letterTables, numberMark, renderLetter } from "./letter.js";
+import { addCarlito, headingFits, letterFace, letterTables, numberMark, renderLetter } from "./letter.js";
 import { letterFonts } from "./letter-fonts.js";
 import { letterTitles } from "./letter-texts.js";
 import { lineCents } from "./positions.js";
 import { fillBackground } from "./lfk.js";
 import { mergeText } from "./templates.js";
 import { jsPDF } from "jspdf";
+import { standardFontText } from "./pdf-text.js";
 import {
   Document,
   Packer,
@@ -22,15 +23,16 @@ import {
   TableCell,
   WidthType,
   HeightRule,
+  AlignmentType,
 } from "docx";
 import { financialLabel, denom, eur, summary, types, today } from "./domain.js";
 import contracts from "./contracts.json" with { type: "json" };
-import { profileHeading, profiles, profileID } from "./export-profiles.js";
+import { logoProfiles, profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
 export { background } from "./lfk.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
 import { pricesAt } from "./price-history.js";
-import { documentDate, inLanguage, interfaceLanguage, tr, translatedIn } from "./document-text.js";
+import { documentDate, inLanguage, interfaceLanguage, tr } from "./document-text.js";
 import { verbatim } from "./i18n.js";
 // A document is built in the language of the interface it is made in, or in
 // the one its request names, as the server does for an original.
@@ -39,6 +41,15 @@ export function snapshot(index, s, rows, opts) {
   const result = inLanguage(language, () => build(index, s, rows, opts));
   result.language = language;
   return result;
+}
+// The day a numbered document is dated: the date chosen for it, otherwise
+// the date of the booking it is about, as an invoice carries its claim's date.
+const isoDay = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(value || "") ? value : "");
+export function documentDay(index, opts, booking) {
+  if (![0, 1, 2, 11, 12].includes(index)) return today();
+  // As on the server: a booking dated ahead gives today.
+  const booked = isoDay(booking?.Date);
+  return isoDay(opts.date) || (booked && booked <= today() ? booked : today());
 }
 function build(index, s, rows, opts) {
   // The event statement counts the cashbook bookings assigned to the event,
@@ -51,6 +62,7 @@ function build(index, s, rows, opts) {
   }
   const chosen = rows.find((r) => r.ID === opts.subject);
   const v = chosen?.Data || {};
+  const day = documentDay(index, opts, v);
   if (index === 11 || index === 12) {
     if (chosen?.Kind !== (index === 11 ? "payment" : "donation"))
       throw Error("Choose the corresponding payment.");
@@ -78,7 +90,7 @@ function build(index, s, rows, opts) {
         organization: org?.Label || tr("Fire brigade"),
         event: s.event.Name,
         subject: chosen.ID,
-        date: today(),
+        date: day,
         number: opts.number || null,
         status: tr(opts.number ? "Original" : "Working copy"),
         font: "carlito",
@@ -89,7 +101,11 @@ function build(index, s, rows, opts) {
         note: "",
         footer: "",
       };
+      // The confirmation's template may bring its own logo.
+      const own = (opts.version === "draft" ? s.drafts?.[profileID(12)] : null) ||
+        (s.pinnedTemplates || rows).find((r) => r.Kind === "template" && r.Data.Reference === profileID(12))?.Data;
       result.tables = letterTables(12, result, rows, chosen.ID, {
+        logo: own?.File || "",
         recipient: opts.recipient,
         workspaceName: s.event.Name,
         general: s.event.General,
@@ -105,7 +121,7 @@ function build(index, s, rows, opts) {
       organization: org?.Label || tr("Fire brigade"),
       event: s.event.Name,
       subject: chosen.ID,
-      date: today(),
+      date: day,
       number: opts.number || null,
       status: tr(opts.number ? "Original" : "Working copy"),
       font: "helvetica",
@@ -120,7 +136,7 @@ function build(index, s, rows, opts) {
           recipient?.Label,
           ...(recipient?.Address || "").split(/\r?\n/),
         ].filter(Boolean),
-        meta: [documentDate(today()), opts.number ? tr("Receipt " + opts.number) : tr("Preview")],
+        meta: [documentDate(day), opts.number ? tr("Receipt " + opts.number) : tr("Preview")],
         intro: tr("We acknowledge receipt of " + eur(v.Amount) + "."),
         blocks: [
           {
@@ -141,6 +157,8 @@ function build(index, s, rows, opts) {
     tpl?.Data ||
     {};
   const org = rows.find((r) => r.Kind === "organization")?.Data;
+  // A template of a document with the logo may bring its own PNG logo.
+  const ownLogo = logoProfiles.includes(index) ? config.File || "" : "";
   const title = index in letterTitles ? letterHeading(index, config.Label) : profileHeading(index, config.Label, tr);
   const [width, height] =
     index === 2
@@ -170,12 +188,6 @@ function build(index, s, rows, opts) {
       index === 0 ? ["sponsorship"] : index === 1 ? ["payment"] : ["donation"];
     if (!allowed.includes(chosen.Kind))
       throw Error("The transaction does not match the selected document.");
-    if (index === 1 && v.Method !== "Bar")
-      throw Error("A cash receipt requires a recorded cash payment.");
-    if (index === 2 && (v.Method !== "Bar" || !v.Wallet))
-      throw Error(
-        "Record the cash donation and its wallet before issuing a receipt.",
-      );
     if (
       opts.number &&
       (!org?.Label || !org.Address || !contact?.Address || !contact?.Label)
@@ -184,7 +196,7 @@ function build(index, s, rows, opts) {
         "Enter the organization and recipient addresses before issuing the original.",
       );
     if (org?.Address) add(org.Address);
-    add(contact?.Label || tr("Anonymous"));
+    add(contact?.Label || tr(v.Status === "Anonym" ? "Anonymous" : "Donor details pending"));
     if (contact?.Address) add(contact.Address);
     add(v.Label);
     add(tr(index === 0 ? "Invoice amount" : "Received"), eur(v.Amount));
@@ -198,15 +210,11 @@ function build(index, s, rows, opts) {
         );
       if (
         opts.number &&
-        (!org.Fields?.IBAN ||
-          !org.Fields?.holder ||
-          !org.Fields?.legal ||
-          !v.Fields?.due ||
-          !v.Fields?.service)
+        (!org.Fields?.IBAN || !org.Fields?.holder || !org.Fields?.legal)
       )
-        throw Error(
-          "Enter the account details, legal text, service and due date before issuing the invoice.",
-        );
+        // Due date and service period are printed when given; the invoices
+        // the brigade issues carry neither.
+        throw Error("Enter the account details and legal text before issuing the invoice.");
       if (v.Fields?.service) add(tr("Service"), v.Fields.service);
       if (v.Fields?.due) add(tr("Due on"), documentDate(v.Fields.due));
       if (org?.Fields?.IBAN) add(org.Fields.holder, org.Fields.IBAN);
@@ -221,12 +229,9 @@ function build(index, s, rows, opts) {
     }
     if (index === 1) {
       const parent = rows.find((r) => r.ID === v.Reference);
-      if (!parent || !v.Wallet)
-        throw Error("Choose the receivable and the cash register that received the payment.");
-      if (opts.number && (!org.Fields?.legal || !parent.Data.Fields?.service))
-        throw Error(
-          "Enter the approved legal text and service period for the cash receipt.",
-        );
+      if (!parent) throw Error("Choose the receivable the payment belongs to.");
+      if (opts.number && !org.Fields?.legal)
+        throw Error("Enter the approved legal text for the cash receipt.");
       const paid = rows
         .filter((r) => r.Kind === "payment" && r.Data.Reference === v.Reference)
         .reduce((n, r) => n + r.Data.Amount, 0);
@@ -259,7 +264,8 @@ function build(index, s, rows, opts) {
     if (!prices.length)
       throw Error("Approve event prices before generating a price list.");
     for (const r of prices) {
-      const label = [r.Data.Label, r.Data.Variant, r.Data.Unit].filter(Boolean).join(" · ");
+      // As on the original cards: "Bier/Radler 0,5".
+      const label = [r.Data.Label, r.Data.Variant, r.Data.Unit].filter(Boolean).join(" ");
       const price = eur(r.Data.Amount);
       priceCards.push([label, price]);
       add(label, price);
@@ -333,6 +339,7 @@ function build(index, s, rows, opts) {
   const context = exportContext(index, s, rows, {
     copies,
     ...opts,
+    date: day,
     title,
     versionID,
   });
@@ -353,7 +360,7 @@ function build(index, s, rows, opts) {
               [org?.Label, org?.Address].filter(Boolean).join(", "),
               [contact?.Label, contact?.Address].filter(Boolean).join(", "),
               s.donorAccess && contact?.Fields?.birth ? documentDate(contact.Fields.birth) : "",
-              documentDate(today()),
+              documentDate(day),
             ],
           }
         : null,
@@ -364,13 +371,16 @@ function build(index, s, rows, opts) {
     title,
     organization: org?.Label || opts.organization || tr("Fire brigade"),
     event: s.event.General ? tr("General cashbook") : s.event.Name,
-    date: today(),
+    date: day,
     number: opts.number || null,
     status: tr(opts.number ? "Original" : "Working copy"),
     subject: chosen?.ID || null,
     templateVersion: tpl?.Revision ?? 0,
     templateVersionID: versionID,
-    font: config.Fields?.font || (index in letterTitles ? "carlito" : "helvetica"),
+    // Letters, price cards and the guest poster are set in Calibri (Carlito)
+    // as their originals, unless the template chooses another face.
+    font: config.Fields?.font || (index in letterTitles || [3, 4, 5].includes(index) ? "carlito" : "helvetica"),
+    logo: index === 5 ? ownLogo || org?.File || "" : "",
     margin: Math.max(8, Math.min(35, Number(config.Fields?.margin) || 15)),
     layoutMargin: config.Fields?.margin
       ? Math.max(8, Math.min(35, Number(config.Fields.margin) || 15))
@@ -395,6 +405,7 @@ function build(index, s, rows, opts) {
   };
   result.tables = tablesFor(index, result, rows, opts.subject, {
     ...opts,
+    logo: ownLogo,
     workspaceName: s.event.Name,
     general: s.event.General,
     starts: s.event.Starts,
@@ -430,15 +441,20 @@ export async function render(s) {
     const font = letterFace(s.font);
     return renderLetter({ ...s, font }, font === "carlito" ? await letterFonts() : null);
   }
-  if (s.index === 5 && s.guestCopies === 2) return guestSheets(s);
+  const fonts = s.font === "carlito" ? await letterFonts() : null;
+  if (s.index === 5 && s.guestCopies === 2) return guestSheets(s, fonts);
+  if (s.index === 5) return guestPoster(s, fonts);
   if (s.wordLayout) return wordFiles(s.wordLayout, s.context);
   if (s.tables) return renderTables(s);
-  const pdf = new jsPDF({
+  const pdf = standardFontText(new jsPDF({
     unit: "mm",
     format: [s.width, s.height],
     orientation: s.width > s.height ? "landscape" : "portrait",
     compress: true,
-  });
+  }));
+  if (fonts) addCarlito(pdf, fonts);
+  const family = fonts ? "Carlito" : s.font === "carlito" ? "helvetica" : s.font;
+  const wordFont = { carlito: "Calibri", helvetica: "Arial", times: "Times New Roman", courier: "Courier New" }[s.font];
   const header = [
     s.organization,
     s.title,
@@ -448,7 +464,7 @@ export async function render(s) {
   const doc = [];
   let y = 14;
   function line(text, size = 10, bold = false) {
-    pdf.setFont(s.font, bold ? "bold" : "normal");
+    pdf.setFont(family, bold ? "bold" : "normal");
     pdf.setFontSize(size);
     for (const l of pdf.splitTextToSize(text, s.width - 2 * s.margin)) {
       if (y > s.height - 13) {
@@ -464,11 +480,7 @@ export async function render(s) {
           new TextRun({
             text,
             bold,
-            font: {
-              helvetica: "Arial",
-              times: "Times New Roman",
-              courier: "Courier New",
-            }[s.font],
+            font: wordFont,
             size: size * 2,
           }),
         ],
@@ -506,40 +518,48 @@ export async function render(s) {
             return split < 0 ? [line, ""] : [line.slice(0, split), line.slice(split + 3)];
           });
       while (content.length < cap) content.push(["", ""]);
+      // As measured on the originals: drinks in 11 pt, food in 13 pt, the
+      // header in bold with its second cell over the price and the free column.
+      const size = per === 3 ? 11 : 13;
       for (let slot = 0; slot < Math.min(per, s.copies || per); slot++) {
         let cy = top + slot * (h + gap);
         const lines = [
-          [s.cardHeader || s.event, translatedIn(s.language, "Price"), ""],
+          [s.cardHeader || s.event, ""],
           ...content.map(([text, price]) => [text, price, ""]),
         ];
         const wordRows = [];
-        for (const cells of lines) {
+        for (const [row, cells] of lines.entries()) {
           let x = 25;
-          pdf.setFontSize(9);
+          const bold = row === 0;
+          pdf.setFont(family, bold ? "bold" : "normal");
+          pdf.setFontSize(size);
           const first = s.firstColumn || 60;
-          const widths = [first, 25, w - first - 25];
+          const widths = bold ? [first, w - first] : [first, 25, w - first - 25];
           const wordCells = [];
-          for (let j = 0; j < 3; j++) {
+          for (let j = 0; j < widths.length; j++) {
             const text = cells[j] || "";
             if (pdf.getTextWidth(text) > widths[j] - 3)
               throw Error(
                 "Card text exceeds the column width: " + text,
               );
             pdf.rect(x, cy, widths[j], rh);
+            const price = !bold && j === 1;
             pdf.text(
               text,
-              j === 1 ? x + widths[j] - 1.5 : x + 1.5,
+              price ? x + widths[j] - 1.9 : x + 1.9,
               cy + rh * 0.69,
-              { align: j === 1 ? "right" : "left" },
+              { align: price ? "right" : "left" },
             );
             x += widths[j];
             wordCells.push(
               new TableCell({
                 width: { size: mm(widths[j]), type: WidthType.DXA },
+                columnSpan: bold && j === 1 ? 2 : undefined,
                 children: [
                   new Paragraph({
+                    alignment: price ? AlignmentType.RIGHT : AlignmentType.LEFT,
                     spacing: { before: 0, after: 0 },
-                    children: [new TextRun({ text, size: 18 })],
+                    children: [new TextRun({ text, size: size * 2, bold, font: wordFont })],
                   }),
                 ],
               }),

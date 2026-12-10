@@ -937,7 +937,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err = validateCarry(ctx, tx, entries); err != nil {
 			return nil, err
 		}
-		if err = checkBalance(entries, d.Accounts); err != nil {
+		if err = eventBalance(ctx, tx, d, entries); err != nil {
 			return nil, err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode,note) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4,NULLIF($5,'') FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts, q.ClosingNote)
@@ -1066,6 +1066,33 @@ func latePostingIDs(entries []row, accounts bool) []string {
 		}
 	}
 	return late
+}
+
+// cashKinds are the entries that hold or move a workspace's own cash.
+var cashKinds = map[string]bool{
+	"wallet": true, "account": true, "count": true, "opening": true, "actual": true,
+	"income": true, "payment": true, "donation": true, "presale": true, "card": true, "deposit": true,
+	"expense": true, "reimbursement": true, "fee": true, "deposit-return": true, "refund": true,
+	"transfer": true, "return": true, "skim": true, "supply": true, "payout": true, "cashback": true,
+}
+
+// eventBalance checks an event's cash before it closes. An event that only
+// collects bookings of the general cashbook has no wallet and no cash of its
+// own: there is nothing to open, count or observe, and it closes without.
+func eventBalance(ctx context.Context, tx pgx.Tx, d device, entries []row) error {
+	for _, r := range entries {
+		if cashKinds[r.Kind] {
+			return checkBalance(entries, d.Accounts)
+		}
+	}
+	var general bool
+	if err := tx.QueryRow(ctx, "SELECT general_ledger FROM events WHERE id=$1", d.Event).Scan(&general); err != nil {
+		return err
+	}
+	if general {
+		return checkBalance(entries, d.Accounts)
+	}
+	return nil
 }
 
 func checkBalance(entries []row, accounts bool) error {

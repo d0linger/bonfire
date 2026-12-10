@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { tablesFor } from "../web/layouts.js";
-import { priceCategoryLabel } from "../web/domain.js";
 import { createTranslator } from "../web/i18n.js";
 import { documentDate, inLanguage, interfaceLanguage, tr } from "../web/document-text.js";
 import { profileHeading } from "../web/export-profiles.js";
@@ -80,7 +79,8 @@ test("a price category of its own keeps its name and an open balance reads Germa
   ];
   const list = inLanguage("de", () => tablesFor(5, { event: "Practice event", width: 180 }, prices, "", {}));
   assert.deepEqual(list.blocks.map((b) => b.headers), [
-    [translate(priceCategoryLabel("Getränk")), "Einheit", "Preis"],
+    // The drinks are named in the plural, as on the brigade's poster.
+    ["Getränke", "Einheit", "Preis"],
     ["Income", "Einheit", "Preis"],
   ]);
   const unobserved = [row("opening", { Date: day, Label: "Opening cash", Amount: 500, BalanceOrder: "1" })];

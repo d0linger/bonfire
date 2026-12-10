@@ -375,3 +375,93 @@ func (a *app) assignYear(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 	return true, tx.Commit(ctx)
 }
+
+// deleteYear removes a fiscal year entered by mistake while it holds nothing:
+// no event, no booking, count, document or closing. Its general cashbook stays
+// as a deleted workspace record without the year, so the audit trail still
+// names it, with the accounts it took over from the year before.
+func (a *app) deleteYear(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ Year string }
+	if err := read(r, &in); err != nil {
+		return nil, err
+	}
+	if !idPattern.MatchString(in.Year) {
+		return nil, fail("Select a fiscal year.")
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err = requireBookkeeper(ctx, tx, r); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
+		return nil, err
+	}
+	user, err := bookkeeper(ctx, tx, r, true)
+	if err != nil {
+		return nil, err
+	}
+	var closed bool
+	err = tx.QueryRow(ctx, "SELECT closed FROM fiscal_years WHERE id=$1 FOR UPDATE", in.Year).Scan(&closed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, problem{404, "Fiscal year not found."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, "SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger ORDER BY id FOR UPDATE", in.Year)
+	if err != nil {
+		return nil, err
+	}
+	ledgers, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var blocker string
+	err = tx.QueryRow(ctx, `SELECT CASE
+		WHEN $3 THEN 'A closed fiscal year cannot be deleted.'
+		WHEN cardinality($2::uuid[])<>1 OR EXISTS(SELECT FROM events WHERE fiscal_year=$1 AND NOT general_ledger)
+			THEN 'Delete the events of this fiscal year first.'
+		WHEN EXISTS(SELECT FROM entries WHERE event=ANY($2) AND kind<>'account')
+			OR EXISTS(SELECT FROM event_bookings WHERE ledger=ANY($2))
+			THEN 'This fiscal year has bookings. Only an empty fiscal year can be deleted.'
+		WHEN EXISTS(SELECT FROM originals WHERE event=ANY($2)) THEN 'This fiscal year has issued original documents.'
+		WHEN EXISTS(SELECT FROM donation_reports WHERE event=ANY($2)) THEN 'This fiscal year has saved donation reviews.'
+		WHEN EXISTS(SELECT FROM event_closures WHERE event=ANY($2))
+			OR EXISTS(SELECT FROM period_closures WHERE fiscal_year=$1 OR source_event=ANY($2))
+			THEN 'A closing record exists for this fiscal year.'
+		WHEN EXISTS(SELECT FROM fire_year_counts WHERE year=$1 OR opening_source_year=$1)
+			THEN 'This fiscal year has account balances or passes them on to the next year.'
+		WHEN EXISTS(SELECT FROM devices WHERE event=ANY($2) AND NOT online_actor AND NOT sealed)
+			THEN 'Prepared devices still have open offline entry for this fiscal year.'
+		WHEN EXISTS(SELECT FROM operations WHERE event=ANY($2) AND outcome='Konflikt') THEN 'Resolve the open entry conflicts first.'
+		ELSE '' END`, in.Year, ledgers, closed).Scan(&blocker)
+	if err != nil {
+		return nil, err
+	}
+	if blocker != "" {
+		return nil, problem{409, blocker}
+	}
+	ledger := ledgers[0]
+	if _, err = tx.Exec(ctx, `UPDATE users SET account_revision=account_revision+1
+		WHERE name IN (SELECT username FROM grants_event WHERE event=$1)`, ledger); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM grants_event WHERE event=$1", ledger); err != nil {
+		return nil, err
+	}
+	// Events deleted before keep their records too, without the year.
+	if _, err = tx.Exec(ctx, `UPDATE event_records SET deleted_at=coalesce(deleted_at,now()),fiscal_year=NULL
+		WHERE fiscal_year=$1 AND (id=$2 OR deleted_at IS NOT NULL)`, in.Year, ledger); err != nil {
+		return nil, err
+	}
+	if err = audit(ctx, tx, ledger, user, "Leeres Geschäftsjahr gelöscht", in.Year); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM fiscal_years WHERE id=$1", in.Year); err != nil {
+		return nil, err
+	}
+	return true, tx.Commit(ctx)
+}

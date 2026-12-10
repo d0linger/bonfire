@@ -65,6 +65,21 @@ export function assignedPanel(list = [], may = false) {
 // The result of an event's settlement sheet. An administrator records it for a
 // closed event settled outside BONFIRE, with no bookings of its own and none
 // assigned; it is then the event's one result.
+// Where an event cannot take the result of its settlement sheet yet, the panel
+// says why, so the way to it is visible in an open year too.
+export function sheetUnavailable(reason) {
+  if (!reason) return "";
+  return (
+    '<section class="sheet-result"><div class="panel-head"><h2>Result according to the settlement sheet</h2></div>' +
+    '<p class="muted">For an event settled outside BONFIRE.</p><p class="muted">' +
+    esc(reason) +
+    "</p>" +
+    (reason === "Only a closed event takes the result of a settlement sheet."
+      ? '<p class="muted">An event without wallets and without bookings of its own closes without counts. An administrator then records the result.</p>'
+      : "") +
+    "</section>"
+  );
+}
 export function sheetPanel(documented, may) {
   if (!documented && !may) return "";
   const head =

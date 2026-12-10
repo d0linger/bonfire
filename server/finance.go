@@ -403,8 +403,18 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			return false, nil
 		}
 	}
-	if o.Kind == "payment" && v.Method == "Bar" && v.Wallet == "" {
-		return false, fail("Select the cash account that received the payment.")
+	// Cash is received into a wallet or, with accounts assigned, into the
+	// account the entry names (validation requires one), such as the cash box,
+	// as cashAdjustment counts it. A general cashbook kept in total mode has
+	// one cash total; only an event's cash needs its wallet.
+	if o.Kind == "payment" && v.Method == "Bar" && v.Wallet == "" && !d.Accounts {
+		var general bool
+		if err := tx.QueryRow(ctx, "SELECT general_ledger FROM events WHERE id=$1", d.Event).Scan(&general); err != nil {
+			return false, err
+		}
+		if !general {
+			return false, fail("Select the cash account that received the payment.")
+		}
 	}
 	return true, nil
 }

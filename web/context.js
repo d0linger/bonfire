@@ -189,7 +189,7 @@ export function exportContext(i, s, rows, opts) {
     "recipient.salutation": recipient.Fields?.salutation,
     "document.id": opts.documentID || crypto.randomUUID(),
     "document.number": opts.number || null,
-    "document.issue_date": today(),
+    "document.issue_date": opts.date || today(),
     "document.issue_place": org.Fields?.place,
     "document.service_date_or_period": bill.Fields?.service,
     "document.title": opts.title,

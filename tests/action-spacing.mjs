@@ -338,7 +338,8 @@ try {
                 ),
             });
         } else {
-          assert.equal(await dialog.locator("[name=Contact]").count(), 0);
+          // A donation may name its donor for the thank-you letter; a payment has none.
+          assert.equal(await dialog.locator("[name=Contact]").count(), type === "donation" ? 1 : 0);
           if (type === "payment") {
             await dialog
               .locator("[name=Reference]")

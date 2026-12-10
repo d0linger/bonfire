@@ -83,6 +83,8 @@ try {
   const count = () => page.locator(".journal-basis strong").innerText();
   assert.equal(await count(), "3 entries");
   assert.deepEqual(await sums(), ["€50,00", "€12,50", "€37,50"]);
+  const resultLabel = () => page.locator(".sums dt").nth(2).innerText();
+  assert.equal(await resultLabel(), "Net receipts");
   // A receivable is listed, but it is not cash and stays outside the totals.
   const pledge = page.getByRole("row").filter({ hasText: claim.Data.Label });
   // The mark ties the amount to the note below the table without relying on its colour.
@@ -129,6 +131,8 @@ try {
   assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
   assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
   assert.deepEqual(await sums(), ["€0,00", "€12,50", "-€12,50"]);
+  // A filtered part of the year shows a difference, not the year's shortfall.
+  assert.equal(await resultLabel(), "Difference");
   await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
   assert.equal(await count(), "3 entries");
   assert.equal(await page.locator(".chips").count(), 0);
