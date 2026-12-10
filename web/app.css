@@ -2027,8 +2027,10 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.25;
+  /* German page, German hyphenation; a word breaks without a hyphen only
+     where it cannot be hyphenated at all. */
   hyphens: auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .doc-tile small {
   display: block;
@@ -2998,7 +3000,13 @@ body.auth-screen .auth-card {
     padding: 16px;
   }
 }
+.phone-actions {
+  display: none;
+}
 @media (max-width: 600px) {
+  .phone-actions:not(:empty) {
+    display: flex;
+  }
   .event-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
@@ -3199,8 +3207,18 @@ body.auth-screen .auth-card {
     padding: 0 2px;
     color: var(--link);
   }
+  /* Two lines a booking: what and how much, then when, which type and how
+     paid. Its buttons are in the details a tap on its name opens. */
   .journal tbody tr {
-    grid-template-areas: "name amount" "date method" "kind kind" "actions actions";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "name name amount" "date kind method";
+    padding: 8px 0;
+  }
+  .journal td:nth-child(2) {
+    grid-area: kind;
+  }
+  .journal td:nth-child(7) {
+    display: none;
   }
   .journal td:nth-child(4) {
     grid-area: method;
@@ -3219,9 +3237,6 @@ body.auth-screen .auth-card {
   }
   .journal td:is(:nth-child(4), :nth-child(5), :nth-child(6)):empty {
     display: none;
-  }
-  .journal td:nth-child(7) {
-    grid-area: actions;
   }
   .journal tfoot {
     display: none;
@@ -3310,6 +3325,15 @@ body.auth-screen .auth-card {
    finger finds them: booking texts, filters and their chips, the sort buttons
    and the note that the opening balance is missing. */
 @media (max-width: 600px), (pointer: coarse) {
+  /* Touch targets of at least 44 pixels: the dialog's close and the
+     entries "More" opens. */
+  .entry-modal .entry-close {
+    width: 44px;
+    min-height: 44px;
+  }
+  #sidebar :is(button, summary, a) {
+    min-height: 44px;
+  }
   .booking-description,
   .kpi .opening-action,
   .text-button,
@@ -3425,6 +3449,31 @@ dialog > .session-warning,
 @media (max-height: 500px) and (pointer: coarse) {
   .topbar {
     position: static;
+  }
+  /* A phone on its side: a compact head, and the save bar stays in view at
+     the bottom while the fields scroll under it. */
+  /* The save bar sticks to the dialog's very edge, not above its padding. */
+  dialog.entry-modal[open]:has(#record:not([hidden])) {
+    padding: 10px 14px 0;
+  }
+  .record-editor > .panel-head {
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+  }
+  .record-editor > .panel-head h2 {
+    font-size: 16px;
+  }
+  .entry-modal .booking-target {
+    display: block;
+    margin-bottom: 8px;
+    padding: 4px 10px;
+  }
+  .entry-modal form > .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-block: 8px;
+    background: var(--surface);
   }
 }
 

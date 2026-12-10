@@ -260,6 +260,39 @@ function storedLanguage() {
   }
 }
 
+// The page arrives in German, so a reader and a screen reader get German from
+// the first byte. Its wording is taken back to the English it was built from,
+// so English can still be chosen. Only the markup present at start passes
+// here; everything the application writes later is English at the source.
+export function markupSource(text, dictionary = german) {
+  const back = new Map();
+  for (const [source, target] of Object.entries(dictionary)) back.set(target, back.has(target) ? null : source);
+  const [, lead, body, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
+  const parts = body.split(" · ").map((part) => back.get(part) ?? part);
+  const source = lead + parts.join(" · ") + trail;
+  return source === text ? null : source;
+}
+function adoptMarkup(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (candidate) =>
+      candidate.nodeType === Node.ELEMENT_NODE && candidate.matches(untranslated)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+  });
+  for (let current = root; current; current = walker.nextNode()) {
+    if (current.nodeType === Node.TEXT_NODE) {
+      const source = markupSource(current.data);
+      if (source) texts.set(current, { source, shown: current.data });
+      continue;
+    }
+    for (const name of readable) {
+      const value = current.getAttribute(name);
+      const source = value && markupSource(value);
+      if (source) attributes.set(current, new Map([...(attributes.get(current) || []), [name, { source, shown: value }]]));
+    }
+  }
+}
+
 // Shows the interface in the stored language, German by default, and keeps
 // later renders in that language. Returns the active language code.
 export function startLanguage() {
@@ -282,6 +315,7 @@ export function startLanguage() {
     renderTree(root);
   }
 
+  adoptMarkup(root);
   new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       if (mutation.type === "characterData") renderTree(mutation.target);

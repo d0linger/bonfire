@@ -2273,6 +2273,8 @@ function inspectBooking(trigger) {
         field("reason", "Reason", "text", true, "Entered by mistake") +
         '<div class="actions"><button class="secondary">Delete booking</button></div></form></section>'
       : "") +
+    // A phone lists bookings in two lines without their buttons; they are here.
+    '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
     '<div class="actions">' + pay + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();

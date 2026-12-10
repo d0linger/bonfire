@@ -243,3 +243,11 @@ test("the text read back from the page drops name frames unless they are asked f
   assert.equal(sourceText(element), "Move to Cash now");
   assert.equal(sourceText(element, true), "Move to " + verbatim("Cash") + " now");
 });
+
+test("the German page is read back to the English it was built from", async () => {
+  const { markupSource } = await import("../web/i18n.js");
+  assert.equal(markupSource("\n  Zum Inhalt springen\n"), "\n  Skip to content\n");
+  assert.equal(markupSource("BONFIRE · Feuerwehrfinanzen"), "BONFIRE · Fire Brigade Finance");
+  assert.equal(markupSource("Übersicht"), "Overview");
+  assert.equal(markupSource("BONFIRE"), null);
+});
