@@ -7545,8 +7545,9 @@ document.addEventListener("change", (e) => {
     if (e.target.name === "doc") choice.doc = e.target.value;
     else documentRequestOf(e.target.form);
     if (e.target.name === "paper") choice.paperChosen = true;
-    // A choice of document, sponsorship or payment method changes which details are asked.
-    if (["doc", "sponsorship", "method"].includes(e.target.name))
+    // A choice of document, booking or payment method changes which details
+    // are asked, and the form and date a booking starts from.
+    if (["doc", "sponsorship", "method", "donation", "cashPayment"].includes(e.target.name))
       paintDocumentForm(
         e.target.name === "doc"
           ? '[name="doc"]:checked'
