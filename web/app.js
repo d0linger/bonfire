@@ -7214,9 +7214,13 @@ document.addEventListener("click", (e) => {
     const shown = journalShown.count;
     journalShown.count += journalWindow;
     redrawJournal(article);
-    // Reading goes on at the first entry added, or at the button for the next ones.
+    // Reading goes on at the first entry added, or at the button for the next
+    // ones; without either, such as a paper receipt for a Read account in the
+    // last window, the entry's row takes the focus itself.
     const added = article.querySelectorAll(".entry-list.journal tbody tr")[shown];
-    (added?.querySelector("button, a") || article.querySelector('[data-act="moreEntries"]'))?.focus();
+    const target = added?.querySelector("button, a") || article.querySelector('[data-act="moreEntries"]') || added;
+    if (target && target === added) added.tabIndex = -1;
+    target?.focus();
     return;
   }
   if (b.dataset.decision) {
