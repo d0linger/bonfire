@@ -219,8 +219,51 @@ try {
   } finally {
     await broken.close();
   }
+
+  // Where the browser keeps no local data, a cookie carries the pending
+  // sign-out: the next start does not resume the session, and a sign-in in
+  // another tab replaces the mark, so no tab later ends that newer session.
+  const bare = await browser.newContext();
+  try {
+    await bare.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "bonfire-sign-out") throw new DOMException("No room.", "QuotaExceededError");
+        return set.call(this, key, value);
+      };
+    });
+    await bare.clock.install();
+    let unreachable = true;
+    let reached = 0;
+    await bare.route("**/api/logout", (route) => (unreachable ? route.abort() : (reached++, route.continue())));
+    const marked = async () => (await bare.cookies()).some((c) => c.name === "bonfire-sign-out");
+    const signIn = async (tab) => {
+      await tab.locator("#login [name=user]").fill(plain);
+      await tab.locator("#login [name=pass]").fill(plainPassword);
+      await tab.getByRole("button", { name: "Sign in", exact: true }).click();
+      await tab.getByRole("heading", { name: "Financial overview" }).waitFor();
+    };
+    const first = await bare.newPage();
+    await first.goto(base);
+    await signIn(first);
+    await first.getByRole("button", { name: "Sign out", exact: true }).click();
+    await first.locator("#login").waitFor();
+    assert.equal(await marked(), true);
+    const second = await bare.newPage();
+    await second.goto(base);
+    await signIn(second);
+    assert.equal(await marked(), false);
+    unreachable = false;
+    await first.evaluate(() => window.dispatchEvent(new Event("online")));
+    await bare.clock.runFor(60000);
+    await second.waitForTimeout(500);
+    assert.equal(reached, 0);
+    assert.equal(await second.evaluate(async () => (await fetch("/api/workplace", { cache: "no-store" })).status), 200);
+  } finally {
+    await bare.close();
+  }
   console.log(
-    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in, a sign-out the server did not receive, in every tab, a sign-in that waits for another tab's sign-out, a sign-in stopped in time and one with an unreadable answer, both signed out.",
+    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in, a sign-out the server did not receive, in every tab, a sign-in that waits for another tab's sign-out, a sign-in stopped in time and one with an unreadable answer, both signed out, and a pending sign-out kept in a cookie.",
   );
 } finally {
   await browser.close();

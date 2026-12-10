@@ -373,27 +373,43 @@ async function api(path, body, token = auth, signal = undefined) {
 // the server has ended the session, this browser does not resume it, and the
 // next start and the next reconnect try again. The mark is shared by all tabs.
 // A new sign-in replaces the session cookie and with it the pending sign-out.
+// Where the browser keeps no local data, a cookie of the page carries the mark
+// instead, which every tab reads within its turn; it outlasts the longest
+// session the sign-in policy allows, 12 hours.
 const signOutKey = "bonfire-sign-out";
-function signOutPending() {
+const signOutCookie = signOutKey + "=1";
+function signOutCookieKept() {
   try {
-    return localStorage.getItem(signOutKey) !== null;
+    return document.cookie.split("; ").includes(signOutCookie);
   } catch {
     return false;
   }
 }
-// keepSignOut marks the sign-out as pending; false when the browser keeps no data.
+function signOutPending() {
+  try {
+    if (localStorage.getItem(signOutKey) !== null) return true;
+  } catch { /* The cookie may carry the mark. */ }
+  return signOutCookieKept();
+}
+// keepSignOut marks the sign-out as pending; false when the browser keeps
+// neither local data nor the page's cookie.
 function keepSignOut() {
   try {
     localStorage.setItem(signOutKey, "1");
     return true;
   } catch {
-    return false;
+    try {
+      document.cookie = signOutCookie + "; Path=/; Max-Age=43200; SameSite=Strict; Secure";
+    } catch { /* Then nothing carries the mark. */ }
+    return signOutCookieKept();
   }
 }
 function forgetSignOut() {
   try {
     localStorage.removeItem(signOutKey);
-  } catch { /* Nothing was kept. */ }
+  } catch { /* Nothing was kept there. */ }
+  if (signOutCookieKept())
+    document.cookie = signOutKey + "=; Path=/; Max-Age=0; SameSite=Strict; Secure";
 }
 // A sign-out that gets no answer within this time is stopped and counts as
 // not received.
@@ -416,10 +432,8 @@ function sessionTurn(work) {
 // answer that could not be read, may still have set the session cookie with
 // the answer's headers: it is signed out within the same turn, before another
 // tab can sign in, and kept pending until the server confirms, so the page
-// that reported the failure does not resume it later. Where the browser keeps
-// no data, that one attempt is all: nothing would tell a later one that
-// another tab has signed in since. An answer that refused the sign-in sets no
-// cookie and signs nothing out.
+// that reported the failure does not resume it later. An answer that refused
+// the sign-in sets no cookie and signs nothing out.
 const signInWait = 20000;
 function signInTurn(send, signedIn) {
   return sessionTurn(async () => {
@@ -8086,25 +8100,15 @@ document.addEventListener("click", (e) => {
       }
       case "lock":
         // Nothing of the workspace stays on screen while the sign-out runs,
-        // also when the server does not answer.
+        // also when the server does not answer. A kept mark is checked within
+        // the turn: a sign-in in another tab before it has replaced both the
+        // session and the mark, and is not ended. Where nothing can be kept,
+        // the one request goes out regardless.
         if (logged) {
           document.body.replaceChildren();
           const kept = keepSignOut();
           clearWalletBatches();
-          if (!(await finishSignOut(true)) && !kept) {
-            // Without stored data nothing carries the pending sign-out over a
-            // reload, which would resume the session: this page tries again.
-            const note = document.createElement("p");
-            note.textContent = "Signed out on this device. The server has not confirmed it yet; BONFIRE tries again while this page stays open.";
-            document.body.append(note);
-            const retry = setInterval(async () => {
-              if (await finishSignOut(true)) {
-                clearInterval(retry);
-                location.reload();
-              }
-            }, 15000);
-            return;
-          }
+          await finishSignOut(!kept);
         }
         location.reload();
         return;
