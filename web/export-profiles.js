@@ -14,11 +14,15 @@ export const profiles = [
 ];
 // A heading left as the built-in one is the profile's name, in the document's
 // language; a heading of one's own stays as written.
+// The paper size belongs to the list of templates, not on the printed receipt.
+const printedNames = { 2: "Donation receipt" };
 export const profileHeading = (index, label, translate) =>
-  label && label !== profiles[index] ? label : translate(profiles[index]);
+  label && label !== profiles[index] ? label : translate(printedNames[index] || profiles[index]);
 export const profileID = (i) =>
   i === 11
     ? "payment_confirmation_a4"
     : i === 12
       ? "donation_confirmation_a4"
       : contracts[i].id;
+// The documents that carry the brigade's logo; their templates may bring their own.
+export const logoProfiles = [0, 1, 5, 12];

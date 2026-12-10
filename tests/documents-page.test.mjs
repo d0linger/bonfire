@@ -53,7 +53,7 @@ test("a template is found by its reference, the confirmations after the eleven",
   assert.equal(profileIndex("unknown"), -1);
 });
 
-test("an invoice by bank transfer names the sponsorship, a cash invoice its cash payment", () => {
+test("an invoice by bank transfer names the sponsorship, a receipt its payment", () => {
   assert.deepEqual(documentRequest("invoice", { sponsorship: "claim", method: "transfer" }, bookings), {
     profile: 0, subject: "claim", version: "active",
   });
@@ -61,8 +61,10 @@ test("an invoice by bank transfer names the sponsorship, a cash invoice its cash
   assert.equal(documentRequest("invoice", { sponsorship: "claim", method: "cash" }, bookings).subject, "cash-1");
   const second = documentRequest("invoice", { sponsorship: "claim", method: "cash", cashPayment: "cash-2" }, bookings);
   assert.deepEqual([second.profile, second.subject], [1, "cash-2"]);
-  // A payment of another sponsorship or by bank transfer is never taken for the cash invoice.
-  assert.equal(documentRequest("invoice", { sponsorship: "unpaid", method: "cash", cashPayment: "cash-2" }, bookings).subject, "");
+  // A payment of another sponsorship is never taken; one by bank transfer gets
+  // its receipt too, worded for the transfer.
+  assert.equal(documentRequest("invoice", { sponsorship: "unpaid", method: "cash", cashPayment: "cash-2" }, bookings).subject, "wire");
+  assert.equal(documentRequest("invoice", { sponsorship: "gift", method: "cash" }, bookings).subject, "");
   assert.equal(documentRequest("invoice", { sponsorship: "gift", method: "transfer" }, bookings).subject, "");
   // Without a choice of its own, a sponsorship's cash invoice takes its own payment,
   // whatever payment was named for the sponsorship chosen before.
@@ -77,6 +79,13 @@ test("an invoice by bank transfer names the sponsorship, a cash invoice its cash
 test("a choice that names no fitting booking falls back to none", () => {
   assert.equal(documentRequest("receipt", { donation: "collection" }, bookings).subject, "collection");
   assert.equal(documentRequest("receipt", { donation: "claim" }, bookings).subject, "");
+  // A donation without an addressed donor defaults to the LFK form; the A4
+  // letter is chosen on purpose.
+  assert.equal(documentRequest("receipt", { donation: "collection" }, bookings).profile, 2);
+  assert.equal(documentRequest("receipt", { donation: "collection", receiptForm: "letter" }, bookings).profile, 12);
+  const addressed = [...bookings, { ID: "postal", Kind: "contact", Data: { Label: "Donor", Address: "Street 1" } },
+    { ID: "named", Kind: "donation", Data: { Label: "Named gift", Contact: "postal", Amount: 100 } }];
+  assert.equal(documentRequest("receipt", { donation: "named" }, addressed).profile, 12);
   const letters = documentRequest("letter", { recipients: ["gift", "claim", "gone"] }, bookings);
   assert.deepEqual([letters.profile, letters.recipients, letters.subject], [6, ["gift"], "gift"]);
   assert.deepEqual(documentRequest("letter", { recipients: "gift" }, bookings).recipients, ["gift"]);

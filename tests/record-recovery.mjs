@@ -18,14 +18,16 @@ const label = "Equal payment " + run, firstCorrection = "First correction " + ru
   secondCorrection = "Second correction " + run, privateDraft = "Private draft " + run;
 const button = (root,name) => root.getByRole("button",{name,exact:true});
 async function login(page, user="leitung", secret=testPassword()) {
+  await page.locator("#login [name=user]").waitFor();
   await page.locator("#login [name=user]").fill(user);
   await page.locator("#login [name=pass]").fill(secret);
   await page.locator("#login button:not([type=button])").click();
   await page.locator("#fiscal-switch").waitFor({state:"attached"});
 }
-async function workspace(width) {
+async function workspace(width, clock=false) {
   const page = await browser.newPage({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390});
   page.setDefaultTimeout(8000);
+  if (clock) await page.clock.install();
   await page.goto(origin);
   await login(page);
   await openSidebar(page);
@@ -135,7 +137,10 @@ try {
   await mobile.route("**/api/online?*",async route => {await held; await route.continue();},{times:1});
   await button(mobileDialog,"Save").click();
   await mobileDialog.getByRole("status").getByText("Saving…").waitFor();
-  assert.ok(await mobileDialog.locator("#record button:not([type=button])").isDisabled());
+  // Neither "Save" nor "Save and next" can be used.
+  const saves = await mobileDialog.locator("#record button:not([type=button])").all();
+  assert.ok(saves.length > 0);
+  for (const save of saves) assert.ok(await save.isDisabled());
   release();
   await mobile.getByRole("cell",{name:privateDraft,exact:true}).waitFor();
   await fill(mobile,"Do not disclose");
@@ -147,6 +152,37 @@ try {
   const otherReceipt = await mobile.request.post(origin+"/api/"+receiptPath,{data:{CheckOperation:payload.Ops[0].ID}});
   assert.equal(otherReceipt.status(),200);
   assert.deepEqual(await otherReceipt.json(),{applied:false});
+
+  // Two minutes before the sign-in ends a warning offers to stay signed in.
+  // The page's clock runs ahead of the server's here, so the server's answer
+  // about the remaining time is given by the test.
+  const timed = await workspace(1440, true);
+  const timedDialog = timed.getByRole("dialog");
+  const left = async () => (await (await timed.request.get(origin + "/api/session")).json()).seconds;
+  let ending = {seconds:100, renewable:true};
+  await timed.route("**/api/session", route => route.request().method() === "GET"
+    ? (ending ? route.fulfill({json:ending}) : route.fulfill({status:401, body:"Sign in again."}))
+    : route.continue());
+  await timed.clock.runFor((await left() - 110) * 1000);
+  const warning = timed.locator("#session-warning");
+  await warning.getByText("Your sign-in ends in 2 minutes.").waitFor();
+  await button(warning,"Stay signed in").click();
+  await warning.waitFor({state:"detached"});
+  assert.ok(await left() > 600);
+  // A sign-in that ends with an entry open keeps the entry for the next sign-in.
+  await fill(timed, "Kept at the end " + run);
+  ending = null;
+  await timed.clock.runFor((await left() + 1) * 1000);
+  // The notice stands above the sign-in form, which stays free to use.
+  const ended = timed.locator("#login").locator("xpath=..").getByRole("alert");
+  await ended.getByText("Your open entry is kept. After you sign in, you can resume it.").waitFor();
+  assert.equal(await timedDialog.isVisible(), false);
+  await timed.unroute("**/api/session");
+  await login(timed);
+  await button(timedDialog,"Resume entry").click();
+  assert.equal(await timed.locator("#record [name=Label]").inputValue(),"Kept at the end " + run);
+  await button(timedDialog,"Cancel").click();
+  await timed.close();
 
   const event = await call("events",{Name:"Float recovery " + run,Year:year.ID,Starts:date,Ends:date});
   const wallets = ["Source","Recipient"].map(Label => ({
@@ -175,5 +211,5 @@ try {
   await dialog.locator("[name=sourceWallet]").selectOption("");
   assert.ok(await dialog.locator("[name=Account]").isEnabled());
   assert.ok(await dialog.locator("[name=Account]").isVisible());
-  console.log("PASS same-user volatile draft, isolated identities, explicit stale correction, exact retry and saving feedback");
+  console.log("PASS same-user volatile draft, isolated identities, explicit stale correction, exact retry, saving feedback and the warning before a sign-in ends");
 } finally { await browser.close(); }

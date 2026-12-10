@@ -51,7 +51,7 @@ import {
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { festivalPanel } from "./festabrechnung.js";
-import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel } from "./event-bookings.js";
+import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { byName, denominationNeeds, financialLabel } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -92,10 +92,11 @@ import {
   latePostings,
   untracedObservation,
 } from "./domain.js";
-import { profiles, profileID } from "./export-profiles.js";
+import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
 import {
+  receiptForm,
   cashPayments,
   currentOriginal,
   documentGroups,
@@ -194,6 +195,9 @@ function popupForm(id, title, fields, submitLabel, primary = false) {
 }
 const entryDialog = document.querySelector("#entry-dialog");
 let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
+// Counts the sign-ins that ended during work. An answer that arrives after
+// the end of its sign-in is not applied.
+let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
   entryDialog.classList.remove("detail-drawer");
@@ -346,6 +350,7 @@ async function api(path, body, token = auth, signal = undefined) {
           file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
         };
       }
+      endedSignIns++;
       unconfirmedWrites.clear();
       clearWalletBatches();
       closeEditor();
@@ -354,7 +359,8 @@ async function api(path, body, token = auth, signal = undefined) {
       onlineUser = null;
       logged = false;
       donorAccess = false;
-      show();
+      announceSignedOut(!!suspendedRecord);
+      throw Object.assign(new Error(message), { status: 401, signedOut: true });
     }
     throw Object.assign(new Error(message), {
       status: response.status,
@@ -368,6 +374,95 @@ async function api(path, body, token = auth, signal = undefined) {
   });
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
   return result;
+}
+// The end of this sign-in as the server last told it. Two minutes before it a
+// warning offers to stay signed in; activity alone does not extend it. At the
+// end the page asks the server once more, which signs out and keeps an open
+// entry for after the next sign-in.
+let sessionEnds = 0,
+  sessionRenewable = true,
+  sessionTimer = null,
+  sessionShown = "",
+  sessionRechecked = false;
+const sessionWarningAt = 120000;
+async function watchSession(renew = false) {
+  clearTimeout(sessionTimer);
+  if (offlineEnabled || !onlineUser) return removeSessionWarning();
+  let out;
+  try {
+    out = await api("session", renew ? {} : undefined);
+  } catch (error) {
+    // An unreachable server is asked again; an ended sign-in has signed out.
+    if (error.status !== 401 && onlineUser && !offlineEnabled) sessionTimer = setTimeout(tickSession, 30000);
+    throw error;
+  }
+  sessionEnds = Date.now() + out.seconds * 1000;
+  sessionRenewable = out.renewable;
+  tickSession();
+}
+function tickSession() {
+  clearTimeout(sessionTimer);
+  if (offlineEnabled || !onlineUser) return removeSessionWarning();
+  const left = sessionEnds - Date.now();
+  if (left <= 0) {
+    // The server answers that the sign-in has ended, which signs out here.
+    watchSession().catch(() => {});
+    return;
+  }
+  if (left > sessionWarningAt) {
+    sessionRechecked = false;
+    removeSessionWarning();
+  } else if (!sessionShown && !sessionRechecked) {
+    // Another tab may have renewed the sign-in: the server is asked first.
+    sessionRechecked = true;
+    // Only a server out of reach falls back to the local count; an ended
+    // sign-in has signed out.
+    watchSession().catch((error) => {
+      if (error.status !== 401 && logged) showSessionWarning(left);
+    });
+    return;
+  } else showSessionWarning(left);
+  sessionTimer = setTimeout(tickSession, left > sessionWarningAt ? Math.min(left - sessionWarningAt, 60000) : 1000);
+}
+function showSessionWarning(left) {
+  let box = document.querySelector("#session-warning");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "session-warning";
+    box.className = "session-warning";
+    box.setAttribute("role", "alert");
+    sessionShown = "";
+  }
+  // Inside an open dialog the warning stands in the dialog, where it can be used.
+  const host = entryDialog.open ? entryDialog : document.body;
+  if (box.parentElement !== host) host.prepend(box);
+  const text =
+    left <= 60000
+      ? "Your sign-in ends in less than a minute."
+      : "Your sign-in ends in " + Math.ceil(left / 60000) + " minutes.";
+  const state = text + sessionRenewable;
+  if (sessionShown === state) return;
+  sessionShown = state;
+  box.innerHTML =
+    "<p>" +
+    esc(text) +
+    "</p>" +
+    (sessionRenewable ? "" : "<p>Save your entry, then sign in again.</p>") +
+    (sessionRenewable ? button("staySignedIn", "Stay signed in") : "");
+}
+function removeSessionWarning() {
+  sessionShown = "";
+  document.querySelector("#session-warning")?.remove();
+}
+// A sign-in that ended during work says so above the sign-in form, which
+// stays free to use. The form takes no focus, so typing still under way
+// does not land in it.
+let signedOutNote = null;
+function announceSignedOut(kept) {
+  clearTimeout(sessionTimer);
+  removeSessionWarning();
+  signedOutNote = { kept };
+  show();
 }
 // A sign-out whose request did not reach the server is finished later: until
 // the server has ended the session, this browser does not resume it, and the
@@ -545,6 +640,7 @@ function onlineSnapshot(out, previous = {}) {
     // The note of the workspace's last closing, while it is closed.
     closingNote: out.closingNote || "",
     sheetAllowed: !!out.sheetAllowed,
+    sheetBlocker: out.sheetBlocker || "",
     ops: [],
     prints: [],
     seq: out.last,
@@ -604,7 +700,10 @@ async function reprint(row, format) {
     "Receipt-" + row.Data.Number + "." + format.toLowerCase(),
   );
 }
+// An answer for a sign-in that has ended in the meantime.
+const signInEnded = () => Object.assign(Error("Sign in again."), { status: 401, signedOut: true });
 async function commit(next) {
+  const turn = endedSignIns;
   if (offlineEnabled) {
     await save(next);
     s = next;
@@ -627,6 +726,7 @@ async function commit(next) {
         throw Error("The server saved the entry. Refresh the workspace before recording another entry.", {cause: error});
       }
     }
+    if (turn !== endedSignIns) throw signInEnded();
     s = onlineSnapshot(out, next);
   } else s = next;
 }
@@ -747,7 +847,10 @@ async function importRows(list, account, reason) {
 }
 async function sync(extra = {}) {
   if (!offlineEnabled) {
-    s = onlineSnapshot(await workspaceRequest(s.event.ID, extra), s);
+    const turn = endedSignIns,
+      out = await workspaceRequest(s.event.ID, extra);
+    if (turn !== endedSignIns) throw signInEnded();
+    s = onlineSnapshot(out, s);
     return;
   }
   if (s.recovery)
@@ -1051,10 +1154,12 @@ function journalTable(list, editable = []) {
     "</dd></div><div><dt>Expenses</dt><dd>" +
     eur(totals.paid) +
     "</dd></div><div><dt>" +
-    // Judged once income is booked or the workspace is closed, as on the overview.
-    (!totals.receipts && !s.closed ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts") +
+    // A search or filter shows part of the year: its figure is a difference,
+    // not the year's result. That is judged once income is booked or the
+    // workspace is closed, as on the overview.
+    (chips ? "Difference" : !totals.receipts && !s.closed ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts") +
     "</dt><dd" +
-    (totals.ear < 0 && (totals.receipts || s.closed) ? ' class="negative"' : "") +
+    (totals.ear < 0 && (chips || totals.receipts || s.closed) ? ' class="negative"' : "") +
     ">" +
     eur(totals.ear) +
     "</dd></div></dl></div></div>";
@@ -1603,14 +1708,21 @@ function formFields(k, countPhase = "") {
     if (k === "count" && countPhase === "Anfang")
       f += '<p class="catalog-hint" hidden aria-live="polite"></p>';
   }
+  // A donation names its donor wherever it is entered: a thank-you letter and
+  // the donation report need the linked contact.
   if (
     k === "sponsorship" ||
+    k === "donation" ||
     (!eventBooking &&
-      ["donation", "payment", "outlay", "income", "expense"].includes(k))
+      ["payment", "outlay", "income", "expense"].includes(k))
   ) {
     const contact = refs(
       "Contact",
-      eventBooking ? "Sponsor from the contact directory" : "Contact",
+      k === "donation"
+        ? "Donor from the contact directory (for thank-you letters)"
+        : eventBooking
+          ? "Sponsor from the contact directory"
+          : "Contact",
       ["contact"],
       eventBooking,
     );
@@ -2000,7 +2112,44 @@ function inspectBooking(trigger) {
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
   lastBookingRow = row.ID;
   const canAttach = editableKinds().includes("attachment") && row.Kind !== "attachment";
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) + '<div class="actions">' + button("cancel", "Back to entries", true) + "</div>");
+  const open = row.Kind === "sponsorship" ? row.Data.Amount - paidOn(list, row.ID) : 0;
+  const pay = open > 0 && editableKinds().includes("payment")
+    ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
+    : "";
+  // A booking of one's own in the open cashbook, entered by mistake, can go
+  // again while nothing refers to it; the server checks the rest.
+  const removable =
+    !offlineEnabled && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
+    journalKinds.has(row.Kind) && !isImportedBooking(row) && !assignmentOf(row);
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
+    (removable
+      ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
+        field("reason", "Reason", "text", true, "Entered by mistake") +
+        '<div class="actions"><button class="secondary">Delete booking</button></div></form></section>'
+      : "") +
+    '<div class="actions">' + pay + button("cancel", "Back to entries", true) + "</div>");
+  entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const reason = String(new FormData(event.target).get("reason") || "").trim();
+      if (reason.length < 3) throw Error("Enter a reason.");
+      await api("events/entries", {
+        Event: s.event.ID,
+        Target: row.ID,
+        Revision: row.Revision,
+        Action: "remove",
+        Destination: "",
+        Reason: reason,
+        Request: crypto.randomUUID(),
+      });
+      lastBookingRow = "";
+      await sync();
+      show();
+      closeEditor();
+      notice.textContent = "The booking was deleted.";
+    });
+  });
   entryDialog.classList.add("detail-drawer");
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
@@ -2013,6 +2162,28 @@ function inspectBooking(trigger) {
   }).catch(err => {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
   });
+}
+// The bookings of the journal, as the server names them.
+const journalKinds = new Set("income expense refund deposit deposit-return transfer payment donation reimbursement card fee payout presale supply skim return cashback".split(" "));
+const paidOn = (list, claim) =>
+  list.filter((r) => r.Kind === "payment" && r.Data.Reference === claim).reduce((n, r) => n + (r.Data.Amount || 0), 0);
+// A payment for a claim starts from the claim: its label, contact and the
+// amount still open; only the date and the payment method are chosen.
+function openClaimPayment(trigger) {
+  const list = rows(),
+    claim = list.find((r) => r.ID === trigger.dataset.payClaim && r.Kind === "sponsorship");
+  if (!claim) throw Error("This entry is no longer available.");
+  closeEditor();
+  kind = "payment";
+  openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(claim.ID) + '"]') || article.querySelector('[data-act="focusEntry"]'));
+  const fields = entryDialog.querySelector("#record")?.elements;
+  if (!fields) return;
+  if (fields.Reference) fields.Reference.value = claim.ID;
+  if (fields.Label && !fields.Label.value) fields.Label.value = claim.Data.Label || "";
+  if (fields.Contact && claim.Data.Contact) fields.Contact.value = claim.Data.Contact;
+  if (fields.amount) fields.amount.value = amountInput(claim.Data.Amount - paidOn(list, claim.ID));
+  recordBaseline = recordValues(entryDialog.querySelector("#record"));
+  (fields.Date || fields.amount)?.focus();
 }
 // Wallets whose takings are counted and not yet posted, with the income each
 // would book. A correction of income posted before stays with its own wallet.
@@ -2324,6 +2495,9 @@ function records() {
   );
 }
 // The fields scroll inside .form-body so the action bar stays reachable without covering a control.
+// Bookings entered one after another, such as a backlog of receipts, can be
+// saved with the form staying open for the next one.
+const nextKinds = new Set(["income", "expense", "donation", "sponsorship", "payment", "refund", "deposit", "deposit-return"]);
 function recordForm(countPhase = "") {
   return (
     '<form id="record"><div class="form-body"><p class="form-legend">Fields marked * are required.</p><div class="form">' +
@@ -2331,6 +2505,9 @@ function recordForm(countPhase = "") {
     '</div></div><div class="actions"><button>' +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
     "</button>" +
+    (!edit && !offlineEnabled && nextKinds.has(kind) && isBookingList()
+      ? '<button class="secondary" data-next="1">Save and next</button>'
+      : "") +
     button("cancel", "Cancel", true) +
     "</div></form>"
   );
@@ -2631,8 +2808,24 @@ const recent = (list) =>
     (b.Data.Date || "").localeCompare(a.Data.Date || "") || (Number(b.Data.PostingOrder) || 0) - (Number(a.Data.PostingOrder) || 0));
 // A new entry starts from what was entered last time: the card provider, else
 // the organization's usual one, and the source change was last taken from.
-function suggestDefaults(form) {
+// The date and payment method of the last new booking, offered again for the
+// next one in the same workspace, as receipts are mostly entered by the day.
+let lastBooking = null;
+function rememberBooking(vals) {
+  lastBooking = { workspace: s?.event.ID, date: vals.Date || "", method: vals.Method ?? null };
+}
+// Values carried over from the form before a change of type stay as entered.
+function suggestDefaults(form, restored = new Set()) {
   const fields = form.elements;
+  // Only an ordinary booking takes the last one's day; an opening balance or a count keeps its own.
+  if (lastBooking && lastBooking.workspace === s?.event.ID && nextKinds.has(kind)) {
+    const day = restored.has("Date") ? null : fields.Date;
+    if (day?.type === "date" && lastBooking.date && (!day.min || lastBooking.date >= day.min) && (!day.max || lastBooking.date <= day.max))
+      day.value = lastBooking.date;
+    const method = restored.has("Method") ? null : fields.Method;
+    if (method && lastBooking.method != null && [...method.options].some((o) => o.value === lastBooking.method))
+      method.value = lastBooking.method;
+  }
   if (fields.field_provider && !fields.field_provider.value)
     fields.field_provider.value =
       knownProviders()[0] || rows().find((r) => r.Kind === "organization")?.Data.Fields?.cardProvider || "";
@@ -2713,7 +2906,7 @@ async function resumeRecord() {
 
 function lockRecordForm(form, locked) {
   form.inert = locked;
-  form.querySelector("button:not([type=button])").disabled = locked;
+  for (const save of form.querySelectorAll("button:not([type=button])")) save.disabled = locked;
   const type = entryDialog.querySelector("[name=type]");
   if (type) type.disabled = locked || !!edit;
   const openingMethod = entryDialog.querySelector(".opening-method");
@@ -3245,6 +3438,36 @@ function documentSelect(name, title, options, wide = false) {
     "</select></label>"
   );
 }
+// The day an invoice or receipt is dated, by default its booking's date. It
+// cannot lie before the latest issued original, so numbers and dates rise
+// together, nor in the future.
+// As on the server: the booking's day, never ahead of today and not before
+// the latest original up to today.
+function documentDateField(booking) {
+  const day = today(),
+    values = chosenDocument().values,
+    latest = rows()
+      .filter((r) => r.Kind === "original" && /^\d{4}-\d{2}-\d{2}$/.test(r.Data.Date || "") && r.Data.Date <= day)
+      .reduce((max, r) => (r.Data.Date > max ? r.Data.Date : max), ""),
+    stored = values.issueDateFor === booking?.ID ? values.issueDate : "",
+    booked = /^\d{4}-\d{2}-\d{2}$/.test(booking?.Data.Date || "") && booking.Data.Date <= day ? booking.Data.Date : day,
+    fallback = latest && booked < latest ? latest : booked,
+    // A day the person chose stays; the field's limits and the server say if it does not fit.
+    value = stored || fallback;
+  values.issueDate = value;
+  values.issueDateFor = booking?.ID || "";
+  return (
+    '<label>' +
+    "Document date" +
+    '<input type="date" name="issueDate" value="' +
+    esc(value) +
+    '"' +
+    (latest ? ' min="' + esc(latest) + '"' : "") +
+    ' max="' +
+    esc(today()) +
+    '" required></label>'
+  );
+}
 // Only the details the chosen document needs.
 function documentFields(kind) {
   const list = rows(),
@@ -3275,31 +3498,51 @@ function documentFields(kind) {
       chosen = options.some(([id]) => id === values.sponsorship)
         ? values.sponsorship
         : options[0][0];
-    const cash = cashPayments(list, chosen);
+    const cash = cashPayments(list, chosen),
+      paidIn =
+        values.method === "cash"
+          ? cash.find((r) => r.ID === values.cashPayment) || cash[0]
+          : byID.get(chosen);
     return (
       documentSelect("sponsorship", "Sponsorship", options, true) +
       documentSelect("method", "Payment method", [
         ["transfer", "Bank transfer"],
-        ["cash", "Cash received"],
+        ["cash", "Payment received"],
       ]) +
       (values.method !== "cash"
         ? ""
         : cash.length > 1
           ? documentSelect(
               "cashPayment",
-              "Cash payment",
+              "Payment",
               cash.map((r) => [r.ID, dat(r.Data.Date) + " · " + eur(r.Data.Amount)]),
             )
           : cash.length
             ? ""
-            : note("No cash payment is recorded for this sponsorship yet."))
+            : note("No payment is recorded for this sponsorship yet.")) +
+      (paidIn ? documentDateField(paidIn) : "")
     );
   }
   if (kind.id === "receipt") {
     const gifts = of("donation");
-    return gifts.length
-      ? documentSelect("donation", "Donation", captioned(gifts), true)
-      : note("No donation is recorded in this workspace yet.");
+    if (!gifts.length) return note("No donation is recorded in this workspace yet.");
+    const options = captioned(gifts),
+      gift = byID.get(options.some(([id]) => id === values.donation) ? values.donation : options[0][0]);
+    // An issued original keeps its form; otherwise a donor with an address
+    // gets the A4 letter and others the LFK form, unless chosen otherwise.
+    if (values.receiptFormFor !== gift.ID) {
+      delete values.receiptForm;
+      values.receiptFormFor = gift.ID;
+    }
+    const forms = [
+      ["letter", "A4 letter"],
+      ["lfk", "LFK form A6"],
+    ];
+    return (
+      documentSelect("donation", "Donation", options, true) +
+      documentSelect("receiptForm", "Receipt form", receiptForm(rows(), gift.ID) === "letter" ? forms : forms.reverse()) +
+      documentDateField(gift)
+    );
   }
   if (kind.id === "letter") {
     const gifts = of("donation").filter((r) => r.Data.Contact),
@@ -3516,7 +3759,7 @@ const focusDocumentAction = () =>
 // beside them and a way to where it is put right.
 function documentFix(message) {
   if (/price/i.test(message)) return s.event.General ? null : ["Preise", "Open prices"];
-  if (/cash donation|cash payment|related transaction|corresponding payment/i.test(message))
+  if (/cash donation|cash payment|payment is recorded|related transaction|corresponding payment/i.test(message))
     return [s.event.General ? "Journal" : "Zahlungen", s.event.General ? "Open cashbook" : "Open payments"];
   if (/recipient|donor/i.test(message)) return ["Kontakte", "Open contacts"];
   // The approved print background is uploaded with the receipt template.
@@ -3765,10 +4008,10 @@ async function exportDocument(vals, workspace = "") {
         ops: [{
           ID: crypto.randomUUID(), Target: target, Kind: "original",
           Data: {
-            Label: "Issue original", Date: today(), Number: number,
+            Label: "Issue original", Date: vals.date || today(), Number: number,
             Reference: vals.subject, Fields: fields,
             Note: JSON.stringify({
-              profile: profileID(i), language: interfaceLanguage(),
+              profile: profileID(i), language: interfaceLanguage(), date: vals.date || "",
               organization: rows().find((r) => r.ID === "organization")?.Version || "",
             }),
           },
@@ -4232,12 +4475,12 @@ function templatesPage() {
       "font",
       "Font",
       [
-        ...(letter ? [["carlito", "Calibri"]] : []),
+        ...(letter || [3, 4, 5].includes(index) ? [["carlito", "Calibri"]] : []),
         ["helvetica", "Sans Serif"],
         ["times", "Serif"],
         ["courier", "Monospace"],
       ],
-      value("font", letter ? "carlito" : "helvetica"),
+      value("font", letter || [3, 4, 5].includes(index) ? "carlito" : "helvetica"),
     ) +
     // The parser drops one line break after the tag; this one goes instead of the wording's own.
     '<label class="wide">' +
@@ -4273,6 +4516,22 @@ function templatesPage() {
           "Choose Word file",
           ".docx",
         )
+      : "") +
+    // A document with the logo takes the organization's, or one of its own.
+    (logoProfiles.includes(index)
+      ? upload(
+          "logoFile",
+          "Logo",
+          changed
+            ? cfg.File
+              ? "A new logo is in the draft."
+              : "With this draft the organization's logo applies again."
+            : cfg.File
+              ? "This template has its own logo."
+              : "The organization's logo applies.",
+          cfg.File ? "Replace PNG" : "Choose PNG",
+          "image/png",
+        ) + (cfg.File ? '<div class="wide">' + button("templateLogoReset", "Use the organization's logo", true) + "</div>" : "")
       : "") +
     (index === 2
       ? upload(
@@ -4353,7 +4612,10 @@ async function useTemplateFile(input) {
       return;
     }
     let encoded;
-    if (input.name === "wordFile") {
+    if (input.name === "logoFile") {
+      if (file.type !== "image/png" || file.size > 300000) throw Error("Choose a PNG logo of up to 300 kB.");
+      encoded = await b64(file);
+    } else if (input.name === "wordFile") {
       const verified = mergeWord(new Uint8Array(await file.arrayBuffer()));
       const supported = [...contracts[6].required, ...contracts[6].optional];
       for (const token of verified.tokens)
@@ -4600,10 +4862,20 @@ function eventForm() {
     true,
   );
 }
+// The cashbook bookings assigned to an event, with the cashbook they are in.
+async function assignedBookings(id) {
+  const found = [];
+  for (let page = 0; ; page++) {
+    const out = await api("events/bookings?" + new URLSearchParams({ event: id, page: String(page) }));
+    found.push(...out.bookings.filter((b) => b.Event === id));
+    if (!out.more) return { ledger: out.ledger, bookings: found };
+  }
+}
 async function openEventCleanup(trigger, workspace, message = "") {
   const inventory = (id) =>
     api("events/entries?event=" + encodeURIComponent(id));
   const items = await inventory(workspace.ID);
+  const assigned = workspace.Year && keepsBooks(onlineUser.role) ? await assignedBookings(workspace.ID) : { ledger: "", bookings: [] };
   const cancel = button("cancel", "Cancel", true);
   const targets = events.filter(
     (e) =>
@@ -4638,7 +4910,36 @@ async function openEventCleanup(trigger, workspace, message = "") {
     ? items.length +
       (items.length === 1 ? " entry is" : " entries are") +
       " still assigned. Select an entry to move or remove."
-    : "This event is empty. Delete it from the fiscal year?";
+    : assigned.bookings.length
+      ? "Cashbook bookings are assigned to this event."
+      : "This event is empty. Delete it from the fiscal year?";
+  // Everything can also go at once, with one reason: the entries are removed,
+  // the cashbook bookings stay in the cashbook and only lose the assignment.
+  const approved = items.filter((i) => i.Approved);
+  const clearAll =
+    items.length || assigned.bookings.length
+      ? '<section class="event-clear"><h3>Remove everything and delete</h3><p>' +
+        esc(items.length + (items.length === 1 ? " entry is removed." : " entries are removed.")) +
+        "</p>" +
+        (assigned.bookings.length
+          ? "<p>" +
+            esc(
+              assigned.bookings.length +
+                (assigned.bookings.length === 1
+                  ? " cashbook booking loses its assignment and stays in the cashbook."
+                  : " cashbook bookings lose their assignment and stay in the cashbook."),
+            ) +
+            "</p>"
+          : "") +
+        (approved.length
+          ? '<p class="entry-error">Approved prices stay linked to their price version. Set them back to Draft with Edit on the Prices page, then delete the event.</p><ul>' +
+            approved.map((i) => "<li>" + own(i.Label) + "</li>").join("") +
+            "</ul>"
+          : '<form id="event-clear">' +
+            field("Reason", "Reason for removing all entries", "text", true) +
+            '<div class="actions"><button>Remove all and delete</button></div></form>') +
+        "</section>"
+      : "";
   openEditor(
     trigger,
     namedText(workspace),
@@ -4651,8 +4952,72 @@ async function openEventCleanup(trigger, workspace, message = "") {
         fields,
         items.length ? "Choose an action" : "Delete event",
         cancel,
-      ),
+      ) +
+      clearAll,
   );
+  const deleteEvent = async () => {
+    await api("events/delete", { Event: workspace.ID });
+    allSpaces = await api("events");
+    await selectFiscalWorkspace(
+      selectedYear,
+      preferredEvent === workspace.ID ? "" : preferredEvent,
+    );
+    page = "Veranstaltungsliste";
+    show();
+    closeEditor();
+    notice.textContent = namedText(workspace) + " was deleted.";
+  };
+  entryDialog.querySelector("#event-clear")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const alert = entryDialog.querySelector(".entry-error");
+      alert.replaceChildren();
+      const reason = String(new FormData(event.target).get("Reason") || "").trim();
+      if (reason.length < 3) throw Error("Enter a reason.");
+      // Nothing is removed from an event that could not be deleted afterwards.
+      const { blocker } = await api("events/delete", { Event: workspace.ID, Check: true });
+      if (blocker) throw Error(blocker);
+      const current = await assignedBookings(workspace.ID);
+      for (let i = 0; i < current.bookings.length; i += 500)
+        await api("events/bookings", {
+          Request: crypto.randomUUID(),
+          Ledger: current.ledger,
+          Event: "",
+          Reason: reason,
+          Entries: current.bookings.slice(i, i + 500).map((b) => ({ ID: b.ID, SourceRevision: b.SourceRevision, Revision: b.Revision })),
+        });
+      // An entry another one refers to goes in a later round, after that one.
+      let left = await inventory(workspace.ID),
+        refused = "";
+      for (let progress = true; left.length && progress; left = await inventory(workspace.ID)) {
+        progress = false;
+        for (const item of left) {
+          try {
+            await api("events/entries", {
+              Event: workspace.ID,
+              Target: item.ID,
+              Revision: item.Revision,
+              Action: "remove",
+              Destination: "",
+              Reason: reason,
+              Request: crypto.randomUUID(),
+            });
+            progress = true;
+          } catch (err) {
+            refused = err.message;
+          }
+        }
+      }
+      if (left.length) {
+        if (preferredEvent === workspace.ID) await sync();
+        show();
+        await openEventCleanup(trigger, workspace, refused || "Some entries could not be removed.");
+        return;
+      }
+      await deleteEvent();
+    });
+  });
   const editor = entryDialog.querySelector("form");
   const submitButton = editor.querySelector("button:not([type=button])");
   const mapping = editor.querySelector(".cleanup-mapping");
@@ -4758,16 +5123,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
       const alert = entryDialog.querySelector(".entry-error");
       alert.replaceChildren();
       if (!items.length) {
-        await api("events/delete", { Event: workspace.ID });
-        allSpaces = await api("events");
-        await selectFiscalWorkspace(
-          selectedYear,
-          preferredEvent === workspace.ID ? "" : preferredEvent,
-        );
-        page = "Veranstaltungsliste";
-        show();
-        closeEditor();
-        notice.textContent = namedText(workspace) + " was deleted.";
+        await deleteEvent();
         return;
       }
       const values = Object.fromEntries(new FormData(editor));
@@ -5206,7 +5562,11 @@ function authSurface() {
       ) + button("backLogin", "Back to sign-in", true);
   } else {
     title = "Sign in";
-    content = form(
+    content = (signedOutNote
+      ? '<div class="session-warning signed-out-note" role="alert"><p>Your sign-in has ended.</p>' +
+        (signedOutNote.kept ? "<p>Your open entry is kept. After you sign in, you can resume it.</p>" : "") +
+        "</div>"
+      : "") + form(
       "login",
       label(
         "Email or username",
@@ -5277,6 +5637,7 @@ function prepareView() {
 }
 async function onlineStart(user) {
   onlineUser = user;
+  signedOutNote = null;
   if (!offlineEnabled) {
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
     let lastYear;
@@ -5295,6 +5656,7 @@ async function onlineStart(user) {
           "");
     await selectFiscalWorkspace(yearID);
     logged = true;
+    void watchSession();
     // A reload or a link opens the page it names, where this account may.
     const requested = requestedPlace();
     if (requested) {
@@ -5814,7 +6176,13 @@ function show() {
               ? // An event has one result: assigned bookings or its settlement sheet's.
                 s.documented
                 ? sheetPanel(s.documented, mayRecordSheet())
-                : assignedPanel(s.assigned, mayAssign()) + (s.sheetAllowed ? sheetPanel(null, mayRecordSheet()) : "")
+                : assignedPanel(s.assigned, mayAssign()) +
+                  (s.sheetAllowed
+                    ? sheetPanel(null, mayRecordSheet())
+                    : // With assigned bookings, or once closed in BONFIRE, the event has its result already.
+                      keepsBooks(s.role) && !s.assigned?.length && !s.closed
+                      ? sheetUnavailable(s.sheetBlocker)
+                      : "")
               : "")
           : "")
       : pageHead(
@@ -5990,14 +6358,22 @@ function fillRecord(f) {
   if (f.querySelector("#count-total")) updateCount(f);
 }
 let backgroundSync;
-async function action(fn) {
+// A click that arrives while a save is still running, such as the next
+// "Add booking" right after saving, runs once the save is done.
+let afterBusy = null;
+async function action(fn, waitIfBusy = false) {
   if (backgroundSync) await backgroundSync;
-  if (busy) return;
+  if (busy) {
+    if (waitIfBusy) afterBusy = fn;
+    return;
+  }
   busy = true;
   article.setAttribute("aria-busy", "true");
   try {
     await fn();
   } catch (e) {
+    // A sign-in that ended has said so in its own dialog.
+    if (e.signedOut) return;
     const message = e.message || "Operation failed.";
     if (entryDialog.open) {
       const alert = entryDialog.querySelector(".entry-error");
@@ -6020,6 +6396,10 @@ async function action(fn) {
   } finally {
     article.setAttribute("aria-busy", "false");
     busy = false;
+    const next = afterBusy;
+    afterBusy = null;
+    // A save that failed keeps its dialog and message open; the waiting click is dropped.
+    if (next && !entryDialog.open) action(next);
   }
 }
 async function submit(f) {
@@ -6945,6 +7325,8 @@ async function submit(f) {
       delete corrected.BalanceOrder;
     }
     await queue(kind, corrected, target, edit?.Revision || 0);
+    // Opening balances, counts and the like have their own days.
+    if (!edit && nextKinds.has(kind)) rememberBooking(vals);
     edit = null;
   }
   if (id === "library") {
@@ -7046,16 +7428,21 @@ document.addEventListener("submit", (e) => {
   action(async () => {
     const inEditor = entryDialog.contains(e.target);
     if (inEditor) entryDialog.querySelector(".entry-error").replaceChildren();
-    const saveButton = inEditor && e.target.id === "record" && e.submitter;
+    const saveButton = (inEditor && e.target.id === "record" && e.submitter) || null;
     const label = saveButton ? sourceText(saveButton) : "";
     if (saveButton) {
       lockRecordForm(e.target, true);
       saveButton.textContent = "Saving…";
       entryDialog.querySelector(".entry-status").textContent = "Saving…";
     }
+    const again = saveButton?.dataset.next && !edit;
     try {
       const close = await submit(e.target);
       if (inEditor && close !== false) closeEditor();
+      if (again && close !== false) {
+        const add = article.querySelector('[data-act="focusEntry"]');
+        if (add) openRecord(add);
+      }
     } finally {
       if (saveButton?.isConnected) {
         saveButton.textContent = label;
@@ -7196,6 +7583,7 @@ document.addEventListener("change", (e) => {
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
     if (current.elements.field_countMode) updateCountOptions(current);
+    const restored = new Set();
     for (const input of current.elements) {
       if (!input.name || !values.has(input.name) || input.name === "type" ||
           ["hidden", "file", "password", "radio"].includes(input.type)) continue;
@@ -7209,8 +7597,9 @@ document.addEventListener("change", (e) => {
       if (input instanceof HTMLSelectElement &&
           ![...input.options].some((option) => !option.disabled && option.value === value)) continue;
       input.value = value;
+      restored.add(input.name);
     }
-    suggestDefaults(current);
+    suggestDefaults(current, restored);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
   }
@@ -7243,7 +7632,8 @@ document.addEventListener("click", (e) => {
       !b.dataset.file)
   )
     return;
-  if (busy) return;
+  // A click on Record during a save waits for it; other clicks are dropped.
+  if (busy && !["focusEntry", "quickRecord"].includes(b.dataset.act)) return;
   if (b.dataset.clearFilter) {
     const key = b.dataset.clearFilter;
     if (key === "*") {
@@ -7467,6 +7857,29 @@ document.addEventListener("click", (e) => {
     });
     return;
   }
+  if (b.dataset.yearDelete) {
+    // The first click asks once more; the second deletes.
+    if (b.dataset.confirm !== "1") {
+      b.dataset.confirm = "1";
+      b.textContent = "Delete for good";
+      entryDialog.querySelector(".entry-error").textContent = "Select again to delete the fiscal year.";
+      return;
+    }
+    action(async () => {
+      const id = b.dataset.yearDelete,
+        name = years.find((y) => y.ID === id)?.Name || "";
+      await api("years/delete", { Year: id });
+      [years, allSpaces] = await Promise.all([api("years"), api("events")]);
+      // A deleted year's cashbook is no workspace to return to.
+      const wasSelected = selectedYear === id;
+      if (wasSelected) selectedYear = years[0]?.ID || "";
+      await selectFiscalWorkspace(selectedYear, wasSelected ? "" : preferredEvent);
+      show();
+      closeEditor();
+      notice.textContent = "Fiscal year " + verbatim(name) + " was deleted.";
+    });
+    return;
+  }
   if (b.dataset.yearEdit) {
     action(async () => {
       years = await api("years");
@@ -7483,7 +7896,11 @@ document.addEventListener("click", (e) => {
           yearFields(y),
           "Save changes",
           button("cancel", "Cancel", true),
-        ),
+        ) +
+          // A year entered by mistake goes while it is empty.
+          '<section class="event-clear"><h3>Delete fiscal year</h3><p>Only an empty fiscal year can be deleted: without events, bookings, counts, documents or closings. The deletion is recorded in the audit trail.</p><div class="actions"><button type="button" class="secondary" data-year-delete="' +
+          esc(y.ID) +
+          '">Delete fiscal year</button></div></section>',
       );
       entryDialog.querySelector("form").dataset.year = y.ID;
     });
@@ -7656,6 +8073,10 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.walletAction) {
       openRecord(b);
+      return;
+    }
+    if (b.dataset.payClaim) {
+      openClaimPayment(b);
       return;
     }
     if (b.dataset.bookingDetail) {
@@ -8082,6 +8503,10 @@ document.addEventListener("click", (e) => {
         // A field the browser marked as invalid stays in place with its message.
         if ((await approveTemplate()) !== false) show();
         return;
+      case "templateLogoReset":
+        await saveTemplateDraft(article.querySelector("#template"), "");
+        show();
+        return;
       case "templateDiscard": {
         const drafts = { ...s.drafts };
         delete drafts[templateChoice];
@@ -8294,6 +8719,10 @@ document.addEventListener("click", (e) => {
       case "cancel":
         dismissEditor();
         return;
+      case "staySignedIn":
+        await watchSession(true);
+        removeSessionWarning();
+        return;
       case "resumeRecord":
         await resumeRecord();
         return;
@@ -8350,7 +8779,8 @@ document.addEventListener("click", (e) => {
         return;
     }
     show();
-  });
+    // Only a click that opens a new entry waits for a running save.
+  }, ["focusEntry", "quickRecord"].includes(b.dataset.act));
 });
 async function tryAutoSync() {
   if (

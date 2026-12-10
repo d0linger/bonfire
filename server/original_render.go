@@ -24,14 +24,23 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 	// The language the original is written in is the one its preview was shown
 	// in; an original requested without one is German, like its letters.
 	var selected struct {
-		Profile, Language string
-		Organization      *string
+		Profile, Language, Date string
+		Organization            *string
 	}
 	if err := json.Unmarshal([]byte(requested.Note), &selected); err != nil {
 		return data{}, fail("Select an approved document profile.")
 	}
 	if selected.Language != "en" {
 		selected.Language = "de"
+	}
+	if selected.Date == "" {
+		day, err := defaultOriginalDate(ctx, tx, d, subject.Date)
+		if err != nil {
+			return data{}, err
+		}
+		selected.Date = day
+	} else if err := checkOriginalDate(ctx, tx, d, selected.Date); err != nil {
+		return data{}, err
 	}
 	result := requested
 	if (selected.Profile == "donation_lfk_a6" || selected.Profile == "donation_confirmation_a4") && !d.Donor {
@@ -97,7 +106,7 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 		"profile": selected.Profile, "event": workspace, "rows": printRows,
 		"subject": requested.Reference, "number": requested.Number, "device": d.ID,
 		"user": d.User, "previous": previous, "reason": requested.Fields["reason"], "donorAccess": d.Donor,
-		"language": selected.Language,
+		"language": selected.Language, "date": selected.Date,
 	})
 	if err != nil {
 		return data{}, err
@@ -122,4 +131,49 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 	}
 	result.PDF, result.DOCX, result.Note, result.Date, result.Label = rendered.PDF, rendered.DOCX, rendered.Note, rendered.Date, rendered.Label
 	return result, nil
+}
+
+// originalDays gives today's calendar day and the date of the workspace's
+// latest original up to today; an older original dated ahead, as a device's
+// clock could once write, does not hold back every later one. The database
+// knows the Vienna calendar day; the app image has no zone files.
+func originalDays(ctx context.Context, tx pgx.Tx, d device) (today, latest string, err error) {
+	err = tx.QueryRow(ctx, `WITH day AS (SELECT (now() AT TIME ZONE 'Europe/Vienna')::date::text AS today)
+		SELECT today, coalesce((SELECT max(data->>'Date') FROM entries WHERE event=$1 AND kind='original' AND data->>'Date'<=today),'')
+		FROM day`, d.Event).Scan(&today, &latest)
+	return today, latest, err
+}
+
+// defaultOriginalDate dates an original for which no day was chosen like its
+// booking, within the same bounds as a chosen day.
+func defaultOriginalDate(ctx context.Context, tx pgx.Tx, d device, booking string) (string, error) {
+	today, latest, err := originalDays(ctx, tx, d)
+	if err != nil {
+		return "", err
+	}
+	day := booking
+	if _, err := time.Parse(time.DateOnly, day); err != nil || day > today {
+		day = today
+	}
+	return max(day, latest), nil
+}
+
+// checkOriginalDate accepts a calendar day chosen for an original that is not
+// in the future and not before the latest original of the workspace, so that
+// numbers and dates rise together.
+func checkOriginalDate(ctx context.Context, tx pgx.Tx, d device, day string) error {
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return fail("Enter the document date as a calendar day.")
+	}
+	today, latest, err := originalDays(ctx, tx, d)
+	if err != nil {
+		return err
+	}
+	if day > today {
+		return fail("The document date cannot be in the future.")
+	}
+	if day < latest {
+		return fail("The document date cannot be earlier than the latest issued original.")
+	}
+	return nil
 }

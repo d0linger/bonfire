@@ -14,7 +14,7 @@ export const profileIndex = (reference) => {
 // document here: the payment method decides which of them is used.
 export const documentKinds = [
   { id: "invoice", group: "Invoices and receipts", name: "Sponsorship invoice", hint: "A4 · with receipt number", original: true },
-  { id: "receipt", group: "Invoices and receipts", name: "Donation receipt", hint: "A6 · with receipt number", profile: 2, original: true },
+  { id: "receipt", group: "Invoices and receipts", name: "Donation receipt", hint: "A4 or A6 · with receipt number", profile: 2, original: true },
   { id: "letter", group: "Invoices and receipts", name: "Thank-you letter", hint: "A4 · one or several", profile: 6 },
   { id: "drinks", group: "Prices", name: "Drinks price cards", hint: "3 cards per page", profile: 3 },
   { id: "food", group: "Prices", name: "Food price cards", hint: "7 cards per page", profile: 4 },
@@ -24,6 +24,28 @@ export const documentKinds = [
   { id: "reconciliation", group: "Reports", name: "Closing reconciliation", hint: "Expected and actual balance", profile: 9 },
   { id: "journal", group: "Reports", name: "Journal and supporting documents", hint: "All bookings", profile: 10 },
 ];
+// Whether a donation names a contact with an address, as the A4 letter needs.
+const addressedDonor = (rows, donation) => {
+  const contact = rows.find((r) => r.ID === rows.find((g) => g.ID === donation)?.Data.Contact && r.Kind === "contact");
+  return !!contact?.Data.Address?.trim();
+};
+// The form a donation receipt takes unless one is chosen: the form of its
+// issued original, so that the original is what the page shows; otherwise the
+// A4 letter for a donor with an address and the LFK form for others.
+export const receiptForm = (rows, donation) => {
+  for (const r of rows) {
+    if (r.Kind !== "original" || r.Data.Reference !== donation) continue;
+    let profile = "";
+    try {
+      profile = JSON.parse(r.Data.Note || "{}").profile || "";
+    } catch {
+      /* An unreadable note names no form. */
+    }
+    if (profile === "donation_lfk_a6") return "lfk";
+    if (profile === "donation_confirmation_a4") return "letter";
+  }
+  return addressedDonor(rows, donation) ? "letter" : "lfk";
+};
 export const documentKind = (id) => documentKinds.find((kind) => kind.id === id) || documentKinds[0];
 export const documentGroups = [...new Set(documentKinds.map((kind) => kind.group))];
 // The templates behind the documents, in the order the Templates page lists them.
@@ -34,8 +56,10 @@ export const templateGroups = [
 ];
 
 // Cash payments recorded against a sponsorship: each can get the cash invoice.
+// The payments received for a sponsorship, in cash or otherwise: each can be
+// confirmed with a receipt that says how the money came.
 export const cashPayments = (rows, sponsorship) =>
-  rows.filter((r) => r.Kind === "payment" && r.Data.Reference === sponsorship && r.Data.Method === "Bar");
+  rows.filter((r) => r.Kind === "payment" && r.Data.Reference === sponsorship);
 
 // Turns the choices on the page into the request the export understands. A
 // choice that names a booking which no longer exists falls back to none.
@@ -56,7 +80,17 @@ export function documentRequest(id, values, rows) {
       request.subject = sponsorship;
     }
   }
-  if (kind.id === "receipt") request.subject = known(values.donation, ["donation"]);
+  if (kind.id === "receipt") {
+    request.subject = known(values.donation, ["donation"]);
+    // The A4 letter thanks the donor as the brigade's own template does and
+    // needs the donor's address; the A6 receipt is printed on the LFK form.
+    const form = values.receiptForm || receiptForm(rows, request.subject);
+    request.profile = form === "letter" ? 12 : 2;
+  }
+  // An invoice or receipt is dated as chosen on the page, by default the day
+  // of its booking.
+  if ((kind.id === "invoice" || kind.id === "receipt") && /^\d{4}-\d{2}-\d{2}$/.test(values.issueDate || ""))
+    request.date = values.issueDate;
   if (kind.id === "letter") {
     request.recipients = [values.recipients || []].flat().filter((value) => known(value, ["donation"]));
     request.subject = request.recipients[0] || "";

@@ -144,11 +144,11 @@ try {
   assert.equal(await actions.locator(".doc-blocked").count(), 0);
   await audit("documents without originals");
 
-  // A cash invoice takes the cash payment of the sponsorship; without one nothing can be issued.
+  // A payment receipt takes a payment of the sponsorship; without one nothing can be issued.
   await choose("method", "cash");
   await sheet.getByText("bar erhalten").first().waitFor();
   await choose("sponsorship", unpaid.Target);
-  await form.getByText("No cash payment is recorded for this sponsorship yet.").waitFor();
+  await form.getByText("No payment is recorded for this sponsorship yet.").waitFor();
   await note.filter({ hasText: "Nothing to preview yet." }).waitFor();
   // What prevents a preview is announced: the note sits in a status region.
   await page.getByRole("status").filter({ hasText: "Nothing to preview yet." }).waitFor();
@@ -179,6 +179,9 @@ try {
   // A donation receipt offers every donation; price cards and reports are plain downloads.
   await pick("receipt");
   assert.equal(await form.locator('#doc-fields [name="donation"] option').count(), 3);
+  // A donor with an address gets the A4 letter by default; the LFK form stays a choice.
+  await previewed("Donation receipt · A4 · Standard template");
+  await choose("receiptForm", "lfk");
   await previewed("Donation receipt · A6 · Standard template");
   await pick("guests");
   // A guest price list is A4 unless Letter is chosen.
@@ -616,6 +619,8 @@ try {
   // so the preview next to the question shows the receipt as it is issued.
   await pick("receipt");
   await choose("donation", gift.Target);
+  // The donor has an address, so the A4 letter comes first; the LFK form is chosen.
+  await choose("receiptForm", "lfk");
   await previewed("Donation receipt · A6 · Template version 1");
   assert.equal(await sheet.getByText(/1985/).count(), 0);
   // A booking chosen while the data is being unlocked is not asked about without its own click.
@@ -635,6 +640,7 @@ try {
   release();
   await settled();
   await page.unroute("**/api/online?*", hold);
+  await choose("receiptForm", "lfk");
   await sheet.getByText(/1985/).first().waitFor();
   assert.equal(await confirm.count(), 0);
   await actions.getByRole("button", { name: "Issue original" }).click();

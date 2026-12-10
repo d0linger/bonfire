@@ -28,6 +28,7 @@ func TestTemplateAttachmentProfilesAndPackageStructure(t *testing.T) {
 		return body.Bytes()
 	}
 	validWord := wordFile("[Content_Types].xml", "word/document.xml")
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
 	fixtures := []struct {
 		name, profile string
 		body          []byte
@@ -39,6 +40,11 @@ func TestTemplateAttachmentProfilesAndPackageStructure(t *testing.T) {
 		{"Missing document part", "donation_letter_a4_new", wordFile("[Content_Types].xml"), false},
 		{"Duplicate part names", "donation_letter_a4_new", wordFile("[Content_Types].xml", "word/document.xml", "word/document.xml"), false},
 		{"Unknown package part", "donation_letter_a4_new", wordFile("[Content_Types].xml", "word/document.xml", "extra.xml"), false},
+		{"Own logo for an invoice", "invoice_transfer_a4", png, true},
+		{"Own logo for the guest poster", "guest_poster_letter_or_a4", png, true},
+		{"Logo too large", "invoice_cash_a4", append(png, make([]byte, 300000)...), false},
+		{"Logo that is no PNG", "donation_confirmation_a4", []byte("GIF89a"), false},
+		{"No logo for the price cards", "price_drinks_a4_3up", png, false},
 	}
 	for _, fixture := range fixtures {
 		t.Run(fixture.name, func(t *testing.T) {

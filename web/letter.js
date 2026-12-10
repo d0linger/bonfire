@@ -5,6 +5,7 @@
 // The standard face is Carlito, which has Calibri's widths, so the PDF and the
 // Word file in Calibri break their lines after the same words.
 import { jsPDF } from "jspdf";
+import { standardFontText } from "./pdf-text.js";
 import {
   AlignmentType,
   BorderStyle,
@@ -87,15 +88,18 @@ export function letterTables(index, s, rows, subject, opts = {}) {
         (event ? " unserer Veranstaltung „" + event + "“:" : ":"));
   // Each closing paragraph follows as many empty lines as its gap says.
   const closing = [];
+  // How the money came: in cash, by transfer, or otherwise.
+  const received =
+    v.Method === "Bar" ? "bar erhalten." : v.Method === "Überweisung" ? "per Überweisung erhalten." : "erhalten.";
   if (index === 1)
     closing.push({
       gap: 1,
       text:
         v.Amount === amount
           ? v.Date && v.Date !== s.date
-            ? "Betrag am " + germanDate(v.Date) + " bar erhalten."
-            : "Betrag bar erhalten."
-          : "Teilbetrag von " + euro(v.Amount) + " am " + germanDate(v.Date) + " bar erhalten.",
+            ? "Betrag am " + germanDate(v.Date) + " " + received
+            : "Betrag " + received
+          : "Teilbetrag von " + euro(v.Amount) + " am " + germanDate(v.Date) + " " + received,
     });
   // A cash receipt names the wallet that took the money; a payment kept in no
   // wallet leaves the line out.
@@ -127,7 +131,8 @@ export function letterTables(index, s, rows, subject, opts = {}) {
     [
       f.holder && { text: f.holder },
       f.bank && { text: f.bank },
-      f.IBAN && { runs: [{ text: "IBAN: " }, { text: f.IBAN, bold: true }] },
+      // As in the originals: the label bold, the number plain.
+      f.IBAN && { runs: [{ text: "IBAN", bold: true }, { text: ": " + f.IBAN }] },
       s.context?.["payment.reference"] && { text: "Verwendungszweck: " + s.context["payment.reference"] },
       bill.Fields?.due && { text: "Zahlbar bis " + germanDate(bill.Fields.due) },
     ]
@@ -139,9 +144,10 @@ export function letterTables(index, s, rows, subject, opts = {}) {
     // Where the closing line ends: at the foot of the page, and in the cash
     // receipt's original two lines higher.
     closingEnd: index === 1 ? 262.9 : 274.6,
-    logo: org?.File || "",
+    // The template's own logo, otherwise the organization's.
+    logo: opts.logo || org?.File || "",
     // Without a logo, the brigade's name and address head the letter instead.
-    sender: org?.File
+    sender: opts.logo || org?.File
       ? []
       : [org?.Label || "", ...String(org?.Address || "").split(/\r?\n/)].filter((line) => line.trim()),
     address: [
@@ -184,7 +190,7 @@ const alignment = {
   center: AlignmentType.CENTER,
   justify: AlignmentType.JUSTIFIED,
 };
-function pngSize(data) {
+export function pngSize(data) {
   const head = atob(String(data).slice(0, 44));
   const number = (at) =>
     ((head.charCodeAt(at) << 24) |
@@ -202,15 +208,19 @@ export const letterFace = (font) => (Object.hasOwn(faces, font) ? font : "carlit
 // files in base64, needed only when the letter is set in it.
 function letterDocument(font, fonts) {
   const face = faces[letterFace(font)];
-  const pdf = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
   if (face === faces.carlito) {
     if (!fonts) throw letterErrors.typeface();
-    pdf.addFileToVFS("Carlito-Regular.ttf", fonts.regular);
-    pdf.addFont("Carlito-Regular.ttf", "Carlito", "normal");
-    pdf.addFileToVFS("Carlito-Bold.ttf", fonts.bold);
-    pdf.addFont("Carlito-Bold.ttf", "Carlito", "bold");
+    addCarlito(pdf, fonts);
   }
   return { pdf, face };
+}
+// Carlito, metrically the Calibri of the originals, in a PDF of any profile.
+export function addCarlito(pdf, fonts) {
+  pdf.addFileToVFS("Carlito-Regular.ttf", fonts.regular);
+  pdf.addFont("Carlito-Regular.ttf", "Carlito", "normal");
+  pdf.addFileToVFS("Carlito-Bold.ttf", fonts.bold);
+  pdf.addFont("Carlito-Bold.ttf", "Carlito", "bold");
 }
 // The heading shares its line with the number mark, 14 pt bold beside 11 pt.
 function headingRoom(pdf, face, title, mark) {

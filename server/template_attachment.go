@@ -33,6 +33,12 @@ func checkTemplateAttachment(v data) error {
 		if len(body) <= 2<<20 && approvedWordLayout(body) {
 			return nil
 		}
+	case "invoice_transfer_a4", "invoice_cash_a4", "donation_confirmation_a4", "guest_poster_letter_or_a4":
+		// A template of a document that carries the logo may bring its own,
+		// a PNG as small as the organization's.
+		if len(body) <= 300000 && bytes.HasPrefix(body, []byte("\x89PNG\r\n\x1a\n")) {
+			return nil
+		}
 	}
 	return fail("This profile does not accept this template file.")
 }

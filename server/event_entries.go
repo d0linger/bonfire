@@ -18,6 +18,8 @@ type eventEntryChoice struct {
 	Amount                   *int64
 	Wallet, Bar, Account, To string
 	Movable, Removable       bool
+	// Approved marks a released item price, which stays with its price version.
+	Approved bool
 }
 
 func (a *app) eventInventory(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -34,7 +36,8 @@ func (a *app) eventInventory(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	rows, err := a.db.Query(ctx, `SELECT j.id,j.kind,j.data->>'Label',j.data->>'Date',j.revision,(j.data->>'Amount')::bigint,
 		coalesce(j.data->>'Wallet',''),coalesce(j.data->>'Bar',''),coalesce(j.data->>'Account',''),coalesce(j.data->>'To',''),
-		j.kind=ANY($2) AND NOT EXISTS(SELECT FROM event_catalog_wallets w WHERE w.event=j.event AND w.local_id=j.id), j.kind=ANY($3)
+		j.kind=ANY($2) AND NOT EXISTS(SELECT FROM event_catalog_wallets w WHERE w.event=j.event AND w.local_id=j.id), j.kind=ANY($3),
+		j.kind='price' AND coalesce(j.data->>'Status','')='Freigegeben'
 		FROM entries j JOIN events e ON e.id=j.event WHERE j.event=$1 ORDER BY j.data->>'Date',j.data->>'Label',j.id`, id, portableKinds, removableKinds)
 	if err != nil {
 		return nil, err
@@ -58,7 +61,7 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		return problem{409, "This entry belongs to a dedicated workflow. Use that workflow to preserve the history of documents, transfers and settlements."}
 	}
 	if current.Kind == "price" && v.Status == "Freigegeben" {
-		return problem{409, "An approved item price remains linked to its price version."}
+		return problem{409, "An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first."}
 	}
 	frozen, err := protectedPeriod(ctx, tx, source, op{Target: current.ID, Data: v})
 	if err != nil {
@@ -166,7 +169,14 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		return nil, err
 	}
 	year := spaces[0].Year
+	// In the open general cashbook a person removes a booking of their own
+	// entered by mistake; other bookings there are corrected with a reason.
+	ownBooking := false
 	for _, e := range spaces {
+		if e.ID == q.Event && e.General && !e.Closed && !moving {
+			ownBooking = true
+			continue
+		}
 		if e.Closed || e.ID == q.Event && e.General {
 			return nil, problem{409, "Entries can only be removed from open events."}
 		}
@@ -181,6 +191,19 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	if err != nil {
 		return nil, err
+	}
+	if ownBooking {
+		var own, assigned bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM devices WHERE id=nullif($1,'')::uuid AND username=$2),
+			EXISTS(SELECT FROM event_bookings WHERE ledger=$3 AND entry=$4)`, current.Device, source.User, q.Event, current.ID).Scan(&own, &assigned); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(journalKinds, current.Kind) || !own {
+			return nil, problem{409, "Only your own bookings can be deleted from the cashbook. Correct other bookings with a reason."}
+		}
+		if assigned {
+			return nil, problem{409, "This booking is assigned to an event. Remove the assignment first."}
+		}
 	}
 	if err = entryChangeAllowed(ctx, tx, source, current, moving); err != nil {
 		return nil, err

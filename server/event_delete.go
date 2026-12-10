@@ -9,7 +9,12 @@ import (
 )
 
 func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct{ Event string }
+	// Check only says whether the event could be deleted once its entries and
+	// assignments are removed, so nothing is removed for an event that stays.
+	var in struct {
+		Event string
+		Check bool
+	}
 	if err := read(r, &in); err != nil {
 		return nil, err
 	}
@@ -43,6 +48,9 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return nil, err
 	}
 	if deleted {
+		if in.Check {
+			return map[string]string{"blocker": ""}, tx.Commit(ctx)
+		}
 		return true, tx.Commit(ctx)
 	}
 	if general {
@@ -57,6 +65,9 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 			return nil, err
 		}
 		if documented {
+			if in.Check {
+				return map[string]string{"blocker": "This event is closed."}, nil
+			}
 			return nil, problem{409, "This event is closed."}
 		}
 		// Only an administrator adds it, so only an administrator removes it.
@@ -65,12 +76,15 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 			return nil, err
 		}
 		if !admin {
+			if in.Check {
+				return map[string]string{"blocker": "Only an administrator can delete a closed event without a closing record."}, nil
+			}
 			return nil, problem{403, "Only an administrator can delete a closed event without a closing record."}
 		}
 	}
 	var blocker string
 	err = tx.QueryRow(ctx, `SELECT CASE
-		WHEN EXISTS(SELECT FROM event_bookings WHERE event=e.id) THEN 'Remove the cashbook bookings assigned to this event first.'
+		WHEN NOT $3 AND EXISTS(SELECT FROM event_bookings WHERE event=e.id) THEN 'Remove the cashbook bookings assigned to this event first.'
 		WHEN EXISTS(SELECT FROM event_documented_results WHERE event=e.id) THEN 'Remove the result of its settlement sheet first.'
 		WHEN EXISTS(SELECT FROM originals WHERE event=e.id) THEN 'This event has issued original documents.'
 		WHEN EXISTS(SELECT FROM donation_reports WHERE event=e.id) THEN 'This event has saved donation reviews.'
@@ -80,10 +94,13 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 			AND p.ends>=e.starts AND p.starts<=e.ends) THEN 'This event belongs to a closed period.'
 		WHEN EXISTS(SELECT FROM devices WHERE event=e.id AND NOT online_actor AND NOT sealed) THEN 'Prepared devices still have open offline entry for this event.'
 		WHEN EXISTS(SELECT FROM operations WHERE event=e.id AND outcome='Konflikt') THEN 'Resolve the open entry conflicts first.'
-		WHEN EXISTS(SELECT FROM entries WHERE event=e.id) THEN 'This event still has entries. Remove or transfer eligible entries first.'
-		ELSE '' END FROM events e WHERE e.id=$1`, in.Event, closed && !documented).Scan(&blocker)
+		WHEN NOT $3 AND EXISTS(SELECT FROM entries WHERE event=e.id) THEN 'This event still has entries. Remove or transfer eligible entries first.'
+		ELSE '' END FROM events e WHERE e.id=$1`, in.Event, closed && !documented, in.Check).Scan(&blocker)
 	if err != nil {
 		return nil, err
+	}
+	if in.Check {
+		return map[string]string{"blocker": blocker}, nil
 	}
 	if blocker != "" {
 		return nil, problem{409, blocker}
