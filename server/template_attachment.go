@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/xml"
+	"image/png"
 	"io"
 	"regexp"
 	"strings"
@@ -36,11 +37,21 @@ func checkTemplateAttachment(v data) error {
 	case "invoice_transfer_a4", "invoice_cash_a4", "donation_confirmation_a4", "guest_poster_letter_or_a4":
 		// A template of a document that carries the logo may bring its own,
 		// a PNG as small as the organization's.
-		if len(body) <= 300000 && bytes.HasPrefix(body, []byte("\x89PNG\r\n\x1a\n")) {
+		if len(body) <= 300000 && readablePNG(body) {
 			return nil
 		}
 	}
 	return fail("This profile does not accept this template file.")
+}
+
+// readablePNG is a PNG that decodes in full, of a size a document can show.
+func readablePNG(body []byte) bool {
+	config, err := png.DecodeConfig(bytes.NewReader(body))
+	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 4000 || config.Height > 4000 {
+		return false
+	}
+	_, err = png.Decode(bytes.NewReader(body))
+	return err == nil
 }
 
 func approvedWordLayout(body []byte) bool {

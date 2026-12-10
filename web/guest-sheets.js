@@ -278,14 +278,14 @@ export async function guestPoster(s, fonts = null) {
     return { text, rows, count: Math.max(text.length, rows.length) };
   };
   for (const block of spec.blocks) {
-    const heading = block.headers[0].toLocaleUpperCase("de");
-    const head = 2 + lead(16) + 2 + 3;
+    const heading = wrap(block.headers[0].toLocaleUpperCase("de"), 16, true, width);
+    const head = 2 + heading.length * lead(16) + 2 + 3;
     const first = block.items[0] ? layout(block.items[0]).count * lead(13) : 0;
     ensure(head + first);
     pages.at(-1).push(
       { rule: true, y },
-      { text: heading, size: 16, bold: true, y: y + 2 + lead(16) * 0.78, align: "center", section: true },
-      { rule: true, y: y + 2 + lead(16) + 1 },
+      ...heading.map((line, i) => ({ text: line, size: 16, bold: true, y: y + 2 + lead(16) * (i + 0.78), align: "center", section: true })),
+      { rule: true, y: y + 2 + heading.length * lead(16) + 1 },
     );
     y += head;
     for (const item of block.items) {

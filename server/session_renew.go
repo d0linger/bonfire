@@ -30,10 +30,12 @@ func (a *app) sessionState(ctx context.Context, w http.ResponseWriter, r *http.R
 		FROM sessions s JOIN users u ON u.name=s.username
 		WHERE s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required`
 	if r.Method == http.MethodPost {
-		query = `UPDATE sessions s SET expires=greatest(s.expires,least(now()+make_interval(mins=>coalesce((SELECT minutes FROM session_policy),$2)),
+		// The clock is read when the row is updated, after any wait for its
+		// lock, so a sign-in that ended meanwhile is not renewed.
+		query = `UPDATE sessions s SET expires=greatest(s.expires,least(clock_timestamp()+make_interval(mins=>coalesce((SELECT minutes FROM session_policy),$2)),
 			s.started_at+interval '` + sessionCap + `'))
-		FROM users u WHERE u.name=s.username AND s.token=$1 AND s.expires>now() AND u.active AND NOT u.password_change_required
-		RETURNING ceil(extract(epoch FROM s.expires-now()))::int,s.expires<s.started_at+interval '` + sessionCap + `'`
+		FROM users u WHERE u.name=s.username AND s.token=$1 AND s.expires>clock_timestamp() AND u.active AND NOT u.password_change_required
+		RETURNING ceil(extract(epoch FROM s.expires-clock_timestamp()))::int,s.expires<s.started_at+interval '` + sessionCap + `'`
 	}
 	args := []any{hash(cookie.Value)}
 	if r.Method == http.MethodPost {

@@ -39,7 +39,7 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 			return data{}, err
 		}
 		selected.Date = day
-	} else if err := checkOriginalDate(ctx, tx, d, selected.Date); err != nil {
+	} else if err := checkOriginalDate(ctx, tx, d, selected.Date, subject.Date); err != nil {
 		return data{}, err
 	}
 	result := requested
@@ -159,9 +159,10 @@ func defaultOriginalDate(ctx context.Context, tx pgx.Tx, d device, booking strin
 }
 
 // checkOriginalDate accepts a calendar day chosen for an original that is not
-// in the future and not before the latest original of the workspace, so that
-// numbers and dates rise together.
-func checkOriginalDate(ctx context.Context, tx pgx.Tx, d device, day string) error {
+// in the future, not before the latest original of the workspace, so that
+// numbers and dates rise together, and not before its booking where that
+// booking's day has come.
+func checkOriginalDate(ctx context.Context, tx pgx.Tx, d device, day, booking string) error {
 	if _, err := time.Parse(time.DateOnly, day); err != nil {
 		return fail("Enter the document date as a calendar day.")
 	}
@@ -174,6 +175,9 @@ func checkOriginalDate(ctx context.Context, tx pgx.Tx, d device, day string) err
 	}
 	if day < latest {
 		return fail("The document date cannot be earlier than the latest issued original.")
+	}
+	if _, err := time.Parse(time.DateOnly, booking); err == nil && booking <= today && day < booking {
+		return fail("The document date cannot be earlier than its booking.")
 	}
 	return nil
 }

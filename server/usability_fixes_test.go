@@ -72,7 +72,7 @@ func TestOriginalDateGuard(t *testing.T) {
 	d := device{Event: ledger}
 	check := func(day string, want error) {
 		t.Helper()
-		if got := checkOriginalDate(t.Context(), tx, d, day); fmt.Sprint(got) != fmt.Sprint(want) {
+		if got := checkOriginalDate(t.Context(), tx, d, day, ""); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("%q: want %v, got %v", day, want, got)
 		}
 	}
@@ -90,6 +90,15 @@ func TestOriginalDateGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("2026-05-04", nil)
+	// Not before its booking, unless that booking lies ahead.
+	if got := checkOriginalDate(t.Context(), tx, d, "2026-05-04", "2026-05-06"); fmt.Sprint(got) != fmt.Sprint(fail("The document date cannot be earlier than its booking.")) {
+		t.Fatalf("before the booking: %v", got)
+	}
+	for _, booking := range []string{"2026-05-04", "2999-03-03", ""} {
+		if got := checkOriginalDate(t.Context(), tx, d, "2026-05-04", booking); got != nil {
+			t.Fatalf("booking %q: %v", booking, got)
+		}
+	}
 	// Without a chosen day the booking's date is used within the same bounds.
 	for booking, want := range map[string]string{"2026-06-01": "2026-06-01", "2026-01-10": "2026-05-04"} {
 		if got, err := defaultOriginalDate(t.Context(), tx, d, booking); err != nil || got != want {
@@ -159,8 +168,9 @@ func TestEventWithoutCashCloses(t *testing.T) {
 }
 
 // The check before removing everything of an event ignores its entries and
-// assigned bookings and names any other reason it cannot be deleted; the
-// inventory marks an approved price, which stays with its price version.
+// assigned bookings, but names what removing them one by one would stop at,
+// and any other reason it cannot be deleted; the inventory marks an approved
+// price, which stays with its price version.
 func TestEventDeleteCheck(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
@@ -181,12 +191,23 @@ func TestEventDeleteCheck(t *testing.T) {
 	call(a.saveEventBookings, "/api/events/bookings", eventBookingChange{Request: uuid(), Ledger: ledger, Event: fair,
 		Reason: "Synthetic assignment", Entries: []eventBookingTarget{{ID: "takings", SourceRevision: 1}}})
 	call(a.syncEvent, "/api/online?event="+fair, request{Ops: []op{
-		{ID: uuid(), Target: "beer", Kind: "price", Data: data{Label: "Synthetic beer", Date: day, Amount: amount(400), Category: "Getränk", Unit: "0,5 l", Status: "Freigegeben"}},
+		{ID: uuid(), Target: "beer", Kind: "price", Data: data{Label: "Synthetic beer", Date: day, Amount: amount(400), Category: "Getränk", Unit: "0,5 l", Status: "Entwurf"}},
 		{ID: uuid(), Target: "sale", Kind: "income", Data: data{Label: "Synthetic sale", Date: day, Amount: amount(800), Method: "Bar"}},
 	}})
-	if got := call(a.deleteEvent, "/api/events/delete", map[string]any{"Event": fair, "Check": true}); fmt.Sprint(got) != "map[blocker:]" {
-		t.Fatalf("check of an event with entries and assignments: %v", got)
+	check := func(want string) {
+		t.Helper()
+		if got := call(a.deleteEvent, "/api/events/delete", map[string]any{"Event": fair, "Check": true}); fmt.Sprint(got) != "map[blocker:"+want+"]" {
+			t.Fatalf("want %q, got %v", want, got)
+		}
 	}
+	check("")
+	// An entry of a dedicated workflow or an approved price would stop the
+	// removal halfway, so the check names it before anything is removed.
+	f.value("INSERT INTO entries(event,id,revision,kind,data) VALUES($1,'settlement:w',1,'income','{}') RETURNING id", fair)
+	check("Some entries of this event belong to a dedicated workflow, such as documents, imports or settlements. Handle them there first.")
+	f.value("DELETE FROM entries WHERE event=$1 AND id='settlement:w' RETURNING id", fair)
+	f.value(`UPDATE entries SET data=data||'{"Status":"Freigegeben"}' WHERE event=$1 AND id='beer' RETURNING id`, fair)
+	check("An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first.")
 	if f.value("SELECT (deleted_at IS NULL)::text FROM event_records WHERE id=$1", fair) != "true" {
 		t.Fatal("the check deleted the event")
 	}

@@ -2120,7 +2120,8 @@ function inspectBooking(trigger) {
   // again while nothing refers to it; the server checks the rest.
   const removable =
     !offlineEnabled && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
-    journalKinds.has(row.Kind) && !isImportedBooking(row) && !assignmentOf(row);
+    journalKinds.has(row.Kind) && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
+    !isImportedBooking(row) && !assignmentOf(row);
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
     (removable
       ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
@@ -3450,8 +3451,11 @@ function documentDateField(booking) {
       .filter((r) => r.Kind === "original" && /^\d{4}-\d{2}-\d{2}$/.test(r.Data.Date || "") && r.Data.Date <= day)
       .reduce((max, r) => (r.Data.Date > max ? r.Data.Date : max), ""),
     stored = values.issueDateFor === booking?.ID ? values.issueDate : "",
-    booked = /^\d{4}-\d{2}-\d{2}$/.test(booking?.Data.Date || "") && booking.Data.Date <= day ? booking.Data.Date : day,
+    past = /^\d{4}-\d{2}-\d{2}$/.test(booking?.Data.Date || "") && booking.Data.Date <= day ? booking.Data.Date : "",
+    booked = past || day,
     fallback = latest && booked < latest ? latest : booked,
+    // Not before the booking it confirms, nor before the latest original.
+    least = past > latest ? past : latest,
     // A day the person chose stays; the field's limits and the server say if it does not fit.
     value = stored || fallback;
   values.issueDate = value;
@@ -3462,7 +3466,7 @@ function documentDateField(booking) {
     '<input type="date" name="issueDate" value="' +
     esc(value) +
     '"' +
-    (latest ? ' min="' + esc(latest) + '"' : "") +
+    (least ? ' min="' + esc(least) + '"' : "") +
     ' max="' +
     esc(today()) +
     '" required></label>'
@@ -3677,7 +3681,7 @@ function documentActions(kind, request) {
       "</div>"
     );
   const issued =
-    kind.original && request.subject ? currentOriginal(rows(), request.subject) : null;
+    kind.original && request.subject ? currentOriginal(rows(), request.subject, request.profile >= 11) : null;
   if (issued)
     return (
       '<div class="doc-issued"><p>Original no. ' +
@@ -3871,7 +3875,7 @@ async function refreshProof() {
       status.textContent = "Loading…";
       note.hidden = true;
       article.querySelector("#doc-actions .doc-note")?.remove();
-      issued = kind.original ? currentOriginal(rows(), request.subject) : null;
+      issued = kind.original ? currentOriginal(rows(), request.subject, request.profile >= 11) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
       if (issued && !issued.row.Data.DOCX)
@@ -4978,7 +4982,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
       // Nothing is removed from an event that could not be deleted afterwards.
       const { blocker } = await api("events/delete", { Event: workspace.ID, Check: true });
       if (blocker) throw Error(blocker);
-      const current = await assignedBookings(workspace.ID);
+      const current = workspace.Year ? await assignedBookings(workspace.ID) : { ledger: "", bookings: [] };
       for (let i = 0; i < current.bookings.length; i += 500)
         await api("events/bookings", {
           Request: crypto.randomUUID(),
@@ -8419,7 +8423,7 @@ document.addEventListener("click", (e) => {
         if (original) {
           const pressedFor = JSON.stringify(request);
           const unlocked = await refreshForOriginal(request.profile);
-          if (currentOriginal(rows(), request.subject)) {
+          if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
             show();
             focusDocumentAction();
             throw Error("An original has been issued for this booking in the meantime.");

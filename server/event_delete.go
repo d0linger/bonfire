@@ -99,6 +99,22 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if err != nil {
 		return nil, err
 	}
+	// Removing everything first goes entry by entry, so the check also names
+	// what that removal would stop at, before anything is removed.
+	if in.Check && blocker == "" {
+		err = tx.QueryRow(ctx, `SELECT CASE
+			WHEN EXISTS(SELECT FROM entries WHERE event=$1 AND (NOT kind=ANY($2) OR id LIKE 'import:%' OR id LIKE 'settlement:%'
+				OR id=$3 OR coalesce(data->'Fields'->>'previous','')<>''))
+				THEN 'Some entries of this event belong to a dedicated workflow, such as documents, imports or settlements. Handle them there first.'
+			WHEN EXISTS(SELECT FROM entries WHERE event=$1 AND kind='price' AND coalesce(data->>'Status','')='Freigegeben')
+				THEN 'An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first.'
+			WHEN EXISTS(SELECT FROM wallet_receipt_links WHERE (event=$1 OR source_event=$1) AND amount>0)
+				THEN 'Release the wallet allocations of this event first.'
+			ELSE '' END`, in.Event, removableKinds, pooledSettlement).Scan(&blocker)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if in.Check {
 		return map[string]string{"blocker": blocker}, nil
 	}

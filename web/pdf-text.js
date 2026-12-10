@@ -48,7 +48,9 @@ const plain = (value) =>
 // Carlito keeps every character it has a glyph for.
 export function standardFontText(pdf) {
   const builtIn = () => pdf.getFont().encoding === "WinAnsiEncoding";
-  for (const name of ["text", "splitTextToSize", "getTextWidth", "getStringUnitWidth"]) {
+  // Wrapped lines keep their characters, as the Word copy reuses them; they
+  // are cleaned where they are drawn.
+  for (const name of ["text", "getTextWidth", "getStringUnitWidth"]) {
     const original = pdf[name].bind(pdf);
     pdf[name] = (value, ...rest) => original(builtIn() ? plain(value) : value, ...rest);
   }
