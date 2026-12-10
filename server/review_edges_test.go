@@ -22,15 +22,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func TestDecisionHeadDoesNotStartDisclosure(t *testing.T) {
+// HEAD matches a GET route. Where the GET discloses, recomputes or leaves a
+// receipt, a request for the headers alone is refused before any of it.
+func TestHeadDoesNotStartAStatefulRead(t *testing.T) {
 	mux := http.NewServeMux()
-	new(app).registerAdminAudit(mux)
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodHead, "/api/admin/audit/decision?id=1", nil)
-	r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: "synthetic"})
-	mux.ServeHTTP(w, r)
-	if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodGet || w.Body.Len() != 0 {
-		t.Fatalf("HEAD returned %d, Allow=%q, body length %d", w.Code, w.Header().Get("Allow"), w.Body.Len())
+	a := new(app)
+	a.registerAdminAudit(mux)
+	a.registerBackup(mux)
+	for _, path := range []string{"/api/admin/audit/decision?id=1", "/api/admin/audit/integrity", "/api/admin/backup/file?target=local&name=x"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodHead, path, nil)
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: "synthetic"})
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodGet || w.Body.Len() != 0 {
+			t.Errorf("HEAD %s returned %d, Allow=%q, body length %d", path, w.Code, w.Header().Get("Allow"), w.Body.Len())
+		}
 	}
 }
 

@@ -84,13 +84,18 @@ func browserLabel(agent string) string {
 	return name
 }
 
-func createAccountSession(ctx context.Context, tx pgx.Tx, r *http.Request, username string) (string, error) {
+// createAccountSession starts a session for the installation's session
+// duration and returns its token and its lifetime in seconds for the cookie.
+func createAccountSession(ctx context.Context, tx pgx.Tx, r *http.Request, username string) (string, int, error) {
 	token := secret()
-	if _, err := tx.Exec(ctx, "INSERT INTO sessions(token,username,expires,browser) VALUES($1,$2,now()+interval '30 minutes',$3)", hash(token), username, browserLabel(r.UserAgent())); err != nil {
-		return "", err
+	var age int
+	if err := tx.QueryRow(ctx, `INSERT INTO sessions(token,username,expires,browser)
+		VALUES($1,$2,now()+make_interval(mins=>coalesce((SELECT minutes FROM session_policy),$4)),$3)
+		RETURNING ceil(extract(epoch FROM expires-now()))::int`, hash(token), username, browserLabel(r.UserAgent()), defaultSessionMinutes).Scan(&age); err != nil {
+		return "", 0, err
 	}
 	_, err := tx.Exec(ctx, "UPDATE users SET last_login_at=now() WHERE name=$1", username)
-	return token, err
+	return token, age, err
 }
 
 func (a *app) pruneExpiredSessions(ctx context.Context) error {
@@ -115,8 +120,10 @@ func (a *app) maintainSessions(ctx context.Context) {
 	}
 }
 
-func setAccountSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
-	writeSessionCookie(w, r, token, 1800)
+// setAccountSessionCookie hands the browser a session token for the
+// session's remaining lifetime in seconds.
+func setAccountSessionCookie(w http.ResponseWriter, r *http.Request, token string, age int) {
+	writeSessionCookie(w, r, token, max(age, 1))
 }
 
 func writeSessionCookie(w http.ResponseWriter, r *http.Request, token string, age int) {
@@ -356,6 +363,7 @@ func (a *app) changeAccountSecurity(ctx context.Context, w http.ResponseWriter, 
 		return setup, tx.Commit(ctx)
 	}
 	var rotated string
+	var rotatedAge int
 	var out any = true
 	var action string
 	switch q.Action {
@@ -370,8 +378,9 @@ func (a *app) changeAccountSecurity(ctx context.Context, w http.ResponseWriter, 
 		if _, err = tx.Exec(ctx, "UPDATE users SET password=$1 WHERE name=$2", string(digest), u.ID); err != nil {
 			return nil, err
 		}
+		// The session keeps its end; the new cookie lasts as long as it does.
 		rotated = secret()
-		if _, err = tx.Exec(ctx, "UPDATE sessions SET token=$1 WHERE public_id=$2", hash(rotated), u.SessionID); err != nil {
+		if err = tx.QueryRow(ctx, "UPDATE sessions SET token=$1 WHERE public_id=$2 RETURNING ceil(extract(epoch FROM expires-now()))::int", hash(rotated), u.SessionID).Scan(&rotatedAge); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "UPDATE devices SET expires=least(now(),expires) WHERE username=$1 AND NOT online_actor", u.ID); err != nil {
@@ -410,7 +419,7 @@ func (a *app) changeAccountSecurity(ctx context.Context, w http.ResponseWriter, 
 		return nil, err
 	}
 	if rotated != "" {
-		setAccountSessionCookie(w, r, rotated)
+		setAccountSessionCookie(w, r, rotated, rotatedAge)
 	}
 	return out, nil
 }

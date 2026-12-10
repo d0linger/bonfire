@@ -77,7 +77,11 @@ func route(fn endpoint) http.HandlerFunc {
 					p = problem{409, "A concurrent change interrupted this request. Refresh and try again."}
 				} else {
 					p = problem{500, "The database operation failed."}
-					log.Printf("request handler failed (%T)", err)
+					// The pattern is the route as registered, never the URL or its
+					// query; the ID in the answer finds this line in the log.
+					requestID := uuid()
+					w.Header().Set("X-Request-ID", requestID)
+					log.Printf("request failed route=%q id=%s class=%T", r.Pattern, requestID, err) // #nosec G706 -- r.Pattern is the pattern the route was registered with, never request data, and %q quotes it.
 				}
 			}
 			if r.Method == http.MethodPost && r.URL.Path == "/api/online" && p.code >= 500 {
@@ -787,6 +791,7 @@ func main() {
 	a.registerAccountSecurity(mux)
 	a.registerPasskeys(mux)
 	a.registerAdminAudit(mux)
+	a.registerAppearance(mux)
 	mux.HandleFunc("POST /api/donation-reports", route(a.donationReports))
 	mux.HandleFunc("POST /api/login", route(a.login))
 	mux.HandleFunc("POST /api/logout", route(a.logout))

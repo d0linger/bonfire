@@ -178,6 +178,75 @@ try {
     .getByRole("button", { name: "Users", exact: true })
     .click();
   await page.getByRole("heading", { name: "User accounts" }).waitFor();
+
+  // The session duration is chosen on the sign-in policy tab with the
+  // administrator's password and applies to the next sign-in. The default is
+  // restored afterwards, so the other suites start from it.
+  await page.getByRole("button", { name: "Sign-in policy", exact: true }).click();
+  const policy = page.locator(".session-policy");
+  const chosen = page.locator(".account-facts dt:has-text('Session duration') + dd");
+  assert.equal(await chosen.innerText(), "30 minutes");
+  assert.equal(await policy.getByLabel("Session duration").inputValue(), "30");
+  await policy.getByLabel("Session duration").selectOption("240");
+  await policy.getByLabel("Your current password").fill("not the password");
+  await policy.getByRole("button", { name: "Save session duration" }).click();
+  await policy.getByRole("alert").filter({ hasText: "Check your current password." }).waitFor();
+  try {
+    await policy.getByLabel("Your current password").fill(testPassword());
+    await policy.getByRole("button", { name: "Save session duration" }).click();
+    await page.getByText("Session duration saved. It applies to sign-ins from now on.", { exact: true }).waitFor();
+    assert.equal(await chosen.innerText(), "4 hours");
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.closest(".session-policy") !== null),
+      true,
+    );
+    const longer = await fetch(new URL("/api/login", url), {
+      method: "POST",
+      headers: { Authorization: admin, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(longer.status, 200);
+    assert.match(longer.headers.get("set-cookie") ?? "", /Max-Age=14400/);
+
+    // Users left and opened again while a save has not reached the server yet
+    // waits for that save, and then shows the saved duration.
+    let holdSave = true, saveReached, releaseSave;
+    const saveSent = new Promise((done) => (saveReached = done));
+    const saveHeld = new Promise((done) => (releaseSave = done));
+    await page.route("**/api/admin/session-policy", async (route) => {
+      if (!holdSave) return route.fallback();
+      holdSave = false;
+      saveReached();
+      await saveHeld;
+      await route.continue();
+    });
+    await policy.getByLabel("Session duration").selectOption("60");
+    await policy.getByLabel("Your current password").fill(testPassword());
+    await policy.getByRole("button", { name: "Save session duration" }).click();
+    await saveSent;
+    const navigation = page.locator("#admin-navigation");
+    const usersTitle = page.getByRole("heading", { name: "Users", exact: true, level: 1 });
+    if (!(await navigation.evaluate((details) => details.open))) await navigation.locator("summary").click();
+    await navigation.getByRole("button", { name: "Audit log", exact: true }).click();
+    await usersTitle.waitFor({ state: "detached" });
+    if (!(await navigation.evaluate((details) => details.open))) await navigation.locator("summary").click();
+    await navigation.getByRole("button", { name: "Users", exact: true }).click();
+    await page.getByText("Loading user accounts…", { exact: true }).waitFor();
+    await new Promise((done) => setTimeout(done, 500));
+    assert.equal(await page.getByRole("heading", { name: "User accounts" }).count(), 0);
+    releaseSave();
+    await page.getByRole("heading", { name: "User accounts" }).waitFor();
+    await page.getByRole("button", { name: "Sign-in policy", exact: true }).click();
+    assert.equal(await chosen.innerText(), "1 hour");
+    await page.unroute("**/api/admin/session-policy");
+  } finally {
+    await request("admin/session-policy", {
+      cookie: manager,
+      body: { Minutes: 30, CurrentPassword: testPassword() },
+    });
+  }
+  await page.getByRole("button", { name: "User accounts", exact: true }).click();
+  await page.getByRole("heading", { name: "User accounts" }).waitFor();
   await page
     .getByRole("button", { name: "Create user", exact: true })
     .click();

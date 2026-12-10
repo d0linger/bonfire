@@ -92,6 +92,8 @@ Für Passkeys lokal immer dieselbe Adresse verwenden: `http://localhost:8137`. E
 
 Unter **Verwaltung → Benutzer** wählt ein Admin die Rolle und die freigegebenen Arbeitsbereiche eines Kontos. Freigaben wirken nur für **Read**: Admin und Write arbeiten in allen Arbeitsbereichen.
 
+Unter **Verwaltung → Benutzer → Anmelderichtlinie** legt ein Admin die Sitzungsdauer fest: 30 Minuten (Standard), 1, 2, 4, 8 oder 12 Stunden. Die Änderung verlangt das eigene Passwort und bei aktivierter Zwei-Faktor-Anmeldung einen Code; das Audit-Protokoll zeigt „Sitzungsdauer geändert“. Die Dauer gilt für Anmeldungen ab der Änderung, offene Sitzungen behalten ihr Ende. Das Ende steht mit der Anmeldung fest: Arbeiten in BONFIRE verlängert eine Sitzung nicht.
+
 | Rolle | Berechtigung |
 | --- | --- |
 | **Admin** | Alles, was Write darf. Dazu Benutzer und Freigaben, Backups, Systemstatus, die Integritätsprüfung des Audits und die geschützten Begründungen von Entscheidungen. |
@@ -100,7 +102,7 @@ Unter **Verwaltung → Benutzer** wählt ein Admin die Rolle und die freigegeben
 
 Alle drei Rollen verwalten ihr eigenes Passwort, MFA, Passkeys und ihre Sitzungen unter **Konto und Sicherheit**. Bei der Aktualisierung übernimmt BONFIRE bestehende Konten und Zuweisungen. **Leitung** wird **Admin**, **Kassa** wird **Write** und **Prüfung** wird **Read**. Abschlüsse und Ausnahmeentscheidungen bei Gerätevorfällen geben Admin- und Write-Konten frei. Zwischen Buchen und Freigeben trennen diese beiden Rollen nicht: Wer ein Vier-Augen-Prinzip braucht, regelt es organisatorisch. Der bisherige Anmeldename bleibt gültig.
 
-Die Sicherungen umfassen den gesamten Serverbestand mit seinen Geschäftsjahren. Eine Restore-Probe läuft in einer getrennten Datenbank. Die [Anleitung für Backup und Wiederherstellung](docs/VERWALTUNG-BACKUP.md) beschreibt Verschlüsselung, Schlüsselverwahrung und S3-Konfiguration. Die [Anleitung für Audit und Systemstatus](docs/VERWALTUNG-AUDIT.md) erklärt Filter, Rechte und Integritätsprüfungen.
+Die Sicherungen umfassen den gesamten Serverbestand mit seinen Geschäftsjahren. Eine Restore-Probe läuft in einer getrennten Datenbank. Die [Anleitung für Backup und Wiederherstellung](docs/VERWALTUNG-BACKUP.md) beschreibt Verschlüsselung, Schlüsselverwahrung und S3-Konfiguration. Die [Anleitung für Audit und Systemstatus](docs/VERWALTUNG-AUDIT.md) erklärt Filter, Rechte und Integritätsprüfungen. Das öffentliche Bild hinter der Anmeldekarte wählt **Admin** unter **Verwaltung → Erscheinungsbild** ([Anleitung](docs/VERWALTUNG-ANMELDEBILD.md)).
 
 Für einen vollständigen S3-Probelauf mit einem lokalen S3-kompatiblen Dienst und einem eigenen Test-Bucket `./ops/accept-s3.ps1` ausführen.
 
@@ -160,6 +162,6 @@ Die [Betriebsanleitung](docs/BETRIEB.md) beschreibt Rollen, Sicherungsprüfung u
 
 Der Browserclient sendet Buchungen über das Go-Backend an PostgreSQL. Beim Abgleich serialisiert eine Zeilensperre die Vorgänge derselben Veranstaltung. Der Server prüft Gerätefolge, Operationsidentität, Digest, erwartete Revision und fachliche Grenzen. Eine ID mit geändertem Inhalt wird abgelehnt. Gleich hohe Beträge verschiedener Vorgänge behalten eigene Identitäten.
 
-Die produktbezogene Marke kommt ausschließlich aus `lucide@1.17.0` (Flame), mit dokumentierten Farben, Abmessungen und Strichstärke 1,7. Der Build erzeugt das transparente SVG und Raster-Icons in 32, 192 und 512 Pixeln. SHA-256 des SVG ist `f12b47ae30d1c088420b3407eae7ad912218208440d851c8c848772ec7f46119`. Die Wortmarke nutzt die übergebenen HTML-Schriftparameter. Renderer und Marke werden lokal gebündelt. Die Oberfläche verwendet IBM Plex Sans (SIL Open Font License 1.1) aus `@fontsource/ibm-plex-sans`, ebenfalls lokal gebündelt. Farben, Schrift und Komponenten beschreibt der [Designabgleich](docs/DESIGNABGLEICH.md).
+Die produktbezogene Marke kommt ausschließlich aus `lucide@1.17.0` (Flame), mit dokumentierten Farben, Abmessungen und Strichstärke 1,7. Der Build erzeugt das transparente SVG und Raster-Icons in 32, 192 und 512 Pixeln. SHA-256 des SVG ist `f12b47ae30d1c088420b3407eae7ad912218208440d851c8c848772ec7f46119`. Die Wortmarke nutzt die übergebenen HTML-Schriftparameter. Renderer und Marke werden lokal gebündelt. Die Oberfläche verwendet IBM Plex Sans (SIL Open Font License 1.1) aus `@fontsource/ibm-plex-sans`, ebenfalls lokal gebündelt. Die Urheber- und Lizenzhinweise aller gebündelten Pakete sammelt der Build in `third-party-notices.txt`, die mit der Anwendung ausgeliefert wird. Farben, Schrift und Komponenten beschreibt der [Designabgleich](docs/DESIGNABGLEICH.md).
 
 Die installierte PWA benötigt für die Finanzfunktionen ein erreichbares Backend. Offline-Erfassung, automatische Nachbuchung und Offline-Belegausgabe sind zurückgestellt.

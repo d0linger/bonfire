@@ -13,5 +13,6 @@ services:
       - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
       - metrics:/prometheus
+    restart: unless-stopped
 volumes:
   metrics:

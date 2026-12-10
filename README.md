@@ -204,6 +204,13 @@ four-eyes rule is needed, arrange it outside the application.
 Every role manages its own password, authenticator, recovery codes, passkeys and
 sessions under **Account and security**.
 
+An administrator sets how long a sign-in lasts under **Administration → Users →
+Sign-in policy**: 30 minutes (the default), 1, 2, 4, 8 or 12 hours. The change
+asks for their password, and a code where they use a second factor, and the
+audit log shows "Session duration changed". It applies to sign-ins from then
+on; open sessions keep their end. The end is fixed at sign-in: working in
+BONFIRE does not extend a session.
+
 During a connection failure, keep the form open. If a save was submitted and its
 response was lost, reload the server state through the dialog and check the entry
 before entering it again: a missing confirmation leaves the result uncertain.
@@ -245,6 +252,7 @@ diagnostics.
 | [Operations](docs/BETRIEB.md) | Roles, backup checks and day-to-day operation |
 | [Backup and restore](docs/VERWALTUNG-BACKUP.md) | Encryption, key custody and S3 |
 | [Audit and monitoring](docs/VERWALTUNG-AUDIT.md) | Filters, permissions and integrity checks |
+| [Sign-in picture](docs/VERWALTUNG-ANMELDEBILD.md) | The public picture behind the sign-in card |
 | [Independent backup verification](docs/OPERATOR-RECOVERY.md) | Operator backups and separate custody of recovery keys |
 
 Most operator guides are in German, as is the
@@ -299,5 +307,6 @@ Physical printing and real-device acceptance are tracked separately.
 ## License
 
 The repository has no project license file yet. Third-party components keep
-their own licenses. [Issues](https://github.com/d0linger/bonfire/issues) ·
+their own licenses; the build collects the notices of every bundled package in
+`third-party-notices.txt`, served with the application. [Issues](https://github.com/d0linger/bonfire/issues) ·
 [Releases](https://github.com/d0linger/bonfire/releases)

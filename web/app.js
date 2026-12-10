@@ -10,6 +10,7 @@ import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
 import { mountBackup } from "./admin-backup.js";
+import { loadBackdrop, mountAppearance } from "./admin-appearance.js";
 import { mountUsers, mountPasswordChange } from "./admin-users.js";
 import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
 import contracts from "./contracts.json" with { type: "json" };
@@ -313,7 +314,7 @@ if (!offlineEnabled && navigator.serviceWorker)
     .getRegistration()
     .then((registration) => registration?.update())
     .catch(() => {});
-async function api(path, body, token = auth) {
+async function api(path, body, token = auth, signal = undefined) {
   const headers = { "Content-Type": "application/json" };
   if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
   if (token) headers.Authorization = token;
@@ -330,6 +331,7 @@ async function api(path, body, token = auth) {
     headers,
     cache: "no-store",
     body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
   if (!response.ok) {
     const message = (await response.text().catch(() => response.statusText)).slice(0, 240);
@@ -360,10 +362,155 @@ async function api(path, body, token = auth) {
     });
   }
   if (path === "logout") clearWalletBatches();
-  const result = await response.json();
+  // An answer whose body could not be read still arrived with its headers.
+  const result = await response.json().catch((error) => {
+    throw Object.assign(error, { answered: true });
+  });
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
   return result;
 }
+// A sign-out whose request did not reach the server is finished later: until
+// the server has ended the session, this browser does not resume it, and the
+// next start and the next reconnect try again. The mark is shared by all tabs.
+// A new sign-in replaces the session cookie and with it the pending sign-out.
+// Where the browser keeps no local data, a cookie of the page carries the mark
+// instead, which every tab reads within its turn; it outlasts the longest
+// session the sign-in policy allows, 12 hours. Its __Host- name keeps it to
+// this host: no neighbouring domain sets or hides it.
+const signOutKey = "bonfire-sign-out";
+const signOutCookieName = "__Host-" + signOutKey;
+const signOutCookie = signOutCookieName + "=1";
+// The cookie raises no storage event: the other tabs hear of the sign-out on
+// this channel instead, and start again, which finds the mark or no session.
+// Every browser with Web Locks, which signing in needs, has the channel too.
+const signOutNews = typeof BroadcastChannel === "function" ? new BroadcastChannel(signOutKey) : null;
+signOutNews?.addEventListener("message", (e) => {
+  if (e.data === "signed-out") location.reload();
+});
+function signOutCookieKept() {
+  try {
+    return document.cookie.split("; ").includes(signOutCookie);
+  } catch {
+    return false;
+  }
+}
+function signOutPending() {
+  try {
+    if (localStorage.getItem(signOutKey) !== null) return true;
+  } catch { /* The cookie may carry the mark. */ }
+  return signOutCookieKept();
+}
+// keepSignOut marks the sign-out as pending; false when the browser keeps
+// neither local data nor the page's cookie.
+function keepSignOut() {
+  try {
+    localStorage.setItem(signOutKey, "1");
+    return true;
+  } catch {
+    try {
+      document.cookie = signOutCookie + "; Path=/; Max-Age=43200; SameSite=Strict; Secure";
+    } catch { /* Then nothing carries the mark. */ }
+    signOutNews?.postMessage("signed-out");
+    return signOutCookieKept();
+  }
+}
+function forgetSignOut() {
+  try {
+    localStorage.removeItem(signOutKey);
+  } catch { /* Nothing was kept there. */ }
+  if (signOutCookieKept()) {
+    try {
+      document.cookie = signOutCookieName + "=; Path=/; Max-Age=0; SameSite=Strict; Secure";
+    } catch { /* The mark stays: the next start ends the session rather than keep it. */ }
+  }
+}
+// A sign-out that gets no answer within this time is stopped and counts as
+// not received.
+const signOutWait = 8000;
+// Sign-outs and the answers that sign in take turns across all tabs of this
+// browser through a Web Lock: they share the session cookie, and a sign-out's
+// answer clears it, so a late one would clear a new sign-in. The session
+// cookie is only kept over a secure connection, where every browser BONFIRE
+// supports offers Web Locks; a page without them holds no session.
+function sessionTurn(work) {
+  if (!navigator.locks)
+    return Promise.reject(new Error("Signing in needs a secure connection (HTTPS) and a current browser."));
+  return navigator.locks.request("bonfire-session", work);
+}
+// signInTurn sends a request whose answer may sign in. A completed sign-in has
+// replaced the session cookie, and with it a pending sign-out, which it
+// forgets within its turn: no tab sends that sign-out with the new cookie. A
+// request without an answer in time is stopped, which ends the turn. A sign-in
+// that failed once its answer may have arrived, stopped in time or with an
+// answer that could not be read, may still have set the session cookie with
+// the answer's headers: it is signed out within the same turn, before another
+// tab can sign in, and kept pending until the server confirms, so the page
+// that reported the failure does not resume it later. An answer that refused
+// the sign-in sets no cookie and signs nothing out.
+const signInWait = 20000;
+function signInTurn(send, signedIn) {
+  return sessionTurn(async () => {
+    const stop = new AbortController();
+    const late = setTimeout(() => stop.abort(new Error("The server did not answer the sign-in in time. Try again.")), signInWait);
+    let unsure = false;
+    try {
+      const answer = await send(stop.signal);
+      unsure = answer?.ok !== false;
+      const confirmed = await signedIn(answer);
+      unsure = false;
+      if (confirmed) forgetSignOut();
+      return answer;
+    } catch (error) {
+      clearTimeout(late);
+      // api() marks an answer it could not read; a refusal carries its status.
+      if (unsure || error?.answered || (stop.signal.aborted && error?.status === undefined)) {
+        keepSignOut();
+        await endSession();
+      }
+      throw error;
+    } finally {
+      clearTimeout(late);
+    }
+  });
+}
+function finishSignOut(requested = false) {
+  if (!requested && !signOutPending()) return Promise.resolve(true);
+  return sessionTurn(async () => {
+    // A sign-in or a sign-out in another tab may have had the turn before.
+    if (!requested && !signOutPending()) return true;
+    return endSession();
+  }).catch(() => false);
+}
+// endSession asks the server to end the session, within a turn the caller
+// holds; true once the server has confirmed it.
+async function endSession() {
+  const stop = new AbortController();
+  const late = setTimeout(() => stop.abort(), signOutWait);
+  try {
+    const response = await fetch("/api/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(auth && { Authorization: auth }) },
+      cache: "no-store",
+      body: "{}",
+      signal: stop.signal,
+    });
+    // Only the server's own answer counts, not a page of a proxy or portal.
+    if (!response.ok || (await response.json()) !== true) return false;
+    clearWalletBatches();
+    forgetSignOut();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(late);
+  }
+}
+// A sign-out in another tab ends the session for every tab, also while this
+// one is still loading it: the start sees the mark and shows the sign-in.
+window.addEventListener("storage", (e) => {
+  if (e.key === signOutKey && e.newValue !== null) location.reload();
+});
+window.addEventListener("online", () => void finishSignOut());
 import { donationReport } from "./donors.js";
 const bearer = () =>
   offlineEnabled ? "Bearer " + s.device + "." + s.token : "";
@@ -801,6 +948,11 @@ function contactsTable(list, editable = []) {
   );
 }
 let journalSort = "desc";
+// The journal table draws a window of its sorted entries, so a large workspace
+// stays quick to show; the counts and totals cover all of them. Another
+// workspace, page, search, filter or order starts again with the first window.
+const journalWindow = 200;
+let journalShown = { key: "", count: journalWindow };
 const filterTitles = {
   from: "From",
   until: "To",
@@ -872,6 +1024,11 @@ function filterChips() {
 }
 // The journal totals reuse summary(), the calculation behind the overview figures.
 function journalTable(list, editable = []) {
+  const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
+  if (journalShown.key !== key) journalShown = { key, count: journalWindow };
+  // A table that lists part of the entries says that the totals cover all of them.
+  const totalsOf =
+    list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
   const kinds = recordKinds(page, !offlineEnabled),
     all = rows().filter((r) => kinds.includes(r.Kind)).length,
     totals = summary(list),
@@ -887,7 +1044,9 @@ function journalTable(list, editable = []) {
     (chips ? "" : " · no filters active") +
     "</span></p>" +
     chips +
-    '</div><div><p class="sums-caption">Totals of the entries shown</p><dl class="sums"><div><dt>Income</dt><dd>' +
+    '</div><div><p class="sums-caption">' +
+    (totalsOf || "Totals of the entries shown") +
+    '</p><dl class="sums"><div><dt>Income</dt><dd>' +
     eur(totals.receipts) +
     "</dd></div><div><dt>Expenses</dt><dd>" +
     eur(totals.paid) +
@@ -913,6 +1072,7 @@ function journalTable(list, editable = []) {
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
+  const hidden = Math.max(0, sorted.length - journalShown.count);
   return (
     basis +
     '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
@@ -923,6 +1083,7 @@ function journalTable(list, editable = []) {
     icon(journalSort === "desc" ? "ArrowDown" : "ArrowUp") +
     '</button></th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col">Payment method</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     sorted
+      .slice(0, journalShown.count)
       .map((r) => {
         const amount = r.Data.Amount == null ? "" : flowAmount(r),
           out = amount !== "" && outgoing(r),
@@ -955,18 +1116,41 @@ function journalTable(list, editable = []) {
         );
       })
       .join("") +
-    '</tbody><tfoot><tr><th scope="row" colspan="4">Totals of the ' +
-    list.length +
-    (list.length === 1 ? " entry" : " entries") +
-    ' shown</th><td class="num">' +
+    '</tbody><tfoot><tr><th scope="row" colspan="4">' +
+    (totalsOf || "Totals of the " + list.length + (list.length === 1 ? " entry" : " entries") + " shown") +
+    '</th><td class="num">' +
     eur(totals.receipts) +
     '</td><td class="num">' +
     eur(totals.paid) +
     "</td><td></td></tr></tfoot></table></div>" +
+    (hidden
+      ? '<div class="actions journal-more"><button type="button" class="secondary" data-act="moreEntries">Show ' +
+        Math.min(hidden, journalWindow) +
+        ' more</button><p class="muted">The table lists ' +
+        (sorted.length - hidden) +
+        " of " +
+        sorted.length +
+        " entries; the totals include all of them.</p></div>"
+      : "") +
     (outside
       ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
       : "")
   );
+}
+// Redraws the journal; what is typed into the filter form but not applied yet stays.
+function redrawJournal(article) {
+  const drafted = article.querySelector("#filter");
+  const draft = drafted ? [...new FormData(drafted)] : [];
+  const expanded = drafted?.querySelector("details")?.open;
+  show();
+  const form = article.querySelector("#filter");
+  for (const [name, value] of draft) {
+    const field = form?.elements.namedItem(name);
+    if (field && "value" in field) field.value = value;
+  }
+  // An active filter opens the further filters on redraw; a person who closed them keeps them closed.
+  const further = form?.querySelector("details");
+  if (further && expanded !== undefined) further.open = expanded;
 }
 function entryActions(r, editable) {
   return (
@@ -5360,6 +5544,7 @@ const adminViews = {
   Backup: mountBackup,
   "Audit-Log": mountAudit,
   Systemstatus: mountStatus,
+  Erscheinungsbild: mountAppearance,
 };
 let adminSearch = "",
   passwordTicket = "";
@@ -5448,7 +5633,10 @@ function show() {
   rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
-  if (!s && !logged) closeMenu();
+  if (!s && !logged) {
+    closeMenu();
+    if (!offlineEnabled) loadBackdrop(api);
+  }
   notice.textContent = "";
   state.textContent = "";
   shell();
@@ -6077,10 +6265,14 @@ async function submit(f) {
       headers.Authorization = "Bonfire-Challenge " + loginChallenge;
       headers["X-Bonfire-OTP"] = vals.otp.trim();
     }
-    const res = await fetch("/api/login", {
-      method: "POST",
-      headers,
-    });
+    const res = await signInTurn(
+      (signal) => fetch("/api/login", { method: "POST", headers, signal }),
+      async (answer) => {
+        if (!answer.ok) return false;
+        const result = await answer.clone().json();
+        return !result.challenge && !result.passwordChange;
+      },
+    );
     if (!res.ok) {
       if (res.status === 410) {
         loginChallenge = "";
@@ -7066,20 +7258,21 @@ document.addEventListener("click", (e) => {
   }
   if (b.dataset.act === "journalSort") {
     journalSort = journalSort === "desc" ? "asc" : "desc";
-    // Reordering redraws the page; what is typed into the filter form but not applied yet stays.
-    const drafted = article.querySelector("#filter");
-    const draft = drafted ? [...new FormData(drafted)] : [];
-    const expanded = drafted?.querySelector("details")?.open;
-    show();
-    const form = article.querySelector("#filter");
-    for (const [name, value] of draft) {
-      const field = form?.elements.namedItem(name);
-      if (field && "value" in field) field.value = value;
-    }
-    // An active filter opens the further filters on redraw; a person who closed them keeps them closed.
-    const further = form?.querySelector("details");
-    if (further && expanded !== undefined) further.open = expanded;
+    redrawJournal(article);
     article.querySelector('[data-act="journalSort"]')?.focus();
+    return;
+  }
+  if (b.dataset.act === "moreEntries") {
+    const shown = journalShown.count;
+    journalShown.count += journalWindow;
+    redrawJournal(article);
+    // Reading goes on at the first entry added, or at the button for the next
+    // ones; without either, such as a paper receipt for a Read account in the
+    // last window, the entry's row takes the focus itself.
+    const added = article.querySelectorAll(".entry-list.journal tbody tr")[shown];
+    const target = added?.querySelector("button, a") || article.querySelector('[data-act="moreEntries"]') || added;
+    if (target && target === added) added.tabIndex = -1;
+    target?.focus();
     return;
   }
   if (b.dataset.decision) {
@@ -7908,14 +8101,43 @@ document.addEventListener("click", (e) => {
         show();
         return;
       case "passkeyLogin": {
-        const result = await usePasskey(api);
+        const result = await usePasskey((path, body) =>
+          path.endsWith("/finish")
+            ? signInTurn((signal) => api(path, body, auth, signal), (answer) => !answer.passwordChange)
+            : api(path, body),
+        );
         if (result.passwordChange) passwordTicket = result.passwordChange;
         else await finishRecordSignIn();
         show();
         return;
       }
       case "lock":
-        if (logged) await api("logout", {});
+        // Nothing of the workspace stays on screen while the sign-out runs,
+        // also when the server does not answer. A kept mark is checked within
+        // the turn: a sign-in in another tab before it has replaced both the
+        // session and the mark, and is not ended. Where nothing can be kept,
+        // the request goes out regardless, and a reload would resume the
+        // session: until the server confirms, the page stays empty and tries
+        // again only when asked to.
+        if (logged) {
+          document.body.replaceChildren();
+          const kept = keepSignOut();
+          clearWalletBatches();
+          if (!(await finishSignOut(!kept)) && !kept) {
+            const note = document.createElement("p");
+            note.textContent = "Signed out on this device. The server has not confirmed it yet; reloading this page would resume the session.";
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.textContent = "Retry";
+            retry.addEventListener("click", async () => {
+              retry.disabled = true;
+              if (await finishSignOut(true)) location.reload();
+              else retry.disabled = false;
+            });
+            document.body.append(note, retry);
+            return;
+          }
+        }
         location.reload();
         return;
       case "csv":
@@ -8168,8 +8390,15 @@ if (offlineEnabled) {
 }
 if (!saved) {
   try {
-    const identity = await api("workplace");
-    await onlineStart(identity);
+    // A pending sign-out never resumes the session, so the sign-in shows at
+    // once and the sign-out is finished alongside.
+    if (signOutPending()) void finishSignOut();
+    else {
+      const identity = await api("workplace");
+      // Another tab may have signed out while this one waited for the answer.
+      if (!signOutPending()) await onlineStart(identity);
+      else void finishSignOut();
+    }
   } catch {
     /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
   }

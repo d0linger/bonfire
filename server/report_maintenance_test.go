@@ -112,8 +112,10 @@ func TestJournalReadsAlongsideWritersAndPaginates(t *testing.T) {
 		}
 		return result.([]map[string]any)
 	}
-	if legacy := page(""); len(legacy) != 101 || legacy[99]["next"] != nil {
-		t.Fatal("a client without a cursor lost part of its journal")
+	// A request without a cursor would read the whole history at once.
+	var refused problem
+	if _, err := f.request(ctx, f.app.manage, "/api/manage", map[string]string{"Action": "journal"}); !errors.As(err, &refused) || refused.code != http.StatusUnprocessableEntity {
+		t.Fatalf("a journal request without a cursor was not refused: %v", err)
 	}
 	first := page("0")
 	if len(first) != 100 || first[99]["next"] != first[99]["id"] {

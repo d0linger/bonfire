@@ -16,6 +16,8 @@ Der Worker exportiert einen konsistenten PostgreSQL-Snapshot. Manifest und Dump 
 
 Die Leitung wählt eine Datei aus dem lokalen Volume, aus S3 oder per Upload. Die Probe entschlüsselt sie, stellt sie in einer eigenen Datenbank wieder her und vergleicht die Migrationen und Fachbestände mit ihren Prüfsummen im ursprünglichen Schema. Archive mit Schema 21 und 22 werden nach dieser Prüfung in der temporären Datenbank auf das aktuelle Schema aktualisiert. Der aktuelle Prüfnachweis umfasst auch gelöschte Veranstaltungen und die dauerhaft gespeicherten Nachweise zu entfernten oder umgebuchten Einträgen. Die temporäre Datenbank wird nach dem Lauf entfernt. Für Archive vor Schema 21 die passende historische BONFIRE-Version verwenden. Das vollständig verschlüsselte Dateiformat ist auf 16 GiB Dumpinhalt begrenzt.
 
+Ein Archiv lässt sich verschlüsselt herunterladen. Der Download darf bis zu zwei Stunden dauern und bricht nur ab, wenn eine Minute lang keine Daten mehr fließen. Eine reine Kopfabfrage (`HEAD`) auf den Download beantwortet BONFIRE mit 405, damit kein Abrufnachweis ohne tatsächlichen Download entsteht.
+
 Für historische `BONFIRE1`-Archive aus `ops/rotate-backup.ps1` den damals erzeugten Originalschlüssel verwenden. Die vorhandenen CLI-Werkzeuge `node ops/crypt.mjs decrypt <alter-schlüssel> <archiv> <neuer-dump>` und `./ops/restore-test.ps1 -Path <neuer-dump>` erlauben eine isolierte Wiederherstellung ohne Überschreiben der Arbeitsinstallation. Dabei den passenden historischen Datenbank- und Anwendungsstand verwenden. Die GUI kann gleichversionige Legacy-Archive mit identischem Schlüssel bis 128 MiB proben. Ohne authentifiziertes Installationsmanifest bleibt der direkte GUI-Wechsel gesperrt.
 
 ## Kontrollierte Übernahme
