@@ -362,7 +362,10 @@ async function api(path, body, token = auth, signal = undefined) {
     });
   }
   if (path === "logout") clearWalletBatches();
-  const result = await response.json();
+  // An answer whose body could not be read still arrived with its headers.
+  const result = await response.json().catch((error) => {
+    throw Object.assign(error, { answered: true });
+  });
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
   return result;
 }
@@ -408,19 +411,36 @@ function sessionTurn(work) {
 // signInTurn sends a request whose answer may sign in. A completed sign-in has
 // replaced the session cookie, and with it a pending sign-out, which it
 // forgets within its turn: no tab sends that sign-out with the new cookie. A
-// request without an answer in time is stopped, which ends the turn. Stopped
-// before its answer arrived, it sets no cookie; stopped while its answer was
-// still being read, it keeps the pending sign-out, which then ends the new
-// session too: the browser stays signed out.
+// request without an answer in time is stopped, which ends the turn. A sign-in
+// that failed once its answer may have arrived, stopped in time or with an
+// answer that could not be read, may still have set the session cookie with
+// the answer's headers: it is signed out within the same turn, before another
+// tab can sign in, and kept pending until the server confirms, so the page
+// that reported the failure does not resume it later. Where the browser keeps
+// no data, that one attempt is all: nothing would tell a later one that
+// another tab has signed in since. An answer that refused the sign-in sets no
+// cookie and signs nothing out.
 const signInWait = 20000;
 function signInTurn(send, signedIn) {
   return sessionTurn(async () => {
     const stop = new AbortController();
     const late = setTimeout(() => stop.abort(new Error("The server did not answer the sign-in in time. Try again.")), signInWait);
+    let unsure = false;
     try {
       const answer = await send(stop.signal);
-      if (await signedIn(answer)) forgetSignOut();
+      unsure = answer?.ok !== false;
+      const confirmed = await signedIn(answer);
+      unsure = false;
+      if (confirmed) forgetSignOut();
       return answer;
+    } catch (error) {
+      clearTimeout(late);
+      // api() marks an answer it could not read; a refusal carries its status.
+      if (unsure || error?.answered || (stop.signal.aborted && error?.status === undefined)) {
+        keepSignOut();
+        await endSession();
+      }
+      throw error;
     } finally {
       clearTimeout(late);
     }
@@ -431,27 +451,32 @@ function finishSignOut(requested = false) {
   return sessionTurn(async () => {
     // A sign-in or a sign-out in another tab may have had the turn before.
     if (!requested && !signOutPending()) return true;
-    const stop = new AbortController();
-    const late = setTimeout(() => stop.abort(), signOutWait);
-    try {
-      const response = await fetch("/api/logout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(auth && { Authorization: auth }) },
-        cache: "no-store",
-        body: "{}",
-        signal: stop.signal,
-      });
-      // Only the server's own answer counts, not a page of a proxy or portal.
-      if (!response.ok || (await response.json()) !== true) return false;
-      clearWalletBatches();
-      forgetSignOut();
-      return true;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(late);
-    }
+    return endSession();
   }).catch(() => false);
+}
+// endSession asks the server to end the session, within a turn the caller
+// holds; true once the server has confirmed it.
+async function endSession() {
+  const stop = new AbortController();
+  const late = setTimeout(() => stop.abort(), signOutWait);
+  try {
+    const response = await fetch("/api/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(auth && { Authorization: auth }) },
+      cache: "no-store",
+      body: "{}",
+      signal: stop.signal,
+    });
+    // Only the server's own answer counts, not a page of a proxy or portal.
+    if (!response.ok || (await response.json()) !== true) return false;
+    clearWalletBatches();
+    forgetSignOut();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(late);
+  }
 }
 // A sign-out in another tab ends the session for every tab, also while this
 // one is still loading it: the start sees the mark and shows the sign-in.

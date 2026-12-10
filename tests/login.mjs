@@ -6,6 +6,8 @@ import { chromium } from "./english-browser.mjs";
 import { api, admin, basic } from "./local-api.mjs";
 
 const base = process.env.BONFIRE_URL;
+// How long the page waits for a sign-in's answer (signInWait in web/app.js).
+const signInLimit = 20000;
 if (!base || !["localhost", "127.0.0.1"].includes(new URL(base).hostname))
   throw Error("Lokale Prüfadresse erforderlich.");
 const user = "kassa+" + randomUUID().slice(0, 8) + "@example.test";
@@ -159,8 +161,66 @@ try {
   assert.equal((await page.request.get(base + "/api/workplace")).status(), 200);
   await page.context().unroute("**/api/logout");
   await other.close();
+
+  // A sign-in the server does not answer in time is stopped, and the browser
+  // ends the session it may have started instead of resuming it later. The
+  // clock belongs to a context of its own here.
+  const slow = await browser.newContext();
+  try {
+    const tab = await slow.newPage();
+    await tab.clock.install();
+    await tab.goto(base);
+    await tab.locator("#login").waitFor();
+    let loginReached;
+    const loginSent = new Promise((done) => (loginReached = done));
+    await tab.route("**/api/login", () => void loginReached());
+    const logouts = [];
+    tab.on("request", (request) => void (new URL(request.url()).pathname === "/api/logout" && logouts.push(request)));
+    await tab.locator("#login [name=user]").fill(user.toUpperCase());
+    await tab.locator("#login [name=pass]").fill(pw);
+    await tab.getByRole("button", { name: "Sign in", exact: true }).click();
+    await loginSent;
+    const loggedOut = tab.waitForResponse((response) => new URL(response.url()).pathname === "/api/logout");
+    await tab.clock.runFor(signInLimit + 1);
+    await tab.getByText("The server did not answer the sign-in in time. Try again.", { exact: true }).waitFor();
+    assert.equal((await loggedOut).status(), 200);
+    await tab.waitForFunction(() => localStorage.getItem("bonfire-sign-out") === null);
+    assert.equal(logouts.length, 1);
+  } finally {
+    await slow.close();
+  }
+
+  // An answer whose headers set the session cookie but whose body cannot be
+  // read fails the sign-in, and that session is ended on the server too.
+  const plain = "kassa+" + randomUUID().slice(0, 8) + "@example.test";
+  const plainPassword = randomUUID();
+  await api("users", admin, { Name: plain, Password: plainPassword, Role: "Write", Event: ledger.ID });
+  const broken = await browser.newContext();
+  try {
+    const tab = await broken.newPage();
+    await tab.goto(base);
+    await tab.locator("#login").waitFor();
+    let session = "";
+    await tab.route("**/api/login", async (route) => {
+      const real = await route.fetch();
+      session = (real.headers()["set-cookie"] || "").split(";")[0];
+      await route.fulfill({ response: real, body: "not the answer" });
+    });
+    await tab.locator("#login [name=user]").fill(plain);
+    await tab.locator("#login [name=pass]").fill(plainPassword);
+    const loggedOut = tab.waitForResponse((response) => new URL(response.url()).pathname === "/api/logout");
+    await tab.getByRole("button", { name: "Sign in", exact: true }).click();
+    assert.equal((await loggedOut).status(), 200);
+    assert.match(session, /^[^=]+=.+/);
+    await tab.waitForFunction(() => localStorage.getItem("bonfire-sign-out") === null);
+    await tab.locator("#login").waitFor();
+    const resumed = await fetch(base + "/api/workplace", { headers: { Cookie: session } });
+    assert.equal(resumed.status, 401);
+  } finally {
+    await broken.close();
+  }
   console.log(
-    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in, a sign-out the server did not receive, in every tab, and a sign-in that waits for another tab's sign-out.",
+    "PASS email sign-in, password verification before MFA, TOTP, recovery code retry, mobile sign-in, a sign-out the server did not receive, in every tab, a sign-in that waits for another tab's sign-out, a sign-in stopped in time and one with an unreadable answer, both signed out.",
   );
 } finally {
   await browser.close();
