@@ -225,6 +225,13 @@ func TestEventDeleteCheck(t *testing.T) {
 		t.Fatalf("the check removed entries: %s of %s left", got, stored)
 	}
 	f.value("DELETE FROM period_closures WHERE period_id='march' RETURNING id::text")
+	// An entry dated in a closed period outside the event's own days.
+	f.value(`INSERT INTO entries(event,id,revision,kind,data) VALUES($1,'early',1,'expense','{"Label":"Synthetic early cost","Date":"2324-05-02"}') RETURNING id`, fair)
+	closing := f.value(`INSERT INTO period_closures(id,period_id,version,starts,ends,reviewer,snapshot,fiscal_year)
+		SELECT $1,'early-may',1,'2324-05-01','2324-05-03',name,'{}',$2 FROM users LIMIT 1 RETURNING id::text`, uuid(), y.ID)
+	check("This entry belongs to a closed period.")
+	f.value("DELETE FROM period_closures WHERE id=$1 RETURNING id::text", closing)
+	f.value("DELETE FROM entries WHERE event=$1 AND id='early' RETURNING id", fair)
 	f.value("DELETE FROM entries WHERE event=$1 AND id='march' RETURNING id", fair)
 	f.value(`UPDATE entries SET data=data||'{"Status":"Freigegeben"}' WHERE event=$1 AND id='beer' RETURNING id`, fair)
 	if f.value("SELECT (deleted_at IS NULL)::text FROM event_records WHERE id=$1", fair) != "true" {

@@ -111,6 +111,11 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 			WHEN EXISTS(SELECT FROM wallet_receipt_links WHERE (event=$1 OR source_event=$1) AND amount>0)
 				THEN 'Release the wallet allocations of this event first.'
 			WHEN EXISTS(SELECT FROM fire_account_links WHERE event=$1) THEN 'This account is linked to a fire brigade account.'
+			-- An entry dated in a closed period stays, as protectedPeriod decides.
+			WHEN EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN period_closures p ON p.reopened_at IS NULL
+				AND (p.fiscal_year IS NULL OR p.fiscal_year=e.fiscal_year)
+				WHERE j.event=$1 AND CASE WHEN j.data->>'Date' ~ '^\d{4}-\d{2}-\d{2}$' THEN (j.data->>'Date')::date END BETWEEN p.starts AND p.ends)
+				THEN 'This entry belongs to a closed period.'
 			WHEN EXISTS(SELECT FROM period_closures c JOIN entries p ON p.event=$1 AND p.kind='period' AND p.id=c.period_id)
 				THEN 'A closing record already exists for this period.'
 			ELSE '' END`, in.Event, removableKinds, pooledSettlement).Scan(&blocker)
