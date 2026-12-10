@@ -3464,3 +3464,8 @@ dialog > .session-warning,
   min-height: 32px;
   padding: 2px 10px;
 }
+
+/* The account reconciliation shows eight columns of figures. */
+dialog.entry-modal.wide-dialog {
+  width: min(72rem, calc(100% - 2rem));
+}

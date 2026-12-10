@@ -173,7 +173,7 @@ export function bindWalletBatch(form, event, entries, user) {
     if (pending.Pieces) {
       for (const [coin, count] of Object.entries(pending.Pieces)) e["coin" + coin].value = count;
     } else {
-      e.amount.value = (pending.Amount / 100).toFixed(2);
+      e.amount.value = (pending.Amount / 100).toFixed(2).replace(".", ",");
     }
     for (const wallet of form.querySelectorAll('[name="wallet"]')) wallet.checked = pending.Wallets.includes(wallet.value);
   }

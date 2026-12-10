@@ -37,7 +37,7 @@ export function walletPicker(wallets) {
 export function floatFields(wallet) {
   const pieces = wallet?.Pieces || {};
   return '<label>Suggested opening float in EUR<input name="float" inputmode="decimal" value="' +
-    (wallet?.FloatCents == null ? "" : (wallet.FloatCents / 100).toFixed(2)) + '"></label>' +
+    (wallet?.FloatCents == null ? "" : (wallet.FloatCents / 100).toFixed(2).replace(".", ",")) + '"></label>' +
     '<details class="catalog-pieces"' + (Object.keys(pieces).length ? " open" : "") +
     '><summary>Suggest denominations</summary><div class="pieces">' +
     floatDenominations.map((coin) => '<label>' + eur(coin) + '<input name="coin' + coin +
@@ -79,7 +79,7 @@ export function updateFloatInput(form) {
   if (counted) {
     if (!input.readOnly) input.dataset.manual = input.value;
     const { FloatCents } = suggestedFloat(form);
-    input.value = (FloatCents / 100).toFixed(2);
+    input.value = (FloatCents / 100).toFixed(2).replace(".", ",");
   } else if (input.readOnly) {
     input.value = input.dataset.manual || "";
   }
@@ -109,7 +109,8 @@ export function denominationFields() {
             [1, 2, 5, 10]
               .map(
                 (step) =>
-                  '<button type="button" class="secondary" data-denomination="' +
+                  // The steps are for pointer and touch; Tab goes from count to count.
+                  '<button type="button" class="secondary" tabindex="-1" data-denomination="' +
                   c +
                   '" data-step="' +
                   step +

@@ -66,7 +66,7 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
       ? "Available for this wallet " + eur(receipt.Available) + " · Already assigned here " + eur(receipt.Assigned) +
         (twin ? " · Another receipt has the same date, description and amount. Check the source reference before assigning." : "")
       : (form.receipts.length ? "Select the actual receipt." : "No matching cashbook income within your access.");
-    form.elements.allocation.value = receipt?.Assigned ? (receipt.Assigned/100).toFixed(2) : "";
+    form.elements.allocation.value = receipt?.Assigned ? (receipt.Assigned/100).toFixed(2).replace(".", ",") : "";
     form.elements.linkReason.required = !!receipt?.Revision;
   };
   search.oninput = () => load(0);

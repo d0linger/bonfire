@@ -267,6 +267,11 @@ func (a *app) saveEventBookings(ctx context.Context, w http.ResponseWriter, r *h
 		if q.Event == "" {
 			action, workspace = "Veranstaltungszuordnung aufgehoben", ledger
 		}
+		// A change in a closed fiscal year alters a result already closed;
+		// the audit trail says so.
+		if closedYear {
+			action += " im abgeschlossenen Geschäftsjahr"
+		}
 		if err = auditDecision(ctx, tx, workspace, d.User, action+" · "+auditWithheld, q.Request, q.Reason); err != nil {
 			return nil, err
 		}

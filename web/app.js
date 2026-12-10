@@ -4,7 +4,7 @@ import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
 import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
-import { fireDirectory, balanceTable, balanceLines } from "./fire-accounts.js";
+import { fireDirectory, balanceTable, balanceLines, allBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
@@ -201,7 +201,7 @@ let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
-  entryDialog.classList.remove("detail-drawer");
+  entryDialog.classList.remove("detail-drawer", "wide-dialog");
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
@@ -1054,6 +1054,35 @@ function table(list, editable = []) {
     "</tbody></table></div>"
   );
 }
+// Prices show what tells two sizes of a drink apart: range, unit and variant,
+// with the version each is in. Drafts ready for approval go in one step.
+const draftPrices = () => rows().filter((r) => r.Kind === "price" && r.Data.Status !== "Freigegeben" && !r.Data.Retired);
+function pricesTable(list, editable = []) {
+  if (!list.length) return noEntries();
+  list = [...list].sort(
+    (a, b) => (a.Data.Category || "").localeCompare(b.Data.Category || "") || byName(a.Data.Label, b.Data.Label) || (a.Data.Unit || "").localeCompare(b.Data.Unit || ""),
+  );
+  const range = (c) => (c === "Getränk" || c === "Essen" ? esc(financialLabel(c)) : c ? own(c) : "—");
+  const drafts = draftPrices();
+  return (
+    (drafts.length && keepsBooks(s.role) && writableWorkspace() && editable.includes("price")
+      ? '<div class="actions"><button type="button" class="secondary" data-act="approvePrices">' +
+        esc(drafts.length === 1 ? "Approve 1 draft price" : "Approve " + drafts.length + " draft prices") +
+        "</button></div>"
+      : "") +
+    '<div class="list entry-list"><table><thead><tr><th scope="col">Item</th><th scope="col">Product range</th><th scope="col">Unit</th><th scope="col">Variant</th><th scope="col">Valid from</th><th scope="col">Status</th><th scope="col" class="num">Price</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    list
+      .map(
+        (r) =>
+          "<tr><td>" + own(r.Data.Label) + "</td><td>" + range(r.Data.Category) + "</td><td>" +
+          (r.Data.Unit ? own(r.Data.Unit) : "—") + "</td><td>" + (r.Data.Variant ? own(r.Data.Variant) : "—") + "</td><td>" +
+          dat(r.Data.Date) + "</td><td>" + esc(financialLabel(r.Data.Status || "Entwurf")) + '</td><td class="num">' +
+          esc(eur(r.Data.Amount)) + '</td><td><div class="entry-actions">' + entryActions(r, editable) + "</div></td></tr>",
+      )
+      .join("") +
+    "</tbody></table></div>"
+  );
+}
 // Contacts show what the directory is used for: the address for documents and open sponsorship.
 function contactsTable(list, editable = []) {
   if (!list.length) return noEntries();
@@ -1676,15 +1705,20 @@ function formFields(k, countPhase = "") {
             : "Description",
       "text",
       true,
-      walletTopUp
-        ? "Change top-up"
-        : k === "count"
-          ? {
-              Anfang: "Opening count",
-              Ende: "Closing count",
-              Zwischenstand: "Interim count",
-            }[countPhase]
-          : "",
+      // A prefilled description is stored text, so it is written in the
+      // interface language as if typed.
+      translatedIn(
+        interfaceLanguage(),
+        walletTopUp
+          ? "Change top-up"
+          : k === "count"
+            ? {
+                Anfang: "Opening count",
+                Ende: "Closing count",
+                Zwischenstand: "Interim count",
+              }[countPhase] || ""
+            : "",
+      ),
     ) +
     recordDateField(k, countPhase);
   if (monetary.has(k) && k !== "supply")
@@ -2055,7 +2089,7 @@ function formFields(k, countPhase = "") {
       field("Category", "Category") + (isImportedBooking(edit) ? "" : field("Reference", "Receipt reference"));
   if (k === "count")
     f += select("Status", "Recording status", [
-      ["Unbestätigt", "Recorded observation"],
+      ["Unbestätigt", "Recorded, not yet confirmed"],
       ["Bestätigt", "Confirm count"],
     ]);
   if (["count", "plan", "reserve", "supply"].includes(k)) {
@@ -2473,7 +2507,11 @@ function records() {
       "Confirm period status",
     );
   }
-  if (page === "Perioden" && keepsBooks(s.role) && !s.closed)
+  // The transfer goes into an accounting period of this workspace; without
+  // one there is nothing to choose, so the page says how to start.
+  if (page === "Perioden" && keepsBooks(s.role) && !s.closed && !rows().some((r) => r.Kind === "period"))
+    detail += '<p class="hint">To carry a prior balance into an accounting period, add the period first. The opening balance dialog offers the carry-forward from the prior fiscal year.</p>';
+  else if (page === "Perioden" && keepsBooks(s.role) && !s.closed)
     detail += popupForm(
       "carry",
       "Carry forward prior balance",
@@ -2583,7 +2621,9 @@ function records() {
       ? journalTable(set, editableKinds())
       : page === "Kontakte"
         ? contactsTable(set, editableKinds())
-        : donationSum + table(set, editableKinds())) +
+        : page === "Preise"
+          ? pricesTable(set, editableKinds())
+          : donationSum + table(set, editableKinds())) +
     detail +
     "</section>"
   );
@@ -2835,6 +2875,12 @@ function openRecord(trigger, item = null) {
     trigger = article.querySelector('[data-booking-detail="' + CSS.escape(attachTo.ID) + '"]') || trigger;
   }
   kind = item?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
+  // On the closing page a new entry starts with what still blocks the
+  // closing: the opening balance, then the actual balance.
+  if (!item && !walletKind && page === "Perioden" && trigger?.dataset.act === "focusEntry") {
+    const missing = ["opening", "actual"].find((k) => kinds.includes(k) && !rows().some((r) => r.Kind === k));
+    kind = missing || kinds[0];
+  }
   const selector =
     !attachTo && kinds.length > 1 && page !== "Geldtaschen"
       ? !offlineEnabled && isBookingList()
@@ -2909,23 +2955,15 @@ function openRecord(trigger, item = null) {
       fields.field_countMode.value = item.Data.Pieces ? "pieces" : "amount";
     updateCountOptions(record);
   }
-  if (!item && kind === "opening" && onOverview()) {
-    const period = rows().find(
-      (r) => r.Kind === "period" && r.ID === overviewPeriod,
-    );
-    const fields = entryDialog.querySelector("#record").elements;
-    // The label is stored as written, so it takes the interface language.
-    fields.Label.value = translatedIn(interfaceLanguage(), "Opening balance");
-    fields.Date.min = period?.Data.Date || s.event.Starts;
-    fields.Date.max = period?.Data.To || s.event.Ends;
-    fields.Date.value = fields.Date.min;
-    if (!offlineEnabled && s.event.Year && fields.Date.min === s.event.Starts) {
-      addYearCarryChoice(entryDialog.querySelector("#record"));
-      if (s.event.General && !s.event.Accounts) suggestOpeningTotal(fields);
-    }
-    fields.amount.focus();
-  }
+  if (!item && kind === "opening") prepareOpening(record);
   if (!item) suggestDefaults(record);
+  markPriceApproval(record);
+  // A count of the event's only wallet needs no choice.
+  const walletChoice = record.elements.Wallet;
+  if (!item && ["count", "plan", "supply"].includes(kind) && walletChoice instanceof HTMLSelectElement && !walletChoice.value) {
+    const wallets = [...walletChoice.options].filter((o) => o.value && !o.disabled);
+    if (wallets.length === 1) walletChoice.value = wallets[0].value;
+  }
   bindLineEditor(record);
   recordBaseline = recordValues(record);
 }
@@ -3121,6 +3159,24 @@ async function suggestOpeningTotal(fields) {
     '<small class="hint">Sum of the opening balances recorded for the treasury accounts. Check it before saving.</small>',
   );
 }
+// A new opening balance starts on the first day of its period, named in the
+// interface language, and offers the carry-forward from the prior year
+// wherever it is entered: on the overview and on the closing page.
+function prepareOpening(record) {
+  const period = onOverview() ? rows().find((r) => r.Kind === "period" && r.ID === overviewPeriod) : null;
+  const fields = record.elements;
+  if (!fields.Label || !fields.Date || !fields.amount) return;
+  // The label is stored as written, so it takes the interface language.
+  if (!fields.Label.value) fields.Label.value = translatedIn(interfaceLanguage(), "Opening balance");
+  fields.Date.min = period?.Data.Date || s.event.Starts;
+  fields.Date.max = period?.Data.To || s.event.Ends;
+  fields.Date.value = fields.Date.min;
+  if (!offlineEnabled && s.event.Year && fields.Date.min === s.event.Starts && !entryDialog.querySelector(".opening-method")) {
+    addYearCarryChoice(record);
+    if (s.event.General && !s.event.Accounts) suggestOpeningTotal(fields);
+  }
+  fields.amount.focus();
+}
 function addYearCarryChoice(manual) {
   manual.insertAdjacentHTML(
     "beforebegin",
@@ -3130,6 +3186,7 @@ function addYearCarryChoice(manual) {
   );
   const choice = manual.previousElementSibling;
   const preview = document.createElement("div");
+  preview.className = "opening-carry";
   manual.after(preview);
   preview.hidden = true;
   const workspace = s.event;
@@ -4925,6 +4982,12 @@ let years = [],
   selectedYear = "";
 const legacyGroup = "unassigned";
 const fiscalYear = () => years.find((y) => y.ID === selectedYear);
+// A change of assignments in a closed fiscal year alters a closed result; the
+// dialog says so before, the audit trail marks it after.
+const closedYearWarning = () =>
+  fiscalYear()?.Closed
+    ? '<p class="note warn" role="note">This fiscal year is closed. The change alters the result of a closed event and is marked in the audit trail.</p>'
+    : "";
 const defaultDay = (scope) =>
   !scope || (today() >= scope.Starts && today() <= scope.Ends)
     ? today()
@@ -5354,6 +5417,21 @@ async function openEventCleanup(trigger, workspace, message = "") {
     });
   });
 }
+// The fiscal year that follows a closed one, where its closing balance is
+// carried forward.
+function followingYear(year) {
+  if (!year?.Ends) return null;
+  return years.filter((y) => y.Starts > year.Ends).sort((a, b) => a.Starts.localeCompare(b.Starts))[0] || null;
+}
+function carryOffer() {
+  const next = s.event.General && s.yearClosed ? followingYear(fiscalYear()) : null;
+  if (!next || next.Closed) return "";
+  return (
+    '<p class="note" role="note">' +
+    esc("The closing balance can now be carried forward as the opening balance of " + verbatim(next.Name) + ".") +
+    '</p><div class="actions"><button type="button" data-year="' + esc(next.ID) + '" data-year-page="Übersicht" data-open-opening="1">Carry forward into the next year</button></div>'
+  );
+}
 function closingControls() {
   if (offlineEnabled || !keepsBooks(s.role)) return "";
   const year = s.event.General && !!s.event.Year;
@@ -5380,6 +5458,7 @@ function closingControls() {
       ? "Close all events first. Confirming checks the general cashbook and locks the fiscal year for editing."
       : "The balances and settlement will be checked. Closing makes the workspace read-only.";
   return (
+    (year && closed ? carryOffer() : "") +
     (year
       ? '<button type="button" class="secondary" data-act="yearBalances">Account reconciliation</button>'
       : "") +
@@ -6156,6 +6235,8 @@ async function openBalances(trigger) {
     "Account reconciliation · " + verbatim(fiscalYear().Name),
     balanceTable(balanceItems, s.yearClosed),
   );
+  // Eight columns of figures need more room than a form.
+  entryDialog.classList.add("wide-dialog");
 }
 let closingReturn = null;
 // The closing checklist loads the workspace again once for these records.
@@ -6358,6 +6439,22 @@ function show() {
   }
   const isEvent = isOnlineEventPage() || sectionOf(page) === "Veranstaltungen",
     isAdmin = sectionOf(page) === "Verwaltung";
+  // An event has one result: assigned bookings or its settlement sheet's.
+  const resultPanels =
+    !offlineEnabled && page === "Veranstaltungen" && s.assignmentLedger
+      ? s.documented
+        ? sheetPanel(s.documented, mayRecordSheet())
+        : assignedPanel(s.assigned, mayAssign()) +
+          (s.sheetAllowed
+            ? sheetPanel(null, mayRecordSheet())
+            : // With assigned bookings, or once closed in BONFIRE, the event has its result already.
+              keepsBooks(s.role) && !s.assigned?.length && !s.closed
+              ? sheetUnavailable(s.sheetBlocker)
+              : "")
+      : "";
+  // An event without wallets of its own lives on what is assigned to it, so
+  // that comes first; a sheet result is all there is to show.
+  const resultsFirst = !!resultPanels && (!!s.documented || !rows().some((r) => r.Kind === "wallet"));
   article.innerHTML =
     page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
@@ -6373,6 +6470,7 @@ function show() {
           overviewPeriod,
           !offlineEnabled,
           editableKinds().includes("opening"),
+          { lead: resultsFirst ? resultPanels : "", sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
           ? '<div class="actions">' +
@@ -6385,18 +6483,7 @@ function show() {
             eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
             (keepsBooks(s.role) ? copyForm() : "") +
             "</div>" +
-            (s.assignmentLedger
-              ? // An event has one result: assigned bookings or its settlement sheet's.
-                s.documented
-                ? sheetPanel(s.documented, mayRecordSheet())
-                : assignedPanel(s.assigned, mayAssign()) +
-                  (s.sheetAllowed
-                    ? sheetPanel(null, mayRecordSheet())
-                    : // With assigned bookings, or once closed in BONFIRE, the event has its result already.
-                      keepsBooks(s.role) && !s.assigned?.length && !s.closed
-                      ? sheetUnavailable(s.sheetBlocker)
-                      : "")
-              : "")
+            (resultsFirst ? "" : resultPanels)
           : "")
       : pageHead(
           isEvent
@@ -6458,12 +6545,8 @@ function show() {
               "</details>"
             : "") +
         (page === "Preise"
-          ? route(
-              "Dokumente",
-              "Print price list and cards",
-              "secondary",
-              "Files",
-            )
+          ? // The documents open on the guest price list, not on the first document.
+            route("Dokumente", "Print price list and cards", "secondary", "Files").replace("<button ", '<button data-doc="guests" ')
           : "");
   if (!offlineEnabled && (onOverview() || page === "Perioden"))
     article
@@ -6483,7 +6566,17 @@ function show() {
     article.querySelector(".page-head")?.insertAdjacentHTML("afterend",
       '<div class="actions"><button type="button" class="secondary" data-act="backToClosing">Back to closing checklist</button></div>');
   }
-  if (checks) {
+  if (checks && s.closed) {
+    // A closed workspace passed its checks when it was closed; it shows that
+    // state instead of checks it no longer needs.
+    checks.textContent = "Closed. The checks were passed when the workspace was closed.";
+    const verdict = article.querySelector("#closing-verdict");
+    if (verdict) {
+      verdict.innerHTML = icon("CircleCheck") + "<div><strong>Closed</strong></div>";
+      verdict.classList.add("ok");
+      verdict.hidden = false;
+    }
+  } else if (checks) {
     const event = s.event;
     // The verdict speaks about the balances in the table above it, so it uses the same ones.
     const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
@@ -6553,7 +6646,7 @@ function fillRecord(f) {
     if (k === "Allocations")
       for (const [src, n] of Object.entries(v || {})) {
         if (f.elements["alloc_" + src])
-          f.elements["alloc_" + src].value = (n / 100).toFixed(2);
+          f.elements["alloc_" + src].value = (n / 100).toFixed(2).replace(".", ",");
       }
     if (k === "Fields")
       for (const [name, value] of Object.entries(v || {})) {
@@ -6578,6 +6671,7 @@ let afterBusy = null;
 // message names, or on the message itself, which is read out as an alert.
 const errorFields = [
   [/\bamount\b|\bcents\b/i, "amount"],
+  [/\bunit\b/i, "Unit"],
   [/\breceivable|\bclaim\b/i, "Reference"],
   [/\bwallet\b|cash account/i, "Wallet"],
   [/\baccount\b/i, "Account"],
@@ -6711,6 +6805,25 @@ async function submit(f) {
       });
     }
     await api("fire-accounts", body);
+    // The reconciliation stays open with the new figures.
+    if (id === "fire-count") {
+      await openBalances(null);
+      return false;
+    }
+  }
+  if (id === "fire-counts") {
+    // Only the accounts whose figures changed are saved, one after the other.
+    const items = new Map(balanceItems.map((b) => [b.ID, b]));
+    for (const row of f.querySelectorAll("tr[data-account]")) {
+      const b = items.get(row.dataset.account);
+      if (!b) throw Error("Reopen the account reconciliation.");
+      const opening = vals["opening:" + b.ID].trim(), actual = vals["actual:" + b.ID].trim();
+      const Opening = opening ? cents(opening) : null, Actual = actual ? cents(actual) : null;
+      if (Opening === (b.Opening ?? null) && Actual === (b.Actual ?? null)) continue;
+      await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "count", Revision: Number(row.dataset.revision), Opening, Actual });
+    }
+    await openBalances(null);
+    return false;
   }
   if (id === "event-bookings" || id === "event-unassign") {
     if (f.dataset.event !== s.event.ID || !mayAssign()) throw Error("Reopen the event.");
@@ -7850,6 +7963,9 @@ document.addEventListener("change", (e) => {
     }
     suggestDefaults(current, restored);
     bindLineEditor(current);
+    // The carry-forward choice belongs to the form it was made for.
+    entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());
+    if (kind === "opening") prepareOpening(current);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
   }
@@ -8025,7 +8141,7 @@ document.addEventListener("click", (e) => {
       );
       return;
     }
-    const val = (n) => (n == null ? "" : (n / 100).toFixed(2));
+    const val = (n) => (n == null ? "" : (n / 100).toFixed(2).replace(".", ","));
     openEditor(
       b,
       "Fiscal year balances · " + verbatim(v.Name),
@@ -8215,6 +8331,8 @@ document.addEventListener("click", (e) => {
           ? "Perioden"
           : "Übersicht";
       show();
+      // After a year is closed, the next one opens with its opening balance.
+      if (b.dataset.openOpening) setTimeout(() => article.querySelector(".opening-action")?.click(), 0);
     });
     return;
   }
@@ -8242,6 +8360,7 @@ document.addEventListener("click", (e) => {
       .querySelector("#menu-toggle")
       .setAttribute("aria-expanded", "false");
     action(async () => {
+      let leftEvent = null;
       if (
         !offlineEnabled &&
         logged &&
@@ -8250,8 +8369,11 @@ document.addEventListener("click", (e) => {
         (sidebar || target === "Journal" || target === "Veranstaltungsliste")
       ) {
         donorAccess = false;
+        leftEvent = s.event;
         await selectFiscalWorkspace(selectedYear);
       }
+      // A button may name the document the documents page opens on.
+      if (b.dataset.doc && s && target === "Dokumente") chosenDocument().doc = b.dataset.doc;
       // Choosing the page already open starts it again from the top.
       const again = sidebar && target === page;
       rememberBookingList();
@@ -8269,6 +8391,10 @@ document.addEventListener("click", (e) => {
         window.scrollTo(0, 0);
         if (toContent) article.focus({ preventScroll: true });
       } else if (toContent) article.focus();
+      // A page of the general cashbook reached from an event says that the
+      // event was left, so its donations or documents are not looked for here.
+      if (leftEvent && target !== "Veranstaltungsliste" && s.event.General)
+        notice.textContent = "This page belongs to the general cashbook. The event " + verbatim(leftEvent.Name) + " is still under Events.";
     });
     return;
   }
@@ -8392,9 +8518,12 @@ document.addEventListener("click", (e) => {
       openEditor(
         b,
         "Assign cashbook bookings",
-        "<p>Tick the income and expenses of the cashbook that belong to " +
-          named(s.event) +
-          ". They stay in the cashbook and count once, in this event's result. Counted wallet takings are linked under Wallets instead.</p>" +
+        // One sentence with the framed name, so the whole of it is translated.
+        "<p>" +
+          esc("Tick the income and expenses of the cashbook that belong to " + namedText(s.event) +
+            ". They stay in the cashbook and count once, in this event's result. Counted wallet takings are linked under Wallets instead.") +
+          "</p>" +
+          closedYearWarning() +
           form(
             "event-bookings",
             assignmentFields() + field("reason", "Reason", "text", true),
@@ -8424,6 +8553,7 @@ document.addEventListener("click", (e) => {
           " · " +
           eur(booking.Amount) +
           "</p><p>The booking stays in the cashbook and no longer counts in this event's result.</p>" +
+          closedYearWarning() +
           form("event-unassign", field("reason", "Reason", "text", true), "Remove assignment", button("cancel", "Cancel", true)),
       );
       const f = entryDialog.querySelector("form");
@@ -8438,7 +8568,7 @@ document.addEventListener("click", (e) => {
       const removing = "sheetRemove" in b.dataset,
         d = s.documented;
       if (removing && !d) throw Error("Refresh the workspace.");
-      const val = (n) => (n == null ? "" : (n / 100).toFixed(2));
+      const val = (n) => (n == null ? "" : (n / 100).toFixed(2).replace(".", ","));
       openEditor(
         b,
         removing ? "Remove the result of the settlement sheet" : "Result according to the settlement sheet",
@@ -8575,6 +8705,27 @@ document.addEventListener("click", (e) => {
       }
       case "yearBalances":
         await openBalances(b);
+        return;
+      case "approvePrices": {
+        canWrite();
+        const drafts = draftPrices(),
+          ready = drafts.filter((r) => r.Data.Unit?.trim() && r.Data.Category);
+        if (!ready.length) throw Error("Confirm the unit and product range before approval.");
+        openReasonEditor(
+          b,
+          "Approve draft prices",
+          ready.length + " of " + drafts.length + " draft prices have unit and product range and are approved together." +
+            (ready.length < drafts.length ? " · The others stay drafts until their unit and range are set." : ""),
+          async (reason) => {
+            // Each price is approved as with Edit: the same record, one version each.
+            for (const r of ready) await queue("price", { ...r.Data, Status: "Freigegeben", Note: reason }, r.ID, r.Revision);
+          },
+        );
+        return;
+      }
+      case "recordAllBalances":
+        openEditor(b, "Record all balances · " + verbatim(fiscalYear().Name), allBalancesForm(balanceItems));
+        entryDialog.classList.add("wide-dialog");
         return;
       case "viewDonors":
         donorAccess = true;
@@ -9198,7 +9349,47 @@ document.querySelector("#menu-toggle").addEventListener("click", () => {
       .find((control) => control.getClientRects().length)
       ?.focus();
 });
+// An approved price needs its unit and range: they are marked required as
+// soon as the version is set to approved, not only when saving fails.
+function markPriceApproval(form) {
+  const unit = form?.elements.Unit, status = form?.elements.Status;
+  if (!unit || !status || form.id !== "record" || kind !== "price") return;
+  const approving = status.value === "Freigegeben";
+  unit.required = approving;
+  const caption = unit.closest("label"),
+    marked = caption?.querySelector(":scope > .required-label");
+  if (approving && !marked && caption?.firstChild?.nodeType === Node.TEXT_NODE) {
+    const mark = document.createElement("span"),
+      text = caption.firstChild;
+    mark.className = "required-label";
+    text.replaceWith(mark);
+    mark.append(text);
+  }
+  if (!approving && marked) marked.replaceWith(...marked.childNodes);
+}
+document.addEventListener("change", (e) => {
+  if (e.target.name === "Status" && e.target.form?.id === "record") markPriceApproval(e.target.form);
+});
+// A new event's end date follows its start date until the end is chosen.
+document.addEventListener("input", (e) => {
+  const f = e.target.form;
+  if (f?.id !== "event" || !f.elements.Ends || !f.elements.Starts) return;
+  if (e.target === f.elements.Ends) f.elements.Ends.dataset.edited = "1";
+  else if (e.target === f.elements.Starts && !f.elements.Ends.dataset.edited && e.target.value) f.elements.Ends.value = e.target.value;
+});
 document.addEventListener("keydown", (e) => {
+  // In a count, Enter moves from one denomination to the next; on the last
+  // it saves as usual.
+  if (e.key === "Enter" && !e.shiftKey && e.target instanceof HTMLInputElement && /^coin\d+$/.test(e.target.name) && e.target.form) {
+    const counts = [...e.target.form.elements].filter((i) => /^coin\d+$/.test(i.name) && !i.disabled && i.offsetParent !== null);
+    const next = counts[counts.indexOf(e.target) + 1];
+    if (next) {
+      e.preventDefault();
+      next.focus();
+      next.select();
+      return;
+    }
+  }
   const switcher = document.querySelector("#fiscal-switch[open]");
   if (e.key === "Escape" && switcher) {
     switcher.open = false;

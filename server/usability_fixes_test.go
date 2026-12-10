@@ -341,7 +341,7 @@ func TestSessionRenewal(t *testing.T) {
 func TestOwnBookingCorrectionWithoutReason(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	y, err := f.request(t.Context(), a.years, "/api/years", fiscalYear{Name: "Own correction year", Starts: "2325-02-01", Ends: "2325-02-28"})
+	y, err := f.request(t.Context(), a.years, "/api/years", fiscalYear{Name: "Own correction year", Starts: "2326-02-01", Ends: "2326-02-28"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestOwnBookingCorrectionWithoutReason(t *testing.T) {
 		_, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+ledger, request{Ops: ops})
 		return err
 	}
-	day := "2325-02-10"
+	day := "2326-02-10"
 	if err := post(op{ID: uuid(), Target: "own", Kind: "income", Data: data{Label: "Synthetic sale", Date: day, Amount: amount(1200)}}); err != nil {
 		t.Fatal(err)
 	}

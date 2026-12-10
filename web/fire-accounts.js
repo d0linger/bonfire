@@ -268,7 +268,28 @@ function documentedTable(items, ledgers, closed) {
     ]) +
     "<td></td></tr></tfoot></table></div><p>" +
     status +
-    "</p>"
+    "</p>" +
+    (closed || items.length < 2
+      ? ""
+      : '<div class="actions"><button type="button" data-act="recordAllBalances">Record all balances</button></div>')
+  );
+}
+// Every documented account in one form: its opening and observed balance side
+// by side, saved together.
+export function allBalancesForm(items) {
+  const value = (n) => (n == null ? "" : (n / 100).toFixed(2).replace(".", ","));
+  return (
+    '<form id="fire-counts"><div class="list"><table><thead><tr><th>Account</th><th>Opening balance in EUR</th><th>Observed balance in EUR</th></tr></thead><tbody>' +
+    items
+      .filter((b) => b.Documented)
+      .map(
+        (b) =>
+          '<tr data-account="' + esc(b.ID) + '" data-revision="' + esc(b.Revision) + '"><th scope="row">' + own(b.Name) + "</th>" +
+          '<td><input name="opening:' + esc(b.ID) + '" inputmode="decimal" aria-label="' + esc("Opening balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Opening) + '"></td>' +
+          '<td><input name="actual:' + esc(b.ID) + '" inputmode="decimal" aria-label="' + esc("Observed balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Actual) + '"></td></tr>',
+      )
+      .join("") +
+    '</tbody></table></div><div class="actions"><button>Save balances</button><button type="button" class="secondary" data-act="yearBalances">Back to account reconciliation</button></div></form>'
   );
 }
 // spaces tells which workspace is the general cashbook, the one name the application chose.
