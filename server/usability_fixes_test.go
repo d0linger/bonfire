@@ -208,6 +208,25 @@ func TestEventDeleteCheck(t *testing.T) {
 	f.value("DELETE FROM entries WHERE event=$1 AND id='settlement:w' RETURNING id", fair)
 	f.value(`UPDATE entries SET data=data||'{"Status":"Freigegeben"}' WHERE event=$1 AND id='beer' RETURNING id`, fair)
 	check("An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first.")
+	f.value(`UPDATE entries SET data=data||'{"Status":"Entwurf"}' WHERE event=$1 AND id='beer' RETURNING id`, fair)
+	stored := f.value("SELECT count(*)::text FROM entries WHERE event=$1", fair)
+	f.value(`INSERT INTO entries(event,id,revision,kind,data) VALUES($1,'till',1,'account','{"Label":"Synthetic till"}') RETURNING id`, fair)
+	brigade := f.value("INSERT INTO fire_accounts(id,name,active) VALUES ($1,$2,true) RETURNING id::text", uuid(), "Synthetic brigade account "+uuid())
+	f.value("INSERT INTO fire_account_links(event,local_id,account) VALUES ($1,'till',$2) RETURNING local_id", fair, brigade)
+	check("This account is linked to a fire brigade account.")
+	f.value("DELETE FROM fire_account_links WHERE event=$1 RETURNING local_id", fair)
+	f.value("DELETE FROM entries WHERE event=$1 AND id='till' RETURNING id", fair)
+	f.value(`INSERT INTO entries(event,id,revision,kind,data) VALUES($1,'march',1,'period','{"Label":"Synthetic period"}') RETURNING id`, fair)
+	// A reopened period no longer closes the days, but its closing record stays.
+	f.value(`INSERT INTO period_closures(id,period_id,version,starts,ends,reviewer,snapshot,reopened_by,reopened_reason,reopened_at)
+		SELECT $1,'march',1,$2,$2,name,'{}',name,'Synthetic reopening',now() FROM users LIMIT 1 RETURNING id::text`, uuid(), day)
+	check("A closing record already exists for this period.")
+	if got := f.value("SELECT (count(*)-1)::text FROM entries WHERE event=$1", fair); got != stored {
+		t.Fatalf("the check removed entries: %s of %s left", got, stored)
+	}
+	f.value("DELETE FROM period_closures WHERE period_id='march' RETURNING id::text")
+	f.value("DELETE FROM entries WHERE event=$1 AND id='march' RETURNING id", fair)
+	f.value(`UPDATE entries SET data=data||'{"Status":"Freigegeben"}' WHERE event=$1 AND id='beer' RETURNING id`, fair)
 	if f.value("SELECT (deleted_at IS NULL)::text FROM event_records WHERE id=$1", fair) != "true" {
 		t.Fatal("the check deleted the event")
 	}

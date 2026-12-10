@@ -110,6 +110,9 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 				THEN 'An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first.'
 			WHEN EXISTS(SELECT FROM wallet_receipt_links WHERE (event=$1 OR source_event=$1) AND amount>0)
 				THEN 'Release the wallet allocations of this event first.'
+			WHEN EXISTS(SELECT FROM fire_account_links WHERE event=$1) THEN 'This account is linked to a fire brigade account.'
+			WHEN EXISTS(SELECT FROM period_closures c JOIN entries p ON p.event=$1 AND p.kind='period' AND p.id=c.period_id)
+				THEN 'A closing record already exists for this period.'
 			ELSE '' END`, in.Event, removableKinds, pooledSettlement).Scan(&blocker)
 		if err != nil {
 			return nil, err
