@@ -3217,8 +3217,11 @@ body.auth-screen .auth-card {
   .journal td:nth-child(2) {
     grid-area: kind;
   }
-  .journal td:nth-child(7) {
+  .journal tbody tr:has(.booking-description) td:nth-child(7) {
     display: none;
+  }
+  .journal td:nth-child(7) {
+    grid-column: 1 / -1;
   }
   .journal td:nth-child(4) {
     grid-area: method;

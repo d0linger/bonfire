@@ -72,8 +72,12 @@ export function readableJournal(rows, all = rows) {
   // Text that a spreadsheet would read as a formula is guarded; the amount is
   // written here from digits alone and keeps its minus sign.
   const safe = (s, i) => '"' + (i !== 5 && formulaLike.test(s) ? "'" : "") + String(s).replaceAll('"', '""') + '"';
-  const amount = (r) =>
-    (outgoing(r) ? "-" : "") + (Math.floor(r.Data.Amount / 100) + "," + String(r.Data.Amount % 100).padStart(2, "0"));
+  // The sign says which way the money went: an outgoing booking, or a
+  // negative amount such as a correction, is written with a minus.
+  const amount = (r) => {
+    const value = Math.abs(r.Data.Amount);
+    return (outgoing(r) !== r.Data.Amount < 0 ? "-" : "") + Math.floor(value / 100) + "," + String(value % 100).padStart(2, "0");
+  };
   const lines = journalNumbers(rows, all).map(({ row: r, number }) => [
     String(number),
     r.Data.Date ? r.Data.Date.split("-").reverse().join(".") : "",

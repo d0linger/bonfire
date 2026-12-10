@@ -278,6 +278,8 @@ export function tablesFor(i, s, rows, subject, opts) {
     const money = summary(booked);
     const opening = list.filter((r) => r.Kind === "opening").reduce((n, r) => n + (r.Data.Amount || 0), 0);
     const hasOpening = list.some((r) => r.Kind === "opening");
+    // The end figure is the book balance the closing reconciliation states.
+    const end = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To)["report.closing"].book_balance_cents;
     const register = {
       intro: [opts.workspaceName || s.event, period?.Data.Label, dates].filter(Boolean).join(" · "),
       blocks: [
@@ -305,7 +307,7 @@ export function tablesFor(i, s, rows, subject, opts) {
                 ...(hasOpening ? [[tr("Opening balance"), eur(opening)]] : []),
                 [tr("Income"), eur(money.receipts)],
                 [tr("Expenses"), eur(-money.paid)],
-                hasOpening ? [tr("Book balance at the end"), eur(opening + money.ear)] : [tr("Income less expenses"), eur(money.ear)],
+                end != null ? [tr("Book balance at the end"), eur(end)] : [tr("Income less expenses"), eur(money.ear)],
               ]
             : [],
         },
@@ -332,6 +334,9 @@ export function tablesFor(i, s, rows, subject, opts) {
       after: [],
     };
     register.after = register.blocks.map((block) => (block.rows.length ? "" : block.empty || "")).filter(Boolean);
+    // A gap in the numbers is no deleted booking: balances and other entries
+    // with an amount are numbered in the reviewer's sheet as well.
+    if (booked.length) register.after.unshift(tr("The numbers are those of the reviewer's sheet, which also numbers balances and other entries with an amount."));
     register.blocks = register.blocks.filter((block) => block.rows.length);
     return register;
   }
