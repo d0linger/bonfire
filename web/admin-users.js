@@ -173,6 +173,10 @@ function editFields(action, user, events) {
   );
 }
 
+// Session duration saves still on their way, also from a view left meanwhile.
+// Users opened again waits for them, so it shows the saved duration.
+const policySaves = new Set();
+
 export async function mountUsers(host, { api }) {
   const root = document.createElement("div");
   root.className = "admin-console account-console";
@@ -446,12 +450,16 @@ export async function mountUsers(host, { api }) {
     const submitter = e.submitter;
     saving = true;
     if (submitter) submitter.disabled = true;
+    const request = api("admin/session-policy", {
+      Minutes: Number(f.get("Minutes")),
+      CurrentPassword: f.get("CurrentPassword"),
+      Code: f.get("Code") || "",
+    });
+    policySaves.add(request);
+    const settled = () => policySaves.delete(request);
+    request.then(settled, settled);
     try {
-      const result = await api("admin/session-policy", {
-        Minutes: Number(f.get("Minutes")),
-        CurrentPassword: f.get("CurrentPassword"),
-        Code: f.get("Code") || "",
-      });
+      const result = await request;
       data.sessionMinutes = result.sessionMinutes;
       render("Session duration saved. It applies to sign-ins from now on.");
       root.querySelector(".session-policy select")?.focus();
@@ -463,6 +471,7 @@ export async function mountUsers(host, { api }) {
     }
   });
   try {
+    await Promise.allSettled(policySaves);
     await refresh();
   } catch (error) {
     root.querySelector("[role=status]").textContent = error.message;
