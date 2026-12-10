@@ -528,6 +528,17 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	if o.Seq != d.Last+1 {
 		return fail("The device sequence is incomplete.")
 	}
+	// A booking of one's own that could still be deleted is corrected without
+	// a typed reason; the history keeps both versions under a fixed note.
+	if d.Online && o.Base > 0 && len(strings.TrimSpace(o.Data.Note)) < 3 && slices.Contains(journalKinds, o.Kind) {
+		free, err := ownOpenBooking(ctx, tx, *d, o.Target)
+		if err != nil {
+			return err
+		}
+		if free {
+			o.Data.Note = ownCorrectionNote
+		}
+	}
 	if err = validate(o, false); err != nil {
 		return err
 	}

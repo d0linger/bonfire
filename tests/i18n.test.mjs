@@ -16,6 +16,12 @@ const internal = JSON.parse(await read("../ops/i18n-internal.json"));
 const translate = createTranslator(german);
 const values = (text) => text.split("{}").length - 1;
 
+// UTF-8 read as a Windows code page turns "ä" into "Ã¤"; no wording has that.
+test("the German wordings are valid UTF-8 text", () => {
+  const broken = Object.entries(german).filter(([en, de]) => /Ã|Â|â€/.test(en + de));
+  assert.deepEqual(broken, []);
+});
+
 test("every interface text has a German wording or is listed as internal", async () => {
   const texts = await catalogue();
   assert.ok(texts.size > 1500, "The catalogue lost most of the interface texts.");
@@ -104,7 +110,9 @@ test("names and descriptions are marked by where they come from, not by what the
 
 test("a list entry marked as leading wording keeps the name after the first middle dot", () => {
   assert.equal(translateLead(translate, "Wallet · Cash"), "Geldtasche · Cash");
-  assert.equal(translateLead(translate, "Expense · Save · 03/05/2026 · € 12,50"), "Ausgabe · Save · 03/05/2026 · € 12,50");
+  // A name stays as written; a date alone takes the German form, as in lists.
+  assert.equal(translateLead(translate, "Expense · Save · 03/05/2026 · € 12,50"), "Ausgabe · Save · 03.05.2026 · € 12,50");
+  assert.equal(translateLead(translate, "Expense · Bill 03/05/2026 · € 12,50"), "Ausgabe · Bill 03/05/2026 · € 12,50");
   assert.equal(translateLead(translate, "Save"), "Speichern");
   // Without the mark every statement is reworded, which is right for interface lists only.
   assert.equal(translate("Wallet · Cash"), "Geldtasche · Bar");

@@ -57,6 +57,7 @@ import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
 import { positions, lineCents } from "./positions.js";
+import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence } from "./exchange.js";
@@ -286,9 +287,25 @@ function dismissEditor() {
   if (entryDialog.querySelector('[data-act="resumeRecord"]')) suspendedRecord = null;
   closeEditor();
 }
+// Escape is easily pressed by mistake: an entry with typed changes asks
+// before it is discarded, and a second Escape discards it.
+function recordChanged() {
+  const form = entryDialog.querySelector("#record");
+  return !!form && !!recordBaseline && JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]);
+}
 entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
-  if (!busy) dismissEditor();
+  if (busy) return;
+  if (recordChanged() && !entryDialog.querySelector(".discard-check")) {
+    entryDialog.querySelector("#record .actions")?.insertAdjacentHTML(
+      "beforebegin",
+      '<div class="discard-check" role="alert"><p>Discard the entry you typed?</p><div class="actions">' +
+        button("keepRecord", "Keep editing") + button("cancel", "Discard entry", true) + "</div></div>",
+    );
+    entryDialog.querySelector('[data-act="keepRecord"]')?.focus();
+    return;
+  }
+  dismissEditor();
 });
 const heading = (t) => "<h1>" + esc(t) + "</h1>";
 let profilesLocal = [];
@@ -935,8 +952,8 @@ function rows() {
 // records keep their order.
 function walletsInOrder(list) {
   const named = (kind) => list.filter((r) => r.Kind === kind).sort((a, b) => byName(a.Data.Label, b.Data.Label));
-  const sorted = { wallet: named("wallet"), contact: named("contact") };
-  const next = { wallet: 0, contact: 0 };
+  const sorted = { wallet: named("wallet"), contact: named("contact"), sponsorship: named("sponsorship") };
+  const next = { wallet: 0, contact: 0, sponsorship: 0 };
   return list.map((r) => (sorted[r.Kind] ? sorted[r.Kind][next[r.Kind]++] : r));
 }
 function choices(kinds, name) {
@@ -950,7 +967,10 @@ function choices(kinds, name) {
             !r.Data.Fields?.masterInactive ||
             ["opening", "actual"].includes(kind) ||
             edit?.Data?.[name] === r.ID) &&
-          (!r.Data.Retired || edit?.Data?.Contact === r.ID),
+          (!r.Data.Retired || edit?.Data?.Contact === r.ID) &&
+          // A payment is recorded against a claim that is still open.
+          (name !== "Reference" || r.Kind !== "sponsorship" || edit?.Data?.Reference === r.ID ||
+            r.Data.Amount - paidOn(rows(), r.ID) > 0),
       ))
       .map((r) => [
         r.ID,
@@ -965,7 +985,11 @@ function choices(kinds, name) {
   ];
 }
 function refs(name, title, kinds, alwaysSearch = false, required = false) {
-  const dropdown = select(name, title, choices(kinds, name), undefined, required);
+  const options = choices(kinds, name);
+  const dropdown = select(name, title, options, undefined, required);
+  // A long list of claims gets the same search as the contacts.
+  if (name === "Reference" && kinds.includes("sponsorship") && options.length > 8)
+    return label("Search receivables", '<input type="search" data-contact-filter="Reference" autocomplete="off">') + dropdown;
   if (
     name !== "Contact" ||
     (!alwaysSearch && !rows().some((r) => r.Kind === "contact"))
@@ -993,6 +1017,9 @@ function entryDescription(r) {
     eventMark(r) +
     (r.Kind === "expense" && r.Data.Fields?.issuer
       ? " · " + own(r.Data.Fields.issuer)
+      : "") +
+    (r.Kind === "income" && r.Data.Fields?.payer
+      ? " · " + own(r.Data.Fields.payer)
       : "") +
     (r.Data.Retired ? " · Archived" : "") +
     (r.Kind === "attachment"
@@ -1196,8 +1223,12 @@ function journalTable(list, editable = []) {
   );
   if (journalSort === "desc") sorted.reverse();
   const hidden = Math.max(0, sorted.length - journalShown.count);
+  // The mark is explained above the table, where it is read before the rows.
   return (
     basis +
+    (outside
+      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
+      : "") +
     '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
     (journalSort === "desc" ? "descending" : "ascending") +
     '"><button type="button" class="sort" data-act="journalSort" aria-label="Date, ' +
@@ -1254,9 +1285,6 @@ function journalTable(list, editable = []) {
         " of " +
         sorted.length +
         " entries; the totals include all of them.</p></div>"
-      : "") +
-    (outside
-      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
       : "")
   );
 }
@@ -1665,6 +1693,17 @@ function formFields(k, countPhase = "") {
       '<input name="amount" inputmode="decimal" required placeholder="0,00">',
     );
   if (k === "period") f += field("To", "Period end", "date", true);
+  // Who paid an income, with the names of earlier incomes to choose from, as
+  // an expense names its issuer.
+  if (k === "income") {
+    const payers = [...new Set(rows().filter((r) => r.Kind === "income").map((r) => r.Data.Fields?.payer).filter(Boolean))].sort(byName);
+    f += label(
+      "Payer (optional)",
+      '<input name="field_payer" list="income-payers" maxlength="200"><datalist id="income-payers">' +
+        payers.map((v) => option(v, v, true)).join("") +
+        "</datalist>",
+    );
+  }
   if (k === "expense") {
     const issuers = [
       ...new Set(
@@ -1723,9 +1762,13 @@ function formFields(k, countPhase = "") {
       walletTopUp ? "Receiving wallet" : "Wallet",
       ["wallet"],
     );
-    // In an event the wallet decides which cash a booking moves, so it stays in view.
-    if (simpleBooking && s.event.General) extra += wallet;
-    else f += wallet;
+    // In an event the wallet decides which cash a booking moves, so it stays in
+    // view. A general cashbook without wallets has none to offer.
+    const noWallets = s.event.General && !rows().some((r) => r.Kind === "wallet") && !edit?.Data.Wallet;
+    if (!noWallets) {
+      if (simpleBooking && s.event.General) extra += wallet;
+      else f += wallet;
+    }
     if (k === "count" && countPhase === "Anfang")
       f += '<p class="catalog-hint" hidden aria-live="polite"></p>';
   }
@@ -2037,7 +2080,9 @@ function formFields(k, countPhase = "") {
     f +=
       '</div>' + denominationFields() + '<div class="form">';
   }
-  if (edit) f += field("Note", "Reason for correction", "text", true);
+  if (edit && ownOpenBooking(edit))
+    f += field("Note", "Reason for correction (optional for a booking of your own)");
+  else if (edit) f += field("Note", "Reason for correction", "text", true);
   else if (k === "contact") f += field("Note", "Note");
   else if (k !== "organization") extra += field("Note", "Note / text snippet");
   if (isImportedBooking(edit))
@@ -2134,6 +2179,17 @@ function rememberBookingList() {
   if (offlineEnabled || !s || !isBookingList()) return;
   bookingReturn = {scope: bookingScope(), filter, journalFilters, row: lastBookingRow, scroll: window.scrollY};
 }
+// A booking of one's own in the open cashbook, entered by mistake, can go
+// again while nothing refers to it, and is corrected without a typed reason
+// under the same limit; the server checks the rest.
+function ownOpenBooking(row) {
+  return (
+    !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
+    journalKinds.has(row.Kind) && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
+    !isImportedBooking(row) && !assignmentOf(row) &&
+    !rows().some((r) => r.Kind === "original" && r.Data.Reference === row.ID)
+  );
+}
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
@@ -2143,12 +2199,7 @@ function inspectBooking(trigger) {
   const pay = open > 0 && editableKinds().includes("payment")
     ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
     : "";
-  // A booking of one's own in the open cashbook, entered by mistake, can go
-  // again while nothing refers to it; the server checks the rest.
-  const removable =
-    !offlineEnabled && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
-    journalKinds.has(row.Kind) && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
-    !isImportedBooking(row) && !assignmentOf(row);
+  const removable = ownOpenBooking(row);
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
     (removable
       ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
@@ -2268,11 +2319,24 @@ function records() {
           " " +
           (r.Data.Category || "") +
           " " +
-          (r.Data.Fields?.issuer || "")
+          (r.Data.Fields?.issuer || "") +
+          " " +
+          (r.Data.Fields?.payer || "")
         )
           .toLowerCase()
           .includes(filter.toLowerCase())),
   );
+  // Donations are listed by date, the newest first, under their number and sum.
+  if (page === "Spenden")
+    set.sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || "") || byName(a.Data.Label, b.Data.Label));
+  const donationSum =
+    page === "Spenden" && set.length
+      ? '<p class="list-summary">' +
+        (set.length === 1 ? "1 donation" : set.length + " donations") +
+        " · Total " +
+        eur(set.reduce((n, r) => n + (r.Data.Amount || 0), 0)) +
+        "</p>"
+      : "";
   let detail = "";
   const moreFilters = isBookingList()
     ? Object.keys(filterTitles).filter((key) => journalFilters[key]).length
@@ -2519,7 +2583,7 @@ function records() {
       ? journalTable(set, editableKinds())
       : page === "Kontakte"
         ? contactsTable(set, editableKinds())
-        : table(set, editableKinds())) +
+        : donationSum + table(set, editableKinds())) +
     detail +
     "</section>"
   );
@@ -2719,12 +2783,13 @@ function walletActions() {
     "</div></details></section>"
   );
 }
-// The transactions in groups as the work comes: every day, sponsorship, at an
-// event, and the rare cases last.
+// The transactions in groups as the work comes: the four most frequent first
+// (income, expense, donation, sponsorship) with the payment of a claim, then
+// the rest of every day, at an event, and the rare cases last.
 function bookingTypeSelector(kinds) {
   const sections = [
-    ["Everyday", ["income", "expense", "donation", "transfer", "refund", "attachment"]],
-    ["Sponsorship and invoices", ["sponsorship", "payment"]],
+    ["Most frequent", ["income", "expense", "donation", "sponsorship", "payment"]],
+    ["Everyday", ["transfer", "refund", "attachment"]],
     ["At events", ["card", "fee", "payout", "cashback", "presale", "deposit", "deposit-return", "supply", "skim", "return"]],
   ];
   sections.push(["Special cases", kinds.filter((k) => !sections.some(([, items]) => items.includes(k)))]);
@@ -2861,6 +2926,7 @@ function openRecord(trigger, item = null) {
     fields.amount.focus();
   }
   if (!item) suggestDefaults(record);
+  bindLineEditor(record);
   recordBaseline = recordValues(record);
 }
 // The card providers this workspace has used, the most recent first.
@@ -2957,6 +3023,7 @@ async function resumeRecord() {
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);
+  bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
@@ -3201,12 +3268,18 @@ function donationPanel() {
       "Reporting period",
       "text",
       true,
-      review?.period || String(new Date().getFullYear()),
+      // The reporting period starts as the fiscal year of the workspace.
+      review?.period || (fiscalYear()?.Starts || today()).slice(0, 4),
     ),
     "Load current review status",
   );
   if (!review) return panel("Donation reporting data", content);
   const data = review.preview.daten;
+  const booking = (id) => rows().find((r) => r.ID === id);
+  const named = (id) => {
+    const r = booking(id);
+    return r ? described(r) : esc(id);
+  };
   content +=
     "<p>" +
     data.Spenden.length +
@@ -3214,18 +3287,28 @@ function donationPanel() {
     eur(data.SummeCent) +
     " · " +
     data.Ausgeschlossen.length +
-    " excluded</p><details><summary>View review details and reasons for exclusion</summary><pre>" +
-    esc(JSON.stringify({
-      event: data.Veranstaltung,
-      reportingPeriod: data.Meldezeitraum,
-      totalCents: data.SummeCent,
-      donations: data.Spenden.map(({Vorgang, Datum, BetragCent, Person, Revision}) => ({
-        transaction: Vorgang, date: Datum, amountCents: BetragCent, revision: Revision,
-        firstName: Person.Vorname, lastName: Person.Nachname, birthDate: Person.Geburtsdatum,
-      })),
-      excluded: data.Ausgeschlossen.map(({Vorgang, Grund}) => ({transaction: Vorgang, reason: financialLabel(Grund)})),
-    }, null, 2)) +
-    "</pre></details>";
+    " excluded</p>" +
+    (data.Spenden.length
+      ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th></tr></thead><tbody>' +
+        data.Spenden.map(
+          ({ Vorgang, Datum, BetragCent, Person }) =>
+            "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
+            own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td></tr>",
+        ).join("") +
+        "</tbody></table></div>"
+      : "") +
+    (data.Ausgeschlossen.length
+      ? '<div class="list"><table><caption>Excluded donations</caption><thead><tr><th>Date</th><th>Donation</th><th>Reason</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+        data.Ausgeschlossen.map(({ Vorgang, Grund }) => {
+          const r = booking(Vorgang);
+          return (
+            "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
+            (r && editableKinds().includes(r.Kind) ? '<button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button>' : "") +
+            "</td></tr>"
+          );
+        }).join("") +
+        "</tbody></table></div>"
+      : "");
   const latest = review.history.at(-1);
   if (latest)
     content +=
@@ -6491,6 +6574,34 @@ let backgroundSync;
 // A click that arrives while a save is still running, such as the next
 // "Add booking" right after saving, runs once the save is done.
 let afterBusy = null;
+// After a refused save the keyboard stays in the dialog: on the field the
+// message names, or on the message itself, which is read out as an alert.
+const errorFields = [
+  [/\bamount\b|\bcents\b/i, "amount"],
+  [/\breceivable|\bclaim\b/i, "Reference"],
+  [/\bwallet\b|cash account/i, "Wallet"],
+  [/\baccount\b/i, "Account"],
+  [/\bcontact\b|\bdonor\b|\bsponsor\b/i, "Contact"],
+  [/\breason\b/i, "Note"],
+  [/\bdate\b|\bday\b|fiscal year|period/i, "Date"],
+  [/payment method/i, "Method"],
+  [/\bdescription\b|\blabel\b|\bname\b/i, "Label"],
+];
+function focusFieldInError(message) {
+  const form = entryDialog.querySelector("form");
+  if (!form) return;
+  for (const [pattern, name] of errorFields) {
+    let input = pattern.test(message) ? form.elements.namedItem(name) : null;
+    if (input instanceof RadioNodeList) input = [...input].find((i) => i.checked) || input[0];
+    if (input instanceof HTMLElement && input.type !== "hidden" && !input.disabled && input.offsetParent !== null) {
+      input.focus();
+      return;
+    }
+  }
+  const alert = entryDialog.querySelector(".entry-error");
+  alert.tabIndex = -1;
+  alert.focus();
+}
 async function action(fn, waitIfBusy = false) {
   if (backgroundSync) await backgroundSync;
   if (busy) {
@@ -6522,6 +6633,7 @@ async function action(fn, waitIfBusy = false) {
         alert.insertAdjacentHTML("beforeend", button("reviewLatestRecord", "Compare current entry", true));
       }
       alert.scrollIntoView({ block: "nearest" });
+      focusFieldInError(message);
     } else notice.textContent = message;
   } finally {
     article.setAttribute("aria-busy", "false");
@@ -7652,12 +7764,12 @@ document.addEventListener("input", (e) => {
   }
   if (!e.target.matches("[data-contact-filter]")) return;
   const query = e.target.value.trim().toLocaleLowerCase("de"),
-    select = e.target.form?.elements.Contact;
+    select = e.target.form?.elements[e.target.dataset.contactFilter || "Contact"];
   if (!select) return;
   for (const option of select.options)
     option.hidden =
       !!option.value && !option.text.toLocaleLowerCase("de").includes(query);
-  // A search that leaves a single contact chooses it.
+  // A search that leaves a single entry chooses it.
   const left = [...select.options].filter((option) => option.value && !option.hidden);
   if (query && left.length === 1 && select.value !== left[0].value) {
     select.value = left[0].value;
@@ -7737,6 +7849,7 @@ document.addEventListener("change", (e) => {
       restored.add(input.name);
     }
     suggestDefaults(current, restored);
+    bindLineEditor(current);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
   }
@@ -8139,9 +8252,11 @@ document.addEventListener("click", (e) => {
         donorAccess = false;
         await selectFiscalWorkspace(selectedYear);
       }
+      // Choosing the page already open starts it again from the top.
+      const again = sidebar && target === page;
       rememberBookingList();
       page = target;
-      const prior = isBookingList() && bookingReturn?.scope === bookingScope() ? bookingReturn : null;
+      const prior = !again && isBookingList() && bookingReturn?.scope === bookingScope() ? bookingReturn : null;
       filter = prior?.filter || "";
       journalFilters = prior?.journalFilters || {};
       edit = null;
@@ -8150,6 +8265,9 @@ document.addEventListener("click", (e) => {
         window.scrollTo(0, prior.scroll);
         const row = prior.row && article.querySelector('[data-booking-detail="' + CSS.escape(prior.row) + '"]');
         (row || article).focus({preventScroll: true});
+      } else if (again) {
+        window.scrollTo(0, 0);
+        if (toContent) article.focus({ preventScroll: true });
       } else if (toContent) article.focus();
     });
     return;
@@ -8859,6 +8977,10 @@ document.addEventListener("click", (e) => {
         break;
       case "cancel":
         dismissEditor();
+        return;
+      case "keepRecord":
+        entryDialog.querySelector(".discard-check")?.remove();
+        entryDialog.querySelector("#record input:not([type=hidden]), #record select, #record textarea")?.focus();
         return;
       case "staySignedIn":
         await watchSession(true);

@@ -1024,12 +1024,14 @@ tbody tr:last-child > * {
   font-size: 13px;
   white-space: nowrap;
 }
+/* The action column takes the width of its widest button: a row with two
+   buttons stacks them instead of pushing the table wider than its card. */
 @media (min-width: 601px) {
   .entry-list td:last-child {
     width: 1%;
   }
   .entry-actions {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 }
 .booking-description {
@@ -3424,4 +3426,41 @@ dialog > .session-warning,
   .topbar {
     position: static;
   }
+}
+
+/* Invoice lines as rows; the amount follows their total. */
+.line-editor {
+  grid-column: 1 / -1;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.line-editor table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.line-editor th,
+.line-editor td {
+  padding: 3px 4px;
+  text-align: left;
+  font-size: 13px;
+}
+.line-editor td:first-child {
+  width: 5em;
+}
+.line-editor td:nth-child(3) {
+  width: 7em;
+}
+.line-editor input {
+  width: 100%;
+  min-width: 0;
+}
+.line-editor .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.line-editor [data-line-remove] {
+  min-height: 32px;
+  padding: 2px 10px;
 }

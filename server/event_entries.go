@@ -95,6 +95,41 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 	return nil
 }
 
+// The note a correction of one's own booking carries when no reason was typed.
+const ownCorrectionNote = "Eigene Buchung berichtigt"
+
+// ownOpenBooking tells whether a booking may be corrected without a typed
+// reason: under the same limit as its deletion, a booking of the user's own in
+// the open general cashbook of an open fiscal year, not assigned to an event,
+// with no original issued for it, nothing referring to it and its period open.
+func ownOpenBooking(ctx context.Context, tx pgx.Tx, d device, id string) (bool, error) {
+	var current row
+	var general, own, assigned, yearClosed bool
+	err := tx.QueryRow(ctx, `SELECT j.id,j.kind,coalesce(j.device::text,''),j.revision,j.data,e.general_ledger,
+		EXISTS(SELECT FROM devices v WHERE v.id=j.device AND v.username=$3),
+		EXISTS(SELECT FROM event_bookings b WHERE b.ledger=e.id AND b.entry=j.id),
+		coalesce((SELECT y.closed FROM fiscal_years y WHERE y.id=e.fiscal_year),true)
+		FROM entries j JOIN events e ON e.id=j.event WHERE j.event=$1 AND j.id=$2`, d.Event, id, d.User).Scan(
+		&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data, &general, &own, &assigned, &yearClosed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if d.Closed || !general || !own || assigned || yearClosed || !slices.Contains(journalKinds, current.Kind) {
+		return false, nil
+	}
+	if err = entryChangeAllowed(ctx, tx, d, current, false); err != nil {
+		var refused problem
+		if errors.As(err, &refused) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 func donationPeriod(v data) string {
 	if period := strings.TrimSpace(v.Fields["reporting"]); period != "" {
 		return period

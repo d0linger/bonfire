@@ -170,9 +170,16 @@ let translate;
 // A list entry such as "Wallet · Nord" says with data-wording="lead" that only
 // the statement before its first middle dot is interface wording; the rest is
 // a name or a figure and stays as written.
+// A statement after the lead that is a calendar date alone is the
+// application's, so it takes the German form as every other date does.
 export function translateLead(translate, text) {
   const cut = text.indexOf("·");
-  return cut < 0 ? translate(text) : translate(text.slice(0, cut)) + unframed(text.slice(cut));
+  if (cut < 0) return translate(text);
+  const rest = unframed(text.slice(cut))
+    .split("·")
+    .map((part) => (/^\s*\d{2}\/\d{2}\/\d{4}\s*$/.test(part) ? dated(part) : part))
+    .join("·");
+  return translate(text.slice(0, cut)) + rest;
 }
 
 function renderText(node) {
