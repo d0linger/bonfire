@@ -68,7 +68,7 @@
 .ap form .muted {
   margin: 0;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .ap .ap-themes {
     grid-template-columns: minmax(0, 1fr);
   }

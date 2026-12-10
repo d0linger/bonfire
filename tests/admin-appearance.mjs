@@ -211,6 +211,9 @@ try {
   await theme("dark");
   assert.equal((await backdrop()).image, "none");
   await theme("light");
+  // A narrow window on a computer keeps the picture; a phone leaves it out.
+  await page.setViewportSize({ width: 740, height: 900 });
+  assert.notEqual((await backdrop()).display, "none");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal((await backdrop()).display, "none");
   assert.deepEqual(problems, []);

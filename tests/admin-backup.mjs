@@ -194,7 +194,6 @@ const original = {
       profile: "invoice_transfer_a4",
       subject: bill.Target,
       number,
-      date,
     }),
   },
 };

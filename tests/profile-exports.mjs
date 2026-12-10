@@ -11,8 +11,8 @@ import { admin } from "./local-api.mjs";
 // The invoices are German letters in the fire brigade's layout.
 const requiredText = [
   ["Rechnung", "Anzahl", "Gesamt", "Überweisung"], ["Rechnung", "Gesamt", "bar erhalten.", "Geldtasche: Börse Blau", "Offener Betrag: EUR 60,00"],
-  ["Anonymous", "Collection"], ["Price", "Juice"], ["Price", "Bread"],
-  ["Drink", "Food", "Unit"], ["Yours sincerely"], ["Denomination", "Opening"],
+  ["Anonymous", "Collection"], ["Juice"], ["Bread"],
+  ["DRINK", "FOOD", "Juice", "Bread"], ["Yours sincerely"], ["Denomination", "Opening"],
   ["Receipts", "Not assigned to a bar"], ["Difference", "Pending"], ["Payment method", "Cash"],
 ];
 
@@ -88,7 +88,7 @@ try {
   const wallet = entry("wallet","Börse Blau");
   const claim = entry("sponsorship","Übungsbanner",{Amount:10000});
   const payment = entry("payment","Teilzahlung",{Amount:4000, Method:"Bar", Reference:claim.Target, Wallet:wallet.Target});
-  const donation = entry("donation","Übungsspende",{Amount:550, Method:"Bar", Wallet:wallet.Target});
+  const donation = entry("donation","Übungsspende",{Amount:550, Method:"Bar", Wallet:wallet.Target, Status:"Anonym"});
   // A thank-you letter needs a donor to address, the receipt above stays anonymous.
   const donor = entry("contact","Erika Beispiel " + randomUUID().slice(0,8),{Address:"Probeweg 7\n1111 Probeort"});
   const gift = entry("donation","Festspende",{Amount:2000, Method:"Bar", Wallet:wallet.Target, Contact:donor.Target});
@@ -113,7 +113,7 @@ try {
     // The document on the page and the choices that lead to each of the eleven templates.
     const [doc, choices = {}] = [
       ["invoice",{sponsorship:claim.Target, method:"transfer"}], ["invoice",{sponsorship:claim.Target, method:"cash"}],
-      ["receipt",{donation:donation.Target}], ["drinks"], ["food"], ["guests"], ["letter",{recipients:gift.Target}],
+      ["receipt",{donation:donation.Target, receiptForm:"lfk"}], ["drinks"], ["food"], ["guests"], ["letter",{recipients:gift.Target}],
       ["count"], ["statement"], ["reconciliation"], ["journal"],
     ][i];
     const form = page.locator("#documents");

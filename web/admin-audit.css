@@ -151,7 +151,7 @@
   border: 1px solid var(--line);
   border-radius: 0.45rem;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .ops-pair {
     grid-template-columns: 1fr;
     gap: 0;

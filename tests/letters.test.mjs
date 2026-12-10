@@ -61,7 +61,9 @@ test("a transfer invoice asks for the amount and names the account", () => {
     "Verwendungszweck: Rechnung 7",
     "Zahlbar bis 15. Juni 2042",
   ]);
-  assert.ok(spec.closing.find((block) => block.runs).runs[1].bold);
+  // As in the originals: "IBAN" bold, the number plain.
+  const iban = spec.closing.find((block) => block.runs).runs;
+  assert.ok(iban[0].bold && !iban[1].bold);
   assert.equal(spec.purpose, "Der Erlös dient der Übung.");
   // A template's own text and closing line take the place of the standard ones.
   const own = letterTables(0, { ...base, note: "Danke!", footer: "Eigene Schlusszeile" }, [organization, contact, claim], "claim", {});
@@ -92,6 +94,11 @@ test("a cash invoice confirms what was received", () => {
     "Teilbetrag von EUR 40,00 am 30. Mai 2042 bar erhalten.",
     "Offener Betrag: EUR 60,00",
   ]);
+  // A payment by transfer is confirmed as such, one without a method plainly.
+  const wired = row("cash", "payment", { Amount: 10000, Method: "Überweisung", Reference: "claim" });
+  assert.equal(texts(letter(1, [organization, contact, claim, wired], "cash"))[0], "Betrag per Überweisung erhalten.");
+  const plain = row("cash", "payment", { Amount: 10000, Reference: "claim" });
+  assert.equal(texts(letter(1, [organization, contact, claim, plain], "cash"))[0], "Betrag erhalten.");
   // The wallet that took the money is named under the receipt line.
   const wallet = row("box", "wallet", { Label: "Kassa Probe" });
   const kept = row("cash", "payment", { Amount: 4000, Method: "Bar", Reference: "claim", Wallet: "box" });
@@ -219,4 +226,13 @@ test("a short closing line does not move alone onto a second page", async () => 
   const files = await renderLetter({ title: "Rechnung", font: "carlito", tables: letter(0, [organization, contact, paid, full], "claim") }, fonts);
   assert.equal(files.geometry.pages, 1);
   assert.ok(files.geometry.end <= 277, String(files.geometry.end));
+});
+
+test("a template's own logo heads the letter instead of the organization's", () => {
+  const own = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mNk+M9QzwAEjDAGACCDAv8cI7IoAAAAAElFTkSuQmCC";
+  assert.equal(letter(0, [organization, contact, claim], "claim", { workspaceName: "Sommerfest Probe", logo: own }).logo, own);
+  const plain = { ...organization, Data: { ...organization.Data, File: "" } };
+  const spec = letter(0, [plain, contact, claim], "claim", { workspaceName: "Sommerfest Probe", logo: own });
+  assert.equal(spec.logo, own);
+  assert.deepEqual(spec.sender, []);
 });

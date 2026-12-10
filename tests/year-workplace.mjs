@@ -24,7 +24,8 @@ try {
   page.on("pageerror", (err) => errors.push(err.message));
   const button = (name) => page.getByRole("button", { name, exact: true });
   const submit = async (id) => {
-    await page.locator("#" + id + " button:not([type=button])").click();
+    // A new booking also offers "Save and next"; this saves and closes.
+    await page.locator("#" + id + " button:not([type=button]):not([data-next])").click();
     await page.waitForFunction(
       () => !document.querySelector('article[aria-busy="true"]'),
     );

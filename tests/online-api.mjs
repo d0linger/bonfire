@@ -462,9 +462,14 @@ Object.assign(original.Data, {
     profile: "invoice_transfer_a4",
     subject: bill.Target,
     number: snapshot.first,
-    date,
+    // No chosen day: the server dates the invoice like its claim, at the latest today.
   }),
 });
+// A document cannot be dated ahead of today; the refusal keeps its number.
+const ahead = structuredClone(original);
+ahead.Data.Note = JSON.stringify({ ...JSON.parse(original.Data.Note), date });
+await send({ Ops: [ahead] }, 422);
+assert.equal((await send({})).nextNumber, snapshot.first);
 const firstIssued = (await send({ Ops: [original] })).entries.find((entry) => entry.ID === original.Target);
 current = await send({ Ops: [original] });
 assert.equal(current.nextNumber, snapshot.first + 1);
@@ -702,7 +707,7 @@ const issuers = await Promise.all([cash, writeSession].map((cookie) => call(path
 const originals = issuers.map(({ nextNumber }) => ({
   ...original, ID: randomUUID(), Target: "original:" + newBill.Target,
   Data: { ...original.Data, Number: nextNumber, Reference: newBill.Target,
-    Note: JSON.stringify({ profile: "invoice_transfer_a4", subject: newBill.Target, number: nextNumber, date }) },
+    Note: JSON.stringify({ profile: "invoice_transfer_a4", subject: newBill.Target, number: nextNumber }) },
 }));
 assert.notEqual(issuers[0].nextNumber, issuers[1].nextNumber);
 const [issued, otherStatus] = await Promise.all([

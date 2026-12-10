@@ -28,7 +28,11 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 	if pending != 0 || conflicts != 0 {
 		add("discrepancies", fail("Finish recording on all devices and resolve outstanding discrepancies."))
 	}
-	if err := checkBalance(entries, d.Accounts); err != nil {
+	if err := eventBalance(ctx, tx, d, entries); err != nil {
+		var domain problem
+		if !errors.As(err, &domain) {
+			return nil, err
+		}
 		issues = append(issues, closingIssue{Area: "balances", Message: err.Error(), Postings: latePostingIDs(entries, d.Accounts)})
 	}
 	if err := completeAttachments(entries); err != nil {

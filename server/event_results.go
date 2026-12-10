@@ -136,7 +136,10 @@ func sheetBlocker(ctx context.Context, tx pgx.Tx, event string) (string, error) 
 	err := tx.QueryRow(ctx, `SELECT CASE
 		WHEN e.general_ledger THEN 'A cashbook has no result from a settlement sheet.'
 		WHEN NOT e.closed THEN 'Only a closed event takes the result of a settlement sheet.'
-		WHEN EXISTS(SELECT FROM event_closures WHERE event=e.id) THEN 'This event was settled in BONFIRE; its result comes from its bookings.'
+		-- An event closed in BONFIRE without any entry or assignment settled
+		-- nothing here, so its sheet's result can still be recorded.
+		WHEN EXISTS(SELECT FROM event_closures WHERE event=e.id) AND (EXISTS(SELECT FROM entries WHERE event=e.id)
+			OR EXISTS(SELECT FROM event_bookings WHERE event=e.id)) THEN 'This event was settled in BONFIRE; its result comes from its bookings.'
 		-- Any entry of its own, a wallet or a count too, means it was kept in BONFIRE.
 		WHEN EXISTS(SELECT FROM entries WHERE event=e.id)
 			OR EXISTS(SELECT FROM wallet_receipt_links WHERE event=e.id AND amount>0) THEN 'This event has entries of its own; its result comes from them.'
@@ -161,6 +164,7 @@ func eventResultDetails(ctx context.Context, tx pgx.Tx, event string, out map[st
 		out["documented"] = documentedResult{Receipts: *receipts, Costs: *costs, Source: *source}
 	}
 	blocker, err := sheetBlocker(ctx, tx, event)
-	out["sheetAllowed"] = blocker == ""
+	// The reason is shown where the result would be recorded, so the way to it is known.
+	out["sheetAllowed"], out["sheetBlocker"] = blocker == "", blocker
 	return err
 }

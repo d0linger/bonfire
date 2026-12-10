@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { standardFontText } from "./pdf-text.js";
 import {
   Document,
   Packer,
@@ -20,6 +21,11 @@ import { attachmentAvailable } from "./evidence.js";
 import { documentDate, tr } from "./document-text.js";
 import { verbatim } from "./i18n.js";
 const mm = (v) => Math.round((v * 1440) / 25.4);
+// A guest sees the item, its variant and note, and the allergen letters marked
+// for the footnote.
+const guestItem = (d) =>
+  [d.Fields?.guest || d.Label, d.Variant, d.Note].filter(Boolean).join(" · ") +
+  (d.Fields?.allergens ? " (*" + d.Fields.allergens + ")" : "");
 export function tablesFor(i, s, rows, subject, opts) {
   const row = rows.find((r) => r.ID === subject),
     v = row?.Data || {};
@@ -38,24 +44,51 @@ export function tablesFor(i, s, rows, subject, opts) {
     const blocks = [...new Set(prices.map((r) => r.Data.Category))].map(
       (category) => ({
         // A category of its own keeps its name; the built-in ones are translated.
+        // The poster names the drinks in the plural, as the original does.
         headers: [
-          priceCategoryLabel(category) === category ? category : tr(priceCategoryLabel(category)),
+          category === "Getränk"
+            ? tr("Drinks")
+            : priceCategoryLabel(category) === category
+              ? category
+              : tr(priceCategoryLabel(category)),
           tr("Unit"),
           tr("Price"),
         ],
         widths: [s.width - 105, 37, 38],
         rows: prices
           .filter((r) => r.Data.Category === category)
-          .map(({ Data: d }) => [
-            [d.Fields?.guest || d.Label, d.Variant, d.Fields?.allergens, d.Note]
-              .filter(Boolean)
-              .join(" · "),
-            d.Unit,
-            eur(d.Amount),
-          ]),
+          .map(({ Data: d }) => [guestItem(d), d.Unit, eur(d.Amount)]),
+        // On the poster an item stands on one line with its sizes side by
+        // side: the name in bold, its note and allergen letters smaller.
+        items: [
+          ...prices
+            .filter((r) => r.Data.Category === category)
+            .reduce((items, { Data: d }) => {
+              const item = {
+                name: [d.Fields?.guest || d.Label, d.Variant].filter(Boolean).join(" "),
+                note: d.Note || "",
+                allergens: d.Fields?.allergens || "",
+              };
+              const key = JSON.stringify(item);
+              const known = items.get(key) || { ...item, sizes: [] };
+              known.sizes.push([d.Unit || "", eur(d.Amount)]);
+              return items.set(key, known);
+            }, new Map())
+            .values(),
+        ],
       }),
     );
-    return { intro: s.event, blocks, after: [s.note].filter(Boolean) };
+    const allergens = prices.some((r) => r.Data.Fields?.allergens);
+    const footnote = allergens ? tr("* Allergen information: see the notice") : "";
+    return {
+      intro: s.event,
+      blocks,
+      after: [footnote, s.note].filter(Boolean),
+      // The allergen letters point to the notice the law asks for; the closing
+      // line is the template's text, or what the proceeds are for.
+      footnote,
+      closing: s.note || tr("The proceeds go to our fire brigade."),
+    };
   }
   if (i === 6) {
     const contact = rows.find((r) => r.ID === v.Contact)?.Data;
@@ -281,12 +314,12 @@ export function tablesFor(i, s, rows, subject, opts) {
 
 export async function renderTables(s) {
   const spec = s.tables;
-  const pdf = new jsPDF({
+  const pdf = standardFontText(new jsPDF({
     unit: "mm",
     format: [s.width, s.height],
     orientation: s.width > s.height ? "landscape" : "portrait",
     compress: true,
-  });
+  }));
   const family = s.font || "helvetica";
   const word = [];
   const point = (size, text, bold = false) =>

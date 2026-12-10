@@ -238,7 +238,7 @@ try {
   ]) {
     await dialog.locator("select[name=Target]").selectOption(target);
     await dialog.getByLabel("Action or destination").selectOption(destination);
-    await dialog.getByLabel("Reason").fill("Fiktive Zuordnung berichtigt");
+    await dialog.getByLabel("Reason", { exact: true }).fill("Fiktive Zuordnung berichtigt");
     await dialog.getByRole("button", { name: button }).click();
     await page.waitForFunction(
       (id) =>
