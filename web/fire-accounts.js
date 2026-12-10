@@ -5,12 +5,15 @@ import { eur, types } from "./domain.js";
 export function fireDirectory(catalog, spaces, years) {
   return (
     '<div class="page-head"><h1>Treasury accounts</h1><button type="button" data-master-edit="new">Create account</button></div>' +
+    (catalog.accounts.length
+      ? ""
+      : '<p class="empty-state">No treasury accounts yet. Create one for each bank account and cash box of the brigade, with its opening balance in the fiscal year.</p>') +
     catalog.accounts
       .map(
         (a) =>
           '<section><div class="panel-head"><h2>' +
           own(a.Name) +
-          '</h2><div class="actions"><button data-master-edit="' +
+          '</h2><div class="actions"><button class="secondary" data-master-edit="' +
           esc(a.ID) +
           '">Edit</button>' +
           (a.Active
@@ -19,6 +22,18 @@ export function fireDirectory(catalog, spaces, years) {
               '">Use in workspace</button>'
             : "Inactive") +
           "</div></div>" +
+          (catalog.counts || [])
+            .filter((c) => c.Account === a.ID)
+            .map(
+              (c) =>
+                '<p class="account-balance">' +
+                own(c.Year) +
+                " · <span>Opening balance</span> " +
+                esc(eur(c.Opening)) +
+                (c.Actual == null ? "" : " · <span>Observed balance</span> " + esc(eur(c.Actual))) +
+                "</p>",
+            )
+            .join("") +
           catalog.locals
             .filter((l) => l.Master === a.ID)
             .map(

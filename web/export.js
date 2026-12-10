@@ -131,7 +131,7 @@ function build(index, s, rows, opts) {
       receivedCents: v.Amount,
       tables: {
         letter: true,
-        senderAddress: org?.Address || "",
+        senderAddress: String(org?.Address || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(", "),
         address: [
           recipient?.Label,
           ...(recipient?.Address || "").split(/\r?\n/),

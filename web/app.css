@@ -1269,6 +1269,39 @@ tbody tr:last-child > * {
 .empty-state p {
   margin: 0;
 }
+/* The organization profile as a profile: label left, value right. */
+.profile-list {
+  display: grid;
+  grid-template-columns: minmax(10rem, max-content) minmax(0, 1fr);
+  gap: 8px 20px;
+  margin: 0;
+}
+.profile-list dt {
+  color: var(--muted);
+}
+.profile-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .profile-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .profile-list dd {
+    margin-bottom: 8px;
+  }
+}
+.setup-steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: grid;
+  gap: 6px;
+}
+.account-balance {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
 
 /* ---------- Tabs ---------- */
 .tabs {

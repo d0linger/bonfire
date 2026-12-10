@@ -876,6 +876,18 @@ export function overview(
     ) +
     "</p></section><section>" +
     head("Next steps") +
+    // A cashbook without an opening balance is still being set up: the steps
+    // of the setup come first, in the order they build on each other.
+    (online && e.General && !e.Closed && !opening.length && role !== "Read"
+      ? (role === "Admin" ? task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents") : "") +
+        task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances") +
+        (canAddOpening
+          ? '<button type="button" class="task" data-act="focusEntry" aria-haspopup="dialog">' + icon("BookOpen") +
+            "<span><strong>Opening balance</strong><small>" + esc("Total of the cashbook at the start of the year") +
+            "</small></span>" + icon("ChevronRight") + "</button>"
+          : "") +
+        task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts")
+      : "") +
     task(
       "Perioden",
       "ClipboardCheck",

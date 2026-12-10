@@ -109,7 +109,7 @@ import {
 } from "./documents.js";
 import { sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
-import { interfaceLanguage } from "./document-text.js";
+import { interfaceLanguage, translatedIn } from "./document-text.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
 const article = document.querySelector("article"),
@@ -463,6 +463,20 @@ function announceSignedOut(kept) {
   removeSessionWarning();
   signedOutNote = { kept };
   show();
+  // The notice takes the focus, and keys still under way from the entry are
+  // held for a moment, so they reach neither the sign-in fields nor the
+  // language switch.
+  const note = document.querySelector(".signed-out-note");
+  if (note) {
+    note.tabIndex = -1;
+    note.focus();
+  }
+  const until = Date.now() + 1500;
+  const hold = (e) => {
+    if (Date.now() > until) return document.removeEventListener("keydown", hold, true);
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
+  };
+  document.addEventListener("keydown", hold, true);
 }
 // A sign-out whose request did not reach the server is finished later: until
 // the server has ended the session, this browser does not resume it, and the
@@ -917,10 +931,13 @@ function rows() {
 }
 // Wallets are listed as people count them, in the places wallets take among
 // the other entries; those stay as recorded.
+// Wallets and contacts are chosen by name, so they are listed by name; other
+// records keep their order.
 function walletsInOrder(list) {
-  const wallets = list.filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label));
-  let next = 0;
-  return list.map((r) => (r.Kind === "wallet" ? wallets[next++] : r));
+  const named = (kind) => list.filter((r) => r.Kind === kind).sort((a, b) => byName(a.Data.Label, b.Data.Label));
+  const sorted = { wallet: named("wallet"), contact: named("contact") };
+  const next = { wallet: 0, contact: 0 };
+  return list.map((r) => (sorted[r.Kind] ? sorted[r.Kind][next[r.Kind]++] : r));
 }
 function choices(kinds, name) {
   return [
@@ -1013,6 +1030,7 @@ function table(list, editable = []) {
 // Contacts show what the directory is used for: the address for documents and open sponsorship.
 function contactsTable(list, editable = []) {
   if (!list.length) return noEntries();
+  list = [...list].sort((a, b) => byName(a.Data.Label, b.Data.Label));
   // One pass over the claims; a contact without any keeps empty cells.
   const totals = new Map();
   for (const c of sponsorshipStatus(rows())) {
@@ -1022,7 +1040,7 @@ function contactsTable(list, editable = []) {
     totals.set(c.claim.Data.Contact, sum);
   }
   return (
-    '<div class="list entry-list contact-list"><table><thead><tr><th scope="col">Person or company</th><th scope="col">Address</th><th scope="col" class="num">Pledged or invoiced</th><th scope="col" class="num">Outstanding</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    '<div class="list entry-list contact-list"><table><thead><tr><th scope="col" aria-sort="ascending">Person or company</th><th scope="col">Address</th><th scope="col" class="num">Pledged or invoiced</th><th scope="col" class="num">Outstanding</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     list
       .map((r) => {
         const sum = totals.get(r.ID);
@@ -1625,7 +1643,9 @@ function formFields(k, countPhase = "") {
         ? "What was it for?"
         : k === "contact"
           ? "Name or company"
-          : "Description",
+          : k === "organization"
+            ? "Name of the organization"
+            : "Description",
       "text",
       true,
       walletTopUp
@@ -1665,6 +1685,7 @@ function formFields(k, countPhase = "") {
     ![
       "bar",
       "contact",
+      "organization",
       "period",
       "template",
       "opening",
@@ -1741,14 +1762,15 @@ function formFields(k, countPhase = "") {
         "Organization logo (PNG, optional)",
         '<input type="file" name="logo" accept="image/png">',
       ) +
-      field("Address", "Address", "text", true) +
+      // Address and legal texts run over several lines on paper.
+      label("Address", '<textarea name="Address" rows="3" required></textarea>') +
       field("field_place", "Place before the date of letters") +
       field("field_IBAN", "Account / IBAN") +
       field("field_holder", "Account holder") +
       field("field_bank", "Bank") +
-      field("field_legal", "Approved invoice text") +
-      field("field_purpose", "Closing line of letters") +
-      field("field_donationLegal", "Approved donation text") +
+      label("Approved invoice text", '<textarea name="field_legal" rows="3"></textarea>') +
+      label("Closing line of letters", '<textarea name="field_purpose" rows="2"></textarea>') +
+      label("Approved donation text", '<textarea name="field_donationLegal" rows="3"></textarea>') +
       field("field_cardProvider", "Usual card provider");
   if (k === "contact")
     f +=
@@ -2016,7 +2038,8 @@ function formFields(k, countPhase = "") {
       '</div>' + denominationFields() + '<div class="form">';
   }
   if (edit) f += field("Note", "Reason for correction", "text", true);
-  else extra += field("Note", "Note / text snippet");
+  else if (k === "contact") f += field("Note", "Note");
+  else if (k !== "organization") extra += field("Note", "Note / text snippet");
   if (isImportedBooking(edit))
     f = sourceDetails(edit, rows()) +
       '<p class="booking-current">Current booking · ' + described(edit) + ' · ' +
@@ -2034,7 +2057,11 @@ function formFields(k, countPhase = "") {
       "</div></details>";
   return f;
 }
+// Contacts and the organization profile are no bookings: they keep a date
+// for the record, which the form does not ask for.
+const undatedKinds = new Set(["contact", "organization"]);
 function recordDateField(k, phase) {
+  if (undatedKinds.has(k)) return '<input type="hidden" name="Date" value="' + esc(defaultDay(s.event)) + '">';
   const title = k === "period" ? "Period start" : k === "price" ? "Valid from" : "Date";
   if (offlineEnabled) return field("Date", title, "date", true, today());
   const ordinary = monetary.has(k) && k !== "price" || ["count", "paper"].includes(k);
@@ -2457,6 +2484,8 @@ function records() {
       "Record handover",
     );
   }
+  if (page === "Verwaltung" && !offlineEnabled)
+    return organizationProfile(rows().find((r) => r.Kind === "organization")) + detail;
   return (
     (page === "Perioden" && !offlineEnabled
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
@@ -2493,6 +2522,41 @@ function records() {
         : table(set, editableKinds())) +
     detail +
     "</section>"
+  );
+}
+// The organization profile is one record: it is shown as the profile it is,
+// not as a list entry with a date and an amount.
+function organizationProfile(org) {
+  if (!org)
+    return panel(
+      "Organization profile",
+      "<p>No organization profile yet. It names the brigade as sender of invoices, receipts and letters.</p>",
+    );
+  const d = org.Data,
+    f = d.Fields || {};
+  const lines = (v) =>
+    String(v || "")
+      .split(/\r?\n/)
+      .filter((l) => l.trim())
+      .map((l) => own(l))
+      .join("<br>");
+  const row = (title, value, html = own(value)) =>
+    String(value || "").trim() ? "<dt>" + title + "</dt><dd>" + html + "</dd>" : "";
+  return panel(
+    "Organization profile",
+    '<dl class="profile-list">' +
+      row("Name", d.Label) +
+      row("Address", d.Address, lines(d.Address)) +
+      row("Place before the date of letters", f.place) +
+      row("Account / IBAN", f.IBAN) +
+      row("Account holder", f.holder) +
+      row("Bank", f.bank) +
+      row("Approved invoice text", f.legal, lines(f.legal)) +
+      row("Closing line of letters", f.purpose, lines(f.purpose)) +
+      row("Approved donation text", f.donationLegal, lines(f.donationLegal)) +
+      row("Usual card provider", f.cardProvider) +
+      row("Organization logo", d.File ? "1" : "", "Stored") +
+      "</dl>",
   );
 }
 // The fields scroll inside .form-body so the action bar stays reachable without covering a control.
@@ -2726,7 +2790,7 @@ function openRecord(trigger, item = null) {
           ? sourceText(trigger)
           : entryLabel(page),
     recordForm(countPhase),
-    (offlineEnabled
+    (offlineEnabled || undatedKinds.has(kind)
       ? ""
       : // A price is no booking: it belongs to the workspace it is entered in.
         '<p class="booking-target">' + (kind === "price" ? "Workspace" : "Booking destination") + " <strong>" +
@@ -2785,12 +2849,15 @@ function openRecord(trigger, item = null) {
       (r) => r.Kind === "period" && r.ID === overviewPeriod,
     );
     const fields = entryDialog.querySelector("#record").elements;
-    fields.Label.value = "Opening balance";
+    // The label is stored as written, so it takes the interface language.
+    fields.Label.value = translatedIn(interfaceLanguage(), "Opening balance");
     fields.Date.min = period?.Data.Date || s.event.Starts;
     fields.Date.max = period?.Data.To || s.event.Ends;
     fields.Date.value = fields.Date.min;
-    if (!offlineEnabled && s.event.Year && fields.Date.min === s.event.Starts)
+    if (!offlineEnabled && s.event.Year && fields.Date.min === s.event.Starts) {
       addYearCarryChoice(entryDialog.querySelector("#record"));
+      if (s.event.General && !s.event.Accounts) suggestOpeningTotal(fields);
+    }
     fields.amount.focus();
   }
   if (!item) suggestDefaults(record);
@@ -2967,6 +3034,25 @@ async function checkRecordSave(retry = false) {
   closeEditor();
   show();
   notice.textContent = "Saved. The server confirmed this entry.";
+}
+// A general cashbook kept in total mode starts from what its documented
+// accounts hold: their recorded openings are offered as the total, which is
+// saved only when the entry is saved. Nothing is derived on its own.
+async function suggestOpeningTotal(fields) {
+  const workspace = s.event;
+  let balances;
+  try {
+    balances = await api("year-balances?year=" + encodeURIComponent(workspace.Year));
+  } catch {
+    return;
+  }
+  const documented = (balances || []).filter((b) => b.Documented && b.Opening != null);
+  if (!documented.length || s?.event !== workspace || !fields.amount.isConnected || fields.amount.value) return;
+  fields.amount.value = amountInput(documented.reduce((n, b) => n + b.Opening, 0));
+  fields.amount.insertAdjacentHTML(
+    "afterend",
+    '<small class="hint">Sum of the opening balances recorded for the treasury accounts. Check it before saving.</small>',
+  );
 }
 function addYearCarryChoice(manual) {
   manual.insertAdjacentHTML(
@@ -4767,11 +4853,26 @@ function yearFields(y = {}) {
     field("Ends", "End date", "date", true, y.Ends)
   );
 }
+// A new fiscal year starts the day after the latest one ends and lasts a
+// year; its name follows from the dates, as 2027 or 2027/28.
+function nextYearDefaults() {
+  const shift = (day, years, days) => {
+    const d = new Date(day + "T00:00:00Z");
+    d.setUTCFullYear(d.getUTCFullYear() + years);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const latest = years.filter((y) => y.ID !== legacyGroup).map((y) => y.Ends).sort().at(-1);
+  const Starts = latest ? shift(latest, 0, 1) : today().slice(0, 4) + "-01-01";
+  const Ends = shift(Starts, 1, -1);
+  const Name = Starts.slice(5) === "01-01" && Ends.slice(5) === "12-31" ? Starts.slice(0, 4) : Starts.slice(0, 4) + "/" + Ends.slice(2, 4);
+  return { Name, Starts, Ends };
+}
 function yearForm() {
   return popupForm(
     "fiscal-year",
     "Create fiscal year",
-    yearFields() +
+    yearFields(nextYearDefaults()) +
       '<p class="muted">A fiscal year that starts the day after the previous one ends keeps its general cashbook as before: with or without account assignment, and with the same treasury accounts.</p>',
     "Save fiscal year",
     true,
@@ -4800,6 +4901,12 @@ function yearSetup() {
                 " – " +
                 dat(y.Ends) +
                 "</span>" +
+                // A closed year says so and leads to its closing statement.
+                (y.Closed
+                  ? '<span class="st ok">Closed</span><button type="button" class="secondary" data-year="' +
+                    esc(y.ID) +
+                    '" data-year-page="Perioden">Closing statement</button>'
+                  : "") +
                 (keepsBooks(onlineUser.role) && !y.Closed
                   ? '<button type="button" class="secondary" data-year-edit="' +
                     esc(y.ID) +
@@ -4814,6 +4921,16 @@ function yearSetup() {
       : "") +
     (!keepsBooks(onlineUser.role) && !years.length
       ? "<p>You have no assigned workspaces in a fiscal year yet.</p>"
+      : "") +
+    (keepsBooks(onlineUser.role) && !years.length
+      ? panel(
+          "First steps",
+          "<ol class=\"setup-steps\"><li>Create the fiscal year with the button above.</li>" +
+            "<li>Enter the organization profile under Administration: name, address and bank details for documents.</li>" +
+            "<li>Create the treasury accounts with their opening balances.</li>" +
+            "<li>Record the opening balance of the cashbook on the overview.</li>" +
+            "<li>Add sponsors and donors under Contacts.</li></ol>",
+        )
       : "") +
     (old.length
       ? panel(
@@ -5965,7 +6082,12 @@ let closingReload = "";
 // the previous page and a reload opens the same one.
 let restoringPlace = false;
 const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "" });
-const hashOf = (place) => "#" + [place.page, place.year, place.space].map(encodeURIComponent).join("/");
+// The address names a page in German, as the navigation does; the one page
+// with an English key gets its German name there.
+const fragmentNames = { "Wallet list": "Geldtaschenliste" };
+const fragmentPages = Object.fromEntries(Object.entries(fragmentNames).map(([key, name]) => [name, key]));
+const hashOf = (place) =>
+  "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/");
 // A page the navigation leads to and this account may open.
 const knownPage = (p) =>
   typeof p === "string" &&
@@ -5987,7 +6109,8 @@ function requestedPlace() {
       return "";
     }
   });
-  const [requested, year = "", space = ""] = parts;
+  const [named, year = "", space = ""] = parts;
+  const requested = fragmentPages[named] || named;
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
   return { page: requested, year, space };
 }
@@ -6049,6 +6172,9 @@ function show() {
       if (!host.isConnected) return;
       catalogWallets = wallets;
       host.innerHTML = walletDirectory(wallets, onlineUser.role !== "Read");
+      // Focus that a saved wallet left on the page goes back to "Create
+      // wallet", so the next one follows without a click.
+      if (document.activeElement === article) host.querySelector('[data-catalog-edit="new"]')?.focus({ preventScroll: true });
     }).catch((err) => { if (host.isConnected) host.textContent = err.message; });
     return;
   }
@@ -7531,6 +7657,12 @@ document.addEventListener("input", (e) => {
   for (const option of select.options)
     option.hidden =
       !!option.value && !option.text.toLocaleLowerCase("de").includes(query);
+  // A search that leaves a single contact chooses it.
+  const left = [...select.options].filter((option) => option.value && !option.hidden);
+  if (query && left.length === 1 && select.value !== left[0].value) {
+    select.value = left[0].value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
 });
 document.addEventListener("change", (e) => {
   if (e.target.closest(".admin-console")) return;
@@ -7718,6 +7850,7 @@ document.addEventListener("click", (e) => {
             ]),
           ) + select("Local", "Local account", []),
           "Assign",
+          button("cancel", "Cancel", true),
         ),
       );
       const f = entryDialog.querySelector("form");
@@ -7754,6 +7887,7 @@ document.addEventListener("click", (e) => {
                 label("Opening balance in EUR (optional)", '<input name="Amount" inputmode="decimal" placeholder="0,00">') +
                 '<p class="hint">The account is kept in the general cashbook of the fiscal year, with its opening balance there. An event uses it through "Use in workspace".</p>'),
           "Save",
+          button("cancel", "Cancel", true),
         ),
       );
       const f = entryDialog.querySelector("form");
@@ -7964,7 +8098,9 @@ document.addEventListener("click", (e) => {
         ? s.event.General
           ? "Journal"
           : "Veranstaltungen"
-        : "Übersicht";
+        : b.dataset.yearPage === "Perioden"
+          ? "Perioden"
+          : "Übersicht";
       show();
     });
     return;
@@ -8876,7 +9012,19 @@ window.addEventListener("popstate", (event) => {
     history.pushState(place, "", hashOf(place));
     return;
   }
-  const target = event.state;
+  // An address typed or pasted in this tab changes only the fragment: it
+  // brings no state, and the page it names is opened, in the fiscal year and
+  // workspace it names, else in the current ones.
+  let target = event.state;
+  if (!target?.page && logged && !offlineEnabled) {
+    const requested = requestedPlace();
+    if (requested)
+      target = {
+        page: requested.page,
+        year: requested.year || selectedYear || "",
+        space: requested.space || (requested.year && requested.year !== selectedYear ? "" : s?.event.ID || ""),
+      };
+  }
   if (!target?.page) {
     if (logged) history.back();
     return;
