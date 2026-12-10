@@ -51,7 +51,13 @@ func runOperatorBackup(args []string) error {
 		return (&net.Dialer{}).DialContext(ctx, "unix", "/run/bonfire-backup/worker.sock")
 	}}
 	defer transport.CloseIdleConnections()
-	answer, err := operatorRequest(transport, method, body)
+	// The health check asks every few seconds and needs one value, not the
+	// archive list that the status reads from disk.
+	path := "/"
+	if action == "ready" {
+		path = "/ready"
+	}
+	answer, err := operatorRequest(transport, method, path, body)
 	if err != nil {
 		return err
 	}
@@ -75,10 +81,10 @@ func runOperatorBackup(args []string) error {
 
 // operatorRequest sends one request to the worker's socket and returns the
 // answer, or the worker's refusal as an error.
-func operatorRequest(transport http.RoundTripper, method string, body io.Reader) ([]byte, error) {
+func operatorRequest(transport http.RoundTripper, method, path string, body io.Reader) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "http://backup/", body)
+	req, err := http.NewRequestWithContext(ctx, method, "http://backup"+path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +125,8 @@ func workerReady(status []byte) error {
 func waitForOperatorRestore(transport http.RoundTripper, job string, interval, limit time.Duration) error {
 	deadline := time.Now().Add(limit)
 	for {
-		answer, err := operatorRequest(transport, http.MethodGet, nil)
+		// Waiting for the result needs the job history, not the archives.
+		answer, err := operatorRequest(transport, http.MethodGet, "/?files=none", nil)
 		if err != nil {
 			return err
 		}

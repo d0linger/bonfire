@@ -305,11 +305,24 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	h.Due = !next.After(now)
 	return h
 }
+
+// readiness answers the health check with one value, whatever the size of
+// the archive list or the state of the storage.
+func (b *backupWorker) readiness(w http.ResponseWriter, _ *http.Request) {
+	b.mu.Lock()
+	ready := b.ready
+	b.mu.Unlock()
+	writeBackupJSON(w, map[string]bool{"ready": ready})
+}
+
 func (b *backupWorker) status(w http.ResponseWriter, r *http.Request) {
-	files, err := b.listFiles(r.Context(), "local")
-	if err != nil {
-		http.Error(w, "Could not read local backups.", 503)
-		return
+	files := []backupFile{}
+	if r.URL.Query().Get("files") != "none" {
+		var err error
+		if files, err = b.listFiles(r.Context(), "local"); err != nil {
+			http.Error(w, "Could not read local backups.", 503)
+			return
+		}
 	}
 	remoteErr := ""
 	if b.s3 != nil && r.URL.Query().Get("files") == "all" {
@@ -1059,6 +1072,7 @@ func runBackupWorker() error {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", b.status)
+	mux.HandleFunc("GET /ready", b.readiness)
 	mux.HandleFunc("POST /{$}", b.command)
 	mux.HandleFunc("GET /file", b.download)
 	mux.HandleFunc("POST /upload", b.upload)

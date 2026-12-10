@@ -41,5 +41,7 @@ jobs:
           address=$(docker compose port app 8080)
           export BONFIRE_URL="http://$address"
           node tests/browser-guards.mjs
+      # Without the .env from init.ps1, no stack started and Compose cannot
+      # read the file; the cleanup must not add a second error.
       - if: always()
-        run: docker compose down --volumes
+        run: if [ -f .env ]; then docker compose down --volumes; fi

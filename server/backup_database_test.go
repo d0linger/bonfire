@@ -119,6 +119,50 @@ func (f *transactionFixture) checkBackupDB() {
 		}
 	})
 
+	t.Run("manifest binds the sign-in pictures and the session policy from their schemas on", func(t *testing.T) {
+		// A repeatable read keeps every other table still. Temporary tables
+		// stand in for the three, without the audit trigger whose journal rows
+		// would change the hash on their own.
+		tx, err := f.owner.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		sql := `CREATE TEMP TABLE sign_in_picture_files(digest bytea, picture bytea); INSERT INTO sign_in_picture_files VALUES ('\x01','first');
+CREATE TEMP TABLE sign_in_pictures(theme text, choice text); INSERT INTO sign_in_pictures VALUES ('light','linie');
+CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_policy VALUES ('installation',30)`
+		if _, err = tx.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+		hash := func(schema int) string {
+			t.Helper()
+			m, err := stateManifest(ctx, tx, schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m.DataHash
+		}
+		for _, c := range []struct {
+			table, change string
+			since         int
+		}{
+			{"sign_in_pictures", "UPDATE sign_in_pictures SET choice='flaechig'", 57},
+			{"sign_in_picture_files", "UPDATE sign_in_picture_files SET picture='second'", 57},
+			{"session_policy", "UPDATE session_policy SET minutes=60", 58},
+		} {
+			before, earlier := hash(c.since), hash(c.since-1)
+			if _, err = tx.Exec(ctx, c.change); err != nil {
+				t.Fatal(err)
+			}
+			if hash(c.since) == before {
+				t.Fatalf("%s: a change preserved the hash under schema %d", c.table, c.since)
+			}
+			if hash(c.since-1) != earlier {
+				t.Fatalf("%s: counted under schema %d, before the table existed", c.table, c.since-1)
+			}
+		}
+	})
+
 	t.Run("failed restore probe retains original archive and last successful verification", func(t *testing.T) {
 		t.Setenv("BONFIRE_BACKUP_SCRATCH", t.TempDir())
 		last := time.Now().UTC().Add(-time.Hour)

@@ -18,6 +18,7 @@ func (a *app) registerUsers(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/users", route(a.adminUsers))
 	mux.HandleFunc("POST /api/admin/users", route(a.editAdminUser))
 	mux.HandleFunc("POST /api/password-change", route(a.changeRequiredPassword))
+	mux.HandleFunc("POST /api/admin/session-policy", route(a.changeSessionPolicy))
 }
 
 type accountSummary struct {
@@ -252,7 +253,11 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"self": self, "users": users, "events": events}, tx.Commit(ctx)
+	minutes, err := sessionMinutes(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"self": self, "users": users, "events": events, "sessionMinutes": minutes}, tx.Commit(ctx)
 }
 
 type changeAccount struct {

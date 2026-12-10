@@ -17,7 +17,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      checks: read
+      actions: read
     outputs:
       registry: ${{ steps.names.outputs.registry }}
       app: ${{ steps.app.outputs.digest }}
@@ -25,16 +25,21 @@ jobs:
       database: ${{ steps.database.outputs.digest }}
     steps:
       # The CI workflow calls this only after its required check passed. A
-      # manual run must find that check passed for the same commit.
+      # manual run must find that the CI workflow itself (test.yml, run by the
+      # push to main) passed that job for the same commit: a check of the same
+      # name from another workflow or app does not count.
       - name: Require the passed required check for this commit
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=BONFIRE%20required%20checks&filter=latest" --jq '[.check_runs[] | select(.conclusion == "success")] | length')
-          if [[ $passed -lt 1 ]]; then
-            echo "BONFIRE required checks did not pass for $GITHUB_SHA; nothing is published."
+          run_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs" \
+            -f event=push -f branch=main -f head_sha="$GITHUB_SHA" -F per_page=1 --jq '.workflow_runs[0].id // empty')
+          if [[ -z $run_id ]] || ! gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=latest&per_page=100" |
+            jq -e '[.[].jobs[] | select(.name == "BONFIRE required checks")] |
+              length == 1 and .[0].status == "completed" and .[0].conclusion == "success"' >/dev/null; then
+            echo "BONFIRE required checks did not pass in the CI run for $GITHUB_SHA; nothing is published."
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

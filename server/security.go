@@ -189,14 +189,14 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		}
 		return map[string]string{"passwordChange": token}, tx.Commit(ctx)
 	}
-	token, err = createAccountSession(ctx, tx, r, candidate)
+	token, age, err := createAccountSession(ctx, tx, r, candidate)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	setAccountSessionCookie(w, r, token)
+	setAccountSessionCookie(w, r, token, age)
 	return role, nil
 }
 
@@ -451,22 +451,24 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	case "journal":
 		// Journal writers lock the event row before allocating IDs. Within
 		// this event a later insert cannot commit ahead of an earlier writer.
-		var after int64
-		if q.After != "" {
-			after, err = strconv.ParseInt(q.After, 10, 64)
-			if err != nil || after < 0 {
-				return nil, fail("Invalid journal page.")
-			}
+		// The journal is read page by page from a cursor ("0" for the first
+		// page). A request without one would hold the whole history in memory;
+		// only a page loaded before paging existed sends it, and reloading fixes it.
+		if q.After == "" {
+			return nil, fail("Reload BONFIRE to read the journal page by page.")
+		}
+		after, err := strconv.ParseInt(q.After, 10, 64)
+		if err != nil || after < 0 {
+			return nil, fail("Invalid journal page.")
 		}
 		rows, err := tx.Query(ctx, `SELECT id::text AS id,recorded_at::text AS at,actor AS username,
 			concat(CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END,' · ',data->>'Label',' · ',(data->>'Amount'),' Cent') AS action
-			FROM journal_history j WHERE j.event=$1 AND j.id>$2 ORDER BY j.id
-			LIMIT CASE WHEN $3::boolean THEN 101 END`, d.Event, after, q.After != "")
+			FROM journal_history j WHERE j.event=$1 AND j.id>$2 ORDER BY j.id LIMIT 101`, d.Event, after)
 		if err != nil {
 			return nil, err
 		}
 		page, err := pgx.CollectRows(rows, pgx.RowToMap)
-		if q.After != "" && len(page) == 101 {
+		if len(page) == 101 {
 			page = page[:100]
 			page[99]["next"] = page[99]["id"]
 		}
