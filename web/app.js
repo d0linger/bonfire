@@ -2308,6 +2308,10 @@ function inspectBooking(trigger) {
     });
   });
   entryDialog.classList.add("detail-drawer");
+  // The details open at their top with the focus on the close button, not in
+  // the deletion's reason further down, so no phone keyboard covers them.
+  entryDialog.scrollTop = 0;
+  entryDialog.querySelector(".entry-close")?.focus({ preventScroll: true });
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
   const empty = keepsBooks(s.role) ? "Not assigned" : "No allocations in your available events.";

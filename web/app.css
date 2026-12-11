@@ -3004,8 +3004,13 @@ body.auth-screen .auth-card {
   }
   dialog.entry-modal.detail-drawer {
     width: 100%;
+    max-width: 100%;
     border: 0;
     padding: 16px;
+  }
+  /* A long label wraps in its column, so the values keep most of the width. */
+  .booking-facts {
+    grid-template-columns: fit-content(42%) minmax(0, 1fr);
   }
   /* A long title wraps beside the close button, which stays top right. */
   dialog.entry-modal .panel-head:has(> .entry-close) {
