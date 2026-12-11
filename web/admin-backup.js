@@ -69,9 +69,15 @@ export async function mountBackup(host, { api }) {
     selected,
     uploaded,
     notice = "";
-  // A dialog whose request is still running stays open on Escape and Back,
-  // so its error still has a place to appear.
+  // While a dialog's request runs, the dialog holds its buttons and stays
+  // open on Escape and Back, as the user dialog does while it saves: nothing
+  // closes or replaces it before the request's error can appear in it.
   const pending = new WeakMap();
+  function hold(owner, step) {
+    const count = (pending.get(owner) || 0) + step;
+    pending.set(owner, count);
+    for (const b of owner.querySelectorAll("button")) b.disabled = count > 0;
+  }
   host.classList.add("bk");
   function message(value) {
     notice = value;
@@ -422,8 +428,8 @@ export async function mountBackup(host, { api }) {
     const v = Object.fromEntries(new FormData(f));
     const owner = f.closest("dialog");
     const submitter = e.submitter;
-    if (submitter) submitter.disabled = true;
-    if (owner) pending.set(owner, (pending.get(owner) || 0) + 1);
+    if (owner) hold(owner, 1);
+    else if (submitter) submitter.disabled = true;
     try {
       switch (f.dataset.bkForm) {
         case "schedule":
@@ -471,12 +477,15 @@ export async function mountBackup(host, { api }) {
       }
     } catch (err) {
       if (owner && (owner !== dialog || !owner.open)) return;
-      if (dialog?.open)
-        dialog.querySelector("[role=alert]").textContent = err.message;
-      else message(err.message);
+      if (dialog?.open) {
+        // Submitted from higher up a scrolled dialog, the error scrolls into view.
+        const alert = dialog.querySelector("[role=alert]");
+        alert.textContent = err.message;
+        alert.scrollIntoView({ block: "nearest" });
+      } else message(err.message);
     } finally {
-      if (owner) pending.set(owner, pending.get(owner) - 1);
-      if (submitter) submitter.disabled = false;
+      if (owner) hold(owner, -1);
+      else if (submitter) submitter.disabled = false;
     }
   };
   host.innerHTML =
