@@ -2279,7 +2279,8 @@ function inspectBooking(trigger) {
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
     (removable
       ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
-        field("reason", "Reason", "text", true, "Entered by mistake") +
+        // The prefilled reason is stored as written, so it takes the interface language.
+        field("reason", "Reason", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
         '<div class="actions"><button class="secondary">Delete booking</button></div></form></section>'
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
