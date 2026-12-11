@@ -2908,8 +2908,16 @@ body.auth-screen .auth-card {
   .tabs button {
     padding: 6px 9px;
   }
+  /* A table wider than the screen shows a shadow at the edge it continues
+     past; the covers scroll with the content and hide the shadow at an end. */
   .list {
     max-width: 100%;
+    background:
+      linear-gradient(to right, var(--surface) 40%, transparent) left / 28px 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 40%, transparent) right / 28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, var(--list-edge), transparent) left / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--list-edge), transparent) right / 12px 100% no-repeat scroll;
+    --list-edge: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 20%));
   }
   th,
   td {
