@@ -24,14 +24,14 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: contact, Kind: "contact",
 		Data: data{Label: name, Date: day, Address: "Synthetic Lane 1\n1234 Nowhere", Fields: fields}}}})
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: contact, Base: 1, Kind: "contact",
-		Data: data{Label: name + " II", Date: day, Address: "Synthetic Lane 2\n1234 Nowhere", Fields: fields}}}})
+		Data: data{Label: name + " II", Date: day, Note: "Synthetic move", Address: "Synthetic Lane 2\n1234 Nowhere", Fields: fields}}}})
 
 	// Another contact with a revision of its own stays as it is.
 	kept := uuid()
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: kept, Kind: "contact",
 		Data: data{Label: "Synthetic Kept " + kept[:8], Date: day, Address: "Kept Lane 1", Fields: map[string]string{"birth": "1902-03-04"}}}}})
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: kept, Base: 1, Kind: "contact",
-		Data: data{Label: "Synthetic Kept " + kept[:8], Date: day, Address: "Kept Lane 2", Fields: map[string]string{"birth": "1902-03-04"}}}}})
+		Data: data{Label: "Synthetic Kept " + kept[:8], Date: day, Note: "Synthetic move", Address: "Kept Lane 2", Fields: map[string]string{"birth": "1902-03-04"}}}}})
 	keptRows := func() string {
 		return f.value(`SELECT md5((SELECT revision||data::text FROM directory WHERE id=$1)
 			||(SELECT string_agg(data::text,',' ORDER BY recorded_at,id) FROM operations WHERE target=$1))`, kept)
@@ -78,16 +78,13 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	if keptRows() != before {
 		t.Fatal("the erasure changed another contact")
 	}
-	// A form still open with the old details only adds a conflict, which a
-	// second erasure clears as well.
-	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: contact, Base: 2, Kind: "contact",
-		Data: data{Label: name + " III", Date: day, Address: "Synthetic Lane 3\n1234 Nowhere", Fields: fields}}}})
-	if got := f.value("SELECT data->>'Label' FROM directory WHERE id=$1", contact); got != "Gelöscht · "+contact[:8] {
-		t.Fatalf("a stale form restored the contact as %q", got)
+	// A form still open with the old details is refused and stores nothing.
+	if _, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: contact, Base: 2, Kind: "contact",
+		Data: data{Label: name + " III", Date: day, Note: "Synthetic stale form", Address: "Synthetic Lane 3\n1234 Nowhere", Fields: fields}}}}); err == nil {
+		t.Fatal("a stale form was accepted for an erased contact")
 	}
-	f.value("SELECT erase_contact($1)::text", contact)
 	if found := f.value("SELECT count(*)::text FROM operations WHERE strpos(data::text,'Synthetic Lane')>0"); found != "0" {
-		t.Fatalf("%s operations still hold the old address after the second erasure", found)
+		t.Fatalf("%s operations hold the old address after a stale form", found)
 	}
 	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact('no-such-contact')"); err == nil {
 		t.Fatal("an unknown contact was erased")

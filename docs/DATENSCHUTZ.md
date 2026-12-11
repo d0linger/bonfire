@@ -59,7 +59,7 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 5. Die Anwendung wieder starten: `docker start bonfire-app`.
 6. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
 
-Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, entsteht nur ein Konflikt; der Kontakt bleibt gelöscht. Den Konflikt verwerfen und die Löschung wiederholen, damit auch er keine Angaben mehr enthält.
+Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
 **Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung mit dem Akteur „Operator“, ohne Namen.
 
