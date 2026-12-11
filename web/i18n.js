@@ -171,13 +171,15 @@ let translate;
 // the statement before its first middle dot is interface wording; the rest is
 // a name or a figure and stays as written.
 // A statement after the lead that is a calendar date alone is the
-// application's, so it takes the German form as every other date does.
+// application's, so it takes the German form as every other date does; a name
+// framed by verbatim() stays as written even where it looks like a date.
 export function translateLead(translate, text) {
   const cut = text.indexOf("·");
   if (cut < 0) return translate(text);
-  const rest = unframed(text.slice(cut))
+  const rest = text
+    .slice(cut)
     .split("·")
-    .map((part) => (/^\s*\d{2}\/\d{2}\/\d{4}\s*$/.test(part) ? dated(part) : part))
+    .map((part) => (isFramed(part) ? unframed(part) : /^\s*\d{2}\/\d{2}\/\d{4}\s*$/.test(part) ? dated(part) : part))
     .join("·");
   return translate(text.slice(0, cut)) + rest;
 }

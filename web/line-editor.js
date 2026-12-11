@@ -5,6 +5,7 @@
 // syntax, sums the lines and fills the amount with the total.
 import { cents } from "./domain.js";
 import { lineCents } from "./positions.js";
+import { interfaceLanguage, translatedIn } from "./document-text.js";
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -34,7 +35,7 @@ function rowHTML(line, index) {
 
 function lineValue(row) {
   const quantity = row.querySelector('[data-line="quantity"]').value.trim();
-  const description = row.querySelector('[data-line="description"]').value.trim().replace(/\|/g, "/");
+  const description = row.querySelector('[data-line="description"]').value.trim();
   const price = row.querySelector('[data-line="price"]').value.trim();
   return { quantity, description, price };
 }
@@ -103,6 +104,10 @@ function sums(form) {
 
 function write(form) {
   const host = form.querySelector(".line-editor");
+  // The bar separates a line's parts, so a description says so at its field
+  // instead of being changed.
+  for (const input of host.querySelectorAll('[data-line="description"]'))
+    input.setCustomValidity(input.value.includes("|") ? translatedIn(interfaceLanguage(), "A description cannot contain a vertical bar (|).") : "");
   const lines = [...host.querySelectorAll("tbody tr")].map(lineValue).filter((l) => l.quantity || l.description || l.price);
   form.elements.positions.value = lines.map((l) => l.quantity + " | " + l.description + " | " + l.price).join("\n");
   const total = sums(form);

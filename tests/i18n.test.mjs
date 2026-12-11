@@ -113,6 +113,9 @@ test("a list entry marked as leading wording keeps the name after the first midd
   // A name stays as written; a date alone takes the German form, as in lists.
   assert.equal(translateLead(translate, "Expense · Save · 03/05/2026 · € 12,50"), "Ausgabe · Save · 03.05.2026 · € 12,50");
   assert.equal(translateLead(translate, "Expense · Bill 03/05/2026 · € 12,50"), "Ausgabe · Bill 03/05/2026 · € 12,50");
+  // A name that only looks like a date stays as written when it is framed.
+  assert.equal(translateLead(translate, "Wallet · " + verbatim("03/05/2026")), "Geldtasche · 03/05/2026");
+  assert.equal(translateLead(translate, "Expense · " + verbatim("03/05/2026") + " · 03/05/2026"), "Ausgabe · 03/05/2026 · 03.05.2026");
   assert.equal(translateLead(translate, "Save"), "Speichern");
   // Without the mark every statement is reworded, which is right for interface lists only.
   assert.equal(translate("Wallet · Cash"), "Geldtasche · Bar");

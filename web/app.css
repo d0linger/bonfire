@@ -1027,7 +1027,8 @@ tbody tr:last-child > * {
 /* The action column takes the width of its widest button: a row with two
    buttons stacks them instead of pushing the table wider than its card. */
 @media (min-width: 601px) {
-  .entry-list td:last-child {
+  .entry-list td:last-child,
+  .price-list td:last-child {
     width: 1%;
   }
   .entry-actions {

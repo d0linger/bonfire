@@ -1093,7 +1093,7 @@ function pricesTable(list, editable = []) {
         esc(drafts.length === 1 ? "Approve 1 draft price" : "Approve " + drafts.length + " draft prices") +
         "</button></div>"
       : "") +
-    '<div class="list entry-list"><table><thead><tr><th scope="col">Item</th><th scope="col">Product range</th><th scope="col">Unit</th><th scope="col">Variant</th><th scope="col">Valid from</th><th scope="col">Status</th><th scope="col" class="num">Price</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    '<div class="list price-list"><table><thead><tr><th scope="col">Item</th><th scope="col">Product range</th><th scope="col">Unit</th><th scope="col">Variant</th><th scope="col">Valid from</th><th scope="col">Status</th><th scope="col" class="num">Price</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     list
       .map(
         (r) =>
@@ -1820,8 +1820,9 @@ function formFields(k, countPhase = "") {
       ["wallet"],
     );
     // In an event the wallet decides which cash a booking moves, so it stays in
-    // view. A general cashbook without wallets has none to offer.
-    const noWallets = s.event.General && !rows().some((r) => r.Kind === "wallet") && !edit?.Data.Wallet;
+    // view. A general cashbook without wallets has none to offer; a count keeps
+    // the field, since its pooled form and its options rely on it.
+    const noWallets = k !== "count" && s.event.General && !rows().some((r) => r.Kind === "wallet") && !edit?.Data.Wallet;
     if (!noWallets) {
       if (simpleBooking && s.event.General) extra += wallet;
       else f += wallet;
@@ -2254,8 +2255,16 @@ function ownOpenBooking(row) {
     !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
     journalKinds.has(row.Kind) && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
     !isImportedBooking(row) && !assignmentOf(row) &&
-    !rows().some((r) => r.Kind === "original" && r.Data.Reference === row.ID)
+    !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
   );
+}
+// As the server sees it: an original document or another entry that names
+// the booking as its wallet, account, target, reference, sale or allocation.
+function refersTo(r, id) {
+  const d = r.Data || {};
+  if ([d.Bar, d.Wallet, d.Account, d.To, d.Reference, d.Subject, d.Fields?.sale].includes(id)) return true;
+  const allocations = d.Allocations;
+  return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
 }
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
@@ -5231,7 +5240,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
     i.ID,
     [
       types[i.Kind] || i.Kind,
-      i.Label,
+      verbatim(i.Label),
       dat(i.Date),
       i.Amount == null ? "" : eur(i.Amount),
     ]
@@ -6897,8 +6906,11 @@ async function submit(f) {
       const Opening = opening ? cents(opening) : null, Actual = actual ? cents(actual) : null;
       if (Opening === (b.Opening ?? null) && Actual === (b.Actual ?? null)) continue;
       await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "count", Revision: Number(row.dataset.revision), Opening, Actual });
-      // Saved: a retry after a later account failed skips this one.
-      Object.assign(b, { Opening, Actual });
+      // Saved, one version on: a retry after a later account failed skips
+      // this one, or sends its next change at the version now stored.
+      const revision = Number(row.dataset.revision) + 1;
+      row.dataset.revision = String(revision);
+      Object.assign(b, { Opening, Actual, Revision: revision });
     }
     await openBalances(null);
     return false;
