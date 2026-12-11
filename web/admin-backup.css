@@ -136,6 +136,17 @@
     border-width: 1px 0 0;
     border-radius: 14px 14px 0 0;
     box-sizing: border-box;
+    /* A field the focus moves to scrolls into view above the button. */
+    scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+  /* A form's button stays in reach at the bottom of the sheet while the
+     fields scroll under it, as in the app's other dialogs. */
+  .bk-dialog form > button:last-child {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    flex: 1 1 100%;
+    box-shadow: 0 0 0 12px var(--surface);
   }
   .bk-dialog .bk-heading {
     flex-wrap: nowrap;
