@@ -149,3 +149,16 @@
     flex: none;
   }
 }
+/* Below 300 pixels, as on a phone zoomed to twice the size, a setting's value
+   takes the line below its name. */
+@media (max-width: 299px) {
+  .bk dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+  .bk dd {
+    justify-self: start;
+    margin: 0 0 0.4rem;
+    text-align: left;
+  }
+}

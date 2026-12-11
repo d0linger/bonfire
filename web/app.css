@@ -3227,9 +3227,10 @@ body.auth-screen .auth-card {
     color: var(--muted);
     font-size: 12.5px;
   }
-  /* The date heading stays in view: it is the journal's only sort control. */
+  /* The date heading stays in view: it is the journal's only sort control.
+     The other headings, hidden, stay inside the list's scrolling area. */
   .journal thead {
-    position: static;
+    position: relative;
     display: block;
     width: auto;
     height: auto;
@@ -3373,6 +3374,33 @@ body.auth-screen .auth-card {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+/* Below 300 pixels, as on a phone zoomed to twice the size, the quick
+   navigation's icons shrink so that the bar fits the width, a balance's amount
+   may take a line of its own and a long word in a button is hyphenated. */
+@media (max-width: 299px) {
+  .balance-row {
+    flex-wrap: wrap;
+  }
+  #content button {
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  #tabbar button {
+    flex: 1 1 0;
+    padding: 0;
+  }
+  .tab-icon {
+    width: 32px;
+  }
+  #tabbar .tab-record {
+    flex-basis: 48px;
+  }
+  .tab-record .tab-icon {
+    width: 44px;
+    height: 44px;
+    margin-top: -18px;
   }
 }
 /* On a phone or touch screen the small text targets are 44 pixels tall, so a
