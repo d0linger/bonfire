@@ -78,7 +78,11 @@ try {
   await dialog.getByText(/Suggested opening float:.*25,00.*actually counted/).waitFor();
   await dialog.locator('[name="field_countMode"]').selectOption("amount");
   assert.equal(await dialog.locator('[name="amount"]').inputValue(), "");
+  // A changed entry asks before it is discarded; a second Escape discards it.
   await page.keyboard.press("Escape");
+  await dialog.locator(".discard-check").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(entriesByID((await eventState()).entries), entriesByID(afterAssignment), "viewing a float suggestion must not change the ledger");
   const walletIDs = assigned.map(row => row.ID).sort();
   for (const mode of ["opening", "topup"]) {

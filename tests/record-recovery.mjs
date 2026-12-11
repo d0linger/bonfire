@@ -104,7 +104,11 @@ try {
   const first = desktop.getByRole("row").filter({has:cell(label)}).first();
   const id = await first.locator("[data-edit]").getAttribute("data-edit");
   for (const [page,newName] of [[desktop,firstCorrection],[mobile,secondCorrection]]) {
-    await page.locator('[data-edit="' + id + '"]').click();
+    // On a phone a booking's buttons are in the details its name opens.
+    if (page === mobile) {
+      await page.getByRole("row").filter({has:page.getByRole("cell",{name:label,exact:true})}).first().locator(".booking-description").click();
+      await page.locator('#entry-dialog [data-edit="' + id + '"]').click();
+    } else await page.locator('[data-edit="' + id + '"]').click();
     await page.getByLabel("Reason for correction").fill("Synthetic correction");
     await page.locator("#record [name=Label]").fill(newName);
   }
