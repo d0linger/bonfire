@@ -3036,6 +3036,8 @@ body.auth-screen .auth-card {
      buttons share one row; a long label wraps inside its button. */
   dialog.entry-modal:not(.detail-drawer):has(form > .actions:last-child) {
     padding-bottom: 0;
+    /* A field the focus moves to scrolls into view above the button row. */
+    scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   }
   dialog.entry-modal:not(.detail-drawer) form > .actions:last-child {
     position: sticky;
