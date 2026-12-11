@@ -69,6 +69,9 @@ export async function mountBackup(host, { api }) {
     selected,
     uploaded,
     notice = "";
+  // A dialog whose request is still running stays open on Escape and Back,
+  // so its error still has a place to appear.
+  const pending = new WeakMap();
   host.classList.add("bk");
   function message(value) {
     notice = value;
@@ -300,6 +303,9 @@ export async function mountBackup(host, { api }) {
     host.append(dialog);
     const current = dialog;
     current.addEventListener("close", () => current.remove(), { once: true });
+    current.addEventListener("cancel", (e) => {
+      if (pending.get(current)) e.preventDefault();
+    });
     dialog.showModal();
   }
   function restoreDialog() {
@@ -417,6 +423,7 @@ export async function mountBackup(host, { api }) {
     const owner = f.closest("dialog");
     const submitter = e.submitter;
     if (submitter) submitter.disabled = true;
+    if (owner) pending.set(owner, (pending.get(owner) || 0) + 1);
     try {
       switch (f.dataset.bkForm) {
         case "schedule":
@@ -468,6 +475,7 @@ export async function mountBackup(host, { api }) {
         dialog.querySelector("[role=alert]").textContent = err.message;
       else message(err.message);
     } finally {
+      if (owner) pending.set(owner, pending.get(owner) - 1);
       if (submitter) submitter.disabled = false;
     }
   };
