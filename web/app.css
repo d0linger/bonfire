@@ -3016,9 +3016,14 @@ body.auth-screen .auth-card {
     border: 0;
     padding: 16px;
   }
-  /* A long label wraps in its column, so the values keep most of the width. */
+  /* A long label wraps in its column, so the values keep most of the width;
+     a word longer than the column is hyphenated inside it. */
   .booking-facts {
     grid-template-columns: fit-content(42%) minmax(0, 1fr);
+  }
+  .booking-facts dt {
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
   /* A long title wraps beside the close button, which stays top right. */
   dialog.entry-modal .panel-head:has(> .entry-close) {
