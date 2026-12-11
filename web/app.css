@@ -287,6 +287,13 @@ input[type="radio"] {
   min-height: auto;
   accent-color: var(--brand);
 }
+/* A label that starts with a checkbox or radio reads as one row: the box,
+   then its text. Labels with a class of their own keep their layout. */
+label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 input:user-invalid,
 select:user-invalid,
 textarea:user-invalid {
@@ -2437,8 +2444,9 @@ dialog.entry-modal > #record {
 #record > .actions {
   margin-top: 0;
 }
-/* A short screen has no room for a fixed title and action bar: the whole dialog scrolls instead. */
-@media (max-height: 520px) {
+/* A short screen, or one narrower than 300 pixels as when zoomed to twice the
+   size, has no room for a fixed title and action bar: the whole dialog scrolls instead. */
+@media (max-height: 520px), (max-width: 299px) {
   dialog.entry-modal[open]:has(#record:not([hidden])) {
     display: block;
     overflow: auto;
@@ -2901,8 +2909,16 @@ body.auth-screen .auth-card {
   .tabs button {
     padding: 6px 9px;
   }
+  /* A table wider than the screen shows a shadow at the edge it continues
+     past; the covers scroll with the content and hide the shadow at an end. */
   .list {
     max-width: 100%;
+    background:
+      linear-gradient(to right, var(--surface) 40%, transparent) left / 28px 100% no-repeat local,
+      linear-gradient(to left, var(--surface) 40%, transparent) right / 28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, var(--list-edge), transparent) left / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--list-edge), transparent) right / 12px 100% no-repeat scroll;
+    --list-edge: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 20%));
   }
   th,
   td {
@@ -2997,8 +3013,63 @@ body.auth-screen .auth-card {
   }
   dialog.entry-modal.detail-drawer {
     width: 100%;
+    max-width: 100%;
     border: 0;
     padding: 16px;
+  }
+  /* A long label wraps in its column, so the values keep most of the width;
+     a word longer than the column is hyphenated inside it. */
+  .booking-facts {
+    grid-template-columns: fit-content(42%) minmax(0, 1fr);
+  }
+  .booking-facts dt {
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  /* A long title wraps beside the close button, which stays top right. */
+  dialog.entry-modal .panel-head:has(> .entry-close) {
+    flex-wrap: nowrap;
+  }
+  dialog.entry-modal .panel-head:has(> .entry-close) > h2 {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  dialog.entry-modal .entry-close {
+    flex: none;
+  }
+  /* A dialog's buttons stay in reach: the last button row of its form sticks
+     to the bottom edge of the sheet while the fields scroll under it. The
+     buttons share one row; a long label wraps inside its button. */
+  dialog.entry-modal:not(.detail-drawer):has(form > .actions:last-child) {
+    padding-bottom: 0;
+    /* A field the focus moves to scrolls into view above the button row. */
+    scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-wrap: nowrap;
+    padding-block: 8px max(12px, env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+  }
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
+    min-width: 0;
+    text-align: center;
+  }
+  dialog.entry-modal:not(.detail-drawer) > :is(.entry-status, .entry-error):not(:empty) {
+    margin-bottom: 12px;
+  }
+  /* Content after the form, such as a deletion section, keeps the sheet's
+     bottom spacing. */
+  dialog.entry-modal:not(.detail-drawer):has(form > .actions:last-child) > form ~ :has(+ .entry-status) {
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  }
+  /* The booking target takes one compact line, so the fields keep room. */
+  .entry-modal .booking-target {
+    display: block;
+    margin-bottom: 8px;
+    padding: 4px 10px;
   }
 }
 .phone-actions {
@@ -3177,9 +3248,11 @@ body.auth-screen .auth-card {
     color: var(--muted);
     font-size: 12.5px;
   }
-  /* The date heading stays in view: it is the journal's only sort control. */
+  /* The date heading stays visible, as the journal's only sort control, and
+     scrolls with the rows. It anchors the other headings, hidden, inside the
+     list's scrolling area. */
   .journal thead {
-    position: static;
+    position: relative;
     display: block;
     width: auto;
     height: auto;
@@ -3325,6 +3398,43 @@ body.auth-screen .auth-card {
     clip-path: inset(50%);
   }
 }
+/* Below 300 pixels, as on a phone zoomed to twice the size, the quick
+   navigation's icons shrink so that the bar fits the width, a balance's amount
+   may take a line of its own and a long word in a button, also in a dialog,
+   is hyphenated. */
+@media (max-width: 299px) {
+  .balance-row {
+    flex-wrap: wrap;
+  }
+  :is(#content, dialog) button {
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  /* A dialog's buttons wrap at the end of its form instead of sticking in a
+     row too narrow for their words. */
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child {
+    position: static;
+    flex-wrap: wrap;
+  }
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
+    flex: 1 1 auto;
+  }
+  #tabbar button {
+    flex: 1 1 0;
+    padding: 0;
+  }
+  .tab-icon {
+    width: 32px;
+  }
+  #tabbar .tab-record {
+    flex-basis: 48px;
+  }
+  .tab-record .tab-icon {
+    width: 44px;
+    height: 44px;
+    margin-top: -18px;
+  }
+}
 /* On a phone or touch screen the small text targets are 44 pixels tall, so a
    finger finds them: booking texts, filters and their chips, the sort buttons
    and the note that the opening balance is missing. */
@@ -3356,6 +3466,25 @@ body.auth-screen .auth-card {
     min-height: 44px;
     padding-block: 12px;
     box-sizing: border-box;
+  }
+  /* The other toggles, a checkbox's row, an event's name, the link to a
+     closing check and the audit log's entries are as tall as a finger. */
+  :is(main, dialog) summary {
+    min-height: 44px;
+    align-content: center;
+  }
+  label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)),
+  .event-name,
+  #closing-checks li .actions > a {
+    min-height: 44px;
+  }
+  #closing-checks li .actions > a {
+    display: inline-flex;
+    align-items: center;
+  }
+  /* Rows of 44 pixels need no gap between them. */
+  .opening-method {
+    row-gap: 0;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

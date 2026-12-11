@@ -69,6 +69,18 @@ export async function mountBackup(host, { api }) {
     selected,
     uploaded,
     notice = "";
+  // While a dialog's request runs, its other buttons wait and Escape and Back
+  // leave it open, as the user dialog does while it saves, so no second
+  // request starts in it and nothing replaces it. Close stays the deliberate
+  // way out, also from a request that stalls; an error that arrives after it
+  // shows on the page.
+  const pending = new WeakMap();
+  function hold(owner, step) {
+    const count = (pending.get(owner) || 0) + step;
+    pending.set(owner, count);
+    for (const b of owner.querySelectorAll('button:not([data-backup="cancel"])'))
+      b.disabled = count > 0;
+  }
   host.classList.add("bk");
   function message(value) {
     notice = value;
@@ -300,6 +312,9 @@ export async function mountBackup(host, { api }) {
     host.append(dialog);
     const current = dialog;
     current.addEventListener("close", () => current.remove(), { once: true });
+    current.addEventListener("cancel", (e) => {
+      if (pending.get(current)) e.preventDefault();
+    });
     dialog.showModal();
   }
   function restoreDialog() {
@@ -416,7 +431,8 @@ export async function mountBackup(host, { api }) {
     const v = Object.fromEntries(new FormData(f));
     const owner = f.closest("dialog");
     const submitter = e.submitter;
-    if (submitter) submitter.disabled = true;
+    if (owner) hold(owner, 1);
+    else if (submitter) submitter.disabled = true;
     try {
       switch (f.dataset.bkForm) {
         case "schedule":
@@ -463,12 +479,15 @@ export async function mountBackup(host, { api }) {
           break;
       }
     } catch (err) {
-      if (owner && (owner !== dialog || !owner.open)) return;
-      if (dialog?.open)
-        dialog.querySelector("[role=alert]").textContent = err.message;
-      else message(err.message);
+      if (owner && owner === dialog && owner.open) {
+        // Submitted from higher up a scrolled dialog, the error scrolls into view.
+        const alert = owner.querySelector("[role=alert]");
+        alert.textContent = err.message;
+        alert.scrollIntoView({ block: "nearest" });
+      } else message(err.message);
     } finally {
-      if (submitter) submitter.disabled = false;
+      if (owner) hold(owner, -1);
+      else if (submitter) submitter.disabled = false;
     }
   };
   host.innerHTML =
