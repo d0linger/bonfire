@@ -152,9 +152,12 @@
     flex-wrap: nowrap;
     align-items: flex-start;
   }
+  /* A title word longer than the room beside Close is hyphenated. */
   .bk-dialog .bk-heading h2 {
     flex: 1 1 auto;
     min-width: 0;
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
   .bk-dialog .bk-heading > button {
     flex: none;
