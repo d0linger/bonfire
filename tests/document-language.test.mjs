@@ -58,12 +58,12 @@ test("documents built in German read German and write dates as 13.06.2042", () =
   assert.ok(closing.after.includes("Unabhängige Prüfung: nicht erfasst"));
   assert.ok(closing.after.includes("Vorläufige Aufstellung"));
   const journal = inLanguage("de", () => tablesFor(10, { event: "Practice event" }, records, "", opts));
-  assert.deepEqual(journal.blocks[0].headers, ["Datum", "Art", "Bezeichnung", "Zahlweg", "Betrag"]);
+  assert.deepEqual(journal.blocks[0].headers, ["Nr.", "Datum", "Art", "Bezeichnung", "Zahlweg", "Betrag"]);
   const [first] = journal.blocks[0].rows;
-  assert.equal(first[0], "13.06.2042");
-  assert.equal(first[2], "Ticket sales", "a booking's own label stays as written");
+  assert.equal(first[1], "13.06.2042");
+  assert.equal(first[3], "Ticket sales", "a booking's own label stays as written");
   // The register signs what leaves the cashbook.
-  const amounts = Object.fromEntries(journal.blocks[0].rows.map((r) => [r[2], r[4]]));
+  const amounts = Object.fromEntries(journal.blocks[0].rows.map((r) => [r[3], r[5]]));
   assert.match(amounts.Cups, /^−.*12,00/);
   assert.match(amounts["Ticket sales"], /^[^−].*50,00/);
   const english = /\b(Not assigned to a bar|Result after paid costs|Whole event|Receipts|Costs|Balance|Expected|Provisional|Independent review|Outstanding)\b/;
@@ -118,8 +118,11 @@ test("English documents keep their wording and ISO dates", () => {
   assert.equal(documentDate(confirmed, "en"), day);
   const records = [row("income", { Date: day, Label: "Ticket sales", Amount: 5000 }, "in-1")];
   const journal = tablesFor(10, { event: "Practice event" }, records, "", { starts: day, ends: day });
-  assert.equal(journal.blocks[0].rows[0][0], day);
-  assert.deepEqual(journal.blocks[0].headers, ["Date", "Type", "Description", "Payment method", "Amount"]);
+  assert.equal(journal.blocks[0].rows[0][1], day);
+  assert.deepEqual(journal.blocks[0].headers, ["No.", "Date", "Type", "Description", "Payment method", "Amount"]);
+  // The register ends with its totals, the amounts right-aligned.
+  assert.deepEqual(journal.blocks[1].rows.map((r) => r[0]), ["Income", "Expenses", "Income less expenses"]);
+  assert.equal(journal.blocks[0].align.at(-1), "right");
 });
 
 test("a built-in heading and a replacement note follow the document's language", () => {

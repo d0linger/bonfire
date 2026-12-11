@@ -170,9 +170,26 @@ let translate;
 // A list entry such as "Wallet · Nord" says with data-wording="lead" that only
 // the statement before its first middle dot is interface wording; the rest is
 // a name or a figure and stays as written.
+// A statement after the lead that is a calendar date alone is the
+// application's, so it takes the German form as every other date does; a name
+// framed by verbatim() stays as written even where it looks like a date.
 export function translateLead(translate, text) {
   const cut = text.indexOf("·");
-  return cut < 0 ? translate(text) : translate(text.slice(0, cut)) + unframed(text.slice(cut));
+  if (cut < 0) return translate(text);
+  // Framed names are kept whole, middle dots of their own included.
+  const rest = text
+    .slice(cut)
+    .split(/(\u2062[^\u2062\u2063]*\u2063)/)
+    .map((piece) =>
+      isFramed(piece)
+        ? unframed(piece)
+        : piece
+            .split("·")
+            .map((part) => (/^\s*\d{2}\/\d{2}\/\d{4}\s*$/.test(part) ? dated(part) : part))
+            .join("·"),
+    )
+    .join("");
+  return translate(text.slice(0, cut)) + rest;
 }
 
 function renderText(node) {
@@ -253,6 +270,39 @@ function storedLanguage() {
   }
 }
 
+// The page arrives in German, so a reader and a screen reader get German from
+// the first byte. Its wording is taken back to the English it was built from,
+// so English can still be chosen. Only the markup present at start passes
+// here; everything the application writes later is English at the source.
+export function markupSource(text, dictionary = german) {
+  const back = new Map();
+  for (const [source, target] of Object.entries(dictionary)) back.set(target, back.has(target) ? null : source);
+  const [, lead, body, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
+  const parts = body.split(" · ").map((part) => back.get(part) ?? part);
+  const source = lead + parts.join(" · ") + trail;
+  return source === text ? null : source;
+}
+function adoptMarkup(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (candidate) =>
+      candidate.nodeType === Node.ELEMENT_NODE && candidate.matches(untranslated)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+  });
+  for (let current = root; current; current = walker.nextNode()) {
+    if (current.nodeType === Node.TEXT_NODE) {
+      const source = markupSource(current.data);
+      if (source) texts.set(current, { source, shown: current.data });
+      continue;
+    }
+    for (const name of readable) {
+      const value = current.getAttribute(name);
+      const source = value && markupSource(value);
+      if (source) attributes.set(current, new Map([...(attributes.get(current) || []), [name, { source, shown: value }]]));
+    }
+  }
+}
+
 // Shows the interface in the stored language, German by default, and keeps
 // later renders in that language. Returns the active language code.
 export function startLanguage() {
@@ -275,6 +325,7 @@ export function startLanguage() {
     renderTree(root);
   }
 
+  adoptMarkup(root);
   new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       if (mutation.type === "characterData") renderTree(mutation.target);

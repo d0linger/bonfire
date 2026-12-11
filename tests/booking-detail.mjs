@@ -186,7 +186,7 @@ try {
       await call(path,{Ops:[later]});
       const [download] = await Promise.all([page.waitForEvent("download",{timeout:60000}), exportPackage.click()]);
       const files = unzipSync(await readFile(await download.path()));
-      assert.ok(strFromU8(files["Journal.csv"]).includes(later.Data.Label));
+      assert.ok(strFromU8(files["technisch/Journal.csv"]).includes(later.Data.Label));
       const manifest = JSON.parse(strFromU8(files["manifest.json"]));
       assert.equal(manifest.workspace.id,ledger.ID);
       assert.ok(!Number.isNaN(Date.parse(manifest.stand)));

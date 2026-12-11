@@ -333,3 +333,43 @@ func TestSessionRenewal(t *testing.T) {
 		t.Fatalf("an ended session was renewed: %v", err)
 	}
 }
+
+// A booking of one's own in the open cashbook is corrected without a typed
+// reason under the same limit as its deletion; the history keeps both
+// versions under a fixed note. Once another entry refers to it, a correction
+// needs a reason again.
+func TestOwnBookingCorrectionWithoutReason(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	y, err := f.request(t.Context(), a.years, "/api/years", fiscalYear{Name: "Own correction year", Starts: "2326-02-01", Ends: "2326-02-28"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", y.(fiscalYear).ID)
+	post := func(ops ...op) error {
+		_, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+ledger, request{Ops: ops})
+		return err
+	}
+	day := "2326-02-10"
+	if err := post(op{ID: uuid(), Target: "own", Kind: "income", Data: data{Label: "Synthetic sale", Date: day, Amount: amount(1200)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := post(op{ID: uuid(), Base: 1, Target: "own", Kind: "income", Data: data{Label: "Synthetic sale", Date: day, Amount: amount(1250)}}); err != nil {
+		t.Fatal("a correction of an own open booking without a reason:", err)
+	}
+	if got := f.value("SELECT data->>'Note' || ' ' || (data->>'Amount') FROM entries WHERE event=$1 AND id='own'", ledger); got != ownCorrectionNote+" 1250" {
+		t.Fatalf("corrected booking stored as %q", got)
+	}
+	if got := f.value("SELECT count(*)::text FROM journal_history WHERE event=$1 AND target='own'", ledger); got == "0" {
+		t.Fatal("the earlier version was not kept")
+	}
+	if err := post(op{ID: uuid(), Target: "back", Kind: "refund", Data: data{Label: "Synthetic refund", Date: day, Amount: amount(100), Reference: "own"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := post(op{ID: uuid(), Base: 2, Target: "own", Kind: "income", Data: data{Label: "Synthetic sale", Date: day, Amount: amount(1300)}}); err == nil {
+		t.Fatal("a booking another entry refers to was corrected without a reason")
+	}
+	if err := post(op{ID: uuid(), Base: 2, Target: "own", Kind: "income", Data: data{Label: "Synthetic sale", Date: day, Amount: amount(1300), Note: "Synthetic reason"}}); err != nil {
+		t.Fatal("a correction with a reason:", err)
+	}
+}

@@ -305,11 +305,13 @@ try {
   await page.reload();
   await go("Cashbook");
   await page.getByRole("cell", { name: booking, exact: true }).waitFor();
+  // On a phone a booking's buttons are in the details its name opens.
   await page
     .getByRole("row")
     .filter({ hasText: booking })
-    .getByRole("button", { name: "Edit" })
+    .getByRole("button", { name: booking })
     .click();
+  await page.locator("#entry-dialog").getByRole("button", { name: "Edit", exact: true }).click();
   assert.ok(await editor.getByLabel("Reason for correction").isVisible());
   await details.click();
   assert.equal(

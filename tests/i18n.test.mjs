@@ -16,6 +16,12 @@ const internal = JSON.parse(await read("../ops/i18n-internal.json"));
 const translate = createTranslator(german);
 const values = (text) => text.split("{}").length - 1;
 
+// UTF-8 read as a Windows code page turns "ä" into "Ã¤"; no wording has that.
+test("the German wordings are valid UTF-8 text", () => {
+  const broken = Object.entries(german).filter(([en, de]) => /Ã|Â|â€/.test(en + de));
+  assert.deepEqual(broken, []);
+});
+
 test("every interface text has a German wording or is listed as internal", async () => {
   const texts = await catalogue();
   assert.ok(texts.size > 1500, "The catalogue lost most of the interface texts.");
@@ -104,7 +110,13 @@ test("names and descriptions are marked by where they come from, not by what the
 
 test("a list entry marked as leading wording keeps the name after the first middle dot", () => {
   assert.equal(translateLead(translate, "Wallet · Cash"), "Geldtasche · Cash");
-  assert.equal(translateLead(translate, "Expense · Save · 03/05/2026 · € 12,50"), "Ausgabe · Save · 03/05/2026 · € 12,50");
+  // A name stays as written; a date alone takes the German form, as in lists.
+  assert.equal(translateLead(translate, "Expense · Save · 03/05/2026 · € 12,50"), "Ausgabe · Save · 03.05.2026 · € 12,50");
+  assert.equal(translateLead(translate, "Expense · Bill 03/05/2026 · € 12,50"), "Ausgabe · Bill 03/05/2026 · € 12,50");
+  // A name that only looks like a date stays as written when it is framed.
+  assert.equal(translateLead(translate, "Wallet · " + verbatim("03/05/2026")), "Geldtasche · 03/05/2026");
+  assert.equal(translateLead(translate, "Expense · " + verbatim("03/05/2026") + " · 03/05/2026"), "Ausgabe · 03/05/2026 · 03.05.2026");
+  assert.equal(translateLead(translate, "Wallet · " + verbatim("North · 03/05/2026 · Till")), "Geldtasche · North · 03/05/2026 · Till");
   assert.equal(translateLead(translate, "Save"), "Speichern");
   // Without the mark every statement is reworded, which is right for interface lists only.
   assert.equal(translate("Wallet · Cash"), "Geldtasche · Bar");
@@ -234,4 +246,12 @@ test("the text read back from the page drops name frames unless they are asked f
   assert.equal(sourceText(text), "Move to Cash");
   assert.equal(sourceText(element), "Move to Cash now");
   assert.equal(sourceText(element, true), "Move to " + verbatim("Cash") + " now");
+});
+
+test("the German page is read back to the English it was built from", async () => {
+  const { markupSource } = await import("../web/i18n.js");
+  assert.equal(markupSource("\n  Zum Inhalt springen\n"), "\n  Skip to content\n");
+  assert.equal(markupSource("BONFIRE · Feuerwehrfinanzen"), "BONFIRE · Fire Brigade Finance");
+  assert.equal(markupSource("Übersicht"), "Overview");
+  assert.equal(markupSource("BONFIRE"), null);
 });

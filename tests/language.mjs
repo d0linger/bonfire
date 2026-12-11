@@ -147,7 +147,7 @@ try {
   assert.ok((await dialog.locator("[name=type] option").allInnerTexts()).includes("Ausgabe"));
   // The headings of the option groups are attributes and follow the language as well.
   assert.deepEqual(await dialog.locator("[name=type] optgroup").evaluateAll((groups) => groups.map((g) => g.label)),
-    ["Alltag", "Sponsoring und Rechnungen", "Bei Veranstaltungen", "Sonderfälle"]);
+    ["Am häufigsten", "Alltag", "Bei Veranstaltungen", "Sonderfälle"]);
   assert.equal(await dialog.locator('[name=type] option[value="income"]').innerText(), "Einnahme");
   // The destination names the fiscal year inside a sentence; the name stays, the wording follows.
   assert.match(await dialog.locator(".booking-target").innerText(), /Allgemeines Kassenbuch · Geschäftsjahr Language exercise/);

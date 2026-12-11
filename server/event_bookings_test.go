@@ -175,6 +175,10 @@ func TestEventBookingAssignments(t *testing.T) {
 	refused(a.saveEventBookings, path, end, problem{403, "Only an administrator can change assignments in a closed fiscal year."})
 	f.cookie = admin
 	call(a.saveEventBookings, path, end)
+	// The change in the closed year is marked as such in the audit trail.
+	if got := f.value("SELECT count(*)::text FROM audit WHERE event=$1 AND action LIKE 'Veranstaltung zugeordnet im abgeschlossenen Geschäftsjahr · %'", late.ID); got != "1" {
+		t.Fatalf("audit rows marking the closed year: %s", got)
+	}
 	accepted := end
 	accepted.Entries = append([]eventBookingTarget(nil), end.Entries...)
 	if got := totals(late.ID) + " / " + totals(spring); got != "50000 0 / 0 0" {

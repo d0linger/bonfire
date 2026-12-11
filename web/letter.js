@@ -77,15 +77,25 @@ export function letterTables(index, s, rows, subject, opts = {}) {
       : (bill.Lines?.length
           ? bill.Lines
           : [{ Description: bill.Label || v.Label, UnitCents: amount, QuantityMilli: 1000 }]
-        ).map((l) => [quantity(l.QuantityMilli), l.Description || "", euro(lineCents(l))]);
-  const event = opts.general ? "" : opts.workspaceName || "";
+        ).map((l) => [
+          quantity(l.QuantityMilli),
+          // Several of a kind name their unit price, as an invoice lists it.
+          (l.Description || "") + (bill.Lines?.length && l.QuantityMilli !== 1000 ? " · je " + euro(l.UnitCents) : ""),
+          euro(lineCents(l)),
+        ]);
+  // A claim in the cashbook may name the event it belongs to.
+  const event = opts.general ? String(bill.Fields?.event || "").trim() : opts.workspaceName || "";
+  // An outgoing invoice for goods or services is no thanks for support.
+  const invoice = index !== 12 && bill.Fields?.claimType === "invoice";
   const intro =
     s.note ||
     (index === 12
       ? "Wir bedanken uns für die großzügige Spende" +
         (event ? " für unsere Veranstaltung „" + event + "“:" : ":")
-      : "Wir bedanken uns für die großzügige Unterstützung" +
-        (event ? " unserer Veranstaltung „" + event + "“:" : ":"));
+      : invoice
+        ? "Wir stellen Ihnen folgende Leistungen in Rechnung" + (event ? " (Veranstaltung „" + event + "“):" : ":")
+        : "Wir bedanken uns für die großzügige Unterstützung" +
+          (event ? " unserer Veranstaltung „" + event + "“:" : ":"));
   // Each closing paragraph follows as many empty lines as its gap says.
   const closing = [];
   // How the money came: in cash, by transfer, or otherwise.
@@ -101,10 +111,7 @@ export function letterTables(index, s, rows, subject, opts = {}) {
             : "Betrag " + received
           : "Teilbetrag von " + euro(v.Amount) + " am " + germanDate(v.Date) + " " + received,
     });
-  // A cash receipt names the wallet that took the money; a payment kept in no
-  // wallet leaves the line out.
-  const wallet = index === 1 && rows.find((r) => r.Kind === "wallet" && r.ID === v.Wallet)?.Data.Label;
-  if (wallet) closing.push({ gap: 0, text: "Geldtasche: " + wallet });
+  // Which wallet took the money is an internal detail, not for the customer.
   if (index === 1 && amount > paid)
     closing.push({ gap: 0, text: "Offener Betrag: " + euro(amount - paid) });
   if (index === 12 && v.Date && v.Date !== s.date)
@@ -133,6 +140,8 @@ export function letterTables(index, s, rows, subject, opts = {}) {
       f.bank && { text: f.bank },
       // As in the originals: the label bold, the number plain.
       f.IBAN && { runs: [{ text: "IBAN", bold: true }, { text: ": " + f.IBAN }] },
+      // Without bank details the request stays, with a mark where they belong.
+      !f.IBAN && { text: "[Bankverbindung fehlt: im Organisationsprofil ergänzen]" },
       s.context?.["payment.reference"] && { text: "Verwendungszweck: " + s.context["payment.reference"] },
       bill.Fields?.due && { text: "Zahlbar bis " + germanDate(bill.Fields.due) },
     ]
@@ -161,7 +170,8 @@ export function letterTables(index, s, rows, subject, opts = {}) {
     total: euro(amount),
     closing,
     after: [],
-    purpose: s.footer || f.purpose || "",
+    // The purpose of the proceeds belongs to support, not to an invoice.
+    purpose: s.footer || (invoice ? "" : f.purpose || ""),
   };
 }
 
@@ -241,6 +251,7 @@ export function headingFits(title, mark, font, fonts) {
 export async function renderLetter(s, fonts) {
   const spec = s.tables,
     { pdf, face } = letterDocument(s.font, fonts);
+  pdf.setProperties({ title: s.title || "" });
   const word = [];
   const limit = page.height - page.bottom;
   const height = (size) => size * face.line * PT;

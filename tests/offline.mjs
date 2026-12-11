@@ -733,12 +733,13 @@ try {
   assert.equal(manifest.konflikte, 0);
   assert.equal(manifest.ausstehend, 0);
   for (const f of [
-    "Review-report.pdf",
-    "Review-report.docx",
-    "Document-register.pdf",
-    "Document-register.docx",
+    "Prüfbericht.pdf",
+    "Prüfbericht.docx",
+    "Belegverzeichnis.pdf",
+    "Belegverzeichnis.docx",
+    "Kassenbuch.csv",
     "Journal.xlsx",
-    "Journal.csv",
+    "technisch/Journal.csv",
   ])
     assert.ok(contents[f]?.length, f);
   await writeFile("test-results/gesamtfall-pruefpaket.zip", archive);

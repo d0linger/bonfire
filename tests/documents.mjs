@@ -273,7 +273,7 @@ try {
       runs,
       rejected,
       manifest: JSON.parse(b.strFromU8(zip["manifest.json"])),
-      report: !!zip["Review-report.pdf"],
+      report: !!zip["Prüfbericht.pdf"],
     };
   });
   const expected = [
@@ -322,7 +322,7 @@ try {
     { id: "fehlende-kopie", format: "PDF" },
     { id: "fehlende-kopie", format: "DOCX" },
   ]);
-  assert.ok(result.manifest.fehlendeBerichte.includes("Document-register.pdf"));
+  assert.ok(result.manifest.fehlendeBerichte.includes("Belegverzeichnis.pdf"));
   console.log(
     "PASS: typed XLSX/quoted CSV roundtrip, duplicate review, manual source year, formula versus cached sum, blocked D8, split Word tokens and evidence package",
   );

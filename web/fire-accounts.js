@@ -5,12 +5,15 @@ import { eur, types } from "./domain.js";
 export function fireDirectory(catalog, spaces, years) {
   return (
     '<div class="page-head"><h1>Treasury accounts</h1><button type="button" data-master-edit="new">Create account</button></div>' +
+    (catalog.accounts.length
+      ? ""
+      : '<p class="empty-state">No treasury accounts yet. Create one for each bank account and cash box of the brigade, with its opening balance in the fiscal year.</p>') +
     catalog.accounts
       .map(
         (a) =>
           '<section><div class="panel-head"><h2>' +
           own(a.Name) +
-          '</h2><div class="actions"><button data-master-edit="' +
+          '</h2><div class="actions"><button class="secondary" data-master-edit="' +
           esc(a.ID) +
           '">Edit</button>' +
           (a.Active
@@ -19,6 +22,18 @@ export function fireDirectory(catalog, spaces, years) {
               '">Use in workspace</button>'
             : "Inactive") +
           "</div></div>" +
+          (catalog.counts || [])
+            .filter((c) => c.Account === a.ID)
+            .map(
+              (c) =>
+                '<p class="account-balance">' +
+                own(c.Year) +
+                " · <span>Opening balance</span> " +
+                esc(eur(c.Opening)) +
+                (c.Actual == null ? "" : " · <span>Observed balance</span> " + esc(eur(c.Actual))) +
+                "</p>",
+            )
+            .join("") +
           catalog.locals
             .filter((l) => l.Master === a.ID)
             .map(
@@ -253,7 +268,28 @@ function documentedTable(items, ledgers, closed) {
     ]) +
     "<td></td></tr></tfoot></table></div><p>" +
     status +
-    "</p>"
+    "</p>" +
+    (closed || items.length < 2
+      ? ""
+      : '<div class="actions"><button type="button" data-act="recordAllBalances">Record all balances</button></div>')
+  );
+}
+// Every documented account in one form: its opening and observed balance side
+// by side, saved together.
+export function allBalancesForm(items) {
+  const value = (n) => (n == null ? "" : (n / 100).toFixed(2).replace(".", ","));
+  return (
+    '<form id="fire-counts"><div class="list"><table><thead><tr><th>Account</th><th>Opening balance in EUR</th><th>Observed balance in EUR</th></tr></thead><tbody>' +
+    items
+      .filter((b) => b.Documented)
+      .map(
+        (b) =>
+          '<tr data-account="' + esc(b.ID) + '" data-revision="' + esc(b.Revision) + '"><th scope="row">' + own(b.Name) + "</th>" +
+          '<td><input name="opening:' + esc(b.ID) + '" inputmode="decimal" aria-label="' + esc("Opening balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Opening) + '"></td>' +
+          '<td><input name="actual:' + esc(b.ID) + '" inputmode="decimal" aria-label="' + esc("Observed balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Actual) + '"></td></tr>',
+      )
+      .join("") +
+    '</tbody></table></div><div class="actions"><button>Save balances</button><button type="button" class="secondary" data-act="yearBalances">Back to account reconciliation</button></div></form>'
   );
 }
 // spaces tells which workspace is the general cashbook, the one name the application chose.
