@@ -136,8 +136,11 @@ func compressible(kind string) bool {
 		strings.HasSuffix(kind, "json") || kind == "image/svg+xml"
 }
 
-// acceptsGzip reads Accept-Encoding: gzip, or *, unless its weight is zero.
+// acceptsGzip reads Accept-Encoding: an explicit gzip with a weight above
+// zero, or else a wildcard above zero; an explicit gzip;q=0 refuses it even
+// where a wildcard would allow it.
 func acceptsGzip(header string) bool {
+	wildcard := false
 	for part := range strings.SplitSeq(header, ",") {
 		coding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
 		coding = strings.ToLower(strings.TrimSpace(coding))
@@ -150,10 +153,10 @@ func acceptsGzip(header string) bool {
 				weight = q
 			}
 		}
-		if weight <= 0 {
-			return false
+		if coding == "gzip" {
+			return weight > 0
 		}
-		return true
+		wildcard = weight > 0
 	}
-	return false
+	return wildcard
 }

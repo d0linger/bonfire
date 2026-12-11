@@ -598,7 +598,8 @@ export async function render(s) {
         if (slot < Math.min(per, s.copies || per) - 1)
           doc.push(
             new Paragraph({
-              spacing: { line: mm(gap), lineRule: "exact" },
+              // A card shorter than its slot keeps the slot's place, as in the PDF.
+              spacing: { line: mm(gap + h - lines.length * rh), lineRule: "exact" },
               text: "",
             }),
           );

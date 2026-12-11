@@ -2999,7 +2999,11 @@ function openRecord(trigger, item = null) {
   const walletChoice = record.elements.Wallet;
   if (!item && ["count", "plan", "supply"].includes(kind) && walletChoice instanceof HTMLSelectElement && !walletChoice.value) {
     const wallets = [...walletChoice.options].filter((o) => o.value && !o.disabled);
-    if (wallets.length === 1) walletChoice.value = wallets[0].value;
+    if (wallets.length === 1) {
+      walletChoice.value = wallets[0].value;
+      // The hints, such as the suggested opening float, follow the wallet.
+      if (kind === "count") updateCountOptions(record);
+    }
   }
   bindLineEditor(record);
   recordBaseline = recordValues(record);
@@ -3188,7 +3192,8 @@ async function suggestOpeningTotal(fields) {
   } catch {
     return;
   }
-  const documented = (balances || []).filter((b) => b.Documented && b.Opening != null);
+  // Only the accounts that belong to this cashbook, as when carrying forward.
+  const documented = (balances || []).filter((b) => b.Documented && b.Opening != null && b.Workspaces?.includes(workspace.ID));
   if (!documented.length || s?.event !== workspace || !fields.amount.isConnected || fields.amount.value) return;
   fields.amount.value = amountInput(documented.reduce((n, b) => n + b.Opening, 0));
   fields.amount.insertAdjacentHTML(
@@ -3370,9 +3375,12 @@ function donationPanel() {
   if (!review) return panel("Donation reporting data", content);
   const data = review.preview.daten;
   const booking = (id) => rows().find((r) => r.ID === id);
-  const named = (id) => {
+  // The review is a snapshot; a donation corrected since then says so.
+  const named = (id, day, amount) => {
     const r = booking(id);
-    return r ? described(r) : esc(id);
+    if (!r) return esc(id);
+    const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
+    return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
   };
   content +=
     "<p>" +
@@ -3386,7 +3394,7 @@ function donationPanel() {
       ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th></tr></thead><tbody>' +
         data.Spenden.map(
           ({ Vorgang, Datum, BetragCent, Person }) =>
-            "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
+            "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
             own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td></tr>",
         ).join("") +
         "</tbody></table></div>"
@@ -6889,6 +6897,8 @@ async function submit(f) {
       const Opening = opening ? cents(opening) : null, Actual = actual ? cents(actual) : null;
       if (Opening === (b.Opening ?? null) && Actual === (b.Actual ?? null)) continue;
       await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "count", Revision: Number(row.dataset.revision), Opening, Actual });
+      // Saved: a retry after a later account failed skips this one.
+      Object.assign(b, { Opening, Actual });
     }
     await openBalances(null);
     return false;
@@ -8461,7 +8471,7 @@ document.addEventListener("click", (e) => {
       } else if (toContent) article.focus();
       // A page of the general cashbook reached from an event says that the
       // event was left, so its donations or documents are not looked for here.
-      if (leftEvent && target !== "Veranstaltungsliste" && s.event.General)
+      if (leftEvent && target !== "Veranstaltungsliste" && s?.event.General)
         notice.textContent = "This page belongs to the general cashbook. The event " + verbatim(leftEvent.Name) + " is still under Events.";
     });
     return;
@@ -8786,7 +8796,12 @@ document.addEventListener("click", (e) => {
             (ready.length < drafts.length ? " · The others stay drafts until their unit and range are set." : ""),
           async (reason) => {
             // Each price is approved as with Edit: the same record, one version each.
-            for (const r of ready) await queue("price", { ...r.Data, Status: "Freigegeben", Note: reason }, r.ID, r.Revision);
+            // A retry after a failure approves the rest at their current version.
+            for (const { ID } of ready) {
+              const r = rows().find((x) => x.ID === ID);
+              if (!r || r.Data.Status === "Freigegeben") continue;
+              await queue("price", { ...r.Data, Status: "Freigegeben", Note: reason }, r.ID, r.Revision);
+            }
           },
         );
         return;

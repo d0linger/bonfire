@@ -2443,5 +2443,6 @@
   "Record sponsorship": "Sponsoring erfassen",
   "Open donations": "Spenden öffnen",
   "No donation with a linked contact is recorded yet. Correct a donation on the Donations page and choose its donor.": "Es ist noch keine Spende mit verknüpftem Kontakt erfasst. Auf der Seite Spenden eine Spende berichtigen und ihren Spender wählen.",
-  "The numbers are those of the reviewer's sheet, which also numbers balances and other entries with an amount.": "Die Nummern sind jene des Prüfblatts, das auch Bestände und andere Einträge mit Betrag nummeriert."
+  "The numbers are those of the reviewer's sheet, which also numbers balances and other entries with an amount.": "Die Nummern sind jene des Prüfblatts, das auch Bestände und andere Einträge mit Betrag nummeriert.",
+  "Changed since the review was loaded": "Seit dem Laden der Prüfung geändert"
 }

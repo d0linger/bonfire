@@ -180,6 +180,10 @@ test("journal exports identify the workspace and place early bookings first", as
   });
   assert.equal(limited.intro, "Brigade cashbook · Q1 · 2042-01-01 – 2042-03-31");
   assert.deepEqual(limited.blocks[0].rows.map(line => line[3]), ["Collection"]);
+  // A period's bookings keep their whole-journal numbers.
+  const spring = row("period", { Label: "Q3", Date: "2042-07-01", To: "2042-09-30" });
+  const later = tablesFor(10, { event: "General cashbook" }, [...records, spring], "", { period: spring.ID });
+  assert.deepEqual(later.blocks[0].rows.map(line => [line[0], line[3]]), [["2", "Supplies"]]);
   // Numbers are those of the whole journal, so a period keeps them.
   assert.deepEqual(journal.blocks[0].rows.map(line => line[0]), ["1", "2"]);
   // An empty table gives way to a sentence that says so.

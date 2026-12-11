@@ -70,6 +70,14 @@ func TestStaticFilesRevalidateAndCompress(t *testing.T) {
 	if refused := get("/app.js", map[string]string{"Accept-Encoding": "gzip;q=0"}); refused.Header.Get("Content-Encoding") != "" {
 		t.Fatal("gzip sent although refused")
 	}
+	for header, want := range map[string]bool{
+		"gzip": true, "*": true, "br": false, "gzip;q=0": false,
+		"*;q=1, gzip;q=0": false, "gzip;q=0, *": false, "br, *;q=0.5": true, "*;q=0": false,
+	} {
+		if got := acceptsGzip(header); got != want {
+			t.Fatalf("Accept-Encoding %q: gzip %v, want %v", header, got, want)
+		}
+	}
 	if kind := get("/manifest.webmanifest", nil).Header.Get("Content-Type"); kind != "application/manifest+json" {
 		t.Fatalf("manifest type %q", kind)
 	}
