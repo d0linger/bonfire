@@ -287,6 +287,13 @@ input[type="radio"] {
   min-height: auto;
   accent-color: var(--brand);
 }
+/* A label that starts with a checkbox or radio reads as one row: the box,
+   then its text. Labels with a class of their own keep their layout. */
+label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 input:user-invalid,
 select:user-invalid,
 textarea:user-invalid {
@@ -3394,6 +3401,25 @@ body.auth-screen .auth-card {
     min-height: 44px;
     padding-block: 12px;
     box-sizing: border-box;
+  }
+  /* The other toggles, a checkbox's row, an event's name, the link to a
+     closing check and the audit log's entries are as tall as a finger. */
+  :is(main, dialog) summary {
+    min-height: 44px;
+    align-content: center;
+  }
+  label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)),
+  .event-name,
+  #closing-checks li .actions > a {
+    min-height: 44px;
+  }
+  #closing-checks li .actions > a {
+    display: inline-flex;
+    align-items: center;
+  }
+  /* Rows of 44 pixels need no gap between them. */
+  .opening-method {
+    row-gap: 0;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
