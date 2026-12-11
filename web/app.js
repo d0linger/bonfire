@@ -9383,8 +9383,12 @@ function closeMenu() {
 // returns to the previous page. The entry the application was opened with lies
 // below the first page, so Back from there leaves the application.
 window.addEventListener("popstate", (event) => {
-  if (entryDialog.open || document.body.classList.contains("menu-open")) {
-    if (entryDialog.open && !busy) dismissEditor();
+  // A dialog of the account, user or backup pages closes as Escape closes it.
+  const other = [...document.querySelectorAll("dialog[open]")].filter((d) => d !== entryDialog).pop();
+  if (other || entryDialog.open || document.body.classList.contains("menu-open")) {
+    if (other) {
+      if (other.dispatchEvent(new Event("cancel", { cancelable: true }))) other.close();
+    } else if (entryDialog.open && !busy) dismissEditor();
     closeMenu();
     const place = placeOf();
     history.pushState(place, "", hashOf(place));
