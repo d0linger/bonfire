@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"net/http"
 	"regexp"
 	"slices"
@@ -118,6 +119,13 @@ func validate(o op, accounts bool) error {
 	}
 	if o.Kind != "original" && len(v.Note) > 32768 || len(v.Address) > 4096 {
 		return fail("The note or address is too long.")
+	}
+	// The interface keeps these short (500 characters at most); the bound only
+	// stops oversized values sent past it.
+	for _, s := range []string{v.Bar, v.Wallet, v.Account, v.To, v.Contact, v.Method, v.Category, v.Reference, v.Phase, v.Unit, v.Variant, v.Status} {
+		if len(s) > 8000 {
+			return fail("A booking detail is too long.")
+		}
 	}
 	if o.Base == 0 && slices.Contains([]string{"card", "cashback", "fee", "payout"}, o.Kind) &&
 		strings.TrimSpace(v.Fields["provider"]) == "" {
@@ -251,7 +259,10 @@ func validate(o op, accounts bool) error {
 	}
 	if o.Kind == "organization" && v.File != "" {
 		b, err := base64.StdEncoding.DecodeString(v.File)
-		if err != nil || len(b) > 300000 || !bytes.HasPrefix(b, []byte{137, 80, 78, 71, 13, 10, 26, 10}) {
+		// The header must read as a PNG. Its size is not limited further: the
+		// profile sends its stored logo again with every change.
+		_, pngErr := png.DecodeConfig(bytes.NewReader(b))
+		if err != nil || len(b) > 300000 || !bytes.HasPrefix(b, []byte{137, 80, 78, 71, 13, 10, 26, 10}) || pngErr != nil {
 			return fail("Invalid organization logo.")
 		}
 	}

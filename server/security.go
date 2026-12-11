@@ -100,7 +100,9 @@ var objectShapedLogin = regexp.MustCompile(`^([0-9]+|(?i)[0-9a-f]{8}-[0-9a-f]{4}
 
 func validLoginName(name string) bool {
 	if !strings.Contains(name, "@") {
-		return key.MatchString(name)
+		// Basic credentials end the name at the first colon, so a name with
+		// one could never sign in with its password.
+		return key.MatchString(name) && !strings.Contains(name, ":")
 	}
 	address, err := mail.ParseAddress(name)
 	return len(name) <= 254 && !strings.Contains(name, ":") && err == nil && address.Address == name
@@ -244,9 +246,21 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	}
 	defer release()
 	var u selfAccount
-	if _, _, ok := r.BasicAuth(); ok {
+	if basicName, basicPassword, ok := r.BasicAuth(); ok {
 		name, _, authErr := a.authenticate(ctx, tx, r)
 		if authErr != nil {
+			// A refused password is recorded as on /api/login; requests the
+			// syntax check refuses never reach the limiter and leave no row.
+			var p problem
+			prechecked := !validLoginName(loginName(basicName)) || len(basicPassword) > 72
+			if errors.As(authErr, &p) && p.code == 401 && !errors.Is(authErr, factorRequired) && !prechecked {
+				if logErr := logDeniedLogin(ctx, tx, r); logErr != nil {
+					return nil, logErr
+				}
+				if commitErr := tx.Commit(ctx); commitErr != nil {
+					return nil, commitErr
+				}
+			}
 			return nil, authErr
 		}
 		err = tx.QueryRow(ctx, `SELECT name,coalesce(login_alias,name),password,otp_secret,account_revision
@@ -461,7 +475,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if err != nil || after < 0 {
 			return nil, fail("Invalid journal page.")
 		}
-		rows, err := tx.Query(ctx, `SELECT id::text AS id,recorded_at::text AS at,actor AS username,
+		rows, err := tx.Query(ctx, `SELECT id::text AS id,recorded_at::text AS at,`+journalActorLabel+` AS username,
 			concat(CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END,' · ',data->>'Label',' · ',(data->>'Amount'),' Cent') AS action
 			FROM journal_history j WHERE j.event=$1 AND j.id>$2 ORDER BY j.id LIMIT 101`, d.Event, after)
 		if err != nil {

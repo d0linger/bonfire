@@ -3,7 +3,7 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { guestSheets } from "../web/guest-sheets.js";
 import { fillBackground } from "../web/lfk.js";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName, PDFString } from "pdf-lib";
 import { renderTables } from "../web/layouts.js";
 const snapshot = {
   index: 10,
@@ -112,6 +112,15 @@ await assert.rejects(guestSheets({
   ...guestSheet, tables: { ...guestSheet.tables, blocks: [{ headers: ["Category ".repeat(50)], rows: [["Soup", "", "4,50"]] }] },
 }), /category heading/);
 const form = await PDFDocument.create();
-form.addPage([420, 298]);
+form.addPage([420, 298]).drawRectangle({ x: 1, y: 1, width: 1, height: 1 });
 await assert.rejects(fillBackground(Buffer.from(await form.save()).toString("base64"),
   ["1,50", "1", "Synthetic fire brigade", "Łucja Sample"]), /field Donor name and address/);
+// A stored form's document actions never reach an issued receipt.
+const scripted = await PDFDocument.create();
+scripted.addPage([419.528, 297.638]).drawRectangle({ x: 1, y: 1, width: 1, height: 1 });
+scripted.catalog.set(PDFName.of("OpenAction"), scripted.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") }));
+const receipt = await fillBackground(Buffer.from(await scripted.save()).toString("base64"),
+  ["1,50", "1", "Synthetic fire brigade", "Sample donor", "01.01.2000", "Sample town"]);
+const receiptText = Buffer.from(await receipt.arrayBuffer()).toString("latin1");
+assert.doesNotMatch(receiptText, /OpenAction|JavaScript/);
+assert.equal((await PDFDocument.load(await receipt.arrayBuffer())).getPageCount(), 1);

@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/png"
+	"strings"
+	"testing"
+)
 
 func amount(n int64) *int64 { return &n }
 
@@ -148,5 +155,60 @@ func TestBalanceNeedsAFreshObservation(t *testing.T) {
 	rows[2].Data.BalanceOrder = 0
 	if checkBalance(rows, false) == nil {
 		t.Fatal("unknown order accepted")
+	}
+}
+
+// Booking details sent past the interface are bounded; the interface's own
+// lengths stay far below the bound.
+func TestBookingDetailsAreBounded(t *testing.T) {
+	o := op{ID: uuid(), Seq: 1, Target: countKey("count", "Tasche", "Ende"), Kind: "count", Data: data{Label: "Abend", Date: "2026-07-01", Wallet: "Tasche", Phase: "Ende", Amount: amount(2), Pieces: map[string]int64{"2": 1}}}
+	o.Data.Category = strings.Repeat("x", 8000)
+	if err := validate(o, false); err != nil {
+		t.Fatal(err)
+	}
+	o.Data.Category += "x"
+	if validate(o, false) == nil {
+		t.Fatal("an oversized booking detail was accepted")
+	}
+}
+
+// The organization logo must read as a PNG, whatever its dimensions.
+func TestOrganizationLogoIsAPNG(t *testing.T) {
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 4100, 1))); err != nil {
+		t.Fatal(err)
+	}
+	o := op{ID: uuid(), Seq: 1, Target: "organization", Kind: "organization", Data: data{Label: "Feuerwehr", Date: "2026-07-01"}}
+	for _, tc := range []struct {
+		name  string
+		file  []byte
+		valid bool
+	}{
+		{"wide PNG", picture.Bytes(), true},
+		{"signature only", []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 40)), false},
+	} {
+		o.Data.File = base64.StdEncoding.EncodeToString(tc.file)
+		if err := validate(o, false); (err == nil) != tc.valid {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// The audit export guards formulas after any leading whitespace.
+func TestAuditCSVGuardsUnicodeSpace(t *testing.T) {
+	for in, want := range map[string]string{" =1+1": "' =1+1", " -2": "' -2", "Kasse": "Kasse", " Kasse": " Kasse"} {
+		if got := csvText(in); got != want {
+			t.Errorf("csvText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A plain sign-in name cannot hold a colon, which Basic credentials would
+// take as the end of the name.
+func TestSignInNameHasNoColon(t *testing.T) {
+	for name, want := range map[string]bool{"kassa": true, "kassa.2027": true, "kassa:2027": false, "anna@example.org": true} {
+		if got := validLoginName(name); got != want {
+			t.Errorf("validLoginName(%q) = %t, want %t", name, got, want)
+		}
 	}
 }
