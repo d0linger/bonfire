@@ -1,4 +1,6 @@
 -- Erasure of a contact whose retention period has ended (docs/DATENSCHUTZ.md).
+-- The operator stops the app first, so no booking can name the contact while
+-- this runs.
 -- Editing a contact keeps its earlier revisions in operations, so the
 -- interface alone cannot erase one. Only the database owner runs this, from
 -- the host; the application roles cannot call it.
@@ -23,6 +25,12 @@ BEGIN
         INTO erased FROM directory WHERE id=contact FOR UPDATE;
     IF erased IS NULL THEN
         RAISE EXCEPTION 'There is no contact %.', contact;
+    END IF;
+    -- Bookings are kept for 7 years after the end of their calendar year
+    -- (§ 132 BAO), and so is the contact they name.
+    IF EXISTS(SELECT FROM entries WHERE data->>'Contact'=contact
+            AND left(data->>'Date',4)>(extract(year FROM current_date)::int-8)::text) THEN
+        RAISE EXCEPTION 'A booking of the last 7 years names contact %.', contact;
     END IF;
     -- The automatic change records name the operator, as host restores do.
     PERFORM set_config('bonfire.actor','Operator',true);

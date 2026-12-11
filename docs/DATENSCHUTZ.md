@@ -43,25 +43,23 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte ihre
 Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gespeichert. Die Löschung läuft deshalb auf dem Host mit dem Datenbankeigentümer. Die Webanwendung kann sie nicht auslösen. Die Beispiele verwenden die Containernamen des Portainer-Stacks.
 
 1. Eine frische Sicherung anlegen.
-2. Die Kennung des Kontakts suchen:
+2. Die Anwendung anhalten, damit während der Löschung niemand bucht: `docker stop bonfire-app`. Die Datenbank läuft weiter.
+3. Die Kennung des Kontakts suchen:
 
    ```sh
    docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label' FROM directory WHERE data->>'Label' ILIKE '%Nachname%'"
    ```
 
-3. Die letzte Buchung mit diesem Kontakt prüfen. Liegt ihr Kalenderjahr weniger als 7 volle Jahre zurück, ist die Frist nicht abgelaufen:
-
-   ```sh
-   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT max(data->>'Date') FROM entries WHERE data->>'Contact'='<id>'"
-   ```
-
-4. Löschen:
+4. Löschen. Nennt eine Buchung der letzten 7 Kalenderjahre den Kontakt, bricht die Löschung ab und ändert nichts:
 
    ```sh
    docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact('<id>')"
    ```
 
-5. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
+5. Die Anwendung wieder starten: `docker start bonfire-app`.
+6. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
+
+Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, entsteht nur ein Konflikt; der Kontakt bleibt gelöscht. Den Konflikt verwerfen und die Löschung wiederholen, damit auch er keine Angaben mehr enthält.
 
 **Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung mit dem Akteur „Operator“, ohne Namen.
 

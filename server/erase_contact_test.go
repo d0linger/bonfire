@@ -26,6 +26,29 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: contact, Base: 1, Kind: "contact",
 		Data: data{Label: name + " II", Date: day, Address: "Synthetic Lane 2\n1234 Nowhere", Fields: fields}}}})
 
+	// Another contact with a revision of its own stays as it is.
+	kept := uuid()
+	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: kept, Kind: "contact",
+		Data: data{Label: "Synthetic Kept " + kept[:8], Date: day, Address: "Kept Lane 1", Fields: map[string]string{"birth": "1902-03-04"}}}}})
+	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: kept, Base: 1, Kind: "contact",
+		Data: data{Label: "Synthetic Kept " + kept[:8], Date: day, Address: "Kept Lane 2", Fields: map[string]string{"birth": "1902-03-04"}}}}})
+	keptRows := func() string {
+		return f.value(`SELECT md5((SELECT revision||data::text FROM directory WHERE id=$1)
+			||(SELECT string_agg(data::text,',' ORDER BY recorded_at,id) FROM operations WHERE target=$1))`, kept)
+	}
+	before := keptRows()
+
+	// A booking within the retention period keeps the contact.
+	booking := uuid()
+	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: booking, Kind: "income",
+		Data: data{Label: "Synthetic income", Date: day, Amount: amount(1000), Method: "Bar", Contact: contact}}}})
+	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", contact); err == nil {
+		t.Fatal("a contact named by a booking of the retention period was erased")
+	}
+	if _, err := f.owner.Exec(t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Date}','\"2001-01-01\"') WHERE id=$1", booking); err != nil {
+		t.Fatal(err)
+	}
+
 	if f.value("SELECT has_function_privilege('bonfire_runtime','public.erase_contact(text)','EXECUTE')::text") != "false" {
 		t.Fatal("the application can erase contacts")
 	}
@@ -51,6 +74,20 @@ func TestEraseContactAfterRetention(t *testing.T) {
 		if !chain.OK {
 			t.Fatalf("broken audit chain on %s after an erasure", chain.Lane)
 		}
+	}
+	if keptRows() != before {
+		t.Fatal("the erasure changed another contact")
+	}
+	// A form still open with the old details only adds a conflict, which a
+	// second erasure clears as well.
+	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: contact, Base: 2, Kind: "contact",
+		Data: data{Label: name + " III", Date: day, Address: "Synthetic Lane 3\n1234 Nowhere", Fields: fields}}}})
+	if got := f.value("SELECT data->>'Label' FROM directory WHERE id=$1", contact); got != "Gelöscht · "+contact[:8] {
+		t.Fatalf("a stale form restored the contact as %q", got)
+	}
+	f.value("SELECT erase_contact($1)::text", contact)
+	if found := f.value("SELECT count(*)::text FROM operations WHERE strpos(data::text,'Synthetic Lane')>0"); found != "0" {
+		t.Fatalf("%s operations still hold the old address after the second erasure", found)
 	}
 	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact('no-such-contact')"); err == nil {
 		t.Fatal("an unknown contact was erased")

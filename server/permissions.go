@@ -177,7 +177,7 @@ BEGIN
           AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) LOOP
         EXECUTE format('ALTER ROLE %I NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS', r);
     END LOOP;
-    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC, bonfire_runtime, bonfire_disclosure', current_database());
 END $$`
 
 const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
