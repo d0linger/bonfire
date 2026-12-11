@@ -2444,8 +2444,9 @@ dialog.entry-modal > #record {
 #record > .actions {
   margin-top: 0;
 }
-/* A short screen has no room for a fixed title and action bar: the whole dialog scrolls instead. */
-@media (max-height: 520px) {
+/* A short screen, or one narrower than 300 pixels as when zoomed to twice the
+   size, has no room for a fixed title and action bar: the whole dialog scrolls instead. */
+@media (max-height: 520px), (max-width: 299px) {
   dialog.entry-modal[open]:has(#record:not([hidden])) {
     display: block;
     overflow: auto;
