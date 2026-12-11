@@ -97,8 +97,20 @@ export function bindLineEditor(form) {
 // The bar separates a line's parts, so a description says so at its field
 // instead of being changed, also when a draft is read back.
 function checkDescriptions(host) {
+  watchLanguage();
   for (const input of host.querySelectorAll('[data-line="description"]'))
     input.setCustomValidity(input.value.includes("|") ? translatedIn(interfaceLanguage(), "A description cannot contain a vertical bar (|).") : "");
+}
+
+// A message already set stays in the language it was written in, so every
+// editor writes its messages again when the interface language changes.
+let languageWatched = false;
+function watchLanguage() {
+  if (languageWatched || typeof MutationObserver === "undefined") return;
+  languageWatched = true;
+  new MutationObserver(() => {
+    for (const host of document.querySelectorAll(".line-editor")) checkDescriptions(host);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
 }
 
 function sums(form) {
