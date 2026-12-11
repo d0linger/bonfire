@@ -3242,8 +3242,9 @@ body.auth-screen .auth-card {
     color: var(--muted);
     font-size: 12.5px;
   }
-  /* The date heading stays in view: it is the journal's only sort control.
-     The other headings, hidden, stay inside the list's scrolling area. */
+  /* The date heading stays visible, as the journal's only sort control, and
+     scrolls with the rows. It anchors the other headings, hidden, inside the
+     list's scrolling area. */
   .journal thead {
     position: relative;
     display: block;
