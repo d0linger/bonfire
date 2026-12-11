@@ -90,7 +90,15 @@ export function bindLineEditor(form) {
     });
   }
   host.querySelector("tbody").innerHTML = parsedLines(text.value).map(rowHTML).join("");
+  checkDescriptions(host);
   sums(form);
+}
+
+// The bar separates a line's parts, so a description says so at its field
+// instead of being changed, also when a draft is read back.
+function checkDescriptions(host) {
+  for (const input of host.querySelectorAll('[data-line="description"]'))
+    input.setCustomValidity(input.value.includes("|") ? translatedIn(interfaceLanguage(), "A description cannot contain a vertical bar (|).") : "");
 }
 
 function sums(form) {
@@ -109,10 +117,7 @@ function sums(form) {
 
 function write(form) {
   const host = form.querySelector(".line-editor");
-  // The bar separates a line's parts, so a description says so at its field
-  // instead of being changed.
-  for (const input of host.querySelectorAll('[data-line="description"]'))
-    input.setCustomValidity(input.value.includes("|") ? translatedIn(interfaceLanguage(), "A description cannot contain a vertical bar (|).") : "");
+  checkDescriptions(host);
   const lines = [...host.querySelectorAll("tbody tr")].map(lineValue).filter((l) => l.quantity || l.description || l.price);
   form.elements.positions.value = lines.map((l) => l.quantity + " | " + l.description + " | " + l.price).join("\n");
   const total = sums(form);
