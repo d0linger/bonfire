@@ -3052,6 +3052,11 @@ body.auth-screen .auth-card {
   dialog.entry-modal:not(.detail-drawer) > :is(.entry-status, .entry-error):not(:empty) {
     margin-bottom: 12px;
   }
+  /* Content after the form, such as a deletion section, keeps the sheet's
+     bottom spacing. */
+  dialog.entry-modal:not(.detail-drawer):has(form > .actions:last-child) > form ~ :has(+ .entry-status) {
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  }
   /* The booking target takes one compact line, so the fields keep room. */
   .entry-modal .booking-target {
     display: block;
