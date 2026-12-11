@@ -11,13 +11,18 @@ const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const euro = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(2, "0");
 
-function parsed(text) {
+// A line is quantity | description | unit price. The quantity ends at the
+// first bar and the price starts after the last, so a description holding a
+// bar of its own comes back whole, to be corrected at its field.
+export function parsedLines(text) {
   return text
     .split(/\r?\n/)
     .filter((row) => row.trim())
     .map((row) => {
-      const [quantity = "", description = "", price = ""] = row.split("|").map((v) => v.trim());
-      return { quantity: quantity.replace(".", ","), description, price: price.replace(".", ",") };
+      const first = row.indexOf("|"), last = row.lastIndexOf("|");
+      const [quantity, description, price] =
+        first < 0 ? [row, "", ""] : first === last ? [row.slice(0, first), row.slice(first + 1), ""] : [row.slice(0, first), row.slice(first + 1, last), row.slice(last + 1)];
+      return { quantity: quantity.trim().replace(".", ","), description: description.trim(), price: price.trim().replace(".", ",") };
     });
 }
 
@@ -84,7 +89,7 @@ export function bindLineEditor(form) {
       write(form);
     });
   }
-  host.querySelector("tbody").innerHTML = parsed(text.value).map(rowHTML).join("");
+  host.querySelector("tbody").innerHTML = parsedLines(text.value).map(rowHTML).join("");
   sums(form);
 }
 

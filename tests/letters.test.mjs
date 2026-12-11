@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { unzipSync, strFromU8 } from "fflate";
 import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
 import { euro, germanDate, headingFits, letterFace, letterTables, renderLetter } from "../web/letter.js";
+import { parsedLines } from "../web/line-editor.js";
 
 const font = (path) => readFileSync("node_modules/@expo-google-fonts/carlito/" + path).toString("base64");
 const fonts = { regular: font("400Regular/Carlito_400Regular.ttf"), bold: font("700Bold/Carlito_700Bold.ttf") };
@@ -247,4 +248,12 @@ test("a template's own logo heads the letter instead of the organization's", () 
   const spec = letter(0, [plain, contact, claim], "claim", { workspaceName: "Sommerfest Probe", logo: own });
   assert.equal(spec.logo, own);
   assert.deepEqual(spec.sender, []);
+});
+
+test("a recovered invoice line keeps a description with a bar of its own", () => {
+  assert.deepEqual(parsedLines("1 | Banner | 150.00\n2 | AC|2 | 10"), [
+    { quantity: "1", description: "Banner", price: "150,00" },
+    { quantity: "2", description: "AC|2", price: "10" },
+  ]);
+  assert.deepEqual(parsedLines("3 | Rest"), [{ quantity: "3", description: "Rest", price: "" }]);
 });
