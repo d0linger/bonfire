@@ -831,7 +831,11 @@ func main() {
 	mux.HandleFunc("GET /health", route(func(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 		return "bereit", db.Ping(ctx)
 	}))
-	mux.Handle("GET /", http.FileServer(http.Dir("dist")))
+	web, err := newStaticFiles("dist")
+	if err != nil {
+		log.Fatalf("Web files: %v", err)
+	}
+	mux.Handle("GET /", web)
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -874,6 +878,7 @@ func main() {
 		if err := server.Shutdown(ctx); err != nil {
 			log.Print("HTTP shutdown timed out")
 		}
+		_ = web.Close()
 		close(drained)
 	}()
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

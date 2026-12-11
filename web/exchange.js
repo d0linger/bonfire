@@ -65,6 +65,37 @@ export function csv(rows) {
     { type: "text/csv;charset=utf-8" },
   );
 }
+// The journal as a treasurer reads it: German columns, the bookings numbered
+// as in the reviewer's sheet and their amounts in euros with a sign. The
+// technical CSV stays the one that can be imported again.
+export function readableJournal(rows, all = rows) {
+  // Text that a spreadsheet would read as a formula is guarded; the amount is
+  // written here from digits alone and keeps its minus sign.
+  const safe = (s, i) => '"' + (i !== 5 && formulaLike.test(s) ? "'" : "") + String(s).replaceAll('"', '""') + '"';
+  // The sign says which way the money went: an outgoing booking, or a
+  // negative amount such as a correction, is written with a minus.
+  const amount = (r) => {
+    const value = Math.abs(r.Data.Amount);
+    return (outgoing(r) !== r.Data.Amount < 0 ? "-" : "") + Math.floor(value / 100) + "," + String(value % 100).padStart(2, "0");
+  };
+  const lines = journalNumbers(rows, all).map(({ row: r, number }) => [
+    String(number),
+    r.Data.Date ? r.Data.Date.split("-").reverse().join(".") : "",
+    inLanguage("de", () => tr(types[r.Kind] || r.Kind)),
+    r.Data.Label || "",
+    r.Data.Method ? inLanguage("de", () => tr(financialLabel(r.Data.Method))) : "",
+    amount(r),
+    r.Data.Reference || r.Data.Fields?.receipt || "",
+  ]);
+  return new Blob(
+    ["\ufeff" + [["Nr.", "Datum", "Vorgang", "Bezeichnung", "Zahlungsweg", "Betrag in EUR", "Beleg"], ...lines].map((l) => l.map(safe).join(";")).join("\r\n")],
+    { type: "text/csv;charset=utf-8" },
+  );
+}
+// The package names its reports in German; the application asks for them by
+// their technical names.
+const packagedReports = { "Review-report": "Prüfbericht", "Document-register": "Belegverzeichnis" };
+const packagedName = (name) => name.replace(/^(Review-report|Document-register)(?=\.)/, (stem) => packagedReports[stem]);
 // The bookings with an amount in date order, numbered from 1. The reviewer's
 // sheet lists them so, and the review package names each file after the
 // number of the booking it belongs to. Bookings of a period keep the numbers
@@ -400,14 +431,16 @@ export function plainName(name, fallback) {
 const notDevice = (name) => (deviceName.test(name) ? "_" + name : name);
 export async function evidence(s, rows, reports = {}, scope = {}) {
   const files = {
-    "Journal.csv": new Uint8Array(await csv(rows).arrayBuffer()),
+    "Kassenbuch.csv": new Uint8Array(await readableJournal(rows, scope.numbering || rows).arrayBuffer()),
     "Journal.xlsx": new Uint8Array(await workbook(rows, { definitions: scope.names, assignments: s.event?.General ? s.assignments : undefined, numbering: scope.numbering }).arrayBuffer()),
+    // Unchanged, so the journal can be imported again.
+    "technisch/Journal.csv": new Uint8Array(await csv(rows).arrayBuffer()),
   };
   const numbered = journalNumbers(rows, scope.numbering), width = String(numbered.at(-1)?.number ?? 0).length;
   const numbers = new Map(numbered.map(({ row, number }) => [row.ID, String(number).padStart(width, "0")]));
   const taken = new Set(), identities = new Set();
   for (const [name, blob] of Object.entries(reports))
-    files[name] = new Uint8Array(await blob.arrayBuffer());
+    files[packagedName(name)] = new Uint8Array(await blob.arrayBuffer());
   const names = [];
   for (const r of rows) {
     const d = r.Data;
@@ -445,7 +478,7 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
     "Review-report.docx",
     "Document-register.pdf",
     "Document-register.docx",
-  ];
+  ].map(packagedName);
   const missingReports = requiredReports.filter((name) => !files[name]?.length);
   const missingFiles = rows.flatMap((r) => {
     if (r.Kind === "attachment" && (!r.Data.File || r.Data.uploadPending))
@@ -516,8 +549,8 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
         veranstaltungAbgeschlossen: s.closed === true,
         freigegeben: false,
         paketstatus: technicallyComplete
-          ? "Technically complete · independent review not recorded"
-          : "In preparation / incomplete",
+          ? "Technisch vollständig · unabhängige Prüfung nicht erfasst"
+          : "In Vorbereitung / unvollständig",
         fehlendeDateien: missingFiles,
         fehlendeBerichte: missingReports,
         offeneGeraete: (s.devices || [])

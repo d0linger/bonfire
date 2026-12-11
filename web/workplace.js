@@ -741,6 +741,10 @@ export function overview(
   periodID = "",
   online = false,
   canAddOpening = false,
+  // lead: panels that matter most for this workspace, drawn below the
+  // figures. sheet: an event settled outside BONFIRE, whose one result is its
+  // settlement sheet's: no balance, wallets or open tasks apply to it.
+  { lead = "", sheet = false } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -846,11 +850,11 @@ export function overview(
     "</div>" +
     (eventMode
       ? tabs(online ? onlineEventTabs : eventTabs, "Veranstaltungen") +
-        eventCounts(rows, device, pending, conflicts, online)
+        (sheet ? "" : eventCounts(rows, device, pending, conflicts, online))
       : "") +
     scope +
     '<div class="kpis">' +
-    kpi("Book balance", balance, openingText, "featured") +
+    (sheet ? "" : kpi("Book balance", balance, openingText, "featured")) +
     kpi("Income", eur(money.receipts), "Expenses " + eur(money.paid), "") +
     // A result is judged once income is booked or the workspace is closed:
     // costs before the first takings are no shortfall yet.
@@ -863,7 +867,10 @@ export function overview(
       result < 0 && (money.receipts || e.Closed) ? "negative" : "result",
     ) +
     "</div>" +
-    '<div class="columns"><section>' +
+    lead +
+    (sheet
+      ? ""
+      : '<div class="columns"><section>' +
     head("Account balances") +
     accounts +
     line("Landmark", "Opening balance", eur(start)) +
@@ -876,6 +883,18 @@ export function overview(
     ) +
     "</p></section><section>" +
     head("Next steps") +
+    // A cashbook without an opening balance is still being set up: the steps
+    // of the setup come first, in the order they build on each other.
+    (online && e.General && !e.Closed && !opening.length && role !== "Read"
+      ? (role === "Admin" ? task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents") : "") +
+        task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances") +
+        (canAddOpening
+          ? '<button type="button" class="task" data-act="focusEntry" aria-haspopup="dialog">' + icon("BookOpen") +
+            "<span><strong>Opening balance</strong><small>" + esc("Total of the cashbook at the start of the year") +
+            "</small></span>" + icon("ChevronRight") + "</button>"
+          : "") +
+        task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts")
+      : "") +
     task(
       "Perioden",
       "ClipboardCheck",
@@ -939,6 +958,6 @@ export function overview(
       ),
     ) +
     ledger(bookings(rows).slice(0, 6)) +
-    "</section>"
+    "</section>")
   );
 }

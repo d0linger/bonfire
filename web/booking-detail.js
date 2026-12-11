@@ -36,6 +36,7 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
   const hasEventAllocations = event.General && row.Kind === "income";
   const contact = lookup.get(v.Contact);
   const effect = summary([row]);
+  const claimPaid = entries.filter((r) => r.Kind === "payment" && r.Data.Reference === row.ID).reduce((n, r) => n + (r.Data.Amount || 0), 0);
   const docs = related.filter(item => item.Kind === "attachment").map(item => {
     const file = item.Data;
     const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID, revision: item.Revision});
@@ -53,7 +54,11 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
   return "<p><strong>" + described(row) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
     esc([types[row.Kind], v.Method && financialLabel(v.Method)].filter(Boolean).join(" · ")) + '</small></p><dl class="booking-facts">' +
     pair("Date", dat(v.Date)) + pair("Transaction", types[row.Kind]) + pair("Amount", eur(v.Amount)) +
-    pair("Net receipts less payments", eur(effect.ear)) + pair("Effect on result", eur(effect.result)) +
+    // A claim is not money received: what was paid on it and what is still
+    // open say more than its effect on the totals.
+    (row.Kind === "sponsorship"
+      ? pair("Paid", eur(claimPaid)) + pair("Open", eur(Math.max(0, (v.Amount || 0) - claimPaid)))
+      : pair("Net receipts less payments", eur(effect.ear)) + pair("Effect on result", eur(effect.result))) +
     pair("Source workspace", workspace) + said("Category", v.Category) +
     (v.Method ? pair("Payment method", financialLabel(v.Method)) : "") +
     said("Account / source", lookup.get(v.Account)?.Data.Label || v.Account) +

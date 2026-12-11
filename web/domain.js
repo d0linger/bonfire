@@ -119,7 +119,8 @@ export const eur = (n) =>
     : new Intl.NumberFormat("de-AT", {
         style: "currency",
         currency: "EUR",
-      }).format(n / 100);
+        // A zero reached by subtraction is no negative amount.
+      }).format(n / 100 || 0);
 export function cents(s) {
   const m = /^(\d{1,10})(?:[,.](\d{1,2}))?$/.exec(String(s).trim());
   if (!m)

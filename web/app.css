@@ -1024,12 +1024,15 @@ tbody tr:last-child > * {
   font-size: 13px;
   white-space: nowrap;
 }
+/* The action column takes the width of its widest button: a row with two
+   buttons stacks them instead of pushing the table wider than its card. */
 @media (min-width: 601px) {
-  .entry-list td:last-child {
+  .entry-list td:last-child,
+  .price-list td:last-child {
     width: 1%;
   }
   .entry-actions {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 }
 .booking-description {
@@ -1268,6 +1271,39 @@ tbody tr:last-child > * {
 }
 .empty-state p {
   margin: 0;
+}
+/* The organization profile as a profile: label left, value right. */
+.profile-list {
+  display: grid;
+  grid-template-columns: minmax(10rem, max-content) minmax(0, 1fr);
+  gap: 8px 20px;
+  margin: 0;
+}
+.profile-list dt {
+  color: var(--muted);
+}
+.profile-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .profile-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .profile-list dd {
+    margin-bottom: 8px;
+  }
+}
+.setup-steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: grid;
+  gap: 6px;
+}
+.account-balance {
+  margin: 4px 0 0;
+  color: var(--muted);
 }
 
 /* ---------- Tabs ---------- */
@@ -1992,8 +2028,10 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.25;
+  /* German page, German hyphenation; a word breaks without a hyphen only
+     where it cannot be hyphenated at all. */
   hyphens: auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .doc-tile small {
   display: block;
@@ -2963,7 +3001,13 @@ body.auth-screen .auth-card {
     padding: 16px;
   }
 }
+.phone-actions {
+  display: none;
+}
 @media (max-width: 600px) {
+  .phone-actions:not(:empty) {
+    display: flex;
+  }
   .event-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
@@ -3164,8 +3208,21 @@ body.auth-screen .auth-card {
     padding: 0 2px;
     color: var(--link);
   }
+  /* Two lines a booking: what and how much, then when, which type and how
+     paid. Its buttons are in the details a tap on its name opens. */
   .journal tbody tr {
-    grid-template-areas: "name amount" "date method" "kind kind" "actions actions";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "name name amount" "date kind method";
+    padding: 8px 0;
+  }
+  .journal td:nth-child(2) {
+    grid-area: kind;
+  }
+  .journal tbody tr:has(.booking-description) td:nth-child(7) {
+    display: none;
+  }
+  .journal td:nth-child(7) {
+    grid-column: 1 / -1;
   }
   .journal td:nth-child(4) {
     grid-area: method;
@@ -3184,9 +3241,6 @@ body.auth-screen .auth-card {
   }
   .journal td:is(:nth-child(4), :nth-child(5), :nth-child(6)):empty {
     display: none;
-  }
-  .journal td:nth-child(7) {
-    grid-area: actions;
   }
   .journal tfoot {
     display: none;
@@ -3275,6 +3329,15 @@ body.auth-screen .auth-card {
    finger finds them: booking texts, filters and their chips, the sort buttons
    and the note that the opening balance is missing. */
 @media (max-width: 600px), (pointer: coarse) {
+  /* Touch targets of at least 44 pixels: the dialog's close and the
+     entries "More" opens. */
+  .entry-modal .entry-close {
+    width: 44px;
+    min-height: 44px;
+  }
+  #sidebar :is(button, summary, a) {
+    min-height: 44px;
+  }
   .booking-description,
   .kpi .opening-action,
   .text-button,
@@ -3391,4 +3454,71 @@ dialog > .session-warning,
   .topbar {
     position: static;
   }
+  /* A phone on its side: a compact head, and the save bar stays in view at
+     the bottom while the fields scroll under it. */
+  /* The save bar sticks to the dialog's very edge, not above its padding. */
+  dialog.entry-modal[open]:has(#record:not([hidden])) {
+    padding: 10px 14px 0;
+  }
+  .record-editor > .panel-head {
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+  }
+  .record-editor > .panel-head h2 {
+    font-size: 16px;
+  }
+  .entry-modal .booking-target {
+    display: block;
+    margin-bottom: 8px;
+    padding: 4px 10px;
+  }
+  .entry-modal form > .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-block: 8px;
+    background: var(--surface);
+  }
+}
+
+/* Invoice lines as rows; the amount follows their total. */
+.line-editor {
+  grid-column: 1 / -1;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.line-editor table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.line-editor th,
+.line-editor td {
+  padding: 3px 4px;
+  text-align: left;
+  font-size: 13px;
+}
+.line-editor td:first-child {
+  width: 5em;
+}
+.line-editor td:nth-child(3) {
+  width: 7em;
+}
+.line-editor input {
+  width: 100%;
+  min-width: 0;
+}
+.line-editor .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.line-editor [data-line-remove] {
+  min-height: 32px;
+  padding: 2px 10px;
+}
+
+/* The account reconciliation shows eight columns of figures. */
+dialog.entry-modal.wide-dialog {
+  width: min(72rem, calc(100% - 2rem));
 }

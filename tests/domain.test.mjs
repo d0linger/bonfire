@@ -299,3 +299,9 @@ test("the organization profile shown is the installation's, based on the workspa
   // Without an installation profile the workspace shows its own.
   assert.equal(visible({ entries: [own], ops: [] }).find((r) => r.Kind === "organization").Data.Label, "Older name");
 });
+
+test("a zero reached by subtraction prints without a sign", async () => {
+  const { eur } = await import("../web/domain.js");
+  assert.equal(eur(-0), eur(0));
+  assert.ok(!eur(-0).startsWith("-"));
+});

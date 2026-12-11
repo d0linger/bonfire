@@ -11,7 +11,7 @@ import { closingCountTotal, latePostings, untracedObservation } from "../web/dom
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { renderTables, tablesFor } from "../web/layouts.js";
-import { csv, evidence, journalNumbers, plainName, workbook } from "../web/exchange.js";
+import { csv, evidence, journalNumbers, plainName, readableJournal, workbook } from "../web/exchange.js";
 import { unzipSync, strFromU8 } from "fflate";
 const row = (Kind, Data, ID = Kind) => ({ ID, Kind, Data });
 test("January overview uses the closing balance and excludes accounts opened in February", () => {
@@ -85,6 +85,16 @@ test("a locked, balanced workspace can have an open evidence question and no ind
   assert.equal(manifest.independentReview, "not_recorded");
   assert.equal(manifest.freigegeben, false);
   assert.equal(manifest.sourceQuestions[0].source, "Sample note 3");
+  // German names for the reader; the technical journal kept for a re-import.
+  const names = Object.keys(unzipSync(new Uint8Array(await archive.arrayBuffer())));
+  for (const name of ["Prüfbericht.pdf", "Belegverzeichnis.docx", "Kassenbuch.csv", "technisch/Journal.csv"]) assert.ok(names.includes(name), name);
+  assert.equal(manifest.paketstatus, "Technisch vollständig · unabhängige Prüfung nicht erfasst");
+  const sheet = await readableJournal([
+    row("expense", { Date: day, Label: "Cups", Amount: 520 }, "out-1"),
+    row("income", { Date: day, Label: "Correction", Amount: -1250 }, "in-1"),
+    row("income", { Date: day, Label: "Tickets", Amount: 5 }, "in-2"),
+  ]).text();
+  for (const amount of ['"-5,20"', '"-12,50"', '"0,05"']) assert.ok(sheet.includes(amount), amount);
   const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true, closingNote: "Agreed with the reviewers"});
   assert.ok(report.after.includes("Closing note: Agreed with the reviewers"));
   assert.ok(report.after.includes("Independent review: not recorded"));
@@ -163,16 +173,25 @@ test("journal exports identify the workspace and place early bookings first", as
     starts: "2042-01-01", ends: "2042-09-30",
   });
   assert.equal(journal.intro, "General cashbook · 2042-01-01 – 2042-09-30");
-  assert.deepEqual(journal.blocks[0].rows.map(line => line[2]), ["Collection", "Supplies"]);
+  assert.deepEqual(journal.blocks[0].rows.map(line => line[3]), ["Collection", "Supplies"]);
   const period = row("period", { Label: "Q1", Date: "2042-01-01", To: "2042-03-31" });
   const limited = tablesFor(10, { event: "General cashbook" }, [...records, period], "", {
     period: period.ID, workspaceName: "Brigade cashbook",
   });
   assert.equal(limited.intro, "Brigade cashbook · Q1 · 2042-01-01 – 2042-03-31");
-  assert.deepEqual(limited.blocks[0].rows.map(line => line[2]), ["Collection"]);
+  assert.deepEqual(limited.blocks[0].rows.map(line => line[3]), ["Collection"]);
+  // A period's bookings keep their whole-journal numbers.
+  const spring = row("period", { Label: "Q3", Date: "2042-07-01", To: "2042-09-30" });
+  const later = tablesFor(10, { event: "General cashbook" }, [...records, spring], "", { period: spring.ID });
+  assert.deepEqual(later.blocks[0].rows.map(line => [line[0], line[3]]), [["2", "Supplies"]]);
+  // Numbers are those of the whole journal, so a period keeps them.
+  assert.deepEqual(journal.blocks[0].rows.map(line => line[0]), ["1", "2"]);
   // An empty table gives way to a sentence that says so.
-  assert.equal(journal.blocks.length, 1);
-  assert.deepEqual(journal.after, ["No supporting documents are registered."]);
+  assert.equal(journal.blocks.length, 2);
+  assert.deepEqual(journal.after, [
+    "The numbers are those of the reviewer's sheet, which also numbers balances and other entries with an amount.",
+    "No supporting documents are registered.",
+  ]);
   const idle = tablesFor(10, { event: "General cashbook" }, [], "", { starts: "2042-01-01", ends: "2042-09-30" });
   assert.deepEqual(idle.blocks, []);
   assert.deepEqual(idle.after, ["No bookings in this period.", "No supporting documents are registered."]);

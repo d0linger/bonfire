@@ -102,18 +102,21 @@ const embeddedFonts = {
   },
 };
 const iconSizes = [32, 192, 512];
-for (const size of iconSizes) {
-  const inset = 5;
+// The maskable icon keeps the flame inside the circle a launcher may cut out.
+for (const size of [...iconSizes, "maskable-512"]) {
+  const maskable = typeof size === "string";
+  const pixels = maskable ? 512 : size;
+  const inset = maskable ? 8 : 5;
   const padded =
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +
-    size +
+    pixels +
     '" height="' +
-    size +
+    pixels +
     '" viewBox="0 0 34 34"><rect width="34" height="34" fill="#20242B"/><g transform="translate(' +
     inset +
     " " +
     inset +
-    ')" fill="none" stroke="#F08B64" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+    ")" + (maskable ? " scale(0.75)" : "") + '" fill="none" stroke="#F08B64" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
     path +
     "</g></svg>";
   await sharp(Buffer.from(padded))
@@ -127,6 +130,26 @@ const staticFiles = [
 ];
 for (const file of staticFiles)
   await copyFile("web/" + file, "dist/" + file);
+// The page is served in German, so it reads German before the script runs.
+// The script takes each wording back to its English source, which therefore
+// has to be unambiguous.
+{
+  const german = JSON.parse(await readFile("web/i18n-de.json", "utf8"));
+  const { markupSource } = await import("./web/i18n.js");
+  const word = (text) => {
+    const [, lead, body, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
+    const shown = body.split(" · ").map((part) => german[part] ?? part).join(" · ");
+    const result = lead + shown + trail;
+    if (result !== text && markupSource(result, german) !== text)
+      throw Error("The German page cannot be read back to English: " + body);
+    return result;
+  };
+  const page = (await readFile("web/index.html", "utf8"))
+    .replace('<html lang="en">', '<html lang="de">')
+    .replace(/>([^<>]+)</g, (_, text) => ">" + word(text) + "<")
+    .replace(/(\s(?:title|aria-label|placeholder|alt|data-label|label)=")([^"]*)"/g, (_, name, value) => name + word(value) + '"');
+  await writeFile("dist/index.html", page);
+}
 // The built-in pictures behind the sign-in card.
 await mkdir("dist/backdrops", { recursive: true });
 for (const file of (await readdir("web/backdrops")).filter((name) => name.endsWith(".webp")))
@@ -251,7 +274,7 @@ for (const script of ["dist/app.js", "dist/export.js", "dist/theme.js", "dist/wo
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }
 await writeFile("dist/third-party-notices.txt", [...notices.values(), ...kept].join("\n\n--------------------\n\n") + "\n");
-const files = [...staticFiles, ...iconSizes.map((n) => "icon-" + n + ".png"),
+const files = [...staticFiles, ...[...iconSizes, "maskable-512"].map((n) => "icon-" + n + ".png"),
   "app.css", "app.js", "export.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
   "ibm-plex-sans-license.txt", "third-party-notices.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");

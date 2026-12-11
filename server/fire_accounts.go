@@ -21,6 +21,10 @@ type localAccount struct {
 	Event, Space, ID, Name, Master string
 	Closed                         bool
 }
+type accountCount struct {
+	Account, Year   string
+	Opening, Actual *int64
+}
 type cashLine struct {
 	Event, Space, Date, Label, Kind string
 	Amount                          int64
@@ -85,7 +89,17 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			return nil, err
 		}
 		locals, err := pgx.CollectRows(records, pgx.RowToStructByPos[localAccount])
-		return map[string]any{"accounts": masters, "locals": locals}, err
+		if err != nil {
+			return nil, err
+		}
+		// The balances recorded per fiscal year, so that each account shows them.
+		records, err = tx.Query(ctx, `SELECT c.account::text,y.name,c.opening,c.actual FROM fire_year_counts c
+   JOIN fiscal_years y ON y.id=c.year ORDER BY y.starts DESC`)
+		if err != nil {
+			return nil, err
+		}
+		counts, err := pgx.CollectRows(records, pgx.RowToStructByPos[accountCount])
+		return map[string]any{"accounts": masters, "locals": locals, "counts": counts}, err
 	}
 	var q struct {
 		Action, ID, Name, Event, Local, Year string

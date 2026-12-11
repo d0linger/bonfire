@@ -1,5 +1,6 @@
 import { bookingDate, byName, cents, denom, eur, totalPieces } from "./domain.js";
 import { esc, own } from "./workplace.js";
+import { verbatim } from "./i18n.js";
 import { denominationFields } from "./wallet-catalog.js";
 
 function activeWallets(entries) {
@@ -13,7 +14,7 @@ export function bulkWalletFields(event, entries, day, select, field) {
     ...(!event.Accounts ? [["main-cashbox", "Main cashbox"]] : []),
     ...entries.filter((r) => ["account", "wallet"].includes(r.Kind) &&
       !r.Data.Retired && !r.Data.Fields?.masterInactive)
-      .map((r) => [r.ID, (r.Kind === "wallet" ? "Wallet · " : "Account · ") + r.Data.Label, "lead"]),
+      .map((r) => [r.ID, (r.Kind === "wallet" ? "Wallet · " : "Account · ") + verbatim(r.Data.Label), "lead"]),
   ];
   const wallets = activeWallets(entries);
   return '<fieldset class="bulk-inputs"><legend>Entry details</legend><div class="form">' +
@@ -173,7 +174,7 @@ export function bindWalletBatch(form, event, entries, user) {
     if (pending.Pieces) {
       for (const [coin, count] of Object.entries(pending.Pieces)) e["coin" + coin].value = count;
     } else {
-      e.amount.value = (pending.Amount / 100).toFixed(2);
+      e.amount.value = (pending.Amount / 100).toFixed(2).replace(".", ",");
     }
     for (const wallet of form.querySelectorAll('[name="wallet"]')) wallet.checked = pending.Wallets.includes(wallet.value);
   }

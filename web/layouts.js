@@ -1,5 +1,6 @@
 import { jsPDF } from "jspdf";
 import { standardFontText } from "./pdf-text.js";
+import { journalNumbers } from "./exchange.js";
 import {
   Document,
   Packer,
@@ -10,11 +11,12 @@ import {
   TableCell,
   WidthType,
   PageOrientation,
+  AlignmentType,
   Footer,
   Header,
   PageNumber,
 } from "docx";
-import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, signedEur } from "./domain.js";
+import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, signedEur, summary } from "./domain.js";
 import { letterTables } from "./letter.js";
 import { closure } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
@@ -227,7 +229,10 @@ export function tablesFor(i, s, rows, subject, opts) {
     const files = list.filter(r => ["attachment", "original"].includes(r.Kind));
     const complete = files.filter(r => r.Kind === "attachment" ? attachmentAvailable(r.Data) && !r.Data.uploadPending : r.Data.PDF && r.Data.DOCX);
     return {
-      intro: [opts.workspaceName || s.event, period?.Data.Label, documentDate(period?.Data.Date || opts.starts), documentDate(period?.Data.To || opts.ends)].filter(Boolean).join(" · "),
+      // The period reads as in the journal: its dates joined by a dash.
+      intro: [opts.workspaceName || s.event, period?.Data.Label,
+        [period?.Data.Date || opts.starts, period?.Data.To || opts.ends].filter(Boolean).map((day) => documentDate(day)).join(" – ")]
+        .filter(Boolean).join(" · "),
       blocks: [{
         headers: ["Balance", "Expected", "Actual", "Difference"].map(tr), widths: [60, 38, 38, 38],
         rows: balances.map(b => [b.label, amount(b.theoretical_cents), amount(b.actual_cents), amount(b.difference_cents)]),
@@ -248,14 +253,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     const dates = [period?.Data.Date || opts.starts, period?.Data.To || opts.ends]
       .filter(Boolean).map((day) => documentDate(day)).join(" – ");
     // An empty table gives way to a sentence that says it is empty.
-    const notes = [tr("No bookings in this period."), tr("No supporting documents are registered.")];
-    const register = {
-      intro: [opts.workspaceName || s.event, period?.Data.Label, dates].filter(Boolean).join(" · "),
-      blocks: [
-        {
-          headers: ["Date", "Type", "Description", "Payment method", "Amount"].map(tr),
-          widths: [30, 46, 118, 44, 35],
-          rows: list
+    const booked = list
             .filter((r) =>
               [
                 "income",
@@ -274,19 +272,49 @@ export function tablesFor(i, s, rows, subject, opts) {
                 "payout",
               ].includes(r.Kind),
             )
-            .sort((a, b) => (a.Data.Date || "").localeCompare(b.Data.Date || ""))
-            .map((r) => [
+            .sort((a, b) => (a.Data.Date || "").localeCompare(b.Data.Date || ""));
+    // The numbers are those of the whole journal, as in the reviewer's sheet.
+    const numberOf = new Map(journalNumbers(rows).map(({ row, number }) => [row.ID, number]));
+    const money = summary(booked);
+    const opening = list.filter((r) => r.Kind === "opening").reduce((n, r) => n + (r.Data.Amount || 0), 0);
+    const hasOpening = list.some((r) => r.Kind === "opening");
+    // The end figure is the book balance the closing reconciliation states.
+    const end = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To)["report.closing"].book_balance_cents;
+    const register = {
+      intro: [opts.workspaceName || s.event, period?.Data.Label, dates].filter(Boolean).join(" · "),
+      blocks: [
+        {
+          headers: ["No.", "Date", "Type", "Description", "Payment method", "Amount"].map(tr),
+          widths: [14, 28, 42, 108, 40, 35],
+          align: ["right", "left", "left", "left", "left", "right"],
+          empty: tr("No bookings in this period."),
+          rows: booked.map((r) => [
+              String(numberOf.get(r.ID) || ""),
               documentDate(r.Data.Date),
               tr(types[r.Kind]),
               // A cashbook booking names the event it is assigned to.
               r.Data.Label + (opts.assignments?.[r.ID]?.Name ? " · " + tr("Event") + ": " + opts.assignments[r.ID].Name : ""),
-              tr(financialLabel(r.Data.Method) || ""),
+              tr(r.Data.Method ? financialLabel(r.Data.Method) : "Not specified"),
               signedEur(r),
             ]),
         },
         {
+          headers: ["Summary", "Amount"].map(tr),
+          widths: [180, 87],
+          align: ["left", "right"],
+          rows: booked.length
+            ? [
+                ...(hasOpening ? [[tr("Opening balance"), eur(opening)]] : []),
+                [tr("Income"), eur(money.receipts)],
+                [tr("Expenses"), eur(-money.paid)],
+                end != null ? [tr("Book balance at the end"), eur(end)] : [tr("Income less expenses"), eur(money.ear)],
+              ]
+            : [],
+        },
+        {
           headers: ["Document", "Allocation", "Availability"].map(tr),
           widths: [110, 90, 73],
+          empty: tr("No supporting documents are registered."),
           rows: list
             .filter((r) => r.Kind === "attachment")
             .map((r) => [
@@ -305,7 +333,10 @@ export function tablesFor(i, s, rows, subject, opts) {
       ],
       after: [],
     };
-    register.after = register.blocks.map((block, n) => (block.rows.length ? "" : notes[n])).filter(Boolean);
+    register.after = register.blocks.map((block) => (block.rows.length ? "" : block.empty || "")).filter(Boolean);
+    // A gap in the numbers is no deleted booking: balances and other entries
+    // with an amount are numbered in the reviewer's sheet as well.
+    if (booked.length) register.after.unshift(tr("The numbers are those of the reviewer's sheet, which also numbers balances and other entries with an amount."));
     register.blocks = register.blocks.filter((block) => block.rows.length);
     return register;
   }
@@ -320,11 +351,13 @@ export async function renderTables(s) {
     orientation: s.width > s.height ? "landscape" : "portrait",
     compress: true,
   }));
+  pdf.setProperties({ title: s.title || "" });
   const family = s.font || "helvetica";
   const word = [];
-  const point = (size, text, bold = false) =>
+  const point = (size, text, bold = false, align = "left") =>
     new Paragraph({
       spacing: { after: 60 },
+      alignment: align === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
       children: [
         new TextRun({
           text: String(text),
@@ -453,7 +486,9 @@ export async function renderTables(s) {
         pdf.setLineWidth(0.17);
         if (header) pdf.setFillColor(236, 238, 241);
         pdf.rect(x, y, width, height, header ? "FD" : "S");
-        pdf.text(lines[j], x + 2, y + lh, { lineHeightFactor: 1.15 });
+        // Amounts and numbers stand right-aligned, so their digits line up.
+        if (block.align?.[j] === "right") pdf.text(lines[j], x + width - 2, y + lh, { lineHeightFactor: 1.15, align: "right" });
+        else pdf.text(lines[j], x + 2, y + lh, { lineHeightFactor: 1.15 });
         x += width;
       }
       if (record)
@@ -465,7 +500,7 @@ export async function renderTables(s) {
               (v, i) =>
                 new TableCell({
                   width: { size: mm(widths[i]), type: WidthType.DXA },
-                  children: [point(font, v, header)],
+                  children: [point(font, v, header, block.align?.[i])],
                 }),
             ),
           }),

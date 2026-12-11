@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/d0linger/bonfire/actions/workflows/test.yml"><img src="https://github.com/d0linger/bonfire/actions/workflows/test.yml/badge.svg?branch=dev" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white" alt="Go 1.27.4">
+  <img src="https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white" alt="Go 1.27.5">
   <img src="https://img.shields.io/badge/PostgreSQL-18-336791?logo=postgresql&logoColor=white" alt="PostgreSQL 18">
   <img src="https://img.shields.io/badge/UI-English%20%2F%20German-b91c24" alt="UI in English and German">
 </p>

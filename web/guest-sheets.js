@@ -20,6 +20,7 @@ import { addCarlito, pngSize } from "./letter.js";
 // The two copies use the same wrapped lines and the same physical line height.
 export async function guestSheets(s, fonts = null) {
   const pdf = standardFontText(new jsPDF({ unit: "mm", format: [s.width, s.height] }));
+  pdf.setProperties({ title: s.title || "" });
   if (fonts) addCarlito(pdf, fonts);
   const face = fonts ? "Carlito" : s.font === "carlito" ? "helvetica" : s.font;
   const left = 15,
@@ -208,6 +209,7 @@ export async function guestPoster(s, fonts = null) {
   const columns = [82, 24, 22, 24, 22].map((c) => (c * width) / 174);
   const starts = columns.map((_, i) => margin.left + columns.slice(0, i).reduce((a, b) => a + b, 0));
   const pdf = standardFontText(new jsPDF({ unit: "mm", format: [s.width, s.height], compress: true }));
+  pdf.setProperties({ title: s.title || "" });
   const carlito = s.font === "carlito" && !!fonts;
   if (carlito) addCarlito(pdf, fonts);
   const family = carlito ? "Carlito" : s.font === "carlito" ? "helvetica" : s.font;
