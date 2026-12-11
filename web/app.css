@@ -3399,14 +3399,24 @@ body.auth-screen .auth-card {
 }
 /* Below 300 pixels, as on a phone zoomed to twice the size, the quick
    navigation's icons shrink so that the bar fits the width, a balance's amount
-   may take a line of its own and a long word in a button is hyphenated. */
+   may take a line of its own and a long word in a button, also in a dialog,
+   is hyphenated. */
 @media (max-width: 299px) {
   .balance-row {
     flex-wrap: wrap;
   }
-  #content button {
+  :is(#content, dialog) button {
     overflow-wrap: anywhere;
     hyphens: auto;
+  }
+  /* A dialog's buttons wrap at the end of its form instead of sticking in a
+     row too narrow for their words. */
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child {
+    position: static;
+    flex-wrap: wrap;
+  }
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
+    flex: 1 1 auto;
   }
   #tabbar button {
     flex: 1 1 0;
