@@ -176,11 +176,19 @@ let translate;
 export function translateLead(translate, text) {
   const cut = text.indexOf("·");
   if (cut < 0) return translate(text);
+  // Framed names are kept whole, middle dots of their own included.
   const rest = text
     .slice(cut)
-    .split("·")
-    .map((part) => (isFramed(part) ? unframed(part) : /^\s*\d{2}\/\d{2}\/\d{4}\s*$/.test(part) ? dated(part) : part))
-    .join("·");
+    .split(/(\u2062[^\u2062\u2063]*\u2063)/)
+    .map((piece) =>
+      isFramed(piece)
+        ? unframed(piece)
+        : piece
+            .split("·")
+            .map((part) => (/^\s*\d{2}\/\d{2}\/\d{4}\s*$/.test(part) ? dated(part) : part))
+            .join("·"),
+    )
+    .join("");
   return translate(text.slice(0, cut)) + rest;
 }
 
