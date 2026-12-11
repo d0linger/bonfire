@@ -3000,6 +3000,44 @@ body.auth-screen .auth-card {
     border: 0;
     padding: 16px;
   }
+  /* A long title wraps beside the close button, which stays top right. */
+  dialog.entry-modal .panel-head:has(> .entry-close) {
+    flex-wrap: nowrap;
+  }
+  dialog.entry-modal .panel-head:has(> .entry-close) > h2 {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  dialog.entry-modal .entry-close {
+    flex: none;
+  }
+  /* A dialog's buttons stay in reach: the last button row of its form sticks
+     to the bottom edge of the sheet while the fields scroll under it. The
+     buttons share one row; a long label wraps inside its button. */
+  dialog.entry-modal:not(.detail-drawer):has(form > .actions:last-child) {
+    padding-bottom: 0;
+  }
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-wrap: nowrap;
+    padding-block: 8px max(12px, env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+  }
+  dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
+    min-width: 0;
+    text-align: center;
+  }
+  dialog.entry-modal:not(.detail-drawer) > :is(.entry-status, .entry-error):not(:empty) {
+    margin-bottom: 12px;
+  }
+  /* The booking target takes one compact line, so the fields keep room. */
+  .entry-modal .booking-target {
+    display: block;
+    margin-bottom: 8px;
+    padding: 4px 10px;
+  }
 }
 .phone-actions {
   display: none;
