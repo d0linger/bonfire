@@ -38,6 +38,7 @@ try {
     vet = { $packages = Get-GoPackages; go vet @packages }
     staticcheck = { $packages = Get-GoPackages; go run "honnef.co/go/tools/cmd/staticcheck@$($tools.staticcheck)" @packages }
     eslint = { npm run lint }
+    types = { npm run typecheck }
     'go-test' = { $packages = Get-GoPackages; go test @race -cover @packages }
     'node-test' = { npm test }
     layout = { node tests/layout-limits.mjs }

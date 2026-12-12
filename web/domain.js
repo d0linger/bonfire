@@ -1,3 +1,4 @@
+// @ts-check
 export const types = {
   account: "Account",
   "import-source": "Import source",
@@ -113,6 +114,13 @@ export const monetary = new Set(
     " ",
   ),
 );
+// Amounts are whole cents throughout; only eur() turns them into euros, for display.
+/**
+ * @typedef {{ Amount?: number | null, Date?: string, Label?: string, Category?: string, Type?: string, [field: string]: any }} RowData
+ * @typedef {{ ID: string, Kind: string, Revision?: number, Device?: string, Data: RowData, [field: string]: any }} Row
+ * @typedef {{ receipts: number, paid: number, costs: number, ear: number, result: number, outstanding: number }} Summary
+ */
+/** @type {(n: number | null | undefined) => string} */
 export const eur = (n) =>
   n == null
     ? "Pending"
@@ -121,12 +129,14 @@ export const eur = (n) =>
         currency: "EUR",
         // A zero reached by subtraction is no negative amount.
       }).format(n / 100 || 0);
+/** @param {string | number} s an amount in euros as entered @returns {number} cents */
 export function cents(s) {
   const m = /^(\d{1,10})(?:[,.](\d{1,2}))?$/.exec(String(s).trim());
   if (!m)
     throw Error("Enter an amount in EUR with up to two decimal places.");
   return Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0"));
 }
+/** @param {Record<string, number>} p pieces per denomination in cents @returns {number} cents */
 export function totalPieces(p) {
   return Object.entries(p).reduce((sum, [k, n]) => {
     if (String(+k) !== k || !denom.includes(+k) || !Number.isSafeInteger(n) || n < 0 || n > 1000000)
@@ -174,11 +184,13 @@ export function visible(s) {
   }
   return [...m.values()];
 }
+/** @param {Row[]} rows @param {string[]} kinds @returns {number} cents */
 export function sum(rows, kinds) {
   return rows
     .filter((r) => kinds.includes(r.Kind))
     .reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
 }
+/** @param {Row[]} rows @returns {Summary} */
 export function summary(rows) {
   const receipts =
     sum(rows, ["income", "donation", "payment", "presale", "card"]) -
@@ -197,6 +209,7 @@ export function summary(rows) {
 // Cashbook bookings assigned to an event, as rows of the event. Their kind
 // "assigned" keeps them out of every cashbook sum and balance; only the event
 // result counts them, by the kind they have in the cashbook.
+/** @param {{ ID: string, Kind: string, SourceRevision: number, Date: string, Label: string, Category?: string, Amount: number }[]} list @returns {Row[]} */
 export function assignedRows(list = []) {
   return list.map((b) => ({
     ID: "assigned:" + b.ID,
@@ -208,6 +221,7 @@ export function assignedRows(list = []) {
 // The result of an event's settlement sheet, as an income and an expense row.
 // It stands for an event without bookings, so it is the event's one result;
 // like an assigned booking, it counts only in the event result.
+/** @param {{ Source: string, Receipts: number, Costs: number } | null | undefined} documented @returns {Row[]} */
 export function sheetRows(documented) {
   if (!documented) return [];
   const row = (part, Type, Amount) => ({
@@ -221,8 +235,10 @@ export function sheetRows(documented) {
 // Everything an event's result counts besides its own bookings.
 export const eventResultRows = (s) => [...assignedRows(s.assigned), ...sheetRows(s.documented)];
 // The amount an assigned booking adds to the event result: negative for refunds, expenses and fees.
+/** @type {(r: Row) => number} */
 export const assignedAmount = (r) =>
   ({ income: 1, donation: 1, payment: 1, refund: -1, expense: -1, fee: -1 })[r.Data.Type] * (r.Data.Amount ?? 0) || 0;
+/** @param {Row[]} rows @returns {{ receipts: number, costs: number, result: number }} */
 export function assignedSummary(rows) {
   const by = (kinds) =>
     rows
@@ -240,9 +256,12 @@ const outflow = new Set([
   "deposit-return",
 ]);
 // Money leaving the cashbook: shown with a minus sign and in the journal's Out column.
+/** @type {(r: Row) => boolean} */
 export const outgoing = (r) => outflow.has(r.Kind);
 // An amount with the direction it moves money in.
+/** @type {(r: Row) => string} */
 export const signedEur = (r) => (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
+/** @param {Row[]} rows @returns {Summary} */
 export function eventStatementSummary(rows) {
   const s = summary(rows);
   const attributed = sum(rows, ["wallet-link"]);
