@@ -438,11 +438,16 @@ export function trendEvents(events) {
 function trendPanel(rows, from, to, events) {
   const months = monthlySummary(rows, from, to);
   if (!months.some((m) => m.receipts || m.paid)) return "";
-  const top = Math.max(1, ...months.flatMap((m) => [m.receipts, m.paid]));
+  // Refunds can leave a month's income below zero: its bar then hangs below
+  // a zero line, which is drawn only when a month needs it.
+  const values = months.flatMap((m) => [m.receipts, m.paid]);
+  const top = Math.max(0, ...values), low = Math.max(0, ...values.map((v) => -v));
+  const span = Math.max(1, top + low), zero = Math.round((top / span) * 100);
   const bar = (value, x, kind) => {
-    const height = Math.round((Math.max(0, value) / top) * 100);
-    return '<rect class="' + kind + '" x="' + x + '" y="' + (100 - height) + '" width="8" height="' + height + '"></rect>';
+    const height = Math.round((Math.abs(value) / span) * 100);
+    return '<rect class="' + kind + '" x="' + x + '" y="' + (value < 0 ? zero : zero - height) + '" width="8" height="' + height + '"></rect>';
   };
+  const axis = low ? '<rect class="trend-axis" x="0" y="' + (zero - 0.5) + '" width="20" height="1"></rect>' : "";
   return (
     '<section class="trend" aria-labelledby="trend-title">' +
     '<div class="panel-head"><h2 id="trend-title">Income and expenses per month</h2></div>' +
@@ -454,6 +459,7 @@ function trendPanel(rows, from, to, events) {
           '<li><svg viewBox="0 0 20 100" preserveAspectRatio="none" focusable="false">' +
           bar(m.receipts, 1, "trend-in") +
           bar(m.paid, 11, "trend-out") +
+          axis +
           "</svg>" + monthName(m.month) + "</li>",
       )
       .join("") +

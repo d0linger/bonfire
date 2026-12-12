@@ -343,4 +343,13 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   // An event's own overview and an empty cashbook draw no chart.
   assert.doesNotMatch(overview(fair, rows, 0, 0, true, true, "Admin", "", true), /class="trend"/);
   assert.doesNotMatch(overview(ledger, [rows[0]], 0, 0, true, false, "Admin", "", true), /class="trend"/);
+  // Income below zero hangs below a zero line instead of looking like no income.
+  const refunded = [r("income", 3000, "2027-03-01"), r("refund", 1000, "2027-04-01")];
+  const signed = overview(ledger, refunded, 0, 0, true, false, "Admin", "", true, false, { events: [ledger] });
+  const bars = [...signed.matchAll(/<rect class="trend-in" x="1" y="(\d+)" width="8" height="(\d+)">/g)].map((m) => m.slice(1).map(Number));
+  const [march, april] = [bars[5], bars[6]];
+  assert.deepEqual(march, [0, 75]);
+  assert.deepEqual(april, [75, 25]);
+  assert.match(signed, /<rect class="trend-axis" x="0" y="74.5" width="20" height="1">/);
+  assert.doesNotMatch(html, /trend-axis" x="0"/);
 });

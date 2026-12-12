@@ -9777,6 +9777,9 @@ function searchHitItem(h, i) {
   );
 }
 async function runGlobalSearch(form) {
+  // A search typed before its dialog was closed is dropped: the dialog may
+  // hold another form by now.
+  if (!form.isConnected) return;
   const query = form.elements.query.value.trim(),
     summary = entryDialog.querySelector(".search-summary"),
     list = entryDialog.querySelector(".search-hits"),
@@ -9794,14 +9797,14 @@ async function runGlobalSearch(form) {
   summary.textContent = "Searching…";
   try {
     const out = await api("search", { Query: query });
-    if (sequence !== searchSequence || !list.isConnected) return;
+    if (sequence !== searchSequence || !form.isConnected) return;
     searchHits = out.hits;
     list.innerHTML = out.hits.map(searchHitItem).join("");
     summary.textContent = out.hits.length
       ? out.hits.length + (out.hits.length === 1 ? " hit" : " hits") + (out.more ? " · Refine the search to see more." : "")
       : "Nothing found.";
   } catch (err) {
-    if (sequence === searchSequence && list.isConnected) summary.textContent = err.message;
+    if (sequence === searchSequence && form.isConnected) summary.textContent = err.message;
   }
 }
 function openSearchHit(h) {
@@ -9827,7 +9830,10 @@ function openSearchHit(h) {
 // / goes to the page's search and ? lists the shortcuts. They act outside
 // fields and dialogs only; a German keyboard reaches / and ? with Shift.
 const shortcutsKey = "bonfire-shortcuts";
+// The choice made on this page, which holds when storage is unavailable.
+let singleKeysChoice = /** @type {boolean | null} */ (null);
 function singleKeys() {
+  if (singleKeysChoice != null) return singleKeysChoice;
   try {
     return localStorage.getItem(shortcutsKey) !== "off";
   } catch {
@@ -9863,6 +9869,7 @@ function openShortcuts(trigger) {
       '<p class="muted">Keys act outside input fields and dialogs. Turn the single keys off if they get in the way of a screen reader or speech input.</p>',
   );
   entryDialog.querySelector("#single-keys").addEventListener("change", (e) => {
+    singleKeysChoice = e.target.checked;
     try {
       localStorage.setItem(shortcutsKey, e.target.checked ? "on" : "off");
     } catch {
