@@ -18,7 +18,7 @@ Use `s3` when the worker has an approved S3 destination. The example schedule ru
 
 `operator-backup restore` verifies an archive and takes it over in one job. It is the restore for an operator with access to the host, also when no administrator can sign in. It is the only restore that admits the archive of another installation, so a rebuilt host can take over the backup of the installation it replaces. A browser cannot ask for it, and the worker refuses it while `BONFIRE_BACKUP_OPERATOR_ONLY` is set.
 
-Restore in a maintenance window, also when administrators can still sign in: whatever is recorded between the archive and the switch stays in the displaced database and is missing from the restored one. Stop the app first, so nobody records anything, and start it again afterwards. If contacts were erased after the archive was made, repeat those erasures from the erasure register before the app starts again ([Datenschutz](DATENSCHUTZ.md#einen-kontakt-löschen)):
+Restore in a maintenance window, also when administrators can still sign in: whatever is recorded between the archive and the switch stays in the displaced database and is missing from the restored one. Stop the app first, so nobody records anything, and start it again afterwards. If the erasure register lists contacts to erase again after this archive ([Datenschutz](DATENSCHUTZ.md#einen-kontakt-löschen)), run each chain below without its last line, repeat those erasures, and only then run the last line to start the app:
 
 ```sh
 docker compose stop app &&
