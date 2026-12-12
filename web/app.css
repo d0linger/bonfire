@@ -209,6 +209,29 @@ button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
+/* Entries of the navigation are links, so a page also opens in a new tab;
+   they look as the buttons beside them, at the same specificity. */
+:where(nav, .tabs, #tabbar) a {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--control);
+  padding: 6px 14px;
+  border: 1px solid var(--brand);
+  border-radius: var(--radius);
+  background: var(--brand);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+}
+:where(nav, .tabs, #tabbar) a:hover {
+  background: var(--brand-hover);
+  border-color: var(--brand-hover);
+}
 .secondary {
   background: var(--surface);
   border-color: var(--line-strong);
@@ -469,7 +492,7 @@ header small {
   text-underline-offset: 3px;
 }
 .brand-home:focus-visible,
-aside :is(button, summary):focus-visible {
+aside :is(button, summary, a):focus-visible {
   outline-color: #9cc2ff;
 }
 .stripe {
@@ -485,7 +508,7 @@ nav {
   flex-direction: column;
   gap: 2px;
 }
-nav button {
+nav :is(button, a) {
   justify-content: flex-start;
   gap: 10px;
   width: 100%;
@@ -496,18 +519,18 @@ nav button {
   color: var(--nav-muted);
   text-align: left;
 }
-nav button:hover {
+nav :is(button, a):hover {
   background: var(--nav-raised);
   border-color: transparent;
   color: var(--nav-ink);
 }
-nav button[aria-current="page"] {
+nav :is(button, a)[aria-current="page"] {
   background: #4a242b;
   border-color: #84353c;
   box-shadow: inset 3px 0 0 var(--yellow);
   color: #fff;
 }
-nav button[aria-current="page"] svg {
+nav :is(button, a)[aria-current="page"] svg {
   color: var(--yellow);
 }
 .nav-group {
@@ -663,7 +686,7 @@ nav button[aria-current="page"] svg {
   margin: 4px 0 6px 18px;
   padding-left: 6px;
 }
-.admin-links button {
+.admin-links :is(button, a) {
   min-height: 36px;
 }
 .nav-tail {
@@ -1375,7 +1398,7 @@ tbody tr:last-child > * {
   margin: 0 0 16px;
   border-bottom: 1px solid var(--line);
 }
-.tabs button {
+.tabs :is(button, a) {
   min-height: 40px;
   padding: 6px 10px;
   border: 0;
@@ -1384,11 +1407,11 @@ tbody tr:last-child > * {
   background: transparent;
   color: var(--muted);
 }
-.tabs button:hover {
+.tabs :is(button, a):hover {
   background: transparent;
   color: var(--ink);
 }
-.tabs button[aria-current="page"] {
+.tabs :is(button, a)[aria-current="page"] {
   border-bottom-color: var(--brand);
   color: var(--ink);
   font-weight: 600;
@@ -2685,7 +2708,7 @@ body.auth-screen .auth-card {
     font-size: 15px;
   }
   button,
-  nav button {
+  nav :is(button, a) {
     min-height: 44px;
   }
   input,
@@ -2780,7 +2803,7 @@ body.auth-screen .auth-card {
     display: contents;
   }
   /* A longer label takes more of the width; none wraps. */
-  #tabbar button {
+  #tabbar :is(button, a) {
     flex: 1 1 auto;
     min-width: 0;
     min-height: 54px;
@@ -2797,17 +2820,17 @@ body.auth-screen .auth-card {
     line-height: 1.15;
     text-align: center;
   }
-  #tabbar button > span:last-child {
+  #tabbar :is(button, a) > span:last-child {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  #tabbar button:hover {
+  #tabbar :is(button, a):hover {
     background: transparent;
     color: var(--nav-ink);
   }
-  #tabbar button:focus-visible {
+  #tabbar :is(button, a):focus-visible {
     outline-color: #9cc2ff;
   }
   .tab-icon {
@@ -2821,10 +2844,10 @@ body.auth-screen .auth-card {
     width: 22px;
     height: 22px;
   }
-  #tabbar :is(button[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) {
+  #tabbar :is(button[aria-current="page"], a[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) {
     color: #fff;
   }
-  #tabbar :is(button[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) .tab-icon {
+  #tabbar :is(button[aria-current="page"], a[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) .tab-icon {
     background: #4a242b;
     color: var(--yellow);
   }
@@ -2880,7 +2903,7 @@ body.auth-screen .auth-card {
     background: rgb(8 10 14 / 55%);
   }
   aside :is(.brand-home, .stripe),
-  aside nav > button:is([data-page="Übersicht"], [data-page="Journal"], [data-page="Veranstaltungen"]) {
+  aside nav > :is(button, a):is([data-page="Übersicht"], [data-page="Journal"], [data-page="Veranstaltungen"]) {
     display: none;
   }
   aside nav {
@@ -2895,7 +2918,7 @@ body.auth-screen .auth-card {
   aside nav > .nav-group {
     margin: 0;
   }
-  aside nav > button {
+  aside nav > :is(button, a) {
     flex-direction: column;
     justify-content: center;
     gap: 6px;
@@ -2908,7 +2931,7 @@ body.auth-screen .auth-card {
     text-align: center;
     overflow-wrap: anywhere;
   }
-  aside nav > button[aria-current="page"] {
+  aside nav > :is(button, a)[aria-current="page"] {
     box-shadow: inset 0 -3px 0 var(--yellow);
   }
   aside .nav-tail {
@@ -2961,7 +2984,7 @@ body.auth-screen .auth-card {
   #prepare .form {
     grid-template-columns: 1fr;
   }
-  .tabs button {
+  .tabs :is(button, a) {
     padding: 6px 9px;
   }
   /* A table wider than the screen shows a shadow at the edge it continues
@@ -3432,7 +3455,7 @@ body.auth-screen .auth-card {
     display: none;
   }
   /* The narrowest phones keep every label of the quick navigation whole. */
-  #tabbar button {
+  #tabbar :is(button, a) {
     font-size: 10px;
   }
   .tab-icon {
@@ -3474,7 +3497,7 @@ body.auth-screen .auth-card {
   dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
     flex: 1 1 auto;
   }
-  #tabbar button {
+  #tabbar :is(button, a) {
     flex: 1 1 0;
     padding: 0;
   }
@@ -3789,4 +3812,76 @@ dialog.entry-modal.wide-dialog {
   h3 {
     break-after: avoid;
   }
+}
+
+/* ---------- Search everywhere and keyboard shortcuts ---------- */
+kbd {
+  padding: 2px 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font: 500 11.5px/1 var(--font);
+  white-space: nowrap;
+  opacity: 0.8;
+}
+nav .nav-search {
+  margin-bottom: 12px;
+  border-color: var(--nav-line);
+}
+nav .nav-search kbd {
+  margin-left: auto;
+}
+/* A phone has no keyboard to press it with. */
+@media (pointer: coarse) {
+  nav .nav-search kbd {
+    display: none;
+  }
+}
+.search-dialog .search-summary {
+  min-height: 1.45em;
+  margin: 10px 0 8px;
+  color: var(--muted);
+}
+.search-dialog .search-hits {
+  display: grid;
+  gap: 6px;
+  max-height: min(55vh, 520px);
+  margin: 0 0 12px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.search-hit {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  text-align: left;
+}
+.search-hit:hover {
+  background: var(--soft);
+  border-color: var(--muted);
+}
+.search-hit .hit-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.search-hit :is(.hit-meta, .hit-place) {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.shortcut-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 14px;
+  align-items: baseline;
+  margin: 0 0 14px;
+}
+.shortcut-list dd {
+  margin: 0;
 }

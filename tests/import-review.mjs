@@ -81,11 +81,11 @@ try {
   await page.locator('[data-fiscal="' + year.ID + '"]').click();
   await settled(page);
   await openSidebar(page);
-  const organization = page.locator("#admin-navigation").getByRole("button", { name: "Organization", exact: true });
+  const organization = page.locator("#admin-navigation").getByRole("link", { name: "Organization", exact: true });
   if (!(await organization.isVisible())) await page.locator("#admin-navigation summary").click();
   await organization.click();
   await settled(page);
-  await page.getByRole("button", { name: "Data exchange", exact: true }).click();
+  await page.getByRole("link", { name: "Data exchange", exact: true }).click();
   await settled(page);
 
   const review = async () => {

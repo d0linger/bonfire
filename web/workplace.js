@@ -35,6 +35,7 @@ import {
   TriangleAlert,
   ArrowLeftRight,
   Image,
+  Search,
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
@@ -90,6 +91,7 @@ const shapes = {
   TriangleAlert,
   ArrowLeftRight,
   Image,
+  Search,
 };
 export function icon(name) {
   return (
@@ -230,6 +232,19 @@ export const route = (p, t, css = "secondary", ico = "") =>
   (ico ? icon(ico) : "") +
   esc(t) +
   "</button>";
+// A navigation entry is a link where its page has an address, so it also opens
+// in a new tab or can be bookmarked; offline and before sign-in, where pages
+// have none, it is a button. address(page) gives the address or "".
+const pageEntry = (href, p, current, content) =>
+  (href ? '<a href="' + esc(href) + '"' : '<button type="button"') +
+  ' data-page="' +
+  esc(p) +
+  '"' +
+  (current ? ' aria-current="page"' : "") +
+  ">" +
+  content +
+  (href ? "</a>" : "</button>");
+const noAddress = () => "";
 export function navigation(
   page,
   user,
@@ -238,19 +253,16 @@ export function navigation(
   online = false,
   expanded = false,
   personal = online,
+  address = noAddress,
 ) {
-  const main = modules.map(
-    ([p, t, i]) =>
-      '<button type="button" data-page="' +
-      p +
-      '" ' +
-      (active && sectionOf(page) === p ? 'aria-current="page"' : "") +
-      ">" +
-      icon(i) +
-      t +
-      "</button>",
-  );
+  const main = modules.map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
   return (
+    // Online, one search covers every workspace this account may open.
+    (online
+      ? '<button type="button" class="nav-search" data-act="globalSearch" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">' +
+        icon("Search") +
+        "Search everywhere<kbd>Ctrl K</kbd></button>"
+      : "") +
     '<div class="nav-group">Workspace</div>' +
     main.slice(0, -1).join("") +
     '<div class="nav-tail"><div class="nav-group">Organization</div>' +
@@ -266,16 +278,14 @@ export function navigation(
           ...consolePages.filter(([key]) => canOpenConsole(key, role)),
           ["Verwaltung", "Settings2"],
         ]
-          .map(
-            ([key, glyph]) =>
-              '<button type="button" data-page="' +
-              key +
-              '"' +
-              (key === page ? ' aria-current="page"' : "") +
-              ">" +
+          .map(([key, glyph]) =>
+            pageEntry(
+              address(key),
+              key,
+              key === page,
               icon(glyph) +
-              ({Verwaltung: "Organization", Benutzer: "Users", Feuerwehrkonten: "Fire brigade accounts", "Audit-Log": "Audit log", Systemstatus: "System status", Erscheinungsbild: "Appearance"}[key] || key) +
-              "</button>",
+                esc({Verwaltung: "Organization", Benutzer: "Users", Feuerwehrkonten: "Fire brigade accounts", "Audit-Log": "Audit log", Systemstatus: "System status", Erscheinungsbild: "Appearance"}[key] || key),
+            ),
           )
           .join("") +
         "</div></details>"
@@ -307,17 +317,8 @@ export function navigation(
 // opens above it with the rest.
 export const quickPages = ["Übersicht", "Journal", "Veranstaltungen"];
 const tabIcon = (name) => '<span class="tab-icon">' + icon(name) + "</span>";
-export function quickNavigation(page, record) {
-  const tab = ([p, t, i]) =>
-    '<button type="button" data-page="' +
-    p +
-    '"' +
-    (sectionOf(page) === p ? ' aria-current="page"' : "") +
-    ">" +
-    tabIcon(i) +
-    "<span>" +
-    t +
-    "</span></button>";
+export function quickNavigation(page, record, address = noAddress) {
+  const tab = ([p, t, i]) => pageEntry(address(p), p, sectionOf(page) === p, tabIcon(i) + "<span>" + t + "</span>");
   const [overview, cashbook, events] = quickPages.map((key) =>
     modules.find(([p]) => p === key),
   );
@@ -333,20 +334,9 @@ export function quickNavigation(page, record) {
   );
 }
 export const moreLabel = () => tabIcon("Menu") + "<span>More</span>";
-export const tabs = (list, page) =>
+export const tabs = (list, page, address = noAddress) =>
   '<div class="tabs" aria-label="Sections">' +
-  list
-    .map(
-      ([p, t]) =>
-        '<button type="button" data-page="' +
-        p +
-        '" ' +
-        (page === p ? 'aria-current="page"' : "") +
-        ">" +
-        t +
-        "</button>",
-    )
-    .join("") +
+  list.map(([p, t]) => pageEntry(address(p), p, page === p, t)).join("") +
   "</div>";
 const dateFmt = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit",
@@ -744,7 +734,8 @@ export function overview(
   // lead: panels that matter most for this workspace, drawn below the
   // figures. sheet: an event settled outside BONFIRE, whose one result is its
   // settlement sheet's: no balance, wallets or open tasks apply to it.
-  { lead = "", sheet = false } = {},
+  // address: the address of each section tab, as for the navigation.
+  { lead = "", sheet = false, address = noAddress } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -849,7 +840,7 @@ export function overview(
         )) +
     "</div>" +
     (eventMode
-      ? tabs(online ? onlineEventTabs : eventTabs, "Veranstaltungen") +
+      ? tabs(online ? onlineEventTabs : eventTabs, "Veranstaltungen", address) +
         (sheet ? "" : eventCounts(rows, device, pending, conflicts, online))
       : "") +
     scope +

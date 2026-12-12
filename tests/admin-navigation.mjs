@@ -119,7 +119,7 @@ try {
   await group.locator("summary").click();
   const view = page.locator("article .admin-console").first();
   for (const name of ["Backup", "Users", "Audit log", "System status"]) {
-    await group.getByRole("button", { name, exact: true }).click();
+    await group.getByRole("link", { name, exact: true }).click();
     await view.getByRole("heading", { name, exact: true, level: 1 }).waitFor();
     assert.equal(await page.locator("#workspace-picker select").count(), 0);
     if (name === "Backup") {
@@ -236,7 +236,7 @@ try {
     ),
   );
   await page.locator("#menu-toggle").click();
-  await group.getByRole("button", { name: "Backup", exact: true }).click();
+  await group.getByRole("link", { name: "Backup", exact: true }).click();
   await view
     .getByRole("button", { name: "Back up now", exact: true })
     .waitFor();

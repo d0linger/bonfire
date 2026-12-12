@@ -91,7 +91,7 @@ try {
   await page.locator("#login button").click();
   const group = page.locator("#admin-navigation");
   await group.locator("summary").click();
-  await group.getByRole("button", { name: "Appearance", exact: true }).click();
+  await group.getByRole("link", { name: "Appearance", exact: true }).click();
   const view = page.locator("article .admin-console").first();
   await view.getByRole("heading", { name: "Appearance", exact: true, level: 1 }).waitFor();
   await view.getByText("Everyone who opens the sign-in page sees this picture", { exact: false }).waitFor();
@@ -196,10 +196,10 @@ try {
   await saveSent;
   const heading = view.getByRole("heading", { name: "Appearance", exact: true, level: 1 });
   if (!(await group.evaluate((details) => details.open))) await group.locator("summary").click();
-  await group.getByRole("button", { name: "Audit log", exact: true }).click();
+  await group.getByRole("link", { name: "Audit log", exact: true }).click();
   await heading.waitFor({ state: "detached" });
   if (!(await group.evaluate((details) => details.open))) await group.locator("summary").click();
-  await group.getByRole("button", { name: "Appearance", exact: true }).click();
+  await group.getByRole("link", { name: "Appearance", exact: true }).click();
   await view.getByText("Saving the picture…", { exact: true }).waitFor();
   assert.equal(await heading.count(), 0);
   releaseSave();
