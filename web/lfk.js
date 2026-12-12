@@ -42,9 +42,14 @@ export async function background(file) {
 }
 export async function fillBackground(encoded, values) {
   const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
-  const output = await PDFDocument.load(bytes);
-  const page = output.getPages()[0],
+  // Copy only the stored form's static page, as background() does on upload:
+  // actions, scripts and annotations of the stored file never reach a receipt.
+  const source = await PDFDocument.load(bytes);
+  const output = await PDFDocument.create();
+  const form = await output.embedPage(source.getPages()[0]);
+  const page = output.addPage([form.width, form.height]),
     font = await output.embedFont(StandardFonts.Helvetica);
+  page.drawPage(form);
   const unit = 72 / 25.4;
   for (const [i, value] of values.entries()) {
     const text = String(value ?? "").replace(/[\r\n]+/g, ", ");

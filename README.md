@@ -254,6 +254,7 @@ diagnostics.
 | [Audit and monitoring](docs/VERWALTUNG-AUDIT.md) | Filters, permissions and integrity checks |
 | [Sign-in picture](docs/VERWALTUNG-ANMELDEBILD.md) | The public picture behind the sign-in card |
 | [Independent backup verification](docs/OPERATOR-RECOVERY.md) | Operator backups and separate custody of recovery keys |
+| [Datenschutz](docs/DATENSCHUTZ.md) | Retention periods, data subject requests and erasure of a contact |
 
 Most operator guides are in German, as is the
 [detailed German README](README.de.md).

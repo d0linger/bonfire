@@ -369,6 +369,11 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 			return "", m, "", err
 		}
 	}
+	// A new database lets PUBLIC create temporary tables; a restored one is
+	// limited as at startup before it can be promoted.
+	if _, err = tx.Exec(ctx, appRoleLimits); err != nil {
+		return "", m, "", err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return "", m, "", err
 	}
