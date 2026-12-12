@@ -115,6 +115,8 @@ try {
   docker compose exec -T backup /app/bonfire operator-backup restore local $archive RESTORE | Out-Null
   if ($LASTEXITCODE) { throw 'The operator restore did not complete.' }
   if ((Get-Value 'SELECT installation FROM backup_installation') -ne $installation) { throw 'The restored database does not continue the lost installation.' }
+  # The restored database is limited like a migrated one before any restart.
+  if ((Get-Value "SELECT has_database_privilege('bonfire_runtime',current_database(),'TEMPORARY') OR has_database_privilege('bonfire_disclosure',current_database(),'TEMPORARY')") -ne 'f') { throw 'The restored database lets the application roles create temporary tables.' }
   if ((Get-Value "SELECT count(*) FROM pg_database WHERE datname LIKE 'bf_rollback_%'") -ne '1') { throw 'The displaced empty database was not kept.' }
   # The restored accounts apply: the lost installation's password signs in, the new one does not.
   for ($try = 0; $try -lt 30; $try++) {

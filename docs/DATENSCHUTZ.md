@@ -12,9 +12,9 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 | Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse | Buchhaltung |
 | Spendenmeldungen | an das Finanzamt übermittelte Daten | Spendenabsetzbarkeit |
 | Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
-| Sicherungen | verschlüsselte Kopien aller Daten | Wiederherstellung |
+| Sicherungen | Kopien aller Daten: die Archive des Sicherungsdienstes verschlüsselt, eine manuelle Sicherung mit `ops/backup.ps1` unverschlüsselt | Wiederherstellung |
 
-BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschlüsselte Archive. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
+BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschlüsselte Archive. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
 
 ## Aufbewahrungsfristen
 
@@ -26,11 +26,17 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 | Prüfprotokoll | so lange wie die Buchungen, auf die es sich bezieht | wie Buchungen |
 | Sicherungen | nach dem Aufbewahrungsplan der Sicherung | Wiederherstellung |
 
-Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte ihre Frist überschritten haben, und löscht sie wie unten beschrieben.
+Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit Buchungen ihre Frist überschritten haben, und löscht sie wie unten beschrieben. Kontakte ohne Buchung prüft ein Admin jedes Quartal und löscht jene, deren letzter Anlass mehr als 9 Monate zurückliegt, damit keiner länger als 1 Jahr bleibt.
 
 ## Anfragen betroffener Personen
 
-**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, Geburtsdatum, Buchungen und ausgestellte Belege zusammen. Die Antwort geht innerhalb eines Monats an die Person.
+**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, Geburtsdatum, Buchungen und ausgestellte Belege zusammen. BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, data FROM operations WHERE kind='contact' AND target='<id>' ORDER BY recorded_at"
+```
+
+Die Antwort geht innerhalb eines Monats an die Person.
 
 **Berichtigung.** Den Kontakt in BONFIRE bearbeiten. Bereits ausgestellte Belege bleiben unverändert und werden bei Bedarf storniert und neu ausgestellt.
 
@@ -58,9 +64,10 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 
 5. Die Anwendung wieder starten: `docker start bonfire-app`.
 6. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
+7. Kennung und Datum der Löschung im Löschverzeichnis des Vereins außerhalb von BONFIRE vermerken. Nach einer Wiederherstellung ist es die Liste der zu wiederholenden Löschungen.
 
 Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
 **Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung mit dem Akteur „Operator“, ohne Namen.
 
-**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig: Danach die Löschung wiederholen.
+**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig: Danach jede Löschung aus dem Löschverzeichnis wiederholen, die jünger als die Sicherung ist. Bei einer Wiederherstellung auf demselben Host nennt zusätzlich die abgelöste Datenbank `bf_rollback_…` diese Löschungen in ihrem Prüfprotokoll (Aktion „Kontakt nach Ablauf der Aufbewahrung gelöscht“, Betreff ist die Kennung). Auf einem neu aufgebauten Host gibt es sie nicht; dort gilt allein das Löschverzeichnis.
