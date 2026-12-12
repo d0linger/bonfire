@@ -67,4 +67,46 @@ func TestBankLineIsImportedOnce(t *testing.T) {
 			t.Fatalf("a line recorded before was taken again as %s: %v", again.Kind, err)
 		}
 	}
+	// A correction of the skip keeps its mark, so the line stays taken; it
+	// may neither change the mark nor add one to a question that had none.
+	skipped := skip(march, "4", "ref:SYN-2")
+	revision := func(target string) int64 {
+		var rev int64
+		if err := f.owner.QueryRow(t.Context(), "SELECT revision FROM entries WHERE event=$1 AND id=$2", f.event, target).Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+	corrected := op{ID: uuid(), Kind: "source-question", Target: skipped.Target, Base: revision(skipped.Target), Data: data{
+		Date: day, Label: "Not imported", Reference: "row 4", Status: "Resolved", Note: "Paid in cash already, noted again",
+		Fields: map[string]string{"sheet": "Bank"},
+	}}
+	if err := post(corrected); err != nil {
+		t.Fatalf("a correction of the skip was refused: %v", err)
+	}
+	if got := f.value(`SELECT data->'Fields'->>'bankMark' FROM entries WHERE event=$1 AND id=$2`, f.event, skipped.Target); got != "ref:SYN-2" {
+		t.Fatalf("the correction dropped the mark: %q", got)
+	}
+	if err := post(line(april, "5", "ref:SYN-2")); !errors.As(err, &p) || p.code != 409 {
+		t.Fatalf("the line of a corrected skip was imported again: %v", err)
+	}
+	changed := corrected
+	changed.ID, changed.Base = uuid(), revision(skipped.Target)
+	changed.Data.Fields = map[string]string{"sheet": "Bank", "bankMark": "ref:SYN-9"}
+	if err := post(changed); !errors.As(err, &p) || p.code != 422 {
+		t.Fatalf("a correction changed the mark: %v", err)
+	}
+	plain := op{ID: uuid(), Kind: "source-question", Target: "question:" + uuid(), Data: data{
+		Date: day, Label: "Open question", Reference: "row 9", Status: "Open",
+	}}
+	if err := post(plain); err != nil {
+		t.Fatal(err)
+	}
+	added := plain
+	added.ID, added.Base = uuid(), revision(plain.Target)
+	added.Data.Status, added.Data.Note = "Resolved", "Matched by hand"
+	added.Data.Fields = map[string]string{"bankMark": "ref:SYN-1"}
+	if err := post(added); !errors.As(err, &p) || p.code != 422 {
+		t.Fatalf("a correction added a mark: %v", err)
+	}
 }

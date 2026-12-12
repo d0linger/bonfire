@@ -3645,12 +3645,17 @@ function defaultImportSheet(list) {
   return sheets.reduce((best, name) => (open(name) > open(best) ? name : best), sheets[0]);
 }
 // The marks of statement lines already imported, matched or skipped, from
-// any statement; and the bookings that already stand for a statement line.
+// any statement; and the bookings that already stand for a line of the
+// statement's account. A transfer between two accounts stands for one line
+// on each, so a match on one account leaves it free on the other; a match
+// recorded before matches named their account counts on every account.
 const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
-const takenBookings = () =>
+const takenBookings = (account = "") =>
   new Set([
-    ...rows().filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:")).map((r) => r.Data.Reference),
+    ...rows()
+      .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
+      .map((r) => r.Data.Reference),
     ...rows().filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
   ]);
 // A bank statement as review rows. A CSV whose header does not name its
@@ -3743,7 +3748,7 @@ function importReview() {
     const have = new Set(rows().map((r) => r.ID)),
       open = imported.filter((r) => importState(r, have) === "review");
     for (const r of imported) [r.candidates, r.proposed] = [[], null];
-    const found = matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(), account: importView.account || "" });
+    const found = matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
     found.forEach((m, j) => Object.assign(open[j], { candidates: m.candidates, proposed: m.proposed }));
   }
   const have = new Set(rows().map((r) => r.ID)),
@@ -4027,8 +4032,11 @@ function documentFields(kind) {
   if (kind.id === "reminder") {
     const open = remindableClaims(list);
     if (!open.length) return note("No issued sponsorship invoice is open.");
+    // The summary names the sponsorship the select shows: the stored one, or
+    // else the first in its sorted list.
     const options = captioned(open.map((c) => c.claim)),
-      chosen = open.find((c) => c.claim.ID === values.sponsorship) || open[0];
+      shown = options.some(([id]) => id === values.sponsorship) ? values.sponsorship : options[0][0],
+      chosen = open.find((c) => c.claim.ID === shown) || open[0];
     return (
       documentSelect("sponsorship", "Sponsorship", options, true) +
       note(
@@ -6000,6 +6008,8 @@ async function selectFiscalWorkspace(yearID, eventID) {
   globalRows = [];
   imported = [];
   importFile = null;
+  // The statement's account belongs to the workspace left.
+  importView = { sheet: "", status: "review" };
   syncDetail = "";
   try {
     sessionStorage.setItem("bonfire-selection-" + onlineUser.user, JSON.stringify([selectedYear]));
@@ -6761,6 +6771,9 @@ async function fillPreviousEvent() {
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
+  // Last year's figures are asked for again on the next visit of the closing
+  // page, also when a page drawn meanwhile returned before asking.
+  if (page !== "Perioden") previousStatement = null;
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   rememberPlace();
@@ -7862,7 +7875,12 @@ async function submit(f) {
   if (id === "bankColumns") {
     if (!importFile || importRole !== "Bank") throw Error("Choose the statement file again.");
     const column = (name) => Number(vals[name] ?? -1);
-    await readBankStatement(importFile, Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])));
+    // The IBAN column found in the header stays: it is part of a line's mark,
+    // which must not differ from that of the same file read without naming columns.
+    await readBankStatement(importFile, {
+      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])),
+      iban: importView.mapping?.iban ?? -1,
+    });
     if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
   }
   if (id === "bankMatch") {
@@ -7882,7 +7900,10 @@ async function submit(f) {
         Reference: booking,
         Status: "Resolved",
         Note: vals.reason.trim(),
-        Fields: { sourceFile: r.source, sheet: "Bank", cell: String(r.row), bankMark: r.bank.mark },
+        Fields: {
+          sourceFile: r.source, sheet: "Bank", cell: String(r.row), bankMark: r.bank.mark,
+          ...(importView.account ? { bankAccount: importView.account } : {}),
+        },
       }, matchTarget(r)]);
     await queueBatch(pending);
     importReport = picked.length + (picked.length === 1 ? " line matched" : " lines matched") + " to bookings entered.";

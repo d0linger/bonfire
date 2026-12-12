@@ -2,7 +2,9 @@
 // Lines that stand for bookings already entered are matched to them; the
 // others are imported as bookings paid through the bank, or skipped with a
 // reason. A later statement covering the same days does not bring a line
-// twice. The review fits a phone. Every statement here is invented.
+// twice. A transfer between two accounts is matched once on each; a file
+// with statements of several accounts is refused. The review fits a phone.
+// Every statement here is invented.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
@@ -24,22 +26,27 @@ const accountsLedger = (await call("events?year=" + accountsYear.ID)).find((e) =
 await call("manage", { Action: "accounts", Accounts: true }, 200, { "X-Bonfire-Event": accountsLedger.ID });
 const giro = op("account", { Label: "Practice current account", Date: "2878-01-01" });
 const cash = op("account", { Label: "Practice cash box", Date: "2878-01-01" });
+const savings = op("account", { Label: "Practice savings account", Date: "2878-01-01" });
 const premium = op("expense", { Label: "Insurance premium", Date: "2878-03-05", Amount: 4500, Method: "Überweisung", Account: giro.Target });
 const fees = op("income", { Label: "Membership fees", Date: "2878-03-10", Amount: 12000, Method: "Überweisung", Account: giro.Target });
 const till = op("expense", { Label: "Card reader rent", Date: "2878-03-04", Amount: 2500, Method: "Bar", Account: cash.Target });
 // A booking names an account that exists before it.
-await call("online?event=" + accountsLedger.ID, { Ops: [giro, cash] });
-await call("online?event=" + accountsLedger.ID, { Ops: [premium, fees, till] });
+const move = op("transfer", { Label: "To the savings account", Date: "2878-04-03", Amount: 20000, Account: giro.Target, To: savings.Target });
+await call("online?event=" + accountsLedger.ID, { Ops: [giro, cash, savings] });
+await call("online?event=" + accountsLedger.ID, { Ops: [premium, fees, till, move] });
 
 const entry = ({ amount, credit, date, ref, party, text, status = "BOOK" }) =>
   "<Ntry><Amt Ccy=\"EUR\">" + amount + "</Amt><CdtDbtInd>" + (credit ? "CRDT" : "DBIT") + "</CdtDbtInd><Sts><Cd>" + status + "</Cd></Sts>" +
   "<BookgDt><Dt>" + date + "</Dt></BookgDt><ValDt><Dt>" + date + "</Dt></ValDt><AcctSvcrRef>" + ref + "</AcctSvcrRef>" +
   "<NtryDtls><TxDtls><RltdPties><" + (credit ? "Dbtr" : "Cdtr") + "><Pty><Nm>" + party + "</Nm></Pty></" + (credit ? "Dbtr" : "Cdtr") + ">" +
   "</RltdPties><RmtInf><Ustrd>" + text + "</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>";
-const camt = (id, list) =>
+// Statements of invented accounts; a file may hold several.
+const stmt = (id, list, iban) => "<Stmt><Id>" + id + "</Id><Acct><Id><IBAN>" + iban + "</IBAN></Id></Acct>" + list.map(entry).join("") + "</Stmt>";
+const camtOf = (id, ...statements) =>
   Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt>' +
-    "<GrpHdr><MsgId>" + id + "</MsgId><CreDtTm>2878-04-30T18:00:00</CreDtTm></GrpHdr><Stmt><Id>" + id + "</Id>" +
-    "<Acct><Id><IBAN>AT611904300234573201</IBAN></Id></Acct>" + list.map(entry).join("") + "</Stmt></BkToCstmrStmt></Document>");
+    "<GrpHdr><MsgId>" + id + "</MsgId><CreDtTm>2878-04-30T18:00:00</CreDtTm></GrpHdr>" + statements.join("") + "</BkToCstmrStmt></Document>");
+const giroIBAN = "AT611904300234573201", savingsIBAN = "AT611904300234573202";
+const camt = (id, list, iban = giroIBAN) => camtOf(id, stmt(id, list, iban));
 const march = camt("SYN-" + tag + "-1", [
   { amount: "45.00", date: "2878-03-05", ref: tag + "-1", party: "Sample insurer", text: "Premium March" },
   { amount: "120.00", credit: true, date: "2878-03-10", ref: tag + "-2", party: "Sample members", text: "Fees March" },
@@ -53,6 +60,16 @@ const april = camt("SYN-" + tag + "-2", [
   { amount: "120.00", credit: true, date: "2878-03-10", ref: tag + "-2", party: "Sample members", text: "Fees March" },
   { amount: "50.00", credit: true, date: "2878-04-02", ref: tag + "-7", party: "Sample neighbour", text: "Donation" },
 ]);
+// The transfer leaves the current account and reaches the savings account.
+const transferOut = camt("SYN-" + tag + "-3", [
+  { amount: "200.00", date: "2878-04-03", ref: tag + "-8", party: "Practice savings", text: "To savings" },
+]);
+const transferIn = camt("SYN-" + tag + "-4", [
+  { amount: "200.00", credit: true, date: "2878-04-03", ref: tag + "-9", party: "Practice current", text: "To savings" },
+], savingsIBAN);
+const twoAccounts = camtOf("SYN-" + tag + "-5",
+  stmt("SYN-" + tag + "-5a", [{ amount: "1.00", date: "2878-04-04", ref: tag + "-10", party: "Sample bank", text: "Fee" }], giroIBAN),
+  stmt("SYN-" + tag + "-5b", [{ amount: "2.00", date: "2878-04-04", ref: tag + "-11", party: "Sample bank", text: "Fee" }], savingsIBAN));
 
 // A cashbook without accounts reads a CSV in the encoding many banks still write.
 const plainYear = await yearOf("2879-01-01", "Bank practice plain " + tag);
@@ -62,8 +79,12 @@ await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-
 const printing = op("expense", { Label: "Printing", Date: "2879-05-02", Amount: 3000, Method: "Überweisung" });
 await call("online?event=" + plainLedger.ID, { Ops: [printing] });
 const latin = (text) => Buffer.from(text, "latin1");
-const may = latin("Buchungsdatum;Betrag;Auftraggeber/Empfänger;Verwendungszweck\r\n" +
-  "02.05.2879;-30,00;Druckerei Müller;Flyer\r\n03.05.2879;150,00;Sample sponsor;Banner\r\n");
+const may = latin("Buchungsdatum;Betrag;Auftraggeber/Empfänger;IBAN;Verwendungszweck\r\n" +
+  "02.05.2879;-30,00;Druckerei Müller;XX00SYNTHETIC1;Flyer\r\n03.05.2879;150,00;Sample sponsor;XX00SYNTHETIC2;Banner\r\n");
+// The next export repeats both lines and brings a new one.
+const mayAgain = latin("Buchungsdatum;Betrag;Auftraggeber/Empfänger;IBAN;Verwendungszweck\r\n" +
+  "02.05.2879;-30,00;Druckerei Müller;XX00SYNTHETIC1;Flyer\r\n03.05.2879;150,00;Sample sponsor;XX00SYNTHETIC2;Banner\r\n" +
+  "06.05.2879;20,00;Sample guest;XX00SYNTHETIC3;Entry\r\n");
 const unnamed = latin("A;B;C\r\n04.05.2879;12,00;Sample stall\r\n");
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
@@ -162,6 +183,27 @@ try {
   await page.locator("[name=importStatus]").selectOption("check");
   await settled(page);
   assert.match(await page.locator("#importBulk tr", { hasText: "Fees March" }).innerText(), /Already recorded from another statement/);
+
+  // A transfer matched on the account it leaves is still offered on the
+  // account it reaches, and each match names its account.
+  await read(page, "transfer-out.xml", transferOut);
+  assert.equal(await page.getByRole("combobox", { name: "Booking for line 1", exact: true }).inputValue(), move.Target);
+  await page.locator("#bankMatch").getByRole("button", { name: "Record matches" }).click();
+  await settled(page);
+  await page.getByText("1 line matched to bookings entered.").waitFor();
+  await read(page, "transfer-in.xml", transferIn);
+  await page.locator("[name=bankAccount]").selectOption(savings.Target);
+  await settled(page);
+  assert.equal(await page.getByRole("combobox", { name: "Booking for line 1", exact: true }).inputValue(), move.Target);
+  await page.locator("#bankMatch").getByRole("button", { name: "Record matches" }).click();
+  await settled(page);
+  await page.getByText("1 line matched to bookings entered.").waitFor();
+  stored = await entries(accountsLedger);
+  const sides = stored.filter((r) => r.Kind === "source-question" && r.Data.Reference === move.Target);
+  assert.deepEqual(sides.map((r) => r.Data.Fields.bankAccount).sort(), [giro.Target, savings.Target].sort());
+  // A file with the statements of two accounts is not read into one.
+  await read(page, "two-accounts.xml", twoAccounts);
+  await page.getByText("The file holds statements of several accounts. Export one account per file.").waitFor();
   await desk.context.close();
 
   // A bank's CSV on a phone, in Windows-1252 with its own column names.
@@ -180,6 +222,14 @@ try {
   await settled(page);
   await page.getByText("1 of 1 rows imported.", { exact: true }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "The import review is wider than the phone.");
+  // The next export brings only its new line, also when its columns are
+  // confirmed by hand unchanged: a line is marked as before, IBAN included.
+  await read(page, "umsaetze-2.csv", mayAgain);
+  assert.deepEqual(await shown(page), ["3"]);
+  await page.locator("details.bank-columns summary").click();
+  await page.locator("details.bank-columns #bankColumns button:not([type=button])").click();
+  await settled(page);
+  assert.deepEqual(await shown(page), ["3"]);
   stored = await entries(plainLedger);
   const sponsor = stored.find((r) => r.Kind === "income" && r.Data.Label === "Sample sponsor · Banner");
   assert.deepEqual([sponsor?.Data.Amount, sponsor?.Data.Method, sponsor?.Data.Date], [15000, "Überweisung", "2879-05-03"]);

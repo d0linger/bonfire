@@ -163,6 +163,16 @@ export function camtLines(doc) {
   };
   if (doc.getElementsByTagName("parsererror").length || !all(doc, "BkToCstmrStmt").length)
     throw Error("This is no CAMT.053 bank statement.");
+  // A file may hold statements of several accounts; their lines would all be
+  // booked on the one account chosen, so such a file is refused. Each
+  // statement names its account in its own Acct, before its entries.
+  const accounts = new Set(
+    all(doc, "Stmt").map((st) => {
+      const acct = [...st.children].find((c) => c.localName === "Acct");
+      return acct ? one(acct, "Id", "IBAN").toUpperCase() || one(acct, "Id", "Othr", "Id") : "";
+    }),
+  );
+  if (accounts.size > 1) throw Error("The file holds statements of several accounts. Export one account per file.");
   const entries = all(doc, "Ntry");
   if (entries.length > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
   return entries

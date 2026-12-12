@@ -46,6 +46,29 @@ func preserveImport(ctx context.Context, tx pgx.Tx, event string, o *op) error {
 	return nil
 }
 
+// preserveBankLine keeps the bank line a match or a skip stands for through a
+// correction: its mark and account cannot be changed, dropped or added, or
+// the line would be free for another statement while it is still recorded.
+func preserveBankLine(ctx context.Context, tx pgx.Tx, event string, o *op) error {
+	var stored map[string]string
+	if err := tx.QueryRow(ctx, `SELECT coalesce(data->'Fields','{}'::jsonb) FROM entries WHERE event=$1 AND id=$2`, event, o.Target).Scan(&stored); err != nil {
+		return err
+	}
+	if o.Data.Fields == nil {
+		o.Data.Fields = map[string]string{}
+	}
+	for _, key := range []string{"bankMark", "bankAccount"} {
+		value, present := stored[key]
+		if incoming, ok := o.Data.Fields[key]; ok && (!present || incoming != value) {
+			return problem{422, "The source field " + key + " is protected. Keep its recorded value."}
+		}
+		if present {
+			o.Data.Fields[key] = value
+		}
+	}
+	return nil
+}
+
 func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, error) {
 	parts := importLocation.FindStringSubmatch(o.Target)
 	if len(parts) == 0 || (o.Kind != "income" && o.Kind != "expense") || o.Data.Reference != "source:"+parts[1] || strings.TrimSpace(o.Data.Note) == "" {

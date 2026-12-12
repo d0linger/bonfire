@@ -368,6 +368,11 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "", err
 		}
 	}
+	if rev > 0 && o.Kind == "source-question" {
+		if err := preserveBankLine(ctx, tx, d.Event, &o); err != nil {
+			return "", err
+		}
+	}
 	if o.Kind == "price" {
 		ok, err := lifecycle(ctx, tx, d, o)
 		if err != nil {

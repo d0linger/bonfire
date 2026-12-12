@@ -2568,5 +2568,6 @@
   "Read the statement": "Kontoauszug einlesen",
   "Record matches": "Zuordnungen speichern",
   "These lines have the amount and date of a booking entered. Record the match, or choose “No match” to import the line below.": "Diese Zeilen haben Betrag und Datum einer erfassten Buchung. Die Zuordnung speichern oder „Keine Zuordnung“ wählen, um die Zeile unten zu importieren.",
-  "Twice in this statement": "Zweimal in diesem Kontoauszug"
+  "Twice in this statement": "Zweimal in diesem Kontoauszug",
+  "The file holds statements of several accounts. Export one account per file.": "Die Datei enthält Auszüge mehrerer Konten. Bitte je Konto eine Datei exportieren."
 }
