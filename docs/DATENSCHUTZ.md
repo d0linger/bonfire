@@ -26,7 +26,7 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 | Prüfprotokoll | so lange wie die Buchungen, auf die es sich bezieht | wie Buchungen |
 | Sicherungen | nach dem Aufbewahrungsplan der Sicherung | Wiederherstellung |
 
-BONFIRE löscht abgelaufene Buchungen, ihre Adresskopien, Originalbelege und Spendenmeldungen nicht: Ein Geschäftsjahr lässt sich nur löschen, solange es leer ist, und die Löschung unten entfernt nur die Angaben des Kontakts. Für Buchungen nach Fristablauf setzt BONFIRE die Frist also nicht durch; sie bleiben, bis der Verein über ihre Löschung außerhalb von BONFIRE entscheidet.
+BONFIRE löscht abgelaufene Buchungen, ihre früheren Fassungen und Adresskopien, Originalbelege und Spendenmeldungen nicht: Ein Geschäftsjahr lässt sich nur löschen, solange es leer ist, und die Löschung unten entfernt nur die Angaben des Kontakts. Für Buchungen nach Fristablauf setzt BONFIRE die Frist also nicht durch; sie bleiben, bis der Verein über ihre Löschung außerhalb von BONFIRE entscheidet.
 
 Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit Buchungen ihre Frist überschritten haben, und löscht sie wie unten beschrieben. Kontakte ohne Buchung prüft ein Admin jedes Quartal und löscht jene, deren letzter Anlass mehr als 9 Monate zurückliegt, damit keiner länger als 1 Jahr bleibt.
 
@@ -42,6 +42,12 @@ Eine entfernte oder umgebuchte Buchung zeigt BONFIRE nicht mehr; ihre gespeicher
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, kind, data FROM journal_history WHERE data->>'Contact'='<id>' ORDER BY recorded_at"
+```
+
+Nicht jede Buchungsart hat diese Historie: Wird etwa eine Sponsoring-Rechnung auf einen anderen Kontakt umgestellt, bleibt ihre frühere Fassung mit Adresse nur in den übermittelten Änderungen. Jede übermittelte Fassung einer Buchung mit diesem Kontakt liefert:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, kind, data FROM operations WHERE kind<>'contact' AND data->>'Contact'='<id>' ORDER BY recorded_at"
 ```
 
 Die Antwort geht innerhalb eines Monats an die Person.
