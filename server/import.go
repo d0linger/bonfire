@@ -51,9 +51,11 @@ func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, 
 	if len(parts) == 0 || (o.Kind != "income" && o.Kind != "expense") || o.Data.Reference != "source:"+parts[1] || strings.TrimSpace(o.Data.Note) == "" {
 		return false, nil
 	}
-	cell, role := parts[2], "Journal"
+	// A row number comes from a journal or a bank statement, a cell from a
+	// historical workbook.
+	cell, roles := parts[2], []string{"Journal", "Bank"}
 	if parts[3] != "" {
-		cell, role = parts[3], "D1"
+		cell, roles = parts[3], []string{"D1"}
 	}
 	if o.Data.Fields["cell"] != cell || strings.TrimSpace(o.Data.Fields["sheet"]) == "" {
 		return false, nil
@@ -63,7 +65,7 @@ func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, 
 		return false, err
 	}
 	var allowed bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND kind='import-source' AND data->>'Status'=$3)
- AND NOT EXISTS(SELECT 1 FROM entries WHERE event<>$1 AND id=$4)`, event, o.Data.Reference, role, o.Target).Scan(&allowed)
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND kind='import-source' AND data->>'Status'=ANY($3))
+ AND NOT EXISTS(SELECT 1 FROM entries WHERE event<>$1 AND id=$4)`, event, o.Data.Reference, roles, o.Target).Scan(&allowed)
 	return allowed, err
 }

@@ -34,6 +34,8 @@ func TestEntryValidationPreservesFinancialContracts(t *testing.T) {
 	digest := digestHex(file)
 	src := simple("import-source", data{Reference: digest, Status: "Journal", File: base64.StdEncoding.EncodeToString(file)})
 	src.Target = "source:" + digest
+	statement := src
+	statement.Data.Status = "Bank"
 	dispatch := simple("dispatch", data{Reference: original.Target, Status: "Extern übergeben", Note: "Confirmed in person"})
 	dispatch.Target = "dispatch:" + original.Target
 	cases := []struct {
@@ -74,6 +76,8 @@ func TestEntryValidationPreservesFinancialContracts(t *testing.T) {
 		{"original without reference", original, func(o *op) { o.Data.Reference = "" }},
 		{"changed receipt reference", dispatch, func(o *op) { o.Data.Reference = "other" }},
 		{"changed source digest", src, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("different file")) }},
+		{"unknown source role", src, func(o *op) { o.Data.Status = "Statement" }},
+		{"changed bank statement digest", statement, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("other statement")) }},
 		{"wrong organization identity", org, func(o *op) { o.Target = uuid() }},
 		{"unsupported logo", org, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("spreadsheet")) }},
 	}

@@ -1654,7 +1654,7 @@ section .statement-line {
 .statement-head {
   max-width: none;
   margin: 0;
-  padding: 0 2px 0 24px;
+  padding-left: 24px;
   color: var(--muted);
   font-size: var(--text-sm);
 }
@@ -1662,11 +1662,17 @@ section .statement-line {
 .statement-compare .statement-row,
 .statement-compare .statement-total {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 7em 7em;
+  grid-template-columns: minmax(0, 1fr) 7rem 7rem;
   gap: 8px;
 }
 .statement-compare .statement-row {
   display: inline-grid;
+}
+/* A line ends 9px short of the panel, beside its disclosure marker; the
+   column heads and the result end with it. */
+.statement-head,
+.statement-compare .statement-total {
+  padding-right: 9px;
 }
 .statement-head span,
 .statement-compare .num {
@@ -4123,4 +4129,49 @@ nav .nav-search kbd {
 }
 .shortcut-list dd {
   margin: 0;
+}
+/* Bank statement import: a CSV's columns, and the lines matched to bookings entered. */
+.bank-columns {
+  margin: 12px 0;
+}
+.bank-matches select {
+  min-width: 12em;
+  max-width: 100%;
+}
+/* On a phone each line is a card: its figures in two columns, its text and
+   the choice of booking across the full width. */
+@media (max-width: 600px) {
+  .bank-matches thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bank-matches tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, auto));
+    justify-content: start;
+    gap: 6px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .bank-matches tr > * {
+    padding: 0;
+    border: 0;
+  }
+  .bank-matches td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .bank-matches :is(.match-text, .match-booking) {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+  .bank-matches select {
+    width: 100%;
+    min-width: 0;
+  }
 }

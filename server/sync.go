@@ -252,7 +252,7 @@ func validate(o op, accounts bool) error {
 	}
 	if o.Kind == "import-source" {
 		b, err := base64.StdEncoding.DecodeString(v.File)
-		if err != nil || len(b) == 0 || len(b) > 4<<20 || fmt.Sprintf("%x", hash(string(b))) != v.Reference || o.Target != "source:"+v.Reference || o.Base != 0 || !slices.Contains([]string{"Journal", "D1"}, v.Status) {
+		if err != nil || len(b) == 0 || len(b) > 4<<20 || fmt.Sprintf("%x", hash(string(b))) != v.Reference || o.Target != "source:"+v.Reference || o.Base != 0 || !slices.Contains([]string{"Journal", "D1", "Bank"}, v.Status) {
 			return fail("Invalid import source or provenance.")
 		}
 	}

@@ -63,6 +63,7 @@ import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence } from "./exchange.js";
+import { clipBytes, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
@@ -903,33 +904,40 @@ async function queueBatch(list) {
 // limit allows; the archived file comes first. A row another workspace
 // already holds refuses the request it is in, so that request's rows are sent
 // again one by one: the others are saved and the refused one is reported.
+// The reviewed file, archived once in the workspace with the rows taken from it.
+async function importSource(hash) {
+  const source = "source:" + hash;
+  if (rows().some((x) => x.ID === source)) return [];
+  return [["import-source", {
+    Label: "Verified import source",
+    Date: today(),
+    Reference: hash,
+    Filename: importFile.name,
+    File: await b64(importFile),
+    Status: importRole,
+  }, source]];
+}
 async function importRows(list, account, reason) {
   canWrite();
   const source = "source:" + list[0].r.source,
-    pending = [];
-  if (!rows().some((x) => x.ID === source))
-    pending.push(["import-source", {
-      Label: "Verified import source",
-      Date: today(),
-      Reference: list[0].r.source,
-      Filename: importFile.name,
-      File: await b64(importFile),
-      Status: importRole,
-    }, source]);
+    pending = await importSource(list[0].r.source);
   for (const { r, kind, date } of list)
     pending.push([kind, {
       Label: r.label,
       Date: date,
       Amount: r.amount,
       Account: account,
+      // A statement line was paid through the bank.
+      ...(r.bank ? { Method: "Überweisung" } : {}),
       Reference: source,
       Note: reason,
       Fields: {
         cell: r.cell || String(r.row),
-        sheet: r.sheet || "Journal",
+        sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
         original: r.raw ?? String(r.amount),
         sourceColumn: r.column || "",
         dateOrigin: r.yearOrigin || "Source date",
+        ...(r.bank ? { bankMark: r.bank.mark } : {}),
       },
     }, importTarget(r)]);
   const refused = (err) => {
@@ -3588,6 +3596,7 @@ function exchange() {
               ["Journal", "BONFIRE-Journal"],
               ["D1", "Historical closing statement · D1"],
               ["D8", "Prepared follow-up template · D8"],
+              ["Bank", "Bank statement · CAMT.053 or CSV"],
             ]) +
               field(
                 "year",
@@ -3596,11 +3605,12 @@ function exchange() {
                 false,
               ) +
               label(
-                "Journal file (CSV or XLSX)",
-                '<input type="file" name="file" accept=".xlsx,.csv" required>',
+                "File (CSV, XLSX or bank statement XML)",
+                '<input type="file" name="file" accept=".xlsx,.csv,.xml" required>',
               ),
             "Review file",
           ) +
+            (importRole === "Bank" ? bankColumns() : "") +
             (imported.length ? importReview() : ""),
         )
       : "")
@@ -3612,15 +3622,19 @@ let importView = { sheet: "", status: "review" },
   importReport = "";
 const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
 const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
+// A statement line found among the bookings already entered.
+const matchTarget = (r) => "match:" + r.source + ":" + r.row;
 const importPlace = (r) => (r.sheet ? r.sheet + "!" + r.cell : "Row " + r.row);
 function importState(r, have) {
   if (have.has(importTarget(r))) return "imported";
   if (have.has(skipTarget(r))) return "skipped";
+  if (r.bank && have.has(matchTarget(r))) return "matched";
   return r.noBooking ? "none" : r.blocked ? "check" : "review";
 }
 // Rows that need no decision beyond the shared review note.
+// A statement line that may stand for a booking entered is decided on its own.
 const bulkImportable = (r, state) =>
-  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null &&
+  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null && !r.candidates?.length &&
   ["income", "expense"].includes(r.kind) && (importRole !== "Journal" || r.status === "Ready for review");
 // The cashbook sheet of a workbook, or the one with the most rows to review.
 function defaultImportSheet(list) {
@@ -3630,7 +3644,106 @@ function defaultImportSheet(list) {
   const open = (name) => list.filter((r) => r.sheet === name && !r.blocked).length;
   return sheets.reduce((best, name) => (open(name) > open(best) ? name : best), sheets[0]);
 }
+// The marks of statement lines already imported, matched or skipped, from
+// any statement; and the bookings that already stand for a statement line.
+const recordedMarks = () =>
+  new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
+const takenBookings = () =>
+  new Set([
+    ...rows().filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:")).map((r) => r.Data.Reference),
+    ...rows().filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
+  ]);
+// A bank statement as review rows. A CSV whose header does not name its
+// columns waits for the user to name them.
+async function readBankStatement(file, mapping = null) {
+  if (file.size > 4 << 20) throw Error("Choose a file of up to 4 MiB for the import preview.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const read = readStatement(bytes, file.name, mapping);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const source = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
+  const year = fiscalYear();
+  imported = read.lines
+    ? statementRows(read.lines, await lineMarks(read.lines), source, {
+        from: year?.Starts || "",
+        to: year?.Ends || "",
+        recorded: recordedMarks(),
+      })
+    : [];
+  importFile = file;
+  importRole = "Bank";
+  importView = { sheet: "", status: "review", account: importView.account || "", header: read.header, mapping: read.mapping };
+  importReport = read.lines ? "" : "Name the date and amount columns of the statement.";
+}
+// The columns of a CSV statement, as guessed from its header or named by the user.
+function bankColumns() {
+  if (!importView.header) return "";
+  const options = [["-1", "Not in the file"], ...importView.header.map((h, i) => [String(i), verbatim(h || "Column " + (i + 1))])];
+  const pick = (name, title) => select(name, title, options, String(importView.mapping?.[name] ?? -1));
+  return (
+    '<details class="bank-columns"' + (imported.length ? "" : " open") + "><summary>Columns of the statement</summary>" +
+    (!imported.length && importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
+    form(
+      "bankColumns",
+      pick("date", "Booking date") +
+        pick("amount", "Amount, signed") +
+        pick("credit", "Or: money received") +
+        pick("debit", "And: money paid") +
+        pick("text", "Purpose") +
+        pick("party", "Counterparty") +
+        pick("reference", "Payment reference"),
+      "Read the statement",
+    ) +
+    "</details>"
+  );
+}
+// Lines the bookings already entered may stand for: each with its candidates,
+// the one proposed chosen.
+function bankMatches(open) {
+  if (!open.length) return "";
+  return (
+    '<form id="bankMatch" class="bank-matches"><h3>Bookings already entered</h3>' +
+    "<p>These lines have the amount and date of a booking entered. Record the match, or choose “No match” to import the line below.</p>" +
+    '<div class="list"><table><thead><tr><th>Line</th><th>Date</th><th>Description</th><th>Amount</th><th>Booking</th></tr></thead><tbody>' +
+    open
+      .map(
+        ([r, i]) =>
+          '<tr><td data-label="Line">' + r.row + '</td><td data-label="Date">' + esc(dat(r.date)) +
+          '</td><td class="match-text">' + esc(verbatim(r.label)) + '</td><td data-label="Amount">' +
+          esc(eur(r.kind === "expense" ? -r.amount : r.amount)) + '</td><td class="match-booking">' +
+          // The line's own cells name it; the choice needs no visible label.
+          select(
+            "match-" + i,
+            "Booking for line " + r.row,
+            [
+              ["", "No match"],
+              ...r.candidates.map((b) => [b.ID, [dat(b.Data.Date), verbatim(b.Data.Label || "—"), eur(b.Data.Amount)].join(" · ")]),
+            ],
+            r.proposed?.ID || "",
+          ).replace(/^<label>.*?(?=<select)/, "<label>") +
+          "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table></div>" +
+    '<div class="form">' + field("reason", "Note for the matches", "text", true, "Matched with the bank statement") + "</div>" +
+    '<div class="actions"><button>Record matches</button></div></form>'
+  );
+}
 function importReview() {
+  const bank = importRole === "Bank";
+  // A statement is read against its bank account, where the cashbook keeps accounts.
+  if (bank && s.event.Accounts && !importView.account)
+    return (
+      '<div class="import-filters">' +
+      select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), "", true) +
+      "</div><p>Choose the account the statement belongs to.</p>"
+    );
+  if (bank) {
+    const have = new Set(rows().map((r) => r.ID)),
+      open = imported.filter((r) => importState(r, have) === "review");
+    for (const r of imported) [r.candidates, r.proposed] = [[], null];
+    const found = matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(), account: importView.account || "" });
+    found.forEach((m, j) => Object.assign(open[j], { candidates: m.candidates, proposed: m.proposed }));
+  }
   const have = new Set(rows().map((r) => r.ID)),
     states = imported.map((r) => importState(r, have)),
     sheets = [...new Set(imported.map((r) => r.sheet).filter(Boolean))],
@@ -3642,19 +3755,32 @@ function importReview() {
       (importView.status === "all" || state === importView.status));
   const skipped = new Map(rows().filter((r) => r.Kind === "source-question" && r.ID.startsWith("skip:")).map((r) => [r.ID, r.Data.Note]));
   const stateText = (r, state) =>
-    state === "imported" ? "Imported" : state === "skipped" ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "") : r.status;
+    state === "imported"
+      ? "Imported"
+      : state === "skipped"
+        ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "")
+        : state === "matched"
+          ? "Matched to a booking entered"
+          : r.candidates?.length
+            ? "May be a booking entered: see above"
+            : r.status;
   const original = (r) =>
     r.cached != null
       ? verbatim(r.raw) + " · Cache " + (r.cached || "missing") +
         (r.calculatedCent != null ? " · Recalculated " + eur(r.calculatedCent) : "") +
         (r.differenceCent ? " · Difference " + eur(r.differenceCent) : "")
       : r.raw != null ? verbatim(r.raw) : r.amount == null ? "Pending" : String(r.amount);
-  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped"].includes(states[i]));
+  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped", "matched"].includes(states[i]));
   return (
     '<p role="status">' + esc(imported.length + " source rows · " + count("review") + " to review · " +
-      count("imported") + " imported · " + count("skipped") + " skipped · " + count("none") + " no booking") + "</p>" +
+      count("imported") + " imported · " + (bank ? count("matched") + " matched · " : "") + count("skipped") + " skipped · " +
+      count("none") + " no booking") + "</p>" +
     (importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
+    (bank ? bankMatches(open.filter(([r, i]) => states[i] === "review" && r.candidates?.length)) : "") +
     '<div class="import-filters">' +
+    (bank && s.event.Accounts
+      ? select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), importView.account, true)
+      : "") +
     (sheets.length
       ? select("importSheet", "Sheet", [["", "All sheets"], ...sheets.map((name) => [name, verbatim(name)])], importView.sheet)
       : "") +
@@ -3663,6 +3789,7 @@ function importReview() {
       ["none", "No booking"],
       ["check", "Needs checking"],
       ["imported", "Imported"],
+      ...(bank ? [["matched", "Matched"]] : []),
       ["skipped", "Skipped"],
       ["all", "All rows"],
     ], importView.status) +
@@ -3690,7 +3817,7 @@ function importReview() {
     "</table></div>" +
     (shown.some(([r, , state]) => bulkImportable(r, state))
       ? '<div class="form">' +
-        (s.event.Accounts ? field("account", "Account", "text", true) : "") +
+        (s.event.Accounts && !bank ? field("account", "Account", "text", true) : "") +
         field("reason", "Review note for the ticked rows", "text", true) +
         '</div><div class="actions"><button type="button" class="secondary" data-act="pickImportRows">Tick all rows shown</button><button>Import ticked rows</button></div>'
       : '<p>No row shown can be imported together. Review rows one by one below.</p>') +
@@ -3709,7 +3836,7 @@ function importReview() {
           ["expense", "Expense"],
         ]) +
         field("date", "Verified booking date", "date", true) +
-        field("account", "Account") +
+        (bank ? "" : field("account", "Account")) +
         field("reason", "Review note / decision", "text", true) +
         '<label><input type="checkbox" name="formulaChecked"> I checked the formula and import its stored value</label>',
       "Import reviewed row",
@@ -7723,7 +7850,36 @@ async function submit(f) {
       prev?.Revision || 0,
     );
   }
-  if (id === "preview") {
+  if (id === "preview" && vals.sourceRole === "Bank") await readBankStatement(vals.file);
+  if (id === "bankColumns") {
+    if (!importFile || importRole !== "Bank") throw Error("Choose the statement file again.");
+    const column = (name) => Number(vals[name] ?? -1);
+    await readBankStatement(importFile, Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])));
+    if (!imported.length) throw Error("Name the date and amount columns of the statement.");
+  }
+  if (id === "bankMatch") {
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
+    if (vals.reason.trim().length < 3) throw Error("Enter a note for the matches.");
+    const chosen = new FormData(f), have = new Set(rows().map((x) => x.ID));
+    const picked = imported
+      .map((r, i) => [r, String(chosen.get("match-" + i) || "")])
+      .filter(([r, booking]) => r?.bank && booking && importState(r, have) === "review" && r.candidates?.some((b) => b.ID === booking));
+    if (!picked.length) throw Error("Choose the booking of at least one line.");
+    if (new Set(picked.map(([, booking]) => booking)).size !== picked.length) throw Error("Choose each booking for one line only.");
+    const pending = await importSource(picked[0][0].source);
+    for (const [r, booking] of picked)
+      pending.push(["source-question", {
+        Label: clipBytes("Matched: line " + r.row + " · " + r.label, 200),
+        Date: today(),
+        Reference: booking,
+        Status: "Resolved",
+        Note: vals.reason.trim(),
+        Fields: { sourceFile: r.source, sheet: "Bank", cell: String(r.row), bankMark: r.bank.mark },
+      }, matchTarget(r)]);
+    await queueBatch(pending);
+    importReport = picked.length + (picked.length === 1 ? " line matched" : " lines matched") + " to bookings entered.";
+  }
+  if (id === "preview" && vals.sourceRole !== "Bank") {
     const result = vals.sourceRole === "Journal"
       ? await preview(vals.file, rows())
       : await historyPreview(vals.file, vals.sourceRole, vals.year);
@@ -7768,11 +7924,12 @@ async function submit(f) {
       throw Error("This source row is blocked from posting.");
     if (r.formula && vals.formulaChecked !== "on")
       throw Error("Check the formula and its stored value, then tick the confirmation.");
-    if (s.event.Accounts && !vals.account)
+    const account = r.bank ? importView.account || "" : vals.account;
+    if (s.event.Accounts && !account)
       throw Error("Account allocation required.");
     const have = new Set(rows().map((x) => x.ID));
-    if (importState(r, have) === "imported") throw Error("This source item was already imported.");
-    await importRows([{ r, kind: vals.kind, date: vals.date }], vals.account, vals.reason);
+    if (["imported", "matched"].includes(importState(r, have))) throw Error("This source item was already imported.");
+    await importRows([{ r, kind: vals.kind, date: vals.date }], account, vals.reason);
   }
   if (id === "importBulk") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -7780,8 +7937,9 @@ async function submit(f) {
     const picked = new FormData(f).getAll("pick").map((ix) => imported[Number(ix)])
       .filter((r) => r && bulkImportable(r, importState(r, have)));
     if (!picked.length) throw Error("Tick the rows to import.");
-    if (s.event.Accounts && !vals.account) throw Error("Account allocation required.");
-    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), vals.account, vals.reason);
+    const account = importRole === "Bank" ? importView.account || "" : vals.account;
+    if (s.event.Accounts && !account) throw Error("Account allocation required.");
+    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), account, vals.reason);
   }
   if (id === "importSkip") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -7789,7 +7947,7 @@ async function submit(f) {
     if (vals.ix === "" || !r) throw Error("Select the row that is not imported.");
     if (vals.reason.trim().length < 3) throw Error("Enter why the row is not imported.");
     const have = new Set(rows().map((x) => x.ID));
-    if (["imported", "skipped"].includes(importState(r, have)))
+    if (["imported", "skipped", "matched"].includes(importState(r, have)))
       throw Error("This row was already imported or skipped.");
     // A resolved source question records the decision with its reason; it is
     // part of the review package and does not hold up closing.
@@ -7801,7 +7959,12 @@ async function submit(f) {
         Reference: (importPlace(r) + " · " + importFile.name).slice(0, 500),
         Status: "Resolved",
         Note: vals.reason.trim(),
-        Fields: { sourceFile: r.source, sheet: r.sheet || "Journal", cell: r.cell || String(r.row) },
+        Fields: {
+          sourceFile: r.source,
+          sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
+          cell: r.cell || String(r.row),
+          ...(r.bank ? { bankMark: r.bank.mark } : {}),
+        },
       },
       skipTarget(r),
     );
@@ -8157,6 +8320,11 @@ async function submit(f) {
   show();
 }
 document.addEventListener("change", (e) => {
+  if (e.target.name === "bankAccount") {
+    importView = { ...importView, account: e.target.value };
+    show();
+    article.querySelector('[name="bankAccount"]')?.focus();
+  }
   if (e.target.name === "importSheet" || e.target.name === "importStatus") {
     importView = { ...importView, [e.target.name === "importSheet" ? "sheet" : "status"]: e.target.value };
     show();
