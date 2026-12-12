@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -136,6 +137,11 @@ const auditAccounts = `SELECT audit_actor_id(u.name) AS id,` + accountLabel + ` 
 // join auditAccounts.
 const auditActorLabel = `coalesce((SELECT ` + accountLabel + ` FROM users u
  WHERE audit_actor_id(u.name)=audit_stored_actor_id(a.username)),audit_stored_actor_id(a.username))`
+
+// journalActorLabel shows the author of journal row j as the audit views do,
+// so a renamed account's earlier sign-in name stays internal. An author
+// without an account keeps the stored name.
+const journalActorLabel = `coalesce((SELECT ` + accountLabel + ` FROM users u WHERE u.name=j.actor),j.actor)`
 
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.
@@ -320,7 +326,8 @@ func (a *app) adminAudit(ctx context.Context, w http.ResponseWriter, r *http.Req
 }
 
 func csvText(s string) string {
-	t := strings.TrimLeft(s, " \t\r\n")
+	// Leading whitespace of any kind, as the journal export treats it.
+	t := strings.TrimLeftFunc(s, unicode.IsSpace)
 	if t != "" && strings.ContainsAny(t[:1], "=+-@") || strings.HasPrefix(s, "\t") || strings.HasPrefix(s, "\r") || strings.HasPrefix(s, "\n") {
 		return "'" + s
 	}

@@ -18,7 +18,7 @@ Use `s3` when the worker has an approved S3 destination. The example schedule ru
 
 `operator-backup restore` verifies an archive and takes it over in one job. It is the restore for an operator with access to the host, also when no administrator can sign in. It is the only restore that admits the archive of another installation, so a rebuilt host can take over the backup of the installation it replaces. A browser cannot ask for it, and the worker refuses it while `BONFIRE_BACKUP_OPERATOR_ONLY` is set.
 
-Restore in a maintenance window, also when administrators can still sign in: whatever is recorded between the archive and the switch stays in the displaced database and is missing from the restored one. Stop the app first, so nobody records anything, and start it again afterwards:
+Restore in a maintenance window, also when administrators can still sign in: whatever is recorded between the archive and the switch stays in the displaced database and is missing from the restored one. Stop the app first, so nobody records anything, and start it again afterwards. If the erasure register lists contacts to erase again after this archive ([Datenschutz](DATENSCHUTZ.md#einen-kontakt-löschen)), run each chain below only up to its restore command (without the `&&` after it), repeat those erasures, and only then run the last line to start the app:
 
 ```sh
 docker compose stop app &&
@@ -109,3 +109,10 @@ The output contains the base64-encoded checkpoint and Ed25519 signature. The ope
 Test the largest legitimate archive against the scratch mount before enabling scheduled jobs. Use a quota-backed encrypted scratch volume for larger databases. Retain rollback databases according to the approved records policy and remove only reviewed copies after an independent backup and restore check. Protect the TOTP key separately and retain it for any encrypted database backup that still depends on it.
 
 Configure proxy TLS, HSTS, S3 access, alert routing, and legal retention and access procedures in the actual installation. Document and verify them before a production release.
+
+Before handling real data, set up these host safeguards. None of them changes the application:
+
+- **Disk space.** Give the archive volume and the PostgreSQL data a filesystem quota or a separate volume, and have the host alert below 20 % free space (for example a daily `df` check run by a systemd timer). Remove reviewed `bf_rollback_*` databases as described above.
+- **Audit checkpoints.** Run `export-audit-checkpoint.ps1` daily from the independent host described under [Capture audit checkpoints](#capture-audit-checkpoints), and alert when a checkpoint is missing.
+- **Encryption at rest.** Put the Docker volumes on an encrypted disk (LUKS on the VM, or the hypervisor's disk encryption). The backup archives and the TOTP seeds are already encrypted by BONFIRE; the live database and attachments are not.
+- **Personal data.** Retention periods, requests from data subjects and the erasure of a contact are described in [Datenschutz](DATENSCHUTZ.md).

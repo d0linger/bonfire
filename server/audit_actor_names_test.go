@@ -152,3 +152,22 @@ func TestAuditCSVKeepsAccountLabelsText(t *testing.T) {
 		t.Fatalf("a shown account reached the CSV as a formula: %s", out)
 	}
 }
+
+// The journal views name a booking's author as the audit views do: a renamed
+// account's earlier sign-in name stays internal, and an author without an
+// account keeps the stored name.
+func TestJournalActorNames(t *testing.T) {
+	f := newTxFixture(t)
+	suffix := secret()[:8]
+	internal, login := "former-"+suffix, "kassa-"+suffix
+	f.value("INSERT INTO users(name,login_alias,display_name,password,role) VALUES($1,$2,'Anna Kassa','synthetic','Read') RETURNING name", internal, login)
+	label := func(actor string) string {
+		return f.value("SELECT "+journalActorLabel+" FROM (VALUES ($1::text)) AS j(actor)", actor)
+	}
+	if got, want := label(internal), "Anna Kassa ("+login+")"; got != want {
+		t.Fatalf("journal author %q, want %q", got, want)
+	}
+	if got := label("gone-" + suffix); got != "gone-"+suffix {
+		t.Fatalf("an author without an account became %q", got)
+	}
+}

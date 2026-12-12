@@ -3,7 +3,7 @@ import { writeFile, mkdir } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { guestSheets } from "../web/guest-sheets.js";
 import { fillBackground } from "../web/lfk.js";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName, PDFString } from "pdf-lib";
 import { renderTables } from "../web/layouts.js";
 const snapshot = {
   index: 10,
@@ -112,6 +112,25 @@ await assert.rejects(guestSheets({
   ...guestSheet, tables: { ...guestSheet.tables, blocks: [{ headers: ["Category ".repeat(50)], rows: [["Soup", "", "4,50"]] }] },
 }), /category heading/);
 const form = await PDFDocument.create();
-form.addPage([420, 298]);
+form.addPage([420, 298]).drawRectangle({ x: 1, y: 1, width: 1, height: 1 });
 await assert.rejects(fillBackground(Buffer.from(await form.save()).toString("base64"),
   ["1,50", "1", "Synthetic fire brigade", "Łucja Sample"]), /field Donor name and address/);
+// A stored form's document actions never reach an issued receipt.
+const scripted = await PDFDocument.create();
+const scriptedPage = scripted.addPage([419.528, 297.638]);
+scriptedPage.drawRectangle({ x: 1, y: 1, width: 1, height: 1 });
+const pageScript = scripted.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(3)") });
+scriptedPage.node.set(PDFName.of("AA"), scripted.context.obj({ O: pageScript }));
+scriptedPage.node.set(PDFName.of("Annots"), scripted.context.obj([
+  scripted.context.obj({ Type: "Annot", Subtype: "Link", Rect: [0, 0, 50, 50], A: pageScript }),
+]));
+scripted.catalog.set(PDFName.of("OpenAction"), scripted.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") }));
+scripted.catalog.set(PDFName.of("Names"), scripted.context.obj({ JavaScript: { Names: [PDFString.of("x"), { S: "JavaScript", JS: PDFString.of("app.alert(2)") }] } }));
+const receipt = await fillBackground(Buffer.from(await scripted.save()).toString("base64"),
+  ["1,50", "1", "Synthetic fire brigade", "Sample donor", "01.01.2000", "Sample town"]);
+const issued = await PDFDocument.load(await receipt.arrayBuffer());
+for (const key of ["OpenAction", "Names", "AA"]) assert.equal(issued.catalog.get(PDFName.of(key)), undefined, key);
+assert.equal(issued.getPageCount(), 1);
+const issuedPage = issued.getPage(0).node;
+assert.equal(issuedPage.get(PDFName.of("AA")), undefined, "page AA");
+assert.equal(issued.context.lookup(issuedPage.get(PDFName.of("Annots")))?.size() ?? 0, 0, "page annotations");

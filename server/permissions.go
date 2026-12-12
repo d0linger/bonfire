@@ -157,8 +157,28 @@ func configureRuntime(ctx context.Context, pool *pgxpool.Pool) error {
 	if _, err = tx.Exec(ctx, runtimeGrants); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(ctx, appRoleLimits); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
+
+// appRoleLimits keeps both application roles unprivileged even when they
+// existed before this build: the attributes are reset only where one is set,
+// so an owner without superuser rights still migrates an ordinary
+// installation. The application uses no temporary tables, so only the
+// database owner and superusers keep creating them.
+const appRoleLimits = `DO $$
+DECLARE
+    r text;
+BEGIN
+    FOR r IN SELECT rolname FROM pg_roles
+        WHERE rolname IN ('bonfire_runtime','bonfire_disclosure')
+          AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) LOOP
+        EXECUTE format('ALTER ROLE %I NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS', r);
+    END LOOP;
+    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC, bonfire_runtime, bonfire_disclosure', current_database());
+END $$`
 
 const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT USAGE ON SCHEMA public TO bonfire_runtime;

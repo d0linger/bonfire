@@ -301,6 +301,11 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		    AND NOT has_function_privilege('public','public.disclose_decision_explanation(bigint,bytea)','EXECUTE')
 		    AND has_function_privilege('bonfire_runtime','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')
 		    AND NOT has_function_privilege('public','public.audit_row_hash(bytea,text,bigint,audit,bigint,boolean)','EXECUTE')`)
+	check("Application roles hold an elevated attribute or may create temporary tables",
+		`SELECT NOT EXISTS(SELECT FROM pg_roles WHERE rolname IN ('bonfire_runtime','bonfire_disclosure')
+		        AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls))
+		    AND NOT has_database_privilege('bonfire_runtime',current_database(),'TEMPORARY')
+		    AND NOT has_database_privilege('bonfire_disclosure',current_database(),'TEMPORARY')`)
 	for name, pool := range map[string]*pgxpool.Pool{"runtime": f.app.db, "disclosure": f.app.disclosure} {
 		var logging string
 		if err := pool.QueryRow(t.Context(), "SELECT current_setting('log_parameter_max_length')||'/'||current_setting('log_parameter_max_length_on_error')").Scan(&logging); err != nil || logging != "0/0" {

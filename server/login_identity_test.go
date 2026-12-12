@@ -114,6 +114,24 @@ func TestLoginLimiterDoesNotRevealAccounts(t *testing.T) {
 	if after := f.value("SELECT count(*)::text FROM audit WHERE action='Anmeldung abgewiesen'"); after != before {
 		t.Fatalf("over-long passwords added denied-login rows: %s -> %s", before, after)
 	}
+	// The older authenticator setup with Basic credentials records a refused
+	// password as /api/login does, and an over-long one not at all.
+	mfa := func(password string) {
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/mfa", strings.NewReader("{}"))
+		r.RemoteAddr = "192.0.2.43:1000"
+		r.SetBasicAuth("leitung", password)
+		if _, err := a.mfa(ctx, httptest.NewRecorder(), r); err == nil {
+			t.Fatal("a wrong password was accepted for the authenticator setup")
+		}
+	}
+	mfa(strings.Repeat("x", 73))
+	if after := f.value("SELECT count(*)::text FROM audit WHERE action='Anmeldung abgewiesen'"); after != before {
+		t.Fatalf("an over-long setup password added a denied-login row: %s -> %s", before, after)
+	}
+	mfa("wrong-password")
+	if after := f.value("SELECT (count(*)-$1::int)::text FROM audit WHERE action='Anmeldung abgewiesen'", before); after != "1" {
+		t.Fatalf("a refused setup password added %s denied-login rows, want 1", after)
+	}
 }
 
 // A wrong Basic password must not take the account row while bcrypt runs, so

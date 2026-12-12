@@ -1,0 +1,93 @@
+# Datenschutz: Aufbewahrung, Auskunft und Löschung
+
+Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wie lange sie bleiben und wie Anfragen betroffener Personen bearbeitet werden. Die Fristen sind die üblichen gesetzlichen Mindestfristen in Österreich. Die verbindliche Festlegung trifft der Verein. Diese Anleitung ist keine Rechtsberatung.
+
+## Gespeicherte Daten
+
+| Bereich | Inhalt | Zweck |
+|---|---|---|
+| Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt), Passkeys, Sitzungen, Anmeldeversuche | Zugang und Nachvollziehbarkeit |
+| Kontakte | Name, Anrede, Adresse, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung | Belege, Forderungen, Spendenmeldung |
+| Buchungen | Kontaktbezug und eine Kopie der Belegadresse | Buchhaltung |
+| Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse | Buchhaltung |
+| Spendenmeldungen | an das Finanzamt übermittelte Daten | Spendenabsetzbarkeit |
+| Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
+| Sicherungen | Kopien aller Daten: die Archive des Sicherungsdienstes verschlüsselt, eine manuelle Sicherung mit `ops/backup.ps1` unverschlüsselt | Wiederherstellung |
+
+BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschlüsselte Archive. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
+
+## Aufbewahrungsfristen
+
+| Daten | Frist | Grundlage |
+|---|---|---|
+| Buchungen, Originalbelege, Spendenmeldungen und die Kontakte, auf die sie sich beziehen | mindestens 7 Jahre ab Ende des Kalenderjahres der letzten Buchung | § 132 BAO, Art. 6 Abs. 1 lit. c DSGVO |
+| Kontakte ohne Buchung | bis zur Archivierung, spätestens 1 Jahr nach dem letzten Anlass | Art. 6 Abs. 1 lit. f DSGVO |
+| Gelöschte Konten: Anmelde- und Anzeigename | solange das Prüfprotokoll sie benennt | Nachvollziehbarkeit, Art. 6 Abs. 1 lit. f DSGVO |
+| Prüfprotokoll | so lange wie die Buchungen, auf die es sich bezieht | wie Buchungen |
+| Sicherungen | nach dem Aufbewahrungsplan der Sicherung | Wiederherstellung |
+
+BONFIRE löscht abgelaufene Buchungen, ihre früheren Fassungen und Adresskopien, Originalbelege und Spendenmeldungen nicht: Ein Geschäftsjahr lässt sich nur löschen, solange es leer ist, und die Löschung unten entfernt nur die Angaben des Kontakts. Für Buchungen nach Fristablauf setzt BONFIRE die Frist also nicht durch; sie bleiben, bis der Verein über ihre Löschung außerhalb von BONFIRE entscheidet.
+
+Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit Buchungen ihre Frist überschritten haben, und löscht sie wie unten beschrieben. Kontakte ohne Buchung prüft ein Admin jedes Quartal und löscht jene, deren letzter Anlass mehr als 9 Monate zurückliegt, damit keiner länger als 1 Jahr bleibt.
+
+## Anfragen betroffener Personen
+
+**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, Geburtsdatum, Buchungen und ausgestellte Belege zusammen. BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, data FROM operations WHERE kind='contact' AND target='<id>' ORDER BY recorded_at"
+```
+
+Eine entfernte oder umgebuchte Buchung zeigt BONFIRE nicht mehr; ihre gespeicherten Fassungen mit diesem Kontakt liefert:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, kind, data FROM journal_history WHERE data->>'Contact'='<id>' ORDER BY recorded_at"
+```
+
+Nicht jede Buchungsart hat diese Historie: Wird etwa eine Sponsoring-Rechnung auf einen anderen Kontakt umgestellt, bleibt ihre frühere Fassung mit Adresse nur in den übermittelten Änderungen. Jede übermittelte Fassung einer Buchung mit diesem Kontakt liefert, mit Veranstaltung und Kennung der Buchung, über die sich ausgestellte Originalbelege zuordnen lassen:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, event, target, kind, data FROM operations WHERE kind<>'contact' AND data->>'Contact'='<id>' ORDER BY recorded_at"
+```
+
+Die Antwort geht innerhalb eines Monats an die Person.
+
+**Berichtigung.** Den Kontakt in BONFIRE bearbeiten. Bereits ausgestellte Belege bleiben unverändert und werden bei Bedarf storniert und neu ausgestellt.
+
+**Löschung während der Frist.** Daten, die Buchungen belegen, bleiben bis zum Fristende gespeichert (Art. 17 Abs. 3 lit. b DSGVO). Bis dahin den Kontakt in BONFIRE archivieren, damit er in keiner Auswahl mehr erscheint. Der Person mitteilen, wann die Löschung erfolgt. Die Anfrage selbst außerhalb von BONFIRE vermerken.
+
+**Löschung ohne Buchung oder nach Fristende.** Wie im folgenden Abschnitt.
+
+## Einen Kontakt löschen
+
+Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gespeichert. Die Löschung läuft deshalb auf dem Host mit dem Datenbankeigentümer. Die Webanwendung kann sie nicht auslösen. Die Beispiele verwenden die Containernamen des Portainer-Stacks (`bonfire-app`, `bonfire-db`). Mit der Compose-Datei dieses Repositorys stehen stattdessen im Projektordner `docker compose stop app`, `docker compose exec db …` und `docker compose start app`.
+
+1. Eine frische Sicherung anlegen.
+2. Die Anwendung anhalten, damit während der Löschung niemand bucht: `docker stop bonfire-app`. Die Datenbank läuft weiter.
+3. Die Kennung des Kontakts suchen:
+
+   ```sh
+   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label' FROM directory WHERE data->>'Label' ILIKE '%Nachname%'"
+   ```
+
+4. Im Löschverzeichnis des Vereins außerhalb von BONFIRE die Kennung mit Datum und Uhrzeit als „ausstehend“ eintragen, bevor die Löschung läuft.
+5. Löschen. Nennt eine Buchung der letzten 7 Kalenderjahre den Kontakt, bricht die Löschung ab und ändert nichts:
+
+   ```sh
+   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact('<id>')"
+   ```
+
+6. Den Eintrag im Löschverzeichnis mit Datum und Uhrzeit des Abschlusses als „erledigt“ oder, wenn die Löschung abbrach, als „abgebrochen“ markieren.
+7. Die Anwendung wieder starten: `docker start bonfire-app`.
+8. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
+
+Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
+
+**Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung mit dem Akteur „Operator“, ohne Namen.
+
+**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb nach einer Wiederherstellung die Anwendung angehalten lassen und zuerst jede Löschung aus dem Löschverzeichnis wiederholen, die nicht sicher vor der Erstellung der Sicherung abgeschlossen war: jeden „erledigten“ Eintrag, dessen Abschluss am selben Tag wie die Sicherung oder später liegt, und jeden „ausstehenden“ Eintrag. Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun. Erst danach die Anwendung starten.
+
+Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Jahre den Kontakt nennt:
+
+- Ist der Eintrag „ausstehend“, lief die ursprüngliche Löschung nie durch. Den Eintrag als „abgebrochen“ markieren; der Kontakt bleibt, solange die Buchung ihn nennt.
+- Ist der Eintrag „erledigt“, wurde die Buchung erst nach der Sicherung umgebucht oder entfernt, und die Wiederherstellung hat das rückgängig gemacht. Die Anwendung noch im Wartungsfenster starten: Die Wiederherstellung hat alle Sitzungen beendet, und bis zu dessen Ende meldet sich nur der Admin an. Er archiviert den Kontakt sofort, erfasst die Umbuchung oder Entfernung erneut, hält die Anwendung wieder an und wiederholt die Löschung. Erst danach endet das Wartungsfenster. Bei einer Wiederherstellung auf demselben Host nennt zusätzlich die abgelöste Datenbank `bf_rollback_…` diese Löschungen in ihrem Prüfprotokoll (Aktion „Kontakt nach Ablauf der Aufbewahrung gelöscht“, Betreff ist die Kennung). Auf einem neu aufgebauten Host gibt es sie nicht; dort gilt allein das Löschverzeichnis.
