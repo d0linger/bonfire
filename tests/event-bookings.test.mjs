@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assignedRows, assignedSummary, eur, eventResultRows, eventStatementSummary, summary } from "../web/domain.js";
-import { festivalStatement } from "../web/festabrechnung.js";
+import { festivalPanel, festivalStatement } from "../web/festabrechnung.js";
 import { tablesFor } from "../web/layouts.js";
 import { overview } from "../web/workplace.js";
 import { assignedPanel, bindAssignmentChoices, journalNumber, maxAssigned, sheetPanel } from "../web/event-bookings.js";
@@ -164,4 +164,22 @@ test("the dialog selects no more bookings than one request assigns", () => {
   assert.equal(tick(bookings[maxAssigned], true).checked, true);
   assert.ok(form.selected.has(bookings[maxAssigned].ID));
   assert.match(parts["[data-booking-sum]"].textContent, /^500 bookings selected/);
+});
+
+test("last year's figures stand beside each line of the event statement", () => {
+  const plain = festivalPanel(own);
+  assert.doesNotMatch(plain, /statement-compare|Last year/);
+  // Last year had cashbook bookings and a sheet; this year has neither.
+  const previous = { name: "Practice event", yearName: "Practice year", rows: [...own, ...assignedRows(assigned)] };
+  // Names are marked as user data with invisible characters; the test reads past them.
+  const html = festivalPanel([row("income", { Amount: 25000 }, "tickets")], previous).replace(/[\u2062\u2063]/g, "");
+  assert.match(html, /<section id="event-statement" class="statement-compare">/);
+  assert.match(html, /<span>Last year<\/span><strong>Practice event<\/strong><span>Practice year<\/span>/);
+  const lines = [...html.matchAll(/<span class="statement-row"><span>(.*?)<\/span><span class="num">(.*?)<\/span><span class="num previous"><span class="visually-hidden">Last year<\/span> (.*?)<\/span><\/span>/g)]
+    .map((m) => m.slice(1));
+  assert.deepEqual(lines.find((l) => l[0] === "Other income"), ["Other income", eur(25000), eur(10000)]);
+  assert.deepEqual(lines.find((l) => l[0] === "Direct expenses"), ["Direct expenses", eur(0), eur(-4000)]);
+  // A line only last year had shows nothing this year.
+  assert.deepEqual(lines.find((l) => l[0] === "From the cashbook"), ["From the cashbook", eur(0), eur(111000)]);
+  assert.match(html, new RegExp('<p class="statement-total"><span>Result</span><span class="num">' + eur(25000).replace(/[.]/g, "\\.") + '</span><span class="num previous"><span class="visually-hidden">Last year</span> ' + eur(117000).replace(/[.]/g, "\\.")));
 });

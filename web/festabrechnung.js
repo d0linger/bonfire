@@ -1,4 +1,5 @@
 import { assignedAmount, assignedSummary, counted, pooledRevenue, eur, summary } from "./domain.js";
+import { verbatim } from "./i18n.js";
 import { described, esc } from "./workplace.js";
 
 const amount = (rows) => rows.reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
@@ -91,20 +92,34 @@ export function festivalStatement(rows) {
 // An amount that depends on a missing count is shown as outstanding, never as zero.
 const statementAmount = (value) =>
   value == null ? '<span class="unknown">Count outstanding</span>' : esc(eur(value));
-export function festivalPanel(rows) {
+/**
+ * The event's financial statement. With last year's event, each line also
+ * shows last year's figure, and a line only last year had is listed with
+ * nothing this year.
+ * @param {any[]} rows @param {{ name: string, yearName: string, rows: any[] } | null} [previous]
+ */
+export function festivalPanel(rows, previous = null) {
   const f = festivalStatement(rows);
-  const block = (title, lines) =>
+  const before = previous && festivalStatement(previous.rows);
+  const earlier = (lines) => new Map(lines.map((l) => [l.title, l.value]));
+  const along = (lines, past) =>
+    past ? [...lines, ...past.filter((l) => !lines.some((x) => x.title === l.title)).map((l) => ({ ...l, details: [], value: 0 }))] : lines;
+  const lastYear = (value) =>
+    '<span class="num previous"><span class="visually-hidden">Last year</span> ' + statementAmount(value) + "</span>";
+  const block = (title, lines, past) =>
     "<h3>" +
     title +
     "</h3>" +
-    lines
+    along(lines, past)
       .map(
         (l) =>
           '<details class="statement-line"><summary><span class="statement-row"><span>' +
           esc(l.title) +
           '</span><span class="num">' +
           statementAmount(l.value) +
-          "</span></span></summary>" +
+          "</span>" +
+          (past ? lastYear(earlier(past).has(l.title) ? earlier(past).get(l.title) : 0) : "") +
+          "</span></summary>" +
           (l.details
             .map(
               (r) =>
@@ -121,13 +136,20 @@ export function festivalPanel(rows) {
       )
       .join("");
   return (
-    "<section><h2>Event financial statement</h2>" +
-    block("Cash", f.cash) +
-    block("Event result", f.result) +
+    '<section id="event-statement"' + (before ? ' class="statement-compare"' : "") + "><h2>Event financial statement</h2>" +
+    (before
+      ? '<p class="statement-prior"><span>Last year</span><strong>' + esc(verbatim(previous.name)) + "</strong>" +
+        (previous.yearName ? "<span>" + esc(verbatim(previous.yearName)) + "</span>" : "") + "</p>" +
+        '<p class="statement-head" aria-hidden="true"><span></span><span>This year</span><span>Last year</span></p>'
+      : "") +
+    block("Cash", f.cash, before?.cash) +
+    block("Event result", f.result, before?.result) +
     '<p class="statement-total"><span>Result</span><span class="num' +
     (f.total < 0 ? " negative" : "") +
     '">' +
     statementAmount(f.total) +
-    "</span></p></section>"
+    "</span>" +
+    (before ? lastYear(before.total).replace('class="num previous"', 'class="num previous' + (before.total < 0 ? " negative" : "") + '"') : "") +
+    "</p></section>"
   );
 }

@@ -564,7 +564,7 @@ func (a *app) copyEvent(ctx context.Context, tx pgx.Tx, d device, name, start, e
 			}
 		}
 	}
-	if err = audit(ctx, tx, id, d.User, "Veranstaltungsstruktur kopiert", d.Event); err != nil {
+	if err = audit(ctx, tx, id, d.User, eventCopiedAction, d.Event); err != nil {
 		return "", err
 	}
 	return id, nil

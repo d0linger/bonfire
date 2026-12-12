@@ -2704,7 +2704,8 @@ function records() {
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
       : "") +
     (page === "Perioden" && !s.event.General
-      ? festivalPanel([...rows(), ...eventResultRows(s)]) + walletSettlementSummary(rows())
+      ? festivalPanel([...rows(), ...eventResultRows(s)], previousStatement?.event === s.event.ID ? previousStatement.last : null) +
+        walletSettlementSummary(rows())
       : "") +
     (page === "Geldtaschen" ? walletSettlementSummary(rows()) : "") +
     (page === "Journal" && !offlineEnabled ? balanceStrip(s.event, rows()) : "") +
@@ -6596,6 +6597,33 @@ async function fillEventResults() {
     host.removeAttribute("aria-busy");
   }
 }
+// Last year's event beside the event's statement on the closing page: asked
+// for once each time the page is opened.
+let previousStatement = null, previousAsked = 0;
+async function fillPreviousEvent() {
+  if (page !== "Perioden" || !s || s.event.General || offlineEnabled) {
+    previousStatement = null;
+    return;
+  }
+  const event = s.event.ID;
+  if (previousStatement?.event === event) return;
+  const asked = ++previousAsked;
+  previousStatement = { event, last: null };
+  try {
+    const out = await api("events/previous?event=" + encodeURIComponent(event));
+    if (asked !== previousAsked || s?.event.ID !== event || page !== "Perioden") return;
+    if (!out.event) return;
+    previousStatement.last = { name: out.event.Name, yearName: out.yearName, rows: [...out.entries, ...eventResultRows(out)] };
+    const host = article.querySelector("#event-statement");
+    if (!host) return;
+    const open = [...host.querySelectorAll("details")].map((d) => d.open);
+    host.outerHTML = festivalPanel([...rows(), ...eventResultRows(s)], previousStatement.last);
+    article.querySelectorAll("#event-statement details").forEach((d, i) => (d.open = !!open[i]));
+  } catch {
+    // The statement stands without last year's figures.
+    if (asked === previousAsked) previousStatement = null;
+  }
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
@@ -6880,6 +6908,7 @@ function show() {
       .querySelector(".page-head")
       ?.insertAdjacentHTML("beforeend", closingControls());
   fillEventResults();
+  fillPreviousEvent();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();

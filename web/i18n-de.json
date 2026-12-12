@@ -2522,5 +2522,7 @@
   "Payment reminder": "Zahlungserinnerung",
   "Reminded {}": "Erinnert am {}",
   "Still open": "Noch offen",
-  "This invoice is paid in full.": "Diese Rechnung ist vollständig bezahlt."
+  "This invoice is paid in full.": "Diese Rechnung ist vollständig bezahlt.",
+  "Last year": "Vorjahr",
+  "This year": "Dieses Jahr"
 }

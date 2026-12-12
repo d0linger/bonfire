@@ -1638,6 +1638,48 @@ section .statement-line {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* Beside last year's event: this year's and last year's figure in two columns. */
+.statement-prior {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  max-width: none;
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.statement-prior strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.statement-head {
+  max-width: none;
+  margin: 0;
+  padding: 0 2px 0 24px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.statement-head,
+.statement-compare .statement-row,
+.statement-compare .statement-total {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7em 7em;
+  gap: 8px;
+}
+.statement-compare .statement-row {
+  display: inline-grid;
+}
+.statement-head span,
+.statement-compare .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.statement-compare .num .unknown {
+  white-space: normal;
+}
+.statement-compare .num.previous {
+  color: var(--muted);
+  font-weight: 400;
+}
 .statement-total {
   display: flex;
   justify-content: space-between;
