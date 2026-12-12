@@ -9826,7 +9826,10 @@ function openSearchHit(h) {
     const cached = allSpaces.find((e) => e.ID === h.Event);
     if (h.Event && (!cached || (cached.Year || "") !== (h.Year || ""))) allSpaces = await api("events");
     if (h.Year && !years.some((y) => y.ID === h.Year)) years = await api("years");
-    if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear)) await selectFiscalWorkspace(year, h.Event);
+    // The open workspace is read again when the hit is a booking it does not
+    // hold yet, entered meanwhile in another tab.
+    const missing = h.Kind === "booking" && h.Event === s?.event.ID && !rows().some((r) => r.ID === h.ID);
+    if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear || missing)) await selectFiscalWorkspace(year, h.Event);
     closeEditor();
     page = h.Kind === "contact" ? "Kontakte" : h.Kind === "original" ? "Dokumente" : s?.event.General ? "Journal" : "Zahlungen";
     edit = null;

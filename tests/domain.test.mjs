@@ -319,6 +319,7 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
     r("fee", 150, "2027-02-02"),
     r("payment", 900, "2027-10-02"),
   ];
+  const ledger0 = { ID: "c", Name: "Cashbook", General: true };
   const months = monthlySummary(rows, "2026-10-01", "2027-09-30");
   // Twelve months of the fiscal year and the month of the booking after it.
   assert.deepEqual(months.map((m) => m.month).slice(0, 2), ["2026-10", "2026-11"]);
@@ -331,6 +332,12 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   const long = monthlySummary([], "2015-01-01", "2026-12-31").map((m) => m.month);
   assert.deepEqual([long.length, long[0], long.at(-1)], [144, "2015-01", "2026-12"]);
   assert.deepEqual(monthlySummary([], "2026-13-01", "2027-01-31"), []);
+  // Thirteen years are drawn month by month; a range of thousands of years
+  // is not drawn, and does not fail.
+  const decade = { ...ledger0, Starts: "2015-01-01", Ends: "2027-12-31" };
+  assert.equal([...overview(decade, rows, 0, 0, true, false, "Admin", "", true, false, { events: [decade] }).matchAll(/<tr><th scope="row">/g)].length, 156);
+  const ages = { ...ledger0, Starts: "0001-01-01", Ends: "9999-12-31" };
+  assert.doesNotMatch(overview(ages, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ages] }), /class="trend"/);
 
   // The overview's table for screen readers carries the same months and sums.
   const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2026-10-01", Ends: "2027-09-30" };

@@ -37,9 +37,13 @@ test("colours come from custom properties", () => {
 });
 
 // The size a font-size declaration or a font shorthand sets: in the shorthand
-// the first length, before an optional "/line-height".
+// the first length once the line height after "/" is set aside, spaced or not.
 const sizeOf = (property, value) =>
-  property === "font-size" ? value : property === "font" ? (/(?:^|\s)(\d*\.?\d+(?:px|rem))(?=\/|\s|$)/.exec(value)?.[1] ?? "") : "";
+  property === "font-size"
+    ? value
+    : property === "font"
+      ? (/(?:^|\s)(\d*\.?\d+(?:px|rem))(?=\s|$)/.exec(value.replace(/\s*\/\s*\S+/, " "))?.[1] ?? "")
+      : "";
 const looseSize = (size) => /\b1[1-8](?:\.\d+)?px\b/.test(size) || remInRange(size);
 
 test("text sizes between 11 and 18 pixels are tokens", () => {
@@ -55,6 +59,9 @@ test("a font shorthand's size is read before its line height", () => {
   assert.equal(sizeOf("font", "500 11.5px/1 var(--font)"), "11.5px");
   assert.equal(sizeOf("font", "italic 600 0.875rem system-ui"), "0.875rem");
   assert.equal(sizeOf("font", "400 var(--text-md)/1.45 var(--font)"), "");
+  assert.equal(sizeOf("font", "400 var(--text-md) / 16px var(--font)"), "");
+  assert.equal(sizeOf("font", "400 var(--text-md)/16px var(--font)"), "");
+  assert.equal(sizeOf("font", "500 11.5px / 1 var(--font)"), "11.5px");
   assert.equal(sizeOf("font", "inherit"), "");
   assert.ok(looseSize(sizeOf("font", "500 11.5px/1 var(--font)")));
   assert.ok(!looseSize(sizeOf("font", "700 24px/1.2 var(--font)")));

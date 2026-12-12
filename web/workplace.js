@@ -434,14 +434,19 @@ export function trendEvents(events) {
     ? '<h3 id="trend-events">Event results</h3><ul class="trend-events" aria-labelledby="trend-events">' + results.map(result).join("") + "</ul>"
     : "";
 }
+// A chart of more months than this, as for a fiscal year entered with a
+// wrong end, is not drawn: no screen shows its bars, and the tiles still
+// give its totals.
+const trendMonths = 240;
 // Without events, as for a reporting period, the panel has no event results.
 function trendPanel(rows, from, to, events) {
   const months = monthlySummary(rows, from, to);
-  if (!months.some((m) => m.receipts || m.paid)) return "";
+  if (months.length > trendMonths || !months.some((m) => m.receipts || m.paid)) return "";
   // Refunds can leave a month's income below zero: its bar then hangs below
   // a zero line, which is drawn only when a month needs it.
+  // Reduced, not spread: a range of many years has more months than a call takes arguments.
   const values = months.flatMap((m) => [m.receipts, m.paid]);
-  const top = Math.max(0, ...values), low = Math.max(0, ...values.map((v) => -v));
+  const top = values.reduce((most, v) => Math.max(most, v), 0), low = values.reduce((most, v) => Math.max(most, -v), 0);
   const span = Math.max(1, top + low), zero = Math.round((top / span) * 100);
   const bar = (value, x, kind) => {
     const height = Math.round((Math.abs(value) / span) * 100);

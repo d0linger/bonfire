@@ -164,6 +164,19 @@ try {
   assert.match(await page.locator("#entry-dialog").innerText(), /99,00/);
   await page.keyboard.press("Escape");
   await noDialog(page);
+  // A booking entered in the open workspace elsewhere, as in another tab,
+  // is read in before its hit opens.
+  const elsewhere = "Moth" + randomUUID().slice(0, 6);
+  await call("online?event=" + lateLedger.ID, { Ops: [income(elsewhere + " stall", overflowYear + "-12-01")] });
+  await page.keyboard.press("Control+K");
+  await dialog.waitFor();
+  await dialog.getByRole("searchbox").fill(elsewhere);
+  await dialog.getByText("1 hit", { exact: true }).waitFor();
+  await dialog.locator(".search-hit").first().click();
+  await hitOpened(page, "#Journal/" + late.ID + "/" + lateLedger.ID);
+  assert.match(await page.locator("#entry-dialog").innerText(), new RegExp(elsewhere + " stall"));
+  await page.keyboard.press("Escape");
+  await noDialog(page);
   await desk.close();
 
   // On a phone, More holds the search; a hit in the other year opens that
