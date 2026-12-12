@@ -219,7 +219,7 @@ function openEditor(trigger, title, content, selector = "") {
     '</h2><button type="button" class="entry-close" data-act="cancel" aria-label="Close">×</button></div>' +
     selector +
     content +
-    '<div class="entry-status" role="status"></div><div class="entry-error" role="alert"></div>';
+    '<div class="entry-status" role="status"></div><div class="entry-error" id="entry-error" role="alert"></div>';
   if (!entryDialog.open) entryDialog.showModal();
   entryDialog
     .querySelector("form input:not([type=hidden]), form select, form textarea")
@@ -354,7 +354,8 @@ if (!offlineEnabled && navigator.serviceWorker)
 const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 let serverRelease = pageRelease;
 async function api(path, body, token = auth, signal = undefined) {
-  const headers = { "Content-Type": "application/json" };
+  // A refusal then names the field it concerns, beside its message.
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
   if (token) headers.Authorization = token;
   if (!offlineEnabled && s && ["manage", "donation-reports"].includes(path))
@@ -384,7 +385,18 @@ async function api(path, body, token = auth, signal = undefined) {
     paintRelease();
   }
   if (!response.ok) {
-    const message = (await response.text().catch(() => response.statusText)).slice(0, 240);
+    const raw = await response.text().catch(() => response.statusText);
+    let answer = null;
+    if ((response.headers.get("Content-Type") || "").startsWith("application/json"))
+      try {
+        answer = JSON.parse(raw);
+      } catch {
+        answer = null;
+      }
+    let message = String(answer?.message ?? raw).slice(0, 240);
+    // A server error names the request, so the log line can be found.
+    const reference = response.status >= 500 ? (response.headers.get("X-Request-ID") || "").slice(0, 8) : "";
+    if (reference) message += " · Reference " + reference;
     if (!offlineEnabled && response.status === 401 && logged) {
       const form = entryDialog.querySelector("#record");
       if (form && onlineUser && s && !suspendedRecord) {
@@ -412,6 +424,9 @@ async function api(path, body, token = auth, signal = undefined) {
     }
     throw Object.assign(new Error(message), {
       status: response.status,
+      reference,
+      field: typeof answer?.field === "string" ? answer.field : "",
+      code: typeof answer?.code === "string" ? answer.code : "",
       walletBatchCommitted: path === "events/wallet-batch" && response.headers.get("X-Bonfire-Wallet-Batch") === "committed",
     });
   }
@@ -728,8 +743,10 @@ async function workspaceRequest(id, body) {
   } catch (err) {
     if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
       if (changes) unconfirmedWrites.add(id);
+      // A server error keeps its reference, so the log line can be found.
       throw Error(
-        "The server did not confirm this operation. Check the server records after reconnecting.",
+        "The server did not confirm this operation. Check the server records after reconnecting." +
+          (err.reference ? " · Reference " + err.reference : ""),
         { cause: err },
       );
     }
@@ -6899,21 +6916,51 @@ const errorFields = [
   [/payment method/i, "Method"],
   [/\bdescription\b|\blabel\b|\bname\b/i, "Label"],
 ];
-function focusFieldInError(message) {
+// The server names the field of a refusal; the request's JSON name is the
+// input's, except for the amount. A message the browser raised itself is
+// matched by its words, as before.
+const fieldInputs = { Amount: "amount" };
+function usableInput(form, name) {
+  let input = form.elements.namedItem(name);
+  if (input instanceof RadioNodeList) input = [...input].find((i) => i.checked) || input[0];
+  return input instanceof HTMLElement && input.type !== "hidden" && !input.disabled && input.offsetParent !== null
+    ? input
+    : null;
+}
+function clearFieldError(form) {
+  for (const input of form.querySelectorAll('[aria-invalid="true"]')) {
+    input.removeAttribute("aria-invalid");
+    const described = (input.getAttribute("aria-describedby") || "").split(" ").filter((id) => id && id !== "entry-error");
+    if (described.length) input.setAttribute("aria-describedby", described.join(" "));
+    else input.removeAttribute("aria-describedby");
+  }
+}
+function focusFieldInError(message, field = "") {
   const form = entryDialog.querySelector("form");
   if (!form) return;
+  clearFieldError(form);
+  let input = field ? usableInput(form, fieldInputs[field] || field) : null;
   for (const [pattern, name] of errorFields) {
-    let input = pattern.test(message) ? form.elements.namedItem(name) : null;
-    if (input instanceof RadioNodeList) input = [...input].find((i) => i.checked) || input[0];
-    if (input instanceof HTMLElement && input.type !== "hidden" && !input.disabled && input.offsetParent !== null) {
-      input.focus();
-      return;
-    }
+    if (input) break;
+    if (pattern.test(message)) input = usableInput(form, name);
+  }
+  if (input) {
+    // The field says it is wrong and points at the message, which stays in the dialog.
+    input.setAttribute("aria-invalid", "true");
+    const described = (input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+    input.setAttribute("aria-describedby", [...described, "entry-error"].join(" "));
+    input.focus();
+    return;
   }
   const alert = entryDialog.querySelector(".entry-error");
   alert.tabIndex = -1;
   alert.focus();
 }
+// Changing the marked field takes the mark away.
+document.addEventListener("input", (event) => {
+  if (event.target.getAttribute?.("aria-invalid") === "true" && entryDialog.contains(event.target))
+    clearFieldError(event.target.form || entryDialog);
+});
 async function action(fn, waitIfBusy = false) {
   if (backgroundSync) await backgroundSync;
   if (busy) {
@@ -6945,7 +6992,7 @@ async function action(fn, waitIfBusy = false) {
         alert.insertAdjacentHTML("beforeend", button("reviewLatestRecord", "Compare current entry", true));
       }
       alert.scrollIntoView({ block: "nearest" });
-      focusFieldInError(message);
+      focusFieldInError(message, e.field);
     } else notice.textContent = message;
   } finally {
     article.setAttribute("aria-busy", "false");

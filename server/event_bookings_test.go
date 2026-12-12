@@ -52,7 +52,6 @@ func TestEventBookingAssignments(t *testing.T) {
 		}
 		return fmt.Sprint(balances) + f.value("SELECT md5(string_agg(id||':'||revision||':'||data::text,',' ORDER BY id)) FROM entries WHERE event=$1", ledger)
 	}
-	before := cashbook()
 	totals := func(event string) string {
 		t.Helper()
 		for _, e := range call(a.events, "/api/events?overview=1&year="+y.ID, nil).([]listedEvent) {
@@ -85,7 +84,7 @@ func TestEventBookingAssignments(t *testing.T) {
 	if fmt.Sprint(found) != "[sheet:12=5 sheet:7=6]" {
 		t.Fatalf("bookings found by the number 5: %v", found)
 	}
-	before = cashbook()
+	before := cashbook()
 	assign := eventBookingChange{Request: uuid(), Ledger: ledger, Event: spring, Reason: "Belongs to the spring fair",
 		Entries: []eventBookingTarget{{ID: "takings", SourceRevision: 1}, {ID: "supplies", SourceRevision: 1}}}
 	if got := f.atomic(a.saveEventBookings, path, assign).(map[string]any)["changed"]; got != 2 {

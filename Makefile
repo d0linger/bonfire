@@ -5,6 +5,7 @@ check: lint test test-integration test-security
 lint:
 	@test -z "$$(gofmt -l server migrations)" || { gofmt -l server migrations; exit 1; }
 	go vet ./...
+	go run honnef.co/go/tools/cmd/staticcheck@$$(node -p "require('./ops/tools.json').staticcheck") ./...
 	npm run lint
 
 test:
@@ -26,5 +27,5 @@ test-documents:
 	node tests/word-layout.mjs
 
 test-security:
-	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+	go run golang.org/x/vuln/cmd/govulncheck@$$(node -p "require('./ops/tools.json').govulncheck") ./...
 	npm audit --package-lock-only --audit-level=high

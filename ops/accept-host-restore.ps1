@@ -4,7 +4,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'private-files.ps1')
 $saved = @{}
-foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_HTTP_PORT','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD') {
+foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_HTTP_PORT','BONFIRE_WEBAUTHN_ORIGIN','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD') {
   $saved[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 $projects = @()
@@ -14,6 +14,8 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
   $env:BONFIRE_DISPOSABLE_TEST = '1'
   $env:BONFIRE_HTTP_PORT = '0'
+  # Port 0 is no origin the app would start with; this run signs in by password only.
+  $env:BONFIRE_WEBAUTHN_ORIGIN = 'http://localhost'
   # Both installations give their first account the name a new installation
   # gets, whatever the local .env says.
   $env:BONFIRE_ADMIN_USERNAME = 'admin'

@@ -52,12 +52,21 @@ const backupUploadWindow = 15 * time.Minute
 const backupDownloadWindow = 2 * time.Hour
 const backupStallWindow = time.Minute
 
+// The largest upload ceiling an operator may set: an archive and its envelope.
+const maxBackupUploadBytes = archiveLimit + (64 << 20)
+
 func backupUploadLimit() int64 {
-	if value, err := strconv.ParseInt(os.Getenv("BONFIRE_BACKUP_UPLOAD_MAX_BYTES"), 10, 64); err == nil &&
-		value >= 36 && value <= archiveLimit+(64<<20) {
+	if value, ok := uploadLimitFrom(os.Getenv("BONFIRE_BACKUP_UPLOAD_MAX_BYTES")); ok {
 		return value
 	}
 	return defaultBackupUploadBytes
+}
+
+// uploadLimitFrom reads an upload ceiling; checkSettings refuses one that does
+// not read, where backupUploadLimit would quietly use the default.
+func uploadLimitFrom(raw string) (int64, bool) {
+	value, err := strconv.ParseInt(raw, 10, 64)
+	return value, err == nil && value >= 36 && value <= maxBackupUploadBytes
 }
 
 func backupUploadDeadline(w http.ResponseWriter) error {
