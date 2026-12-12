@@ -3749,7 +3749,7 @@ dialog.entry-modal.wide-dialog {
     padding: 0;
     border: 0;
     background: none !important;
-    color: #000;
+    color: inherit;
   }
   .chip svg {
     display: none;
