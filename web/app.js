@@ -2279,7 +2279,8 @@ function inspectBooking(trigger) {
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
     (removable
       ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
-        field("reason", "Reason", "text", true, "Entered by mistake") +
+        // The prefilled reason is stored as written, so it takes the interface language.
+        field("reason", "Reason", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
         '<div class="actions"><button class="secondary">Delete booking</button></div></form></section>'
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
@@ -2308,6 +2309,10 @@ function inspectBooking(trigger) {
     });
   });
   entryDialog.classList.add("detail-drawer");
+  // The details open at their top with the focus on the close button, not in
+  // the deletion's reason further down, so no phone keyboard covers them.
+  entryDialog.scrollTop = 0;
+  entryDialog.querySelector(".entry-close")?.focus({ preventScroll: true });
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
   const empty = keepsBooks(s.role) ? "Not assigned" : "No allocations in your available events.";
@@ -9379,8 +9384,12 @@ function closeMenu() {
 // returns to the previous page. The entry the application was opened with lies
 // below the first page, so Back from there leaves the application.
 window.addEventListener("popstate", (event) => {
-  if (entryDialog.open || document.body.classList.contains("menu-open")) {
-    if (entryDialog.open && !busy) dismissEditor();
+  // A dialog of the account, user or backup pages closes as Escape closes it.
+  const other = [...document.querySelectorAll("dialog[open]")].filter((d) => d !== entryDialog).pop();
+  if (other || entryDialog.open || document.body.classList.contains("menu-open")) {
+    if (other) {
+      if (other.dispatchEvent(new Event("cancel", { cancelable: true }))) other.close();
+    } else if (entryDialog.open && !busy) dismissEditor();
     closeMenu();
     const place = placeOf();
     history.pushState(place, "", hashOf(place));

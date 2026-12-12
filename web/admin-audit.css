@@ -164,4 +164,27 @@
   .ops-pages {
     padding: 0.6rem 0.8rem;
   }
+  /* The entries keep their words whole on a narrow screen instead of being
+     squeezed until each letter takes a line; a table that needs more room
+     scrolls sideways in its list. */
+  .ops-admin .list {
+    container-type: inline-size;
+  }
+  .ops-admin td {
+    overflow-wrap: break-word;
+  }
+  /* An opened entry is as wide as the visible list and stays in view while
+     the table beside it scrolls. */
+  .ops-detail > td > .ops-panel {
+    position: sticky;
+    left: 0;
+    width: 100cqi;
+    box-sizing: border-box;
+  }
+}
+/* An entry's toggle is as tall as a finger on touch screens. */
+@media (max-width: 600px), (pointer: coarse) {
+  .ops-admin .ops-record {
+    min-height: 44px;
+  }
 }
