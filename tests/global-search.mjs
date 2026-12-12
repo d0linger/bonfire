@@ -137,6 +137,33 @@ try {
   await page.keyboard.press("Escape");
   await noDialog(page);
   assert.equal(await page.locator('article [aria-keyshortcuts="N"]').count(), 1);
+
+  // A fiscal year and cashbook created after this page loaded its lists, with
+  // more bookings of one name than the journal lists at first: in ascending
+  // order the newest is past them, and its hit opens it all the same.
+  const taken = new Set((await call("years")).map((y) => y.Starts.slice(0, 4)));
+  let overflowYear = 0;
+  while (!overflowYear || taken.has(String(overflowYear))) overflowYear = 6000 + Math.floor(Math.random() * 1000);
+  const late = await call("years", { Name: "Search overflow " + overflowYear, Starts: overflowYear + "-01-01", Ends: overflowYear + "-12-31" });
+  const lateLedger = (await call("events?year=" + late.ID)).find((e) => e.General);
+  await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": lateLedger.ID });
+  const many = "Firefly" + randomUUID().slice(0, 6);
+  const older = Array.from({ length: 200 }, () => income(many, overflowYear + "-02-01"));
+  const newest = income(many, overflowYear + "-11-30");
+  newest.Data.Amount = 9900;
+  await call("online?event=" + lateLedger.ID, { Ops: [...older, newest] });
+  await page.locator('article [data-act="journalSort"]').click();
+  await settled(page);
+  await page.keyboard.press("Control+K");
+  await dialog.waitFor();
+  await dialog.getByRole("searchbox").fill(many);
+  const first = dialog.locator(".search-hit").first();
+  await first.filter({ hasText: /99,00/ }).waitFor();
+  await first.click();
+  await hitOpened(page, "#Journal/" + late.ID + "/" + lateLedger.ID);
+  assert.match(await page.locator("#entry-dialog").innerText(), /99,00/);
+  await page.keyboard.press("Escape");
+  await noDialog(page);
   await desk.close();
 
   // On a phone, More holds the search; a hit in the other year opens that

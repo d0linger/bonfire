@@ -145,10 +145,10 @@ try {
   assert.equal(await hash(desktop), fromEvent);
   assert.equal(await hash(opened), fromEvent);
   assert.equal(await opened.locator("#workspace-picker").innerText(), await desktop.locator("#workspace-picker").innerText());
-  // Ctrl and a click open it in a new tab as well, and nothing here changes.
+  // Ctrl (⌘ on a Mac) and a click open it in a new tab as well, and nothing here changes.
   await Promise.all([
     desk.waitForEvent("page"),
-    desktop.locator("nav").getByRole("link", { name: "Contacts", exact: true }).click({ modifiers: ["Control"] }),
+    desktop.locator("nav").getByRole("link", { name: "Contacts", exact: true }).click({ modifiers: ["ControlOrMeta"] }),
   ]);
   assert.equal(await hash(desktop), fromEvent);
   await desk.close();

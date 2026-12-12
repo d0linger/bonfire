@@ -215,16 +215,15 @@ const tileKinds = ["income", "donation", "payment", "presale", "card", "refund",
 export function monthlySummary(rows, from = "", to = "") {
   const counted = rows.filter((r) => tileKinds.includes(r.Kind));
   const months = new Set(counted.map((r) => (r.Data.Date || "").slice(0, 7)));
-  if (/^\d{4}-\d{2}/.test(from) && to >= from) {
-    let [year, month] = from.split("-").map(Number);
-    // A fiscal year is at most a few years long; the bound keeps a wrong range finite.
-    for (let step = 0; step < 120; step++) {
-      const key = year + "-" + String(month).padStart(2, "0");
-      if (key > to.slice(0, 7)) break;
-      months.add(key);
-      if (++month > 12) [year, month] = [year + 1, 1];
-    }
-  }
+  // Every month of the range, however many years it spans; months are
+  // counted as numbers, so the loop ends at the last one, also past 9999.
+  const monthOf = (/** @type {string} */ day) => {
+    const found = /^(\d{4})-(0[1-9]|1[0-2])/.exec(day);
+    return found ? Number(found[1]) * 12 + Number(found[2]) - 1 : null;
+  };
+  const first = monthOf(from), last = monthOf(to);
+  if (first !== null && last !== null)
+    for (let n = first; n <= last; n++) months.add(String(Math.floor(n / 12)).padStart(4, "0") + "-" + String((n % 12) + 1).padStart(2, "0"));
   return [...months].sort().map((month) => {
     const { receipts, paid } = summary(counted.filter((r) => (r.Data.Date || "").slice(0, 7) === month));
     return { month, receipts, paid };

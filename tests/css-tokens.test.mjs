@@ -1,7 +1,7 @@
 // Colours and text sizes come from the tokens in app.css's :root, so dark mode
 // has no gaps and the type keeps its steps. A declaration may name a raw
 // colour only when it defines a custom property; a text size of 11 to 18
-// pixels, in px or rem, takes a --text-* token.
+// pixels, in px or rem, takes a --text-* token, also inside a font shorthand.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
@@ -36,13 +36,28 @@ test("colours come from custom properties", () => {
   assert.deepEqual(raw, []);
 });
 
+// The size a font-size declaration or a font shorthand sets: in the shorthand
+// the first length, before an optional "/line-height".
+const sizeOf = (property, value) =>
+  property === "font-size" ? value : property === "font" ? (/(?:^|\s)(\d*\.?\d+(?:px|rem))(?=\/|\s|$)/.exec(value)?.[1] ?? "") : "";
+const looseSize = (size) => /\b1[1-8](?:\.\d+)?px\b/.test(size) || remInRange(size);
+
 test("text sizes between 11 and 18 pixels are tokens", () => {
   const loose = sheets.flatMap((name) =>
     declarations(readFileSync("web/" + name, "utf8"))
-      .filter(([property, value]) => property === "font-size" && (/\b1[1-8](?:\.\d+)?px\b/.test(value) || remInRange(value)))
-      .map(([, value]) => name + ": font-size: " + value),
+      .filter(([property, value]) => looseSize(sizeOf(property, value)))
+      .map(([property, value]) => name + ": " + property + ": " + value),
   );
   assert.deepEqual(loose, []);
+});
+
+test("a font shorthand's size is read before its line height", () => {
+  assert.equal(sizeOf("font", "500 11.5px/1 var(--font)"), "11.5px");
+  assert.equal(sizeOf("font", "italic 600 0.875rem system-ui"), "0.875rem");
+  assert.equal(sizeOf("font", "400 var(--text-md)/1.45 var(--font)"), "");
+  assert.equal(sizeOf("font", "inherit"), "");
+  assert.ok(looseSize(sizeOf("font", "500 11.5px/1 var(--font)")));
+  assert.ok(!looseSize(sizeOf("font", "700 24px/1.2 var(--font)")));
 });
 
 test("the declaration reader sees through selectors and at-rules", () => {

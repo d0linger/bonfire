@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -47,13 +48,18 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	}
 	post(ledger, income(mark+" rent", "", ""))
 	post(granted, income(mark+" tickets", "R-77", shown))
-	post(other, income(mark+" supplies", "", hidden))
+	post(other, income(mark+" supplies", "", hidden),
+		op{ID: uuid(), Target: uuid(), Kind: "sponsorship", Data: data{Label: mark + " banner", Date: day, Amount: amount(5000)}},
+		op{ID: uuid(), Target: uuid(), Kind: "outlay", Data: data{Label: mark + " advance", Date: day, Amount: amount(800), Method: "Bar"}})
 	// Issued originals by number: an invoice, one whose text names a donation,
 	// a donation confirmation, a donation receipt whose snapshot spells the
 	// key as Go writes it, one whose snapshot is no JSON, one holding an
-	// escaped NUL that jsonb refuses, and one that is a JSON list.
-	numbers := map[string]int64{"search-invoice": 98761, "search-donation": 98762, "search-dinner": 98763, "search-receipt": 98764, "search-broken": 98765, "search-nul": 98766, "search-list": 98767}
-	for _, o := range []struct{ id, note string }{
+	// escaped NUL that jsonb refuses, one that is a JSON list, and profiles
+	// Go reads in ways a plain key lookup would not: another case, a number
+	// before a second key, a donation under one of two keys, a list.
+	numbers := map[string]int64{"search-invoice": 98761, "search-donation": 98762, "search-dinner": 98763, "search-receipt": 98764, "search-broken": 98765, "search-nul": 98766, "search-list": 98767,
+		"search-upper": 98768, "search-typed": 98769, "search-twice": 98770, "search-nested": 98771}
+	originals := []struct{ id, note string }{
 		{"search-invoice", `{"profile":"invoice_a4"}`},
 		{"search-donation", `{"profile":"donation_confirmation_a4"}`},
 		{"search-dinner", `{"profile":"invoice_a4","title":"Donation dinner"}`},
@@ -61,7 +67,12 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 		{"search-broken", `not json`},
 		{"search-nul", `{"profile":"invoice_a4","title":"Dinner\u0000"}`},
 		{"search-list", `["invoice_a4"]`},
-	} {
+		{"search-upper", `{"PROFILE":"donation_lfk_a6"}`},
+		{"search-typed", `{"profile":5,"profile":"invoice_a4"}`},
+		{"search-twice", `{"Profile":"invoice_a4","profile":"donation_lfk_a6"}`},
+		{"search-nested", `{"profile":["donation_lfk_a6"]}`},
+	}
+	for _, o := range originals {
 		if _, err := f.owner.Exec(t.Context(), `INSERT INTO entries(event,id,revision,device,kind,data)
 			SELECT $1,$2,1,NULL,'original',jsonb_build_object('Number',$3::bigint,'Label','Synthetic original','Date',$4::text,'Note',$5::text)`,
 			granted, o.id, numbers[o.id], day, o.note); err != nil {
@@ -107,7 +118,7 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	// the general cashbook, where it is kept.
 	cashbook := f.value("SELECT name FROM events WHERE id=$1", ledger)
 	want(f.cookie, strings.ToLower(mark), "booking:rent@"+cashbook,
-		"booking:tickets@Granted fair", "booking:supplies@Other fair",
+		"booking:tickets@Granted fair", "booking:supplies@Other fair", "booking:banner@Other fair", "booking:advance@Other fair",
 		"contact:Hidden Ltd@"+cashbook, "contact:Shown Ltd@"+cashbook, "contact:Erasable "+mark+"@"+cashbook)
 	hits, _ := search(f.cookie, mark+" tickets")
 	if len(hits) != 1 || hits[0].Year != y.ID || hits[0].YearName != "Search year" || hits[0].Event != granted || *hits[0].Amount != 1250 || hits[0].Type != "income" {
@@ -122,6 +133,15 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	want(f.cookie, "98766")
 	want(f.cookie, "98767")
 	want(f.cookie, "9876")
+	// Search never shows an original whose details are withheld from an
+	// account without donor access.
+	for _, o := range originals {
+		v := data{Note: o.note}
+		projectData(&v, "original", device{Role: "Admin"})
+		if v.Note != o.note {
+			want(f.cookie, strconv.FormatInt(numbers[o.id], 10))
+		}
+	}
 	// A birth date is not searched, nor is an address by a Read account that cannot see the contact.
 	want(f.cookie, "1903-04-05")
 	want(f.cookie, "Lantern Lane", "contact:Hidden Ltd@"+cashbook)

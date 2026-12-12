@@ -11,24 +11,32 @@ import { onlineClient } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
-const starts = "2874-01-01", ends = "2874-12-31";
-const year = (await call("years")).find((y) => y.Starts === starts) || (await call("years", { Name: "Chart practice", Starts: starts, Ends: ends }));
+// A fiscal year of its own, unused before, so that the sums hold when this
+// suite runs again on the same stack.
+const taken = new Set((await call("years")).map((y) => y.Starts.slice(0, 4)));
+let chartYear = 0;
+while (!chartYear || taken.has(String(chartYear))) chartYear = 5000 + Math.floor(Math.random() * 1000);
+const day = (monthDay) => chartYear + "-" + monthDay;
+const starts = day("01-01"), ends = day("12-31");
+const year = await call("years", { Name: "Chart practice " + chartYear, Starts: starts, Ends: ends });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+// A new fiscal year takes over the account mode of the one before; this one keeps no accounts.
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
 // The chart spans the cashbook's dates, which are the fiscal year's.
 assert.deepEqual([ledger.Starts, ledger.Ends], [starts, ends]);
-const fair = await call("events", { Year: year.ID, Name: "Chart fair " + randomUUID().slice(0, 6), Starts: "2874-06-20", Ends: "2874-06-20" });
+const fair = await call("events", { Year: year.ID, Name: "Chart fair " + randomUUID().slice(0, 6), Starts: day("06-20"), Ends: day("06-20") });
 const op = (Kind, Date, Data) => ({ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date, Label: "Synthetic " + Kind, ...Data } });
-const period = op("period", "2874-03-01", { To: "2874-03-31", Label: "March review" });
+const period = op("period", day("03-01"), { To: day("03-31"), Label: "March review" });
 await call("online?event=" + ledger.ID, {
   Ops: [
-    op("income", "2874-01-15", { Amount: 10000, Method: "Bar" }),
-    op("income", "2874-03-02", { Amount: 5000, Method: "Bar" }),
-    op("expense", "2874-03-20", { Amount: 2500, Method: "Bar" }),
+    op("income", day("01-15"), { Amount: 10000, Method: "Bar" }),
+    op("income", day("03-02"), { Amount: 5000, Method: "Bar" }),
+    op("expense", day("03-20"), { Amount: 2500, Method: "Bar" }),
     period,
   ],
 });
 await call("online?event=" + fair.ID, {
-  Ops: [op("income", "2874-06-20", { Amount: 4000, Method: "Bar" }), op("expense", "2874-06-20", { Amount: 1000, Method: "Bar" })],
+  Ops: [op("income", day("06-20"), { Amount: 4000, Method: "Bar" }), op("expense", day("06-20"), { Amount: 1000, Method: "Bar" })],
 });
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
@@ -75,7 +83,7 @@ try {
   assert.equal(await desk.page.locator(".trend-events").count(), 0);
   assert.match(await desk.page.locator(".trend table tbody").innerText(), /50,00[\s\S]*25,00/);
   // A booking in the event since shows once the chart is drawn again.
-  await call("online?event=" + fair.ID, { Ops: [op("income", "2874-06-21", { Amount: 2000, Method: "Bar" })] });
+  await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");
   await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();
   await desk.context.close();

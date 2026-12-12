@@ -41,9 +41,10 @@ type searchHit struct {
 	YearName  string
 }
 
-// The bookings of the journal, as web/app.js lists them.
+// The bookings of the journal, as web/app.js lists them online, with
+// receivables and outlays; without attachments and paper records.
 var searchKinds = []string{"income", "expense", "refund", "deposit", "deposit-return", "transfer", "payment", "donation",
-	"reimbursement", "card", "fee", "payout", "presale", "supply", "skim", "return", "cashback"}
+	"reimbursement", "card", "fee", "payout", "presale", "supply", "skim", "return", "cashback", "outlay", "sponsorship"}
 
 // At most this many hits of each kind; a longer list asks for a closer search.
 const searchLimit = 30
@@ -91,12 +92,17 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 			NULL::bigint,(j.data->>'Number')::bigint,o.id::text,o.name,o.general_ledger,o.year,o.year_name
 		FROM entries j JOIN open o ON o.id=j.event
 		WHERE $5 AND j.kind='original' AND j.data->>'Number'=$3
-		-- As privacy.go decides: by the document profile, not by its texts. A
-		-- snapshot the database cannot read as jsonb, such as one holding an
-		-- escaped NUL, is left out instead of failing the search.
+		-- By the document profile, not by its texts, and never less strictly
+		-- than privacy.go: Go reads the profile under any case of its key, the
+		-- last of several, and refuses one that is no text. So a snapshot is
+		-- left out when the database cannot read it as an object (one holding
+		-- an escaped NUL, say), when it names a profile twice, or when that
+		-- profile is no text or names a donation.
 		AND CASE WHEN NOT pg_input_is_valid(coalesce(j.data->>'Note',''),'jsonb') THEN false
 			WHEN jsonb_typeof((j.data->>'Note')::jsonb)<>'object' THEN false
-			ELSE strpos(coalesce((j.data->>'Note')::jsonb->>'profile',(j.data->>'Note')::jsonb->>'Profile',''),'donation')=0 END
+			WHEN (SELECT count(*) FROM json_object_keys((j.data->>'Note')::json) k WHERE lower(k)='profile')>1 THEN false
+			ELSE NOT EXISTS (SELECT 1 FROM jsonb_each((j.data->>'Note')::jsonb) p WHERE lower(p.key)='profile'
+				AND (jsonb_typeof(p.value) NOT IN ('string','null') OR strpos(p.value#>>'{}','donation')>0)) END
 		ORDER BY j.data->>'Date' DESC,j.id LIMIT $6)
 		UNION ALL
 		(SELECT 'contact',c.id,'',coalesce(c.data->>'Label',''),'',NULL::bigint,NULL::bigint,

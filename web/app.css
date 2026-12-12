@@ -153,7 +153,7 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--bg);
-  font: 400 14px/1.45 var(--font);
+  font: 400 var(--text-md)/1.45 var(--font);
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
   min-height: 100vh;
@@ -3972,7 +3972,7 @@ kbd {
   padding: 2px 5px;
   border: 1px solid currentColor;
   border-radius: 4px;
-  font: 500 11.5px/1 var(--font);
+  font: 500 var(--text-xs)/1 var(--font);
   white-space: nowrap;
   opacity: 0.8;
 }

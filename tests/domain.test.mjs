@@ -327,6 +327,10 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   assert.equal(months.reduce((n, m) => n + m.receipts, 0), tiles.receipts);
   assert.equal(months.reduce((n, m) => n + m.paid, 0), tiles.paid);
   assert.deepEqual(months.find((m) => m.month === "2027-01"), { month: "2027-01", receipts: 2000, paid: 0 });
+  // A range of many years lists each of its months, booked or not.
+  const long = monthlySummary([], "2015-01-01", "2026-12-31").map((m) => m.month);
+  assert.deepEqual([long.length, long[0], long.at(-1)], [144, "2015-01", "2026-12"]);
+  assert.deepEqual(monthlySummary([], "2026-13-01", "2027-01-31"), []);
 
   // The overview's table for screen readers carries the same months and sums.
   const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2026-10-01", Ends: "2027-09-30" };
