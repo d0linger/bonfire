@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, api } from "./local-api.mjs";
+import { admin, createUser } from "./local-api.mjs";
 import { openPage } from "./navigation.mjs";
 import { eur } from "../web/domain.js";
 
@@ -577,7 +577,7 @@ try {
   assert.deepEqual(errors, []);
   const writerName = "fest-" + randomUUID();
   const writerPassword = randomUUID();
-  await api("users", admin, {
+  await createUser(admin, {
     Name: writerName,
     Password: writerPassword,
     Role: "Write",

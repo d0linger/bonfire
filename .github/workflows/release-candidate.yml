@@ -54,9 +54,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Name the registry namespace
+      - name: Name the registry namespace and the release
         id: names
-        run: echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          # The release the app shows: the commit and the day it was made.
+          echo "date=$(git show -s --format=%cs HEAD)" >> "$GITHUB_OUTPUT"
       # No build cache from earlier runs: the Alpine package upgrade in the
       # Dockerfile has to resolve again for every release.
       - name: Build and push the app candidate
@@ -68,6 +71,9 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.names.outputs.registry }}/bonfire-app:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          build-args: |
+            BONFIRE_RELEASE_COMMIT=${{ github.sha }}
+            BONFIRE_RELEASE_DATE=${{ steps.names.outputs.date }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -80,6 +86,9 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.names.outputs.registry }}/bonfire-backup-worker:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          build-args: |
+            BONFIRE_RELEASE_COMMIT=${{ github.sha }}
+            BONFIRE_RELEASE_DATE=${{ steps.names.outputs.date }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -168,7 +177,8 @@ jobs:
       group: bonfire-release-promotion
       cancel-in-progress: false
     permissions:
-      contents: read
+      # contents: write publishes the release notes under the commit's tag.
+      contents: write
       packages: write
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -224,6 +234,19 @@ jobs:
             done
             echo "Pin deployments to \`$image@${digest[$target]}\` (commit \`$GITHUB_SHA\`)." >> "$GITHUB_STEP_SUMMARY"
           done
+      # The promoted commit gets the tag sha-<commit>, as its images do, and
+      # release notes generated from the pull requests merged since the last
+      # one. A rerun leaves an existing release as it is.
+      - name: Publish the release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="sha-${GITHUB_SHA::7}"
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Release ${GITHUB_SHA::7}" --generate-notes
+          fi
       - name: Sign out of the container registry
         if: always()
         run: docker logout ghcr.io

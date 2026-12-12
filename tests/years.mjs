@@ -87,12 +87,15 @@ const reader = "pruef-" + randomUUID().slice(0, 8),
   keeper = "kasse-" + randomUUID().slice(0, 8),
   password = randomUUID();
 for (const [Name, Role] of [[reader, "Read"], [keeper, "Write"]])
-  await api("users", manager, {
+  await api("admin/users", manager, {
+    Action: "create",
     CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
-    Name,
+    Login: Name,
+    Label: "",
     Password: password,
     Role,
-    Event: event.ID,
+    Reason: "Test account",
+    Events: [event.ID],
   });
 const cashier = await login(basic(reader, password));
 // Write keeps the books of every fiscal year and workspace, granted or not.
@@ -212,12 +215,15 @@ for (const Action of ["period", "journal-period"]) {
   assert.ok(!report.some((r) => r.bezeichnung === "Buchung Folgejahr"));
 }
 const reviewer = "pruefung-" + randomUUID().slice(0, 8);
-await api("users", manager, {
+await api("admin/users", manager, {
+  Action: "create",
   CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
-  Name: reviewer,
+  Login: reviewer,
+  Label: "",
   Password: password,
   Role: "Read",
-  Event: nextLedger.ID,
+  Reason: "Test account",
+  Events: [nextLedger.ID],
 });
 await api("access", manager, {
   CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,

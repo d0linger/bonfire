@@ -42,30 +42,44 @@ try {
     return { image: style.backgroundImage, display: style.display };
   });
   const theme = async (value) => {
-    // The switch keeps its name and reports dark mode as pressed.
-    const toggle = page.getByRole("button", { name: "Dark mode", exact: true });
-    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== value) await toggle.click();
+    // The switch steps through light, dark and the system's setting.
+    const toggle = page.locator("#theme-mode");
+    for (let step = 0; step < 3 && (await page.evaluate(() => document.documentElement.dataset.theme)) !== value; step++)
+      await toggle.click();
     await page.waitForFunction((v) => document.documentElement.dataset.theme === v, value);
   };
 
-  // The sign-in page's first answer about the pictures is held until after the
-  // saves below: arriving late, it must not bring back the older pictures.
-  let firstAnswered, releaseFirst;
-  const firstDone = new Promise((done) => (firstAnswered = done));
-  const firstHeld = new Promise((done) => (releaseFirst = done));
-  // The route stays in place until then: one that ends after its first use
-  // can let the held request through.
-  let first = true;
-  await page.route("**/api/appearance", async (route) => {
-    if (!first) return route.fallback();
-    first = false;
-    const response = await route.fetch();
-    await firstHeld;
-    await route.fulfill({ response });
-    firstAnswered();
-  });
+  // The picture the page shows before its own script runs: the stylesheet in
+  // the head names the chosen one before the first paint, so a reload never
+  // shows the built-in drawing first. The script is held until it is read.
+  const backdropBeforeScript = async (load) => {
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route("**/app.js", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const loading = load();
+    try {
+      await page.waitForFunction(
+        () =>
+          document.readyState === "interactive" &&
+          [...document.styleSheets].some((sheet) => sheet.href?.endsWith("/api/appearance/style")),
+      );
+      return await page.evaluate(() => ({
+        image: getComputedStyle(document.body, "::before").backgroundImage,
+        started: document.documentElement.style.getPropertyValue("--backdrop-light") !== "",
+      }));
+    } finally {
+      release();
+      await loading;
+      await page.unroute("**/app.js");
+    }
+  };
 
-  await page.goto(url.href);
+  const first = await backdropBeforeScript(() => page.goto(url.href));
+  assert.equal(first.started, false, "The application script ran before the picture was read.");
+  assert.match(first.image, /\/backdrops\/linie-light\.webp"\)$/);
   await page.locator("#login").waitFor();
   assert.match((await backdrop()).image, /\/backdrops\/linie-light\.webp"\)$/);
   await theme("dark");
@@ -133,10 +147,6 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--backdrop-dark")), "none");
 
   const saved = await call("appearance");
-  // The held first answer arrives now and leaves the saved pictures shown.
-  releaseFirst();
-  await firstDone;
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
   const shown = await page.evaluate(() => ["light", "dark"].map((theme) => document.documentElement.style.getPropertyValue("--backdrop-" + theme)));
   assert.deepEqual(shown, ['url("' + saved.light.url + '")', "none"]);
   assert.equal(saved.light.choice, "upload");
@@ -205,7 +215,8 @@ try {
 
   // Signed out, the sign-in page shows the new choices; phones leave the picture out.
   await context.clearCookies();
-  await page.reload();
+  const reloaded = await backdropBeforeScript(() => page.reload());
+  assert.ok(reloaded.image.includes(saved.light.url) && !reloaded.started, "The built-in drawing showed before the chosen picture.");
   await page.locator("#login").waitFor();
   await page.waitForFunction((address) => getComputedStyle(document.body, "::before").backgroundImage.includes(address), saved.light.url);
   await theme("dark");

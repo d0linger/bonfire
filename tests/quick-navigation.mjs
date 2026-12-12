@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
-import { admin, api, onlineClient } from "./local-api.mjs";
+import { admin, onlineClient, createUser } from "./local-api.mjs";
 import { openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
@@ -15,10 +15,10 @@ const year =
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
 const festival = await call("events", { Name: "Practice fair " + randomUUID().slice(0, 8), Year: year.ID, Starts: day, Ends: day });
 const reader = "reader-" + randomUUID(), readerPassword = randomUUID();
-await api("users", admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });
+await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });
 // The Write account has a grant for the fair only; it keeps the books of the general cashbook all the same.
 const writer = "writer-" + randomUUID(), writerPassword = randomUUID();
-await api("users", admin, { Name: writer, Password: writerPassword, Role: "Write", Event: festival.ID });
+await createUser(admin, { Name: writer, Password: writerPassword, Role: "Write", Event: festival.ID });
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const tabs = (page) => page.locator("#tabbar button").evaluateAll((all) => all.map((b) => b.textContent.trim()));

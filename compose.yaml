@@ -18,7 +18,13 @@ services:
     restart: unless-stopped
   app:
     image: "${COMPOSE_PROJECT_NAME:-bonfire-app}:local"
-    build: .
+    # A build from source may name its release (the commit and its date) for
+    # the app to show; without them it shows "Local build".
+    build:
+      context: .
+      args:
+        BONFIRE_RELEASE_COMMIT: ${BONFIRE_RELEASE_COMMIT:-}
+        BONFIRE_RELEASE_DATE: ${BONFIRE_RELEASE_DATE:-}
     pull_policy: never
     # The backup worker migrates the database when it starts and reports
     # ready afterwards. The app refuses a database it was not built for.
@@ -48,6 +54,9 @@ services:
     build:
       context: .
       target: backup-worker
+      args:
+        BONFIRE_RELEASE_COMMIT: ${BONFIRE_RELEASE_COMMIT:-}
+        BONFIRE_RELEASE_DATE: ${BONFIRE_RELEASE_DATE:-}
     depends_on:
       db:
         condition: service_healthy

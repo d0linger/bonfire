@@ -127,6 +127,13 @@ try {
   assert.equal(await page.getByRole("button", { name: "Clear all filters", exact: true }).count(), 2);
   await searchMarker.click();
   await page.getByRole("button", { name: "Remove filter – Payment method: Bank transfer", exact: true }).waitFor();
+  // Printed, the active filters stay as text, without the marks that remove them.
+  await page.emulateMedia({ media: "print" });
+  assert.deepEqual(
+    await page.locator(".chips").evaluate((list) => [getComputedStyle(list).display, getComputedStyle(list.querySelector("svg")).display, list.innerText.trim()]),
+    ["flex", "none", "Payment method: Bank transfer"],
+  );
+  await page.emulateMedia({ media: "screen" });
   assert.equal(await count(), "1 entry");
   assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
   assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
@@ -234,6 +241,38 @@ try {
   await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.locator("#closing-verdict:not([data-before]):not([hidden])").waitFor();
   assert.equal(await issue.count(), 0, "the confirmed balance still misses the late fee");
+  // An answer from a newer server release offers the reload. The release name
+  // arrives percent-encoded and reads as the server writes it.
+  await page.route("**/api/**", async (request) => {
+    const answer = await request.fetch();
+    await request.fulfill({ response: answer, headers: { ...answer.headers(), "x-bonfire-release": "abc1234%20%C2%B7%202099-01-01" } });
+  });
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
+  await page.locator("#release-check").waitFor();
+  assert.equal(await page.locator("#release").textContent(), "Release abc1234 · 2099-01-01");
+  await page.unroute("**/api/**");
+  await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
+  await page.locator("#release-check").waitFor({ state: "hidden" });
+
+  // Printed from the browser, the page leaves out the navigation and its
+  // controls and repeats a table's header on every page, black on white.
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.locator("table thead").first().waitFor();
+  await page.emulateMedia({ media: "print" });
+  const printed = await page.evaluate(() => ({
+    sidebar: getComputedStyle(document.querySelector("#sidebar")).display,
+    topbar: getComputedStyle(document.querySelector(".topbar")).display,
+    head: getComputedStyle(document.querySelector("table thead")).display,
+    background: getComputedStyle(document.body).backgroundColor,
+    table: document.querySelector("table").getBoundingClientRect().width,
+    page: document.querySelector("article").getBoundingClientRect().width,
+  }));
+  assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
+  assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
+  await page.emulateMedia({ media: "screen" });
+  await page.locator('nav [data-page="Perioden"]').click();
+  await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await audit("closing at phone width");

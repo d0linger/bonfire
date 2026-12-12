@@ -11,6 +11,8 @@ import {
   BorderStyle,
   Document,
   Footer,
+  HorizontalPositionAlign,
+  HorizontalPositionRelativeFrom,
   ImageRun,
   LineRuleType,
   Packer,
@@ -24,10 +26,14 @@ import {
   TableRow,
   TabStopType,
   TextRun,
+  TextWrappingSide,
+  TextWrappingType,
+  VerticalPositionRelativeFrom,
   WidthType,
 } from "docx";
 import { lineCents } from "./positions.js";
 import { letterErrors } from "./letter-errors.js";
+import { epcPayload, epcPNG } from "./epc.js";
 
 const months = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 // "2026-07-03" reads "03. Juli 2026", as in the originals.
@@ -135,6 +141,15 @@ export function letterTables(index, s, rows, subject, opts = {}) {
             " auf unser Konto:"
           : "Wir ersuchen um Überweisung des Betrages auf unser Konto:",
     });
+    // The same transfer as a code a banking app scans, where the account
+    // passes its check. The snapshot keeps the text, so a reprint draws the
+    // same code and an original issued before it stays without one.
+    const epc = epcPayload({
+      name: f.holder || org?.Label,
+      iban: f.IBAN,
+      cents: amount - paid,
+      reference: s.context?.["payment.reference"],
+    });
     [
       f.holder && { text: f.holder },
       f.bank && { text: f.bank },
@@ -146,7 +161,7 @@ export function letterTables(index, s, rows, subject, opts = {}) {
       bill.Fields?.due && { text: "Zahlbar bis " + germanDate(bill.Fields.due) },
     ]
       .filter(Boolean)
-      .forEach((line, i) => closing.push({ gap: i ? 0 : 1, ...line }));
+      .forEach((line, i) => closing.push({ gap: i ? 0 : 1, ...line, ...(epc && !i ? { epc } : {}) }));
   } else if (index === 0) closing.push({ gap: 2, text: "Betrag dankend erhalten." });
   return {
     letterhead: true,
@@ -290,7 +305,7 @@ export async function renderLetter(s, fonts) {
       x += widths[i] + space;
     });
   }
-  function paragraph({ text = "", runs, size = 14, bold = false, align = "left" }) {
+  function paragraph({ text = "", runs, size = 14, bold = false, align = "left" }, extra = []) {
     if (runs) {
       room(height(size));
       let x = page.left;
@@ -301,11 +316,11 @@ export async function renderLetter(s, fonts) {
       }
       if (x > page.left + measure + 0.5) throw letterErrors.wide();
       y += height(size);
-      word.push(new Paragraph({ run: mark(size), children: runs.map((part) => run(part.text, size, part.bold)) }));
+      word.push(new Paragraph({ run: mark(size), children: [...extra, ...runs.map((part) => run(part.text, size, part.bold))] }));
       return;
     }
     // A line break in the text starts a paragraph of its own, in both files.
-    for (const part of String(text).split(/\r?\n/)) {
+    for (const [index, part] of String(text).split(/\r?\n/).entries()) {
       use(size, bold);
       const lines = part ? pdf.splitTextToSize(part, measure) : [""];
       lines.forEach((line, i) => {
@@ -317,8 +332,42 @@ export async function renderLetter(s, fonts) {
         else pdf.text(line, page.left, top);
         y += height(size);
       });
-      word.push(new Paragraph({ alignment: alignment[align], run: mark(size), children: part ? [run(part, size, bold)] : [] }));
+      word.push(
+        new Paragraph({
+          alignment: alignment[align],
+          run: mark(size),
+          children: [...(index ? [] : extra), ...(part ? [run(part, size, bold)] : [])],
+        }),
+      );
     }
+  }
+  // The payment code stands at the right margin beside the bank details it
+  // repeats, 30 mm wide with its white margin. Lines too wide to leave it room
+  // put it below them at the left instead.
+  const codeSide = 30;
+  const codeImage = (png, floating) =>
+    new ImageRun({
+      type: "png",
+      data: Uint8Array.from(atob(png), (c) => c.charCodeAt(0)),
+      transformation: { width: pixels(codeSide), height: pixels(codeSide) },
+      ...(floating
+        ? {
+            floating: {
+              horizontalPosition: { relative: HorizontalPositionRelativeFrom.MARGIN, align: HorizontalPositionAlign.RIGHT },
+              verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
+              wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.LEFT },
+            },
+          }
+        : {}),
+    });
+  function lineWidth({ text = "", runs, size = 14, bold = false }) {
+    if (runs)
+      return runs.reduce((n, part) => {
+        use(size, part.bold);
+        return n + pdf.getTextWidth(part.text);
+      }, 0);
+    use(size, bold);
+    return Math.max(...String(text).split(/\r?\n/).map((part) => pdf.getTextWidth(part)));
   }
   function heading() {
     if (!headingRoom(pdf, face, s.title, spec.mark)) throw letterErrors.heading();
@@ -485,9 +534,42 @@ export async function renderLetter(s, fonts) {
   paragraph({ text: spec.intro, align: "justify" });
   blank(1);
   const tableTop = table();
-  for (const block of spec.closing) {
+  // The code goes with the first bank line; its group ends at the next gap.
+  let code = null;
+  for (const [index, block] of spec.closing.entries()) {
     blank(block.gap);
-    paragraph(block);
+    let extra = [];
+    if (block.epc) {
+      let last = index;
+      while (spec.closing[last + 1] && !spec.closing[last + 1].gap) last++;
+      const beside = spec.closing.slice(index, last + 1).every((line) => lineWidth(line) <= measure - codeSide - 3);
+      code = { png: epcPNG(block.epc), last, beside };
+      if (beside) {
+        // The lines beside the code stay on its page: each is one line wide.
+        const group = spec.closing
+          .slice(index, last + 1)
+          .reduce((sum, line) => sum + (line.runs ? 1 : String(line.text ?? "").split(/\r?\n/).length) * height(line.size ?? 14), 0);
+        room(Math.max(codeSide, group));
+        pdf.addImage("data:image/png;base64," + code.png, "PNG", page.left + measure - codeSide, y, codeSide, codeSide, undefined, "NONE");
+        code.end = y + codeSide;
+        code.page = pdf.getNumberOfPages();
+        extra = [codeImage(code.png, true)];
+      }
+    }
+    paragraph(block, extra);
+    if (code?.last === index) {
+      if (code.beside && code.page === pdf.getNumberOfPages() && y < code.end) {
+        // The lines beside the code are shorter than it: what follows starts below it.
+        word.push(new Paragraph({ spacing: { line: twips(code.end - y), lineRule: LineRuleType.EXACT } }));
+        y = code.end;
+      } else if (!code.beside) {
+        room(codeSide);
+        pdf.addImage("data:image/png;base64," + code.png, "PNG", page.left, y, codeSide, codeSide, undefined, "NONE");
+        y += codeSide;
+        word.push(new Paragraph({ children: [codeImage(code.png, false)] }));
+      }
+      code = null;
+    }
   }
   for (const note of spec.after) {
     blank(1);

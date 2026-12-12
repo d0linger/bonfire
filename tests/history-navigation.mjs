@@ -52,6 +52,22 @@ try {
   await heading(page, "Cashbook");
   assert.match(await hash(page), /^#Journal\//);
 
+  // A typed entry is not lost to Back, Android's back gesture included: the
+  // first Back asks, as Escape does, and a second one discards it.
+  await tab(page, "Record").click();
+  const record = page.getByRole("dialog", { name: "Record" });
+  await record.waitFor();
+  await record.getByRole("button", { name: /Record transaction/ }).click();
+  await record.locator('#record [name="amount"]').fill("12,34");
+  await page.goBack();
+  await record.locator(".discard-check").waitFor();
+  assert.equal(await record.locator('#record [name="amount"]').inputValue(), "12,34");
+  assert.match(await hash(page), /^#Journal\//);
+  await page.goBack();
+  await page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"), null, { timeout: 5000 })
+    .catch(() => assert.fail("A second Back left the dialog open."));
+  await heading(page, "Cashbook");
+
   // Back closes the menu and stays on the cashbook.
   await page.locator("#menu-toggle").click();
   await page.locator("nav").waitFor();
@@ -95,7 +111,7 @@ try {
   await settled(page);
   assert.equal(await page.locator("#login").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("PASS Back closes dialogs and the menu first, returns to the previous page, and a reload keeps the page");
+  console.log("PASS Back asks before a typed entry is discarded, closes dialogs and the menu first, returns to the previous page, and a reload keeps the page");
 } finally {
   await browser.close();
 }

@@ -5,7 +5,7 @@ import { unzipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
-import { admin, api, basic } from "./local-api.mjs";
+import { admin, basic, createUser } from "./local-api.mjs";
 
 // The Documents page from choosing a document to the archived and corrected
 // original, and the Templates page from a draft to its approved version.
@@ -770,7 +770,7 @@ try {
   // details stay on the server, which gives them to Admin and Write accounts.
   const cashier = "p-" + randomUUID().slice(0, 12),
     cashierPassword = randomUUID();
-  await api("users", admin, { Name: cashier, Role: "Read", Password: cashierPassword, Event: event.ID });
+  await createUser(admin, { Name: cashier, Role: "Read", Password: cashierPassword, Event: event.ID });
   const desk = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const signedIn = await desk.request.post(url.origin + "/api/login", { headers: { Authorization: basic(cashier, cashierPassword) } });
   assert.equal(signedIn.status(), 200);

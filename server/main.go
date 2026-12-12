@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -827,7 +828,6 @@ func main() {
 	mux.HandleFunc("POST /api/events/entries", route(a.changeEventEntry))
 	a.registerCapture(mux)
 	mux.HandleFunc("POST /api/access", route(a.access))
-	mux.HandleFunc("POST /api/users", route(a.user))
 	mux.HandleFunc("GET /health", route(func(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 		return "bereit", db.Ping(ctx)
 	}))
@@ -837,18 +837,7 @@ func main() {
 	}
 	mux.Handle("GET /", web)
 	protected := http.NewCrossOriginProtection().Handler(mux)
-	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		// No page uses these devices; passkeys and sharing stay allowed.
-		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		if r.URL.Path == "/word-renderer.html" {
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src 'self' about:; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
-		}
-		protected.ServeHTTP(w, r)
-	})}
+	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: frontDoor(protected)}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go a.maintainSessions(stopping)
@@ -888,4 +877,26 @@ func main() {
 		log.Fatal(err)
 	}
 	<-drained
+}
+
+// frontDoor sets the headers every answer carries. Every API answer, also a
+// refusal, a proxied backup or a download, names the release the server runs,
+// so a page served from an older copy learns of the update from whichever
+// answer comes. The name is percent-encoded: a header is read as Latin-1.
+func frontDoor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		// No page uses these devices; passkeys and sharing stay allowed.
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if r.URL.Path == "/word-renderer.html" {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src 'self' about:; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("X-Bonfire-Release", url.PathEscape(release()))
+		}
+		next.ServeHTTP(w, r)
+	})
 }

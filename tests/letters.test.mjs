@@ -5,6 +5,8 @@ import { unzipSync, strFromU8 } from "fflate";
 import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
 import { euro, germanDate, headingFits, letterFace, letterTables, renderLetter } from "../web/letter.js";
 import { parsedLines } from "../web/line-editor.js";
+import sharp from "sharp";
+import { epcModules, epcPayload, validIBAN } from "../web/epc.js";
 
 const font = (path) => readFileSync("node_modules/@expo-google-fonts/carlito/" + path).toString("base64");
 const fonts = { regular: font("400Regular/Carlito_400Regular.ttf"), bold: font("700Bold/Carlito_700Bold.ttf") };
@@ -173,6 +175,147 @@ test("the letter keeps the measured layout in PDF and Word", async () => {
   assert.ok(Object.keys(parts).some((name) => name.startsWith("word/media/")));
 });
 
+// An invented Austrian account whose check digits are right.
+const checkedIBAN = "AT93 1234 5000 0012 3456";
+const withAccount = { ...organization, Data: { ...organization.Data, Fields: { ...organization.Data.Fields, IBAN: checkedIBAN } } };
+
+test("an open transfer invoice carries the EPC payment code of what is still due", () => {
+  assert.ok(validIBAN(checkedIBAN));
+  assert.ok(!validIBAN("AT94 1234 5000 0012 3456"));
+  assert.ok(!validIBAN(organization.Data.Fields.IBAN));
+  const payment = row("paid", "payment", { Reference: "claim", Amount: 2550, Method: "Überweisung" });
+  const spec = letter(0, [withAccount, contact, claim, payment], "claim");
+  const code = spec.closing.filter((block) => block.epc);
+  assert.equal(code.length, 1);
+  assert.equal(
+    code[0].epc,
+    ["BCD", "002", "1", "SCT", "", "Übungsfeuerwehr Musterdorf", "AT931234500000123456", "EUR74.50", "", "", "Rechnung 7"].join("\n"),
+  );
+  // It goes with the first line of the bank details.
+  assert.equal(code[0].text, "Übungsfeuerwehr Musterdorf");
+  assert.equal(
+    spec.closing[spec.closing.indexOf(code[0]) - 1].text,
+    "Bereits bezahlt: EUR 25,50. Wir ersuchen um Überweisung des offenen Betrages von EUR 74,50 auf unser Konto:",
+  );
+  // No code for an account that fails its check, nor for a paid invoice.
+  assert.equal(letter(0, [organization, contact, claim], "claim").closing.filter((b) => b.epc).length, 0);
+  const settled = row("settled", "payment", { Reference: "claim", Amount: 10000, Method: "Überweisung" });
+  assert.equal(letter(0, [withAccount, contact, claim, settled], "claim").closing.filter((b) => b.epc).length, 0);
+  // Without a code the letter keeps its bank details and the whole reference:
+  // for a reference over 140 characters and for an account outside the EEA.
+  const longReference = letterTables(0, { ...base, context: { "payment.reference": "R".repeat(141) } }, [withAccount, contact, claim], "claim", {});
+  assert.equal(longReference.closing.filter((b) => b.epc).length, 0);
+  assert.ok(texts(longReference).includes("Verwendungszweck: " + "R".repeat(141)));
+  const swiss = { ...withAccount, Data: { ...withAccount.Data, Fields: { ...withAccount.Data.Fields, IBAN: "CH93 0076 2011 6238 5295 7" } } };
+  const abroad = letter(0, [swiss, contact, claim], "claim");
+  assert.equal(abroad.closing.filter((b) => b.epc).length, 0);
+  assert.ok(texts(abroad).includes("IBAN: CH93 0076 2011 6238 5295 7"));
+  // The fields keep the guideline's limits.
+  assert.equal(epcPayload({ name: "", iban: checkedIBAN, cents: 100 }), "");
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 0 }), "");
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 5 }), "BCD\n002\n1\nSCT\n\nX\nAT931234500000123456\nEUR0.05");
+  const long = epcPayload({ name: "N".repeat(90), iban: checkedIBAN, cents: 100, reference: "R".repeat(140) }).split("\n");
+  assert.deepEqual([long[5].length, long[10].length], [70, 140]);
+  // A longer reference would reach the bank shortened: no code.
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: "R".repeat(140) + "1" }), "");
+  // The reference keeps its inner spaces as the letter prints them; a line break gets no code.
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: " AB  CD " }).split("\n")[10], "AB  CD");
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: "AB\nCD" }), "");
+  // Outside the EEA the code would need the BIC: a valid Swiss IBAN gets none.
+  assert.ok(!validIBAN("CH93 0076 2011 6238 5295 7"));
+  assert.equal(epcPayload({ name: "X", iban: "CH9300762011623852957", cents: 100 }), "");
+  // A text over 331 bytes in UTF-8 gets no code, though each field keeps its limit.
+  assert.equal(epcPayload({ name: "Ä".repeat(70), iban: checkedIBAN, cents: 100, reference: "Ö".repeat(140) }), "");
+  // An IBAN needs its country's length, and a country the schemes know.
+  assert.ok(!validIBAN("DE36" + "0".repeat(11)), "A German IBAN of 15 characters passed.");
+  assert.ok(!validIBAN("XX" + "00" + "1".repeat(16)), "An unknown country passed.");
+  assert.ok(validIBAN("DE89 3704 0044 0532 0130 00"), "The standard German example failed.");
+});
+
+// Reads the code back from a PNG: one sample in the middle of every module.
+async function modulesOf(png, count) {
+  const { data, info } = await sharp(png).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const module = info.width / (count + 8);
+  return Array.from({ length: count }, (_, row) =>
+    Array.from({ length: count }, (_, col) => {
+      const x = Math.floor((col + 4.5) * module), y = Math.floor((row + 4.5) * module);
+      return data[y * info.width + x] < 128;
+    }),
+  );
+}
+
+test("the payment code is drawn the same in the PDF and in Word", async () => {
+  const spec = letter(0, [withAccount, contact, claim], "claim");
+  const payload = spec.closing.find((block) => block.epc).epc;
+  const expected = epcModules(payload);
+  const files = await renderLetter({ title: "Rechnung", font: "carlito", tables: spec }, fonts);
+  assert.equal(files.geometry.pages, 1, "The code still fits on the invoice's page.");
+  const parts = unzipSync(new Uint8Array(await files.docx.arrayBuffer()));
+  const media = Object.keys(parts).filter((name) => name.startsWith("word/media/"));
+  const pictures = [];
+  for (const name of media) {
+    const meta = await sharp(Buffer.from(parts[name])).metadata();
+    if (meta.width === meta.height && meta.width === (expected.length + 8) * 4) pictures.push(Buffer.from(parts[name]));
+  }
+  assert.equal(pictures.length, 1, "Word holds the code once.");
+  assert.deepEqual(await modulesOf(pictures[0], expected.length), expected);
+  const document = strFromU8(parts["word/document.xml"]);
+  assert.match(document, /<wp:anchor[^>]*>.*?<wp:align>right<\/wp:align>/s, "Word floats the code at the right margin.");
+  // The PDF holds the same picture once, 30 mm wide at the right margin.
+  const pdf = await PDFDocument.load(new Uint8Array(await files.pdf.arrayBuffer()));
+  const images = [];
+  pdf.context.enumerateIndirectObjects().forEach(([, object]) => {
+    const dict = object?.dict;
+    if (dict?.get?.(pdf.context.obj("Subtype"))?.toString() === "/Image") images.push(object);
+  });
+  const side = (expected.length + 8) * 4;
+  const codes = images.filter((stream) => Number(stream.dict.get(pdf.context.obj("Width")).toString()) === side);
+  assert.equal(codes.length, 1);
+  // The PDF keeps the picture's pixels unpredicted, one bit each, 0 for black:
+  // read back, they are the same modules.
+  const entry = (name) => codes[0].dict.get(pdf.context.obj(name))?.toString();
+  assert.deepEqual([entry("BitsPerComponent"), entry("ColorSpace"), entry("DecodeParms")], ["1", "/DeviceGray", undefined]);
+  const bits = decodePDFRawStream(codes[0]).decode(), rowBytes = Math.ceil(side / 8);
+  const dark = (x, y) => ((bits[y * rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1) === 0;
+  const drawn = Array.from({ length: expected.length }, (_, row) =>
+    Array.from({ length: expected.length }, (_, col) => dark((col + 4) * 4 + 2, (row + 4) * 4 + 2)),
+  );
+  assert.deepEqual(drawn, expected);
+  assert.deepEqual(await codePlacement(files.pdf), [155]);
+});
+
+// Where the PDF draws 30 mm pictures: their left edge in millimetres.
+async function codePlacement(blob) {
+  const text = await pdfText(blob);
+  const mm = (pt) => Math.round((Number(pt) * 25.4) / 72);
+  return [...text.matchAll(/([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm\s*\/I\d+ Do/g)]
+    .filter((m) => mm(m[1]) === 30 && mm(m[2]) === 30)
+    .map((m) => mm(m[3]));
+}
+// Without the closing line, which always ends at the foot of the page, the
+// end of a letter is the end of its bank details.
+const footless = (o) => ({ ...o, Data: { ...o.Data, Fields: { ...o.Data.Fields, purpose: "" } } });
+
+test("the code beside the bank details adds no height", async () => {
+  const draw = async (org) =>
+    (await renderLetter({ title: "Rechnung", font: "carlito", tables: letter(0, [footless(org), contact, claim], "claim") }, fonts)).geometry.end;
+  const [plain, coded] = [await draw(organization), await draw(withAccount)];
+  assert.ok(Math.abs(plain - coded) < 0.5, plain + " / " + coded);
+});
+
+test("bank details too wide for the code beside them put it below", async () => {
+  const wide = { ...withAccount, Data: { ...withAccount.Data, Fields: { ...withAccount.Data.Fields, bank: "Raiffeisenbank Musterregion Mitte eGen Bankstelle Musterdorf" } } };
+  const spec = letter(0, [footless(wide), contact, claim], "claim");
+  const files = await renderLetter({ title: "Rechnung", font: "helvetica", tables: spec });
+  const parts = unzipSync(new Uint8Array(await files.docx.arrayBuffer()));
+  const document = strFromU8(parts["word/document.xml"]);
+  assert.match(document, /<wp:inline/);
+  assert.doesNotMatch(document, /<wp:anchor/);
+  const narrow = await renderLetter({ title: "Rechnung", font: "helvetica", tables: letter(0, [footless(withAccount), contact, claim], "claim") });
+  assert.ok(files.geometry.end > narrow.geometry.end + 25, files.geometry.end + " / " + narrow.geometry.end);
+  assert.deepEqual(await codePlacement(files.pdf), [25]);
+});
+
 test("another face needs no font files, a long table runs onto a second page", async () => {
   const lines = Array.from({ length: 40 }, (_, i) => ({ Description: "Position " + (i + 1), UnitCents: 100, QuantityMilli: 1000 }));
   const long = { ...claim, Data: { ...claim.Data, Amount: 4000, Lines: lines } };
@@ -256,4 +399,49 @@ test("a recovered invoice line keeps a description with a bar of its own", () =>
     { quantity: "2", description: "AC|2", price: "10" },
   ]);
   assert.deepEqual(parsedLines("3 | Rest"), [{ quantity: "3", description: "Rest", price: "" }]);
+});
+
+// Each page's drawing commands, as text.
+async function pageTexts(blob) {
+  const pdf = await PDFDocument.load(await blob.arrayBuffer());
+  return pdf.getPages().map((page) => {
+    const contents = page.node.Contents();
+    return (contents instanceof PDFArray ? contents.asArray().map((ref) => pdf.context.lookup(ref)) : [contents])
+      .map((stream) => Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1"))
+      .join("\n");
+  });
+}
+
+test("near the foot of a page the code and its bank lines go on together", async () => {
+  const spec = letter(0, [footless(withAccount), contact, claim], "claim");
+  const first = spec.closing.findIndex((block) => block.epc);
+  // A sixth line makes the group taller than the code, so at some heights the
+  // code would fit above the foot of the page while the last line would not.
+  // A note of varying size before the group moves it in steps finer than a line.
+  const tall = spec.closing.toSpliced(first + 1, 0, { text: "Zahlbar ohne Abzug" });
+  let last = first + 1;
+  while (tall[last + 1] && !tall[last + 1].gap) last++;
+  // Every piece of the group's lines, bold labels too, as the PDF writes it.
+  const pieces = tall
+    .slice(first, last + 1)
+    .flatMap((block) => (block.runs ? block.runs.map((part) => part.text) : [block.text]))
+    .filter(Boolean);
+  const mm = (pt) => Math.round((Number(pt) * 25.4) / 72);
+  const moved = new Set();
+  for (const [words, size] of [50, 90].flatMap((w) => Array.from({ length: 25 }, (_, i) => [w, 8 + i / 2]))) {
+    const closing = tall.toSpliced(first, 0, { text: "Hinweis", size, gap: 1 });
+    const files = await renderLetter({ title: "Rechnung", font: "helvetica", tables: { ...spec, closing, intro: "Wort ".repeat(words).trim() } });
+    const texts = await pageTexts(files.pdf);
+    const code = texts.findIndex((text) =>
+      [...text.matchAll(/([\d.]+) 0 0 ([\d.]+) [\d.]+ [\d.]+ cm\s*\/I\d+ Do/g)].some((m) => mm(m[1]) === 30 && mm(m[2]) === 30),
+    );
+    const at = pieces.map((piece) => texts.findIndex((text) => text.includes("(" + piece + ") Tj")));
+    assert.ok(!at.includes(-1), "Not every bank line was found: " + pieces.filter((_, i) => at[i] < 0).join(" | "));
+    const name = words + " words and a " + size + " pt note";
+    assert.ok(at.includes(code) && at.every((page) => page === code), name + ": code on page " + code + ", bank lines on " + at);
+    // On a new page nothing pads the group down to where the code ended on the last one.
+    if (code > 0) assert.ok(files.geometry.end < 80, name + " end at " + files.geometry.end);
+    moved.add(code);
+  }
+  assert.deepEqual([...moved].sort(), [0, 1], "The lengths tried never reached the foot of the page.");
 });

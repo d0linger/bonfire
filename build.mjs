@@ -205,8 +205,15 @@ const renderBuild = {
     ]),
   ),
 };
+// The release the page is built from, named as the server names its own
+// (server/release.go). Only the page's script carries it: export.js and the
+// server's renderer stay the same from one release to the next.
+const releaseCommit = process.env.BONFIRE_RELEASE_COMMIT || "";
+const releaseName = /^[0-9a-f]{7,40}$/.test(releaseCommit)
+  ? releaseCommit.slice(0, 7) + (process.env.BONFIRE_RELEASE_DATE ? " · " + process.env.BONFIRE_RELEASE_DATE : "")
+  : "";
 await bundle({
-  define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
+  define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild), __BONFIRE_RELEASE__: JSON.stringify(releaseName) },
   plugins: [validators],
   entryPoints: ["web/app.js"],
   external: ["./export.js"],

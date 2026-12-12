@@ -4,9 +4,27 @@
 
 Die Jahresauswahl, Anlage und Zuordnung vorhandener Arbeitsbereiche beschreibt der [lokale Einstieg](../README.md). Geschäftsjahreswahl und direkter Serverzugriff sind die Standardeinstellung. Die Anleitungen dieses Dokuments zu Geräteprofilen, Gerätesiegeln und Offlineabgleich gelten für den früheren Gerätebetrieb. Der Gerätebetrieb ist zurückgestellt. [Abgrenzung und Umgang mit Altbeständen](offline-backlog.md).
 
-## Installation und Zuständigkeit
+## Installation, Aktualisierung und Sicherung
 
-Der ausgelieferte Stack ist eine lokale Entwicklungsinstallation. PostgreSQL speichert synchronisierte Einträge und Originaldateien. Die aktuelle Oberfläche erfasst ausschließlich online. Frühere Geräteprofile können noch verschlüsselte, unübertragene Einträge enthalten. Ein Veranstaltungsserver benötigt einen stabilen HTTPS-Origin im lokalen WLAN, ein auf den Geräten vertrauenswürdiges Zertifikat und genau eine zuständige Schreibinstanz. Der mitgelieferte Stack bindet seinen Webport an Loopback. Ein Zielnetz und eine öffentliche Domäne wurden nicht festgelegt.
+Dies ist die Betriebsanleitung einer BONFIRE-Installation; die READMEs verweisen hierher.
+
+**Installation.** `./ops/init.ps1` legt die `.env` mit Zufallskennwörtern an, `docker compose up -d --build --wait` startet Datenbank, Sicherungsdienst und App. Die mitgelieferte `compose.yaml` bindet den Webport an die Loopback-Adresse. Hinter einem Reverse-Proxy mit HTTPS nennt `BONFIRE_TRUSTED_PROXIES` dessen Adresse und `BONFIRE_WEBAUTHN_ORIGIN` die Adresse, unter der die Anwendung erreichbar ist. Eine Installation mit eigener Compose-Datei, etwa in Portainer, verwendet die veröffentlichten Images aus `ghcr.io` und hält ihre Aktualisierungsschritte bei dieser Datei; die Schritte unten gelten sinngemäß.
+
+**Sicherung.** Der Sicherungsdienst erstellt verschlüsselte Archive (`BONFIRE2`) nach Zeitplan, lokal und auf Wunsch in einem S3-kompatiblen Ziel, und prüft sie mit Wiederherstellungsproben. Zeitpläne, Ziele und Proben stehen unter **Verwaltung → Sicherung** ([Anleitung](VERWALTUNG-BACKUP.md)); eine fehlgeschlagene oder überfällige Sicherung zeigt die Übersicht einem Admin an. Das Volume mit dem Sicherungsschlüssel getrennt von den Archiven geschützt aufbewahren: Ohne diesen Schlüssel ist kein Archiv lesbar. `ops/backup.ps1` ist ein Altwerkzeug. Es schreibt einen **unverschlüsselten** Datenbankabzug und dient nur der Entwicklung und dem früheren `BONFIRE1`-Rotationslauf.
+
+**Aktualisierung.**
+
+1. Unter **Verwaltung → Sicherung** eine Sicherung auslösen, für das neue Archiv eine Wiederherstellungsprobe starten und ihr Ergebnis abwarten. Eine manuelle Sicherung startet keine Probe von selbst. Mit `compose.operator-backups.yaml` sind Sicherung und Probe im Browser gesperrt: Dann startet `docker compose exec backup /app/bonfire operator-backup backup local` die Sicherung auf dem Host. Der Befehl kehrt zurück, sobald der Auftrag angenommen ist: Erst wenn `operator-backup status` den Lauf als erfolgreich meldet, dieses neue Archiv mit `./ops/rehearse-recovery.ps1` in einem getrennten PostgreSQL-Server prüfen ([Anleitung](OPERATOR-RECOVERY.md#prepare-a-recovery-authorization)).
+2. Bisherigen Stand und Konfiguration notieren: Git-Stand oder Image-Digests und die `.env`.
+3. Neue Version holen. Bei einem Build aus dem Quelltext den Git-Stand wechseln und dem Build seinen Namen geben, sonst zeigen alter und neuer Stand gleich „Local build“. In PowerShell: `$env:BONFIRE_RELEASE_COMMIT = git rev-parse HEAD`, `$env:BONFIRE_RELEASE_DATE = git show -s --format=%cs HEAD`, dann `docker compose up -d --build --wait`. Bei veröffentlichten Images die Digests der Compose-Datei ersetzen und `docker compose up -d --wait` ausführen. Läuft die Installation mit Overlays, etwa `compose.operator-backups.yaml` oder `compose.monitoring.yaml`, jedem dieser Befehle dieselben `-f`-Dateien wie im Betrieb mitgeben, zum Beispiel `docker compose -f compose.yaml -f compose.operator-backups.yaml -f compose.monitoring.yaml up -d --build --wait`; ohne sie startet die Grundkonfiguration ohne Sperre der Browser-Sicherung und ohne Metrik-Einstellungen. Datenvolumes dabei nie entfernen.
+4. Der Sicherungsdienst migriert die Datenbank beim Start, die App startet erst danach. **Verwaltung → Systemstatus** zeigt die Server-Version und die Version der geladenen Seite. Weichen beide ab, bietet die Seite das Neuladen an; bleibt die Abweichung danach bestehen, liefert ein Proxy-Cache noch die alte Seite aus.
+5. Anmelden und Jahresübersicht, eine Buchung und die nächste Sicherung prüfen.
+
+Umbenannte Umgebungsvariablen nennt das [README](../README.md#backup-updates-and-monitoring).
+
+## Zuständigkeit
+
+Die Installation besteht aus PostgreSQL, dem Sicherungsdienst und der App. PostgreSQL speichert synchronisierte Einträge und Originaldateien. Die aktuelle Oberfläche erfasst ausschließlich online. Frühere Geräteprofile können noch verschlüsselte, unübertragene Einträge enthalten. Ein Veranstaltungsserver benötigt einen stabilen HTTPS-Origin im lokalen WLAN, ein auf den Geräten vertrauenswürdiges Zertifikat und genau eine zuständige Schreibinstanz.
 
 Ein Admin richtet Benutzer ein. Arbeitsbereiche, Kontenoption und Nummern richten Admin- und Write-Konten ein. Zur Einsicht genügt **Read** mit Freigaben für die betroffenen Arbeitsbereiche. Konten mit **Write** buchen in allen Arbeitsbereichen und brauchen keine Freigaben. Für Spendenmeldedaten muss ein Admin- oder Write-Konto ein eigenes berechtigtes Gerät vorbereiten. Die Webanwendung verbindet sich als `bonfire_runtime`. Schemaänderungen führt der Backup-Worker beim Start mit dem Datenbankeigentümer aus. Die Webanwendung erhält dieses Kennwort nicht und startet erst, wenn die Migration abgeschlossen ist.
 

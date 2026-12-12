@@ -47,6 +47,11 @@ try {
   assert.equal(compact((await page.locator(".sums dd").allInnerTexts())[0]), "€205,00");
   await page.getByText("The table lists 200 of 205 entries; the totals include all of them.", { exact: true }).waitFor();
   assert.equal(await more.innerText(), "Show 5 more");
+  // Printed, the note on rows not listed stays and its button goes.
+  await page.emulateMedia({ media: "print" });
+  assert.ok(await page.getByText("The table lists 200 of 205 entries; the totals include all of them.", { exact: true }).isVisible());
+  assert.equal(await more.isVisible(), false);
+  await page.emulateMedia({ media: "screen" });
   // While the table lists part of them, the totals name all entries.
   const caption = page.locator(".sums-caption");
   const footer = page.locator(".journal tfoot th");

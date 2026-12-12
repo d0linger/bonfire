@@ -11,6 +11,8 @@ import (
 	_ "image/jpeg" // DecodeConfig reads the size of an uploaded JPEG.
 	_ "image/png"  // DecodeConfig reads the size of an uploaded PNG.
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +37,7 @@ type appearanceChange struct {
 func (a *app) registerAppearance(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/appearance", route(a.appearance))
 	mux.HandleFunc("GET /api/appearance/file/{digest}", a.appearanceFile)
+	mux.HandleFunc("GET /api/appearance/style", a.appearanceStyle)
 	mux.HandleFunc("POST /api/admin/appearance", route(a.saveAppearance))
 }
 
@@ -72,6 +75,40 @@ func signInPictures(ctx context.Context, db interface {
 
 func builtInPicture(choice, theme string) signInPicture {
 	return signInPicture{Choice: choice, URL: "/backdrops/" + choice + "-" + theme + ".webp"}
+}
+
+// Only the addresses the server itself gives a picture may reach the stylesheet.
+var pictureAddress = regexp.MustCompile(`^/(?:backdrops|api/appearance/file)/[\w.-]+$`)
+
+// appearanceStyle is the stylesheet the page links in its head. It names each
+// theme's picture before the page is first drawn, so a reload never shows the
+// built-in drawing first and the chosen picture only once a script has asked.
+// It is asked for again on every load and answered "not modified" while the
+// choice stays the same.
+func (a *app) appearanceStyle(w http.ResponseWriter, r *http.Request) {
+	pictures, err := signInPictures(r.Context(), a.db)
+	if err != nil {
+		// Without the answer the stylesheet's own default applies.
+		route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) { return nil, err })(w, r)
+		return
+	}
+	var css strings.Builder
+	css.WriteString(":root{")
+	for _, theme := range []string{"light", "dark"} {
+		value := "none"
+		if address := pictures[theme].URL; pictureAddress.MatchString(address) {
+			value = `url("` + address + `")`
+		}
+		css.WriteString("--backdrop-" + theme + ":" + value + ";")
+	}
+	css.WriteString("}\n")
+	body := []byte(css.String())
+	sum := sha256.Sum256(body)
+	h := w.Header()
+	h.Set("Content-Type", "text/css; charset=utf-8")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("ETag", `"`+hex.EncodeToString(sum[:12])+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }
 
 func (a *app) appearanceFile(w http.ResponseWriter, r *http.Request) {

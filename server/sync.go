@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/bcrypt"
 )
 
 type data struct {
@@ -1197,54 +1196,6 @@ func checkBalance(entries []row, accounts bool) error {
 		}
 	}
 	return nil
-}
-func (a *app) user(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	var v struct{ Name, Password, Role, Event, CurrentPassword, Code string }
-	if err := read(r, &v); err != nil {
-		return nil, err
-	}
-	basic, err := a.basicAdministrator(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := a.db.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	if basic.name == "" {
-		if err = requireSession(ctx, tx, r, true); err != nil {
-			return nil, err
-		}
-	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
-		return nil, err
-	}
-	admin, err := a.authenticatedAdministrator(ctx, tx, r, basic, v.CurrentPassword, v.Code)
-	if err != nil {
-		return nil, err
-	}
-	v.Name = loginName(v.Name)
-	v.Role = canonicalRole(v.Role)
-	if !validLoginName(v.Name) || reservedLogin(v.Name) || len(v.Password) < 14 || len(v.Password) > 72 || !slices.Contains([]string{roleWrite, roleRead}, v.Role) {
-		return nil, fail("Invalid name, role or password.")
-	}
-	digest, err := bcrypt.GenerateFromPassword([]byte(v.Password), 12)
-	if err != nil {
-		return nil, err
-	}
-	_, err = tx.Exec(ctx, "INSERT INTO users VALUES($1,$2,$3,true)", v.Name, string(digest), v.Role)
-	if err != nil {
-		return nil, fail("This user already exists.")
-	}
-	_, err = tx.Exec(ctx, "INSERT INTO grants_event VALUES($1,$2)", v.Name, v.Event)
-	if err != nil {
-		return nil, err
-	}
-	if err = audit(ctx, tx, v.Event, admin, "Benutzer zugewiesen", v.Name); err != nil {
-		return nil, err
-	}
-	return true, tx.Commit(ctx)
 }
 func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
 	var dbBytes, backupAt, stale int64

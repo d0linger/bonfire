@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { api, admin, auth, basic } from "./local-api.mjs";
+import { api, admin, auth, basic, createUser } from "./local-api.mjs";
 const url = process.env.BONFIRE_URL;
 if (!url || !["127.0.0.1", "localhost"].includes(new URL(url).hostname))
   throw Error("BONFIRE_URL der lokalen Prüfinstallation setzen.");
@@ -19,7 +19,7 @@ const other = await api("events", admin, {
 });
 const user = "pruefung-" + randomUUID().slice(0, 6),
   pass = randomUUID();
-await api("users", admin, {
+await createUser(admin, {
   Name: user,
   Role: "Read",
   Password: pass,

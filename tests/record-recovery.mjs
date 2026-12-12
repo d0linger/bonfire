@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, api, onlineClient } from "./local-api.mjs";
+import { admin, onlineClient, createUser } from "./local-api.mjs";
 import { openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
@@ -11,7 +11,7 @@ const year = (await call("years")).find(item => item.Starts === date)
   || await call("years", {Name: "Entry recovery", Starts: date, Ends: date});
 const ledger = (await call("events?year=" + year.ID)).find(item => item.General);
 const writer = "recovery-" + randomUUID(), password = randomUUID();
-await api("users", admin, {Name: writer, Password: password, Role:"Write", Event:ledger.ID});
+await createUser(admin, {Name: writer, Password: password, Role:"Write", Event:ledger.ID});
 const browser = await chromium.launch({executablePath:process.env.BONFIRE_BROWSER});
 const run = randomUUID();
 const label = "Equal payment " + run, firstCorrection = "First correction " + run,
