@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/png"
 	"strings"
@@ -178,6 +180,17 @@ func TestOrganizationLogoIsAPNG(t *testing.T) {
 	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 4100, 1))); err != nil {
 		t.Fatal(err)
 	}
+	// The header chunk of a valid picture, with its image data cut off.
+	end := bytes.Index(picture.Bytes(), []byte("IDAT")) - 4
+	headerOnly := append(append([]byte{}, picture.Bytes()[:end]...), 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82)
+	var huge bytes.Buffer
+	if err := png.Encode(&huge, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	hugeHeader := append([]byte{}, huge.Bytes()...)
+	binary.BigEndian.PutUint32(hugeHeader[16:], 20000)
+	binary.BigEndian.PutUint32(hugeHeader[20:], 20000)
+	binary.BigEndian.PutUint32(hugeHeader[29:], crc32.ChecksumIEEE(hugeHeader[12:29]))
 	o := op{ID: uuid(), Seq: 1, Target: "organization", Kind: "organization", Data: data{Label: "Feuerwehr", Date: "2026-07-01"}}
 	for _, tc := range []struct {
 		name  string
@@ -186,6 +199,8 @@ func TestOrganizationLogoIsAPNG(t *testing.T) {
 	}{
 		{"wide PNG", picture.Bytes(), true},
 		{"signature only", []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 40)), false},
+		{"header without picture", headerOnly, false},
+		{"huge claimed size", hugeHeader, false},
 	} {
 		o.Data.File = base64.StdEncoding.EncodeToString(tc.file)
 		if err := validate(o, false); (err == nil) != tc.valid {
@@ -206,9 +221,14 @@ func TestAuditCSVGuardsUnicodeSpace(t *testing.T) {
 // A plain sign-in name cannot hold a colon, which Basic credentials would
 // take as the end of the name.
 func TestSignInNameHasNoColon(t *testing.T) {
-	for name, want := range map[string]bool{"kassa": true, "kassa.2027": true, "kassa:2027": false, "anna@example.org": true} {
-		if got := validLoginName(name); got != want {
-			t.Errorf("validLoginName(%q) = %t, want %t", name, got, want)
+	// A new name is refused; an existing account keeps its name for access
+	// changes and sign-in.
+	for name, reserved := range map[string]bool{"kassa": false, "kassa.2027": false, "kassa:2027": true, "anna@example.org": false} {
+		if got := reservedLogin(name); got != reserved {
+			t.Errorf("reservedLogin(%q) = %t, want %t", name, got, reserved)
 		}
+	}
+	if !validLoginName("kassa:2027") {
+		t.Error("an existing account with a colon in its name can no longer be named")
 	}
 }

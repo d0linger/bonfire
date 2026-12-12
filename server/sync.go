@@ -259,9 +259,15 @@ func validate(o op, accounts bool) error {
 	}
 	if o.Kind == "organization" && v.File != "" {
 		b, err := base64.StdEncoding.DecodeString(v.File)
-		// The header must read as a PNG. Its size is not limited further: the
-		// profile sends its stored logo again with every change.
-		_, pngErr := png.DecodeConfig(bytes.NewReader(b))
+		// The logo must decode as a PNG, as the letters draw it. A header that
+		// claims more than 16 megapixels is refused before decoding, so a small
+		// file cannot claim a huge picture.
+		config, pngErr := png.DecodeConfig(bytes.NewReader(b))
+		if pngErr == nil && config.Width*config.Height <= 16<<20 {
+			_, pngErr = png.Decode(bytes.NewReader(b))
+		} else if pngErr == nil {
+			pngErr = errors.New("too many pixels")
+		}
 		if err != nil || len(b) > 300000 || !bytes.HasPrefix(b, []byte{137, 80, 78, 71, 13, 10, 26, 10}) || pngErr != nil {
 			return fail("Invalid organization logo.")
 		}

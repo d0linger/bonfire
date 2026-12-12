@@ -93,16 +93,16 @@ func bootstrapLogin(configured string) (string, error) {
 // digits, such as a decision ID, or a UUID, such as a workspace), so an
 // audit subject can never be mistaken for an account by its spelling.
 func reservedLogin(name string) bool {
-	return reservedLogins[strings.ToLower(name)] || objectShapedLogin.MatchString(name)
+	// Basic credentials end the name at the first colon, so a new name with one
+	// could not sign in there with its password. Existing names keep working.
+	return reservedLogins[strings.ToLower(name)] || objectShapedLogin.MatchString(name) || strings.Contains(name, ":")
 }
 
 var objectShapedLogin = regexp.MustCompile(`^([0-9]+|(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 
 func validLoginName(name string) bool {
 	if !strings.Contains(name, "@") {
-		// Basic credentials end the name at the first colon, so a name with
-		// one could never sign in with its password.
-		return key.MatchString(name) && !strings.Contains(name, ":")
+		return key.MatchString(name)
 	}
 	address, err := mail.ParseAddress(name)
 	return len(name) <= 254 && !strings.Contains(name, ":") && err == nil && address.Address == name
