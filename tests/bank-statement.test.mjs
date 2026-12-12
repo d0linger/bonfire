@@ -92,7 +92,7 @@ test("statement lines find the bookings they stand for", () => {
   assert.equal(matchLines([line(1, "2026-03-01", -123456)], bookings)[0].proposed?.ID, "rent");
 });
 
-test("a transfer counts by the account it reaches, and claims are no bank bookings", () => {
+test("a movement between accounts counts by the side the account is on, and claims are no bank bookings", () => {
   const b = (ID, Kind, Data) => ({ ID, Kind, Data: { Date: "2026-04-01", Amount: 1000, ...Data } });
   const line = (cents) => ({ n: 1, date: "2026-04-01", cents, text: "", reference: "", party: "", iban: "", bankRef: "" });
   const toBank = b("in", "transfer", { Account: "cash", To: "bank" }), fromBank = b("out", "transfer", { Account: "bank", To: "cash" });
@@ -100,6 +100,12 @@ test("a transfer counts by the account it reaches, and claims are no bank bookin
   assert.equal(bankInflow(fromBank, "bank"), false);
   assert.deepEqual(matchLines([line(1000)], [toBank, fromBank], { account: "bank" })[0].candidates.map((r) => r.ID), ["in"]);
   assert.deepEqual(matchLines([line(-1000)], [toBank, fromBank], { account: "bank" })[0].candidates.map((r) => r.ID), ["out"]);
+  // A provider's payout to the bank and cash taken from it to a till count
+  // the same way; without accounts a payout counts by its kind.
+  const payout = b("payout", "payout", { Account: "clearing", To: "bank" }), supply = b("supply", "supply", { Account: "bank", To: "till", Wallet: "till" });
+  assert.deepEqual([bankInflow(payout, "bank"), bankInflow(supply, "bank"), bankInflow(payout, "")], [true, false, true]);
+  assert.deepEqual(matchLines([line(1000)], [payout, supply], { account: "bank" })[0].candidates.map((r) => r.ID), ["payout"]);
+  assert.deepEqual(matchLines([line(-1000)], [payout, supply], { account: "bank" })[0].candidates.map((r) => r.ID), ["supply"]);
   const claims = [b("claim", "sponsorship", {}), b("start", "opening", {}), b("private", "outlay", {})];
   assert.deepEqual(matchLines([line(1000), line(-1000)], claims).map((r) => r.candidates.length), [0, 0]);
 });

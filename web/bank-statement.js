@@ -13,13 +13,19 @@ import { outgoing } from "./domain.js";
 const bankKinds = new Set(
   "income expense refund deposit deposit-return transfer reimbursement card fee payout cashback presale supply skim return payment donation".split(" "),
 );
+// Bookings that move money from their account to another one (To), as the
+// account balances count them.
+const twoSided = new Set(["transfer", "return", "supply", "skim", "payout", "cashback"]);
 /**
- * Whether a booking brings money onto the account: a transfer by its target,
- * others by their kind.
+ * Whether a booking brings money onto the account. On a selected account, a
+ * booking between two accounts counts by the side the account is on; without
+ * one a transfer brings none. Others count by their kind.
  * @param {Booking} b @param {string} [account] @returns {boolean}
  */
 export const bankInflow = (b, account) =>
-  b.Kind === "transfer" ? !!account && b.Data.To === account : !outgoing(/** @type {any} */ (b));
+  b.Kind === "transfer" || (!!account && twoSided.has(b.Kind))
+    ? !!account && b.Data.To === account
+    : !outgoing(/** @type {any} */ (b));
 
 /**
  * A statement's XML document, parsed by the browser without a document type
@@ -229,7 +235,7 @@ export function matchLines(lines, bookings, { days = 7, taken = new Set(), accou
         (b) =>
           !used.has(b.ID) &&
           bankKinds.has(b.Kind) &&
-          (account ? b.Data.Account === account || (b.Kind === "transfer" && b.Data.To === account) : b.Data.Method !== "Bar") &&
+          (account ? b.Data.Account === account || (twoSided.has(b.Kind) && b.Data.To === account) : b.Data.Method !== "Bar") &&
           b.Data.Amount === Math.abs(line.cents) &&
           bankInflow(b, account) === line.cents > 0 &&
           !!b.Data.Date &&

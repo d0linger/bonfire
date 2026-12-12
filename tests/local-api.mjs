@@ -36,13 +36,17 @@ export async function onlineClient(authorization = admin) {
   };
 }
 
-// Consecutive fiscal years no fiscal year on the stack starts in, from a
-// random start in [low, high), so that a suite passes again on the same stack.
+// Consecutive calendar years no fiscal year on the stack touches, in
+// [low, high), so that a suite passes again on the same stack. The search
+// starts at a random year and tries each start once.
 export async function unusedYears(call, low, high, count = 1) {
-  const taken = new Set((await call("years")).map((y) => Number(y.Starts.slice(0, 4))));
-  for (let attempt = 0; attempt < 1000; attempt++) {
-    const first = low + Math.floor(Math.random() * (high - low - count + 1));
-    const run = Array.from({ length: count }, (_, i) => first + i);
+  const taken = new Set();
+  for (const y of await call("years"))
+    for (let year = Number(y.Starts.slice(0, 4)); year <= Number(y.Ends.slice(0, 4)); year++) taken.add(year);
+  const starts = high - low - count + 1, offset = Math.floor(Math.random() * starts);
+  for (let i = 0; i < starts; i++) {
+    const first = low + ((offset + i) % starts);
+    const run = Array.from({ length: count }, (_, k) => first + k);
     if (run.every((y) => !taken.has(y))) return run;
   }
   throw Error("No " + count + " unused fiscal years between " + low + " and " + high + ".");
