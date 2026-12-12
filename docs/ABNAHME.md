@@ -20,6 +20,8 @@ Online sind die Einträge der Seitenleiste, der Leiste am Handy und der Bereichs
 
 `tests/overview-chart.mjs` prüft auf der Übersicht des allgemeinen Kassenbuchs die Einnahmen und Ausgaben je Monat des Geschäftsjahrs. Die Monate ergeben zusammen die Kacheln Einnahmen und Ausgaben; eine Tabelle für Screenreader trägt dieselben Werte. Daneben stehen die Ergebnisse der Veranstaltungen, gerechnet wie in der Veranstaltungsliste. Ein Berichtszeitraum beschränkt das Diagramm auf seine Monate und lässt die Veranstaltungen weg. Bei 390 und 1360 Pixeln, hell und dunkel, bleibt das Diagramm ohne waagrechtes Scrollen und besteht die axe-Prüfung.
 
+`tests/repeat-booking.mjs` prüft „Als neue Buchung übernehmen“ in den Buchungsdetails am Rechner und am Telefon. Das Formular übernimmt Text, Betrag, Zahlungsart, Kategorie und Kontakt, nicht aber Datum und Belegnummer. Gespeichert entsteht eine zweite Buchung, und die erste bleibt unverändert. Ein Konto mit Leserecht sieht die Aktion nicht.
+
 ## Veranstaltungen bereinigen
 
 `tests/event-cleanup.mjs` korrigiert den Namen und beide Veranstaltungsdaten in der mobilen Liste und liest die Änderung vom Server zurück. Der Test prüft außerdem das ursprüngliche Datum einer bestehenden Spende, die Ablehnung veralteter Änderungen und die Grenzen des Geschäftsjahrs. `tests/online-api.mjs` prüft die Bearbeitungssperre nach dem Veranstaltungsabschluss.

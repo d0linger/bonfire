@@ -2334,6 +2334,9 @@ function inspectBooking(trigger) {
     ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
     : "";
   const removable = ownOpenBooking(row);
+  const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
+    ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
+    : "";
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
     (removable
       ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
@@ -2343,7 +2346,7 @@ function inspectBooking(trigger) {
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
     '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
-    '<div class="actions">' + pay + button("cancel", "Back to entries", true) + "</div>");
+    '<div class="actions">' + pay + repeat + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -2966,10 +2969,12 @@ function bookingTypeSelector(kinds) {
       "</select>",
   );
 }
-function openRecord(trigger, item = null) {
+// item: the entry to correct. copy: a booking whose text, amount and parties
+// a new booking takes over.
+function openRecord(trigger, item = null, copy = null) {
   canWrite();
   const kinds = editableKinds();
-  if (!kinds.length || (item && !kinds.includes(item.Kind))) return;
+  if (!kinds.length || (item && !kinds.includes(item.Kind)) || (copy && !kinds.includes(copy.Kind))) return;
   edit = item;
   const [walletKind, countPhase] = (trigger?.dataset.walletAction || "").split(
     ":",
@@ -2983,7 +2988,7 @@ function openRecord(trigger, item = null) {
     // Focus goes back to the booking in the list, as the details close.
     trigger = article.querySelector('[data-booking-detail="' + CSS.escape(attachTo.ID) + '"]') || trigger;
   }
-  kind = item?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
+  kind = item?.Kind || copy?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
   // On the closing page a new entry starts with what still blocks the
   // closing: the opening balance, then the actual balance.
   if (!item && !walletKind && page === "Perioden" && trigger?.dataset.act === "focusEntry") {
@@ -3066,6 +3071,7 @@ function openRecord(trigger, item = null) {
   }
   if (!item && kind === "opening") prepareOpening(record);
   if (!item) suggestDefaults(record);
+  if (copy) fillCopy(record, copy);
   markPriceApproval(record);
   // A count of the event's only wallet needs no choice.
   const walletChoice = record.elements.Wallet;
@@ -6925,8 +6931,8 @@ function show() {
   }
 }
 
-function fillRecord(f) {
-  for (const [k, v] of Object.entries(edit.Data)) {
+function fillRecord(f, from = edit) {
+  for (const [k, v] of Object.entries(from.Data)) {
     if (f.elements.namedItem(k)) f.elements.namedItem(k).value = v ?? "";
     if (k === "Amount" && f.elements.amount)
       f.elements.amount.value =
@@ -6960,9 +6966,19 @@ function fillRecord(f) {
   }
   if (f?.elements.Note) f.elements.Note.value = "";
   // A price that settled a unit discrepancy shows how it was settled.
-  if (edit.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
+  if (from.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
     f.querySelector("details.record-extra")?.setAttribute("open", "");
   if (f.querySelector("#count-total")) updateCount(f);
+}
+// A booking used as a new one: its text, amount, method, category, contact,
+// account and positions, under the date the new form suggests, without its
+// receipt, original, import source or event shares.
+const repeatableKinds = ["income", "expense", "donation", "sponsorship", "fee", "outlay"];
+const copiedData = ["Label", "Amount", "Method", "Category", "Contact", "Account", "Lines"];
+const copiedFields = ["issuer", "payer", "claimType"];
+function fillCopy(f, source) {
+  const pick = (data, names) => Object.fromEntries(Object.entries(data || {}).filter(([name]) => names.includes(name)));
+  fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, copiedFields) } });
 }
 let backgroundSync;
 // A click that arrives while a save is still running, such as the next
@@ -8817,6 +8833,12 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.bookingDetail) {
       inspectBooking(b);
+      return;
+    }
+    if (b.dataset.repeatBooking) {
+      const source = rows().find((r) => r.ID === b.dataset.repeatBooking);
+      // Focus goes back to the booking in the list, as the details close.
+      if (source) openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(source.ID) + '"]') || b, null, source);
       return;
     }
     if (b.dataset.attachTo) {

@@ -1,0 +1,90 @@
+// A booking's details offer "Use as new booking": the record form opens with
+// the booking's text, amount, method, category and contact, under the date a
+// new booking gets, and without its receipt reference. Saving adds a second
+// booking and leaves the first unchanged; a Read account is not offered it.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chromium } from "./english-browser.mjs";
+import { admin, createUser, onlineClient } from "./local-api.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
+
+const origin = disposableURL(), day = "2875-05-05", call = await onlineClient();
+const year = (await call("years")).find((y) => y.Starts === "2875-01-01") ||
+  (await call("years", { Name: "Repeat practice", Starts: "2875-01-01", Ends: "2875-12-31" }));
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+const label = "Insurance " + randomUUID().slice(0, 8);
+const op = (Kind, Data) => ({ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date: day, ...Data } });
+const supplier = op("contact", { Label: "Synthetic insurer " + randomUUID().slice(0, 6) });
+const first = op("expense", { Label: label, Amount: 12345, Method: "Überweisung", Category: "Insurance", Contact: supplier.Target, Reference: "R-" + randomUUID().slice(0, 6), Note: "Yearly premium" });
+const path = "online?event=" + ledger.ID;
+await call(path, { Ops: [supplier, first] });
+const reader = "repeat-reader-" + randomUUID().slice(0, 8), readerPassword = randomUUID();
+await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+const errors = [];
+const address = origin + "/#Journal/" + year.ID + "/" + ledger.ID;
+async function open(options, user = "leitung", password = testPassword()) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(address);
+  await page.locator("#login [name=user]").fill(user);
+  await page.locator("#login [name=pass]").fill(password);
+  await page.locator("#login button:not([type=button])").click();
+  await page.locator('[data-booking-detail="' + first.Target + '"]').waitFor();
+  return { context, page };
+}
+const dialog = (page) => page.locator("#entry-dialog");
+
+try {
+  // On a computer: the copy carries text, amount and parties, not the receipt or the date.
+  const desk = await open({ viewport: { width: 1360, height: 900 } });
+  await desk.page.locator('[data-booking-detail="' + first.Target + '"]').click();
+  await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
+  const form = desk.page.locator("#record");
+  await form.waitFor();
+  assert.equal(await form.locator("[name=Label]").inputValue(), label);
+  assert.equal(await form.locator("[name=amount]").inputValue(), "123,45");
+  assert.equal(await form.locator("[name=Category]").inputValue(), "Insurance");
+  assert.equal(await form.locator("[name=Contact]").inputValue(), supplier.Target);
+  assert.equal(await form.locator("[name=Reference]").inputValue(), "");
+  assert.notEqual(await form.locator("[name=Date]").inputValue(), day);
+  await form.locator("[name=Date]").fill("2875-06-05");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await desk.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));
+  const expenses = (await call(path, {})).entries.filter((r) => r.Kind === "expense" && r.Data.Label === label);
+  assert.equal(expenses.length, 2);
+  const copy = expenses.find((r) => r.ID !== first.Target);
+  assert.equal(copy.Data.Amount, 12345);
+  assert.equal(copy.Data.Contact, supplier.Target);
+  assert.equal(copy.Data.Date, "2875-06-05");
+  assert.ok(!copy.Data.Reference, "The copy took over the receipt reference.");
+  const original = expenses.find((r) => r.ID === first.Target);
+  assert.equal(original.Revision, 1);
+  assert.equal(original.Data.Reference, first.Data.Reference);
+  await desk.context.close();
+
+  // On a phone the action sits in the details as well, and the form fits the screen.
+  const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await phone.page.locator('[data-booking-detail="' + first.Target + '"]').click();
+  await dialog(phone.page).getByRole("button", { name: "Use as new booking" }).click();
+  await phone.page.locator("#record [name=Label]").waitFor();
+  assert.equal(await phone.page.locator("#record [name=Label]").inputValue(), label);
+  assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "The form is wider than the phone.");
+  await phone.page.keyboard.press("Escape");
+  await phone.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));
+  await phone.context.close();
+
+  // A Read account sees the details without the action.
+  const reading = await open({ viewport: { width: 1360, height: 900 } }, reader, readerPassword);
+  await reading.page.locator('[data-booking-detail="' + first.Target + '"]').click();
+  await dialog(reading.page).getByRole("button", { name: "Back to entries" }).waitFor();
+  assert.equal(await dialog(reading.page).getByRole("button", { name: "Use as new booking" }).count(), 0);
+  await reading.context.close();
+  assert.deepEqual(errors, []);
+  console.log("PASS use a booking as a new one on a computer and a phone: text, amount, category and contact taken over, receipt and date not, original unchanged, not offered to a Read account");
+} finally {
+  await browser.close();
+}
