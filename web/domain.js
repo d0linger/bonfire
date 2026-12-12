@@ -206,6 +206,30 @@ export function summary(rows) {
     outstanding: sum(rows, ["outlay"]) - sum(rows, ["reimbursement"]),
   };
 }
+// The kinds the income and expense tiles count.
+const tileKinds = ["income", "donation", "payment", "presale", "card", "refund", "expense", "reimbursement", "fee"];
+// Income and expenses per month, counted as the overview's tiles count them,
+// so the months add up to the tiles: each month from `from` to `to`
+// (YYYY-MM-DD), and any other month a counted booking falls in.
+/** @param {Row[]} rows @param {string} [from] @param {string} [to] @returns {{ month: string, receipts: number, paid: number }[]} */
+export function monthlySummary(rows, from = "", to = "") {
+  const counted = rows.filter((r) => tileKinds.includes(r.Kind));
+  const months = new Set(counted.map((r) => (r.Data.Date || "").slice(0, 7)));
+  if (/^\d{4}-\d{2}/.test(from) && to >= from) {
+    let [year, month] = from.split("-").map(Number);
+    // A fiscal year is at most a few years long; the bound keeps a wrong range finite.
+    for (let step = 0; step < 120; step++) {
+      const key = year + "-" + String(month).padStart(2, "0");
+      if (key > to.slice(0, 7)) break;
+      months.add(key);
+      if (++month > 12) [year, month] = [year + 1, 1];
+    }
+  }
+  return [...months].sort().map((month) => {
+    const { receipts, paid } = summary(counted.filter((r) => (r.Data.Date || "").slice(0, 7) === month));
+    return { month, receipts, paid };
+  });
+}
 // Cashbook bookings assigned to an event, as rows of the event. Their kind
 // "assigned" keeps them out of every cashbook sum and balance; only the event
 // result counts them, by the kind they have in the cashbook.

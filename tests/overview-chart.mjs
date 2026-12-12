@@ -1,0 +1,90 @@
+// The general cashbook's overview draws income and expenses per month of the
+// fiscal year and each event's result beside it. The months add up to the
+// Income and Expenses tiles, a table for screen readers carries the same
+// figures, a reporting period narrows the chart to its months, and the chart
+// fits a phone in both schemes.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import AxeBuilder from "@axe-core/playwright";
+import { chromium } from "./english-browser.mjs";
+import { onlineClient } from "./local-api.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
+
+const origin = disposableURL(), call = await onlineClient();
+const starts = "2874-01-01", ends = "2874-12-31";
+const year = (await call("years")).find((y) => y.Starts === starts) || (await call("years", { Name: "Chart practice", Starts: starts, Ends: ends }));
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+// The chart spans the cashbook's dates, which are the fiscal year's.
+assert.deepEqual([ledger.Starts, ledger.Ends], [starts, ends]);
+const fair = await call("events", { Year: year.ID, Name: "Chart fair " + randomUUID().slice(0, 6), Starts: "2874-06-20", Ends: "2874-06-20" });
+const op = (Kind, Date, Data) => ({ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date, Label: "Synthetic " + Kind, ...Data } });
+const period = op("period", "2874-03-01", { To: "2874-03-31", Label: "March review" });
+await call("online?event=" + ledger.ID, {
+  Ops: [
+    op("income", "2874-01-15", { Amount: 10000, Method: "Bar" }),
+    op("income", "2874-03-02", { Amount: 5000, Method: "Bar" }),
+    op("expense", "2874-03-20", { Amount: 2500, Method: "Bar" }),
+    period,
+  ],
+});
+await call("online?event=" + fair.ID, {
+  Ops: [op("income", "2874-06-20", { Amount: 4000, Method: "Bar" }), op("expense", "2874-06-20", { Amount: 1000, Method: "Bar" })],
+});
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+const errors = [];
+const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
+async function open(options) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID);
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login button:not([type=button])").click();
+  await page.locator(".trend").waitFor();
+  return { context, page };
+}
+async function check(page, where) {
+  const chart = page.locator(".trend");
+  assert.equal(await chart.locator(".trend-months > li").count(), 12, where);
+  const cells = await chart.locator("table tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent)));
+  assert.equal(cells.length, 12, where);
+  // The Income tile, by its own label: the result tile's note also says "Income".
+  const tile = page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Income$/ }) });
+  const income = await tile.locator("strong").innerText();
+  const expenses = await tile.locator("small").innerText();
+  assert.equal(cells.reduce((n, c) => n + money(c[0]), 0), money(income), where + ": income");
+  assert.equal(cells.reduce((n, c) => n + money(c[1]), 0), money(expenses), where + ": expenses");
+  assert.equal(cells.reduce((n, c) => n + money(c[0]), 0), 15000, where);
+  const event = chart.locator(".trend-events li").filter({ hasText: fair.Name });
+  assert.match(await event.innerText(), where.startsWith("390") ? /50,00/ : /30,00/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + " is wider than the screen.");
+  assert.ok(await chart.evaluate((c) => c.scrollWidth <= c.clientWidth + 1), where + ": the chart overflows its panel.");
+  const report = await new AxeBuilder({ page }).include(".trend").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], where);
+}
+
+try {
+  const desk = await open({ viewport: { width: 1360, height: 900 }, colorScheme: "light" });
+  await check(desk.page, "1360 light");
+  // A reporting period narrows the chart to its months and leaves out the events.
+  await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
+  await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);
+  assert.equal(await desk.page.locator(".trend-events").count(), 0);
+  assert.match(await desk.page.locator(".trend table tbody").innerText(), /50,00[\s\S]*25,00/);
+  // A booking in the event since shows once the chart is drawn again.
+  await call("online?event=" + fair.ID, { Ops: [op("income", "2874-06-21", { Amount: 2000, Method: "Bar" })] });
+  await desk.page.locator("select[name=overview-period]").selectOption("");
+  await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();
+  await desk.context.close();
+
+  const phone = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
+  await check(phone.page, "390 dark");
+  await phone.context.close();
+  assert.deepEqual(errors, []);
+  console.log("PASS cashbook chart per month adds up to the tiles, event results as the event list counts them and kept current, a reporting period's months, 390 and 1360 pixels in both schemes");
+} finally {
+  await browser.close();
+}

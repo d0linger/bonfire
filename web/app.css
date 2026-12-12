@@ -2742,6 +2742,118 @@ body.auth-screen .auth-card {
   padding: 0;
 }
 
+/* ---------- Cashbook chart ----------
+   Bars take their size from SVG attributes and their colour from these
+   classes: the page allows no inline styles. */
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.trend-legend li::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+.trend-legend .trend-in::before {
+  background: var(--ok);
+}
+.trend-legend .trend-out::before {
+  background: var(--red);
+}
+.trend rect.trend-in {
+  fill: var(--ok);
+}
+.trend rect.trend-out {
+  fill: var(--red);
+}
+.trend rect.trend-axis {
+  fill: var(--line-strong);
+}
+.trend-months {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trend-months li {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.3;
+}
+.trend-months svg {
+  display: block;
+  width: 100%;
+  height: 120px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.trend-events {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trend-events li {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-md);
+}
+.trend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trend-events svg {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+.trend-events strong {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 600px) {
+  .trend-events li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .trend-events svg {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---------- Narrow screens ---------- */
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   body {

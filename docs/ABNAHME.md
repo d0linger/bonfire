@@ -18,6 +18,8 @@ Die Migration von Schema 25 auf 26 wurde in PostgreSQL mit drei bestehenden Test
 
 Online sind die Einträge der Seitenleiste, der Leiste am Handy und der Bereichsreiter Links mit eigener Adresse. `tests/history-navigation.mjs` öffnet am Rechner mit Mittelklick und Strg+Klick eine Seite in einem neuen Tab, im selben Jahr und Arbeitsbereich, ohne den ersten Tab zu ändern.
 
+`tests/overview-chart.mjs` prüft auf der Übersicht des allgemeinen Kassenbuchs die Einnahmen und Ausgaben je Monat des Geschäftsjahrs. Die Monate ergeben zusammen die Kacheln Einnahmen und Ausgaben; eine Tabelle für Screenreader trägt dieselben Werte. Daneben stehen die Ergebnisse der Veranstaltungen, gerechnet wie in der Veranstaltungsliste. Ein Berichtszeitraum beschränkt das Diagramm auf seine Monate und lässt die Veranstaltungen weg. Bei 390 und 1360 Pixeln, hell und dunkel, bleibt das Diagramm ohne waagrechtes Scrollen und besteht die axe-Prüfung.
+
 ## Veranstaltungen bereinigen
 
 `tests/event-cleanup.mjs` korrigiert den Namen und beide Veranstaltungsdaten in der mobilen Liste und liest die Änderung vom Server zurück. Der Test prüft außerdem das ursprüngliche Datum einer bestehenden Spende, die Ablehnung veralteter Änderungen und die Grenzen des Geschäftsjahrs. `tests/online-api.mjs` prüft die Bearbeitungssperre nach dem Veranstaltungsabschluss.

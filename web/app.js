@@ -48,6 +48,7 @@ import {
   namedText,
   appNamed,
   outgoing,
+  trendEvents,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit, fitPhoto } from "./photo.js";
@@ -6532,6 +6533,30 @@ function requestedPlace() {
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
   return { page: requested, year, space };
 }
+// The cashbook chart's event results need each event's figures, which only
+// the events list for the overview carries. The chart shows what is known and
+// asks for the current figures each time it is drawn, as a booking in an
+// event changes them; it then fills in the results alone, so focus and
+// scrolling stay where they are. Only the latest answer is used.
+let eventFiguresAsked = 0;
+async function fillEventResults() {
+  const host = article.querySelector(".trend-results");
+  const year = selectedYear;
+  if (!host || !year) return;
+  const asked = ++eventFiguresAsked;
+  host.setAttribute("aria-busy", "true");
+  try {
+    const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
+    if (asked !== eventFiguresAsked || year !== selectedYear) return;
+    events = spaces;
+    allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
+    if (host.isConnected) host.innerHTML = trendEvents(spaces);
+  } catch {
+    // The chart stands without the event results; the events page lists them.
+  } finally {
+    host.removeAttribute("aria-busy");
+  }
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
@@ -6730,6 +6755,7 @@ function show() {
             lead: resultsFirst ? resultPanels : "",
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
+            events: offlineEnabled ? [] : events,
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
@@ -6813,6 +6839,7 @@ function show() {
     article
       .querySelector(".page-head")
       ?.insertAdjacentHTML("beforeend", closingControls());
+  fillEventResults();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();

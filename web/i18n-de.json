@@ -2492,5 +2492,21 @@
   "Search on this page": "Auf dieser Seite suchen",
   "This overview": "Diese Übersicht",
   "Single-key shortcuts N, / and ?": "Einzeltasten N, / und ?",
-  "Keys act outside input fields and dialogs. Turn the single keys off if they get in the way of a screen reader or speech input.": "Die Tasten wirken außerhalb von Eingabefeldern und Dialogen. Die Einzeltasten ausschalten, wenn sie einen Screenreader oder die Spracheingabe stören."
+  "Keys act outside input fields and dialogs. Turn the single keys off if they get in the way of a screen reader or speech input.": "Die Tasten wirken außerhalb von Eingabefeldern und Dialogen. Die Einzeltasten ausschalten, wenn sie einen Screenreader oder die Spracheingabe stören.",
+  "Income and expenses per month": "Einnahmen und Ausgaben je Monat",
+  "Event results": "Veranstaltungsergebnisse",
+  "Month": "Monat",
+  "Undated": "Ohne Datum",
+  "Jan": "Jan",
+  "Feb": "Feb",
+  "Mar": "Mär",
+  "Apr": "Apr",
+  "May": "Mai",
+  "Jun": "Jun",
+  "Jul": "Jul",
+  "Aug": "Aug",
+  "Sep": "Sep",
+  "Oct": "Okt",
+  "Nov": "Nov",
+  "Dec": "Dez"
 }

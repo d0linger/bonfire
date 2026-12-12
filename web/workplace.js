@@ -46,6 +46,7 @@ import {
   outgoing,
   eventStatementSummary,
   summary,
+  monthlySummary,
   groups,
   types,
   poolCount,
@@ -401,6 +402,75 @@ export const bookings = (rows) =>
   rows
     .filter((r) => journalTypes.has(r.Kind))
     .sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || ""));
+// Income and expenses per month of the cashbook, and each event's result as
+// the event list shows it. The bars are drawn without text, so the interface
+// language reaches every label; a table that only screen readers read carries
+// the monthly figures, and the event figures stand beside their bars.
+const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthName = (month) =>
+  month ? "<span>" + monthNames[Number(month.slice(5, 7)) - 1] + "</span>" : "<span>Undated</span>";
+/**
+ * Each event's result as a bar either side of zero, as the event list counts
+ * it. Events without bookings are left out.
+ * @param {Array<any>} events the fiscal year's events with their figures
+ */
+export function trendEvents(events) {
+  const results = events
+    .filter((e) => !e.General && e.ReceiptsCents != null && (e.ReceiptsCents || e.PaidCents || e.OutstandingCents))
+    .sort((a, b) => (a.Starts || "").localeCompare(b.Starts || "") || a.Name.localeCompare(b.Name))
+    .map((e) => ({ e, result: e.ReceiptsCents - e.PaidCents - (e.OutstandingCents ?? 0) }));
+  const widest = Math.max(1, ...results.map((r) => Math.abs(r.result)));
+  const result = ({ e, result }) => {
+    const width = Math.round((Math.abs(result) / widest) * 100);
+    return (
+      '<li><span class="trend-name">' + esc(verbatim(e.Name)) + "</span>" +
+      '<svg viewBox="0 0 200 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">' +
+      '<rect class="trend-axis" x="99.5" y="0" width="1" height="10"></rect>' +
+      '<rect class="' + (result < 0 ? "trend-out" : "trend-in") + '" x="' + (result < 0 ? 100 - width : 100) + '" y="1" width="' + width + '" height="8"></rect>' +
+      "</svg><strong" + (result < 0 ? ' class="negative"' : "") + ">" + esc(eur(result)) + "</strong></li>"
+    );
+  };
+  return results.length
+    ? '<h3 id="trend-events">Event results</h3><ul class="trend-events" aria-labelledby="trend-events">' + results.map(result).join("") + "</ul>"
+    : "";
+}
+// Without events, as for a reporting period, the panel has no event results.
+function trendPanel(rows, from, to, events) {
+  const months = monthlySummary(rows, from, to);
+  if (!months.some((m) => m.receipts || m.paid)) return "";
+  const top = Math.max(1, ...months.flatMap((m) => [m.receipts, m.paid]));
+  const bar = (value, x, kind) => {
+    const height = Math.round((Math.max(0, value) / top) * 100);
+    return '<rect class="' + kind + '" x="' + x + '" y="' + (100 - height) + '" width="8" height="' + height + '"></rect>';
+  };
+  return (
+    '<section class="trend" aria-labelledby="trend-title">' +
+    '<div class="panel-head"><h2 id="trend-title">Income and expenses per month</h2></div>' +
+    '<ul class="trend-legend" aria-hidden="true"><li class="trend-in">Income</li><li class="trend-out">Expenses</li></ul>' +
+    '<ol class="trend-months" aria-hidden="true">' +
+    months
+      .map(
+        (m) =>
+          '<li><svg viewBox="0 0 20 100" preserveAspectRatio="none" focusable="false">' +
+          bar(m.receipts, 1, "trend-in") +
+          bar(m.paid, 11, "trend-out") +
+          "</svg>" + monthName(m.month) + "</li>",
+      )
+      .join("") +
+    "</ol>" +
+    '<table class="visually-hidden"><caption>Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th></tr></thead><tbody>' +
+    months
+      .map(
+        (m) =>
+          '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + "</th><td>" +
+          esc(eur(m.receipts)) + "</td><td>" + esc(eur(m.paid)) + "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table>" +
+    (events ? '<div class="trend-results">' + trendEvents(events) + "</div>" : "") +
+    "</section>"
+  );
+}
 const head = (t, action = "") =>
   '<div class="panel-head"><h2>' + t + "</h2>" + action + "</div>";
 export { head as panelHeading };
@@ -735,7 +805,9 @@ export function overview(
   // figures. sheet: an event settled outside BONFIRE, whose one result is its
   // settlement sheet's: no balance, wallets or open tasks apply to it.
   // address: the address of each section tab, as for the navigation.
-  { lead = "", sheet = false, address = noAddress } = {},
+  // events: the fiscal year's workspaces with the figures of the event list,
+  // for the general cashbook's chart.
+  { lead = "", sheet = false, address = noAddress, events = [] } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -859,6 +931,10 @@ export function overview(
     ) +
     "</div>" +
     lead +
+    // The cashbook's months; with a reporting period, its months and no event results.
+    (!eventMode && e.General && !sheet
+      ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events)
+      : "") +
     (sheet
       ? ""
       : '<div class="columns"><section>' +

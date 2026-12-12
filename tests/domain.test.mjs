@@ -10,9 +10,10 @@ import {
   cashAfterCount,
   pooledRevenue,
   summary,
+  monthlySummary,
   journalMatches,
 } from "../web/domain.js";
-import { walletTable } from "../web/workplace.js";
+import { overview, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -304,4 +305,42 @@ test("a zero reached by subtraction prints without a sign", async () => {
   const { eur } = await import("../web/domain.js");
   assert.equal(eur(-0), eur(0));
   assert.ok(!eur(-0).startsWith("-"));
+});
+
+test("the cashbook's monthly chart adds up to its income and expense tiles", () => {
+  const r = (Kind, Amount, Date) => ({ ID: Kind + Date, Kind, Revision: 1, Data: { Amount, Date, Label: "Synthetic " + Kind } });
+  const rows = [
+    r("account", 50000, "2026-10-01"),
+    r("income", 12000, "2026-10-04"),
+    r("expense", 3000, "2026-11-12"),
+    r("refund", 500, "2027-01-03"),
+    r("donation", 2500, "2027-01-20"),
+    r("outlay", 700, "2027-02-02"),
+    r("fee", 150, "2027-02-02"),
+    r("payment", 900, "2027-10-02"),
+  ];
+  const months = monthlySummary(rows, "2026-10-01", "2027-09-30");
+  // Twelve months of the fiscal year and the month of the booking after it.
+  assert.deepEqual(months.map((m) => m.month).slice(0, 2), ["2026-10", "2026-11"]);
+  assert.equal(months.length, 13);
+  const tiles = summary(rows);
+  assert.equal(months.reduce((n, m) => n + m.receipts, 0), tiles.receipts);
+  assert.equal(months.reduce((n, m) => n + m.paid, 0), tiles.paid);
+  assert.deepEqual(months.find((m) => m.month === "2027-01"), { month: "2027-01", receipts: 2000, paid: 0 });
+
+  // The overview's table for screen readers carries the same months and sums.
+  const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2026-10-01", Ends: "2027-09-30" };
+  const fair = { ID: "f", Name: "Fair", General: false, Starts: "2027-05-01", ReceiptsCents: 9000, PaidCents: 2000, OutstandingCents: 500 };
+  const html = overview(ledger, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
+  const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
+  const table = [...html.matchAll(/<tr><th scope="row">.*?<\/th><td>(.*?)<\/td><td>(.*?)<\/td><\/tr>/g)];
+  assert.equal(table.length, 13);
+  assert.equal(table.reduce((n, m) => n + money(m[1]), 0), tiles.receipts);
+  assert.equal(table.reduce((n, m) => n + money(m[2]), 0), tiles.paid);
+  // Each event's result as the event list counts it; the cashbook is no event.
+  assert.match(html, /<span class="trend-name">.*Fair.*<\/span>.*€\s65,00/);
+  assert.doesNotMatch(html, /trend-name">[^<]*Cashbook/);
+  // An event's own overview and an empty cashbook draw no chart.
+  assert.doesNotMatch(overview(fair, rows, 0, 0, true, true, "Admin", "", true), /class="trend"/);
+  assert.doesNotMatch(overview(ledger, [rows[0]], 0, 0, true, false, "Admin", "", true), /class="trend"/);
 });
