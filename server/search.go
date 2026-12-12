@@ -91,10 +91,12 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 			NULL::bigint,(j.data->>'Number')::bigint,o.id::text,o.name,o.general_ledger,o.year,o.year_name
 		FROM entries j JOIN open o ON o.id=j.event
 		WHERE $5 AND j.kind='original' AND j.data->>'Number'=$3
-		-- As privacy.go decides: by the document profile, not by its texts.
-		AND CASE WHEN (j.data->>'Note') IS JSON OBJECT
-			THEN strpos(coalesce((j.data->>'Note')::jsonb->>'profile',(j.data->>'Note')::jsonb->>'Profile',''),'donation')=0
-			ELSE false END
+		-- As privacy.go decides: by the document profile, not by its texts. A
+		-- snapshot the database cannot read as jsonb, such as one holding an
+		-- escaped NUL, is left out instead of failing the search.
+		AND CASE WHEN NOT pg_input_is_valid(coalesce(j.data->>'Note',''),'jsonb') THEN false
+			WHEN jsonb_typeof((j.data->>'Note')::jsonb)<>'object' THEN false
+			ELSE strpos(coalesce((j.data->>'Note')::jsonb->>'profile',(j.data->>'Note')::jsonb->>'Profile',''),'donation')=0 END
 		ORDER BY j.data->>'Date' DESC,j.id LIMIT $6)
 		UNION ALL
 		(SELECT 'contact',c.id,'',coalesce(c.data->>'Label',''),'',NULL::bigint,NULL::bigint,

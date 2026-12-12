@@ -50,14 +50,17 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	post(other, income(mark+" supplies", "", hidden))
 	// Issued originals by number: an invoice, one whose text names a donation,
 	// a donation confirmation, a donation receipt whose snapshot spells the
-	// key as Go writes it, and one whose snapshot is no JSON.
-	numbers := map[string]int64{"search-invoice": 98761, "search-donation": 98762, "search-dinner": 98763, "search-receipt": 98764, "search-broken": 98765}
+	// key as Go writes it, one whose snapshot is no JSON, one holding an
+	// escaped NUL that jsonb refuses, and one that is a JSON list.
+	numbers := map[string]int64{"search-invoice": 98761, "search-donation": 98762, "search-dinner": 98763, "search-receipt": 98764, "search-broken": 98765, "search-nul": 98766, "search-list": 98767}
 	for _, o := range []struct{ id, note string }{
 		{"search-invoice", `{"profile":"invoice_a4"}`},
 		{"search-donation", `{"profile":"donation_confirmation_a4"}`},
 		{"search-dinner", `{"profile":"invoice_a4","title":"Donation dinner"}`},
 		{"search-receipt", `{"Profile":"donation_lfk_a6"}`},
 		{"search-broken", `not json`},
+		{"search-nul", `{"profile":"invoice_a4","title":"Dinner\u0000"}`},
+		{"search-list", `["invoice_a4"]`},
 	} {
 		if _, err := f.owner.Exec(t.Context(), `INSERT INTO entries(event,id,revision,device,kind,data)
 			SELECT $1,$2,1,NULL,'original',jsonb_build_object('Number',$3::bigint,'Label','Synthetic original','Date',$4::text,'Note',$5::text)`,
@@ -116,6 +119,8 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	want(f.cookie, "98763", "original:Synthetic original@Granted fair")
 	want(f.cookie, "98764")
 	want(f.cookie, "98765")
+	want(f.cookie, "98766")
+	want(f.cookie, "98767")
 	want(f.cookie, "9876")
 	// A birth date is not searched, nor is an address by a Read account that cannot see the contact.
 	want(f.cookie, "1903-04-05")
