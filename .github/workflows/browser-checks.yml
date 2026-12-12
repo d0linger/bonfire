@@ -17,6 +17,8 @@ jobs:
       BONFIRE_DISPOSABLE_TEST: '1'
       BONFIRE_ENGINE: ${{ matrix.engine }}
       BONFIRE_HTTP_PORT: '0'
+      # Port 0 is no origin the app would start with; these checks use no passkeys.
+      BONFIRE_WEBAUTHN_ORIGIN: http://localhost
       BONFIRE_ADMIN_USERNAME: leitung
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -39,10 +41,20 @@ jobs:
           echo "BONFIRE_ADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
           BONFIRE_ADMIN_PASSWORD="$password" docker compose up -d --build --wait
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" -keyout "$RUNNER_TEMP/browser.key" -out "$RUNNER_TEMP/browser.crt"
-      - run: |
+      - env:
+          # A failed run leaves a Playwright trace and screenshots here.
+          BONFIRE_TRACE_DIR: test-results/traces
+        run: |
           address=$(docker compose port app 8080)
           export BONFIRE_URL="http://$address"
           node tests/browser-guards.mjs
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-traces-${{ matrix.engine }}
+          path: test-results/traces/
+          retention-days: 7
+          if-no-files-found: ignore
       # Without the .env from init.ps1, no stack started and Compose cannot
       # read the file; the cleanup must not add a second error.
       - if: always()

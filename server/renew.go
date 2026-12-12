@@ -11,10 +11,12 @@ func (a *app) renew(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	if _, _, ok := r.BasicAuth(); !ok {
 		return nil, problem{401, "Sign in again with your personal account."}
 	}
-	name, role, err := a.auth(ctx, r)
+	// The role counts as it stands once the account is locked below.
+	name, _, err := a.auth(ctx, r)
 	if err != nil {
 		return nil, err
 	}
+	var role string
 	var q struct{ Device, Proof, Next string }
 	if err = read(r, &q); err != nil {
 		return nil, err

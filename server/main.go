@@ -11,12 +11,15 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,6 +58,63 @@ type problem struct {
 func (p problem) Error() string { return p.message }
 func fail(s string) error       { return problem{422, s} }
 
+// fieldProblem is a refusal that names the request field it concerns and a
+// stable code, so the interface can mark that field whatever the wording.
+// errors.As still finds the problem inside.
+type fieldProblem struct {
+	problem
+	field, key string
+}
+
+func (f fieldProblem) Unwrap() error { return f.problem }
+
+// failField refuses a value of one field: field is its JSON name, key a code
+// such as "amount_invalid".
+func failField(field, key, message string) error {
+	return fieldProblem{problem{422, message}, field, key}
+}
+
+// acceptsJSON reports whether the Accept header names application/json with
+// a quality above zero; "application/json;q=0" rules JSON out.
+func acceptsJSON(r *http.Request) bool {
+	for _, part := range strings.Split(strings.Join(r.Header.Values("Accept"), ","), ",") {
+		media, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || media != "application/json" {
+			continue
+		}
+		if q, ok := params["q"]; ok {
+			if quality, err := strconv.ParseFloat(q, 64); err != nil || quality <= 0 {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// A client that accepts JSON gets a refusal as {"message", "code", "field"};
+// any other gets the message as plain text, as before.
+func writeProblem(w http.ResponseWriter, r *http.Request, p problem, err error) {
+	if !acceptsJSON(r) {
+		http.Error(w, p.message, p.code)
+		return
+	}
+	answer := struct {
+		Message string `json:"message"`
+		Code    string `json:"code,omitempty"`
+		Field   string `json:"field,omitempty"`
+	}{Message: p.message}
+	var named fieldProblem
+	if errors.As(err, &named) {
+		answer.Code, answer.Field = named.key, named.field
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(p.code)
+	if json.NewEncoder(w).Encode(answer) != nil {
+		failedRequests.Add(1)
+	}
+}
+
 var onlineSaveErrors atomic.Uint64
 var rejectedSync atomic.Uint64
 var failedRequests atomic.Uint64
@@ -80,15 +140,18 @@ func route(fn endpoint) http.HandlerFunc {
 					p = problem{500, "The database operation failed."}
 					// The pattern is the route as registered, never the URL or its
 					// query; the ID in the answer finds this line in the log.
-					requestID := uuid()
-					w.Header().Set("X-Request-ID", requestID)
-					log.Printf("request failed route=%q id=%s class=%T", r.Pattern, requestID, err) // #nosec G706 -- r.Pattern is the pattern the route was registered with, never request data, and %q quotes it.
+					id := requestID(r.Context())
+					if id == "" {
+						id = uuid()
+						w.Header().Set("X-Request-ID", id)
+					}
+					slog.Error("request failed", "route", r.Pattern, "id", id, "class", fmt.Sprintf("%T", err)) // #nosec G706 -- r.Pattern is the pattern the route was registered with, never request data.
 				}
 			}
 			if r.Method == http.MethodPost && r.URL.Path == "/api/online" && p.code >= 500 {
 				onlineSaveErrors.Add(1)
 			}
-			http.Error(w, p.message, p.code)
+			writeProblem(w, r, p, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -448,10 +511,12 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 	})
 }
 func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	name, role, err := a.auth(ctx, r)
+	// The role counts as it stands once the account is locked below.
+	name, _, err := a.auth(ctx, r)
 	if err != nil {
 		return nil, err
 	}
+	var role string
 	var in struct {
 		Event, Name  string
 		Donor        bool
@@ -707,6 +772,7 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 	return tx.Commit(ctx)
 }
 func main() {
+	useJSONLogs()
 	if len(os.Args) > 1 && os.Args[1] == "operator-backup" {
 		if err := runOperatorBackup(os.Args[2:]); err != nil {
 			log.Fatal(err)
@@ -743,6 +809,9 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	}
+	if err = checkSettings(os.Getenv, false); err != nil {
+		log.Fatal(err)
 	}
 	if err = db.Ping(ctx); err != nil {
 		log.Fatal("Datenbank nicht bereit")
@@ -837,7 +906,7 @@ func main() {
 	}
 	mux.Handle("GET /", web)
 	protected := http.NewCrossOriginProtection().Handler(mux)
-	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: frontDoor(protected)}
+	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: observe(frontDoor(protected))}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go a.maintainSessions(stopping)

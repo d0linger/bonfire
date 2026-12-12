@@ -7,7 +7,7 @@ if (!(Test-Path (Join-Path $PreviousSource 'migrations/021.sql')) -or (Test-Path
 }
 $project = 'bonfire-backup-upgrade-' + [guid]::NewGuid().ToString('N')
 $saved = @{}
-foreach ($key in 'COMPOSE_PROJECT_NAME','BONFIRE_PORT','BONFIRE_HTTP_PORT','BONFIRE_OFFLINE_ENABLED','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD','BONFIRE_ADMIN_PASSWORD') {
+foreach ($key in 'COMPOSE_PROJECT_NAME','BONFIRE_PORT','BONFIRE_HTTP_PORT','BONFIRE_WEBAUTHN_ORIGIN','BONFIRE_OFFLINE_ENABLED','BONFIRE_DB_OWNER_PASSWORD','BONFIRE_DB_PASSWORD','BONFIRE_RUNTIME_PASSWORD','BONFIRE_ADMIN_PASSWORD') {
   $saved[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 Push-Location (Join-Path $PSScriptRoot '..')
@@ -15,6 +15,8 @@ try {
   $env:COMPOSE_PROJECT_NAME = $project
   $env:BONFIRE_PORT = '0'
   $env:BONFIRE_HTTP_PORT = '0'
+  # Port 0 is no origin the app would start with; this run signs in by password only.
+  $env:BONFIRE_WEBAUTHN_ORIGIN = 'http://localhost'
   $env:BONFIRE_OFFLINE_ENABLED = 'false'
   # The names of the schema 21 release: BONFIRE_DB_PASSWORD is the owner's
   # password there, BONFIRE_RUNTIME_PASSWORD the runtime role's.

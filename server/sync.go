@@ -71,7 +71,7 @@ var denoms = map[string]int64{"20000": 20000, "10000": 10000, "5000": 5000, "200
 
 func checkCashAmount(v data) error {
 	if v.Amount == nil || *v.Amount < 0 || *v.Amount > 999999999999 {
-		return fail("Enter a valid amount in cents.")
+		return failField("Amount", "amount_invalid", "Enter a valid amount in cents.")
 	}
 	if v.Pieces == nil {
 		return nil
@@ -165,7 +165,7 @@ func validate(o op, accounts bool) error {
 		}
 	}
 	if slices.Contains([]string{"supply", "skim", "return", "cashback"}, o.Kind) && v.Wallet == "" {
-		return fail("Select a wallet.")
+		return failField("Wallet", "wallet_missing", "Select a wallet.")
 	}
 	if o.Kind == "sponsorship" && !slices.Contains([]string{"", "Offen", "Zugesagt", "Zurückgezogen"}, v.Fields["pledge"]) {
 		return fail("Invalid pledge status.")
@@ -181,25 +181,25 @@ func validate(o op, accounts bool) error {
 		return fail("Invalid transaction type, description, date or ID.")
 	}
 	if slices.Contains(money, o.Kind) && (v.Amount == nil || *v.Amount < 0 || *v.Amount > 999999999999) {
-		return fail("Enter a valid amount in cents.")
+		return failField("Amount", "amount_invalid", "Enter a valid amount in cents.")
 	}
 	// A template's note is the wording it prints, which may be empty, so a new
 	// version of a template is not asked for a reason there.
 	if o.Base > 0 && o.Kind != "template" && len(strings.TrimSpace(v.Note)) < 3 && !((o.Kind == "price" || o.Kind == "contact") && len(strings.TrimSpace(v.Fields["lifecycleReason"])) >= 3) {
-		return fail("Give a reason for the change.")
+		return failField("Note", "reason_missing", "Give a reason for the change.")
 	}
 	if accounts && slices.Contains(strings.Fields("income expense refund deposit deposit-return reimbursement fee card payout donation payment presale"), o.Kind) && v.Account == "" {
-		return fail("Select an account for this entry.")
+		return failField("Account", "account_missing", "Select an account for this entry.")
 	}
 	if slices.Contains([]string{"transfer", "payout", "skim", "supply", "return", "cashback"}, o.Kind) {
 		// An empty side is named, so the message says which field to fill in.
 		switch {
 		case v.Account == "":
-			return fail("Select the source account.")
+			return failField("Account", "source_missing", "Select the source account.")
 		case v.To == "":
-			return fail("Select the destination account.")
+			return failField("To", "destination_missing", "Select the destination account.")
 		case v.To == v.Account:
-			return fail("Select different source and destination accounts.")
+			return failField("To", "same_accounts", "Select different source and destination accounts.")
 		}
 	}
 	if (o.Kind == "supply" && v.To != v.Wallet) || ((o.Kind == "skim" || o.Kind == "return") && v.Account != v.Wallet) {
@@ -245,7 +245,7 @@ func validate(o op, accounts bool) error {
 		}
 	}
 	if o.Kind == "period" && (!date(v.To) || v.To < v.Date) {
-		return fail("Check the period end date.")
+		return failField("To", "period_end_invalid", "Check the period end date.")
 	}
 	if o.Kind == "original" && (v.Reference == "" || v.Number <= 0 || o.Base != 0 || o.Target != "original:"+archiveKey(v)) {
 		return fail("Invalid original document reference or number.")

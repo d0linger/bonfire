@@ -69,6 +69,10 @@ The legacy host rotation script produces **BONFIRE1** archives. Only for this fo
 
 ## Monitoring
 
+Both services write their log as JSON lines on standard error. Each request gets an ID in the `X-Request-ID` header. API requests and every server error leave a line with that ID, the method, the route pattern, the status and the duration; the query string and request bodies are never logged. A handler that fails unexpectedly answers with status 500 and the same ID, instead of dropping the connection. When the interface reports a server error, it adds "Reference" and the ID's first eight characters: `docker compose logs app | grep <reference>` finds the line.
+
+At start, the app checks `BONFIRE_WEBAUTHN_ORIGIN` and `BONFIRE_BACKUP_UPLOAD_MAX_BYTES`. The backup worker checks the upload limit, `BONFIRE_S3_USE_SSL`, `BONFIRE_BACKUP_OPERATOR_ONLY` and that the four S3 connection settings are given together. A wrong value stops the service with a line naming the variable. Earlier releases started anyway and failed only when a passkey was registered or an archive was uploaded.
+
 `/health` checks the database connection. The monitoring Compose overlay enables the separate `app:9091/metrics` listener inside the Docker network. The app port no longer exposes metrics. The overlay sets the listener address in the container, so a host environment variable alone does not publish it.
 
 For a scraper on the same host, append a Compose override with this loopback binding. A remote scraper can use a private transport such as a tunnel to that binding. Keep bundled Prometheus on `app:9091`.
