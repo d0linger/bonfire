@@ -40,7 +40,7 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte ihre
 
 ## Einen Kontakt löschen
 
-Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gespeichert. Die Löschung läuft deshalb auf dem Host mit dem Datenbankeigentümer. Die Webanwendung kann sie nicht auslösen. Die Beispiele verwenden die Containernamen des Portainer-Stacks.
+Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gespeichert. Die Löschung läuft deshalb auf dem Host mit dem Datenbankeigentümer. Die Webanwendung kann sie nicht auslösen. Die Beispiele verwenden die Containernamen des Portainer-Stacks (`bonfire-app`, `bonfire-db`). Mit der Compose-Datei dieses Repositorys stehen stattdessen im Projektordner `docker compose stop app`, `docker compose exec db …` und `docker compose start app`.
 
 1. Eine frische Sicherung anlegen.
 2. Die Anwendung anhalten, damit während der Löschung niemand bucht: `docker stop bonfire-app`. Die Datenbank läuft weiter.

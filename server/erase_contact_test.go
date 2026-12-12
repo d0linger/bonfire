@@ -76,7 +76,7 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	if got := f.value("SELECT (data->>'Retired')||' '||(data->>'Label') FROM directory WHERE id=$1", contact); got != "true Gelöscht · "+contact[:8] {
 		t.Fatalf("the erased contact reads %q", got)
 	}
-	if f.value("SELECT count(*)::text FROM audit WHERE action='Kontakt nach Ablauf der Aufbewahrung gelöscht' AND subject=$1", contact) != "1" {
+	if f.value("SELECT count(*)::text FROM audit WHERE action='Kontakt nach Ablauf der Aufbewahrung gelöscht' AND subject=$1 AND username='service/operator'", contact) != "1" {
 		t.Fatal("the erasure is not in the audit log")
 	}
 	for _, chain := range call(a.adminIntegrity, "/api/admin/audit/integrity", nil).(map[string]any)["chains"].([]auditChainCheck) {

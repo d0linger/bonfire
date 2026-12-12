@@ -37,13 +37,13 @@ BEGIN
         RAISE EXCEPTION 'A booking of the last 7 years names contact %.', contact;
     END IF;
     -- The automatic change records name the operator, as host restores do.
-    PERFORM set_config('bonfire.actor','Operator',true);
+    PERFORM set_config('bonfire.actor','service/operator',true);
     UPDATE directory SET revision=revision+1,data=erased WHERE id=contact;
     UPDATE operations SET data=erased WHERE kind='contact' AND target=contact AND data IS DISTINCT FROM erased;
     GET DIAGNOSTICS changed = ROW_COUNT;
     UPDATE entries SET data=erased WHERE kind='contact' AND id=contact AND data IS DISTINCT FROM erased;
     GET DIAGNOSTICS n = ROW_COUNT;
-    INSERT INTO audit(username,action,subject) VALUES('Operator','Kontakt nach Ablauf der Aufbewahrung gelöscht',contact);
+    INSERT INTO audit(username,action,subject) VALUES('service/operator','Kontakt nach Ablauf der Aufbewahrung gelöscht',contact);
     RETURN changed+n+1;
 END
 $$;
