@@ -77,8 +77,9 @@ func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, 
 // this workspace. Two statements covering the same days carry the same line
 // under different sources; its mark, the bank's reference or a hash of the
 // line, is the same in both. A line already imported, matched to a booking or
-// skipped from another statement is not imported again, also when both
-// statements are imported at the same time.
+// skipped from another statement is not recorded again, also when both
+// statements are handled at the same time: imports, matches and skips take
+// the same lock.
 func bankLineFree(ctx context.Context, tx pgx.Tx, event string, o op) (bool, error) {
 	mark := o.Data.Fields["bankMark"]
 	if mark == "" {

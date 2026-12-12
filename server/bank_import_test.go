@@ -51,4 +51,20 @@ func TestBankLineIsImportedOnce(t *testing.T) {
 	if got := f.value(`SELECT count(*)::text FROM entries WHERE event=$1 AND kind='income' AND data->'Fields'->>'bankMark' LIKE 'ref:%SYN-1'`, f.event); got != "2" {
 		t.Fatalf("expected one booking per account, got %s", got)
 	}
+	// A line skipped or matched from one statement is not imported, skipped
+	// or matched again from the next; an imported one is not skipped.
+	skip := func(source op, row, mark string) op {
+		return op{ID: uuid(), Kind: "source-question", Target: "skip:" + source.Data.Reference + ":" + row, Data: data{
+			Date: day, Label: "Not imported", Reference: "row " + row, Status: "Resolved", Note: "Paid in cash already",
+			Fields: map[string]string{"sheet": "Bank", "bankMark": mark},
+		}}
+	}
+	if err := post(skip(march, "4", "ref:SYN-2")); err != nil {
+		t.Fatal(err)
+	}
+	for _, again := range []op{line(april, "2", "ref:SYN-2"), skip(april, "2", "ref:SYN-2"), skip(april, "3", "ref:SYN-1")} {
+		if err := post(again); !errors.As(err, &p) || p.code != 409 {
+			t.Fatalf("a line recorded before was taken again as %s: %v", again.Kind, err)
+		}
+	}
 }
