@@ -6547,10 +6547,12 @@ async function fillEventResults() {
   host.setAttribute("aria-busy", "true");
   try {
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
-    if (asked !== eventFiguresAsked || year !== selectedYear) return;
+    // An answer for a chart no longer shown changes nothing: the events may
+    // have changed meanwhile, as when one was deleted.
+    if (asked !== eventFiguresAsked || year !== selectedYear || !host.isConnected) return;
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
-    if (host.isConnected) host.innerHTML = trendEvents(spaces);
+    host.innerHTML = trendEvents(spaces);
   } catch {
     // The chart stands without the event results; the events page lists them.
   } finally {

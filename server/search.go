@@ -91,7 +91,10 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 			NULL::bigint,(j.data->>'Number')::bigint,o.id::text,o.name,o.general_ledger,o.year,o.year_name
 		FROM entries j JOIN open o ON o.id=j.event
 		WHERE $5 AND j.kind='original' AND j.data->>'Number'=$3
-		AND (j.data->>'Note') IS JSON OBJECT AND strpos(lower(j.data->>'Note'),'donation')=0
+		-- As privacy.go decides: by the document profile, not by its texts.
+		AND CASE WHEN (j.data->>'Note') IS JSON OBJECT
+			THEN strpos(coalesce((j.data->>'Note')::jsonb->>'profile',(j.data->>'Note')::jsonb->>'Profile',''),'donation')=0
+			ELSE false END
 		ORDER BY j.data->>'Date' DESC,j.id LIMIT $6)
 		UNION ALL
 		(SELECT 'contact',c.id,'',coalesce(c.data->>'Label',''),'',NULL::bigint,NULL::bigint,
