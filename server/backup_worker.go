@@ -73,9 +73,11 @@ type backupState struct {
 }
 type backupWorker struct {
 	storageDir string
-	service    context.Context
-	jobs       sync.WaitGroup
-	db         *pgx.ConnConfig
+	// alert, when the operator set one, hears of each failed job.
+	alert   *backupAlert
+	service context.Context
+	jobs    sync.WaitGroup
+	db      *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
 	toolTLS        []string
@@ -679,6 +681,14 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	if err = b.audit(actor, q.Action+" "+result.Outcome, q.Target); err != nil {
 		log.Print("Could not record backup audit event")
 	}
+	if result.Outcome == "failed" && b.alert != nil {
+		title, message := backupAlertText(q.Action, q.Target, at)
+		go func(alert *backupAlert) {
+			if err := alert.send(title, message); err != nil {
+				log.Printf("Backup alert not delivered: %v", err)
+			}
+		}(b.alert)
+	}
 	b.active = false
 	b.promoting = false
 }
@@ -994,6 +1004,8 @@ func runBackupWorker() error {
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
+	// checkSettings has refused a wrong alert setting already.
+	b.alert, _ = backupAlertFrom(os.Getenv)
 	b.key, err = os.ReadFile(backupKeyPath)
 	if os.IsNotExist(err) {
 		data := make([]byte, 32)

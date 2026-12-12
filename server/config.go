@@ -34,6 +34,9 @@ func checkSettings(get func(string) string, worker bool) error {
 				set++
 			}
 		}
+		if _, err := backupAlertFrom(get); err != nil {
+			problems = append(problems, err)
+		}
 		if set > 0 && set < 4 {
 			problems = append(problems, errors.New("BONFIRE_S3_ENDPOINT, BONFIRE_S3_BUCKET, BONFIRE_S3_ACCESS_KEY and BONFIRE_S3_SECRET_KEY are set together or not at all"))
 		}

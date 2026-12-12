@@ -75,6 +75,10 @@ services:
       BONFIRE_S3_ACCESS_KEY: ${BONFIRE_S3_ACCESS_KEY:-}
       BONFIRE_S3_SECRET_KEY: ${BONFIRE_S3_SECRET_KEY:-}
       BONFIRE_S3_USE_SSL: ${BONFIRE_S3_USE_SSL:-true}
+      # Optional push message on a failed backup job; off while the address is empty.
+      BONFIRE_BACKUP_ALERT_URL: ${BONFIRE_BACKUP_ALERT_URL:-}
+      BONFIRE_BACKUP_ALERT_FORMAT: ${BONFIRE_BACKUP_ALERT_FORMAT:-}
+      BONFIRE_BACKUP_ALERT_TOKEN: ${BONFIRE_BACKUP_ALERT_TOKEN:-}
       TZ: ${BONFIRE_TIMEZONE:-Europe/Vienna}
     tmpfs:
       - /run/bonfire-scratch:rw,noexec,nosuid,nodev,mode=0700,uid=65532,gid=65532,size=${BONFIRE_BACKUP_SCRATCH_BYTES:-536870912}
