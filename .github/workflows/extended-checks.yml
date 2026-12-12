@@ -23,7 +23,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - uses: ./.github/actions/playwright
+      - uses: $/.github/actions/playwright
         with:
           browser: chromium
       - run: npm run build

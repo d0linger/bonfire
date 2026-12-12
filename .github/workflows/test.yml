@@ -38,7 +38,7 @@ jobs:
       - run: npm run build
       - name: Verify production scripts and the generated service worker
         run: node tests/build-smoke.mjs
-      - uses: ./.github/actions/playwright
+      - uses: $/.github/actions/playwright
         with:
           browser: chromium
       - name: Prepare disposable integration coverage directory
