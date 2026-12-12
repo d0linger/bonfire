@@ -839,7 +839,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	if q.ReceiptOnly && d.Online && q.Action == "" && q.Resolve == "" && len(q.Ops) != 0 {
-		return map[string]any{"saved": true}, tx.Commit(ctx)
+		return map[string]any{"saved": true, "release": release()}, tx.Commit(ctx)
 	}
 	// Evidence exports retain the files in their repeatable-read snapshot. Older
 	// clients and closure checks also use the full representation.

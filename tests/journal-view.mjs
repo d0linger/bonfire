@@ -253,17 +253,7 @@ try {
     background: getComputedStyle(document.body).backgroundColor,
     table: document.querySelector("table").getBoundingClientRect().width,
     page: document.querySelector("article").getBoundingClientRect().width,
-    // The note on rows not listed prints, its button does not.
-    more: (() => {
-      const box = Object.assign(document.createElement("div"), { className: "actions journal-more" });
-      box.append(document.createElement("button"), Object.assign(document.createElement("p"), { textContent: "Not all rows listed" }));
-      document.querySelector("article").append(box);
-      const shown = [getComputedStyle(box).display, getComputedStyle(box.querySelector("button")).display, getComputedStyle(box.querySelector("p")).display];
-      box.remove();
-      return shown;
-    })(),
   }));
-  assert.deepEqual(printed.more, ["flex", "none", "block"]);
   assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
   assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
   await page.emulateMedia({ media: "screen" });

@@ -2471,5 +2471,7 @@
   "Overdue for {} hours.": "Seit {} Stunden überfällig.",
   "Overdue for {} days.": "Seit {} Tagen überfällig.",
   "The backup service does not answer.": "Der Sicherungsdienst antwortet nicht.",
-  "Open backup": "Sicherung öffnen"
+  "Open backup": "Sicherung öffnen",
+  "Saved. The server confirmed this entry. The picture was stored as a JPEG of at most 2400 pixels; that picture is the one archived.": "Gespeichert. Der Server hat diesen Eintrag bestätigt. Das Bild wurde als JPEG mit höchstens 2400 Pixeln gespeichert; archiviert wird dieses Bild.",
+  "Saved. The picture was stored as a JPEG of at most 2400 pixels; that picture is the one archived.": "Gespeichert. Das Bild wurde als JPEG mit höchstens 2400 Pixeln gespeichert; archiviert wird dieses Bild."
 }

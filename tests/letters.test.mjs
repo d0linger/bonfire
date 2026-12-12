@@ -218,6 +218,9 @@ test("an open transfer invoice carries the EPC payment code of what is still due
   assert.deepEqual([long[5].length, long[10].length], [70, 140]);
   // A longer reference would reach the bank shortened: no code.
   assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: "R".repeat(140) + "1" }), "");
+  // The reference keeps its inner spaces as the letter prints them; a line break gets no code.
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: " AB  CD " }).split("\n")[10], "AB  CD");
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: "AB\nCD" }), "");
   // Outside the EEA the code would need the BIC: a valid Swiss IBAN gets none.
   assert.ok(!validIBAN("CH93 0076 2011 6238 5295 7"));
   assert.equal(epcPayload({ name: "X", iban: "CH9300762011623852957", cents: 100 }), "");

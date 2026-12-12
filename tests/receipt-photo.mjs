@@ -25,6 +25,9 @@ const noise = (width, height) =>
 const large = await noise(3000, 2000);
 assert.ok(large.length > 4 << 20, "The synthetic photo is not above the limit: " + large.length);
 const small = await noise(800, 600);
+// A large screenshot within the limit, in a format the server does not take.
+const screenshot = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: { r: 230, g: 240, b: 250 } } }).webp().toBuffer();
+assert.ok(screenshot.length < 4 << 20);
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 try {
@@ -95,6 +98,16 @@ try {
     assert.ok(kept, "The small photo was not saved.");
     assert.equal(await confirmed.innerText(), "", "A photo within the limit is not reported as reduced.");
     assert.equal(Number(kept.Data.Fields.size), small.length);
+
+    // A WebP within the limit is stored as a JPEG of at most 2400 pixels, and the confirmation says so.
+    await attach({ name: "screen.webp", mimeType: "image/webp", buffer: screenshot });
+    await confirmed.getByText("The picture was stored as a JPEG of at most 2400 pixels", { exact: false }).waitFor();
+    let converted;
+    for (let tries = 0; !converted && tries < 40; tries++) {
+      if (tries) await page.waitForTimeout(250);
+      converted = (await call(route, {})).entries.find((r) => r.Kind === "attachment" && r.Data.Reference === booking && r.Data.Filename === "screen.jpg");
+    }
+    assert.ok(converted, "The screenshot was not saved as a JPEG.");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the screen.");
     assert.deepEqual(errors, []);
     await context.close();
@@ -102,4 +115,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log("PASS receipt photos over 4 MiB are reduced before saving on a computer and a phone; smaller files stay as chosen");
+console.log("PASS receipt photos over 4 MiB are reduced before saving on a computer and a phone; a WebP within the limit becomes a JPEG and says so; smaller JPEGs stay as chosen");

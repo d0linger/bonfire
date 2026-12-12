@@ -17,17 +17,20 @@ const steps = [
   [1600, 0.75],
 ];
 
+// What became of the file: "reduced" when it was over the limit, "converted"
+// when a picture within it was stored as a JPEG, "" when it is kept as chosen.
 export async function fitPhoto(file) {
+  const kept = { file, change: "" };
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
-  if (starts(head, pdf)) return { file, reduced: false };
+  if (starts(head, pdf)) return kept;
   const known = starts(head, jpeg) || starts(head, png);
-  if (known ? file.size <= attachmentLimit : !file.type.startsWith("image/")) return { file, reduced: false };
+  if (known ? file.size <= attachmentLimit : !file.type.startsWith("image/")) return kept;
   let bitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
     // Not a picture this browser can open: the usual check refuses it.
-    return { file, reduced: false };
+    return kept;
   }
   try {
     for (const [edge, quality] of steps) {
@@ -43,13 +46,11 @@ export async function fitPhoto(file) {
       const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", quality));
       if (blob && blob.size <= attachmentLimit) {
         const name = file.name.replace(/\.[^./\\]*$/, "") + ".jpg";
-        // Reduced only when the original was over the limit; a small WebP is
-        // just converted.
-        return { file: new File([blob], name, { type: "image/jpeg" }), reduced: file.size > attachmentLimit };
+        return { file: new File([blob], name, { type: "image/jpeg" }), change: file.size > attachmentLimit ? "reduced" : "converted" };
       }
     }
   } finally {
     bitmap.close();
   }
-  return { file, reduced: false };
+  return kept;
 }

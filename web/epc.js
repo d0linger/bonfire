@@ -51,7 +51,10 @@ export function epcPayload({ name, iban, cents, reference }) {
   const account = String(iban || "").replace(/\s+/g, "").toUpperCase();
   const holder = field(name, 70);
   const amount = Math.round(Number(cents));
-  const remittance = field(reference, Infinity);
+  // The reference goes as the letter prints it, inner spaces included; a line
+  // break or another control character in it gets no code.
+  const remittance = String(reference || "").trim();
+  if (/[\p{Cc}\u2028\u2029]/u.test(remittance)) return "";
   if (!holder || !validIBAN(account) || !(amount >= 1 && amount <= 99999999999) || [...remittance].length > 140) return "";
   const lines = [
     "BCD",

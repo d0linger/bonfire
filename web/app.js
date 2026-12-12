@@ -125,8 +125,9 @@ function confirmDone(text) {
   notice.textContent = "";
   confirmation.textContent = text;
 }
-// Set while a photo too large for the server is saved in its reduced form.
-let photoReduced = false;
+// What became of the photo of the entry being saved: "" when kept as chosen,
+// "reduced" to fit the server's limit, or "converted" to a JPEG within it.
+let photoReduced = "";
 // A list entry may say whose wording it is: true for a name the user chose,
 // which no language rewords, "lead" when only the statement before the first
 // middle dot is interface wording.
@@ -258,7 +259,7 @@ function closeEditor() {
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
   // A reduced photo belongs to the entry in the dialog; closing it discards both.
-  photoReduced = false;
+  photoReduced = "";
   edit = null;
   const key = [
     "data-link-wallet",
@@ -377,7 +378,7 @@ async function api(path, body, token = auth, signal = undefined) {
           values: recordValues(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
           walletAction: entryTrigger?.dataset.walletAction,
           file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
-          // A reduced photo belongs to the attempt that carried it.
+          // A reduced or converted photo belongs to the attempt that carried it.
           photoReduced,
         };
       }
@@ -3140,7 +3141,8 @@ async function resumeRecord() {
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
   recordAttempt = draft.attempt;
-  photoReduced = Boolean(draft.attempt && draft.photoReduced);
+  // Drafts of older pages hold true for a reduced photo.
+  photoReduced = !draft.attempt || !draft.photoReduced ? "" : draft.photoReduced === true ? "reduced" : String(draft.photoReduced);
   suspendedRecord = null;
   if (recordAttempt) {
     unconfirmedWrites.add(s.event.ID);
@@ -3210,14 +3212,15 @@ async function checkRecordSave(retry = false) {
       return;
     }
   }
-  const reduced = photoReduced;
+  const change = photoReduced;
   await sync();
   closeEditor();
   show();
   confirmDone(
-    reduced
-      ? "Saved. The server confirmed this entry. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived."
-      : "Saved. The server confirmed this entry.",
+    {
+      reduced: "Saved. The server confirmed this entry. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived.",
+      converted: "Saved. The server confirmed this entry. The picture was stored as a JPEG of at most 2400 pixels; that picture is the one archived.",
+    }[change] || "Saved. The server confirmed this entry.",
   );
 }
 // A general cashbook kept in total mode starts from what its documented
@@ -7702,7 +7705,7 @@ async function submit(f) {
     if (kind === "attachment") {
       const fitted = await fitPhoto(vals.file);
       const file = fitted.file;
-      photoReduced = fitted.reduced;
+      photoReduced = fitted.change;
       if (!file.size || file.size > attachmentLimit)
         throw Error("Maximum file size is 4 MiB.");
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -8014,14 +8017,18 @@ document.addEventListener("submit", (e) => {
     }
     const again = saveButton?.dataset.next && !edit;
     // Set while the entry's photo is reduced; a retry after an uncertain save keeps it.
-    if (e.target.id === "record") photoReduced = false;
+    if (e.target.id === "record") photoReduced = "";
     try {
       const close = await submit(e.target);
       // Only the entry whose save reduced the photo reports it.
-      const reduced = e.target.id === "record" && photoReduced && close !== false;
+      const change = e.target.id === "record" && close !== false ? photoReduced : "";
       if (inEditor && close !== false) closeEditor();
-      if (reduced)
-        confirmDone("Saved. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived.");
+      if (change)
+        confirmDone(
+          change === "reduced"
+            ? "Saved. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived."
+            : "Saved. The picture was stored as a JPEG of at most 2400 pixels; that picture is the one archived.",
+        );
       if (again && close !== false) {
         const add = article.querySelector('[data-act="focusEntry"]');
         if (add) openRecord(add);

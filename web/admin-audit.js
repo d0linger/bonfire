@@ -413,7 +413,8 @@ export function mountStatus(host, { api, noteRelease = () => {} }) {
         api("admin/audit?outcome=Fehlgeschlagen").catch(() => null),
       ]);
       if (token !== generation) return;
-      noteRelease(s);
+      // A view left meanwhile does not overwrite a release a newer answer named.
+      if (root.isConnected) noteRelease(s);
       const hours = Math.floor(
         (Date.parse(s.at) - Date.parse(s.started)) / 3600000,
       );
