@@ -28,7 +28,11 @@ BEGIN
     END IF;
     -- Bookings are kept for 7 years after the end of their calendar year
     -- (§ 132 BAO), and so is the contact they name.
-    IF EXISTS(SELECT FROM entries WHERE data->>'Contact'=contact
+    -- A removed or rebooked booking keeps its earlier versions in
+    -- journal_history and operations, and they count as well.
+    IF EXISTS(SELECT FROM (SELECT data FROM entries UNION ALL SELECT data FROM journal_history
+                UNION ALL SELECT data FROM operations WHERE kind<>'contact') AS b(data)
+            WHERE data->>'Contact'=contact
             AND left(data->>'Date',4)>(extract(year FROM current_date)::int-8)::text) THEN
         RAISE EXCEPTION 'A booking of the last 7 years names contact %.', contact;
     END IF;

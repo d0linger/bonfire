@@ -38,16 +38,25 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	}
 	before := keptRows()
 
-	// A booking within the retention period keeps the contact.
-	booking := uuid()
+	// A booking within the retention period keeps its contact, and so does its
+	// kept version once the booking is removed.
+	held, booking := uuid(), uuid()
+	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: held, Kind: "contact",
+		Data: data{Label: "Synthetic Held " + held[:8], Date: day}}}})
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: booking, Kind: "income",
-		Data: data{Label: "Synthetic income", Date: day, Amount: amount(1000), Method: "Bar", Contact: contact}}}})
-	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", contact); err == nil {
+		Data: data{Label: "Synthetic income", Date: day, Amount: amount(1000), Method: "Bar", Contact: held}}}})
+	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", held); err == nil {
 		t.Fatal("a contact named by a booking of the retention period was erased")
 	}
-	if _, err := f.owner.Exec(t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Date}','\"2001-01-01\"') WHERE id=$1", booking); err != nil {
-		t.Fatal(err)
+	call(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": booking, "Request": uuid(), "Revision": 1, "Reason": "Entered by mistake"})
+	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", held); err == nil {
+		t.Fatal("a contact named by a removed booking of the retention period was erased")
 	}
+	// A booking whose retention period has ended does not keep it.
+	old := call(a.years, "/api/years", fiscalYear{Name: "Expired year", Starts: "1951-03-01", Ends: "1951-03-31"}).(fiscalYear)
+	oldLedger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", old.ID)
+	call(a.syncEvent, "/api/online?event="+oldLedger, request{Ops: []op{{ID: uuid(), Target: uuid(), Kind: "income",
+		Data: data{Label: "Synthetic old income", Date: "1951-03-10", Amount: amount(1000), Method: "Bar", Contact: contact}}}})
 
 	if f.value("SELECT has_function_privilege('bonfire_runtime','public.erase_contact(text)','EXECUTE')::text") != "false" {
 		t.Fatal("the application can erase contacts")

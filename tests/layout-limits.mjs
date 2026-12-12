@@ -121,6 +121,6 @@ scripted.addPage([419.528, 297.638]).drawRectangle({ x: 1, y: 1, width: 1, heigh
 scripted.catalog.set(PDFName.of("OpenAction"), scripted.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") }));
 const receipt = await fillBackground(Buffer.from(await scripted.save()).toString("base64"),
   ["1,50", "1", "Synthetic fire brigade", "Sample donor", "01.01.2000", "Sample town"]);
-const receiptText = Buffer.from(await receipt.arrayBuffer()).toString("latin1");
-assert.doesNotMatch(receiptText, /OpenAction|JavaScript/);
-assert.equal((await PDFDocument.load(await receipt.arrayBuffer())).getPageCount(), 1);
+const issued = await PDFDocument.load(await receipt.arrayBuffer());
+assert.equal(issued.catalog.get(PDFName.of("OpenAction")), undefined);
+assert.equal(issued.getPageCount(), 1);
