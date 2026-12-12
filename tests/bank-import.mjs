@@ -41,7 +41,10 @@ const entry = ({ amount, credit, date, ref, party, text, status = "BOOK" }) =>
   "<NtryDtls><TxDtls><RltdPties><" + (credit ? "Dbtr" : "Cdtr") + "><Pty><Nm>" + party + "</Nm></Pty></" + (credit ? "Dbtr" : "Cdtr") + ">" +
   "</RltdPties><RmtInf><Ustrd>" + text + "</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>";
 // Statements of invented accounts; a file may hold several.
-const stmt = (id, list, iban) => "<Stmt><Id>" + id + "</Id><Acct><Id><IBAN>" + iban + "</IBAN></Id></Acct>" + list.map(entry).join("") + "</Stmt>";
+const stmtOf = (id, list, account) => "<Stmt><Id>" + id + "</Id><Acct><Id>" + account + "</Id></Acct>" + list.map(entry).join("") + "</Stmt>";
+const stmt = (id, list, iban) => stmtOf(id, list, "<IBAN>" + iban + "</IBAN>");
+// An account without IBAN: a number in a scheme, given by an issuer.
+const other = (number, issuer) => "<Othr><Id>" + number + "</Id><SchmeNm><Cd>BBAN</Cd></SchmeNm><Issr>" + issuer + "</Issr></Othr>";
 const camtOf = (id, ...statements) =>
   Buffer.from('<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt>' +
     "<GrpHdr><MsgId>" + id + "</MsgId><CreDtTm>2878-04-30T18:00:00</CreDtTm></GrpHdr>" + statements.join("") + "</BkToCstmrStmt></Document>");
@@ -70,6 +73,13 @@ const transferIn = camt("SYN-" + tag + "-4", [
 const twoAccounts = camtOf("SYN-" + tag + "-5",
   stmt("SYN-" + tag + "-5a", [{ amount: "1.00", date: "2878-04-04", ref: tag + "-10", party: "Sample bank", text: "Fee" }], giroIBAN),
   stmt("SYN-" + tag + "-5b", [{ amount: "2.00", date: "2878-04-04", ref: tag + "-11", party: "Sample bank", text: "Fee" }], savingsIBAN));
+// One number from two issuers is two accounts; two statements of one account are one.
+const twoIssuers = camtOf("SYN-" + tag + "-6",
+  stmtOf("SYN-" + tag + "-6a", [{ amount: "1.00", date: "2878-04-05", ref: tag + "-12", party: "Sample bank", text: "Fee" }], other("1234567", "Sample bank A")),
+  stmtOf("SYN-" + tag + "-6b", [{ amount: "2.00", date: "2878-04-05", ref: tag + "-13", party: "Sample bank", text: "Fee" }], other("1234567", "Sample bank B")));
+const twoDays = camtOf("SYN-" + tag + "-7",
+  stmtOf("SYN-" + tag + "-7a", [{ amount: "3.00", date: "2878-04-06", ref: tag + "-14", party: "Sample bank", text: "Fee" }], other("1234567", "Sample bank A")),
+  stmtOf("SYN-" + tag + "-7b", [{ amount: "4.00", date: "2878-04-07", ref: tag + "-15", party: "Sample bank", text: "Fee" }], other("1234567", "Sample bank A")));
 
 // A cashbook without accounts reads a CSV in the encoding many banks still write.
 const plainYear = await yearOf("2879-01-01", "Bank practice plain " + tag);
@@ -202,8 +212,14 @@ try {
   const sides = stored.filter((r) => r.Kind === "source-question" && r.Data.Reference === move.Target);
   assert.deepEqual(sides.map((r) => r.Data.Fields.bankAccount).sort(), [giro.Target, savings.Target].sort());
   // A file with the statements of two accounts is not read into one.
+  const several = page.getByText("The file holds statements of several accounts. Export one account per file.");
   await read(page, "two-accounts.xml", twoAccounts);
-  await page.getByText("The file holds statements of several accounts. Export one account per file.").waitFor();
+  await several.waitFor();
+  await read(page, "two-days.xml", twoDays);
+  assert.deepEqual(await shown(page), ["1", "2"]);
+  assert.equal(await several.count(), 0);
+  await read(page, "two-issuers.xml", twoIssuers);
+  await several.waitFor();
   await desk.context.close();
 
   // A bank's CSV on a phone, in Windows-1252 with its own column names.

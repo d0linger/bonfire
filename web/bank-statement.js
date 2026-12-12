@@ -165,11 +165,13 @@ export function camtLines(doc) {
     throw Error("This is no CAMT.053 bank statement.");
   // A file may hold statements of several accounts; their lines would all be
   // booked on the one account chosen, so such a file is refused. Each
-  // statement names its account in its own Acct, before its entries.
+  // statement names its account in its own Acct, before its entries: by IBAN,
+  // or by another number with its scheme and issuer, all of which count.
+  const child = (/** @type {Element | undefined} */ node, /** @type {string} */ name) => node && [...node.children].find((c) => c.localName === name);
   const accounts = new Set(
     all(doc, "Stmt").map((st) => {
-      const acct = [...st.children].find((c) => c.localName === "Acct");
-      return acct ? one(acct, "Id", "IBAN").toUpperCase() || one(acct, "Id", "Othr", "Id") : "";
+      const id = child(child(st, "Acct"), "Id");
+      return id ? all(id, "*").filter((e) => !e.children.length).map((e) => e.localName + "=" + (e.textContent || "").trim().toUpperCase()).join("|") : "";
     }),
   );
   if (accounts.size > 1) throw Error("The file holds statements of several accounts. Export one account per file.");
