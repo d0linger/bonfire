@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -63,6 +64,10 @@ type endpoint func(context.Context, http.ResponseWriter, *http.Request) (any, er
 func route(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		// Every answer names the release the server runs, so a page served
+		// from an older copy learns of the update from whichever answer comes.
+		// The name is percent-encoded: a header is read as Latin-1.
+		w.Header().Set("X-Bonfire-Release", url.PathEscape(release()))
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 		result, err := fn(r.Context(), w, r)
 		if err != nil {

@@ -241,6 +241,20 @@ try {
   await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.locator("#closing-verdict:not([data-before]):not([hidden])").waitFor();
   assert.equal(await issue.count(), 0, "the confirmed balance still misses the late fee");
+  // An answer from a newer server release offers the reload. The release name
+  // arrives percent-encoded and reads as the server writes it.
+  await page.route("**/api/**", async (request) => {
+    const answer = await request.fetch();
+    await request.fulfill({ response: answer, headers: { ...answer.headers(), "x-bonfire-release": "abc1234%20%C2%B7%202099-01-01" } });
+  });
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
+  await page.locator("#release-check").waitFor();
+  assert.equal(await page.locator("#release").textContent(), "Release abc1234 · 2099-01-01");
+  await page.unroute("**/api/**");
+  await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
+  await page.locator("#release-check").waitFor({ state: "hidden" });
+
   // Printed from the browser, the page leaves out the navigation and its
   // controls and repeats a table's header on every page, black on white.
   await page.locator('nav [data-page="Journal"]').click();

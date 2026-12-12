@@ -367,6 +367,13 @@ async function api(path, body, token = auth, signal = undefined) {
     body: body ? JSON.stringify(body) : undefined,
     signal,
   });
+  // Every answer names the release the server runs. It is taken as each answer
+  // arrives, so the last answer is the current one and none applies late.
+  const release = response.headers.get("X-Bonfire-Release");
+  if (release !== null) {
+    serverRelease = decodeURIComponent(release);
+    paintRelease();
+  }
   if (!response.ok) {
     const message = (await response.text().catch(() => response.statusText)).slice(0, 240);
     if (!offlineEnabled && response.status === 401 && logged) {
@@ -708,10 +715,6 @@ async function workspaceRequest(id, body) {
   try {
     const result = await api("online?event=" + encodeURIComponent(id), body);
     unconfirmedWrites.delete(id);
-    // Every workspace answer names the release the server runs, also after a
-    // switch or a save that draws nothing new.
-    noteRelease(result);
-    paintRelease();
     return result;
   } catch (err) {
     if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
@@ -6038,7 +6041,6 @@ function prepareView() {
 }
 async function onlineStart(user) {
   onlineUser = user;
-  noteRelease(user);
   signedOutNote = null;
   if (!offlineEnabled) {
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
@@ -6094,7 +6096,6 @@ async function onlineStart(user) {
   onlineData = chosen
     ? await api("workplace?event=" + encodeURIComponent(chosen.ID))
     : null;
-  noteRelease(onlineData);
   preferredEvent = chosen?.ID || "";
   logged = true;
 }
@@ -6103,9 +6104,6 @@ async function onlineStart(user) {
 // after an update: the page then offers a reload. Local builds name none.
 const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 let serverRelease = pageRelease;
-function noteRelease(answer) {
-  if (typeof answer?.release === "string") serverRelease = answer.release;
-}
 function paintRelease() {
   const line = document.querySelector("#release");
   line.hidden = !logged || offlineEnabled;
@@ -6566,11 +6564,6 @@ function show() {
         api,
         identity: onlineUser,
         search,
-        // System status reads the server's release; a newer one offers the reload.
-        noteRelease: (answer) => {
-          noteRelease(answer);
-          paintRelease();
-        },
       }),
     ).catch((err) => {
       if (host.isConnected)
@@ -9664,7 +9657,6 @@ document.querySelector("#workspace-picker").addEventListener("change", (e) =>
       );
       overviewPeriod = "";
       onlineData = fresh;
-      noteRelease(fresh);
       preferredEvent = fresh.event.ID;
       show();
     } catch (err) {

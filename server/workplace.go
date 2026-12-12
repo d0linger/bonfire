@@ -16,7 +16,7 @@ func (a *app) workplace(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	id := r.URL.Query().Get("event")
 	if id == "" {
-		return map[string]string{"user": user, "role": role, "release": release()}, nil
+		return map[string]string{"user": user, "role": role}, nil
 	}
 	if !idPattern.MatchString(id) {
 		return nil, fail("Invalid workspace.")
@@ -54,7 +54,7 @@ func (a *app) workplace(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"user": user, "role": role, "release": release(), "event": e, "entries": entries, "pending": pending, "conflicts": conflicts}
+	out := map[string]any{"user": user, "role": role, "event": e, "entries": entries, "pending": pending, "conflicts": conflicts}
 	profile, found, err := installationProfile(ctx, tx)
 	if err != nil {
 		return nil, err

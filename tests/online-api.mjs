@@ -727,12 +727,8 @@ assert.notEqual(issuedRows[0].Data.PDF, firstIssued.Data.PDF);
 assert.equal((await call(path, writeSession, {})).nextNumber, issuers[1].nextNumber);
 const beforeReceipt = (await send({})).last;
 const receiptPost = make("income", "Acknowledged booking", 100);
-// A receipt says only that the entry was saved, and the release the server runs.
-const receipt = await send({ Ops: [receiptPost], ReceiptOnly: true });
-assert.deepEqual(Object.keys(receipt).sort(), ["release", "saved"]);
-assert.equal(receipt.saved, true);
-assert.equal(typeof receipt.release, "string");
-assert.deepEqual(await send({ Ops: [receiptPost], ReceiptOnly: true }), receipt);
+assert.deepEqual(await send({ Ops: [receiptPost], ReceiptOnly: true }), { saved: true });
+assert.deepEqual(await send({ Ops: [receiptPost], ReceiptOnly: true }), { saved: true });
 await Promise.all([send({}), send({ Ops: [make("income", "Next booking", 100)], ReceiptOnly: true })]);
 assert.equal((await send({})).last, beforeReceipt + 2);
 await call("logout", cash, {});

@@ -392,7 +392,7 @@ function backupStatus(target, probe = false) {
   return "No successful check recorded";
 }
 
-export function mountStatus(host, { api, noteRelease = () => {} }) {
+export function mountStatus(host, { api }) {
   const root = document.createElement("div");
   root.className = "ops-admin";
   host.replaceChildren(root);
@@ -413,8 +413,6 @@ export function mountStatus(host, { api, noteRelease = () => {} }) {
         api("admin/audit?outcome=Fehlgeschlagen").catch(() => null),
       ]);
       if (token !== generation) return;
-      // A view left meanwhile does not overwrite a release a newer answer named.
-      if (root.isConnected) noteRelease(s);
       const hours = Math.floor(
         (Date.parse(s.at) - Date.parse(s.started)) / 3600000,
       );
