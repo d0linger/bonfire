@@ -20,25 +20,34 @@ try {
   $python = if ($IsWindows) { 'python' } else { 'python3' }
   # The module's own packages: ./... would also take in a Go file that an npm
   # package ships in node_modules, which CI's analysis jobs never install.
-  $packages = @(go list -f '{{.Dir}}' ./... | ForEach-Object { './' + [IO.Path]::GetRelativePath((Get-Location).Path, $_).Replace('\', '/') } |
-      Where-Object { $_ -notlike './node_modules/*' })
+  # Listed on first use inside a Go check, so a package that does not load
+  # fails the Go checks alone and the others still run.
+  $script:goPackages = $null
+  function Get-GoPackages {
+    if ($null -eq $script:goPackages) {
+      $script:goPackages = @(go list -f '{{.Dir}}' ./... | ForEach-Object { './' + [IO.Path]::GetRelativePath((Get-Location).Path, $_).Replace('\', '/') } |
+          Where-Object { $_ -notlike './node_modules/*' })
+    }
+    $script:goPackages
+  }
   $checks = [ordered]@{
     gofmt = {
       $files = gofmt -l server migrations
       if ($files) { $files; throw 'gofmt would change these files.' }
     }
-    vet = { go vet @packages }
-    staticcheck = { go run "honnef.co/go/tools/cmd/staticcheck@$($tools.staticcheck)" @packages }
+    vet = { $packages = Get-GoPackages; go vet @packages }
+    staticcheck = { $packages = Get-GoPackages; go run "honnef.co/go/tools/cmd/staticcheck@$($tools.staticcheck)" @packages }
     eslint = { npm run lint }
-    'go-test' = { go test @race -cover @packages }
+    'go-test' = { $packages = Get-GoPackages; go test @race -cover @packages }
     'node-test' = { npm test }
     layout = { node tests/layout-limits.mjs }
-    gosec = { go run "github.com/securego/gosec/v2/cmd/gosec@$($tools.gosec)" -quiet @packages }
+    gosec = { $packages = Get-GoPackages; go run "github.com/securego/gosec/v2/cmd/gosec@$($tools.gosec)" -quiet @packages }
     deadcode = {
+      $packages = Get-GoPackages
       $found = go run "golang.org/x/tools/cmd/deadcode@$($tools.deadcode)" -test @packages
       if ($found) { $found; throw 'deadcode found unreachable functions.' }
     }
-    govulncheck = { go run "golang.org/x/vuln/cmd/govulncheck@$($tools.govulncheck)" @packages }
+    govulncheck = { $packages = Get-GoPackages; go run "golang.org/x/vuln/cmd/govulncheck@$($tools.govulncheck)" @packages }
     'npm-audit' = { npm audit --package-lock-only --audit-level=high }
     gitleaks = {
       if (Get-Command gitleaks -ErrorAction SilentlyContinue) {
