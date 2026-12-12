@@ -11,17 +11,21 @@ import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
-import { admin, createUser, onlineClient } from "./local-api.mjs";
+import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
-// A fiscal year long past, so that its invoices are overdue today.
-const year = (await call("years")).find((y) => y.Starts === "1987-01-01") ||
-  (await call("years", { Name: "Reminder practice", Starts: "1987-01-01", Ends: "1987-12-31" }));
-const fair = await call("events", { Year: year.ID, Name: "Reminder fair " + tag, Starts: "1987-06-01", Ends: "1987-06-01" });
+// A fiscal year long past, so that its invoices are overdue today, and of
+// this run's own, so that the run passes again on the same stack.
+const [Y] = await unusedYears(call, 1900, 1980);
+const year = await call("years", { Name: "Reminder practice " + Y, Starts: Y + "-01-01", Ends: Y + "-12-31" });
+// A new year takes over the account mode of the one before; this one keeps no accounts.
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
+const fair = await call("events", { Year: year.ID, Name: "Reminder fair " + tag, Starts: Y + "-06-01", Ends: Y + "-06-01" });
 const path = "online?event=" + fair.ID;
-const op = (Kind, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data: { Date: "1987-02-15", ...Data } });
+const op = (Kind, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data: { Date: Y + "-02-15", ...Data } });
 const organization = op("organization", {
   Label: "Synthetic fire brigade",
   Address: "Practice lane 1\n1111 Practice town",
@@ -31,14 +35,14 @@ const sponsor = op("contact", { Label: "Synthetic sponsor " + tag, Address: "Sam
 const patron = op("contact", { Label: "Synthetic patron " + tag, Address: "Sample road 5\n1111 Sample town" });
 const wallet = op("wallet", { Label: "Practice purse" });
 // What an invoice needs: a service period and a due date.
-const invoiceFields = { service: "Banner at the fair", due: "1987-03-15" };
+const invoiceFields = { service: "Banner at the fair", due: Y + "-03-15" };
 const claim = op("sponsorship", { Label: "Practice banner", Amount: 10000, Contact: sponsor.Target, Fields: { ...invoiceFields, paymentRef: "Practice reference A" } });
-const part = op("payment", { Label: "Part payment", Amount: 4000, Method: "Bar", Reference: claim.Target, Wallet: wallet.Target, Date: "1987-03-20" });
+const part = op("payment", { Label: "Part payment", Amount: 4000, Method: "Bar", Reference: claim.Target, Wallet: wallet.Target, Date: Y + "-03-20" });
 const settled = op("sponsorship", { Label: "Settled banner", Amount: 3000, Contact: patron.Target, Fields: invoiceFields });
-const settledPay = op("payment", { Label: "Payment", Amount: 3000, Method: "Bar", Reference: settled.Target, Wallet: wallet.Target, Date: "1987-03-20" });
+const settledPay = op("payment", { Label: "Payment", Amount: 3000, Method: "Bar", Reference: settled.Target, Wallet: wallet.Target, Date: Y + "-03-20" });
 const second = op("sponsorship", { Label: "Second banner", Amount: 2500, Contact: patron.Target, Fields: invoiceFields });
 await call(path, { Ops: [organization, sponsor, patron, wallet, claim, part, settled, settledPay, second] });
-// The invoices, issued on 1 March 1987 like any original.
+// The invoices, issued on 1 March of that year like any original.
 const invoiced = {};
 for (const subject of [claim, settled, second]) {
   const number = (await call(path, {})).nextNumber;
@@ -46,8 +50,8 @@ for (const subject of [claim, settled, second]) {
     Ops: [{
       ID: randomUUID(), Kind: "original", Target: "original:" + subject.Target, Base: 0,
       Data: {
-        Label: "Issue original", Date: "1987-03-01", Number: number, Reference: subject.Target, Fields: {},
-        Note: JSON.stringify({ profile: "invoice_transfer_a4", language: "de", date: "1987-03-01" }),
+        Label: "Issue original", Date: Y + "-03-01", Number: number, Reference: subject.Target, Fields: {},
+        Note: JSON.stringify({ profile: "invoice_transfer_a4", language: "de", date: Y + "-03-01" }),
       },
     }],
   });
@@ -116,11 +120,11 @@ try {
   assert.equal(reminder.Data.Fields.series, "reminder");
   const note = JSON.parse(reminder.Data.Note);
   assert.equal(note.profile, "payment_reminder_a4");
-  assert.deepEqual([note.invoiceNumber, note.invoiceDate, note.receivedCents, note.openCents], [invoiced[claim.Target], "1987-03-01", 4000, 6000]);
+  assert.deepEqual([note.invoiceNumber, note.invoiceDate, note.receivedCents, note.openCents], [invoiced[claim.Target], Y + "-03-01", 4000, 6000]);
   assert.ok(reminder.Data.Date > "2026-01-01", "The reminder is dated the day it is sent, not by its claim: " + reminder.Data.Date);
   assert.equal(note.due, new Date(Date.parse(reminder.Data.Date + "T00:00:00Z") + 14 * 86400000).toISOString().slice(0, 10));
   const word = strFromU8(unzipSync(Buffer.from(reminder.Data.DOCX, "base64"))["word/document.xml"]).replace(/<[^>]+>/g, "");
-  for (const text of ["Zahlungserinnerung", "Rechnung Nr. " + invoiced[claim.Target] + " vom 01. März 1987", "Bereits bezahlt", "Offener Betrag", "EUR 60,00", "AT611904300234573201", "gegenstandslos", "Verwendungszweck: Practice reference A"])
+  for (const text of ["Zahlungserinnerung", "Rechnung Nr. " + invoiced[claim.Target] + " vom 01. März " + Y, "Bereits bezahlt", "Offener Betrag", "EUR 60,00", "AT611904300234573201", "gegenstandslos", "Verwendungszweck: Practice reference A"])
     assert.ok(word.includes(text), "The reminder lacks: " + text);
   assert.ok(!word.includes("Practice reference B"), "The reminder took the claim's changed reference.");
   // Listed under its own name among the originals.

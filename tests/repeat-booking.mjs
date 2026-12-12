@@ -5,13 +5,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, createUser, onlineClient } from "./local-api.mjs";
+import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
-const origin = disposableURL(), day = "2875-05-05", call = await onlineClient();
-const year = (await call("years")).find((y) => y.Starts === "2875-01-01") ||
-  (await call("years", { Name: "Repeat practice", Starts: "2875-01-01", Ends: "2875-12-31" }));
+const origin = disposableURL(), call = await onlineClient();
+// A fiscal year of this run's own, kept without accounts (a new year takes
+// over the account mode of the one before), so that the run passes again on
+// the same stack.
+const [R] = await unusedYears(call, 7000, 8000);
+const day = R + "-05-05";
+const year = await call("years", { Name: "Repeat practice " + R, Starts: R + "-01-01", Ends: R + "-12-31" });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
 const label = "Insurance " + randomUUID().slice(0, 8);
 const op = (Kind, Data) => ({ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date: day, ...Data } });
 const supplier = op("contact", { Label: "Synthetic insurer " + randomUUID().slice(0, 6) });
@@ -21,7 +26,7 @@ const first = op("expense", { Label: label, Amount: 12345, Method: "Überweisung
 const providers = ["Practice provider A " + randomUUID().slice(0, 6), "Practice provider B " + randomUUID().slice(0, 6)];
 const sales = providers.map((provider) => op("card", { Label: "Card sales", Amount: 5000, Fields: { provider } }));
 const feeA = op("fee", { Label: "Card fee A", Amount: 120, Method: "Überweisung", Fields: { provider: providers[0] } });
-const feeB = op("fee", { Label: "Card fee B", Amount: 90, Method: "Überweisung", Fields: { provider: providers[1] }, Date: "2875-05-20" });
+const feeB = op("fee", { Label: "Card fee B", Amount: 90, Method: "Überweisung", Fields: { provider: providers[1] }, Date: R + "-05-20" });
 const path = "online?event=" + ledger.ID;
 await call(path, { Ops: [supplier, first, ...sales, feeA, feeB] });
 const reader = "repeat-reader-" + randomUUID().slice(0, 8), readerPassword = randomUUID();
@@ -57,7 +62,7 @@ try {
   assert.equal(await form.locator("[name=Contact]").inputValue(), supplier.Target);
   assert.equal(await form.locator("[name=Reference]").inputValue(), "");
   assert.notEqual(await form.locator("[name=Date]").inputValue(), day);
-  await form.locator("[name=Date]").fill("2875-06-05");
+  await form.locator("[name=Date]").fill(R + "-06-05");
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await desk.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));
   const expenses = (await call(path, {})).entries.filter((r) => r.Kind === "expense" && r.Data.Label === label);
@@ -65,7 +70,7 @@ try {
   const copy = expenses.find((r) => r.ID !== first.Target);
   assert.equal(copy.Data.Amount, 12345);
   assert.equal(copy.Data.Contact, supplier.Target);
-  assert.equal(copy.Data.Date, "2875-06-05");
+  assert.equal(copy.Data.Date, R + "-06-05");
   assert.ok(!copy.Data.Reference, "The copy took over the receipt reference.");
   const original = expenses.find((r) => r.ID === first.Target);
   assert.equal(original.Revision, 1);

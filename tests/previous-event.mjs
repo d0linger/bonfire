@@ -6,25 +6,32 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
-import { admin, createUser, onlineClient } from "./local-api.mjs";
+import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
-const yearOf = async (starts, Name) =>
-  (await call("years")).find((y) => y.Starts === starts) ||
-  (await call("years", { Name, Starts: starts, Ends: starts.slice(0, 4) + "-12-31" }));
-const earlier = await yearOf("2876-01-01", "Comparison year one"), later = await yearOf("2877-01-01", "Comparison year two");
+// Two consecutive fiscal years of this run's own, kept without accounts (a new
+// year takes over the account mode of the one before), so that the run passes
+// again on the same stack.
+const [E, L] = await unusedYears(call, 4000, 5000, 2);
+const yearOf = async (starts, Name) => {
+  const year = await call("years", { Name, Starts: starts, Ends: starts.slice(0, 4) + "-12-31" });
+  const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+  await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
+  return year;
+};
+const earlier = await yearOf(E + "-01-01", "Comparison year " + E), later = await yearOf(L + "-01-01", "Comparison year " + L);
 const name = "Lantern fair " + tag;
-const source = await call("events", { Year: earlier.ID, Name: name, Starts: "2876-06-20", Ends: "2876-06-20" });
+const source = await call("events", { Year: earlier.ID, Name: name, Starts: E + "-06-20", Ends: E + "-06-20" });
 const op = (Kind, Date, Data) => ({ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date, Label: "Synthetic " + Kind, Method: "Überweisung", ...Data } });
 await call("online?event=" + source.ID, {
-  Ops: [op("income", "2876-06-20", { Amount: 10000 }), op("expense", "2876-06-20", { Amount: 3000 })],
+  Ops: [op("income", E + "-06-20", { Amount: 10000 }), op("expense", E + "-06-20", { Amount: 3000 })],
 });
 // Copied into the next fiscal year, where it takes this year's bookings.
-const copied = await call("manage", { Action: "copy", Target: name, Start: "2877-06-19", End: "2877-06-19", Year: later.ID, CopyKinds: ["wallet"] },
+const copied = await call("manage", { Action: "copy", Target: name, Start: L + "-06-19", End: L + "-06-19", Year: later.ID, CopyKinds: ["wallet"] },
   200, { "X-Bonfire-Event": source.ID });
-await call("online?event=" + copied, { Ops: [op("income", "2877-06-19", { Amount: 12000 })] });
+await call("online?event=" + copied, { Ops: [op("income", L + "-06-19", { Amount: 12000 })] });
 const reader = "comparison-reader-" + tag, readerPassword = randomUUID();
 await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: copied });
 
@@ -62,7 +69,7 @@ try {
 
   const desk = await open({ viewport: { width: 1360, height: 900 } }, later.ID, copied);
   await desk.page.locator("#event-statement.statement-compare").waitFor();
-  assert.match(await desk.page.locator(".statement-prior").innerText(), new RegExp("Last year\\s+" + name + "\\s+Comparison year one"));
+  assert.match(await desk.page.locator(".statement-prior").innerText(), new RegExp("Last year\\s+" + name + "\\s+" + earlier.Name));
   assert.deepEqual(await desk.page.locator(".statement-head").innerText().then((t) => t.split(/\s+/).filter(Boolean)), ["This", "year", "Last", "year"]);
   assert.deepEqual(await figures(line(desk.page, "Other income")), ["€ 120,00", "€ 100,00"]);
   assert.deepEqual(await figures(line(desk.page, "Direct expenses")), ["€ 0,00", "-€ 30,00"]);
