@@ -119,8 +119,9 @@ await assert.rejects(fillBackground(Buffer.from(await form.save()).toString("bas
 const scripted = await PDFDocument.create();
 scripted.addPage([419.528, 297.638]).drawRectangle({ x: 1, y: 1, width: 1, height: 1 });
 scripted.catalog.set(PDFName.of("OpenAction"), scripted.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") }));
+scripted.catalog.set(PDFName.of("Names"), scripted.context.obj({ JavaScript: { Names: [PDFString.of("x"), { S: "JavaScript", JS: PDFString.of("app.alert(2)") }] } }));
 const receipt = await fillBackground(Buffer.from(await scripted.save()).toString("base64"),
   ["1,50", "1", "Synthetic fire brigade", "Sample donor", "01.01.2000", "Sample town"]);
 const issued = await PDFDocument.load(await receipt.arrayBuffer());
-assert.equal(issued.catalog.get(PDFName.of("OpenAction")), undefined);
+for (const key of ["OpenAction", "Names", "AA"]) assert.equal(issued.catalog.get(PDFName.of(key)), undefined, key);
 assert.equal(issued.getPageCount(), 1);
