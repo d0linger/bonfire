@@ -124,6 +124,11 @@ func TestIssuedDocumentMustMatchBothArchivedFiles(t *testing.T) {
 		{"changed subject", func(v *data) { v.Reference = uuid() }},
 		{"changed issue date", func(v *data) { v.Date = "2029-08-01" }},
 		{"wrong series", func(v *data) { v.Fields = map[string]string{"series": "confirmation"} }},
+		{"reminder series for an invoice", func(v *data) { v.Fields = map[string]string{"series": "reminder"} }},
+		{"unknown series", func(v *data) { v.Fields = map[string]string{"series": "later"} }},
+		{"reminder profile in the invoice series", func(v *data) {
+			v.Note = strings.ReplaceAll(v.Note, "invoice_transfer_a4", reminderProfile)
+		}},
 		{"unknown profile", func(v *data) { v.Note = strings.ReplaceAll(v.Note, "invoice_transfer_a4", "obsolete_profile") }},
 		{"incomplete pdf", func(v *data) { v.PDF = base64.StdEncoding.EncodeToString([]byte("%PDF-1.4")) }},
 		{"invalid word encoding", func(v *data) { v.DOCX = "??" }},
@@ -140,5 +145,36 @@ func TestIssuedDocumentMustMatchBothArchivedFiles(t *testing.T) {
 				t.Fatal("mismatched document released")
 			}
 		})
+	}
+	// A payment reminder is accepted in its own series, also without donor access.
+	reminder := good
+	reminder.Note = strings.ReplaceAll(good.Note, "invoice_transfer_a4", reminderProfile)
+	reminder.Fields = map[string]string{"series": "reminder"}
+	if _, _, err := checkArchive(device{ID: cashier.ID}, reminder); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The reminder, the confirmation and the invoice of one booking each keep a key of their own.
+func TestOriginalSeriesKeepApartKeys(t *testing.T) {
+	claim := uuid()
+	keys := map[string]bool{}
+	for _, series := range []string{"", "confirmation", "reminder"} {
+		key := archiveKey(data{Reference: claim, Fields: map[string]string{"series": series}})
+		if keys[key] {
+			t.Fatalf("series %q shares the key %s", series, key)
+		}
+		keys[key] = true
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "reminder", "previous": "17"}}); got != claim+":reminder:after:17" {
+		t.Fatalf("corrected reminder key: %s", got)
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "later"}}); got != claim {
+		t.Fatalf("an unknown series named a key: %s", got)
+	}
+	for profile, series := range map[string]string{"invoice_transfer_a4": "", "payment_confirmation_a4": "confirmation", "donation_confirmation_a4": "confirmation", reminderProfile: "reminder"} {
+		if profileSeries(profile) != series {
+			t.Fatalf("%s: series %q", profile, profileSeries(profile))
+		}
 	}
 }

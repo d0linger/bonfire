@@ -23,6 +23,8 @@ export const profileID = (i) =>
     ? "payment_confirmation_a4"
     : i === 12
       ? "donation_confirmation_a4"
-      : contracts[i].id;
+      : i === 13
+        ? "payment_reminder_a4"
+        : contracts[i].id;
 // The documents that carry the brigade's logo; their templates may bring their own.
 export const logoProfiles = [0, 1, 5, 12];

@@ -87,6 +87,32 @@ test("a partly paid invoice asks for the rest, a paid one thanks", () => {
   assert.ok(!said.some((text) => text.includes("IBAN") || text.includes("Verwendungszweck")));
 });
 
+test("a payment reminder names the invoice, what came in and asks for the rest by a new date", () => {
+  const part = row("p1", "payment", { Amount: 4000, Reference: "claim" });
+  const opts = { workspaceName: "Sommerfest Probe", invoice: { number: 7, date: "2042-04-02" }, due: "2042-06-15" };
+  const spec = letterTables(13, { ...base, title: "Zahlungserinnerung" }, [organization, contact, claim, part], "claim", opts);
+  assert.equal(spec.intro, "Bei der Durchsicht unserer Unterlagen haben wir festgestellt, dass folgende Rechnung (Veranstaltung „Sommerfest Probe“) noch nicht vollständig beglichen ist:");
+  assert.deepEqual(spec.items, [["1 x", "Rechnung Nr. 7 vom 02. April 2042", "EUR 100,00"], ["", "Bereits bezahlt", "EUR -40,00"]]);
+  assert.equal(spec.total, "EUR 60,00");
+  assert.equal(spec.totalLabel, "Offener Betrag");
+  // No tax text, service period or purpose: the reminder is no new invoice.
+  assert.deepEqual(texts(spec), [
+    "Wir ersuchen Sie, den offenen Betrag von EUR 60,00 auf unser Konto zu überweisen:",
+    "Übungsfeuerwehr Musterdorf",
+    "Musterbank",
+    "IBAN: AT00 0000 0000 0000 0000",
+    "Verwendungszweck: Rechnung 7",
+    "Zahlbar bis 15. Juni 2042",
+    "Sollten Sie den Betrag inzwischen überwiesen haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.",
+  ]);
+  assert.equal(spec.purpose, "");
+  // Nothing paid yet: the invoice is open, and the table has no payment line.
+  const unpaid = letterTables(13, base, [organization, contact, claim], "claim", opts);
+  assert.match(unpaid.intro, /noch offen ist:$/);
+  assert.equal(unpaid.items.length, 1);
+  assert.equal(unpaid.total, "EUR 100,00");
+});
+
 test("a cash invoice confirms what was received", () => {
   const cash = row("cash", "payment", { Amount: 10000, Method: "Bar", Reference: "claim" });
   const full = letter(1, [organization, contact, claim, cash], "cash");

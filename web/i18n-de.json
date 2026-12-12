@@ -2509,5 +2509,18 @@
   "Oct": "Okt",
   "Nov": "Nov",
   "Dec": "Dez",
-  "Use as new booking": "Als neue Buchung übernehmen"
+  "Use as new booking": "Als neue Buchung übernehmen",
+  "A payment reminder belongs to a sponsorship.": "Eine Zahlungserinnerung gehört zu einem Sponsoring.",
+  "A withdrawn pledge gets no payment reminder.": "Eine zurückgezogene Zusage erhält keine Zahlungserinnerung.",
+  "Choose an open sponsorship invoice.": "Eine offene Sponsoringrechnung wählen.",
+  "for an open invoice": "für eine offene Rechnung",
+  "Invoice No. {}": "Rechnung Nr. {}",
+  "Issue the invoice before its payment reminder.": "Zuerst die Rechnung ausstellen, dann die Zahlungserinnerung.",
+  "Last reminder": "Letzte Erinnerung",
+  "No issued sponsorship invoice is open.": "Keine ausgestellte Sponsoringrechnung ist offen.",
+  "Open invoices older than 30 days": "Offene Rechnungen älter als 30 Tage",
+  "Payment reminder": "Zahlungserinnerung",
+  "Reminded {}": "Erinnert am {}",
+  "Still open": "Noch offen",
+  "This invoice is paid in full.": "Diese Rechnung ist vollständig bezahlt."
 }

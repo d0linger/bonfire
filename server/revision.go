@@ -8,10 +8,12 @@ import (
 	"strings"
 )
 
+// archiveKey names an original by its booking and series: the confirmation
+// and the payment reminder are numbered beside the invoice or receipt.
 func archiveKey(v data) string {
 	key := v.Reference
-	if v.Fields["series"] == "confirmation" {
-		key += ":confirmation"
+	if series := v.Fields["series"]; series == "confirmation" || series == "reminder" {
+		key += ":" + series
 	}
 	if v.Fields["previous"] != "" {
 		return key + ":after:" + v.Fields["previous"]

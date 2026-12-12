@@ -39,6 +39,7 @@ import {
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
+import { overdueClaims } from "./sponsorship.js";
 import {
   byName,
   financialLabel,
@@ -403,6 +404,32 @@ export const bookings = (rows) =>
   rows
     .filter((r) => journalTypes.has(r.Kind))
     .sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || ""));
+// Sponsorship invoices issued more than 30 days ago and still open, each with
+// the way to its payment reminder.
+function overduePanel(rows, day) {
+  const claims = overdueClaims(rows, day);
+  if (!claims.length) return "";
+  const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
+  return (
+    '<section class="overdue" aria-labelledby="overdue-title"><div class="panel-head"><h2 id="overdue-title">Open invoices older than 30 days</h2></div>' +
+    '<ul class="overdue-list">' +
+    claims
+      .map(
+        (c) =>
+          '<li><span class="overdue-who">' +
+          esc(verbatim(contact(c.claim.Data.Contact) || c.claim.Data.Label || "")) +
+          '</span><span class="overdue-what">' +
+          esc(["Invoice No. " + c.invoice.number, dat(c.invoice.date), ...(c.reminder ? ["Reminded " + dat(c.reminder.date)] : [])].join(" · ")) +
+          "</span><strong>" +
+          esc(eur(c.outstanding)) +
+          '</strong><button type="button" class="secondary" data-page="Dokumente" data-doc="reminder" data-sponsorship="' +
+          esc(c.claim.ID) +
+          '">Payment reminder</button></li>',
+      )
+      .join("") +
+    "</ul></section>"
+  );
+}
 // Income and expenses per month of the cashbook, and each event's result as
 // the event list shows it. The bars are drawn without text, so the interface
 // language reaches every label; a table that only screen readers read carries
@@ -826,8 +853,9 @@ export function overview(
   // settlement sheet's: no balance, wallets or open tasks apply to it.
   // address: the address of each section tab, as for the navigation.
   // events: the fiscal year's workspaces with the figures of the event list,
-  // for the general cashbook's chart.
-  { lead = "", sheet = false, address = noAddress, events = [] } = {},
+  // for the general cashbook's chart. remindDay: for someone who may issue
+  // originals, the day open invoices are judged overdue by.
+  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "" } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -951,6 +979,7 @@ export function overview(
     ) +
     "</div>" +
     lead +
+    (remindDay && !sheet ? overduePanel(rows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.
     (!eventMode && e.General && !sheet
       ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events)

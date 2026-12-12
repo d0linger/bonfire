@@ -2,12 +2,15 @@
 // request each choice becomes, the issued originals and the state of a template.
 // Nothing here renders a document or touches the page.
 import contracts from "./contracts.json" with { type: "json" };
+import { today } from "./domain.js";
 
-const confirmations = ["payment_confirmation_a4", "donation_confirmation_a4"];
-// The position of a template in the profile list; 11 and 12 are the two confirmations.
+// The numbered documents without a template of their own on the Templates page.
+const hidden = ["payment_confirmation_a4", "donation_confirmation_a4", "payment_reminder_a4"];
+// The position of a template in the profile list; 11 and 12 are the two
+// confirmations and 13 the payment reminder.
 export const profileIndex = (reference) => {
-  const confirmation = confirmations.indexOf(reference);
-  return confirmation < 0 ? contracts.findIndex((c) => c.id === reference) : 11 + confirmation;
+  const extra = hidden.indexOf(reference);
+  return extra < 0 ? contracts.findIndex((c) => c.id === reference) : 11 + extra;
 };
 
 // One entry per document on the page. The two invoice templates are one
@@ -15,6 +18,7 @@ export const profileIndex = (reference) => {
 export const documentKinds = [
   { id: "invoice", group: "Invoices and receipts", name: "Sponsorship invoice", hint: "A4 · with receipt number", original: true },
   { id: "receipt", group: "Invoices and receipts", name: "Donation receipt", hint: "A4 or A6 · with receipt number", profile: 2, original: true },
+  { id: "reminder", group: "Invoices and receipts", name: "Payment reminder", hint: "A4 · for an open invoice", profile: 13, original: true },
   { id: "letter", group: "Invoices and receipts", name: "Thank-you letter", hint: "A4 · one or several", profile: 6 },
   { id: "drinks", group: "Prices", name: "Drinks price cards", hint: "3 cards per page", profile: 3 },
   { id: "food", group: "Prices", name: "Food price cards", hint: "7 cards per page", profile: 4 },
@@ -37,7 +41,7 @@ export const receiptForm = (rows, donation) => {
   const issued = rows
     .filter((r) => r.Kind === "original" && r.Data.Reference === donation && Number.isSafeInteger(r.Data.Number))
     .sort((a, b) => b.Data.Number - a.Data.Number)[0];
-  if (issued) return isConfirmation(issued) ? "letter" : "lfk";
+  if (issued) return seriesOf(issued) === "confirmation" ? "letter" : "lfk";
   return addressedDonor(rows, donation) ? "letter" : "lfk";
 };
 export const documentKind = (id) => documentKinds.find((kind) => kind.id === id) || documentKinds[0];
@@ -74,6 +78,11 @@ export function documentRequest(id, values, rows) {
       request.subject = sponsorship;
     }
   }
+  // A reminder is about the sponsorship, and is dated the day it is sent.
+  if (kind.id === "reminder") {
+    request.subject = known(values.sponsorship, ["sponsorship"]);
+    request.date = today();
+  }
   if (kind.id === "receipt") {
     request.subject = known(values.donation, ["donation"]);
     // The A4 letter thanks the donor as the brigade's own template does and
@@ -106,8 +115,18 @@ const originalNames = {
   2: "Donation receipt",
   11: "Payment confirmation",
   12: "Donation confirmation",
+  13: "Payment reminder",
 };
-const isConfirmation = (row) => row.Data.Fields?.series === "confirmation";
+// The number series a profile issues into, kept apart in the original's key:
+// the confirmations and the payment reminder each beside the invoice or receipt.
+export const seriesForProfile = (index) =>
+  index === 11 || index === 12 ? "confirmation" : index === 13 ? "reminder" : "";
+// The number series an original belongs to beside its booking's invoice or
+// receipt: "confirmation", "reminder", or "" for the invoice or receipt itself.
+const seriesOf = (row) => {
+  const series = row.Data.Fields?.series;
+  return series === "confirmation" || series === "reminder" ? series : "";
+};
 // What the archived document itself says, where its details can be read: the
 // booking may have been changed since the original was issued.
 function archivedDetails(note, profile) {
@@ -118,6 +137,7 @@ function archivedDetails(note, profile) {
     2: context["donation.amount_cents"],
     11: note.receivedCents,
     12: note.receivedCents,
+    13: note.openCents,
   }[profile];
   const donor = [context["donor.given_name"], context["donor.family_name"]].filter(Boolean).join(" ");
   return {
@@ -133,7 +153,7 @@ export function issuedOriginals(rows) {
   const byID = new Map(rows.map((r) => [r.ID, r]));
   const originals = rows.filter((r) => r.Kind === "original" && Number.isSafeInteger(r.Data.Number));
   // The correction that replaced an original, by booking, series and the number it names.
-  const series = (row, number) => row.Data.Reference + "\n" + isConfirmation(row) + "\n" + number;
+  const series = (row, number) => row.Data.Reference + "\n" + seriesOf(row) + "\n" + number;
   const successors = new Map();
   for (const row of originals) {
     const key = series(row, Number(row.Data.Fields?.previous));
@@ -153,9 +173,12 @@ export function issuedOriginals(rows) {
       note = note && typeof note === "object" ? note : {};
       let profile = profileIndex(note.profile);
       if (profile < 0)
-        profile = isConfirmation(row)
-          ? subject?.Kind === "donation" ? 12 : 11
-          : ({ sponsorship: 0, payment: 1, donation: 2 })[subject?.Kind] ?? -1;
+        profile =
+          seriesOf(row) === "confirmation"
+            ? subject?.Kind === "donation" ? 12 : 11
+            : seriesOf(row) === "reminder"
+              ? 13
+              : ({ sponsorship: 0, payment: 1, donation: 2 })[subject?.Kind] ?? -1;
       const archived = archivedDetails(note, profile);
       const previous = Number(row.Data.Fields?.previous) || null;
       const successor = successors.get(series(row, row.Data.Number));
@@ -172,17 +195,18 @@ export function issuedOriginals(rows) {
         previous,
         reason: previous ? row.Data.Fields?.reason || "" : "",
         replacedBy: successor?.Data.Number ?? null,
-        confirmation: isConfirmation(row),
+        series: seriesOf(row),
+        confirmation: seriesOf(row) === "confirmation",
       };
     })
     .sort((a, b) => b.number - a.number);
 }
-// The original in force for a booking: the one of its series that no correction has replaced.
-export const currentOriginal = (rows, subject, confirmation = false) => {
-  const series = issuedOriginals(rows).filter(
-    (item) => item.subject === subject && item.confirmation === confirmation,
-  );
-  return series.find((item) => item.replacedBy === null) || series[0] || null;
+// The original in force for a booking: the one of its series that no
+// correction has replaced. The series is named, or true for the confirmation.
+export const currentOriginal = (rows, subject, series = "") => {
+  const wanted = series === true ? "confirmation" : series || "";
+  const issued = issuedOriginals(rows).filter((item) => item.subject === subject && item.series === wanted);
+  return issued.find((item) => item.replacedBy === null) || issued[0] || null;
 };
 
 // Where a template stands: unchanged, approved in a version, or with a draft

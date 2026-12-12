@@ -2841,6 +2841,50 @@ body.auth-screen .auth-card {
     grid-row: 2;
   }
 }
+/* ---------- Overdue invoices ---------- */
+.overdue-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.overdue-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-md);
+}
+.overdue-list li:first-child {
+  border-top: 0;
+}
+.overdue-who {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.overdue-what {
+  color: var(--muted);
+}
+.overdue-list strong {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 600px) {
+  .overdue-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .overdue-what {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .overdue-list button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
 /* Read by screen readers, not shown. */
 .visually-hidden {
   position: absolute;

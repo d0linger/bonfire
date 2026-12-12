@@ -38,10 +38,11 @@ test("the page offers every template once, the two invoices as one document", ()
   assert.deepEqual(documentGroups, templateGroups.map(([group]) => group));
   const templates = contracts.map((_, i) => i);
   assert.deepEqual(templateGroups.flatMap(([, members]) => members).sort((a, b) => a - b), templates);
-  const offered = documentKinds.map((kind) => kind.profile).filter((profile) => profile !== undefined);
+  // The payment reminder (13) has no template on the Templates page, like the confirmations.
+  const offered = documentKinds.map((kind) => kind.profile).filter((profile) => profile !== undefined && profile < 11);
   assert.deepEqual([...offered, 0, 1].sort((a, b) => a - b), templates);
   assert.equal(new Set(documentKinds.map((kind) => kind.id)).size, documentKinds.length);
-  assert.deepEqual(documentKinds.filter((kind) => kind.original).map((kind) => kind.id), ["invoice", "receipt"]);
+  assert.deepEqual(documentKinds.filter((kind) => kind.original).map((kind) => kind.id), ["invoice", "receipt", "reminder"]);
   assert.equal(documentKind("unknown"), documentKinds[0]);
 });
 
@@ -50,6 +51,7 @@ test("a template is found by its reference, the confirmations after the eleven",
   assert.equal(contracts.length, 11);
   assert.equal(profileIndex("payment_confirmation_a4"), 11);
   assert.equal(profileIndex("donation_confirmation_a4"), 12);
+  assert.equal(profileIndex("payment_reminder_a4"), 13);
   assert.equal(profileIndex("unknown"), -1);
 });
 
@@ -228,4 +230,42 @@ test("the sample bookings give every template something to show", () => {
   const prices = samplePrices(day);
   for (const category of ["Getränk", "Essen"])
     assert.ok(prices.some((r) => r.Data.Category === category && r.Data.Status === "Freigegeben"));
+});
+
+test("a reminder is offered for an issued invoice still open, and shown overdue after 30 days", async () => {
+  const { overdueClaims, remindableClaims } = await import("../web/sponsorship.js");
+  const at = (ID, Kind, Date, Data) => ({ ID, Kind, Data: { Date, ...Data } });
+  const original = (ID, Reference, Number, Date, series) =>
+    at(ID, "original", Date, { Reference, Number, Note: "{}", Fields: series ? { series } : {} });
+  const rows = [
+    at("open", "sponsorship", "2042-01-10", { Amount: 10000 }),
+    at("part", "payment", "2042-02-01", { Amount: 4000, Reference: "open" }),
+    original("o-open", "open", 5, "2042-01-12"),
+    at("paid", "sponsorship", "2042-01-10", { Amount: 5000 }),
+    at("paid-in", "payment", "2042-01-20", { Amount: 5000, Reference: "paid" }),
+    original("o-paid", "paid", 6, "2042-01-12"),
+    at("never", "sponsorship", "2042-01-10", { Amount: 3000 }),
+    at("withdrawn", "sponsorship", "2042-01-10", { Amount: 3000, Fields: { pledge: "Zurückgezogen" } }),
+    original("o-withdrawn", "withdrawn", 7, "2042-01-12"),
+    at("recent", "sponsorship", "2042-03-01", { Amount: 2000 }),
+    original("o-recent", "recent", 8, "2042-03-01"),
+  ];
+  const open = remindableClaims(rows);
+  assert.deepEqual(open.map((c) => [c.claim.ID, c.outstanding, c.invoice.number]), [["open", 6000, 5], ["recent", 2000, 8]]);
+  assert.deepEqual(overdueClaims(rows, "2042-03-10").map((c) => c.claim.ID), ["open"]);
+  // A reminder within the last 30 days holds the invoice back until they pass.
+  const reminded = [...rows, original("r-open", "open", 9, "2042-03-01", "reminder")];
+  assert.equal(remindableClaims(reminded)[0].reminder.number, 9);
+  assert.equal(currentOriginal(reminded, "open").number, 5);
+  assert.deepEqual(overdueClaims(reminded, "2042-03-10"), []);
+  assert.deepEqual(overdueClaims(reminded, "2042-03-31").map((c) => c.claim.ID), []);
+  assert.deepEqual(overdueClaims(reminded, "2042-04-01").map((c) => c.claim.ID), ["open", "recent"]);
+  // The reminder lists as its own document with the amount open when it was written.
+  const letter = original("r-open", "open", 9, "2042-03-01", "reminder");
+  letter.Data.Note = JSON.stringify({ profile: "payment_reminder_a4", openCents: 6000 });
+  const listed = issuedOriginals([...rows, letter]);
+  const item = listed.find((i) => i.number === 9);
+  assert.deepEqual([item.profile, item.name, item.amount, item.series], [13, "Payment reminder", 6000, "reminder"]);
+  assert.deepEqual(documentRequest("reminder", { sponsorship: "open" }, rows).subject, "open");
+  assert.match(documentRequest("reminder", { sponsorship: "open" }, rows).date, /^\d{4}-\d{2}-\d{2}$/);
 });

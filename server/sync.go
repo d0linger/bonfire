@@ -438,6 +438,10 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 				}
 			}
 		}
+		// A reminder asks for the open amount of a sponsorship invoice.
+		if v.Fields["series"] == "reminder" && subjectKind != "sponsorship" {
+			return "", fail("A payment reminder belongs to a sponsorship.")
+		}
 		if v.Fields["series"] == "confirmation" {
 			var snap struct {
 				Profile       string

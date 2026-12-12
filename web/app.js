@@ -50,7 +50,7 @@ import {
   outgoing,
   trendEvents,
 } from "./workplace.js";
-import { sponsorshipStatus } from "./sponsorship.js";
+import { remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
@@ -102,6 +102,7 @@ import {
   receiptForm,
   cashPayments,
   currentOriginal,
+  seriesForProfile,
   documentGroups,
   documentKind,
   documentKinds,
@@ -3892,6 +3893,25 @@ function documentFields(kind) {
       (paidIn ? documentDateField(paidIn) : "")
     );
   }
+  // A reminder is for an invoice that was issued and is not paid in full.
+  if (kind.id === "reminder") {
+    const open = remindableClaims(list);
+    if (!open.length) return note("No issued sponsorship invoice is open.");
+    const options = captioned(open.map((c) => c.claim)),
+      chosen = open.find((c) => c.claim.ID === values.sponsorship) || open[0];
+    return (
+      documentSelect("sponsorship", "Sponsorship", options, true) +
+      note(
+        esc([
+          "Invoice No. " + chosen.invoice.number,
+          dat(chosen.invoice.date),
+          "Still open",
+          eur(chosen.outstanding),
+          ...(chosen.reminder ? ["Last reminder", dat(chosen.reminder.date)] : []),
+        ].join(" · ")),
+      )
+    );
+  }
   if (kind.id === "receipt") {
     const gifts = of("donation");
     if (!gifts.length) return missing("No donation is recorded in this workspace yet.", book, "donation", "Record donation");
@@ -4048,7 +4068,7 @@ function documentActions(kind, request) {
       "</div>"
     );
   const issued =
-    kind.original && request.subject ? currentOriginal(rows(), request.subject, request.profile >= 11) : null;
+    kind.original && request.subject ? currentOriginal(rows(), request.subject, seriesForProfile(request.profile)) : null;
   if (issued)
     return (
       '<div class="doc-issued"><p>Original no. ' +
@@ -4116,7 +4136,7 @@ function originalButtons(item) {
   return (
     file("PDF", "PDF") +
     file("DOCX", "Word") +
-    (allowed && writableWorkspace() && item.replacedBy === null && [0, 1, 2, 11, 12].includes(item.profile)
+    (allowed && writableWorkspace() && item.replacedBy === null && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
@@ -4242,7 +4262,7 @@ async function refreshProof() {
       status.textContent = "Loading…";
       note.hidden = true;
       article.querySelector("#doc-actions .doc-note")?.remove();
-      issued = kind.original ? currentOriginal(rows(), request.subject, request.profile >= 11) : null;
+      issued = kind.original ? currentOriginal(rows(), request.subject, seriesForProfile(request.profile)) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
       if (issued && !issued.row.Data.DOCX)
@@ -4344,18 +4364,18 @@ async function exportDocument(vals, workspace = "") {
       );
     if (vals.version === "draft")
       throw Error("Originals require an approved version.");
-    if (![0, 1, 2, 11, 12].includes(i) || !vals.subject)
+    if (![0, 1, 2, 11, 12, 13].includes(i) || !vals.subject)
       throw Error(
         "Select an invoice or donation with a linked transaction before issuing an original.",
       );
     const old = rows().find(
       (r) =>
         r.ID ===
-        "original:" + vals.subject + (i >= 11 ? ":confirmation" : ""),
+        "original:" + vals.subject + (seriesForProfile(i) ? ":" + seriesForProfile(i) : ""),
     );
     if (vals.format === "Korrektur") {
       // The original in force is the one no correction replaced, whatever its number.
-      const inForce = currentOriginal(rows(), vals.subject, i >= 11);
+      const inForce = currentOriginal(rows(), vals.subject, seriesForProfile(i));
       if (!old || !inForce || (vals.revisionReason || "").trim().length < 3)
         throw Error(
           "Select an issued original and enter a reason for the correction.",
@@ -4373,9 +4393,9 @@ async function exportDocument(vals, workspace = "") {
       throw Error("Issuing permission or reserved numbers are missing.");
     if (!offlineEnabled) {
       const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
-      if (i >= 11) fields.series = "confirmation";
+      if (seriesForProfile(i)) fields.series = seriesForProfile(i);
       const target = "original:" + vals.subject +
-        (i >= 11 ? ":confirmation" : "") + (previous ? ":after:" + previous : "");
+        (seriesForProfile(i) ? ":" + seriesForProfile(i) : "") + (previous ? ":after:" + previous : "");
       const number = s.nextNumber;
       await commit({
         ...s,
@@ -4443,7 +4463,7 @@ async function exportDocument(vals, workspace = "") {
       DOCX: await b64(blobs.docx),
       Note: JSON.stringify(snap),
     };
-    if (i >= 11) d.Fields.series = "confirmation";
+    if (seriesForProfile(i)) d.Fields.series = seriesForProfile(i);
     next.ops.push({
       LocalTime: new Date().toISOString(),
       ID: crypto.randomUUID(),
@@ -4451,7 +4471,7 @@ async function exportDocument(vals, workspace = "") {
       Target:
         "original:" +
         vals.subject +
-        (i >= 11 ? ":confirmation" : "") +
+        (seriesForProfile(i) ? ":" + seriesForProfile(i) : "") +
         (previous ? ":after:" + previous : ""),
       Base: 0,
       Kind: "original",
@@ -4499,7 +4519,7 @@ async function openRecordDocument(trigger) {
     row = rows().find((r) => r.ID === id);
   }
   const i = { sponsorship: 0, payment: 11, donation: 12 }[row.Kind];
-  const existing = currentOriginal(rows(), id, i >= 11)?.row;
+  const existing = currentOriginal(rows(), id, seriesForProfile(i))?.row;
   if (existing) {
     const key = esc(existing.ID);
     openEditor(
@@ -6775,6 +6795,7 @@ function show() {
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
+            remindDay: !offlineEnabled && writableWorkspace() && page === "Übersicht" ? today() : "",
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
@@ -8077,7 +8098,7 @@ async function submit(f) {
       if (f.dataset.event !== s.event.ID) throw Error("The selected workspace has changed.");
       const request = { subject: vals.subject, profile: Number(vals.profile) };
       const unlocked = await refreshForOriginal(request.profile);
-      if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
+      if (currentOriginal(rows(), request.subject, seriesForProfile(request.profile))) {
         const issuedElsewhere = "An original has been issued for this booking in the meantime.";
         show();
         // The dialog turns into the one of the archived original, as opening it again would show it.
@@ -8740,7 +8761,11 @@ document.addEventListener("click", (e) => {
         await selectFiscalWorkspace(selectedYear);
       }
       // A button may name the document the documents page opens on.
-      if (b.dataset.doc && s && target === "Dokumente") chosenDocument().doc = b.dataset.doc;
+      if (b.dataset.doc && s && target === "Dokumente") {
+        chosenDocument().doc = b.dataset.doc;
+        // An overdue invoice opens its reminder.
+        if (b.dataset.sponsorship) chosenDocument().values.sponsorship = b.dataset.sponsorship;
+      }
       // Choosing the page already open starts it again from the top.
       const again = sidebar && target === page;
       rememberBookingList();
@@ -9213,7 +9238,7 @@ document.addEventListener("click", (e) => {
         if (original) {
           const pressedFor = JSON.stringify(request);
           const unlocked = await refreshForOriginal(request.profile);
-          if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
+          if (currentOriginal(rows(), request.subject, seriesForProfile(request.profile))) {
             show();
             focusDocumentAction();
             throw Error("An original has been issued for this booking in the meantime.");
@@ -9275,7 +9300,7 @@ document.addEventListener("click", (e) => {
           item.name + " · No. " + item.number + (item.recipient ? " · " + verbatim(item.recipient) : ""),
           async (reason) => {
             await refreshForOriginal(item.profile);
-            if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number) {
+            if (currentOriginal(rows(), item.subject, item.series)?.number !== item.number) {
               show();
               throw Error("This original has been replaced in the meantime. Check the list of originals.");
             }

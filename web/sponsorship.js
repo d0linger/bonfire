@@ -1,3 +1,5 @@
+import { currentOriginal } from "./documents.js";
+
 export function sponsorshipStatus(rows) {
   const byID = new Map(rows.map((r) => [r.ID, r]));
   const claims = new Map(
@@ -41,4 +43,22 @@ export function sponsorshipStatus(rows) {
     outstanding: claim.claim.Data.Amount - claim.paid,
     originals: claim.originals.sort((a, b) => a.number - b.number),
   }));
+}
+
+// The claims a payment reminder can be written for: an invoice issued, money
+// still open and a pledge not withdrawn, with the invoice in force and the
+// latest reminder.
+export function remindableClaims(rows) {
+  return sponsorshipStatus(rows)
+    .filter((c) => c.outstanding > 0 && c.pledge !== "Zurückgezogen")
+    .map((c) => ({ ...c, invoice: currentOriginal(rows, c.claim.ID), reminder: currentOriginal(rows, c.claim.ID, "reminder") }))
+    .filter((c) => c.invoice);
+}
+// Open invoices issued more than the given days before the day, oldest first;
+// one reminded within those days waits until they have passed again.
+export function overdueClaims(rows, day, days = 30) {
+  const before = new Date(Date.parse(day + "T00:00:00Z") - days * 86400000).toISOString().slice(0, 10);
+  return remindableClaims(rows)
+    .filter((c) => c.invoice.date < before && (!c.reminder || c.reminder.date < before))
+    .sort((a, b) => a.invoice.date.localeCompare(b.invoice.date) || a.invoice.number - b.invoice.number);
 }

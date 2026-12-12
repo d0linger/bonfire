@@ -34,7 +34,12 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 		selected.Language = "de"
 	}
 	if selected.Date == "" {
-		day, err := defaultOriginalDate(ctx, tx, d, subject.Date)
+		booked := subject.Date
+		// A payment reminder is dated the day it is sent, not by its claim.
+		if selected.Profile == reminderProfile {
+			booked = ""
+		}
+		day, err := defaultOriginalDate(ctx, tx, d, booked)
 		if err != nil {
 			return data{}, err
 		}
@@ -94,7 +99,12 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 		  OR (kind='payment' AND data->>'Reference' IN ($2,$3)))
 		UNION ALL (`+latestProfile+`)
 		UNION ALL SELECT id,'contact',device::text,revision,data FROM directory WHERE id IN ($6,$7)
-		ORDER BY id`, d.Event, requested.Reference, parent, subject.Wallet, selected.Profile, subject.Contact, parentContact)
+		-- A reminder names its invoice: the invoice originals' number and date,
+		-- without their files and snapshot.
+		UNION ALL SELECT id,kind,device::text,revision,data-'PDF'-'DOCX'-'Note' FROM entries
+		WHERE event=$1 AND kind='original' AND $8 AND data->>'Reference'=$2
+		ORDER BY id`, d.Event, requested.Reference, parent, subject.Wallet, selected.Profile, subject.Contact, parentContact,
+		selected.Profile == reminderProfile)
 	if err != nil {
 		return data{}, err
 	}

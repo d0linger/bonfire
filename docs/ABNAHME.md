@@ -20,6 +20,8 @@ Online sind die Einträge der Seitenleiste, der Leiste am Handy und der Bereichs
 
 `tests/overview-chart.mjs` prüft auf der Übersicht des allgemeinen Kassenbuchs die Einnahmen und Ausgaben je Monat des Geschäftsjahrs. Die Monate ergeben zusammen die Kacheln Einnahmen und Ausgaben; eine Tabelle für Screenreader trägt dieselben Werte. Daneben stehen die Ergebnisse der Veranstaltungen, gerechnet wie in der Veranstaltungsliste. Ein Berichtszeitraum beschränkt das Diagramm auf seine Monate und lässt die Veranstaltungen weg. Bei 390 und 1360 Pixeln, hell und dunkel, bleibt das Diagramm ohne waagrechtes Scrollen und besteht die axe-Prüfung.
 
+`tests/payment-reminder.mjs` prüft die Zahlungserinnerung. Die Übersicht einer Veranstaltung listet offene Sponsoringrechnungen, die älter als 30 Tage sind, und führt zur Zahlungserinnerung der gewählten Rechnung. Diese wird als Original mit eigener Belegnummer ausgestellt. Sie nennt die Rechnung mit Nummer und Datum, das bereits Bezahlte, den offenen Betrag und ein neues Zahlungsziel nach 14 Tagen; die Rechnung selbst bleibt gültig. Eine bezahlte Rechnung erscheint nicht, eine erinnerte erst nach weiteren 30 Tagen wieder. Bei 390 Pixeln passt die Liste ohne waagrechtes Scrollen, und ein Konto mit Leserecht sieht sie nicht.
+
 `tests/repeat-booking.mjs` prüft „Als neue Buchung übernehmen“ in den Buchungsdetails am Rechner und am Telefon. Das Formular übernimmt Text, Betrag, Zahlungsart, Kategorie und Kontakt, nicht aber Datum und Belegnummer. Gespeichert entsteht eine zweite Buchung, und die erste bleibt unverändert. Ein Konto mit Leserecht sieht die Aktion nicht.
 
 ## Veranstaltungen bereinigen
