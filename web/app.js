@@ -348,6 +348,11 @@ if (!offlineEnabled && navigator.serviceWorker)
     .getRegistration()
     .then((registration) => registration?.update())
     .catch(() => {});
+// The release this page's script was built from, and the one the server runs.
+// They differ when an old copy of the page was served, as by a caching proxy
+// after an update: the page then offers a reload. Local builds name none.
+const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
+let serverRelease = pageRelease;
 async function api(path, body, token = auth, signal = undefined) {
   const headers = { "Content-Type": "application/json" };
   if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
@@ -371,7 +376,11 @@ async function api(path, body, token = auth, signal = undefined) {
   // arrives, so the last answer is the current one and none applies late.
   const release = response.headers.get("X-Bonfire-Release");
   if (release !== null) {
-    serverRelease = decodeURIComponent(release);
+    try {
+      serverRelease = decodeURIComponent(release);
+    } catch {
+      serverRelease = release;
+    }
     paintRelease();
   }
   if (!response.ok) {
@@ -6099,13 +6108,9 @@ async function onlineStart(user) {
   preferredEvent = chosen?.ID || "";
   logged = true;
 }
-// The release this page's script was built from, and the one the server runs.
-// They differ when an old copy of the page was served, as by a caching proxy
-// after an update: the page then offers a reload. Local builds name none.
-const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
-let serverRelease = pageRelease;
 function paintRelease() {
   const line = document.querySelector("#release");
+  if (!line) return;
   line.hidden = !logged || offlineEnabled;
   line.textContent = serverRelease ? "Release " + serverRelease : "Local build";
   document.querySelector("#release-check").hidden = !logged || offlineEnabled || serverRelease === pageRelease;
