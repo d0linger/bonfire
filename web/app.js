@@ -9820,9 +9820,11 @@ async function runGlobalSearch(form) {
 function openSearchHit(h) {
   action(async () => {
     const year = h.Year || legacyGroup;
-    // A workspace created since this page loaded its lists, as in another
-    // tab, is looked up again before it is opened.
-    if (h.Event && !allSpaces.some((e) => e.ID === h.Event)) allSpaces = await api("events");
+    // A workspace created since this page loaded its lists, or moved into
+    // another fiscal year, as in another tab, is looked up again before it
+    // is opened.
+    const cached = allSpaces.find((e) => e.ID === h.Event);
+    if (h.Event && (!cached || (cached.Year || "") !== (h.Year || ""))) allSpaces = await api("events");
     if (h.Year && !years.some((y) => y.ID === h.Year)) years = await api("years");
     if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear)) await selectFiscalWorkspace(year, h.Event);
     closeEditor();
