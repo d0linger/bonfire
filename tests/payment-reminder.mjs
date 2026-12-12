@@ -32,7 +32,7 @@ const patron = op("contact", { Label: "Synthetic patron " + tag, Address: "Sampl
 const wallet = op("wallet", { Label: "Practice purse" });
 // What an invoice needs: a service period and a due date.
 const invoiceFields = { service: "Banner at the fair", due: "1987-03-15" };
-const claim = op("sponsorship", { Label: "Practice banner", Amount: 10000, Contact: sponsor.Target, Fields: invoiceFields });
+const claim = op("sponsorship", { Label: "Practice banner", Amount: 10000, Contact: sponsor.Target, Fields: { ...invoiceFields, paymentRef: "Practice reference A" } });
 const part = op("payment", { Label: "Part payment", Amount: 4000, Method: "Bar", Reference: claim.Target, Wallet: wallet.Target, Date: "1987-03-20" });
 const settled = op("sponsorship", { Label: "Settled banner", Amount: 3000, Contact: patron.Target, Fields: invoiceFields });
 const settledPay = op("payment", { Label: "Payment", Amount: 3000, Method: "Bar", Reference: settled.Target, Wallet: wallet.Target, Date: "1987-03-20" });
@@ -53,6 +53,9 @@ for (const subject of [claim, settled, second]) {
   });
   invoiced[subject.Target] = number;
 }
+// The claim's reference changes after its invoice: the reminder repeats the
+// reference the invoice printed.
+await call(path, { Ops: [{ ...claim, ID: randomUUID(), Base: 1, Data: { ...claim.Data, Fields: { ...claim.Data.Fields, paymentRef: "Practice reference B" }, Note: "Reference changed after the invoice" } }] });
 
 const reader = "reminder-reader-" + randomUUID().slice(0, 8), readerPassword = randomUUID();
 await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: fair.ID });
@@ -117,8 +120,9 @@ try {
   assert.ok(reminder.Data.Date > "2026-01-01", "The reminder is dated the day it is sent, not by its claim: " + reminder.Data.Date);
   assert.equal(note.due, new Date(Date.parse(reminder.Data.Date + "T00:00:00Z") + 14 * 86400000).toISOString().slice(0, 10));
   const word = strFromU8(unzipSync(Buffer.from(reminder.Data.DOCX, "base64"))["word/document.xml"]).replace(/<[^>]+>/g, "");
-  for (const text of ["Zahlungserinnerung", "Rechnung Nr. " + invoiced[claim.Target] + " vom 01. März 1987", "Bereits bezahlt", "Offener Betrag", "EUR 60,00", "AT611904300234573201", "gegenstandslos"])
+  for (const text of ["Zahlungserinnerung", "Rechnung Nr. " + invoiced[claim.Target] + " vom 01. März 1987", "Bereits bezahlt", "Offener Betrag", "EUR 60,00", "AT611904300234573201", "gegenstandslos", "Verwendungszweck: Practice reference A"])
     assert.ok(word.includes(text), "The reminder lacks: " + text);
+  assert.ok(!word.includes("Practice reference B"), "The reminder took the claim's changed reference.");
   // Listed under its own name among the originals.
   await desk.page.locator(".originals tbody tr").filter({ hasText: "Payment reminder" }).filter({ hasText: String(reminderNumber) }).waitFor();
 

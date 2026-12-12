@@ -859,6 +859,9 @@ export function overview(
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
+  // Whether an invoice is still open depends on every payment, also those
+  // after the reporting period: the overdue list reads the whole workspace.
+  const workspaceRows = rows;
   if (period)
     rows = rows.filter(
       (r) =>
@@ -979,7 +982,7 @@ export function overview(
     ) +
     "</div>" +
     lead +
-    (remindDay && !sheet ? overduePanel(rows, remindDay) : "") +
+    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.
     (!eventMode && e.General && !sheet
       ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events)

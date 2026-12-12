@@ -127,8 +127,11 @@ export function csvLines(rows, map) {
     const where = " in line " + (i + 2);
     try {
       const credit = cell(r, map.credit), debit = cell(r, map.debit);
+      // A bank may write 0,00 in the column of the other direction: the line
+      // is what came in less what went out.
+      const side = (/** @type {string} */ text) => (text ? Math.abs(statementCents(text)) : 0);
       const cents =
-        map.amount >= 0 ? statementCents(cell(r, map.amount)) : credit ? Math.abs(statementCents(credit)) : -Math.abs(statementCents(debit));
+        map.amount >= 0 ? statementCents(cell(r, map.amount)) : credit || debit ? side(credit) - side(debit) : statementCents("");
       return {
         n: i + 1,
         date: statementDate(cell(r, map.date)),
@@ -278,16 +281,23 @@ export function statementText(bytes) {
  * A statement file's lines. A CSV without readable column names, or with a
  * mapping that is not complete, gives its header and no lines yet.
  * @param {Uint8Array} bytes @param {string} name @param {Mapping | null} [mapping]
- * @returns {{ lines: StatementLine[] | null, header: string[] | null, mapping: Mapping | null }}
+ * @returns {{ lines: StatementLine[] | null, header: string[] | null, mapping: Mapping | null, error: string }}
  */
 export function readStatement(bytes, name, mapping = null) {
   const text = statementText(bytes);
-  if (/\.xml$/i.test(name) || /^\s*</.test(text)) return { lines: camtLines(camtDocument(text)), header: null, mapping: null };
+  if (/\.xml$/i.test(name) || /^\s*</.test(text)) return { lines: camtLines(camtDocument(text)), header: null, mapping: null, error: "" };
   const rows = csvRows(text).filter((r) => r.some((cell) => cell.trim()));
   if (rows.length - 1 > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
   const header = rows[0] || [];
   const map = mapping || guessMapping(header);
-  return { lines: readableMapping(map) ? csvLines(rows, map) : null, header, mapping: map };
+  if (!readableMapping(map)) return { lines: null, header, mapping: map, error: "" };
+  // A column that does not read, guessed or chosen, keeps the file and its
+  // columns, so that other columns can be chosen.
+  try {
+    return { lines: csvLines(rows, map), header, mapping: map, error: "" };
+  } catch (err) {
+    return { lines: null, header, mapping: map, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /**
@@ -308,14 +318,17 @@ export function clipBytes(text, bytes) {
  * Each line's mark across statements: the bank's own reference, or else its
  * date, amount, texts and how often the same line came before it in the
  * file, so that a later statement covering the same days marks it alike.
- * @param {StatementLine[]} lines @returns {Promise<string[]>}
+ * Where the cashbook keeps accounts, the account is part of the mark: the
+ * same transfer on two accounts is two lines.
+ * @param {StatementLine[]} lines @param {string} [account] @returns {Promise<string[]>}
  */
-export async function lineMarks(lines) {
+export async function lineMarks(lines, account = "") {
   const seen = new Map();
   return Promise.all(
     lines.map(async (l) => {
-      if (l.bankRef) return "ref:" + l.bankRef;
-      const plain = JSON.stringify([l.date, l.cents, l.text, l.party, l.iban, l.reference]);
+      if (l.bankRef) return "ref:" + (account ? account + ":" : "") + l.bankRef;
+      const fields = [l.date, l.cents, l.text, l.party, l.iban, l.reference];
+      const plain = JSON.stringify(account ? [account, ...fields] : fields);
       const k = (seen.get(plain) || 0) + 1;
       seen.set(plain, k);
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + k));

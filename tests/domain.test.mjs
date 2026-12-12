@@ -378,3 +378,21 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   assert.match(signed, /<rect class="trend-axis" x="0" y="74.5" width="20" height="1">/);
   assert.doesNotMatch(html, /trend-axis" x="0"/);
 });
+
+test("the overdue invoices count every payment, also one after the chosen reporting period", () => {
+  const at = (ID, Kind, Date, Data = {}) => ({ ID, Kind, Data: { Date, ...Data } });
+  const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2042-01-01", Ends: "2042-12-31" };
+  const rows = [
+    at("january", "period", "2042-01-01", { To: "2042-01-31", Label: "January" }),
+    at("claim", "sponsorship", "2042-01-05", { Amount: 5000, Label: "Practice banner" }),
+    at("invoice", "original", "2042-01-06", { Reference: "claim", Number: 4, Note: "{}", Fields: {} }),
+    at("paid", "payment", "2042-02-10", { Amount: 5000, Reference: "claim" }),
+  ];
+  const panel = (periodID) => overview(ledger, rows, 0, 0, true, false, "Admin", periodID, true, false, { remindDay: "2042-03-31" });
+  assert.doesNotMatch(panel(""), /class="overdue"/);
+  // January alone does not hold the February payment, and the invoice is still paid.
+  assert.doesNotMatch(panel("january"), /class="overdue"/);
+  // Without the payment it is overdue in both views.
+  const open = rows.slice(0, 3);
+  assert.match(overview(ledger, open, 0, 0, true, false, "Admin", "january", true, false, { remindDay: "2042-03-31" }), /class="overdue"/);
+});

@@ -683,11 +683,14 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	}
 	if result.Outcome == "failed" && b.alert != nil {
 		title, message := backupAlertText(q.Action, q.Target, at)
-		go func(alert *backupAlert) {
+		// Counted with the jobs, so a shutdown waits for the message; the send
+		// is bounded by its client's timeout and not tied to the job's context.
+		alert := b.alert
+		b.jobs.Go(func() {
 			if err := alert.send(title, message); err != nil {
 				log.Printf("Backup alert not delivered: %v", err)
 			}
-		}(b.alert)
+		})
 	}
 	b.active = false
 	b.promoting = false

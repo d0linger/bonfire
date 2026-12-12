@@ -429,6 +429,16 @@ function build(index, s, rows, opts) {
 }
 // The days a payment reminder gives to pay.
 const reminderDays = 14;
+// The payment reference an issued invoice printed, from its archived snapshot:
+// the claim's own field may have changed since.
+function printedReference(invoice) {
+  try {
+    const reference = JSON.parse(invoice.row.Data.Note || "{}").context?.["payment.reference"];
+    return typeof reference === "string" ? reference.trim() : "";
+  } catch {
+    return "";
+  }
+}
 const laterDay = (iso, days) => new Date(Date.parse(iso + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 // A payment reminder for a sponsorship invoice that is not paid in full: it
 // names the invoice in force by number and date, what came in since and the
@@ -465,7 +475,7 @@ function paymentReminder(s, rows, chosen, day, opts) {
     font: "carlito",
     margin: 25,
     lines: [],
-    context: { "payment.reference": invoiceReference(v, invoice.number) },
+    context: { "payment.reference": printedReference(invoice) || invoiceReference(v, invoice.number) },
     invoiceNumber: invoice.number,
     invoiceDate: invoice.date,
     receivedCents: paid,

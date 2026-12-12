@@ -99,9 +99,9 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 		  OR (kind='payment' AND data->>'Reference' IN ($2,$3)))
 		UNION ALL (`+latestProfile+`)
 		UNION ALL SELECT id,'contact',device::text,revision,data FROM directory WHERE id IN ($6,$7)
-		-- A reminder names its invoice: the invoice originals' number and date,
-		-- without their files and snapshot.
-		UNION ALL SELECT id,kind,device::text,revision,data-'PDF'-'DOCX'-'Note' FROM entries
+		-- A reminder names its invoice: the invoice originals' number, date and
+		-- archived snapshot with the payment reference printed, without their files.
+		UNION ALL SELECT id,kind,device::text,revision,data-'PDF'-'DOCX' FROM entries
 		WHERE event=$1 AND kind='original' AND $8 AND data->>'Reference'=$2
 		ORDER BY id`, d.Event, requested.Reference, parent, subject.Wallet, selected.Profile, subject.Contact, parentContact,
 		selected.Profile == reminderProfile)

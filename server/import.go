@@ -34,7 +34,7 @@ func preserveImport(ctx context.Context, tx pgx.Tx, event string, o *op) error {
 	if v.Fields == nil {
 		v.Fields = map[string]string{}
 	}
-	for _, key := range []string{"sheet", "cell", "original", "dateOrigin", "sourceColumn"} {
+	for _, key := range []string{"sheet", "cell", "original", "dateOrigin", "sourceColumn", "bankMark"} {
 		value, present := stored.Fields[key]
 		if incoming, ok := v.Fields[key]; ok && (!present || incoming != value) {
 			return fail("The source field " + key + " is protected. Keep its recorded value.")
@@ -67,5 +67,28 @@ func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, 
 	var allowed bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND kind='import-source' AND data->>'Status'=ANY($3))
  AND NOT EXISTS(SELECT 1 FROM entries WHERE event<>$1 AND id=$4)`, event, o.Data.Reference, roles, o.Target).Scan(&allowed)
-	return allowed, err
+	if err != nil || !allowed || o.Base > 0 {
+		return allowed, err
+	}
+	return bankLineFree(ctx, tx, event, o)
+}
+
+// bankLineFree tells whether a bank statement line is still unrecorded in
+// this workspace. Two statements covering the same days carry the same line
+// under different sources; its mark, the bank's reference or a hash of the
+// line, is the same in both. A line already imported, matched to a booking or
+// skipped from another statement is not imported again, also when both
+// statements are imported at the same time.
+func bankLineFree(ctx context.Context, tx pgx.Tx, event string, o op) (bool, error) {
+	mark := o.Data.Fields["bankMark"]
+	if mark == "" {
+		return true, nil
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "bank:"+event+":"+mark); err != nil {
+		return false, err
+	}
+	var taken bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id<>$2
+ AND data->'Fields'->>'bankMark'=$3 AND NOT coalesce((data->>'Retired')::boolean,false))`, event, o.Target, mark).Scan(&taken)
+	return !taken, err
 }

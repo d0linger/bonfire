@@ -36,6 +36,10 @@ test("a CSV export reads with its separator, quotes and line breaks", () => {
   // Separate credit and debit columns.
   const split = csvLines([["d", "in", "out"], ["01.03.2026", "", "20,00"], ["02.03.2026", "30,00", ""]], { date: 0, amount: -1, credit: 1, debit: 2 });
   assert.deepEqual(split.map((l) => l.cents), [-2000, 3000]);
+  // A bank that writes 0,00 in the other direction's column: what came in less what went out.
+  const zeros = csvLines([["d", "in", "out"], ["03.03.2026", "0,00", "12,34"], ["04.03.2026", "5,00", "0,00"]], { date: 0, amount: -1, credit: 1, debit: 2 });
+  assert.deepEqual(zeros.map((l) => l.cents), [-1234, 500]);
+  assert.throws(() => csvLines([["d", "in", "out"], ["05.03.2026", "", ""]], { date: 0, amount: -1, credit: 1, debit: 2 }), /Unreadable amount/);
   // A refusal names the line as the file counts it.
   assert.throws(() => csvLines([["d", "a"], ["01.03.2026", "1,00"], ["kein Datum", "1,00"]], { date: 0, amount: 1 }), /Unreadable date: kein Datum in line 3/);
 });
@@ -113,12 +117,23 @@ test("a bank's CSV reads with the columns its header names, in either encoding",
   assert.equal(unnamed.lines, null);
   assert.deepEqual(unnamed.header, ["A", "B"]);
   assert.deepEqual(readStatement(new TextEncoder().encode("A;B\n02.03.2026;5,00\n"), "export.csv", { date: 0, amount: 1 }).lines.map((l) => l.cents), [500]);
+  // A guessed column that does not read keeps the file's columns and says why,
+  // so that the credit and debit columns can be chosen instead.
+  const empty = readStatement(new TextEncoder().encode("Datum;Betrag;Haben;Soll\n02.03.2026;;5,00;\n"), "export.csv");
+  assert.equal(empty.lines, null);
+  assert.deepEqual(empty.header, ["Datum", "Betrag", "Haben", "Soll"]);
+  assert.match(empty.error, /^Unreadable amount: {2}in line 2$/);
+  assert.deepEqual(readStatement(new TextEncoder().encode("Datum;Betrag;Haben;Soll\n02.03.2026;;5,00;\n"), "export.csv", { date: 0, amount: -1, credit: 2, debit: 3 }).lines.map((l) => l.cents), [500]);
 });
 
 test("statement lines become review rows, held back outside the year or once recorded", async () => {
   const line = (n, date, cents, text = "Synthetic payment", bankRef = "") => ({ n, date, cents, text, reference: "", party: "Sample club", iban: "", bankRef });
   const lines = [line(1, "2026-03-02", 2500), line(2, "2026-03-02", 2500), line(3, "2025-12-31", -900), line(4, "2026-04-01", -1200, "Fee", "B-1"), line(5, "2026-04-01", -1200, "Fee", "B-1")];
   const marks = await lineMarks(lines);
+  // The same transfer on two accounts is two lines; without accounts the mark stays the line's own.
+  const [onA, onB] = [await lineMarks(lines, "account-a"), await lineMarks(lines, "account-b")];
+  assert.ok(onA.every((mark, i) => mark !== onB[i] && mark !== marks[i]));
+  assert.deepEqual([marks[3], onA[3]], ["ref:B-1", "ref:account-a:B-1"]);
   // Two equal lines in one file keep apart; a later file covering the same days marks them alike.
   assert.notEqual(marks[0], marks[1]);
   assert.deepEqual(await lineMarks(lines.slice(0, 2)), marks.slice(0, 2));

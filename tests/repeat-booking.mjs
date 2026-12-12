@@ -16,8 +16,14 @@ const label = "Insurance " + randomUUID().slice(0, 8);
 const op = (Kind, Data) => ({ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date: day, ...Data } });
 const supplier = op("contact", { Label: "Synthetic insurer " + randomUUID().slice(0, 6) });
 const first = op("expense", { Label: label, Amount: 12345, Method: "Überweisung", Category: "Insurance", Contact: supplier.Target, Reference: "R-" + randomUUID().slice(0, 6), Note: "Yearly premium" });
+// Card sales and their fees with two providers: the later fee's provider is
+// the one a new fee suggests. A fee is settled against its provider's sales.
+const providers = ["Practice provider A " + randomUUID().slice(0, 6), "Practice provider B " + randomUUID().slice(0, 6)];
+const sales = providers.map((provider) => op("card", { Label: "Card sales", Amount: 5000, Fields: { provider } }));
+const feeA = op("fee", { Label: "Card fee A", Amount: 120, Method: "Überweisung", Fields: { provider: providers[0] } });
+const feeB = op("fee", { Label: "Card fee B", Amount: 90, Method: "Überweisung", Fields: { provider: providers[1] }, Date: "2875-05-20" });
 const path = "online?event=" + ledger.ID;
-await call(path, { Ops: [supplier, first] });
+await call(path, { Ops: [supplier, first, ...sales, feeA, feeB] });
 const reader = "repeat-reader-" + randomUUID().slice(0, 8), readerPassword = randomUUID();
 await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });
 
@@ -64,6 +70,11 @@ try {
   const original = expenses.find((r) => r.ID === first.Target);
   assert.equal(original.Revision, 1);
   assert.equal(original.Data.Reference, first.Data.Reference);
+  // A card fee used as a new one keeps its own provider, not the one a new fee suggests.
+  await desk.page.locator('[data-booking-detail="' + feeA.Target + '"]').click();
+  await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
+  await desk.page.locator("#record [name=field_provider]").waitFor();
+  assert.equal(await desk.page.locator("#record [name=field_provider]").inputValue(), providers[0]);
   await desk.context.close();
 
   // On a phone the action sits in the details as well, and the form fits the screen.

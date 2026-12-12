@@ -4,7 +4,7 @@
 // reason. A later statement covering the same days does not bring a line
 // twice. The review fits a phone. Every statement here is invented.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient } from "./local-api.mjs";
@@ -144,14 +144,16 @@ try {
   // Stored: the statement once, each match naming its booking, the new
   // booking paid through the bank on the chosen account.
   let stored = await entries(accountsLedger);
-  const source = stored.find((r) => r.Kind === "import-source" && r.Data.Status === "Bank");
+  // This run's statement, by the fingerprint the server keeps for it.
+  const digest = createHash("sha256").update(march).digest("hex");
+  const source = stored.find((r) => r.Kind === "import-source" && r.Data.Status === "Bank" && r.Data.Reference === digest);
   assert.ok(source, "The statement was not archived.");
   const matches = stored.filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:" + source.Data.Reference + ":"));
   assert.deepEqual(matches.map((r) => [r.ID.split(":")[2], r.Data.Reference, r.Data.Status]).sort(),
     [["1", premium.Target, "Resolved"], ["2", fees.Target, "Resolved"]]);
   const donation = stored.find((r) => r.ID === "import:" + source.Data.Reference + ":3");
   assert.deepEqual([donation.Kind, donation.Data.Amount, donation.Data.Method, donation.Data.Account, donation.Data.Date, donation.Data.Fields.sheet, donation.Data.Fields.bankMark],
-    ["income", 8000, "Überweisung", giro.Target, "2878-03-12", "Bank", "ref:" + tag + "-3"]);
+    ["income", 8000, "Überweisung", giro.Target, "2878-03-12", "Bank", "ref:" + giro.Target + ":" + tag + "-3"]);
   assert.equal(donation.Data.Label, "Sample family · Donation");
 
   // The next statement brings only its new line.

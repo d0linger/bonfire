@@ -3662,8 +3662,10 @@ async function readBankStatement(file, mapping = null) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const source = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
   const year = fiscalYear();
+  // With accounts, a line is told apart by the account the statement belongs to.
+  const account = s.event.Accounts ? importView.account || "" : "";
   imported = read.lines
-    ? statementRows(read.lines, await lineMarks(read.lines), source, {
+    ? statementRows(read.lines, await lineMarks(read.lines, account), source, {
         from: year?.Starts || "",
         to: year?.Ends || "",
         recorded: recordedMarks(),
@@ -3672,7 +3674,7 @@ async function readBankStatement(file, mapping = null) {
   importFile = file;
   importRole = "Bank";
   importView = { sheet: "", status: "review", account: importView.account || "", header: read.header, mapping: read.mapping };
-  importReport = read.lines ? "" : "Name the date and amount columns of the statement.";
+  importReport = read.lines ? "" : read.error || "Name the date and amount columns of the statement.";
 }
 // The columns of a CSV statement, as guessed from its header or named by the user.
 function bankColumns() {
@@ -6738,7 +6740,12 @@ async function fillPreviousEvent() {
   previousStatement = { event, last: null };
   try {
     const out = await api("events/previous?event=" + encodeURIComponent(event));
-    if (asked !== previousAsked || s?.event.ID !== event || page !== "Perioden") return;
+    if (asked !== previousAsked) return;
+    // An answer for a page left meanwhile is dropped, and the next visit asks again.
+    if (s?.event.ID !== event || page !== "Perioden") {
+      previousStatement = null;
+      return;
+    }
     if (!out.event) return;
     previousStatement.last = { name: out.event.Name, yearName: out.yearName, rows: [...out.entries, ...eventResultRows(out)] };
     const host = article.querySelector("#event-statement");
@@ -7152,7 +7159,8 @@ function fillRecord(f, from = edit) {
 // receipt, original, import source or event shares.
 const repeatableKinds = ["income", "expense", "donation", "sponsorship", "fee", "outlay"];
 const copiedData = ["Label", "Amount", "Method", "Category", "Contact", "Account", "Lines"];
-const copiedFields = ["issuer", "payer", "claimType"];
+// A fee keeps its card provider: the provider's balance is the one it adds to.
+const copiedFields = ["issuer", "payer", "claimType", "provider"];
 function fillCopy(f, source) {
   const pick = (data, names) => Object.fromEntries(Object.entries(data || {}).filter(([name]) => names.includes(name)));
   fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, copiedFields) } });
@@ -7855,7 +7863,7 @@ async function submit(f) {
     if (!importFile || importRole !== "Bank") throw Error("Choose the statement file again.");
     const column = (name) => Number(vals[name] ?? -1);
     await readBankStatement(importFile, Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])));
-    if (!imported.length) throw Error("Name the date and amount columns of the statement.");
+    if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
   }
   if (id === "bankMatch") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -8322,8 +8330,13 @@ async function submit(f) {
 document.addEventListener("change", (e) => {
   if (e.target.name === "bankAccount") {
     importView = { ...importView, account: e.target.value };
-    show();
-    article.querySelector('[name="bankAccount"]')?.focus();
+    // The lines recorded before are those on this account: the statement is read again.
+    const file = importRole === "Bank" ? importFile : null;
+    void action(async () => {
+      if (file) await readBankStatement(file, importView.mapping);
+      show();
+      article.querySelector('[name="bankAccount"]')?.focus();
+    }, true);
   }
   if (e.target.name === "importSheet" || e.target.name === "importStatus") {
     importView = { ...importView, [e.target.name === "importSheet" ? "sheet" : "status"]: e.target.value };
