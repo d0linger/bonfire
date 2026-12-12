@@ -28,7 +28,7 @@
 }
 .account-console .account-person small {
   display: block;
-  color: var(--muted, #5e6470);
+  color: var(--muted);
 }
 .account-console tbody tr:has(.account-person) {
   cursor: pointer;
@@ -63,7 +63,7 @@
 .account-facts dd {
   margin: 0;
   padding: 0.45rem 0;
-  border-bottom: 1px solid var(--line, #d9dde2);
+  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 .account-console .account-notice:empty,
@@ -72,15 +72,15 @@
 }
 .account-editor {
   color: var(--ink);
-  background: var(--surface, #fff);
-  border: 1px solid var(--line, #d9dde2);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 1.5rem;
   width: min(34rem, 94vw);
   max-height: 88vh;
 }
 .account-editor::backdrop {
-  background: #17202a75;
+  background: var(--scrim-account);
 }
 .account-editor form {
   display: grid;
@@ -106,7 +106,7 @@
 .account-grants {
   display: grid;
   gap: 0.35rem;
-  border: 1px solid var(--line, #d9dde2);
+  border: 1px solid var(--line);
   border-radius: 5px;
   max-height: 16rem;
   overflow: auto;
