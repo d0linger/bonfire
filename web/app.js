@@ -1202,6 +1202,8 @@ let journalSort = "desc";
 // workspace, page, search, filter or order starts again with the first window.
 const journalWindow = 200;
 let journalShown = { key: "", count: journalWindow };
+// A booking opened from the search, which the next journal drawn includes.
+let journalReveal = "";
 const filterTitles = {
   from: "From",
   until: "To",
@@ -1323,6 +1325,12 @@ function journalTable(list, editable = []) {
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
+  // The window widens once, by whole steps, to the booking the search opens.
+  if (journalReveal) {
+    const at = sorted.findIndex((r) => r.ID === journalReveal);
+    if (at >= journalShown.count) journalShown.count = Math.ceil((at + 1) / journalWindow) * journalWindow;
+    journalReveal = "";
+  }
   const hidden = Math.max(0, sorted.length - journalShown.count);
   // The mark is explained above the table, where it is read before the rows.
   return (
@@ -9814,10 +9822,8 @@ function openSearchHit(h) {
     const year = h.Year || legacyGroup;
     // A workspace created since this page loaded its lists, as in another
     // tab, is looked up again before it is opened.
-    if (h.Event && !allSpaces.some((e) => e.ID === h.Event)) {
-      allSpaces = await api("events");
-      if (h.Year && !years.some((y) => y.ID === h.Year)) years = await api("years");
-    }
+    if (h.Event && !allSpaces.some((e) => e.ID === h.Event)) allSpaces = await api("events");
+    if (h.Year && !years.some((y) => y.ID === h.Year)) years = await api("years");
     if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear)) await selectFiscalWorkspace(year, h.Event);
     closeEditor();
     page = h.Kind === "contact" ? "Kontakte" : h.Kind === "original" ? "Dokumente" : s?.event.General ? "Journal" : "Zahlungen";
@@ -9826,16 +9832,12 @@ function openSearchHit(h) {
     // The list opens narrowed to the hit, so its row is at hand.
     filter = h.Kind === "original" ? "" : h.Label;
     if (h.Kind === "original" && s) chosenDocument().search = String(h.Number);
+    // A hit beyond the entries the journal lists at first is drawn as well.
+    journalReveal = h.Kind === "booking" ? h.ID : "";
     show();
-    // Opened here: a click would be ignored while this action runs. A hit
-    // beyond the entries the journal lists at first widens the list to it.
-    const rowOf = () => article.querySelector('[data-booking-detail="' + CSS.escape(h.ID) + '"]');
-    let row = h.Kind === "booking" ? rowOf() : null;
-    while (h.Kind === "booking" && !row && article.querySelector('[data-act="moreEntries"]')) {
-      journalShown.count += journalWindow;
-      redrawJournal(article);
-      row = rowOf();
-    }
+    journalReveal = "";
+    // Opened here: a click would be ignored while this action runs.
+    const row = h.Kind === "booking" && article.querySelector('[data-booking-detail="' + CSS.escape(h.ID) + '"]');
     if (row) inspectBooking(row);
     else article.focus();
   });
