@@ -11,7 +11,7 @@
   border-radius: 4px;
   background: var(--soft);
   color: var(--ink);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .account-console .account-status.good {

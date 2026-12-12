@@ -1,6 +1,7 @@
-// Colours come from the tokens in app.css's :root, so dark mode
-// has no gaps. A declaration may name a raw colour only when it defines a
-// custom property.
+// Colours and text sizes come from the tokens in app.css's :root, so dark mode
+// has no gaps and the type keeps its steps. A declaration may name a raw
+// colour only when it defines a custom property; a text size of 11 to 18
+// pixels, in px or rem, takes a --text-* token.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
@@ -22,6 +23,8 @@ function declarations(css) {
   }
   return found;
 }
+// A rem size of 11 to 18 pixels at the 16-pixel root size.
+const remInRange = (value) => [...value.matchAll(/\b(\d*\.?\d+)rem\b/g)].some(([, n]) => Number(n) * 16 >= 11 && Number(n) * 16 <= 18);
 const rawColour = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|\b(?:white|black)\b/i;
 
 test("colours come from custom properties", () => {
@@ -31,6 +34,15 @@ test("colours come from custom properties", () => {
       .map(([property, value]) => name + ": " + property + ": " + value),
   );
   assert.deepEqual(raw, []);
+});
+
+test("text sizes between 11 and 18 pixels are tokens", () => {
+  const loose = sheets.flatMap((name) =>
+    declarations(readFileSync("web/" + name, "utf8"))
+      .filter(([property, value]) => property === "font-size" && (/\b1[1-8](?:\.\d+)?px\b/.test(value) || remInRange(value)))
+      .map(([, value]) => name + ": font-size: " + value),
+  );
+  assert.deepEqual(loose, []);
 });
 
 test("the declaration reader sees through selectors and at-rules", () => {

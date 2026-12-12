@@ -192,7 +192,7 @@ p {
   margin: 0 0 10px;
 }
 small {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 a {
   color: var(--link);
@@ -323,7 +323,7 @@ label {
   display: grid;
   align-content: start;
   gap: 4px;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 label small,
@@ -390,7 +390,7 @@ summary {
   border-radius: 4px;
   background: var(--neutral);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.55;
   white-space: nowrap;
@@ -431,7 +431,7 @@ summary {
 }
 #state {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 #confirmation:not(:empty) {
   background: var(--okbg);
@@ -697,7 +697,7 @@ nav :is(button, a)[aria-current="page"] svg {
 }
 .fiscal-options .fiscal-manage {
   justify-content: flex-start;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   border-top: 1px solid var(--nav-line);
   border-radius: 0;
 }
@@ -779,7 +779,7 @@ main {
   padding: 6px clamp(16px, 3vw, 28px);
   border-bottom: 1px solid var(--line);
   background: var(--surface);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .station {
@@ -803,7 +803,7 @@ main {
   gap: 6px;
   margin-left: auto;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .topbar #connection svg {
@@ -838,7 +838,7 @@ main {
   line-height: 1;
 }
 #language-mode {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -884,7 +884,7 @@ article:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 #workspace-picker select {
@@ -1000,7 +1000,7 @@ details > summary + section {
 .task small {
   display: block;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .kpi .opening-action {
@@ -1110,7 +1110,7 @@ thead th {
   border-bottom-color: var(--line-strong);
   background: var(--surface);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
   vertical-align: bottom;
@@ -1309,7 +1309,7 @@ tbody tr:last-child > * {
 }
 .figures dt {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .figures dd {
   margin: 0;
@@ -1364,7 +1364,7 @@ tbody tr:last-child > * {
   white-space: nowrap;
 }
 .journal .amount {
-  font-size: 14.5px;
+  font-size: var(--text-base);
   font-weight: 500;
 }
 .journal .outside-totals {
@@ -1512,7 +1512,7 @@ tbody tr:last-child > * {
 .event-figures dt,
 .event-figures small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .event-date svg {
   width: 15px;
@@ -1522,7 +1522,7 @@ tbody tr:last-child > * {
   border-radius: 4px;
   background: var(--okbg);
   color: var(--ok);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.55;
 }
@@ -1596,7 +1596,7 @@ tbody tr:last-child > * {
   padding-top: 12px;
   border-bottom-color: var(--line-strong);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .settle-line {
@@ -1809,7 +1809,7 @@ section .statement-line {
 }
 .bulk-preview dd {
   margin: 0.2rem 0 0;
-  font-size: 1.12rem;
+  font-size: var(--text-xl);
   font-weight: 600;
 }
 .bulk-denominations,
@@ -1988,7 +1988,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 }
 .quick-record small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .booking-source,
@@ -2090,7 +2090,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   align-items: center;
   gap: 8px;
   margin: 18px 0 10px;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .doc-step:first-child {
@@ -2150,7 +2150,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 }
 .doc-tile strong {
   display: block;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 600;
   line-height: 1.25;
   /* German page, German hyphenation; a word breaks without a hyphen only
@@ -2192,7 +2192,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .doc-checks legend {
   margin-bottom: 4px;
   padding: 0;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .doc-checks label {
@@ -2317,7 +2317,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .originals td small {
   display: block;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .originals tr[hidden] {
@@ -2384,7 +2384,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   padding: 10px 12px;
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .doc-upload small {
@@ -2784,11 +2784,11 @@ body.auth-screen .auth-card {
   .topbar #crumb {
     min-width: 0;
     overflow-wrap: anywhere;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   .topbar #connection {
     color: var(--nav-muted);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
   }
   .topbar #connection:has(.connection-queue) {
     display: block;
@@ -2968,7 +2968,7 @@ body.auth-screen .auth-card {
     border: 1px solid var(--nav-line);
     background: var(--nav-raised);
     color: var(--nav-ink);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     text-align: center;
     overflow-wrap: anywhere;
   }
@@ -3365,7 +3365,7 @@ body.auth-screen .auth-card {
   .contact-list td[data-label]::before {
     content: attr(data-label);
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   /* The date heading stays visible, as the journal's only sort control, and
      scrolls with the rows. It anchors the other headings, hidden, inside the
@@ -3476,7 +3476,7 @@ body.auth-screen .auth-card {
   :is(.wallet-table, .recon) td[data-label]::before {
     content: attr(data-label);
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     font-weight: 400;
   }
   .wallet-table tr:has(.total-row),
@@ -3487,7 +3487,7 @@ body.auth-screen .auth-card {
     padding-top: 0;
   }
   .wallet-table tr:has(.group-row) th[scope="row"] {
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
 }
 /* The narrowest phones: the bar keeps its room for the trail and the controls. */
@@ -3912,7 +3912,7 @@ nav .nav-search kbd {
 }
 .search-hit :is(.hit-meta, .hit-place) {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
   overflow-wrap: anywhere;
 }

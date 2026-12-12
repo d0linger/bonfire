@@ -48,10 +48,10 @@
 .bk table small,
 .bk .bk-stats span {
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 .bk .bk-badge {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   background: var(--okbg);
   color: var(--ok);
