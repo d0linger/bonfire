@@ -5,11 +5,46 @@
 // With BONFIRE_TEXT_AUDIT set to a file path, every text a suite brings on
 // screen is also collected there. ops/i18n-catalogue.mjs --untranslated then
 // lists the ones the German dictionary does not cover.
-import { appendFileSync } from "node:fs";
+//
+// With BONFIRE_TRACE_DIR set to a folder, every browser context records a
+// Playwright trace, and each of its pages leaves a screenshot when it closes.
+// A suite that passes removes them again, so the folder holds only what a
+// failure left: open a trace with npx playwright show-trace <file>.
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import * as playwright from "playwright";
 
 const auditFile = process.env.BONFIRE_TEXT_AUDIT;
 const seen = new Set();
+const traceDir = process.env.BONFIRE_TRACE_DIR;
+const suite = basename(process.argv[1] || "suite", ".mjs");
+const traceFiles = [];
+let traced = 0;
+
+async function record(context) {
+  mkdirSync(traceDir, { recursive: true });
+  const name = join(traceDir, suite + "-" + ++traced);
+  await context.tracing.start({ screenshots: true, snapshots: true, sources: false, title: suite });
+  const close = context.close.bind(context);
+  // Every close waits for the same save, so closing the browser while a page's
+  // own close still saves its context neither cuts the trace short nor lets the
+  // suite end before the file is listed for removal.
+  let saving = null;
+  const save = async () => {
+    for (const [index, page] of context.pages().entries()) {
+      const picture = name + "-page" + (index + 1) + ".png";
+      traceFiles.push(picture);
+      await page.screenshot({ path: picture, fullPage: true, timeout: 5000 }).catch(() => {});
+    }
+    traceFiles.push(name + ".zip");
+    await context.tracing.stop({ path: name + ".zip" }).catch(() => {});
+  };
+  context.close = async (options) => {
+    saving ??= save();
+    await saving;
+    return close(options);
+  };
+}
 
 function pinEnglish() {
   try {
@@ -70,6 +105,7 @@ function collectTexts() {
 }
 
 async function prepare(context) {
+  if (traceDir) await record(context);
   await context.addInitScript(pinEnglish);
   if (auditFile) {
     await context.exposeFunction("bonfireTextAudit", (texts) => {
@@ -87,6 +123,12 @@ function pinned(type) {
     async launch(options) {
       const browser = await type.launch(options);
       const newContext = browser.newContext.bind(browser);
+      // Closing the browser closes its contexts first, so each keeps its trace.
+      const closeBrowser = browser.close.bind(browser);
+      browser.close = async (options) => {
+        if (traceDir) for (const context of browser.contexts()) await context.close().catch(() => {});
+        return closeBrowser(options);
+      };
       browser.newContext = async (contextOptions) => prepare(await newContext(contextOptions));
       // A page opened straight from the browser owns its context and takes it along when it closes.
       browser.newPage = async (contextOptions) => {
@@ -102,6 +144,12 @@ function pinned(type) {
     },
   };
 }
+
+// A suite that passed leaves no traces behind.
+if (traceDir)
+  process.on("exit", (code) => {
+    if (code === 0) for (const file of traceFiles) rmSync(file, { force: true });
+  });
 
 if (auditFile)
   process.on("exit", () => {

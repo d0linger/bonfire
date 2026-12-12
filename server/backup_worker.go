@@ -966,6 +966,9 @@ func (b *backupWorker) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func runBackupWorker() error {
+	if err := checkSettings(os.Getenv, true); err != nil {
+		return err
+	}
 	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return errors.New("Invalid database configuration.")
@@ -1137,6 +1140,7 @@ func runBackupWorker() error {
 	<-drained
 	// Synchronize with any submission that passed the stopping check before cancellation.
 	b.mu.Lock()
+	//lint:ignore SA2001 the empty section is the barrier: a submission holding the lock adds its job before Wait.
 	b.mu.Unlock()
 	b.jobs.Wait()
 	if errors.Is(err, http.ErrServerClosed) {

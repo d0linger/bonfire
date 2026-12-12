@@ -47,8 +47,10 @@ def main():
 
         replace_once(root / "server" / "finance.go", "if err != nil || duplicate {", "if err != nil {")
         env = os.environ.copy()
+        # Port 0 is no origin the app would start with; this run signs in by password only.
         env.update(COMPOSE_PROJECT_NAME="bonfire-mutant-" + secrets.token_hex(6),
                    BONFIRE_DISPOSABLE_TEST="1", COMPOSE_FILE="compose.yaml", BONFIRE_HTTP_PORT="0",
+                   BONFIRE_WEBAUTHN_ORIGIN="http://localhost",
                    BONFIRE_ADMIN_USERNAME="leitung",
                    BONFIRE_ADMIN_PASSWORD=secrets.token_hex(24),
                    BONFIRE_DB_PASSWORD=secrets.token_hex(24),

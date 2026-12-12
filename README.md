@@ -249,6 +249,12 @@ The system status view shows actual runtime, database and backup information.
 Use the images' health checks and the monitoring configuration for deployment
 diagnostics.
 
+At start, the app and the backup worker check their settings and stop with a
+line naming each wrong value, such as a `BONFIRE_WEBAUTHN_ORIGIN` with a path or
+an IP address, or S3 settings given only in part. Both write their log as JSON
+lines. When the interface reports a server error, it adds a reference:
+`docker compose logs app | grep <reference>` finds the request's line.
+
 | Guide | Covers |
 | --- | --- |
 | [Operations](docs/BETRIEB.md) | Roles, backup checks and day-to-day operation |
