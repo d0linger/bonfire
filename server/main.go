@@ -75,7 +75,8 @@ func failField(field, key, message string) error {
 }
 
 // acceptsJSON reports whether the Accept header names application/json with
-// a quality above zero; "application/json;q=0" rules JSON out.
+// a quality above zero and at most one; "application/json;q=0" rules JSON out,
+// as does a quality that is no number, such as NaN.
 func acceptsJSON(r *http.Request) bool {
 	for _, part := range strings.Split(strings.Join(r.Header.Values("Accept"), ","), ",") {
 		media, params, err := mime.ParseMediaType(strings.TrimSpace(part))
@@ -83,7 +84,7 @@ func acceptsJSON(r *http.Request) bool {
 			continue
 		}
 		if q, ok := params["q"]; ok {
-			if quality, err := strconv.ParseFloat(q, 64); err != nil || quality <= 0 {
+			if quality, err := strconv.ParseFloat(q, 64); err != nil || !(quality > 0 && quality <= 1) {
 				continue
 			}
 		}

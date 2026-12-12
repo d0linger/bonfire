@@ -38,7 +38,7 @@ func TestRefusalNamesItsField(t *testing.T) {
 		t.Fatalf("named refusal answered %v", answer)
 	}
 	// JSON with a quality of zero is refused JSON: the client gets plain text.
-	for _, accept := range []string{"application/json;q=0, text/plain", "text/plain", "application/jsonp"} {
+	for _, accept := range []string{"application/json;q=0, text/plain", "text/plain", "application/jsonp", "application/json;q=NaN", "application/json;q=2"} {
 		if w = ask("/api/named", accept); strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
 			t.Fatalf("Accept %q got JSON", accept)
 		}

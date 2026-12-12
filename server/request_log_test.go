@@ -103,6 +103,25 @@ func TestObserveNamesRequestsAndCatchesPanics(t *testing.T) {
 	if !strings.Contains(logged.String(), "status=204") || !strings.Contains(logged.String(), `route="GET /api/fine"`) {
 		t.Fatalf("the request line lacks status or route: %q", logged.String())
 	}
+	// A handler that breaks off its answer still leaves a line with its ID,
+	// and the abort reaches the server, which closes the connection.
+	mux.HandleFunc("GET /api/abort", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		panic(http.ErrAbortHandler)
+	})
+	logged.Reset()
+	w = httptest.NewRecorder()
+	func() {
+		defer func() {
+			if value := recover(); value != http.ErrAbortHandler {
+				t.Fatalf("the abort became %v", value)
+			}
+		}()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/abort", nil))
+	}()
+	if line := logged.String(); !strings.Contains(line, `msg="request aborted"`) || !strings.Contains(line, "id="+w.Header().Get("X-Request-ID")) || !strings.Contains(line, `route="GET /api/abort"`) {
+		t.Fatalf("an aborted request left %q", line)
+	}
 	// A route inside observe answers its failure with observe's ID.
 	mux.HandleFunc("GET /api/failure", route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) {
 		return nil, errors.New("private")

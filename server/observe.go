@@ -64,6 +64,10 @@ func observe(next http.Handler) http.Handler {
 		defer func() {
 			if value := recover(); value != nil {
 				if value == http.ErrAbortHandler {
+					// The handler broke off its answer on purpose, as a download
+					// whose source failed: the line names the request, then the
+					// connection closes.
+					slog.Warn("request aborted", "id", id, "method", r.Method, "route", r.Pattern, "status", recorder.status, "ms", time.Since(start).Milliseconds()) // #nosec G706 -- method and pattern come from the router, not from free request data.
 					panic(value)
 				}
 				failedRequests.Add(1)
