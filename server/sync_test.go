@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/binary"
-	"hash/crc32"
 	"image"
 	"image/png"
 	"strings"
@@ -183,14 +181,15 @@ func TestOrganizationLogoIsAPNG(t *testing.T) {
 	// The header chunk of a valid picture, with its image data cut off.
 	end := bytes.Index(picture.Bytes(), []byte("IDAT")) - 4
 	headerOnly := append(append([]byte{}, picture.Bytes()[:end]...), 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82)
+	// A complete, plain picture just over the limit stays a small file.
 	var huge bytes.Buffer
-	if err := png.Encode(&huge, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+	if err := png.Encode(&huge, image.NewGray(image.Rect(0, 0, 4097, 4096))); err != nil {
 		t.Fatal(err)
 	}
-	hugeHeader := append([]byte{}, huge.Bytes()...)
-	binary.BigEndian.PutUint32(hugeHeader[16:], 20000)
-	binary.BigEndian.PutUint32(hugeHeader[20:], 20000)
-	binary.BigEndian.PutUint32(hugeHeader[29:], crc32.ChecksumIEEE(hugeHeader[12:29]))
+	if huge.Len() > 300000 {
+		t.Fatalf("the oversized picture takes %d bytes", huge.Len())
+	}
+	hugeHeader := huge.Bytes()
 	o := op{ID: uuid(), Seq: 1, Target: "organization", Kind: "organization", Data: data{Label: "Feuerwehr", Date: "2026-07-01"}}
 	for _, tc := range []struct {
 		name  string
