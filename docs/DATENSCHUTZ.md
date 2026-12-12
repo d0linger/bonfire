@@ -44,10 +44,10 @@ Eine entfernte oder umgebuchte Buchung zeigt BONFIRE nicht mehr; ihre gespeicher
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, kind, data FROM journal_history WHERE data->>'Contact'='<id>' ORDER BY recorded_at"
 ```
 
-Nicht jede Buchungsart hat diese Historie: Wird etwa eine Sponsoring-Rechnung auf einen anderen Kontakt umgestellt, bleibt ihre frühere Fassung mit Adresse nur in den übermittelten Änderungen. Jede übermittelte Fassung einer Buchung mit diesem Kontakt liefert:
+Nicht jede Buchungsart hat diese Historie: Wird etwa eine Sponsoring-Rechnung auf einen anderen Kontakt umgestellt, bleibt ihre frühere Fassung mit Adresse nur in den übermittelten Änderungen. Jede übermittelte Fassung einer Buchung mit diesem Kontakt liefert, mit Veranstaltung und Kennung der Buchung, über die sich ausgestellte Originalbelege zuordnen lassen:
 
 ```sh
-docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, kind, data FROM operations WHERE kind<>'contact' AND data->>'Contact'='<id>' ORDER BY recorded_at"
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, event, target, kind, data FROM operations WHERE kind<>'contact' AND data->>'Contact'='<id>' ORDER BY recorded_at"
 ```
 
 Die Antwort geht innerhalb eines Monats an die Person.
@@ -85,7 +85,7 @@ Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alte
 
 **Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung mit dem Akteur „Operator“, ohne Namen.
 
-**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb nach einer Wiederherstellung die Anwendung angehalten lassen und zuerst jede Löschung aus dem Löschverzeichnis wiederholen, die nicht sicher vor der Erstellung der Sicherung abgeschlossen war: jeden „erledigten“ Eintrag, dessen Abschluss am selben Tag wie die Sicherung oder später liegt, und jeden „ausstehenden“ Eintrag. Eine schon gelöschte Kennung zu löschen schadet nicht. Erst danach die Anwendung starten.
+**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb nach einer Wiederherstellung die Anwendung angehalten lassen und zuerst jede Löschung aus dem Löschverzeichnis wiederholen, die nicht sicher vor der Erstellung der Sicherung abgeschlossen war: jeden „erledigten“ Eintrag, dessen Abschluss am selben Tag wie die Sicherung oder später liegt, und jeden „ausstehenden“ Eintrag. Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun. Erst danach die Anwendung starten.
 
 Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Jahre den Kontakt nennt:
 
