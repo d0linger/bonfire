@@ -27,7 +27,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - uses: $/.github/actions/playwright
+      - uses: ./.github/actions/playwright  # zizmor: ignore[self-repository] actionlint 1.7.12 rejects $/ in a step
         with:
           browser: ${{ matrix.engine }}
       - shell: pwsh

@@ -1026,6 +1026,8 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		out["organization"], out["organizationVersion"] = profile.Data, profile.Version
 	}
 	if d.Online {
+		// A page served from an older copy learns from any answer that the server moved on.
+		out["release"] = release()
 		if err = onlineDetails(ctx, tx, d, out); err != nil {
 			return nil, err
 		}

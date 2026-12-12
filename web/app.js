@@ -707,6 +707,8 @@ async function workspaceRequest(id, body) {
   try {
     const result = await api("online?event=" + encodeURIComponent(id), body);
     unconfirmedWrites.delete(id);
+    // Every workspace answer names the release the server runs, also after a switch.
+    noteRelease(result);
     return result;
   } catch (err) {
     if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
