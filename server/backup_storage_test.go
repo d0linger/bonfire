@@ -212,6 +212,11 @@ func TestBackupHealthNamesOverdueTime(t *testing.T) {
 	if stored := b.state.Last["local"].Overdue; stored != 0 {
 		t.Fatalf("the overdue time was stored in the state: %d", stored)
 	}
+	// An S3 schedule whose settings were removed cannot run, and still falls overdue.
+	b.state.Schedules["s3"] = backupSchedule{Cron: "@every 1h", Since: start}
+	if h := b.health("s3", now); h.Enabled || h.Overdue != 2*60*60 {
+		t.Fatalf("S3 without settings: enabled %v, overdue %d seconds, want off and two hours", h.Enabled, h.Overdue)
+	}
 }
 
 func TestBackupMetricsReportInvalidEnabledSchedules(t *testing.T) {

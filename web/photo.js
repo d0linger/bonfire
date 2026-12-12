@@ -43,7 +43,9 @@ export async function fitPhoto(file) {
       const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", quality));
       if (blob && blob.size <= attachmentLimit) {
         const name = file.name.replace(/\.[^./\\]*$/, "") + ".jpg";
-        return { file: new File([blob], name, { type: "image/jpeg" }), reduced: true };
+        // Reduced only when the original was over the limit; a small WebP is
+        // just converted.
+        return { file: new File([blob], name, { type: "image/jpeg" }), reduced: file.size > attachmentLimit };
       }
     }
   } finally {

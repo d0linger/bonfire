@@ -392,7 +392,7 @@ function backupStatus(target, probe = false) {
   return "No successful check recorded";
 }
 
-export function mountStatus(host, { api }) {
+export function mountStatus(host, { api, noteRelease = () => {} }) {
   const root = document.createElement("div");
   root.className = "ops-admin";
   host.replaceChildren(root);
@@ -413,6 +413,7 @@ export function mountStatus(host, { api }) {
         api("admin/audit?outcome=Fehlgeschlagen").catch(() => null),
       ]);
       if (token !== generation) return;
+      noteRelease(s);
       const hours = Math.floor(
         (Date.parse(s.at) - Date.parse(s.started)) / 3600000,
       );

@@ -1,18 +1,19 @@
 // The EPC QR code ("Zahlen mit Code", also known as GiroCode) of a SEPA
 // credit transfer, as the European Payments Council's guideline EPC069-12
 // defines it in version 002: a banking app reads the recipient, IBAN, amount
-// and reference from it. The BIC may be left out within the EEA. The code is
+// and reference from it. The BIC may be left out only within the EEA, so a
+// beneficiary account outside it gets no code. The code is
 // drawn as a black-and-white PNG, so the PDF and the Word file carry the same
 // picture.
 import qrcode from "qrcode-generator";
 
-// The IBAN length of each country in the SEPA schemes, from the SWIFT IBAN
-// registry. A country not listed gets no code.
+// The IBAN length of each EEA country, from the SWIFT IBAN registry. A SEPA
+// country outside the EEA, such as Switzerland, needs the BIC in the code, so
+// a country not listed gets no code.
 const ibanLengths = {
-  AD: 24, AL: 28, AT: 20, BE: 16, BG: 22, CH: 21, CY: 28, CZ: 24, DE: 22, DK: 18, EE: 20, ES: 24,
-  FI: 18, FO: 18, FR: 27, GB: 22, GI: 23, GL: 18, GR: 27, HR: 21, HU: 28, IE: 22, IS: 26, IT: 27,
-  LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MD: 24, ME: 22, MK: 19, MT: 31, NL: 18, NO: 15, PL: 28,
-  PT: 25, RO: 24, RS: 22, SE: 24, SI: 19, SK: 24, SM: 27, VA: 22,
+  AT: 20, BE: 16, BG: 22, CY: 28, CZ: 24, DE: 22, DK: 18, EE: 20, ES: 24, FI: 18, FR: 27, GR: 27,
+  HR: 21, HU: 28, IE: 22, IS: 26, IT: 27, LI: 21, LT: 20, LU: 20, LV: 21, MT: 31, NL: 18, NO: 15,
+  PL: 28, PT: 25, RO: 24, SE: 24, SI: 19, SK: 24,
 };
 
 // An IBAN of a known country and length whose check digits are right: the
@@ -42,14 +43,16 @@ const field = (text, limit) =>
 // The text a banking app reads, or "" where no valid transfer can be named:
 // without a name, with an IBAN that fails its check, or with an amount
 // outside 0,01 to 999.999.999,99 euro. The reference travels as unstructured
-// remittance information of up to 140 characters. The whole text may take at
-// most 331 bytes in UTF-8; a longer one gets no code, and the letter keeps its
-// bank details.
+// remittance information of up to 140 characters; a longer one gets no code,
+// so a scanned transfer never carries a shortened reference. The whole text
+// may take at most 331 bytes in UTF-8; a longer one gets no code either. The
+// letter keeps its bank details in both cases.
 export function epcPayload({ name, iban, cents, reference }) {
   const account = String(iban || "").replace(/\s+/g, "").toUpperCase();
   const holder = field(name, 70);
   const amount = Math.round(Number(cents));
-  if (!holder || !validIBAN(account) || !(amount >= 1 && amount <= 99999999999)) return "";
+  const remittance = field(reference, Infinity);
+  if (!holder || !validIBAN(account) || !(amount >= 1 && amount <= 99999999999) || [...remittance].length > 140) return "";
   const lines = [
     "BCD",
     "002",
@@ -61,7 +64,7 @@ export function epcPayload({ name, iban, cents, reference }) {
     "EUR" + Math.trunc(amount / 100) + "." + String(amount % 100).padStart(2, "0"),
     "", // purpose code
     "", // structured reference
-    field(reference, 140),
+    remittance,
   ];
   while (lines.at(-1) === "") lines.pop();
   const payload = lines.join("\n");

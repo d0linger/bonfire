@@ -290,6 +290,13 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 		h.Blocked = "The audit receipt of the last schedule change is not written yet."
 	}
 	h.Enabled = sched.Cron != "" && (target != "s3" || b.s3 != nil) && (target != "probe" || !operatorBackupsOnly())
+	// A schedule that can no longer run, such as S3 after its settings were
+	// removed, still falls overdue, as its metric does.
+	if sched.Cron != "" && (target != "probe" || !operatorBackupsOnly()) {
+		if deadline := successDeadline(sched, h); !deadline.IsZero() && now.After(deadline) {
+			h.Overdue = int64(now.Sub(deadline) / time.Second)
+		}
+	}
 	if !h.Enabled {
 		return h
 	}
@@ -307,9 +314,6 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	}
 	h.Next = &next
 	h.Due = !next.After(now)
-	if deadline := successDeadline(sched, h); !deadline.IsZero() && now.After(deadline) {
-		h.Overdue = int64(now.Sub(deadline) / time.Second)
-	}
 	return h
 }
 

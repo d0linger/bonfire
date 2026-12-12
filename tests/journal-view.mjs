@@ -127,6 +127,13 @@ try {
   assert.equal(await page.getByRole("button", { name: "Clear all filters", exact: true }).count(), 2);
   await searchMarker.click();
   await page.getByRole("button", { name: "Remove filter – Payment method: Bank transfer", exact: true }).waitFor();
+  // Printed, the active filters stay as text, without the marks that remove them.
+  await page.emulateMedia({ media: "print" });
+  assert.deepEqual(
+    await page.locator(".chips").evaluate((list) => [getComputedStyle(list).display, getComputedStyle(list.querySelector("svg")).display, list.innerText.trim()]),
+    ["flex", "none", "Payment method: Bank transfer"],
+  );
+  await page.emulateMedia({ media: "screen" });
   assert.equal(await count(), "1 entry");
   assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
   assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
@@ -246,7 +253,17 @@ try {
     background: getComputedStyle(document.body).backgroundColor,
     table: document.querySelector("table").getBoundingClientRect().width,
     page: document.querySelector("article").getBoundingClientRect().width,
+    // The note on rows not listed prints, its button does not.
+    more: (() => {
+      const box = Object.assign(document.createElement("div"), { className: "actions journal-more" });
+      box.append(document.createElement("button"), Object.assign(document.createElement("p"), { textContent: "Not all rows listed" }));
+      document.querySelector("article").append(box);
+      const shown = [getComputedStyle(box).display, getComputedStyle(box.querySelector("button")).display, getComputedStyle(box.querySelector("p")).display];
+      box.remove();
+      return shown;
+    })(),
   }));
+  assert.deepEqual(printed.more, ["flex", "none", "block"]);
   assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
   assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
   await page.emulateMedia({ media: "screen" });

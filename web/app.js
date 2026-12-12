@@ -6114,12 +6114,15 @@ document.querySelector("#release-check").addEventListener("click", (event) => {
 const backupTargets = { local: "Local volume", s3: "S3 storage", probe: "Restore test" };
 let backupProblems = [],
   backupRead = 0,
-  backupReading = false;
+  backupReading = false,
+  backupTimer = 0;
 function backupFindings(answer) {
   return Object.entries(backupTargets).flatMap(([target, label]) => {
     const health = answer?.[target];
-    if (!health?.enabled) return [];
-    if (health.outcome === "failed") return [label + " · The last run failed."];
+    if (!health) return [];
+    // A target that can no longer run, such as S3 without its settings, still
+    // shows when its schedule is overdue.
+    if (health.enabled && health.outcome === "failed") return [label + " · The last run failed."];
     const late = Number(health.overdue) || 0;
     if (late <= 15 * 60) return [];
     const hours = Math.floor(late / 3600);
@@ -6163,6 +6166,10 @@ function paintBackup() {
       backupReading = false;
       box.setAttribute("aria-busy", "false");
       paintBackup();
+      // While the overview stays open, the status is read again when the five
+      // minutes are over; paintBackup ends the round on another page.
+      clearTimeout(backupTimer);
+      backupTimer = setTimeout(paintBackup, 5 * 60 * 1000 + 1000);
     });
 }
 let serverReachable = null;
@@ -6548,7 +6555,16 @@ function show() {
     const search = adminSearch;
     adminSearch = "";
     Promise.resolve(
-      adminView(host, { api, identity: onlineUser, search }),
+      adminView(host, {
+        api,
+        identity: onlineUser,
+        search,
+        // System status reads the server's release; a newer one offers the reload.
+        noteRelease: (answer) => {
+          noteRelease(answer);
+          paintRelease();
+        },
+      }),
     ).catch((err) => {
       if (host.isConnected)
         notice.textContent =
@@ -9637,6 +9653,7 @@ document.querySelector("#workspace-picker").addEventListener("change", (e) =>
       );
       overviewPeriod = "";
       onlineData = fresh;
+      noteRelease(fresh);
       preferredEvent = fresh.event.ID;
       show();
     } catch (err) {

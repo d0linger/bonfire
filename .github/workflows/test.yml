@@ -146,7 +146,9 @@ jobs:
     needs: [gate]
     uses: $/.github/workflows/release-candidate.yml
     permissions:
-      contents: read
+      # contents: write lets the promotion publish the release notes; a
+      # called workflow cannot ask for more than this grant.
+      contents: write
       packages: write
       id-token: write
       attestations: write

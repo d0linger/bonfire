@@ -201,12 +201,26 @@ test("an open transfer invoice carries the EPC payment code of what is still due
   assert.equal(letter(0, [organization, contact, claim], "claim").closing.filter((b) => b.epc).length, 0);
   const settled = row("settled", "payment", { Reference: "claim", Amount: 10000, Method: "Überweisung" });
   assert.equal(letter(0, [withAccount, contact, claim, settled], "claim").closing.filter((b) => b.epc).length, 0);
+  // Without a code the letter keeps its bank details and the whole reference:
+  // for a reference over 140 characters and for an account outside the EEA.
+  const longReference = letterTables(0, { ...base, context: { "payment.reference": "R".repeat(141) } }, [withAccount, contact, claim], "claim", {});
+  assert.equal(longReference.closing.filter((b) => b.epc).length, 0);
+  assert.ok(texts(longReference).includes("Verwendungszweck: " + "R".repeat(141)));
+  const swiss = { ...withAccount, Data: { ...withAccount.Data, Fields: { ...withAccount.Data.Fields, IBAN: "CH93 0076 2011 6238 5295 7" } } };
+  const abroad = letter(0, [swiss, contact, claim], "claim");
+  assert.equal(abroad.closing.filter((b) => b.epc).length, 0);
+  assert.ok(texts(abroad).includes("IBAN: CH93 0076 2011 6238 5295 7"));
   // The fields keep the guideline's limits.
   assert.equal(epcPayload({ name: "", iban: checkedIBAN, cents: 100 }), "");
   assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 0 }), "");
   assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 5 }), "BCD\n002\n1\nSCT\n\nX\nAT931234500000123456\nEUR0.05");
-  const long = epcPayload({ name: "N".repeat(90), iban: checkedIBAN, cents: 100, reference: "R".repeat(200) }).split("\n");
+  const long = epcPayload({ name: "N".repeat(90), iban: checkedIBAN, cents: 100, reference: "R".repeat(140) }).split("\n");
   assert.deepEqual([long[5].length, long[10].length], [70, 140]);
+  // A longer reference would reach the bank shortened: no code.
+  assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: "R".repeat(140) + "1" }), "");
+  // Outside the EEA the code would need the BIC: a valid Swiss IBAN gets none.
+  assert.ok(!validIBAN("CH93 0076 2011 6238 5295 7"));
+  assert.equal(epcPayload({ name: "X", iban: "CH9300762011623852957", cents: 100 }), "");
   // A text over 331 bytes in UTF-8 gets no code, though each field keeps its limit.
   assert.equal(epcPayload({ name: "Ä".repeat(70), iban: checkedIBAN, cents: 100, reference: "Ö".repeat(140) }), "");
   // An IBAN needs its country's length, and a country the schemes know.

@@ -3731,8 +3731,9 @@ dialog.entry-modal.wide-dialog {
   #confirmation,
   #notice,
   .filter-box,
-  .chips,
-  .actions,
+  .chips li:has([data-clear-filter="*"]),
+  .actions:not(.journal-more),
+  .journal-more button,
   .page-head button,
   .phone-actions {
     display: none !important;
@@ -3741,6 +3742,17 @@ dialog.entry-modal.wide-dialog {
     max-width: none;
     margin: 0;
     padding: 0;
+  }
+  /* The active filters and the note on rows not listed print as text. */
+  .chip {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none !important;
+    color: #000;
+  }
+  .chip svg {
+    display: none;
   }
   table {
     width: 100%;

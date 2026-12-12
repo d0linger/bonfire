@@ -14,9 +14,9 @@ Dies ist die Betriebsanleitung einer BONFIRE-Installation; die READMEs verweisen
 
 **Aktualisierung.**
 
-1. Unter **Verwaltung → Sicherung** eine Sicherung auslösen und ihre Wiederherstellungsprobe abwarten.
+1. Unter **Verwaltung → Sicherung** eine Sicherung auslösen, für das neue Archiv eine Wiederherstellungsprobe starten und ihr Ergebnis abwarten. Eine manuelle Sicherung startet keine Probe von selbst.
 2. Bisherigen Stand und Konfiguration notieren: Git-Stand oder Image-Digests und die `.env`.
-3. Neue Version holen. Bei einem Build aus dem Quelltext den Git-Stand wechseln und `docker compose up -d --build --wait` ausführen; `BONFIRE_RELEASE_COMMIT` und `BONFIRE_RELEASE_DATE` geben dem Build seinen Namen. Bei veröffentlichten Images die Digests der Compose-Datei ersetzen und `docker compose up -d --wait` ausführen. Datenvolumes dabei nie entfernen.
+3. Neue Version holen. Bei einem Build aus dem Quelltext den Git-Stand wechseln und dem Build seinen Namen geben, sonst zeigen alter und neuer Stand gleich „Local build“. In PowerShell: `$env:BONFIRE_RELEASE_COMMIT = git rev-parse HEAD`, `$env:BONFIRE_RELEASE_DATE = git show -s --format=%cs HEAD`, dann `docker compose up -d --build --wait`. Bei veröffentlichten Images die Digests der Compose-Datei ersetzen und `docker compose up -d --wait` ausführen. Datenvolumes dabei nie entfernen.
 4. Der Sicherungsdienst migriert die Datenbank beim Start, die App startet erst danach. **Verwaltung → Systemstatus** zeigt die Server-Version und die Version der geladenen Seite. Weichen beide ab, bietet die Seite das Neuladen an; bleibt die Abweichung danach bestehen, liefert ein Proxy-Cache noch die alte Seite aus.
 5. Anmelden und Jahresübersicht, eine Buchung und die nächste Sicherung prüfen.
 
