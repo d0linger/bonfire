@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
 import { chromium } from "./english-browser.mjs";
 import { jsPDF } from "jspdf";
-import { admin, api, onlineClient } from "./local-api.mjs";
+import { admin, onlineClient, createUser } from "./local-api.mjs";
 import { openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
@@ -32,7 +32,7 @@ await call(path, {Ops: [
   contributor, imported, other, one, two, unrelated,
 ]}, 200, {"X-Bonfire-Donor":"true"});
 const reader = "reader-" + randomUUID(), password = randomUUID();
-await api("users", admin, {Name: reader, Password: password, Role:"Read", Event:ledger.ID});
+await createUser(admin, {Name: reader, Password: password, Role:"Read", Event:ledger.ID});
 const browser = await chromium.launch({executablePath: process.env.BONFIRE_BROWSER});
 const corrected = caption + " revised";
 const btn = (host, name) => host.getByRole("button", {name, exact:true});

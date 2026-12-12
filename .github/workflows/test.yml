@@ -26,7 +26,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - name: Verify the original documentation logo
@@ -38,7 +38,9 @@ jobs:
       - run: npm run build
       - name: Verify production scripts and the generated service worker
         run: node tests/build-smoke.mjs
-      - run: sh ops/playwright-install.sh chromium
+      - uses: ./.github/actions/playwright
+        with:
+          browser: chromium
       - name: Prepare disposable integration coverage directory
         run: install -d -m 0777 test-results/integration-counters
       - name: Exercise the instrumented online application
@@ -94,7 +96,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - name: Measure Go unit coverage

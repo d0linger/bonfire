@@ -10,7 +10,7 @@ import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
 import { mountBackup } from "./admin-backup.js";
-import { loadBackdrop, mountAppearance } from "./admin-appearance.js";
+import { mountAppearance } from "./admin-appearance.js";
 import { mountUsers, mountPasswordChange } from "./admin-users.js";
 import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
 import contracts from "./contracts.json" with { type: "json" };
@@ -50,6 +50,7 @@ import {
   outgoing,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
+import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { byName, denominationNeeds, financialLabel } from "./domain.js";
@@ -116,7 +117,16 @@ startLanguage();
 const article = document.querySelector("article"),
   nav = document.querySelector("nav"),
   notice = document.querySelector("#notice"),
+  confirmation = document.querySelector("#confirmation"),
   state = document.querySelector("#state");
+// An error interrupts a screen reader (#notice is an alert); a confirmation
+// waits until it has finished speaking and looks like a success.
+function confirmDone(text) {
+  notice.textContent = "";
+  confirmation.textContent = text;
+}
+// Set while a photo too large for the server is saved in its reduced form.
+let photoReduced = false;
 // A list entry may say whose wording it is: true for a name the user chose,
 // which no language rewords, "lead" when only the statement before the first
 // middle dot is interface wording.
@@ -247,6 +257,8 @@ function closeEditor() {
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
+  // A reduced photo belongs to the entry in the dialog; closing it discards both.
+  photoReduced = false;
   edit = null;
   const key = [
     "data-link-wallet",
@@ -365,6 +377,8 @@ async function api(path, body, token = auth, signal = undefined) {
           values: recordValues(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
           walletAction: entryTrigger?.dataset.walletAction,
           file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
+          // A reduced photo belongs to the attempt that carried it.
+          photoReduced,
         };
       }
       endedSignIns++;
@@ -2076,8 +2090,9 @@ function formFields(k, countPhase = "") {
       ) +
       label(
         "PDF, JPEG or PNG",
-        '<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required>',
-      );
+        '<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" required>',
+      ) +
+      '<p class="hint muted">A photo larger than 4 MiB is reduced before it is saved; the reduced picture is the one archived.</p>';
   else if (k === "template")
     f += select(
       "Reference",
@@ -2305,7 +2320,7 @@ function inspectBooking(trigger) {
       await sync();
       show();
       closeEditor();
-      notice.textContent = "The booking was deleted.";
+      confirmDone("The booking was deleted.");
     });
   });
   entryDialog.classList.add("detail-drawer");
@@ -3121,6 +3136,7 @@ async function resumeRecord() {
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
   recordAttempt = draft.attempt;
+  photoReduced = Boolean(draft.attempt && draft.photoReduced);
   suspendedRecord = null;
   if (recordAttempt) {
     unconfirmedWrites.add(s.event.ID);
@@ -3190,10 +3206,15 @@ async function checkRecordSave(retry = false) {
       return;
     }
   }
+  const reduced = photoReduced;
   await sync();
   closeEditor();
   show();
-  notice.textContent = "Saved. The server confirmed this entry.";
+  confirmDone(
+    reduced
+      ? "Saved. The server confirmed this entry. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived."
+      : "Saved. The server confirmed this entry.",
+  );
 }
 // A general cashbook kept in total mode starts from what its documented
 // accounts hold: their recorded openings are offered as the total, which is
@@ -5322,7 +5343,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
     page = "Veranstaltungsliste";
     show();
     closeEditor();
-    notice.textContent = namedText(workspace) + " was deleted.";
+    confirmDone(namedText(workspace) + " was deleted.");
   };
   entryDialog.querySelector("#event-clear")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -6010,6 +6031,7 @@ function prepareView() {
 }
 async function onlineStart(user) {
   onlineUser = user;
+  noteRelease(user);
   signedOutNote = null;
   if (!offlineEnabled) {
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
@@ -6065,8 +6087,83 @@ async function onlineStart(user) {
   onlineData = chosen
     ? await api("workplace?event=" + encodeURIComponent(chosen.ID))
     : null;
+  noteRelease(onlineData);
   preferredEvent = chosen?.ID || "";
   logged = true;
+}
+// The release this page's script was built from, and the one the server runs.
+// They differ when an old copy of the page was served, as by a caching proxy
+// after an update: the page then offers a reload. Local builds name none.
+const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
+let serverRelease = pageRelease;
+function noteRelease(answer) {
+  if (typeof answer?.release === "string") serverRelease = answer.release;
+}
+function paintRelease() {
+  const line = document.querySelector("#release");
+  line.hidden = !logged || offlineEnabled;
+  line.textContent = serverRelease ? "Release " + serverRelease : "Local build";
+  document.querySelector("#release-check").hidden = !logged || offlineEnabled || serverRelease === pageRelease;
+}
+document.querySelector("#release-check").addEventListener("click", (event) => {
+  if (event.target.closest("button")) location.reload();
+});
+// An administrator sees on the overview when a backup or restore test failed,
+// or is overdue by more than the 15 minutes the alert rules allow. The status
+// is read again after five minutes at the earliest.
+const backupTargets = { local: "Local volume", s3: "S3 storage", probe: "Restore test" };
+let backupProblems = [],
+  backupRead = 0,
+  backupReading = false;
+function backupFindings(answer) {
+  return Object.entries(backupTargets).flatMap(([target, label]) => {
+    const health = answer?.[target];
+    if (!health?.enabled) return [];
+    if (health.outcome === "failed") return [label + " · The last run failed."];
+    const late = Number(health.overdue) || 0;
+    if (late <= 15 * 60) return [];
+    const hours = Math.floor(late / 3600);
+    return [
+      label +
+        " · " +
+        (hours < 1
+          ? "Overdue for less than an hour."
+          : hours < 48
+            ? "Overdue for " + hours + " hours."
+            : "Overdue for " + Math.floor(hours / 24) + " days."),
+    ];
+  });
+}
+function paintBackup() {
+  const box = document.querySelector("#backup-check");
+  const watched =
+    logged && !offlineEnabled && onlineUser?.role === "Admin" && ["Übersicht", "Geschäftsjahre"].includes(page);
+  if (!logged) {
+    backupProblems = [];
+    backupRead = 0;
+  }
+  box.hidden = !watched || !backupProblems.length;
+  box.querySelector("ul").replaceChildren(
+    ...backupProblems.map((text) => Object.assign(document.createElement("li"), { textContent: text })),
+  );
+  if (!watched || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
+  backupReading = true;
+  box.setAttribute("aria-busy", "true");
+  api("admin/backup?files=none")
+    .then(
+      (answer) => {
+        backupProblems = backupFindings(answer);
+      },
+      (error) => {
+        backupProblems = error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."];
+      },
+    )
+    .finally(() => {
+      backupRead = Date.now();
+      backupReading = false;
+      box.setAttribute("aria-busy", "false");
+      paintBackup();
+    });
 }
 let serverReachable = null;
 let healthRequest = 0;
@@ -6195,8 +6292,20 @@ function shell() {
   if (picker.querySelector("[name=workspace]"))
     picker.querySelector("[name=workspace]").value = preferredEvent;
   paintConnection();
+  paintRelease();
+  paintBackup();
   document.querySelector("#menu-toggle").innerHTML = moreLabel();
   document.querySelector("#content").dataset.module = sectionOf(page);
+  // The tab names the page and the fiscal year: screen readers announce the
+  // change, and history, tabs and bookmarks tell the pages apart.
+  const yearName = logged && !offlineEnabled ? years.find((y) => y.ID === selectedYear)?.Name : "";
+  document.title = [
+    active ? (page === "Einrichtung" ? "Prepare device" : titleOf(page)) : saved ? "Unlock" : "Sign-in",
+    yearName ? verbatim(yearName) : "",
+    "BONFIRE",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 function onlineView() {
   if (page === "Einrichtung") return prepareView();
@@ -6376,11 +6485,9 @@ function show() {
   rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
-  if (!s && !logged) {
-    closeMenu();
-    if (!offlineEnabled) loadBackdrop(api);
-  }
+  if (!s && !logged) closeMenu();
   notice.textContent = "";
+  confirmation.textContent = "";
   state.textContent = "";
   shell();
   if (passwordTicket) {
@@ -7178,9 +7285,6 @@ async function submit(f) {
       page = "Veranstaltungen";
     }
   }
-  if (id === "user") {
-    await api("users", vals);
-  }
   if (id === "access") {
     await api("access", vals);
   }
@@ -7576,9 +7680,12 @@ async function submit(f) {
       delete d.logo;
     }
     if (kind === "attachment") {
-      if (!vals.file.size || vals.file.size > 4194304)
+      const fitted = await fitPhoto(vals.file);
+      const file = fitted.file;
+      photoReduced = fitted.reduced;
+      if (!file.size || file.size > attachmentLimit)
         throw Error("Maximum file size is 4 MiB.");
-      const bytes = new Uint8Array(await vals.file.arrayBuffer());
+      const bytes = new Uint8Array(await file.arrayBuffer());
       const signature = [...bytes.slice(0, 8)];
       if (
         ![
@@ -7596,10 +7703,10 @@ async function submit(f) {
         ).join(""),
         size: String(bytes.length),
       };
-      if (!attachmentNameFits(vals.file.name))
+      if (!attachmentNameFits(file.name))
         throw Error("The file name is too long (255 characters at most).");
-      d.File = await b64(vals.file);
-      d.Filename = vals.file.name;
+      d.File = await b64(file);
+      d.Filename = file.name;
     }
     if (d.positions) {
       d.Lines = positions(d.positions);
@@ -7886,9 +7993,15 @@ document.addEventListener("submit", (e) => {
       entryDialog.querySelector(".entry-status").textContent = "Saving…";
     }
     const again = saveButton?.dataset.next && !edit;
+    // Set while the entry's photo is reduced; a retry after an uncertain save keeps it.
+    if (e.target.id === "record") photoReduced = false;
     try {
       const close = await submit(e.target);
+      // Only the entry whose save reduced the photo reports it.
+      const reduced = e.target.id === "record" && photoReduced && close !== false;
       if (inEditor && close !== false) closeEditor();
+      if (reduced)
+        confirmDone("Saved. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived.");
       if (again && close !== false) {
         const add = article.querySelector('[data-act="focusEntry"]');
         if (add) openRecord(add);
@@ -8339,7 +8452,7 @@ document.addEventListener("click", (e) => {
       await selectFiscalWorkspace(selectedYear, wasSelected ? "" : preferredEvent);
       show();
       closeEditor();
-      notice.textContent = "Fiscal year " + verbatim(name) + " was deleted.";
+      confirmDone("Fiscal year " + verbatim(name) + " was deleted.");
     });
     return;
   }
@@ -8489,7 +8602,7 @@ document.addEventListener("click", (e) => {
       // A page of the general cashbook reached from an event says that the
       // event was left, so its donations or documents are not looked for here.
       if (leftEvent && target !== "Veranstaltungsliste" && s?.event.General)
-        notice.textContent = "This page belongs to the general cashbook. The event " + verbatim(leftEvent.Name) + " is still under Events.";
+        confirmDone("This page belongs to the general cashbook. The event " + verbatim(leftEvent.Name) + " is still under Events.");
     });
     return;
   }
@@ -9389,7 +9502,10 @@ window.addEventListener("popstate", (event) => {
   if (other || entryDialog.open || document.body.classList.contains("menu-open")) {
     if (other) {
       if (other.dispatchEvent(new Event("cancel", { cancelable: true }))) other.close();
-    } else if (entryDialog.open && !busy) dismissEditor();
+    } else if (entryDialog.open && !busy) {
+      // Back asks before a typed entry is discarded, as Escape does.
+      entryDialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    }
     closeMenu();
     const place = placeOf();
     history.pushState(place, "", hashOf(place));

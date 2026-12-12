@@ -194,6 +194,26 @@ func TestBackupMetricsKeepOverdueTargetsVisible(t *testing.T) {
 	t.Fatalf("missing overdue off-site backup: %v", lines)
 }
 
+// The status the overview reads names the same overdue time as the metric,
+// and nothing for a schedule that is on time.
+func TestBackupHealthNamesOverdueTime(t *testing.T) {
+	now := backupNow().Truncate(time.Minute)
+	start := now.Add(-3 * time.Hour)
+	b := backupWorker{state: backupState{
+		Schedules: map[string]backupSchedule{"local": {Cron: "@every 1h", Since: start}, "probe": {Cron: "@every 24h", Since: start}},
+		Last:      map[string]backupHealth{"local": {LastAttempt: &now, Outcome: "failed"}, "probe": {LastSuccess: &now, Outcome: "ok"}},
+	}}
+	if late := b.health("local", now).Overdue; late != 2*60*60 {
+		t.Fatalf("local overdue %d seconds, want two hours", late)
+	}
+	if late := b.health("probe", now).Overdue; late != 0 {
+		t.Fatalf("an on-time restore test is overdue by %d seconds", late)
+	}
+	if stored := b.state.Last["local"].Overdue; stored != 0 {
+		t.Fatalf("the overdue time was stored in the state: %d", stored)
+	}
+}
+
 func TestBackupMetricsReportInvalidEnabledSchedules(t *testing.T) {
 	for _, spec := range []string{"TZ=Europe/Vienna", "0 0 31 2 *"} {
 		b := backupWorker{state: backupState{Schedules: map[string]backupSchedule{"s3": {Cron: spec, Since: backupNow()}}}}

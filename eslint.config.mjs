@@ -8,7 +8,8 @@ export default defineConfig([
     extends: [js.configs.recommended],
   },
   { files: ["web/*.js"], languageOptions: { globals: globals.browser } },
-  { files: ["web/app.js"], languageOptions: { globals: { __BONFIRE_RENDER_BUILD__: "readonly" } } },
+  { files: ["web/app.js"], languageOptions: { globals: { __BONFIRE_RENDER_BUILD__: "readonly", __BONFIRE_RELEASE__: "readonly" } } },
+  { files: ["web/admin-audit.js"], languageOptions: { globals: { __BONFIRE_RELEASE__: "readonly" } } },
   { files: ["web/render-original.js"], languageOptions: { globals: { ...globals.node, __BONFIRE_RENDER_BUILD__: "readonly" } } },
   { files: ["web/sw.js"], languageOptions: { globals: { ...globals.serviceworker, CACHE: "readonly", FILES: "readonly" } } },
   // Playwright tests run page.evaluate callbacks inside the browser.

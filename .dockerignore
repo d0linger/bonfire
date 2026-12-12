@@ -2,6 +2,7 @@
 !Dockerfile
 !package.json
 !package-lock.json
+!.nvmrc
 !build.mjs
 !web/
 !web/**

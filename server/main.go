@@ -827,7 +827,6 @@ func main() {
 	mux.HandleFunc("POST /api/events/entries", route(a.changeEventEntry))
 	a.registerCapture(mux)
 	mux.HandleFunc("POST /api/access", route(a.access))
-	mux.HandleFunc("POST /api/users", route(a.user))
 	mux.HandleFunc("GET /health", route(func(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 		return "bereit", db.Ping(ctx)
 	}))

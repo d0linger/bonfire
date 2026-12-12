@@ -1,3 +1,6 @@
+# Legacy development tool: writes an UNENCRYPTED pg_dump of the database. The
+# backup worker (Administration -> Backup) makes the encrypted archives an
+# installation keeps; rotate-backup.ps1 still uses this for BONFIRE1 archives.
 param([Parameter(Mandatory=$true)][string]$Path,[switch]$SkipHistory)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'private-files.ps1')

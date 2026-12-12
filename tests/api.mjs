@@ -1,4 +1,5 @@
 import { testPassword } from "./test-password.mjs";
+import { createUser } from "./local-api.mjs";
 import assert from "node:assert/strict";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
@@ -64,12 +65,7 @@ if (process.argv.includes("--replay")) {
   });
   const user = "pruefung-" + suffix;
   const testPw = randomUUID();
-  await post("users", admin, {
-    Name: user,
-    Password: testPw,
-    Role: "Read",
-    Event: event.ID,
-  });
+  await createUser(admin, { Name: user, Password: testPw, Role: "Read", Event: event.ID });
   const prepare = (name, who = admin) =>
     post("prepare", who, { Name: name, Event: event.ID });
   const a = await prepare("Kassa A"),

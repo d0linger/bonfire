@@ -47,13 +47,12 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url.href);
-  const appearance = page.getByRole("button", {
-    name: "Dark mode",
-    exact: true,
-  });
+  // The switch steps through light, dark and the system's setting and names
+  // the one in use.
+  const appearance = page.locator("#theme-mode");
   const background = (locator) =>
     locator.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const checkScheme = async (scheme) => {
+  const checkScheme = async (scheme, preference = scheme) => {
     await page.waitForFunction(
       (value) => document.documentElement.dataset.theme === value,
       scheme,
@@ -63,8 +62,8 @@ try {
       scheme === "dark" ? "rgb(23, 26, 32)" : "rgb(244, 245, 247)",
     );
     assert.equal(
-      await appearance.getAttribute("aria-pressed"),
-      String(scheme === "dark"),
+      await appearance.getAttribute("aria-label"),
+      "Colour scheme: " + { light: "Light", dark: "Dark", system: "As the system" }[preference],
     );
   };
   await page.setViewportSize({ width: 390, height: 844 });
@@ -72,19 +71,30 @@ try {
   assert.ok(await page.locator("#menu-toggle").isHidden());
   assert.ok(await page.locator("#connection").isHidden());
   await page.setViewportSize({ width: 1360, height: 900 });
-  await checkScheme("light");
+  await checkScheme("light", "system");
   await page.emulateMedia({ colorScheme: "dark" });
-  await checkScheme("dark");
+  await checkScheme("dark", "system");
   await appearance.press("Space");
   await checkScheme("light");
   await page.reload();
   await checkScheme("light");
   const other = await context.newPage();
   await other.goto(url.href);
-  await other.getByRole("button", { name: "Dark mode", exact: true }).click();
+  await other.locator("#theme-mode").click();
   await checkScheme("dark");
-  await other.close();
   await page.emulateMedia({ colorScheme: "light" });
+  await checkScheme("dark");
+  // The third state follows the system again, also in the other tab, and
+  // forgets the stored choice.
+  await other.locator("#theme-mode").click();
+  await checkScheme("light", "system");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkScheme("dark", "system");
+  assert.equal(await page.evaluate(() => localStorage.getItem("bonfire-theme")), null);
+  await other.close();
+  await appearance.click();
+  await checkScheme("light");
+  await appearance.click();
   await checkScheme("dark");
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(password);
@@ -149,8 +159,10 @@ try {
       await decisionRow.click();
       const panel = view.locator(".ops-panel").first();
       assert.equal(await background(panel), "rgb(34, 39, 48)");
+      // Dark leads to the system's setting, here light.
+      await page.emulateMedia({ colorScheme: "light" });
       await appearance.click();
-      await checkScheme("light");
+      await checkScheme("light", "system");
       assert.equal(await background(panel), "rgb(255, 255, 255)");
       for (const width of [1360, 390]) {
         await page.setViewportSize({ width, height: 900 });
@@ -213,6 +225,9 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await appearance.isVisible());
+  // From the system's setting the switch goes to light, then to dark.
+  await appearance.click();
+  await checkScheme("light");
   await appearance.click();
   await checkScheme("dark");
   assert.ok(

@@ -20,9 +20,12 @@ jobs:
           go-version-file: go.mod
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
-      - run: npm ci && sh ops/playwright-install.sh chromium
+      - run: npm ci
+      - uses: ./.github/actions/playwright
+        with:
+          browser: chromium
       - run: npm run build
       - run: go test -race -count=5 ./...
       - name: Fuzz denominations, posting dates and online request decoding

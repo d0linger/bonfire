@@ -234,6 +234,24 @@ try {
   await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.locator("#closing-verdict:not([data-before]):not([hidden])").waitFor();
   assert.equal(await issue.count(), 0, "the confirmed balance still misses the late fee");
+  // Printed from the browser, the page leaves out the navigation and its
+  // controls and repeats a table's header on every page, black on white.
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.locator("table thead").first().waitFor();
+  await page.emulateMedia({ media: "print" });
+  const printed = await page.evaluate(() => ({
+    sidebar: getComputedStyle(document.querySelector("#sidebar")).display,
+    topbar: getComputedStyle(document.querySelector(".topbar")).display,
+    head: getComputedStyle(document.querySelector("table thead")).display,
+    background: getComputedStyle(document.body).backgroundColor,
+    table: document.querySelector("table").getBoundingClientRect().width,
+    page: document.querySelector("article").getBoundingClientRect().width,
+  }));
+  assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
+  assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
+  await page.emulateMedia({ media: "screen" });
+  await page.locator('nav [data-page="Perioden"]').click();
+  await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await audit("closing at phone width");

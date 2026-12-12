@@ -1,4 +1,7 @@
 version: 2
+# Minor and patch updates of one ecosystem arrive together in one weekly PR:
+# each PR needs CI, a review and a release of its own. A major update stays a
+# PR of its own, since it may need changes beyond the version.
 updates:
   - package-ecosystem: gomod
     directory: "/"
@@ -10,6 +13,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Vienna
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: "/"
     target-branch: dev
@@ -20,6 +26,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Vienna
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: docker
     directory: "/"
     target-branch: dev
@@ -30,6 +39,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Vienna
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
     # A new PostgreSQL major version cannot open the data of the previous
     # one; it needs an upgrade of the data first, planned on its own.
     ignore:
@@ -45,6 +57,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Vienna
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
     ignore:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
@@ -58,3 +73,6 @@ updates:
       day: monday
       time: "06:00"
       timezone: Europe/Vienna
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

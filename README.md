@@ -219,9 +219,11 @@ before entering it again: a missing confirmation leaves the result uncertain.
 
 Use **Administration → Backup** for schedules, local and S3-compatible
 destinations and restore probes. Keep recovery keys separate from the archives.
-Before upgrading, verify a backup in a separate database and keep the previous
-version and configuration, then rebuild and start with the quick-start command.
-Never remove data volumes during an upgrade.
+`ops/backup.ps1` is a legacy development tool that writes an unencrypted dump.
+The [operator guide](docs/BETRIEB.md#installation-aktualisierung-und-sicherung)
+(German) lists the update steps: back up and probe the restore, start the new
+version, then compare the server and page release under **Administration →
+System status**. Never remove data volumes during an upgrade.
 
 Several variables have new names. `./ops/init.ps1` carries an existing `.env`
 over and keeps its values. Where they are set another way, or the file computes
@@ -275,7 +277,7 @@ npm run build
 make test-integration
 ```
 
-Use the Go toolchain from `go.mod`, Node.js 22, PowerShell and Docker. The
+Use the Go toolchain from `go.mod`, Node.js 24 (`.nvmrc`), PowerShell and Docker. The
 integration suite provisions and removes its own disposable stack.
 
 | Folder | Contents |

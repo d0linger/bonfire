@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { admin, api, basic, onlineClient } from "./local-api.mjs";
+import { admin, basic, onlineClient, createUser } from "./local-api.mjs";
 
 const entriesByID = rows => new Map(rows.map(row => [row.ID, row]));
 const manager = await onlineClient();
@@ -21,7 +21,7 @@ const find = async (id, client = manager, event) =>
 async function user(role) {
   const name = role.toLowerCase() + "-" + suffix;
   const password = randomUUID();
-  await api("users", admin, { Name: name, Password: password, Role: role, Event: first.ID });
+  await createUser(admin, { Name: name, Password: password, Role: role, Event: first.ID });
   return onlineClient(basic(name, password));
 }
 const reader = await user("Read");

@@ -50,3 +50,20 @@ export async function auditFixture(day) {
   assert.equal(year.Ends, day);
   return call("events", { Name: "Audit event " + randomUUID(), Year: year.ID, Starts: day, Ends: day });
 }
+
+// Creates an account as the administration page does, signed in as the
+// administrator that authorization names, with access to one workspace.
+export async function createUser(authorization, { Name, Password, Role, Event, CurrentPassword }) {
+  const proof = CurrentPassword ?? Buffer.from(authorization.replace(/^Basic /, ""), "base64").toString().replace(/^[^:]*:/, "");
+  const call = await onlineClient(authorization);
+  return call("admin/users", {
+    Action: "create",
+    Login: Name,
+    Label: "",
+    Role,
+    Password,
+    Reason: "Test account",
+    CurrentPassword: proof,
+    Events: Event ? [Event] : [],
+  });
+}

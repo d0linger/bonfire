@@ -55,6 +55,9 @@ type backupHealth struct {
 	LastSuccess *time.Time `json:"lastSuccess,omitempty"`
 	LastAttempt *time.Time `json:"lastAttempt,omitempty"`
 	Outcome     string     `json:"outcome"`
+	// Overdue counts the seconds since the schedule's next success was due,
+	// as the overdue metric does; the overview warns an admin from it.
+	Overdue int64 `json:"overdue,omitempty"`
 	// Blocked says why scheduled and manual jobs are held back.
 	Blocked string `json:"blocked,omitempty"`
 }
@@ -281,6 +284,7 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	h := b.state.Last[target]
 	h.Due = false
 	h.Next = nil
+	h.Overdue = 0
 	h.Blocked = ""
 	if b.state.PendingSchedule != nil {
 		h.Blocked = "The audit receipt of the last schedule change is not written yet."
@@ -303,7 +307,25 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	}
 	h.Next = &next
 	h.Due = !next.After(now)
+	if deadline := successDeadline(sched, h); !deadline.IsZero() && now.After(deadline) {
+		h.Overdue = int64(now.Sub(deadline) / time.Second)
+	}
 	return h
+}
+
+// successDeadline is when a schedule's next success is due: its first run
+// after the later of its start and its last success. It is zero for a
+// schedule without a valid future run.
+func successDeadline(s backupSchedule, h backupHealth) time.Time {
+	since := s.Since
+	if h.LastSuccess != nil && h.LastSuccess.After(since) {
+		since = *h.LastSuccess
+	}
+	cron, err := parseBackupCron(s.Cron)
+	if err != nil {
+		return time.Time{}
+	}
+	return cron.Next(since.In(time.Local))
 }
 
 // readiness answers the health check with one value, whatever the size of
@@ -831,19 +853,12 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 			continue
 		}
 		h := b.state.Last[target]
-		since := s.Since
 		var success int64
 		if h.LastSuccess != nil {
 			success = h.LastSuccess.Unix()
-			if h.LastSuccess.After(since) {
-				since = *h.LastSuccess
-			}
 		}
 		fmt.Fprintf(&out, "bonfire_backup_last_success_timestamp_seconds{target=%q} %d\n", target, success)
-		var deadline time.Time
-		if cron, err := parseBackupCron(s.Cron); err == nil {
-			deadline = cron.Next(since.In(time.Local))
-		}
+		deadline := successDeadline(s, h)
 		if deadline.IsZero() {
 			// A persisted schedule may be invalid or have no future occurrence.
 			fmt.Fprintf(&out, "bonfire_backup_schedule_invalid{target=%q} 1\n", target)

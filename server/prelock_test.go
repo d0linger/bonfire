@@ -38,7 +38,6 @@ func TestAnonymousRequestsDoNotQueueForInstallationLock(t *testing.T) {
 	}{
 		{"admin users", a.editAdminUser, "/api/admin/users", map[string]any{}},
 		{"access", a.access, "/api/access", map[string]string{"Name": "leitung", "Event": id, "Action": "grant", "Reason": "Synthetic"}},
-		{"legacy users", a.user, "/api/users", map[string]any{}},
 		{"event delete", a.deleteEvent, "/api/events/delete", map[string]string{"Event": id}},
 		{"event edit", a.editEvent, "/api/events/edit", map[string]any{"Event": id, "Updated": details}},
 		{"year edit", a.editYear, "/api/years/edit", map[string]any{"Year": id, "Updated": details}},
@@ -71,9 +70,6 @@ func TestReservedAccountNames(t *testing.T) {
 	for _, name := range []string{"System", "operator", "LEITUNG", "4711", "0c6e7f4e-9b1d-4b8f-a1d2-3f5e6a7b8c9d"} {
 		if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", changeAccount{Action: "create", Login: name, Label: name, Role: roleRead, Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Reason: "Reserved name"}); err != fail("Invalid sign-in name, display name or role.") {
 			t.Fatalf("account creation accepted reserved name %s: %v", name, err)
-		}
-		if _, err := f.request(t.Context(), a.user, "/api/users", map[string]string{"Name": name, "Password": secret(), "Role": roleRead, "CurrentPassword": os.Getenv("BONFIRE_ADMIN_PASSWORD")}); err != fail("Invalid name, role or password.") {
-			t.Fatalf("legacy account creation accepted reserved name %s: %v", name, err)
 		}
 	}
 }

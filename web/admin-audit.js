@@ -15,6 +15,8 @@ const bytes = (value) =>
   new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(
     value / 1048576,
   ) + " MiB";
+// The release this page's script was built from (build.mjs), beside the server's.
+const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 const num = (value) => (Number.isFinite(value) ? String(value) : "–");
 const cash = (value) => (value == null ? "–" : money.format(value / 100));
 export function decisionControl(id, label = "private explanation") {
@@ -435,6 +437,8 @@ export function mountStatus(host, { api }) {
           "Application",
           row("Operating mode", s.offline ? "Device mode" : "Online") +
             row("Uptime", uptime) +
+            row("Server release", s.release || "Local build") +
+            row("Page release", pageRelease || "Local build") +
             row("Server build", s.build) +
             row("Go runtime", s.runtime) +
             row(

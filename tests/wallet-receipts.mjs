@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, api, basic, onlineClient } from "./local-api.mjs";
+import { admin, basic, onlineClient, createUser } from "./local-api.mjs";
 import { openPage } from "./navigation.mjs";
 import AxeBuilder from "@axe-core/playwright";
 
@@ -25,7 +25,7 @@ await cashier("online?event="+event.ID,{Ops:[make(wallet,"wallet",{Label:"Blue w
 let writer;
 for (const role of ["Read","Write"]) {
   const limited = "receipt-"+role.toLowerCase()+"-"+randomUUID().slice(0,8), password=randomUUID();
-  await api("users",admin,{Name:limited,Password:password,Role:role,Event:event.ID});
+  await createUser(admin,{Name:limited,Password:password,Role:role,Event:event.ID});
   const scoped=await onlineClient(basic(limited,password));
   const candidates=await scoped("events/wallet-links?event="+event.ID+"&wallet="+wallet);
   if (role === "Write") {

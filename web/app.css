@@ -369,6 +369,46 @@ summary {
   color: var(--muted);
   font-size: 12.5px;
 }
+#confirmation:not(:empty) {
+  background: var(--okbg);
+  color: var(--ok);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 12px 0;
+  font-weight: 500;
+}
+/* The release the server runs, at the foot of the navigation. */
+.release {
+  margin: auto 0 0;
+  padding: 16px 9px 0;
+  color: var(--nav-muted);
+  font-size: 12px;
+}
+/* A page from another release than the server's offers a reload. */
+.release-check:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--warnbg);
+  color: var(--warn);
+  font-weight: 500;
+}
+.release-check p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+.backup-check > div {
+  flex: 1 1 260px;
+}
+.backup-check ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-weight: 400;
+}
 #notice:not(:empty) {
   background: var(--warnbg);
   color: var(--warn);
@@ -718,6 +758,20 @@ main {
   border-color: var(--line);
   background: transparent;
   color: var(--muted);
+}
+/* Following the system's setting carries a small mark, so the third state
+   of the switch can be seen. */
+#theme-mode {
+  position: relative;
+}
+#theme-mode[data-preference="system"]::after {
+  content: "A";
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
 }
 #language-mode {
   font-size: 12.5px;
@@ -2531,9 +2585,10 @@ body.auth-screen {
   border-radius: 10px;
   box-shadow: 0 12px 36px rgb(24 30 38 / 8%);
 }
-/* The picture behind the sign-in card: the built-in line drawing until the
-   server names the one an administrator chose (admin-appearance.js). Phones
-   leave it out, the card fills their screen. */
+/* The picture behind the sign-in card. /api/appearance/style, linked in the
+   page's head, names the one an administrator chose before the first paint;
+   the line drawing here only applies when that stylesheet could not be read.
+   Phones leave it out, the card fills their screen. */
 body.auth-screen::before {
   content: "";
   position: fixed;
@@ -3650,4 +3705,76 @@ dialog > .session-warning,
 /* The account reconciliation shows eight columns of figures. */
 dialog.entry-modal.wide-dialog {
   width: min(72rem, calc(100% - 2rem));
+}
+
+/* ---------- Printing ---------- */
+/* A list, a settlement or the contact list printed from the browser: the page
+   alone, black on white, tables over the full width with their header on
+   every page. Formal documents come as PDFs. */
+@media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+  body {
+    display: block;
+    background: #fff;
+    color: #000;
+  }
+  #sidebar,
+  #tabbar,
+  .topbar,
+  .workspace-line,
+  .skip,
+  #release-check,
+  #backup-check,
+  #confirmation,
+  #notice,
+  .filter-box,
+  .chips,
+  .actions,
+  .page-head button,
+  .phone-actions {
+    display: none !important;
+  }
+  .work-area {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr,
+  li {
+    break-inside: avoid;
+  }
+  th,
+  td {
+    background: #fff !important;
+    color: #000;
+    border-color: #999;
+  }
+  /* A booking's text opens its details on screen; on paper it is the text. */
+  table button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+  }
+  a {
+    color: #000;
+    text-decoration: none;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
 }
