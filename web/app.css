@@ -1686,6 +1686,23 @@ section .statement-line {
   color: var(--muted);
   font-weight: 400;
 }
+/* A phone has no room for a line's name beside two figure columns: the name
+   takes its own row and both figures sit beneath it, under the column heads. */
+@media (max-width: 600px) {
+  .statement-head,
+  .statement-compare .statement-row,
+  .statement-compare .statement-total {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .statement-head > :first-child {
+    display: none;
+  }
+  .statement-compare :is(.statement-row, .statement-total) > :first-child {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+  }
+}
 .statement-total {
   display: flex;
   justify-content: space-between;
@@ -4003,8 +4020,28 @@ dialog.entry-modal.wide-dialog {
   .actions:not(.journal-more),
   .journal-more button,
   .page-head button,
+  .panel-head button,
   .phone-actions {
     display: none !important;
+  }
+  /* A list's search leaves the paper where it prints as a chip, on booking
+     lists, and where nothing is searched. Elsewhere the applied search is the
+     only sign that the printed list is a subset. */
+  form.tools.search-chips,
+  form.tools:has(input[name="filter"][value=""]) {
+    display: none !important;
+  }
+  /* A list's action column holds only buttons, under a head named for screen
+     readers alone, so it is found by its empty last head, also where no row
+     has a button. It leaves the paper whole: head, buttons, the empty cells of
+     rows without one, and foot. */
+  table:has(> thead > tr > th:last-child:empty)
+    :is(
+      thead th:last-child,
+      tbody td:last-child:is(:empty, :has(> .entry-actions, > button)),
+      tfoot td:last-child:empty
+    ) {
+    display: none;
   }
   .work-area {
     max-width: none;
@@ -4097,6 +4134,8 @@ nav .nav-search kbd {
 }
 .search-hit {
   display: grid;
+  /* The base button centres its content; a hit reads from the left edge. */
+  justify-content: stretch;
   justify-items: start;
   gap: 2px;
   width: 100%;

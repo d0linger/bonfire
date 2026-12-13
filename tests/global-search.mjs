@@ -77,6 +77,10 @@ async function searchBoth(page) {
   await dialog.getByText("2 hits", { exact: true }).waitFor();
   const hits = dialog.locator(".search-hit");
   assert.equal(await hits.count(), 2);
+  // A hit reads from its left edge, not from the middle of the button.
+  for (const [hit, title] of await hits.evaluateAll((list) =>
+    list.map((h) => [h.getBoundingClientRect().left, h.querySelector(".hit-title").getBoundingClientRect().left])))
+    assert.ok(title - hit <= 16, "A hit's text does not start at its left edge: " + (title - hit) + " px.");
   return { dialog, hits };
 }
 
@@ -193,8 +197,22 @@ try {
   assert.match(await mobile.locator("#entry-dialog").innerText(), new RegExp(mark + " rent"));
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "The booking on a phone is wider than the screen.");
   await phone.close();
+
+  // Shown in German, a hit names the general cashbook in German; a
+  // workspace its users named keeps its name.
+  const german = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  await german.addInitScript(() => localStorage.setItem("bonfire-language", "de"));
+  const deutsch = await german.newPage();
+  await signIn(deutsch);
+  await deutsch.keyboard.press("Control+K");
+  await deutsch.locator("#global-search [name=query]").fill(mark);
+  await deutsch.locator(".search-hit").nth(1).waitFor();
+  const places = await deutsch.locator(".search-hit .hit-place").allInnerTexts();
+  assert.ok(places.includes("Search spring · Allgemeines Kassenbuch"), JSON.stringify(places));
+  assert.ok(places.includes("Search autumn · " + fair.Name), JSON.stringify(places));
+  await german.close();
   assert.deepEqual(errors, []);
-  console.log("PASS search across workspaces and years on a computer and a phone, Read access limits, keyboard shortcuts N, / and ? and their switch, Ctrl+K");
+  console.log("PASS search across workspaces and years on a computer and a phone, Read access limits, keyboard shortcuts N, / and ? and their switch, Ctrl+K, the general cashbook named in German");
 } finally {
   await browser.close();
 }

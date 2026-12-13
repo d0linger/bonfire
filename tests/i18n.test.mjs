@@ -67,6 +67,14 @@ test("texts are translated as phrases, templates and joined statements", () => {
   assert.equal(translate("Category: Fest"), "Kategorie: Fest");
   assert.equal(translate("Remove filter – Payment method: Cash"), "Filter entfernen – Zahlweg: Bar");
   assert.equal(translate("Signed in 3 May 2026, 14:10:49"), "Angemeldet: 3. Mai 2026, 14:10:49");
+  // The import review counts its rows statement by statement.
+  assert.equal(
+    translate("5 source rows · 0 to review · 1 imported · 2 matched · 1 skipped · 0 no booking"),
+    "5 Quellzeilen · 0 zu prüfen · 1 importiert · 2 zugeordnet · 1 ausgelassen · 0 keine Buchung",
+  );
+  // A search hit names its year as written and the general cashbook in the language.
+  assert.equal(translate(verbatim("2026") + " · General cashbook"), "2026 · Allgemeines Kassenbuch");
+  assert.equal(translate(verbatim("2026") + " · " + verbatim("General cashbook")), "2026 · General cashbook");
 });
 
 test("the user's own words and plain figures stay as written", () => {

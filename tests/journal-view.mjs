@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import AxeBuilder from "@axe-core/playwright";
 import { admin, onlineClient } from "./local-api.mjs";
+import { balanceTable } from "../web/fire-accounts.js";
 
 // The cashbook and the closing view show totals, filters and details from the records the API returns.
 const first = "2817-03-09",
@@ -127,6 +128,9 @@ try {
   assert.equal(await page.getByRole("button", { name: "Clear all filters", exact: true }).count(), 2);
   await searchMarker.click();
   await page.getByRole("button", { name: "Remove filter – Payment method: Bank transfer", exact: true }).waitFor();
+  assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
+  // Checked before printing: a printed page hides the search form, and a hidden field loses the focus.
+  assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
   // Printed, the active filters stay as text, without the marks that remove them.
   await page.emulateMedia({ media: "print" });
   assert.deepEqual(
@@ -135,8 +139,6 @@ try {
   );
   await page.emulateMedia({ media: "screen" });
   assert.equal(await count(), "1 entry");
-  assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
-  assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
   assert.deepEqual(await sums(), ["€0,00", "€12,50", "-€12,50"]);
   // A filtered part of the year shows a difference, not the year's shortfall.
   assert.equal(await resultLabel(), "Difference");
@@ -267,10 +269,61 @@ try {
     background: getComputedStyle(document.body).backgroundColor,
     table: document.querySelector("table").getBoundingClientRect().width,
     page: document.querySelector("article").getBoundingClientRect().width,
+    // The search, the refresh button and the column of edit buttons are controls.
+    search: getComputedStyle(document.querySelector("#filter")).display,
+    refresh: getComputedStyle(document.querySelector('.panel-head [data-act="sync"]')).display,
+    actions: [
+      document.querySelector(".journal thead th:last-child"),
+      document.querySelector(".journal tbody td:has(> .entry-actions)"),
+      document.querySelector(".journal tfoot td:last-child"),
+    ].map((cell) => getComputedStyle(cell).display),
   }));
   assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
+  assert.deepEqual([printed.search, printed.refresh, ...printed.actions], ["none", "none", "none", "none", "none"]);
   assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
+  // A closed year's documented accounts: one with bookings keeps its button,
+  // one without has an empty action cell, and where none has bookings no row
+  // has a button. Printed, the action column leaves every table whole: each
+  // row shows one cell fewer than the head has. Synthetic amounts in cents.
+  const account = (ID, Opening, Actual, extra = {}) => ({
+    ID, Name: ID, Shared: true, Documented: true, Cashbook: "ledger", Opening, Actual,
+    Incoming: 0, Outgoing: 0, Transfers: 0, Soll: Opening, ...extra,
+  });
+  const cashbook = { ID: "ledger", Cashbook: "ledger", Name: "General cashbook · Total", Ledger: true, Opening: 10000, Actual: 10300, Incoming: 300, Outgoing: 0, Transfers: 0, Soll: 10300 };
+  for (const savings of [account("Savings", 6000, 6100, { Lines: [{ Date: first, Kind: "income", Amount: 100 }] }), account("Savings", 6000, 6100)]) {
+    const widths = await page.evaluate((markup) => {
+      const probe = document.createElement("section");
+      probe.innerHTML = markup;
+      document.querySelector("article").append(probe);
+      const shown = (row) => [...row.cells].filter((cell) => getComputedStyle(cell).display !== "none").length;
+      const result = [...probe.querySelectorAll("table")].map((table) => ({
+        head: table.tHead.rows[0].cells.length,
+        rows: [...new Set([...table.rows].map(shown))],
+      }));
+      probe.remove();
+      return result;
+    }, balanceTable([cashbook, savings, account("Till", 4000, 4200)], true));
+    assert.ok(
+      widths.length >= 2 && widths.every((w) => w.rows.length === 1 && w.rows[0] === w.head - 1),
+      "A printed table keeps its action column: " + JSON.stringify(widths),
+    );
+  }
   await page.emulateMedia({ media: "screen" });
+  // A list without chips keeps its applied search on paper, the only sign
+  // that the printed list is a subset; with nothing searched it is left out.
+  await page.locator('nav [data-page="Kontakte"]').click();
+  const contactSearch = page.locator("#filter [name=filter]");
+  const printedSearch = async () => {
+    await page.emulateMedia({ media: "print" });
+    const shown = await page.locator("#filter").evaluate((form) => getComputedStyle(form).display);
+    await page.emulateMedia({ media: "screen" });
+    return shown;
+  };
+  assert.equal(await printedSearch(), "none");
+  await contactSearch.fill("Journal view exercise");
+  await contactSearch.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#filter [name=filter]")?.getAttribute("value") === "Journal view exercise");
+  assert.notEqual(await printedSearch(), "none");
   await page.locator('nav [data-page="Perioden"]').click();
   await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
