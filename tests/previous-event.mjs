@@ -80,12 +80,25 @@ try {
   await audit(desk.page, "1360");
   await desk.context.close();
 
-  // On a phone both columns fit beside the line's name.
+  // On a phone both columns fit beneath the line's name.
   const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, later.ID, copied);
   await phone.page.locator("#event-statement.statement-compare").waitFor();
   assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "The statement is wider than the phone.");
   for (const box of await line(phone.page, "Other income").locator(".num").evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().toJSON())))
     assert.ok(box.left >= 0 && box.right <= 390, "A figure leaves the screen: " + JSON.stringify(box));
+  // Shown in German, whose words run longer, no line's name runs into a figure.
+  await phone.page.locator("#language-mode").click();
+  await phone.page.waitForFunction(() => document.documentElement.lang === "de");
+  const crossed = await phone.page.locator("#event-statement :is(.statement-row, .statement-total)").evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const name = row.firstElementChild.getBoundingClientRect();
+      return [...row.querySelectorAll(":scope > .num")]
+        .map((n) => n.getBoundingClientRect())
+        .filter((n) => n.left < name.right && name.left < n.right && n.top < name.bottom && name.top < n.bottom)
+        .map(() => row.firstElementChild.textContent.trim());
+    }),
+  );
+  assert.deepEqual(crossed, [], "A line's name runs into its figures on a phone.");
   await phone.page.emulateMedia({ colorScheme: "dark" });
   await audit(phone.page, "390 dark");
   await phone.context.close();
