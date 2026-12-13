@@ -37,7 +37,7 @@ RUN CGO_ENABLED=0 go build -cover=$BONFIRE_COVER -trimpath \
     -ldflags "-X main.releaseCommit=$BONFIRE_RELEASE_COMMIT -X main.releaseDate=$BONFIRE_RELEASE_DATE" \
     -o /bonfire ./server
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS backup-worker
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS backup-worker
 # Security fixes published after the pinned base image (for example OpenSSL).
 RUN apk upgrade --no-cache && apk add --no-cache postgresql18-client tzdata ca-certificates 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 WORKDIR /app
@@ -52,7 +52,7 @@ HEALTHCHECK --interval=5s --timeout=5s --start-period=15m --start-interval=2s --
     CMD ["/app/bonfire", "operator-backup", "ready"]
 ENTRYPOINT ["/app/bonfire", "backup-worker"]
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS app
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS app
 WORKDIR /app
 # The distro renderer uses Alpine's independently updatable OpenSSL libraries.
 RUN --mount=type=bind,source=.nvmrc,target=/tmp/node-version \
