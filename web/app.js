@@ -2723,7 +2723,8 @@ function records() {
       "Entries",
       !offlineEnabled ? button("sync", "Refresh entries", true) : "",
     ) +
-    '<form id="filter" class="tools" role="search">' +
+    // A booking list shows its applied search as a chip, which also prints.
+    '<form id="filter" class="tools' + (isBookingList() ? " search-chips" : "") + '" role="search">' +
     '<label class="search">Search by description or category<input name="filter" type="search" value="' +
     esc(filter) +
     '"></label>' +
@@ -3506,7 +3507,9 @@ function donationPanel() {
           const r = booking(Vorgang);
           return (
             "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
-            (r && editableKinds().includes(r.Kind) ? '<button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button>' : "") +
+            (r && editableKinds().includes(r.Kind)
+              ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
+              : "") +
             "</td></tr>"
           );
         }).join("") +
@@ -3739,7 +3742,7 @@ function bankMatches(open) {
       )
       .join("") +
     "</tbody></table></div>" +
-    '<div class="form">' + field("reason", "Note for the matches", "text", true, "Matched with the bank statement") + "</div>" +
+    '<div class="form">' + field("reason", "Note for the matches", "text", true, translatedIn(interfaceLanguage(), "Matched with the bank statement")) + "</div>" +
     '<div class="actions"><button>Record matches</button></div></form>'
   );
 }
@@ -9928,7 +9931,11 @@ function searchHitItem(h, i) {
     '</span><span class="hit-meta">' +
     [what, h.Date ? dat(h.Date) : "", h.Amount != null ? eur(h.Amount) : ""].filter(Boolean).map(esc).join(" · ") +
     '</span><span class="hit-place">' +
-    [h.YearName, h.EventName].filter(Boolean).map((part) => esc(verbatim(part))).join(" · ") +
+    // The application names the general cashbook, so that name follows the language.
+    [h.YearName && verbatim(h.YearName), h.EventName && namedText({ General: h.General, Name: h.EventName })]
+      .filter(Boolean)
+      .map(esc)
+      .join(" · ") +
     "</span></button></li>"
   );
 }
