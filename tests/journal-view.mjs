@@ -127,6 +127,9 @@ try {
   assert.equal(await page.getByRole("button", { name: "Clear all filters", exact: true }).count(), 2);
   await searchMarker.click();
   await page.getByRole("button", { name: "Remove filter – Payment method: Bank transfer", exact: true }).waitFor();
+  assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
+  // Checked before printing: a printed page hides the search form, and a hidden field loses the focus.
+  assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
   // Printed, the active filters stay as text, without the marks that remove them.
   await page.emulateMedia({ media: "print" });
   assert.deepEqual(
@@ -135,8 +138,6 @@ try {
   );
   await page.emulateMedia({ media: "screen" });
   assert.equal(await count(), "1 entry");
-  assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
-  assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
   assert.deepEqual(await sums(), ["€0,00", "€12,50", "-€12,50"]);
   // A filtered part of the year shows a difference, not the year's shortfall.
   assert.equal(await resultLabel(), "Difference");
