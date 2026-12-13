@@ -4031,12 +4031,16 @@ dialog.entry-modal.wide-dialog {
   form.tools:has(input[name="filter"][value=""]) {
     display: none !important;
   }
-  /* A list's action column holds only buttons: it leaves the paper whole,
-     head and foot included, and so does a row's empty cell where no button
-     applies. Its head is named in the interface language, so it is found as
-     the empty last head of a table with actions. */
-  td:has(> .entry-actions),
-  table:has(.entry-actions) :is(thead th, tbody td, tfoot td):last-child:empty {
+  /* A list's action column holds only buttons, under a head named for screen
+     readers alone, so it is found by its empty last head, also where no row
+     has a button. It leaves the paper whole: head, buttons, the empty cells of
+     rows without one, and foot. */
+  table:has(> thead > tr > th:last-child:empty)
+    :is(
+      thead th:last-child,
+      tbody td:last-child:is(:empty, :has(> .entry-actions, > button)),
+      tfoot td:last-child:empty
+    ) {
     display: none;
   }
   .work-area {

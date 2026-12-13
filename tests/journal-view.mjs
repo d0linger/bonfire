@@ -282,30 +282,32 @@ try {
   assert.deepEqual([printed.search, printed.refresh, ...printed.actions], ["none", "none", "none", "none", "none"]);
   assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
   // A closed year's documented accounts: one with bookings keeps its button,
-  // one without has an empty action cell. Printed, each row loses its last
-  // cell, so no row is wider than the head. Synthetic amounts in cents.
+  // one without has an empty action cell, and where none has bookings no row
+  // has a button. Printed, the action column leaves every table whole: each
+  // row shows one cell fewer than the head has. Synthetic amounts in cents.
   const account = (ID, Opening, Actual, extra = {}) => ({
     ID, Name: ID, Shared: true, Documented: true, Cashbook: "ledger", Opening, Actual,
     Incoming: 0, Outgoing: 0, Transfers: 0, Soll: Opening, ...extra,
   });
-  const balances = balanceTable(
-    [
-      { ID: "ledger", Cashbook: "ledger", Name: "General cashbook · Total", Ledger: true, Opening: 10000, Actual: 10300, Incoming: 300, Outgoing: 0, Transfers: 0, Soll: 10300 },
-      account("Savings", 6000, 6100, { Lines: [{ Date: first, Kind: "income", Amount: 100 }] }),
-      account("Till", 4000, 4200),
-    ],
-    true,
-  );
-  const widths = await page.evaluate((markup) => {
-    const probe = document.createElement("section");
-    probe.innerHTML = markup;
-    document.querySelector("article").append(probe);
-    const shown = (row) => [...row.cells].filter((cell) => getComputedStyle(cell).display !== "none").length;
-    const result = [...probe.querySelectorAll("table")].map((table) => [...new Set([...table.rows].map(shown))]);
-    probe.remove();
-    return result;
-  }, balances);
-  assert.ok(widths.length >= 2 && widths.every((w) => w.length === 1), "A printed row is wider than its head: " + JSON.stringify(widths));
+  const cashbook = { ID: "ledger", Cashbook: "ledger", Name: "General cashbook · Total", Ledger: true, Opening: 10000, Actual: 10300, Incoming: 300, Outgoing: 0, Transfers: 0, Soll: 10300 };
+  for (const savings of [account("Savings", 6000, 6100, { Lines: [{ Date: first, Kind: "income", Amount: 100 }] }), account("Savings", 6000, 6100)]) {
+    const widths = await page.evaluate((markup) => {
+      const probe = document.createElement("section");
+      probe.innerHTML = markup;
+      document.querySelector("article").append(probe);
+      const shown = (row) => [...row.cells].filter((cell) => getComputedStyle(cell).display !== "none").length;
+      const result = [...probe.querySelectorAll("table")].map((table) => ({
+        head: table.tHead.rows[0].cells.length,
+        rows: [...new Set([...table.rows].map(shown))],
+      }));
+      probe.remove();
+      return result;
+    }, balanceTable([cashbook, savings, account("Till", 4000, 4200)], true));
+    assert.ok(
+      widths.length >= 2 && widths.every((w) => w.rows.length === 1 && w.rows[0] === w.head - 1),
+      "A printed table keeps its action column: " + JSON.stringify(widths),
+    );
+  }
   await page.emulateMedia({ media: "screen" });
   // A list without chips keeps its applied search on paper, the only sign
   // that the printed list is a subset; with nothing searched it is left out.
