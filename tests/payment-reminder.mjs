@@ -183,6 +183,11 @@ try {
     ["original:" + second.Target + ":reminder", "", rounds.find((r) => !r.Data.Fields.round)?.Data.Number],
     ["original:" + second.Target + ":reminder:2", "2", roundNumber],
   ].sort());
+  // Only the latest round is offered a correction; the earlier one is kept as it was.
+  const listed = (number) => again.page.locator(".originals tbody tr").filter({ hasText: "Payment reminder" }).filter({ hasText: String(number) });
+  await listed(roundNumber).getByRole("button", { name: "Correct", exact: true }).waitFor();
+  await listed(rounds.find((r) => !r.Data.Fields.round).Data.Number).waitFor();
+  assert.equal(await listed(rounds.find((r) => !r.Data.Fields.round).Data.Number).getByRole("button", { name: "Correct", exact: true }).count(), 0);
   await again.context.close();
 
   // A round cannot skip the one before it.

@@ -4269,6 +4269,11 @@ function documentActions(kind, request) {
     "</p>"
   );
 }
+// A reminder sent again stands in place of the rounds before it: an earlier
+// round is kept as it was, and only the latest is corrected.
+const laterRound = (item) =>
+  item.series === "reminder" &&
+  rows().some((r) => r.Kind === "original" && r.Data.Reference === item.subject && r.Data.Fields?.series === "reminder" && (Number(r.Data.Fields?.round) || 1) > item.round);
 // Saving and correcting an issued original, in the list and next to the form.
 function originalButtons(item) {
   const key = esc(item.row.ID),
@@ -4286,7 +4291,7 @@ function originalButtons(item) {
   return (
     file("PDF", "PDF") +
     file("DOCX", "Word") +
-    (allowed && writableWorkspace() && item.replacedBy === null && [0, 1, 2, 11, 12, 13].includes(item.profile)
+    (allowed && writableWorkspace() && item.replacedBy === null && !laterRound(item) && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
