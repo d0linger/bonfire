@@ -40,6 +40,8 @@ test("colours come from custom properties", () => {
   assert.deepEqual(raw, []);
 });
 
+// CSS whitespace: space, tab, line feed, form feed and carriage return.
+const cssSpace = /[ \t\n\f\r]/;
 // A font shorthand without its line height: the value after the first "/"
 // outside parentheses, spaced or not, with a function such as calc() whole.
 function withoutLineHeight(value) {
@@ -49,8 +51,8 @@ function withoutLineHeight(value) {
     else if (value[at] === ")") depth--;
     else if (value[at] === "/" && !depth) {
       let end = at + 1;
-      while (value[end] === " ") end++;
-      for (let inner = 0; end < value.length && (inner || !/\s/.test(value[end])); end++)
+      while (end < value.length && cssSpace.test(value[end])) end++;
+      for (let inner = 0; end < value.length && (inner || !cssSpace.test(value[end])); end++)
         inner += value[end] === "(" ? 1 : value[end] === ")" ? -1 : 0;
       return value.slice(0, at) + " " + value.slice(end);
     }
@@ -91,6 +93,8 @@ test("a font shorthand's size is read before its line height", () => {
   // A line height in a function, spaced, is set aside whole.
   assert.equal(sizeOf("font", "400 var(--text-md) / calc(1em + 14px + 1px) sans-serif"), "");
   assert.equal(sizeOf("font", "500 12px / calc(1em + (2px * 3)) var(--font)"), "12px");
+  assert.equal(sizeOf("font", "400 var(--text-md) /\tcalc(1em + 14px + 1px) sans-serif"), "");
+  assert.equal(sizeOf("font", "400 var(--text-md)\n/\n16px var(--font)"), "");
   // The range is 11 to 18 pixels, both included.
   assert.deepEqual(["10.5px", "11px", "18px", "18.5px", "111px"].map(looseSize), [false, true, true, false, false]);
 });
