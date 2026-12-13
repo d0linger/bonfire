@@ -24,7 +24,7 @@ function declarations(css) {
   return found;
 }
 // A rem size of 11 to 18 pixels at the 16-pixel root size.
-const remInRange = (value) => [...value.matchAll(/\b(\d*\.?\d+)rem\b/g)].some(([, n]) => Number(n) * 16 >= 11 && Number(n) * 16 <= 18);
+const remInRange = (value) => [...value.matchAll(/(?<![\w.])(\d*\.?\d+)rem\b/g)].some(([, n]) => Number(n) * 16 >= 11 && Number(n) * 16 <= 18);
 const rawColour = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|\b(?:white|black)\b/i;
 // Whether a declaration names a raw colour. A font's family name is no
 // colour, quoted anywhere or as the font-family itself.
@@ -97,6 +97,9 @@ test("a font shorthand's size is read before its line height", () => {
   assert.equal(sizeOf("font", "400 var(--text-md)\n/\n16px var(--font)"), "");
   // The range is 11 to 18 pixels, both included.
   assert.deepEqual(["10.5px", "11px", "18px", "18.5px", "111px"].map(looseSize), [false, true, true, false, false]);
+  // A rem size is read with or without its leading zero.
+  assert.deepEqual([".875rem", "0.875rem", ".5rem", "1.25rem"].map(looseSize), [true, true, false, false]);
+  assert.equal(sizeOf("font", "600 .875rem system-ui"), ".875rem");
 });
 
 test("a font's family name is no colour", () => {
