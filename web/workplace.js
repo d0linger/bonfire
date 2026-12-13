@@ -35,6 +35,7 @@ import {
   TriangleAlert,
   ArrowLeftRight,
   Image,
+  Search,
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
@@ -45,6 +46,8 @@ import {
   outgoing,
   eventStatementSummary,
   summary,
+  monthCount,
+  monthlySummary,
   groups,
   types,
   poolCount,
@@ -90,6 +93,7 @@ const shapes = {
   TriangleAlert,
   ArrowLeftRight,
   Image,
+  Search,
 };
 export function icon(name) {
   return (
@@ -230,6 +234,19 @@ export const route = (p, t, css = "secondary", ico = "") =>
   (ico ? icon(ico) : "") +
   esc(t) +
   "</button>";
+// A navigation entry is a link where its page has an address, so it also opens
+// in a new tab or can be bookmarked; offline and before sign-in, where pages
+// have none, it is a button. address(page) gives the address or "".
+const pageEntry = (href, p, current, content) =>
+  (href ? '<a href="' + esc(href) + '"' : '<button type="button"') +
+  ' data-page="' +
+  esc(p) +
+  '"' +
+  (current ? ' aria-current="page"' : "") +
+  ">" +
+  content +
+  (href ? "</a>" : "</button>");
+const noAddress = () => "";
 export function navigation(
   page,
   user,
@@ -238,19 +255,16 @@ export function navigation(
   online = false,
   expanded = false,
   personal = online,
+  address = noAddress,
 ) {
-  const main = modules.map(
-    ([p, t, i]) =>
-      '<button type="button" data-page="' +
-      p +
-      '" ' +
-      (active && sectionOf(page) === p ? 'aria-current="page"' : "") +
-      ">" +
-      icon(i) +
-      t +
-      "</button>",
-  );
+  const main = modules.map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
   return (
+    // Online, one search covers every workspace this account may open.
+    (online
+      ? '<button type="button" class="nav-search" data-act="globalSearch" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">' +
+        icon("Search") +
+        "Search everywhere<kbd>Ctrl K</kbd></button>"
+      : "") +
     '<div class="nav-group">Workspace</div>' +
     main.slice(0, -1).join("") +
     '<div class="nav-tail"><div class="nav-group">Organization</div>' +
@@ -266,16 +280,14 @@ export function navigation(
           ...consolePages.filter(([key]) => canOpenConsole(key, role)),
           ["Verwaltung", "Settings2"],
         ]
-          .map(
-            ([key, glyph]) =>
-              '<button type="button" data-page="' +
-              key +
-              '"' +
-              (key === page ? ' aria-current="page"' : "") +
-              ">" +
+          .map(([key, glyph]) =>
+            pageEntry(
+              address(key),
+              key,
+              key === page,
               icon(glyph) +
-              ({Verwaltung: "Organization", Benutzer: "Users", Feuerwehrkonten: "Fire brigade accounts", "Audit-Log": "Audit log", Systemstatus: "System status", Erscheinungsbild: "Appearance"}[key] || key) +
-              "</button>",
+                esc({Verwaltung: "Organization", Benutzer: "Users", Feuerwehrkonten: "Fire brigade accounts", "Audit-Log": "Audit log", Systemstatus: "System status", Erscheinungsbild: "Appearance"}[key] || key),
+            ),
           )
           .join("") +
         "</div></details>"
@@ -307,17 +319,8 @@ export function navigation(
 // opens above it with the rest.
 export const quickPages = ["Übersicht", "Journal", "Veranstaltungen"];
 const tabIcon = (name) => '<span class="tab-icon">' + icon(name) + "</span>";
-export function quickNavigation(page, record) {
-  const tab = ([p, t, i]) =>
-    '<button type="button" data-page="' +
-    p +
-    '"' +
-    (sectionOf(page) === p ? ' aria-current="page"' : "") +
-    ">" +
-    tabIcon(i) +
-    "<span>" +
-    t +
-    "</span></button>";
+export function quickNavigation(page, record, address = noAddress) {
+  const tab = ([p, t, i]) => pageEntry(address(p), p, sectionOf(page) === p, tabIcon(i) + "<span>" + t + "</span>");
   const [overview, cashbook, events] = quickPages.map((key) =>
     modules.find(([p]) => p === key),
   );
@@ -333,20 +336,9 @@ export function quickNavigation(page, record) {
   );
 }
 export const moreLabel = () => tabIcon("Menu") + "<span>More</span>";
-export const tabs = (list, page) =>
+export const tabs = (list, page, address = noAddress) =>
   '<div class="tabs" aria-label="Sections">' +
-  list
-    .map(
-      ([p, t]) =>
-        '<button type="button" data-page="' +
-        p +
-        '" ' +
-        (page === p ? 'aria-current="page"' : "") +
-        ">" +
-        t +
-        "</button>",
-    )
-    .join("") +
+  list.map(([p, t]) => pageEntry(address(p), p, page === p, t)).join("") +
   "</div>";
 const dateFmt = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit",
@@ -411,6 +403,94 @@ export const bookings = (rows) =>
   rows
     .filter((r) => journalTypes.has(r.Kind))
     .sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || ""));
+// Income and expenses per month of the cashbook, and each event's result as
+// the event list shows it. The bars are drawn without text, so the interface
+// language reaches every label; a table that only screen readers read carries
+// the monthly figures, and the event figures stand beside their bars.
+const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthName = (month) =>
+  month ? "<span>" + monthNames[Number(month.slice(5, 7)) - 1] + "</span>" : "<span>Undated</span>";
+/**
+ * Each event's result as a bar either side of zero, as the event list counts
+ * it. Events without bookings are left out.
+ * @param {Array<any>} events the fiscal year's events with their figures
+ */
+export function trendEvents(events) {
+  const results = events
+    .filter((e) => !e.General && e.ReceiptsCents != null && (e.ReceiptsCents || e.PaidCents || e.OutstandingCents))
+    .sort((a, b) => (a.Starts || "").localeCompare(b.Starts || "") || a.Name.localeCompare(b.Name))
+    .map((e) => ({ e, result: e.ReceiptsCents - e.PaidCents - (e.OutstandingCents ?? 0) }));
+  const widest = Math.max(1, ...results.map((r) => Math.abs(r.result)));
+  const result = ({ e, result }) => {
+    const width = Math.round((Math.abs(result) / widest) * 100);
+    return (
+      '<li><span class="trend-name">' + esc(verbatim(e.Name)) + "</span>" +
+      '<svg viewBox="0 0 200 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">' +
+      '<rect class="trend-axis" x="99.5" y="0" width="1" height="10"></rect>' +
+      '<rect class="' + (result < 0 ? "trend-out" : "trend-in") + '" x="' + (result < 0 ? 100 - width : 100) + '" y="1" width="' + width + '" height="8"></rect>' +
+      "</svg><strong" + (result < 0 ? ' class="negative"' : "") + ">" + esc(eur(result)) + "</strong></li>"
+    );
+  };
+  return results.length
+    ? '<h3 id="trend-events">Event results</h3><ul class="trend-events" aria-labelledby="trend-events">' + results.map(result).join("") + "</ul>"
+    : "";
+}
+// A chart of more months than this, as for a fiscal year entered with a
+// wrong end, is not drawn: no screen shows its bars, and the tiles still
+// give its totals. The range is measured before any month is counted.
+const trendMonths = 240;
+// Event results without a monthly chart, as for a cashbook without bookings
+// of its own. The section stays, hidden while it lists no event, so that the
+// results loaded after it have their place.
+function eventsAlone(events) {
+  if (!events) return "";
+  const list = trendEvents(events);
+  return '<section class="trend trend-alone" aria-labelledby="trend-events"' + (list ? "" : " hidden") + '><div class="trend-results">' + list + "</div></section>";
+}
+// Without events, as for a reporting period, the panel has no event results.
+function trendPanel(rows, from, to, events) {
+  const months = monthCount(from, to) > trendMonths ? [] : monthlySummary(rows, from, to);
+  if (months.length > trendMonths || !months.some((m) => m.receipts || m.paid)) return eventsAlone(events);
+  // Refunds can leave a month's income below zero: its bar then hangs below
+  // a zero line, which is drawn only when a month needs it.
+  // Reduced, not spread: a range of many years has more months than a call takes arguments.
+  const values = months.flatMap((m) => [m.receipts, m.paid]);
+  const top = values.reduce((most, v) => Math.max(most, v), 0), low = values.reduce((most, v) => Math.max(most, -v), 0);
+  const span = Math.max(1, top + low), zero = Math.round((top / span) * 100);
+  const bar = (value, x, kind) => {
+    const height = Math.round((Math.abs(value) / span) * 100);
+    return '<rect class="' + kind + '" x="' + x + '" y="' + (value < 0 ? zero : zero - height) + '" width="8" height="' + height + '"></rect>';
+  };
+  const axis = low ? '<rect class="trend-axis" x="0" y="' + (zero - 0.5) + '" width="20" height="1"></rect>' : "";
+  return (
+    '<section class="trend" aria-labelledby="trend-title">' +
+    '<div class="panel-head"><h2 id="trend-title">Income and expenses per month</h2></div>' +
+    '<ul class="trend-legend" aria-hidden="true"><li class="trend-in">Income</li><li class="trend-out">Expenses</li></ul>' +
+    '<ol class="trend-months" aria-hidden="true">' +
+    months
+      .map(
+        (m) =>
+          '<li><svg viewBox="0 0 20 100" preserveAspectRatio="none" focusable="false">' +
+          bar(m.receipts, 1, "trend-in") +
+          bar(m.paid, 11, "trend-out") +
+          axis +
+          "</svg>" + monthName(m.month) + "</li>",
+      )
+      .join("") +
+    "</ol>" +
+    '<table class="visually-hidden"><caption>Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th></tr></thead><tbody>' +
+    months
+      .map(
+        (m) =>
+          '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + "</th><td>" +
+          esc(eur(m.receipts)) + "</td><td>" + esc(eur(m.paid)) + "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table>" +
+    (events ? '<div class="trend-results">' + trendEvents(events) + "</div>" : "") +
+    "</section>"
+  );
+}
 const head = (t, action = "") =>
   '<div class="panel-head"><h2>' + t + "</h2>" + action + "</div>";
 export { head as panelHeading };
@@ -744,7 +824,10 @@ export function overview(
   // lead: panels that matter most for this workspace, drawn below the
   // figures. sheet: an event settled outside BONFIRE, whose one result is its
   // settlement sheet's: no balance, wallets or open tasks apply to it.
-  { lead = "", sheet = false } = {},
+  // address: the address of each section tab, as for the navigation.
+  // events: the fiscal year's workspaces with the figures of the event list,
+  // for the general cashbook's chart.
+  { lead = "", sheet = false, address = noAddress, events = [] } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -849,7 +932,7 @@ export function overview(
         )) +
     "</div>" +
     (eventMode
-      ? tabs(online ? onlineEventTabs : eventTabs, "Veranstaltungen") +
+      ? tabs(online ? onlineEventTabs : eventTabs, "Veranstaltungen", address) +
         (sheet ? "" : eventCounts(rows, device, pending, conflicts, online))
       : "") +
     scope +
@@ -868,6 +951,10 @@ export function overview(
     ) +
     "</div>" +
     lead +
+    // The cashbook's months; with a reporting period, its months and no event results.
+    (!eventMode && e.General && !sheet
+      ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events)
+      : "") +
     (sheet
       ? ""
       : '<div class="columns"><section>' +

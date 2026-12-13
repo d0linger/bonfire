@@ -175,10 +175,10 @@ try {
       await btn(page,unspecified).click();
       await dialog.getByText("attached-receipt.pdf").waitFor();
       await btn(dialog,"Back to entries").click();
-      const organization = btn(page.locator("#admin-navigation"), "Organization");
+      const organization = page.locator("#admin-navigation").getByRole("link", { name: "Organization", exact: true });
       if (!await organization.isVisible()) await page.locator("#admin-navigation summary").click();
       await organization.click();
-      await btn(page, "Data exchange").click();
+      await page.getByRole("link", { name: "Data exchange", exact: true }).click();
       const exportPackage = btn(page, "Download review package");
       await exportPackage.waitFor();
       // The open workspace still predates a second cashier's confirmed booking.

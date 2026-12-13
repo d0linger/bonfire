@@ -1,11 +1,13 @@
 // Each page has its own entry in the browser's history: Back closes a dialog or
 // the menu first and stays on the page, then returns to the previous page, and
-// a reload opens the page and workspace it was on.
+// a reload opens the page and workspace it was on. An entry of the navigation
+// is a link to where a plain click on it leads, so it opens the same page in a
+// new tab.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient } from "./local-api.mjs";
-import { openSidebar } from "./navigation.mjs";
+import { navEntry, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), day = "2862-06-14", call = await onlineClient();
@@ -18,7 +20,13 @@ const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROW
 const settled = (page) => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
 const heading = (page, name) => page.locator("article h1", { hasText: name }).first().waitFor();
 const hash = (page) => page.evaluate(() => decodeURIComponent(location.hash));
-const tab = (page, name) => page.locator("#tabbar").getByRole("button", { name, exact: true });
+const tab = (page, name) => navEntry(page.locator("#tabbar"), name);
+async function signIn(page) {
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login button:not([type=button])").click();
+  await page.locator("#fiscal-switch").waitFor({ state: "attached" });
+}
 
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -27,10 +35,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(origin);
-  await page.locator("#login [name=user]").fill("leitung");
-  await page.locator("#login [name=pass]").fill(testPassword());
-  await page.locator("#login button:not([type=button])").click();
-  await page.locator("#fiscal-switch").waitFor({ state: "attached" });
+  await signIn(page);
   await openSidebar(page);
   await page.locator("#fiscal-switch summary").click();
   await page.locator('[data-fiscal="' + year.ID + '"]').click();
@@ -77,7 +82,7 @@ try {
 
   // Back and Forward move between pages.
   await page.locator("#menu-toggle").click();
-  await page.locator("nav").getByRole("button", { name: "Contacts", exact: true }).click();
+  await page.locator("nav").getByRole("link", { name: "Contacts", exact: true }).click();
   await settled(page);
   await heading(page, "Contacts");
   await page.goBack();
@@ -96,10 +101,14 @@ try {
   const inEvent = await hash(page);
   assert.ok(inEvent.endsWith("/" + festival.ID), "The address does not name the event: " + inEvent);
   await page.reload();
-  await page.locator("#tabbar button").first().waitFor();
+  await page.locator("#tabbar :is(button, a)").first().waitFor();
   await settled(page);
   assert.equal(await hash(page), inEvent);
   assert.match(await page.locator("#workspace-picker").innerText(), new RegExp(festival.Name));
+  // In the event, the bar's Cashbook leads to the general cashbook of the year.
+  const fromEvent = await tab(page, "Cashbook").getAttribute("href");
+  assert.match(fromEvent, new RegExp("^#Journal/" + year.ID + "/[0-9a-f-]{36}$"));
+  assert.ok(!fromEvent.endsWith(festival.ID), "The cashbook link stays in the event: " + fromEvent);
   // Back after the reload returns to the event list of the year.
   await page.goBack();
   await settled(page);
@@ -107,11 +116,44 @@ try {
 
   // An address naming a workspace that does not exist opens the default one.
   await page.goto(origin + "/#Journal/" + year.ID + "/" + randomUUID());
-  await page.locator("#tabbar button").first().waitFor();
+  await page.locator("#tabbar :is(button, a)").first().waitFor();
   await settled(page);
   assert.equal(await page.locator("#login").count(), 0);
+
+  // On a computer, a middle click opens the sidebar's Cashbook in a new tab
+  // and leaves this one in the event; the new tab shows what a plain click
+  // shows.
+  const desk = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const desktop = await desk.newPage();
+  desktop.setDefaultTimeout(12000);
+  desktop.on("pageerror", (error) => errors.push(error.message));
+  await desktop.goto(origin + "/" + inEvent);
+  await signIn(desktop);
+  await settled(desktop);
+  assert.equal(await hash(desktop), inEvent);
+  const cashbook = desktop.locator("nav").getByRole("link", { name: "Cashbook", exact: true });
+  assert.equal(await cashbook.getAttribute("href"), fromEvent);
+  const [opened] = await Promise.all([desk.waitForEvent("page"), cashbook.click({ button: "middle" })]);
+  opened.on("pageerror", (error) => errors.push(error.message));
+  await opened.locator("#fiscal-switch").waitFor({ state: "attached" });
+  await settled(opened);
+  await heading(opened, "Cashbook");
+  assert.equal(await hash(desktop), inEvent, "The middle click left the event in this tab.");
+  await cashbook.click();
+  await settled(desktop);
+  await heading(desktop, "Cashbook");
+  assert.equal(await hash(desktop), fromEvent);
+  assert.equal(await hash(opened), fromEvent);
+  assert.equal(await opened.locator("#workspace-picker").innerText(), await desktop.locator("#workspace-picker").innerText());
+  // Ctrl (⌘ on a Mac) and a click open it in a new tab as well, and nothing here changes.
+  await Promise.all([
+    desk.waitForEvent("page"),
+    desktop.locator("nav").getByRole("link", { name: "Contacts", exact: true }).click({ modifiers: ["ControlOrMeta"] }),
+  ]);
+  assert.equal(await hash(desktop), fromEvent);
+  await desk.close();
   assert.deepEqual(errors, []);
-  console.log("PASS Back asks before a typed entry is discarded, closes dialogs and the menu first, returns to the previous page, and a reload keeps the page");
+  console.log("PASS Back asks before a typed entry is discarded, closes dialogs and the menu first, returns to the previous page, a reload keeps the page, and a navigation link opens the same page in a new tab");
 } finally {
   await browser.close();
 }

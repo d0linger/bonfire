@@ -48,6 +48,7 @@ import {
   namedText,
   appNamed,
   outgoing,
+  trendEvents,
 } from "./workplace.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit, fitPhoto } from "./photo.js";
@@ -212,7 +213,7 @@ let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
-  entryDialog.classList.remove("detail-drawer", "wide-dialog");
+  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog");
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
@@ -1201,6 +1202,8 @@ let journalSort = "desc";
 // workspace, page, search, filter or order starts again with the first window.
 const journalWindow = 200;
 let journalShown = { key: "", count: journalWindow };
+// A booking opened from the search, which the next journal drawn includes.
+let journalReveal = "";
 const filterTitles = {
   from: "From",
   until: "To",
@@ -1322,6 +1325,12 @@ function journalTable(list, editable = []) {
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
+  // The window widens once, by whole steps, to the booking the search opens.
+  if (journalReveal) {
+    const at = sorted.findIndex((r) => r.ID === journalReveal);
+    if (at >= journalShown.count) journalShown.count = Math.ceil((at + 1) / journalWindow) * journalWindow;
+    journalReveal = "";
+  }
   const hidden = Math.max(0, sorted.length - journalShown.count);
   // The mark is explained above the table, where it is read before the rows.
   return (
@@ -6255,7 +6264,7 @@ function shell() {
   const bar = document.querySelector("#tabbar");
   bar.hidden = !active;
   document.querySelector("#tab-pages").innerHTML = active
-    ? quickNavigation(current, quickRecordChoices().length > 0)
+    ? quickNavigation(current, quickRecordChoices().length > 0, sidebarAddress)
     : "";
   // "More" shows where the page is when none of the quick pages holds it.
   document
@@ -6269,6 +6278,7 @@ function shell() {
     logged && !offlineEnabled,
     expanded,
     logged,
+    sidebarAddress,
   );
   const org = s
     ? rows().find((r) => r.Kind === "organization")?.Data
@@ -6404,7 +6414,7 @@ function onlineView() {
             "Laptop",
           ),
     ) +
-    (isEvent ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page) : "") +
+    (isEvent ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page, sectionAddress) : "") +
     panel(
       page === "Dokumente"
         ? "Template profiles"
@@ -6485,6 +6495,26 @@ const fragmentNames = { "Wallet list": "Geldtaschenliste" };
 const fragmentPages = Object.fromEntries(Object.entries(fragmentNames).map(([key, name]) => [name, key]));
 const hashOf = (place) =>
   "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/");
+// The page an entry of the navigation opens: online, Events in the sidebar
+// and the quick navigation opens the list of events.
+const pageTarget = (requested, sidebar) =>
+  !offlineEnabled && sidebar && requested === "Veranstaltungen" ? "Veranstaltungsliste" : requested;
+// Whether opening the page leaves an event for the general cashbook of its
+// fiscal year, as the sidebar and the cashbook and event list always do.
+const leavesEvent = (target, sidebar) =>
+  !offlineEnabled && logged && !!s && !s.event.General && (sidebar || target === "Journal" || target === "Veranstaltungsliste");
+// The address of a navigation entry: where a plain click on it leads, so the
+// same entry opened in a new tab or from a bookmark shows the same page.
+// Offline and before sign-in pages have no address.
+function entryAddress(requested, sidebar) {
+  if (offlineEnabled || !logged) return "";
+  const target = pageTarget(requested, sidebar);
+  if (!knownPage(target)) return "";
+  const space = leavesEvent(target, sidebar) ? defaultLedger(events)?.ID || "" : s?.event.ID || "";
+  return hashOf({ page: target, year: selectedYear || "", space });
+}
+const sidebarAddress = (p) => entryAddress(p, true);
+const sectionAddress = (p) => entryAddress(p, false);
 // A page the navigation leads to and this account may open.
 const knownPage = (p) =>
   typeof p === "string" &&
@@ -6510,6 +6540,35 @@ function requestedPlace() {
   const requested = fragmentPages[named] || named;
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
   return { page: requested, year, space };
+}
+// The cashbook chart's event results need each event's figures, which only
+// the events list for the overview carries. The chart shows what is known and
+// asks for the current figures each time it is drawn, as a booking in an
+// event changes them; it then fills in the results alone, so focus and
+// scrolling stay where they are. Only the latest answer is used.
+let eventFiguresAsked = 0;
+async function fillEventResults() {
+  const host = article.querySelector(".trend-results");
+  const year = selectedYear;
+  if (!host || !year) return;
+  const asked = ++eventFiguresAsked;
+  host.setAttribute("aria-busy", "true");
+  try {
+    const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
+    // An answer for a chart no longer shown changes nothing: the events may
+    // have changed meanwhile, as when one was deleted.
+    if (asked !== eventFiguresAsked || year !== selectedYear || !host.isConnected) return;
+    events = spaces;
+    allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
+    host.innerHTML = trendEvents(spaces);
+    // Results without a monthly chart stand alone, hidden while there are none.
+    const alone = host.closest(".trend-alone");
+    if (alone instanceof HTMLElement) alone.hidden = !host.innerHTML;
+  } catch {
+    // The chart stands without the event results; the events page lists them.
+  } finally {
+    host.removeAttribute("aria-busy");
+  }
 }
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
@@ -6705,7 +6764,12 @@ function show() {
           overviewPeriod,
           !offlineEnabled,
           editableKinds().includes("opening"),
-          { lead: resultsFirst ? resultPanels : "", sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented },
+          {
+            lead: resultsFirst ? resultPanels : "",
+            sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
+            address: sectionAddress,
+            events: offlineEnabled ? [] : events,
+          },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
           ? '<div class="actions">' +
@@ -6739,7 +6803,7 @@ function show() {
               : "",
         ) +
         (isEvent
-          ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page)
+          ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page, sectionAddress)
           : isAdmin
             ? tabs(
                 offlineEnabled
@@ -6750,6 +6814,7 @@ function show() {
                       ["Datenaustausch", "Data exchange"],
                     ],
                 page,
+                sectionAddress,
               )
             : "") +
         (page === "Geldtaschen" && writableWorkspace() ? walletActions() : "") +
@@ -6787,6 +6852,7 @@ function show() {
     article
       .querySelector(".page-head")
       ?.insertAdjacentHTML("beforeend", closingControls());
+  fillEventResults();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
@@ -8280,6 +8346,20 @@ document.addEventListener("click", (e) => {
     return;
   // A click on Record during a save waits for it; other clicks are dropped.
   if (busy && !["focusEntry", "quickRecord"].includes(b.dataset.act)) return;
+  if (b.dataset.act === "globalSearch") {
+    closeMenu();
+    openGlobalSearch(b);
+    return;
+  }
+  if (b.dataset.act === "shortcuts") {
+    openShortcuts(entryDialog.contains(b) ? entryTrigger : b);
+    return;
+  }
+  if (b.dataset.hit) {
+    const hit = searchHits[Number(b.dataset.hit)];
+    if (hit) openSearchHit(hit);
+    return;
+  }
   if (b.dataset.clearFilter) {
     const key = b.dataset.clearFilter;
     if (key === "*") {
@@ -8631,23 +8711,14 @@ document.addEventListener("click", (e) => {
     const sidebar = !!b.closest("#sidebar, #tabbar");
     // The bar is drawn anew with the page; focus goes to the page as from the home link.
     const toContent = pageLink || !!b.closest("#tabbar");
-    const target =
-      !offlineEnabled && sidebar && requested === "Veranstaltungen"
-        ? "Veranstaltungsliste"
-        : requested;
+    const target = pageTarget(requested, sidebar);
     document.body.classList.remove("menu-open");
     document
       .querySelector("#menu-toggle")
       .setAttribute("aria-expanded", "false");
     action(async () => {
       let leftEvent = null;
-      if (
-        !offlineEnabled &&
-        logged &&
-        s &&
-        !s.event.General &&
-        (sidebar || target === "Journal" || target === "Veranstaltungsliste")
-      ) {
+      if (leavesEvent(target, sidebar)) {
         donorAccess = false;
         leftEvent = s.event;
         await selectFiscalWorkspace(selectedYear);
@@ -9675,6 +9746,198 @@ document.addEventListener("input", (e) => {
   if (e.target === f.elements.Ends) f.elements.Ends.dataset.edited = "1";
   else if (e.target === f.elements.Starts && !f.elements.Ends.dataset.edited && e.target.value) f.elements.Ends.value = e.target.value;
 });
+// One search across every workspace this account may open: bookings,
+// contacts and original numbers, each with its fiscal year and workspace. A
+// hit opens its workspace on the page that lists it.
+let searchHits = [], searchSequence = 0;
+function openGlobalSearch(trigger) {
+  searchHits = [];
+  openEditor(
+    trigger,
+    "Search everywhere",
+    '<form id="global-search" role="search"><label>Bookings, contacts and original numbers' +
+      '<input type="search" name="query" autocomplete="off" maxlength="100" enterkeyhint="search"></label></form>' +
+      '<p class="search-summary" aria-live="polite"></p><ul class="search-hits"></ul>' +
+      '<div class="actions"><button type="button" class="secondary" data-act="shortcuts">Keyboard shortcuts</button></div>',
+  );
+  entryDialog.classList.add("search-dialog");
+  const form = entryDialog.querySelector("#global-search");
+  let timer = 0;
+  form.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => runGlobalSearch(form), 300);
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearTimeout(timer);
+    runGlobalSearch(form);
+  });
+}
+function searchHitItem(h, i) {
+  const what =
+    h.Kind === "contact" ? "Contact" : h.Kind === "original" ? "Original No. " + h.Number : types[h.Type] || "Booking";
+  return (
+    '<li><button type="button" class="search-hit" data-hit="' +
+    i +
+    '"><span class="hit-title">' +
+    esc(verbatim(h.Label || "—")) +
+    '</span><span class="hit-meta">' +
+    [what, h.Date ? dat(h.Date) : "", h.Amount != null ? eur(h.Amount) : ""].filter(Boolean).map(esc).join(" · ") +
+    '</span><span class="hit-place">' +
+    [h.YearName, h.EventName].filter(Boolean).map((part) => esc(verbatim(part))).join(" · ") +
+    "</span></button></li>"
+  );
+}
+async function runGlobalSearch(form) {
+  // A search typed before its dialog was closed is dropped: the dialog may
+  // hold another form by now.
+  if (!form.isConnected) return;
+  const query = form.elements.query.value.trim(),
+    summary = entryDialog.querySelector(".search-summary"),
+    list = entryDialog.querySelector(".search-hits"),
+    sequence = ++searchSequence;
+  searchHits = [];
+  list.replaceChildren();
+  if (!query) {
+    summary.textContent = "";
+    return;
+  }
+  if (query.length < 2 && !/^\d+$/.test(query)) {
+    summary.textContent = "Enter at least two characters.";
+    return;
+  }
+  summary.textContent = "Searching…";
+  try {
+    const out = await api("search", { Query: query });
+    if (sequence !== searchSequence || !form.isConnected) return;
+    searchHits = out.hits;
+    list.innerHTML = out.hits.map(searchHitItem).join("");
+    summary.textContent = out.hits.length
+      ? out.hits.length + (out.hits.length === 1 ? " hit" : " hits") + (out.more ? " · Refine the search to see more." : "")
+      : "Nothing found.";
+  } catch (err) {
+    if (sequence === searchSequence && form.isConnected) summary.textContent = err.message;
+  }
+}
+function openSearchHit(h) {
+  action(async () => {
+    const year = h.Year || legacyGroup;
+    // A workspace created since this page loaded its lists, or moved into
+    // another fiscal year, as in another tab, is looked up again before it
+    // is opened.
+    const cached = allSpaces.find((e) => e.ID === h.Event);
+    if (h.Event && (!cached || (cached.Year || "") !== (h.Year || ""))) allSpaces = await api("events");
+    if (h.Year && !years.some((y) => y.ID === h.Year)) years = await api("years");
+    // The open workspace is read again when the hit is a booking it does not
+    // hold yet, entered meanwhile in another tab.
+    const missing = h.Kind === "booking" && h.Event === s?.event.ID && !rows().some((r) => r.ID === h.ID);
+    if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear || missing)) await selectFiscalWorkspace(year, h.Event);
+    closeEditor();
+    page = h.Kind === "contact" ? "Kontakte" : h.Kind === "original" ? "Dokumente" : s?.event.General ? "Journal" : "Zahlungen";
+    edit = null;
+    journalFilters = {};
+    // The list opens narrowed to the hit, so its row is at hand.
+    filter = h.Kind === "original" ? "" : h.Label;
+    if (h.Kind === "original" && s) chosenDocument().search = String(h.Number);
+    // A hit beyond the entries the journal lists at first is drawn as well.
+    journalReveal = h.Kind === "booking" ? h.ID : "";
+    show();
+    journalReveal = "";
+    // Opened here: a click would be ignored while this action runs.
+    const row = h.Kind === "booking" && article.querySelector('[data-booking-detail="' + CSS.escape(h.ID) + '"]');
+    if (row) inspectBooking(row);
+    else article.focus();
+  });
+}
+// Shortcuts for desk work. Ctrl+K (⌘K on a Mac) searches every workspace.
+// The single keys can be turned off: N records with the page's Record button,
+// / goes to the page's search and ? lists the shortcuts. They act outside
+// fields and dialogs only; a German keyboard reaches / and ? with Shift.
+const shortcutsKey = "bonfire-shortcuts";
+// The choice made on this page, which holds when storage is unavailable.
+let singleKeysChoice = /** @type {boolean | null} */ (null);
+function singleKeys() {
+  if (singleKeysChoice != null) return singleKeysChoice;
+  try {
+    return localStorage.getItem(shortcutsKey) !== "off";
+  } catch {
+    return true;
+  }
+}
+const pageSearch = () =>
+  [...article.querySelectorAll('input[type="search"]')].find((field) => !field.disabled && field.offsetParent !== null);
+const pageRecord = () =>
+  [...article.querySelectorAll('[data-act="focusEntry"]')].find((b) => !b.disabled && b.offsetParent !== null);
+function markShortcuts() {
+  const on = singleKeys();
+  for (const el of article.querySelectorAll("[aria-keyshortcuts]")) el.removeAttribute("aria-keyshortcuts");
+  if (!on) return;
+  pageRecord()?.setAttribute("aria-keyshortcuts", "N");
+  pageSearch()?.setAttribute("aria-keyshortcuts", "/");
+}
+new MutationObserver(markShortcuts).observe(article, { childList: true });
+function openShortcuts(trigger) {
+  const key = (k, what) => "<dt><kbd>" + k + "</kbd></dt><dd>" + what + "</dd>";
+  openEditor(
+    trigger,
+    "Keyboard shortcuts",
+    '<dl class="shortcut-list">' +
+      (logged && !offlineEnabled ? key("Ctrl K", "Search everywhere") : "") +
+      key("N", "Record on this page") +
+      key("/", "Search on this page") +
+      key("?", "This overview") +
+      "</dl>" +
+      '<label><input type="checkbox" id="single-keys"' +
+      (singleKeys() ? " checked" : "") +
+      "> Single-key shortcuts N, / and ?</label>" +
+      '<p class="muted">Keys act outside input fields and dialogs. Turn the single keys off if they get in the way of a screen reader or speech input.</p>',
+  );
+  entryDialog.querySelector("#single-keys").addEventListener("change", (e) => {
+    singleKeysChoice = e.target.checked;
+    try {
+      localStorage.setItem(shortcutsKey, e.target.checked ? "on" : "off");
+    } catch {
+      // Without storage the choice lasts until the page is reloaded.
+    }
+    markShortcuts();
+  });
+}
+function shortcut(e) {
+  if (e.defaultPrevented || e.isComposing || e.repeat) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+    if (!logged || offlineEnabled) return;
+    const open = document.querySelector("dialog[open]");
+    const searching = entryDialog.querySelector("#global-search");
+    if (open && !(open === entryDialog && searching)) return;
+    e.preventDefault();
+    if (searching) searching.elements.query.focus();
+    else {
+      closeMenu();
+      openGlobalSearch(document.activeElement);
+    }
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || !singleKeys() || !(logged || s) || busy) return;
+  if (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+  if (document.querySelector("dialog[open]") || document.body.classList.contains("menu-open")) return;
+  if (e.key === "n" || e.key === "N") {
+    const record = pageRecord();
+    if (!record) return;
+    e.preventDefault();
+    record.click();
+  } else if (e.key === "/") {
+    const field = pageSearch();
+    if (!field) return;
+    e.preventDefault();
+    field.focus();
+    field.select();
+  } else if (e.key === "?") {
+    e.preventDefault();
+    openShortcuts(document.activeElement);
+  }
+}
+document.addEventListener("keydown", shortcut);
 document.addEventListener("keydown", (e) => {
   // In a count, Enter moves from one denomination to the next; on the last
   // it saves as usual.

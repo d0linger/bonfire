@@ -175,7 +175,7 @@ try {
   await page.locator("#admin-navigation summary").click();
   await page
     .locator("#admin-navigation")
-    .getByRole("button", { name: "Users", exact: true })
+    .getByRole("link", { name: "Users", exact: true })
     .click();
   await page.getByRole("heading", { name: "User accounts" }).waitFor();
 
@@ -227,10 +227,10 @@ try {
     const navigation = page.locator("#admin-navigation");
     const usersTitle = page.getByRole("heading", { name: "Users", exact: true, level: 1 });
     if (!(await navigation.evaluate((details) => details.open))) await navigation.locator("summary").click();
-    await navigation.getByRole("button", { name: "Audit log", exact: true }).click();
+    await navigation.getByRole("link", { name: "Audit log", exact: true }).click();
     await usersTitle.waitFor({ state: "detached" });
     if (!(await navigation.evaluate((details) => details.open))) await navigation.locator("summary").click();
-    await navigation.getByRole("button", { name: "Users", exact: true }).click();
+    await navigation.getByRole("link", { name: "Users", exact: true }).click();
     await page.getByText("Loading user accounts…", { exact: true }).waitFor();
     await new Promise((done) => setTimeout(done, 500));
     assert.equal(await page.getByRole("heading", { name: "User accounts" }).count(), 0);
@@ -309,7 +309,7 @@ try {
   await changed.getByRole("button", { name: "Sign in", exact: true }).click();
   await changed
     .locator("nav")
-    .getByRole("button", { name: "Cashbook", exact: true })
+    .getByRole("link", { name: "Cashbook", exact: true })
     .click();
   const journal = changed.locator("article");
   await journal
@@ -324,11 +324,11 @@ try {
   await changed.locator("#admin-navigation summary").click();
   const links = changed.locator("#admin-navigation");
   assert.equal(
-    await links.getByRole("button", { name: "Audit log", exact: true }).count(),
+    await links.getByRole("link", { name: "Audit log", exact: true }).count(),
     1,
   );
   assert.equal(
-    await links.getByRole("button", { name: "Users", exact: true }).count(),
+    await links.getByRole("link", { name: "Users", exact: true }).count(),
     0,
   );
   const selfSecurity = url.origin + "/api/account/security";

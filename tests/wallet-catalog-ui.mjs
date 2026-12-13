@@ -25,7 +25,7 @@ try {
   await page.goto(url);
   await page.locator("#fiscal-switch summary").click();
   await page.locator('[data-fiscal="' + year.ID + '"]').click();
-  const directory = button(page.locator("nav"), "Wallet list");
+  const directory = page.locator("nav").getByRole("link", { name: "Wallet list", exact: true });
   if (!(await directory.isVisible())) await page.locator("#admin-navigation summary").click();
   await directory.click();
   await page.getByRole("heading", { name: "Wallet list", exact: true }).waitFor();
@@ -44,7 +44,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await openPage(page, "Events");
   await page.locator('[data-space="' + event.ID + '"]').click();
-  await button(page.locator(".tabs"), "Wallets").click();
+  await page.locator(".tabs").getByRole("link", { name: "Wallets", exact: true }).click();
   await button(page, "Add from wallet list").click();
   // Ticks given the moment the list appears, one right after the other, all stay.
   const choice = (name) => dialog.locator(".catalog-choices label").filter({ hasText: name });
@@ -164,7 +164,7 @@ try {
   await page.reload(); // Lose in-memory details, retain the opaque ID in this tab.
   await openPage(page, "Events");
   await page.locator('[data-space="' + event.ID + '"]').click();
-  await button(page.locator(".tabs"), "Wallets").click();
+  await page.locator(".tabs").getByRole("link", { name: "Wallets", exact: true }).click();
   await enterTopUp("9.00");
   // The original transaction commits only after the reloaded dialog read its event.
   await manager("events/wallet-batch", delayed);

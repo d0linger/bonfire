@@ -6,8 +6,9 @@ The Compose acceptance commands create a disposable database and set `BONFIRE_DI
 
 | Command | Scope |
 | --- | --- |
-| ./ops/check.ps1 | On Windows, Linux and macOS: every check of the static, unit and audit jobs in CI, with the tool versions CI uses from ops/tools.json: gofmt, go vet, staticcheck, ESLint, Go and Node unit tests, layout limits, gosec, deadcode, govulncheck, npm audit, Gitleaks when installed, and the build. `-Online` adds the acceptance suite, the transaction tests and the mutation tests; `-Only gosec,deadcode` runs the named checks. Every check runs, and the summary names those that failed. |
-| make lint | Go formatting, go vet, staticcheck and ESLint's recommended rules for browser code, Node scripts and tests. |
+| ./ops/check.ps1 | On Windows, Linux and macOS: every check of the static, unit and audit jobs in CI, with the tool versions CI uses from ops/tools.json: gofmt, go vet, staticcheck, ESLint, the type check, Go and Node unit tests, layout limits, gosec, deadcode, govulncheck, npm audit, Gitleaks when installed, and the build. `-Online` adds the acceptance suite, the transaction tests and the mutation tests; `-Only gosec,deadcode` runs the named checks. Every check runs, and the summary names those that failed. |
+| make lint | Go formatting, go vet, staticcheck, ESLint's recommended rules for browser code, Node scripts and tests, and the type check. |
+| npm run typecheck | TypeScript checks the money code without compiling it: `web/domain.js`, `web/exchange.js` and `web/export.js` carry `// @ts-check`, and JSDoc types the amount helpers, whose amounts are whole cents. The code stays JavaScript and esbuild still builds it; `tsconfig.json` names the checked files, and `types/` declares the module the build generates. |
 | make test | Go race detection and statement coverage, then the Node unit tests. The race detector requires a C compiler. |
 | make test-finance | Financial invariants and independently derived amounts. Go and JavaScript both consume tests/cash-vectors.json. |
 | make test-integration | A fresh PostgreSQL/Compose stack exercises the HTTP API, Chromium workflows, year boundaries, roles, audit and encrypted restoration. |

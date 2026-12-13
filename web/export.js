@@ -1,3 +1,4 @@
+// @ts-check
 import { eventResultRows, eventStatementSummary } from "./domain.js";
 import { guestPoster, guestSheets } from "./guest-sheets.js";
 import { wordFiles } from "./word-profile.js";

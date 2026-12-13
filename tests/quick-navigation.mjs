@@ -21,7 +21,7 @@ const writer = "writer-" + randomUUID(), writerPassword = randomUUID();
 await createUser(admin, { Name: writer, Password: writerPassword, Role: "Write", Event: festival.ID });
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
-const tabs = (page) => page.locator("#tabbar button").evaluateAll((all) => all.map((b) => b.textContent.trim()));
+const tabs = (page) => page.locator("#tabbar :is(button, a)").evaluateAll((all) => all.map((b) => b.textContent.trim()));
 const current = (page) =>
   page.locator('#tabbar [aria-current="page"]').evaluateAll((all) => all.map((b) => b.textContent.trim()));
 const settled = (page) => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
@@ -70,7 +70,7 @@ try {
     assert.equal(await sideways(page), false, colorScheme + " overview at phone width");
     await accessible(page, "#tabbar", colorScheme + " quick navigation");
     // The bar is drawn anew with each page; focus moves on to the page.
-    await page.locator("#tabbar").getByRole("button", { name: "Cashbook", exact: true }).click();
+    await page.locator("#tabbar").getByRole("link", { name: "Cashbook", exact: true }).click();
     await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
     assert.deepEqual(await current(page), ["Cashbook"]);
     assert.equal(await page.evaluate(() => document.activeElement?.id), "content");
@@ -87,9 +87,9 @@ try {
     await more.click();
     assert.equal(await more.getAttribute("aria-expanded"), "true");
     const nav = page.locator("nav");
-    await nav.getByRole("button", { name: "Contacts", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Contacts", exact: true }).waitFor();
     for (const name of ["Overview", "Cashbook", "Events"])
-      assert.equal(await nav.getByRole("button", { name, exact: true }).count(), 0, name + " is in the sheet as well.");
+      assert.equal(await nav.getByRole("link", { name, exact: true }).count(), 0, name + " is in the sheet as well.");
     const [sheetEnd, tabsStart] = await page.evaluate(() => [
       document.querySelector("#sidebar").getBoundingClientRect().bottom,
       document.querySelector("#tabbar").getBoundingClientRect().top,
@@ -108,7 +108,7 @@ try {
     assert.equal(await page.getByRole("dialog").count(), 0);
     // A page of the sheet marks More.
     await more.click();
-    await nav.getByRole("button", { name: "Contacts", exact: true }).click();
+    await nav.getByRole("link", { name: "Contacts", exact: true }).click();
     await nav.waitFor({ state: "hidden" });
     await settled(page);
     assert.deepEqual(await current(page), []);
@@ -134,7 +134,7 @@ try {
     assert.deepEqual(await current(page), ["Cashbook"]);
 
     // In an event Record books to the event and adds the interim count of a wallet.
-    await page.locator("#tabbar").getByRole("button", { name: "Events", exact: true }).click();
+    await page.locator("#tabbar").getByRole("link", { name: "Events", exact: true }).click();
     await page.locator('[data-space="' + festival.ID + '"]').click();
     await settled(page);
     assert.deepEqual(await current(page), ["Events"]);
@@ -175,7 +175,7 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await signIn(page, writer, writerPassword);
     assert.deepEqual(await tabs(page), ["Overview", "Cashbook", "Record", "Events", "More"]);
-    await page.locator("#tabbar").getByRole("button", { name: "Cashbook", exact: true }).click();
+    await page.locator("#tabbar").getByRole("link", { name: "Cashbook", exact: true }).click();
     await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
     await page.locator("#tabbar").getByRole("button", { name: "Record", exact: true }).click();
     const chooser = page.getByRole("dialog", { name: "Record" });

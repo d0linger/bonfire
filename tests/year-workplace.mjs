@@ -76,10 +76,10 @@ try {
   };
   const yearA = await createYear("Entwurf 2046", "2046-01-02", "2046-10-30");
   if (!(await page.locator("nav").isVisible())) await page.locator("#menu-toggle").click();
-  const organization = page.locator("#admin-navigation").getByRole("button", { name: "Organization", exact: true });
+  const organization = page.locator("#admin-navigation").getByRole("link", { name: "Organization", exact: true });
   if (!(await organization.isVisible())) await page.locator("#admin-navigation summary").click();
   await organization.click();
-  await button("Data exchange").click();
+  await page.getByRole("link", { name: "Data exchange", exact: true }).click();
   const previewForm = page.locator("#preview");
   await previewForm.locator("input[type=file]").setInputFiles({
     name: "training.csv",
@@ -237,7 +237,7 @@ try {
       .waitFor();
   }
   // On phones the overview is the first entry of the quick navigation.
-  const home = page.locator("#tabbar").getByRole("button", { name: "Overview", exact: true });
+  const home = page.locator("#tabbar").getByRole("link", { name: "Overview", exact: true });
   await home.focus();
   await home.press("Enter");
   await page.getByRole("heading", { name: "Financial overview" }).waitFor();
@@ -603,13 +603,13 @@ try {
   await writerYear(yearB);
   await writer
     .locator("nav")
-    .getByRole("button", { name: "Cashbook", exact: true })
+    .getByRole("link", { name: "Cashbook", exact: true })
     .click();
   await writer.getByRole("button", { name: "Record transaction" }).waitFor();
   await writerYear(yearA);
   await writer
     .locator("nav")
-    .getByRole("button", { name: "Events", exact: true })
+    .getByRole("link", { name: "Events", exact: true })
     .click();
   await writer.getByRole("button", { name: eventName, exact: true }).click();
   await writer
