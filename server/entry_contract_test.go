@@ -173,6 +173,16 @@ func TestOriginalSeriesKeepApartKeys(t *testing.T) {
 	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "reminder", "previous": "17"}}); got != claim+":reminder:after:17" {
 		t.Fatalf("corrected reminder key: %s", got)
 	}
+	// A reminder sent again is a round of its own, and its correction stays in it.
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "reminder", "round": "2"}}); got != claim+":reminder:2" {
+		t.Fatalf("second reminder key: %s", got)
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "reminder", "round": "2", "previous": "18"}}); got != claim+":reminder:2:after:18" {
+		t.Fatalf("corrected second reminder key: %s", got)
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"round": "2"}}); got != claim {
+		t.Fatalf("a round outside the reminders named a key: %s", got)
+	}
 	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "later"}}); got != claim {
 		t.Fatalf("an unknown series named a key: %s", got)
 	}

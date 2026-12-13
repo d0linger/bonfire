@@ -260,6 +260,29 @@ test("a reminder is offered for an issued invoice still open, and shown overdue 
   assert.deepEqual(overdueClaims(reminded, "2042-03-10"), []);
   assert.deepEqual(overdueClaims(reminded, "2042-03-31").map((c) => c.claim.ID), []);
   assert.deepEqual(overdueClaims(reminded, "2042-04-01").map((c) => c.claim.ID), ["open", "recent"]);
+  // Each claim says whether it still agrees with its invoice: an invoice's
+  // archive names the amount it asked for, and one that does not agrees.
+  const { invoiceAgrees, invoicedCents } = await import("../web/documents.js");
+  const { remindAgain } = await import("../web/sponsorship.js");
+  assert.ok(open.every((c) => c.agrees));
+  const asked = original("o-open", "open", 5, "2042-01-12");
+  asked.Data.Note = JSON.stringify({ profile: "invoice_transfer_a4", context: { "invoice.total_cents": 8000 } });
+  const changed = [...rows.filter((r) => r.ID !== "o-open"), asked];
+  assert.equal(invoicedCents(currentOriginal(changed, "open")), 8000);
+  assert.deepEqual(remindableClaims(changed).map((c) => [c.claim.ID, c.agrees]), [["open", false], ["recent", true]]);
+  assert.deepEqual(overdueClaims(changed, "2042-03-10").map((c) => [c.claim.ID, c.agrees]), [["open", false]]);
+  assert.equal(invoiceAgrees(currentOriginal(changed, "open"), 8000), true);
+  assert.equal(invoiceAgrees(null, 1), true);
+  // A reminder is sent again once 30 days have passed since the one in force.
+  assert.deepEqual([remindAgain(null, "2042-03-10"), remindAgain({ date: "2042-03-01" }, "2042-03-31"), remindAgain({ date: "2042-03-01" }, "2042-04-01")], [true, false, true]);
+  const again = [...reminded, original("r-open-2", "open", 10, "2042-04-02", "reminder")];
+  again.at(-1).Data.Fields.round = "2";
+  assert.equal(remindableClaims(again)[0].reminder.number, 10);
+  assert.deepEqual(overdueClaims(again, "2042-04-10").map((c) => c.claim.ID), ["recent"]);
+  // Another device's lower number block does not put the earlier round back in force.
+  again.at(-1).Data.Number = 3;
+  assert.equal(remindableClaims(again)[0].reminder.number, 3);
+  assert.deepEqual(overdueClaims(again, "2042-04-10").map((c) => c.claim.ID), ["recent"]);
   // The reminder lists as its own document with the amount open when it was written.
   const letter = original("r-open", "open", 9, "2042-03-01", "reminder");
   letter.Data.Note = JSON.stringify({ profile: "payment_reminder_a4", openCents: 6000 });

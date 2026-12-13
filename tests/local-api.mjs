@@ -32,7 +32,8 @@ export async function onlineClient(authorization = admin) {
     });
     const value = await response.text();
     assert.equal(response.status, status, value.slice(0, 160));
-    return status === 200 ? JSON.parse(value) : null;
+    // An expected refusal gives its text, so a test can tell refusals apart.
+    return status === 200 ? JSON.parse(value) : value;
   };
 }
 

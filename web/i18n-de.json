@@ -2574,5 +2574,8 @@
   "Only amounts in EUR can be read: {}": "Nur Beträge in EUR sind lesbar: {}",
   "A bank line keeps its direction: money received is income, money paid out an expense.": "Eine Kontozeile behält ihre Richtung: Eingänge sind Einnahmen, Ausgänge sind Ausgaben.",
   "The claim differs from its invoice. Correct the invoice before its payment reminder.": "Die Forderung weicht von ihrer Rechnung ab. Bitte zuerst die Rechnung korrigieren, dann die Zahlungserinnerung erstellen.",
-  "Not imported: {}": "Nicht importiert: {}"
+  "Not imported: {}": "Nicht importiert: {}",
+  "Amount changed since the invoice": "Betrag seit der Rechnung geändert",
+  "Correct invoice": "Rechnung korrigieren",
+  "A reminder round follows the reminder before it.": "Eine weitere Zahlungserinnerung folgt auf die vorige."
 }

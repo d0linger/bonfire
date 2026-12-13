@@ -3,7 +3,7 @@ import { eventResultRows, eventStatementSummary } from "./domain.js";
 import { guestPoster, guestSheets } from "./guest-sheets.js";
 import { wordFiles } from "./word-profile.js";
 import { invoiceReference, exportContext } from "./context.js";
-import { currentOriginal } from "./documents.js";
+import { currentOriginal, invoiceAgrees } from "./documents.js";
 import { t8, t9, t10 } from "bonfire:validators";
 import { tablesFor, renderTables } from "./layouts.js";
 import { addCarlito, headingFits, letterFace, letterTables, numberMark, renderLetter } from "./letter.js";
@@ -458,7 +458,7 @@ function paymentReminder(s, rows, chosen, day, opts) {
   // The reminder names the invoice in force, so it asks for what that invoice
   // asked for: a claim changed since needs a corrected invoice first, and the
   // open amount and the list of open invoices then agree with the letter.
-  if (invoice.amount != null && invoice.amount !== amount)
+  if (!invoiceAgrees(invoice, amount))
     throw Error("The claim differs from its invoice. Correct the invoice before its payment reminder.");
   const org = rows.find((r) => r.Kind === "organization")?.Data;
   const recipient = rows.find((r) => r.Kind === "contact" && r.ID === v.Contact)?.Data;

@@ -57,6 +57,17 @@ for (const subject of [claim, settled, second]) {
   });
   invoiced[subject.Target] = number;
 }
+// The second invoice was reminded 40 days ago: it is listed again, and its
+// next reminder is a round of its own beside the first.
+const reminderOp = (round, day, number) => ({
+  ID: randomUUID(), Kind: "original", Target: "original:" + second.Target + ":reminder" + (round ? ":" + round : ""), Base: 0,
+  Data: {
+    Label: "Issue original", Date: day, Number: number, Reference: second.Target, Fields: { series: "reminder", ...(round ? { round: String(round) } : {}) },
+    Note: JSON.stringify({ profile: "payment_reminder_a4", language: "de", date: day }),
+  },
+});
+const longAgo = new Date(Date.now() - 40 * 86400000).toISOString().slice(0, 10);
+await call(path, { Ops: [reminderOp(0, longAgo, (await call(path, {})).nextNumber)] });
 // The claim's reference changes after its invoice: the reminder repeats the
 // reference the invoice printed.
 await call(path, { Ops: [{ ...claim, ID: randomUUID(), Base: 1, Data: { ...claim.Data, Fields: { ...claim.Data.Fields, paymentRef: "Practice reference B" }, Note: "Reference changed after the invoice" } }] });
@@ -155,19 +166,37 @@ try {
   assert.equal(await reading.page.locator(".overdue").count(), 0);
   await reading.context.close();
 
+  // Reminded 40 days ago, the second invoice's reminder now is the next
+  // round; the first stays as it was.
+  const again = await open({ viewport: { width: 1360, height: 900 } });
+  await again.page.locator(".overdue-list li").filter({ hasText: patron.Data.Label }).getByRole("button", { name: "Payment reminder" }).click();
+  const againActions = again.page.locator("#doc-actions");
+  await againActions.getByRole("button", { name: "Issue original" }).waitFor();
+  const roundNumber = (await call(path, {})).nextNumber;
+  await againActions.getByRole("button", { name: "Issue original" }).click();
+  const againFile = again.page.waitForEvent("download", { timeout: 20000 });
+  await againActions.getByRole("group", { name: "Issue original" }).getByRole("button", { name: "Yes, issue" }).click();
+  await againFile;
+  await againActions.getByText("Original no. " + roundNumber + " was issued on").waitFor();
+  const rounds = (await call(path, {})).entries.filter((r) => r.Kind === "original" && r.Data.Reference === second.Target && r.Data.Fields?.series === "reminder");
+  assert.deepEqual(rounds.map((r) => [r.ID, r.Data.Fields.round || "", r.Data.Number]).sort(), [
+    ["original:" + second.Target + ":reminder", "", rounds.find((r) => !r.Data.Fields.round)?.Data.Number],
+    ["original:" + second.Target + ":reminder:2", "2", roundNumber],
+  ].sort());
+  await again.context.close();
+
+  // A round cannot skip the one before it.
+  const sent = new Date().toISOString().slice(0, 10);
+  assert.match(await call(path, { Ops: [reminderOp(4, sent, (await call(path, {})).nextNumber)] }, 422), /A reminder round follows the reminder before it/);
   // A claim raised after its invoice gets no reminder: the reminder can only
   // ask for what the invoice asked for, so the invoice is corrected first.
+  // The renderer refuses with one message for every reason, so the same
+  // round is sent again once the claim agrees with its invoice once more.
   await call(path, { Ops: [{ ...second, ID: randomUUID(), Base: 1, Data: { ...second.Data, Amount: 3500, Note: "Raised after the invoice" } }] });
-  const sent = new Date().toISOString().slice(0, 10);
-  await call(path, {
-    Ops: [{
-      ID: randomUUID(), Kind: "original", Target: "original:" + second.Target + ":reminder", Base: 0,
-      Data: {
-        Label: "Issue original", Date: sent, Number: (await call(path, {})).nextNumber, Reference: second.Target, Fields: { series: "reminder" },
-        Note: JSON.stringify({ profile: "payment_reminder_a4", language: "de", date: sent }),
-      },
-    }],
-  }, 422);
+  await call(path, { Ops: [reminderOp(3, sent, (await call(path, {})).nextNumber)] }, 422);
+  await call(path, { Ops: [{ ...second, ID: randomUUID(), Base: 2, Data: { ...second.Data, Note: "Back to the invoiced amount" } }] });
+  await call(path, { Ops: [reminderOp(3, sent, (await call(path, {})).nextNumber)] });
+  assert.ok((await call(path, {})).entries.some((r) => r.ID === "original:" + second.Target + ":reminder:3"));
 
   assert.deepEqual(errors, []);
   console.log("PASS payment reminder: overdue open invoices on the overview, reminder issued in its own series with invoice, payments, open amount and new due date, invoice kept in force, list on a phone, not shown to a Read account");

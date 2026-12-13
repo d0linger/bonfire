@@ -74,6 +74,11 @@ func TestBankLineIsImportedOnce(t *testing.T) {
 			t.Fatalf("%s was refused: %v", o.Data.Fields["bankMark"], err)
 		}
 	}
+	// The same line sent with its old mark alone, from a page still open from
+	// before, is found under the mark it had then.
+	if err := post(line(april, "11", "ref:SYN-M")); !errors.As(err, &p) || p.code != 409 {
+		t.Fatalf("a line imported on an account was imported again under its old mark: %v", err)
+	}
 	// A line skipped or matched from one statement is not imported, skipped
 	// or matched again from the next; an imported one is not skipped.
 	skip := func(source op, row, mark string) op {
@@ -136,7 +141,9 @@ func TestBankLineIsImportedOnce(t *testing.T) {
 
 // A booking takes one matched bank line per account. A second line matched to
 // it, from another tab say, is refused; the other account's side of a
-// transfer is not.
+// transfer is not. A match recorded before the cashbook kept accounts holds
+// the booking on every account, and a correction cannot move a match onto a
+// booking another line holds.
 func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 	f := newTxFixture(t)
 	day := "2869-03-10"
@@ -147,32 +154,54 @@ func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 		_, err := f.request(t.Context(), f.app.syncEvent, path, request{Ops: operations})
 		return err
 	}
-	booking := op{ID: uuid(), Kind: "income", Target: uuid(), Data: data{Date: day, Label: "Sample transfer", Amount: amount(1000), Method: "Überweisung"}}
-	if err := post(booking); err != nil {
+	booking := func() op {
+		return op{ID: uuid(), Kind: "income", Target: uuid(), Data: data{Date: day, Label: "Sample transfer", Amount: amount(1000), Method: "Überweisung"}}
+	}
+	transfer, earlier := booking(), booking()
+	if err := post(transfer, earlier); err != nil {
 		t.Fatal(err)
 	}
-	match := func(mark, account string) op {
+	match := func(to op, mark, account string) op {
 		fields := map[string]string{"sheet": "Bank", "bankMark": mark}
 		if account != "" {
 			fields["bankAccount"] = account
 		}
 		return op{ID: uuid(), Kind: "source-question", Target: "match:" + uuid(), Data: data{
-			Date: day, Label: "Matched", Reference: booking.Target, Status: "Resolved", Note: "Matched to the booking", Fields: fields,
+			Date: day, Label: "Matched", Reference: to.Target, Status: "Resolved", Note: "Matched to the booking", Fields: fields,
 		}}
 	}
 	var p problem
+	held := match(earlier, "ref:SYN-12", "")
 	for _, c := range []struct {
 		match op
 		taken bool
 	}{
-		{match("ref:SYN-7", ""), false},
-		{match("ref:SYN-8", ""), true},
-		{match("ref:account-b:SYN-9", "account-b"), false},
-		{match("ref:account-b:SYN-10", "account-b"), true},
+		{match(transfer, "ref:account-a:SYN-7", "account-a"), false},
+		{match(transfer, "ref:account-a:SYN-8", "account-a"), true},
+		{match(transfer, "ref:account-b:SYN-9", "account-b"), false},
+		{match(transfer, "ref:SYN-10", ""), true},
+		{held, false},
+		{match(earlier, "ref:account-a:SYN-11", "account-a"), true},
 	} {
 		err := post(c.match)
 		if refused := errors.As(err, &p) && p.code == 409; refused != c.taken || (!c.taken && err != nil) {
 			t.Fatalf("%s on %q: %v", c.match.Data.Fields["bankMark"], c.match.Data.Fields["bankAccount"], err)
 		}
+	}
+	var revision int64
+	if err := f.owner.QueryRow(t.Context(), "SELECT revision FROM entries WHERE event=$1 AND id=$2", f.event, held.Target).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	moved := held
+	moved.ID, moved.Base = uuid(), revision
+	moved.Data.Reference, moved.Data.Note = transfer.Target, "Matched to the other booking"
+	if err := post(moved); !errors.As(err, &p) || p.code != 409 {
+		t.Fatalf("a correction moved a match onto a booking another line holds: %v", err)
+	}
+	kept := held
+	kept.ID, kept.Base = uuid(), revision
+	kept.Data.Note = "Matched to the booking, noted again"
+	if err := post(kept); err != nil {
+		t.Fatalf("a correction of the match note was refused: %v", err)
 	}
 }

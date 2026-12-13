@@ -202,10 +202,13 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 	v := o.Data
 	// A bank line matched to a booking or skipped is recorded once, as an
 	// imported one is, under the same lock.
-	if o.Kind == "source-question" && o.Base == 0 && v.Fields["bankMark"] != "" {
-		if free, err := bankLineFree(ctx, tx, d.Event, o); err != nil || !free {
-			return false, err
+	if o.Kind == "source-question" && v.Fields["bankMark"] != "" {
+		if o.Base == 0 {
+			if free, err := bankLineFree(ctx, tx, d.Event, o); err != nil || !free {
+				return false, err
+			}
 		}
+		// A correction keeps its mark, and may not move the match either.
 		if free, err := bookingUnmatched(ctx, tx, d.Event, o); err != nil || !free {
 			return false, err
 		}

@@ -419,6 +419,9 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !json.Valid([]byte(v.Note)) {
 			return "", fail("Select an approved document profile.")
 		}
+		if err := checkReminderRound(ctx, tx, d, v); err != nil {
+			return "", err
+		}
 		previous, match, err := predecessor(ctx, tx, d, v)
 		if err != nil {
 			return "", err

@@ -50,7 +50,7 @@ import {
   outgoing,
   trendEvents,
 } from "./workplace.js";
-import { remindableClaims, sponsorshipStatus } from "./sponsorship.js";
+import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
@@ -4215,8 +4215,7 @@ function documentActions(kind, request) {
       save("ZIP", request.recipients.length + " letters as ZIP", false) +
       "</div>"
     );
-  const issued =
-    kind.original && request.subject ? currentOriginal(rows(), request.subject, seriesForProfile(request.profile)) : null;
+  const issued = kind.original && request.subject ? originalStanding(request.subject, request.profile) : null;
   if (issued)
     return (
       '<div class="doc-issued"><p>Original no. ' +
@@ -4410,7 +4409,7 @@ async function refreshProof() {
       status.textContent = "Loading…";
       note.hidden = true;
       article.querySelector("#doc-actions .doc-note")?.remove();
-      issued = kind.original ? currentOriginal(rows(), request.subject, seriesForProfile(request.profile)) : null;
+      issued = kind.original ? originalStanding(request.subject, request.profile) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
       if (issued && !issued.row.Data.DOCX)
@@ -4499,7 +4498,7 @@ async function exportDocument(vals, workspace = "") {
   }
   const i = Number(vals.profile),
     original = ["Original", "Korrektur"].includes(vals.format);
-  let previous;
+  let previous, round = "";
   if (original) {
     canWrite();
     if ([2, 12].includes(i) && !s.donorAccess)
@@ -4516,11 +4515,10 @@ async function exportDocument(vals, workspace = "") {
       throw Error(
         "Select an invoice or donation with a linked transaction before issuing an original.",
       );
-    const old = rows().find(
-      (r) =>
-        r.ID ===
-        "original:" + vals.subject + (seriesForProfile(i) ? ":" + seriesForProfile(i) : ""),
-    );
+    // A reminder sent again is a round of its own; a correction stays in
+    // the round of the reminder it corrects.
+    round = i === 13 && vals.format !== "Korrektur" ? reminderRound(vals.subject) : "";
+    const old = rows().find((r) => r.ID === originalKey(vals.subject, i, round));
     if (vals.format === "Korrektur") {
       // The original in force is the one no correction replaced, whatever its number.
       const inForce = currentOriginal(rows(), vals.subject, seriesForProfile(i));
@@ -4529,6 +4527,7 @@ async function exportDocument(vals, workspace = "") {
           "Select an issued original and enter a reason for the correction.",
         );
       previous = inForce.number;
+      round = inForce.row.Data.Fields?.round || "";
     }
     if (old && !previous) {
       await reprint(old, "PDF");
@@ -4542,8 +4541,8 @@ async function exportDocument(vals, workspace = "") {
     if (!offlineEnabled) {
       const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
       if (seriesForProfile(i)) fields.series = seriesForProfile(i);
-      const target = "original:" + vals.subject +
-        (seriesForProfile(i) ? ":" + seriesForProfile(i) : "") + (previous ? ":after:" + previous : "");
+      if (round) fields.round = round;
+      const target = originalKey(vals.subject, i, round) + (previous ? ":after:" + previous : "");
       const number = s.nextNumber;
       await commit({
         ...s,
@@ -4612,15 +4611,12 @@ async function exportDocument(vals, workspace = "") {
       Note: JSON.stringify(snap),
     };
     if (seriesForProfile(i)) d.Fields.series = seriesForProfile(i);
+    if (round) d.Fields.round = round;
     next.ops.push({
       LocalTime: new Date().toISOString(),
       ID: crypto.randomUUID(),
       Seq: ++next.seq,
-      Target:
-        "original:" +
-        vals.subject +
-        (seriesForProfile(i) ? ":" + seriesForProfile(i) : "") +
-        (previous ? ":after:" + previous : ""),
+      Target: originalKey(vals.subject, i, round) + (previous ? ":after:" + previous : ""),
       Base: 0,
       Kind: "original",
       Data: d,
@@ -4629,6 +4625,25 @@ async function exportDocument(vals, workspace = "") {
   }
   const ext = vals.format === "DOCX" ? "docx" : "pdf";
   download(blobs[ext], documentFile(snap.title, vals.subject, snap.date, snap.number, ext));
+}
+// An original's key: its booking, its series beside the invoice or receipt,
+// and for a reminder sent again its round.
+const originalKey = (subject, profile, round = "") =>
+  "original:" + subject + (seriesForProfile(profile) ? ":" + seriesForProfile(profile) : "") + (round ? ":" + round : "");
+// The original a document request stands under, shown and handed out in place
+// of a new one: none for a payment reminder whose days have passed, as the
+// overview lists it again and the next round is issued.
+function originalStanding(subject, profile) {
+  const issued = currentOriginal(rows(), subject, seriesForProfile(profile));
+  return issued && seriesForProfile(profile) === "reminder" && remindAgain(issued, today()) ? null : issued;
+}
+// A payment reminder sent again, once the one before has had its days, is
+// the next round; "" while the reminder in force still stands, or for the first.
+function reminderRound(subject) {
+  const inForce = currentOriginal(rows(), subject, "reminder");
+  if (!inForce || !remindAgain(inForce, today())) return "";
+  const sent = rows().filter((r) => r.Kind === "original" && r.Data.Reference === subject && r.Data.Fields?.series === "reminder" && !r.Data.Fields?.previous);
+  return String(sent.length + 1);
 }
 // Reporting data stays locked until an Admin or Write account asks for it; a
 // donation receipt needs it for the donor's details.
@@ -8340,7 +8355,7 @@ async function submit(f) {
       if (f.dataset.event !== s.event.ID) throw Error("The selected workspace has changed.");
       const request = { subject: vals.subject, profile: Number(vals.profile) };
       const unlocked = await refreshForOriginal(request.profile);
-      if (currentOriginal(rows(), request.subject, seriesForProfile(request.profile))) {
+      if (originalStanding(request.subject, request.profile)) {
         const issuedElsewhere = "An original has been issued for this booking in the meantime.";
         show();
         // The dialog turns into the one of the archived original, as opening it again would show it.
@@ -8579,6 +8594,15 @@ document.addEventListener("change", (e) => {
     kind = e.target.value;
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
+    // A contact carried unseen from a copied booking goes along: into the
+    // contact field where the new type has one, otherwise unseen again.
+    const carried = previous.dataset.copiedContact;
+    if (carried) {
+      const contactField = current.elements.namedItem("Contact");
+      if (!contactField) current.dataset.copiedContact = carried;
+      else if (contactField instanceof HTMLSelectElement && [...contactField.options].some((o) => !o.disabled && o.value === carried))
+        contactField.value = carried;
+    }
     if (current.elements.field_countMode) updateCountOptions(current);
     const restored = new Set();
     for (const input of current.elements) {
@@ -9490,7 +9514,7 @@ document.addEventListener("click", (e) => {
         if (original) {
           const pressedFor = JSON.stringify(request);
           const unlocked = await refreshForOriginal(request.profile);
-          if (currentOriginal(rows(), request.subject, seriesForProfile(request.profile))) {
+          if (originalStanding(request.subject, request.profile)) {
             show();
             focusDocumentAction();
             throw Error("An original has been issued for this booking in the meantime.");

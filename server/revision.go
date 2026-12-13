@@ -14,6 +14,10 @@ func archiveKey(v data) string {
 	key := v.Reference
 	if series := v.Fields["series"]; series == "confirmation" || series == "reminder" {
 		key += ":" + series
+		// A reminder sent again after the one before is a round of its own.
+		if series == "reminder" && v.Fields["round"] != "" {
+			key += ":" + v.Fields["round"]
+		}
 	}
 	if v.Fields["previous"] != "" {
 		return key + ":after:" + v.Fields["previous"]
@@ -34,3 +38,28 @@ func predecessor(ctx context.Context, tx pgx.Tx, d device, v data) (*int64, bool
 	return &number, matches, err
 }
 func digestHex(bytes []byte) string { return fmt.Sprintf("%x", hash(string(bytes))) }
+
+// checkReminderRound lets a payment reminder be sent again as the next round
+// only after the round before it was issued; a round is no other original's.
+func checkReminderRound(ctx context.Context, tx pgx.Tx, d device, v data) error {
+	round := v.Fields["round"]
+	if round == "" {
+		return nil
+	}
+	n, err := strconv.Atoi(round)
+	if v.Fields["series"] != "reminder" || err != nil || n < 2 || n > 99 || strconv.Itoa(n) != round {
+		return fail("A reminder round follows the reminder before it.")
+	}
+	before := v.Reference + ":reminder"
+	if n > 2 {
+		before += ":" + strconv.Itoa(n-1)
+	}
+	var sent bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM originals WHERE event=$1 AND subject=$2)", d.Event, before).Scan(&sent); err != nil {
+		return err
+	}
+	if !sent {
+		return fail("A reminder round follows the reminder before it.")
+	}
+	return nil
+}

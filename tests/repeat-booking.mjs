@@ -92,6 +92,10 @@ try {
   await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
   await desk.page.locator("#record [name=Label]").waitFor();
   assert.equal(await desk.page.locator("#record [name=Contact]").count(), 0);
+  // Switching the type away and back rebuilds the form; the contact stays.
+  await desk.page.locator("#entry-dialog [name=type]").selectOption("expense");
+  await desk.page.locator("#entry-dialog [name=type]").selectOption("income");
+  await desk.page.locator("#record [name=Label]").waitFor();
   await desk.page.locator("#record [name=Date]").fill(R + "-06-01");
   await desk.page.locator("#record").getByRole("button", { name: "Save", exact: true }).click();
   await desk.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));

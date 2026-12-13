@@ -395,4 +395,12 @@ test("the overdue invoices count every payment, also one after the chosen report
   // Without the payment it is overdue in both views.
   const open = rows.slice(0, 3);
   assert.match(overview(ledger, open, 0, 0, true, false, "Admin", "january", true, false, { remindDay: "2042-03-31" }), /class="overdue"/);
+  // A claim raised since its invoice is listed with the way to correct the
+  // invoice, not to a reminder that could not name what is owed.
+  assert.match(overview(ledger, open, 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" }), /data-doc="reminder"[^>]*>Payment reminder</);
+  const invoiced = { ...open[2], Data: { ...open[2].Data, Note: JSON.stringify({ profile: "invoice_transfer_a4", context: { "invoice.total_cents": 4000 } }) } };
+  const changed = overview(ledger, [open[0], open[1], invoiced], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
+  assert.match(changed, /Amount changed since the invoice/);
+  assert.match(changed, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
+  assert.doesNotMatch(changed, /Payment reminder</);
 });

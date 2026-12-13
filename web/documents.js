@@ -196,17 +196,37 @@ export function issuedOriginals(rows) {
         reason: previous ? row.Data.Fields?.reason || "" : "",
         replacedBy: successor?.Data.Number ?? null,
         series: seriesOf(row),
+        round: Number(row.Data.Fields?.round) || 1,
         confirmation: seriesOf(row) === "confirmation",
       };
     })
     .sort((a, b) => b.number - a.number);
 }
+// What an issued invoice asked for, as its archived context says: the claim's
+// amount when it was issued. Null where the archive does not tell.
+export function invoicedCents(invoice) {
+  try {
+    const total = JSON.parse(invoice?.row?.Data.Note || "{}").context?.["invoice.total_cents"];
+    return Number.isSafeInteger(total) ? total : null;
+  } catch {
+    return null;
+  }
+}
+// A claim agrees with its invoice in force while their amounts match: a
+// payment reminder names that invoice, so it can only ask for what it asked.
+export const invoiceAgrees = (invoice, amount) => {
+  const total = invoicedCents(invoice);
+  return total === null || total === amount;
+};
 // The original in force for a booking: the one of its series that no
 // correction has replaced. The series is named, or true for the confirmation.
 export const currentOriginal = (rows, subject, series = "") => {
   const wanted = series === true ? "confirmation" : series || "";
   const issued = issuedOriginals(rows).filter((item) => item.subject === subject && item.series === wanted);
-  return issued.find((item) => item.replacedBy === null) || issued[0] || null;
+  // A reminder sent again stands for the rounds before it, whatever number
+  // block the device that sent it draws from.
+  const standing = issued.filter((item) => item.replacedBy === null);
+  return standing.reduce((a, b) => (b.round > a.round ? b : a), standing[0]) || issued[0] || null;
 };
 
 // Where a template stands: unchanged, approved in a version, or with a draft

@@ -419,12 +419,14 @@ function overduePanel(rows, day) {
           '<li><span class="overdue-who">' +
           esc(verbatim(contact(c.claim.Data.Contact) || c.claim.Data.Label || "")) +
           '</span><span class="overdue-what">' +
-          esc(["Invoice No. " + c.invoice.number, dat(c.invoice.date), ...(c.reminder ? ["Reminded " + dat(c.reminder.date)] : [])].join(" · ")) +
+          esc(["Invoice No. " + c.invoice.number, dat(c.invoice.date), ...(c.reminder ? ["Reminded " + dat(c.reminder.date)] : []),
+            ...(c.agrees ? [] : ["Amount changed since the invoice"])].join(" · ")) +
           "</span><strong>" +
           esc(eur(c.outstanding)) +
-          '</strong><button type="button" class="secondary" data-page="Dokumente" data-doc="reminder" data-sponsorship="' +
+          // A changed claim gets its invoice corrected first.
+          '</strong><button type="button" class="secondary" data-page="Dokumente" data-doc="' + (c.agrees ? "reminder" : "invoice") + '" data-sponsorship="' +
           esc(c.claim.ID) +
-          '">Payment reminder</button></li>',
+          '">' + (c.agrees ? "Payment reminder" : "Correct invoice") + "</button></li>",
       )
       .join("") +
     "</ul></section>"

@@ -1,4 +1,4 @@
-import { currentOriginal } from "./documents.js";
+import { currentOriginal, invoiceAgrees } from "./documents.js";
 
 export function sponsorshipStatus(rows) {
   const byID = new Map(rows.map((r) => [r.ID, r]));
@@ -51,14 +51,22 @@ export function sponsorshipStatus(rows) {
 export function remindableClaims(rows) {
   return sponsorshipStatus(rows)
     .filter((c) => c.outstanding > 0 && c.pledge !== "Zurückgezogen")
-    .map((c) => ({ ...c, invoice: currentOriginal(rows, c.claim.ID), reminder: currentOriginal(rows, c.claim.ID, "reminder") }))
+    .map((c) => {
+      const invoice = currentOriginal(rows, c.claim.ID);
+      // A claim changed since its invoice needs a corrected invoice before a reminder.
+      return { ...c, invoice, reminder: currentOriginal(rows, c.claim.ID, "reminder"), agrees: invoiceAgrees(invoice, c.claim.Data.Amount ?? 0) };
+    })
     .filter((c) => c.invoice);
 }
+const daysBefore = (day, days) => new Date(Date.parse(day + "T00:00:00Z") - days * 86400000).toISOString().slice(0, 10);
+// A reminder is sent again once the one before has had its days; the next is
+// a round of its own.
+export const remindAgain = (reminder, day, days = 30) => !reminder || reminder.date < daysBefore(day, days);
 // Open invoices issued more than the given days before the day, oldest first;
 // one reminded within those days waits until they have passed again.
 export function overdueClaims(rows, day, days = 30) {
-  const before = new Date(Date.parse(day + "T00:00:00Z") - days * 86400000).toISOString().slice(0, 10);
+  const before = daysBefore(day, days);
   return remindableClaims(rows)
-    .filter((c) => c.invoice.date < before && (!c.reminder || c.reminder.date < before))
+    .filter((c) => c.invoice.date < before && remindAgain(c.reminder, day, days))
     .sort((a, b) => a.invoice.date.localeCompare(b.invoice.date) || a.invoice.number - b.invoice.number);
 }

@@ -1007,6 +1007,8 @@ func runBackupWorker() error {
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
+	// An alert still under way is delivered, also when startup fails after it.
+	defer b.jobs.Wait()
 	// checkSettings has refused a wrong alert setting already.
 	b.alert, _ = backupAlertFrom(os.Getenv)
 	b.key, err = os.ReadFile(backupKeyPath)
