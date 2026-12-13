@@ -92,11 +92,22 @@ try {
   await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
   await desk.page.locator("#record [name=Label]").waitFor();
   assert.equal(await desk.page.locator("#record [name=Contact]").count(), 0);
-  // Switching the type away and back rebuilds the form; the contact stays.
+  // Switching the type away and back rebuilds the form; the contact stays,
+  // shown where the type has a contact field and unseen where not.
+  await desk.page.locator("#entry-dialog [name=type]").selectOption("donation");
+  assert.equal(await desk.page.locator("#record [name=Contact]").inputValue(), supplier.Target);
   await desk.page.locator("#entry-dialog [name=type]").selectOption("expense");
   await desk.page.locator("#entry-dialog [name=type]").selectOption("income");
   await desk.page.locator("#record [name=Label]").waitFor();
   await desk.page.locator("#record [name=Date]").fill(R + "-06-01");
+  // A sign-in that ends before the save keeps the entry, its contact too.
+  await desk.page.request.post(origin + "/api/logout");
+  await desk.page.locator("#record").getByRole("button", { name: "Save", exact: true }).click();
+  await desk.page.locator("#login [name=user]").fill("leitung");
+  await desk.page.locator("#login [name=pass]").fill(testPassword());
+  await desk.page.locator("#login button:not([type=button])").click();
+  await dialog(desk.page).getByRole("button", { name: "Resume entry" }).click();
+  assert.equal(await desk.page.locator("#record [name=Date]").inputValue(), R + "-06-01");
   await desk.page.locator("#record").getByRole("button", { name: "Save", exact: true }).click();
   await desk.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));
   const takingsNow = (await call("online?event=" + fair.ID, {})).entries.filter((r) => r.Kind === "income" && r.Data.Label === takings.Data.Label);

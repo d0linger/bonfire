@@ -74,6 +74,20 @@ func TestBankLineIsImportedOnce(t *testing.T) {
 			t.Fatalf("%s was refused: %v", o.Data.Fields["bankMark"], err)
 		}
 	}
+	// A correction keeps the old mark, sent or not.
+	var keptRevision int64
+	kept := legacy(april, "9", "ref:account-a:SYN-M", "ref:SYN-M")
+	if err := f.owner.QueryRow(t.Context(), "SELECT revision FROM entries WHERE event=$1 AND id=$2", f.event, kept.Target).Scan(&keptRevision); err != nil {
+		t.Fatal(err)
+	}
+	delete(kept.Data.Fields, "bankLegacy")
+	kept.Base, kept.Data.Note = keptRevision, "Received by transfer, noted again"
+	if err := post(kept); err != nil {
+		t.Fatalf("a correction of an imported line was refused: %v", err)
+	}
+	if got := f.value(`SELECT coalesce(data->'Fields'->>'bankLegacy','') FROM entries WHERE event=$1 AND id=$2`, f.event, kept.Target); got != "ref:SYN-M" {
+		t.Fatalf("a correction dropped the old mark: %q", got)
+	}
 	// The same line sent with its old mark alone, from a page still open from
 	// before, is found under the mark it had then.
 	if err := post(line(april, "11", "ref:SYN-M")); !errors.As(err, &p) || p.code != 409 {

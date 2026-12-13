@@ -406,7 +406,7 @@ async function api(path, body, token = auth, signal = undefined) {
         suspendedRecord = {
           user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
           page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
-          values: recordValues(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
+          values: recordValues(form), copiedContact: carriedContact(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
           walletAction: entryTrigger?.dataset.walletAction,
           file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
           // A reduced or converted photo belongs to the attempt that carried it.
@@ -3197,6 +3197,8 @@ async function resumeRecord() {
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);
+  // A copied booking's contact went along unseen, and goes along again.
+  if (!compare) carryContact(form, draft.copiedContact);
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -7204,10 +7206,25 @@ const copiedFields = ["issuer", "payer", "claimType", "provider"];
 function fillCopy(f, source) {
   const pick = (data, names) => Object.fromEntries(Object.entries(data || {}).filter(([name]) => names.includes(name)));
   fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, copiedFields) } });
-  // An event's form has no contact field: a contact still in use goes along unseen.
+  // An event's form has no contact field: a contact still in use goes along
+  // unseen. The form keeps it also where the field shows it, for a type change.
   const contact = source.Data.Contact;
-  if (contact && !f.elements.namedItem("Contact") && rows().some((r) => r.Kind === "contact" && r.ID === contact && !r.Data.Retired))
+  if (contact && rows().some((r) => r.Kind === "contact" && r.ID === contact && !r.Data.Retired))
     f.dataset.copiedContact = contact;
+}
+// The contact a copied booking carries now: the one its contact field shows,
+// cleared too, or else the one it carries unseen.
+function carriedContact(f) {
+  if (!f.dataset.copiedContact) return "";
+  const field = f.elements.namedItem("Contact");
+  return field ? field.value : f.dataset.copiedContact;
+}
+// A rebuilt form carries the contact on: into its contact field, or unseen.
+function carryContact(f, contact) {
+  if (!contact || !rows().some((r) => r.Kind === "contact" && r.ID === contact && !r.Data.Retired)) return;
+  f.dataset.copiedContact = contact;
+  const field = f.elements.namedItem("Contact");
+  if (field instanceof HTMLSelectElement && [...field.options].some((o) => !o.disabled && o.value === contact)) field.value = contact;
 }
 let backgroundSync;
 // A click that arrives while a save is still running, such as the next
@@ -8594,15 +8611,8 @@ document.addEventListener("change", (e) => {
     kind = e.target.value;
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
-    // A contact carried unseen from a copied booking goes along: into the
-    // contact field where the new type has one, otherwise unseen again.
-    const carried = previous.dataset.copiedContact;
-    if (carried) {
-      const contactField = current.elements.namedItem("Contact");
-      if (!contactField) current.dataset.copiedContact = carried;
-      else if (contactField instanceof HTMLSelectElement && [...contactField.options].some((o) => !o.disabled && o.value === carried))
-        contactField.value = carried;
-    }
+    // A copied booking's contact goes along, as its form shows it or unseen.
+    carryContact(current, carriedContact(previous));
     if (current.elements.field_countMode) updateCountOptions(current);
     const restored = new Set();
     for (const input of current.elements) {
