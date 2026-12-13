@@ -2723,7 +2723,8 @@ function records() {
       "Entries",
       !offlineEnabled ? button("sync", "Refresh entries", true) : "",
     ) +
-    '<form id="filter" class="tools" role="search">' +
+    // A booking list shows its applied search as a chip, which also prints.
+    '<form id="filter" class="tools' + (isBookingList() ? " search-chips" : "") + '" role="search">' +
     '<label class="search">Search by description or category<input name="filter" type="search" value="' +
     esc(filter) +
     '"></label>' +

@@ -307,6 +307,21 @@ try {
   }, balances);
   assert.ok(widths.length >= 2 && widths.every((w) => w.length === 1), "A printed row is wider than its head: " + JSON.stringify(widths));
   await page.emulateMedia({ media: "screen" });
+  // A list without chips keeps its applied search on paper, the only sign
+  // that the printed list is a subset; with nothing searched it is left out.
+  await page.locator('nav [data-page="Kontakte"]').click();
+  const contactSearch = page.locator("#filter [name=filter]");
+  const printedSearch = async () => {
+    await page.emulateMedia({ media: "print" });
+    const shown = await page.locator("#filter").evaluate((form) => getComputedStyle(form).display);
+    await page.emulateMedia({ media: "screen" });
+    return shown;
+  };
+  assert.equal(await printedSearch(), "none");
+  await contactSearch.fill("Journal view exercise");
+  await contactSearch.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#filter [name=filter]")?.getAttribute("value") === "Journal view exercise");
+  assert.notEqual(await printedSearch(), "none");
   await page.locator('nav [data-page="Perioden"]').click();
   await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });

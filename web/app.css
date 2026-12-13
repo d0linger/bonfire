@@ -4021,8 +4021,14 @@ dialog.entry-modal.wide-dialog {
   .journal-more button,
   .page-head button,
   .panel-head button,
-  form.tools,
   .phone-actions {
+    display: none !important;
+  }
+  /* A list's search leaves the paper where it prints as a chip, on booking
+     lists, and where nothing is searched. Elsewhere the applied search is the
+     only sign that the printed list is a subset. */
+  form.tools.search-chips,
+  form.tools:has(input[name="filter"][value=""]) {
     display: none !important;
   }
   /* A list's action column holds only buttons: it leaves the paper whole,
