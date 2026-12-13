@@ -34,17 +34,23 @@ func predecessor(ctx context.Context, tx pgx.Tx, d device, v data) (*int64, bool
 		return nil, false, fail("Enter the preceding document number and a reason for the correction.")
 	}
 	// A reminder's correction stays in the round of the reminder it corrects:
-	// the one it names is that round's or a correction of it.
-	round := ""
+	// the one it names is that round's or a correction of it. Only the latest
+	// round is corrected; once the next one is issued, it is the one in force.
+	// checkReminderRound has read the round already.
+	round, next := "", ""
 	if v.Fields["series"] == "reminder" {
 		round = v.Reference + ":reminder"
+		n := 1
 		if v.Fields["round"] != "" {
 			round += ":" + v.Fields["round"]
+			n, _ = strconv.Atoi(v.Fields["round"])
 		}
+		next = v.Reference + ":reminder:" + strconv.Itoa(n+1)
 	}
 	var matches bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM originals o WHERE o.event=$1 AND o.number=$2 AND o.device=$3 AND coalesce(o.snapshot->>'subject',o.subject)=$4 AND o.snapshot->>'profile'=($5::jsonb->>'profile')
- AND ($6='' OR o.subject=$6 OR starts_with(o.subject,$6||':after:')) AND NOT EXISTS(SELECT 1 FROM originals c WHERE c.previous_number=o.number))`, d.Event, number, d.ID, v.Reference, v.Note, round).Scan(&matches)
+ AND ($6='' OR o.subject=$6 OR starts_with(o.subject,$6||':after:')) AND NOT EXISTS(SELECT 1 FROM originals c WHERE c.previous_number=o.number))
+ AND ($7='' OR NOT EXISTS(SELECT 1 FROM originals h WHERE h.event=$1 AND h.subject=$7))`, d.Event, number, d.ID, v.Reference, v.Note, round, next).Scan(&matches)
 	return &number, matches, err
 }
 func digestHex(bytes []byte) string { return fmt.Sprintf("%x", hash(string(bytes))) }

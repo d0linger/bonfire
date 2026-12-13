@@ -206,36 +206,42 @@ func TestReminderCorrectionStaysInItsRound(t *testing.T) {
 	issuer := f.value("SELECT id::text FROM devices ORDER BY id LIMIT 1")
 	claim := uuid()
 	const note = `{"profile":"payment_reminder_a4","subject":"%s"}`
-	for _, o := range []struct {
-		subject string
-		number  int64
-	}{{claim + ":reminder", 71}, {claim + ":reminder:2", 72}} {
+	issue := func(subject string, number int64) {
 		f.value(`INSERT INTO originals(event,subject,number,device,pdf,docx,snapshot) VALUES($1,$2,$3,$4,'synthetic','synthetic',$5::jsonb) RETURNING number::text`,
-			f.event, o.subject, o.number, issuer, fmt.Sprintf(note, claim))
+			f.event, subject, number, issuer, fmt.Sprintf(note, claim))
 	}
-	tx, err := f.owner.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
 	d := device{ID: issuer, Event: f.event}
-	for _, c := range []struct {
+	type correction struct {
 		round, previous string
 		match           bool
-	}{
-		{"", "71", true},
-		{"2", "72", true},
-		{"3", "72", false},
-		{"2", "71", false},
-		{"", "72", false},
-	} {
-		fields := map[string]string{"series": "reminder", "previous": c.previous, "reason": "Typo corrected"}
-		if c.round != "" {
-			fields["round"] = c.round
+	}
+	check := func(cases ...correction) {
+		t.Helper()
+		tx, err := f.owner.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
 		}
-		_, match, err := predecessor(t.Context(), tx, d, data{Reference: claim, Note: `{"profile":"payment_reminder_a4"}`, Fields: fields})
-		if err != nil || match != c.match {
-			t.Fatalf("round %q correcting no. %s: match %v, %v", c.round, c.previous, match, err)
+		defer func() { _ = tx.Rollback(t.Context()) }()
+		for _, c := range cases {
+			fields := map[string]string{"series": "reminder", "previous": c.previous, "reason": "Typo corrected"}
+			if c.round != "" {
+				fields["round"] = c.round
+			}
+			_, match, err := predecessor(t.Context(), tx, d, data{Reference: claim, Note: `{"profile":"payment_reminder_a4"}`, Fields: fields})
+			if err != nil || match != c.match {
+				t.Fatalf("round %q correcting no. %s: match %v, %v", c.round, c.previous, match, err)
+			}
 		}
 	}
+	issue(claim+":reminder", 71)
+	check(correction{"", "71", true})
+	// Once round 2 is issued, only round 2 is corrected.
+	issue(claim+":reminder:2", 72)
+	check(
+		correction{"", "71", false},
+		correction{"2", "72", true},
+		correction{"3", "72", false},
+		correction{"2", "71", false},
+		correction{"", "72", false},
+	)
 }

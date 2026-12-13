@@ -1007,8 +1007,6 @@ func runBackupWorker() error {
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
-	// An alert still under way is delivered, also when startup fails after it.
-	defer b.jobs.Wait()
 	// checkSettings has refused a wrong alert setting already.
 	b.alert, _ = backupAlertFrom(os.Getenv)
 	b.key, err = os.ReadFile(backupKeyPath)
@@ -1083,9 +1081,9 @@ func runBackupWorker() error {
 			interrupted = append(interrupted, target)
 		}
 	}
-	// Reported before anything below can fail: once the failure is saved, the
-	// next start no longer sees the job as interrupted. A start that fails
-	// before saving reports it again.
+	// Reported, and the sends ended, before anything below can fail or save
+	// the failure: the next start no longer sees a saved job as interrupted.
+	// A start that fails before saving reports it again.
 	b.alertInterrupted(interrupted)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

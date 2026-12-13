@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -96,11 +97,15 @@ func backupAlertText(action, target string, at time.Time) (string, string) {
 }
 
 // alertInterrupted reports the jobs a stopped worker left running, which
-// startup has just marked as failed, as each failed job reports itself.
+// startup has just marked as failed, as each failed job reports itself. It
+// returns once every send has ended, before the failed state is saved: a
+// worker stopped after that would not see the jobs as interrupted again.
 func (b *backupWorker) alertInterrupted(keys []string) {
 	if b.alert == nil {
 		return
 	}
+	var sends sync.WaitGroup
+	defer sends.Wait()
 	for _, key := range keys {
 		action, target := "backup", key
 		if key == "probe" {
@@ -112,7 +117,7 @@ func (b *backupWorker) alertInterrupted(keys []string) {
 		}
 		title, message := backupAlertText(action, target, at)
 		alert := b.alert
-		b.jobs.Go(func() {
+		sends.Go(func() {
 			if err := alert.send(title, message); err != nil {
 				log.Printf("Backup alert not delivered: %v", err)
 			}
