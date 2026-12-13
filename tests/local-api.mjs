@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { disposableURL, testPassword } from "./test-password.mjs";
 import assert from "node:assert/strict";
 const pass =
@@ -32,8 +32,25 @@ export async function onlineClient(authorization = admin) {
     });
     const value = await response.text();
     assert.equal(response.status, status, value.slice(0, 160));
-    return status === 200 ? JSON.parse(value) : null;
+    // An expected refusal gives its text, so a test can tell refusals apart.
+    return status === 200 ? JSON.parse(value) : value;
   };
+}
+
+// Consecutive calendar years no fiscal year on the stack touches, in
+// [low, high), so that a suite passes again on the same stack. The search
+// starts at a random year and tries each start once.
+export async function unusedYears(call, low, high, count = 1) {
+  const taken = new Set();
+  for (const y of await call("years"))
+    for (let year = Number(y.Starts.slice(0, 4)); year <= Number(y.Ends.slice(0, 4)); year++) taken.add(year);
+  const starts = high - low - count + 1, offset = randomInt(starts);
+  for (let i = 0; i < starts; i++) {
+    const first = low + ((offset + i) % starts);
+    const run = Array.from({ length: count }, (_, k) => first + k);
+    if (run.every((y) => !taken.has(y))) return run;
+  }
+  throw Error("No " + count + " unused fiscal years between " + low + " and " + high + ".");
 }
 
 export async function practiceEvent(call, name, day) {

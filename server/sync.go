@@ -252,7 +252,7 @@ func validate(o op, accounts bool) error {
 	}
 	if o.Kind == "import-source" {
 		b, err := base64.StdEncoding.DecodeString(v.File)
-		if err != nil || len(b) == 0 || len(b) > 4<<20 || fmt.Sprintf("%x", hash(string(b))) != v.Reference || o.Target != "source:"+v.Reference || o.Base != 0 || !slices.Contains([]string{"Journal", "D1"}, v.Status) {
+		if err != nil || len(b) == 0 || len(b) > 4<<20 || fmt.Sprintf("%x", hash(string(b))) != v.Reference || o.Target != "source:"+v.Reference || o.Base != 0 || !slices.Contains([]string{"Journal", "D1", "Bank"}, v.Status) {
 			return fail("Invalid import source or provenance.")
 		}
 	}
@@ -368,6 +368,11 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "", err
 		}
 	}
+	if rev > 0 && o.Kind == "source-question" {
+		if err := preserveBankLine(ctx, tx, d.Event, &o); err != nil {
+			return "", err
+		}
+	}
 	if o.Kind == "price" {
 		ok, err := lifecycle(ctx, tx, d, o)
 		if err != nil {
@@ -414,6 +419,9 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !json.Valid([]byte(v.Note)) {
 			return "", fail("Select an approved document profile.")
 		}
+		if err := checkReminderRound(ctx, tx, d, v); err != nil {
+			return "", err
+		}
 		previous, match, err := predecessor(ctx, tx, d, v)
 		if err != nil {
 			return "", err
@@ -437,6 +445,10 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 					return "Konflikt", nil
 				}
 			}
+		}
+		// A reminder asks for the open amount of a sponsorship invoice.
+		if v.Fields["series"] == "reminder" && subjectKind != "sponsorship" {
+			return "", fail("A payment reminder belongs to a sponsorship.")
 		}
 		if v.Fields["series"] == "confirmation" {
 			var snap struct {

@@ -1638,6 +1638,54 @@ section .statement-line {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* Beside last year's event: this year's and last year's figure in two columns. */
+.statement-prior {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  max-width: none;
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.statement-prior strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.statement-head {
+  max-width: none;
+  margin: 0;
+  padding-left: 24px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.statement-head,
+.statement-compare .statement-row,
+.statement-compare .statement-total {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem 7rem;
+  gap: 8px;
+}
+.statement-compare .statement-row {
+  display: inline-grid;
+}
+/* A line ends 9px short of the panel, beside its disclosure marker; the
+   column heads and the result end with it. */
+.statement-head,
+.statement-compare .statement-total {
+  padding-right: 9px;
+}
+.statement-head span,
+.statement-compare .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.statement-compare .num .unknown {
+  white-space: normal;
+}
+.statement-compare .num.previous {
+  color: var(--muted);
+  font-weight: 400;
+}
 .statement-total {
   display: flex;
   justify-content: space-between;
@@ -2841,6 +2889,50 @@ body.auth-screen .auth-card {
     grid-row: 2;
   }
 }
+/* ---------- Overdue invoices ---------- */
+.overdue-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.overdue-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-md);
+}
+.overdue-list li:first-child {
+  border-top: 0;
+}
+.overdue-who {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.overdue-what {
+  color: var(--muted);
+}
+.overdue-list strong {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 600px) {
+  .overdue-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .overdue-what {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .overdue-list button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
 /* Read by screen readers, not shown. */
 .visually-hidden {
   position: absolute;
@@ -4037,4 +4129,49 @@ nav .nav-search kbd {
 }
 .shortcut-list dd {
   margin: 0;
+}
+/* Bank statement import: a CSV's columns, and the lines matched to bookings entered. */
+.bank-columns {
+  margin: 12px 0;
+}
+.bank-matches select {
+  min-width: 12em;
+  max-width: 100%;
+}
+/* On a phone each line is a card: its figures in two columns, its text and
+   the choice of booking across the full width. */
+@media (max-width: 600px) {
+  .bank-matches thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bank-matches tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, auto));
+    justify-content: start;
+    gap: 6px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .bank-matches tr > * {
+    padding: 0;
+    border: 0;
+  }
+  .bank-matches td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .bank-matches :is(.match-text, .match-booking) {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+  .bank-matches select {
+    width: 100%;
+    min-width: 0;
+  }
 }

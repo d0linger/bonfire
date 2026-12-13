@@ -9,6 +9,9 @@ export function recordValues(form) {
     if (input.type === "radio" && !input.checked) continue;
     values.set(input.name, input.type === "checkbox" ? input.checked : input.value);
   }
+  // A contact a copied booking carries unseen is one of its values, so a
+  // change to it is a change of the entry.
+  if (form.dataset.copiedContact && !form.elements.namedItem("Contact")) values.set("copiedContact", form.dataset.copiedContact);
   return values;
 }
 

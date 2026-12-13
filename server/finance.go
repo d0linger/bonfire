@@ -200,6 +200,19 @@ func pooledRevenue(rows []row) (int64, bool) {
 
 func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error) {
 	v := o.Data
+	// A bank line matched to a booking or skipped is recorded once, as an
+	// imported one is, under the same lock.
+	if o.Kind == "source-question" && v.Fields["bankMark"] != "" {
+		if o.Base == 0 {
+			if free, err := bankLineFree(ctx, tx, d.Event, o); err != nil || !free {
+				return false, err
+			}
+		}
+		// A correction keeps its mark, and may not move the match either.
+		if free, err := bookingUnmatched(ctx, tx, d.Event, o); err != nil || !free {
+			return false, err
+		}
+	}
 	if o.Kind == "income" && o.Base > 0 {
 		var allocated int64
 		var sourceDate string
@@ -564,7 +577,7 @@ func (a *app) copyEvent(ctx context.Context, tx pgx.Tx, d device, name, start, e
 			}
 		}
 	}
-	if err = audit(ctx, tx, id, d.User, "Veranstaltungsstruktur kopiert", d.Event); err != nil {
+	if err = audit(ctx, tx, id, d.User, eventCopiedAction, d.Event); err != nil {
 		return "", err
 	}
 	return id, nil

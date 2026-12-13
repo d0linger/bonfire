@@ -77,10 +77,15 @@ export function letterTables(index, s, rows, subject, opts = {}) {
   const paid = rows
     .filter((r) => r.Kind === "payment" && parent && r.Data.Reference === parent.ID)
     .reduce((n, r) => n + r.Data.Amount, 0);
+  // A payment reminder names the invoice it is about and what came in since.
+  const invoiceNamed =
+    "Rechnung " + (opts.invoice?.number ? "Nr. " + opts.invoice.number + " " : "") + "vom " + germanDate(opts.invoice?.date);
   const items =
     index === 12
       ? [["1 x", v.Label || "Spende", euro(amount)]]
-      : (bill.Lines?.length
+      : index === 13
+        ? [["1 x", invoiceNamed, euro(amount)], ...(paid ? [["", "Bereits bezahlt", euro(-paid)]] : [])]
+        : (bill.Lines?.length
           ? bill.Lines
           : [{ Description: bill.Label || v.Label, UnitCents: amount, QuantityMilli: 1000 }]
         ).map((l) => [
@@ -95,7 +100,11 @@ export function letterTables(index, s, rows, subject, opts = {}) {
   const invoice = index !== 12 && bill.Fields?.claimType === "invoice";
   const intro =
     s.note ||
-    (index === 12
+    (index === 13
+      ? "Bei der Durchsicht unserer Unterlagen haben wir festgestellt, dass folgende Rechnung" +
+        (event ? " (Veranstaltung „" + event + "“)" : "") +
+        (paid ? " noch nicht vollständig beglichen ist:" : " noch offen ist:")
+      : index === 12
       ? "Wir bedanken uns für die großzügige Spende" +
         (event ? " für unsere Veranstaltung „" + event + "“:" : ":")
       : invoice
@@ -122,18 +131,20 @@ export function letterTables(index, s, rows, subject, opts = {}) {
     closing.push({ gap: 0, text: "Offener Betrag: " + euro(amount - paid) });
   if (index === 12 && v.Date && v.Date !== s.date)
     closing.push({ gap: 1, text: "Spende erhalten am " + germanDate(v.Date) + "." });
-  if (index !== 12 && bill.Fields?.service)
+  if (index !== 12 && index !== 13 && bill.Fields?.service)
     closing.push({ gap: 1, text: "Leistungszeitraum: " + bill.Fields.service });
   // The brigade's donation confirmation states the same VAT position as its
   // invoices. The approved donation text is the tax-deduction wording of the
   // LFK receipt, which this confirmation is not.
-  if (f.legal) closing.push({ gap: closing.length ? 1 : 2, text: f.legal, size: 11, align: "justify" });
-  if (index === 0 && amount > paid) {
+  if (f.legal && index !== 13) closing.push({ gap: closing.length ? 1 : 2, text: f.legal, size: 11, align: "justify" });
+  if ((index === 0 || index === 13) && amount > paid) {
     closing.push({
       gap: 2,
       align: "justify",
       text:
-        paid > 0
+        index === 13
+          ? "Wir ersuchen Sie, den offenen Betrag von " + euro(amount - paid) + " auf unser Konto zu überweisen:"
+          : paid > 0
           ? "Bereits bezahlt: " +
             euro(paid) +
             ". Wir ersuchen um Überweisung des offenen Betrages von " +
@@ -158,10 +169,18 @@ export function letterTables(index, s, rows, subject, opts = {}) {
       // Without bank details the request stays, with a mark where they belong.
       !f.IBAN && { text: "[Bankverbindung fehlt: im Organisationsprofil ergänzen]" },
       s.context?.["payment.reference"] && { text: "Verwendungszweck: " + s.context["payment.reference"] },
-      bill.Fields?.due && { text: "Zahlbar bis " + germanDate(bill.Fields.due) },
+      index === 13
+        ? opts.due && { text: "Zahlbar bis " + germanDate(opts.due) }
+        : bill.Fields?.due && { text: "Zahlbar bis " + germanDate(bill.Fields.due) },
     ]
       .filter(Boolean)
       .forEach((line, i) => closing.push({ gap: i ? 0 : 1, ...line, ...(epc && !i ? { epc } : {}) }));
+    if (index === 13)
+      closing.push({
+        gap: 1,
+        align: "justify",
+        text: "Sollten Sie den Betrag inzwischen überwiesen haben, betrachten Sie dieses Schreiben bitte als gegenstandslos.",
+      });
   } else if (index === 0) closing.push({ gap: 2, text: "Betrag dankend erhalten." });
   return {
     letterhead: true,
@@ -182,11 +201,12 @@ export function letterTables(index, s, rows, subject, opts = {}) {
     mark: s.number ? numberMark(s.number) : "Entwurf",
     intro,
     items,
-    total: euro(amount),
+    total: euro(index === 13 ? amount - paid : amount),
+    totalLabel: index === 13 ? "Offener Betrag" : "Gesamt",
     closing,
     after: [],
     // The purpose of the proceeds belongs to support, not to an invoice.
-    purpose: s.footer || (invoice ? "" : f.purpose || ""),
+    purpose: s.footer || (invoice || index === 13 ? "" : f.purpose || ""),
   };
 }
 
@@ -387,7 +407,7 @@ export async function renderLetter(s, fonts) {
   function table() {
     const header = { bold: true, fill: true, cells: [["Anzahl", 1, "center"], ["Art", 1, "center"], ["Betrag", 1, "center"]] };
     const body = spec.items.map((cells) => ({ cells: [[cells[0], 1, "center"], [cells[1], 1, "left"], [cells[2], 1, "center"]] }));
-    const total = { bold: true, fill: true, cells: [["Gesamt", 2, "center"], [spec.total, 1, "center"]] };
+    const total = { bold: true, fill: true, cells: [[spec.totalLabel || "Gesamt", 2, "center"], [spec.total, 1, "center"]] };
     function lay(r) {
       let column = 0;
       const boxes = r.cells.map(([text, span, align]) => {

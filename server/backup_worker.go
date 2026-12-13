@@ -73,9 +73,11 @@ type backupState struct {
 }
 type backupWorker struct {
 	storageDir string
-	service    context.Context
-	jobs       sync.WaitGroup
-	db         *pgx.ConnConfig
+	// alert, when the operator set one, hears of each failed job.
+	alert   *backupAlert
+	service context.Context
+	jobs    sync.WaitGroup
+	db      *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
 	toolTLS        []string
@@ -679,6 +681,17 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	if err = b.audit(actor, q.Action+" "+result.Outcome, q.Target); err != nil {
 		log.Print("Could not record backup audit event")
 	}
+	if result.Outcome == "failed" && b.alert != nil {
+		title, message := backupAlertText(q.Action, q.Target, at)
+		// Counted with the jobs, so a shutdown waits for the message; the send
+		// is bounded by its client's timeout and not tied to the job's context.
+		alert := b.alert
+		b.jobs.Go(func() {
+			if err := alert.send(title, message); err != nil {
+				log.Printf("Backup alert not delivered: %v", err)
+			}
+		})
+	}
 	b.active = false
 	b.promoting = false
 }
@@ -994,6 +1007,8 @@ func runBackupWorker() error {
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
+	// checkSettings has refused a wrong alert setting already.
+	b.alert, _ = backupAlertFrom(os.Getenv)
 	b.key, err = os.ReadFile(backupKeyPath)
 	if os.IsNotExist(err) {
 		data := make([]byte, 32)
@@ -1054,6 +1069,7 @@ func runBackupWorker() error {
 	if b.state.Last == nil {
 		b.state.Last = map[string]backupHealth{}
 	}
+	var interrupted []string
 	for _, target := range []string{"local", "s3", "probe"} {
 		if _, ok := b.state.Schedules[target]; !ok {
 			b.state.Schedules[target] = backupSchedule{Days: 30, Since: backupNow()}
@@ -1062,8 +1078,13 @@ func runBackupWorker() error {
 		if h.Outcome == "running" {
 			h.Outcome = "failed"
 			b.state.Last[target] = h
+			interrupted = append(interrupted, target)
 		}
 	}
+	// Reported, and the sends ended, before anything below can fail or save
+	// the failure: the next start no longer sees a saved job as interrupted.
+	// A start that fails before saving reports it again.
+	b.alertInterrupted(interrupted)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c, err := b.connect(ctx, "postgres")

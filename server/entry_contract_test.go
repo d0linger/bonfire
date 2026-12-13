@@ -34,6 +34,8 @@ func TestEntryValidationPreservesFinancialContracts(t *testing.T) {
 	digest := digestHex(file)
 	src := simple("import-source", data{Reference: digest, Status: "Journal", File: base64.StdEncoding.EncodeToString(file)})
 	src.Target = "source:" + digest
+	statement := src
+	statement.Data.Status = "Bank"
 	dispatch := simple("dispatch", data{Reference: original.Target, Status: "Extern übergeben", Note: "Confirmed in person"})
 	dispatch.Target = "dispatch:" + original.Target
 	cases := []struct {
@@ -74,6 +76,8 @@ func TestEntryValidationPreservesFinancialContracts(t *testing.T) {
 		{"original without reference", original, func(o *op) { o.Data.Reference = "" }},
 		{"changed receipt reference", dispatch, func(o *op) { o.Data.Reference = "other" }},
 		{"changed source digest", src, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("different file")) }},
+		{"unknown source role", src, func(o *op) { o.Data.Status = "Statement" }},
+		{"changed bank statement digest", statement, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("other statement")) }},
 		{"wrong organization identity", org, func(o *op) { o.Target = uuid() }},
 		{"unsupported logo", org, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("spreadsheet")) }},
 	}
@@ -124,6 +128,11 @@ func TestIssuedDocumentMustMatchBothArchivedFiles(t *testing.T) {
 		{"changed subject", func(v *data) { v.Reference = uuid() }},
 		{"changed issue date", func(v *data) { v.Date = "2029-08-01" }},
 		{"wrong series", func(v *data) { v.Fields = map[string]string{"series": "confirmation"} }},
+		{"reminder series for an invoice", func(v *data) { v.Fields = map[string]string{"series": "reminder"} }},
+		{"unknown series", func(v *data) { v.Fields = map[string]string{"series": "later"} }},
+		{"reminder profile in the invoice series", func(v *data) {
+			v.Note = strings.ReplaceAll(v.Note, "invoice_transfer_a4", reminderProfile)
+		}},
 		{"unknown profile", func(v *data) { v.Note = strings.ReplaceAll(v.Note, "invoice_transfer_a4", "obsolete_profile") }},
 		{"incomplete pdf", func(v *data) { v.PDF = base64.StdEncoding.EncodeToString([]byte("%PDF-1.4")) }},
 		{"invalid word encoding", func(v *data) { v.DOCX = "??" }},
@@ -141,4 +150,98 @@ func TestIssuedDocumentMustMatchBothArchivedFiles(t *testing.T) {
 			}
 		})
 	}
+	// A payment reminder is accepted in its own series, also without donor access.
+	reminder := good
+	reminder.Note = strings.ReplaceAll(good.Note, "invoice_transfer_a4", reminderProfile)
+	reminder.Fields = map[string]string{"series": "reminder"}
+	if _, _, err := checkArchive(device{ID: cashier.ID}, reminder); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The reminder, the confirmation and the invoice of one booking each keep a key of their own.
+func TestOriginalSeriesKeepApartKeys(t *testing.T) {
+	claim := uuid()
+	keys := map[string]bool{}
+	for _, series := range []string{"", "confirmation", "reminder"} {
+		key := archiveKey(data{Reference: claim, Fields: map[string]string{"series": series}})
+		if keys[key] {
+			t.Fatalf("series %q shares the key %s", series, key)
+		}
+		keys[key] = true
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "reminder", "previous": "17"}}); got != claim+":reminder:after:17" {
+		t.Fatalf("corrected reminder key: %s", got)
+	}
+	// A reminder sent again is a round of its own, and its correction stays in it.
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "reminder", "round": "2"}}); got != claim+":reminder:2" {
+		t.Fatalf("second reminder key: %s", got)
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "reminder", "round": "2", "previous": "18"}}); got != claim+":reminder:2:after:18" {
+		t.Fatalf("corrected second reminder key: %s", got)
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"round": "2"}}); got != claim {
+		t.Fatalf("a round outside the reminders named a key: %s", got)
+	}
+	if got := archiveKey(data{Reference: claim, Fields: map[string]string{"series": "later"}}); got != claim {
+		t.Fatalf("an unknown series named a key: %s", got)
+	}
+	for profile, series := range map[string]string{"invoice_transfer_a4": "", "payment_confirmation_a4": "confirmation", "donation_confirmation_a4": "confirmation", reminderProfile: "reminder"} {
+		if profileSeries(profile) != series {
+			t.Fatalf("%s: series %q", profile, profileSeries(profile))
+		}
+	}
+}
+
+// A correction of a payment reminder names a reminder of its own round: a
+// correction claiming the next round for the reminder before is no match.
+func TestReminderCorrectionStaysInItsRound(t *testing.T) {
+	f := newTxFixture(t)
+	const day = "2876-04-02"
+	year := f.atomic(f.app.years, "/api/years", fiscalYear{Name: "Reminder round test", Starts: day, Ends: day}).(fiscalYear)
+	f.event = f.value("SELECT id::text FROM events WHERE general_ledger AND fiscal_year=$1", year.ID)
+	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+f.event, request{}); err != nil {
+		t.Fatal(err)
+	}
+	issuer := f.value("SELECT id::text FROM devices ORDER BY id LIMIT 1")
+	claim := uuid()
+	const note = `{"profile":"payment_reminder_a4","subject":"%s"}`
+	issue := func(subject string, number int64) {
+		f.value(`INSERT INTO originals(event,subject,number,device,pdf,docx,snapshot) VALUES($1,$2,$3,$4,'synthetic','synthetic',$5::jsonb) RETURNING number::text`,
+			f.event, subject, number, issuer, fmt.Sprintf(note, claim))
+	}
+	d := device{ID: issuer, Event: f.event}
+	type correction struct {
+		round, previous string
+		match           bool
+	}
+	check := func(cases ...correction) {
+		t.Helper()
+		tx, err := f.owner.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(t.Context()) }()
+		for _, c := range cases {
+			fields := map[string]string{"series": "reminder", "previous": c.previous, "reason": "Typo corrected"}
+			if c.round != "" {
+				fields["round"] = c.round
+			}
+			_, match, err := predecessor(t.Context(), tx, d, data{Reference: claim, Note: `{"profile":"payment_reminder_a4"}`, Fields: fields})
+			if err != nil || match != c.match {
+				t.Fatalf("round %q correcting no. %s: match %v, %v", c.round, c.previous, match, err)
+			}
+		}
+	}
+	issue(claim+":reminder", 71)
+	check(correction{"", "71", true})
+	// Once round 2 is issued, only round 2 is corrected.
+	issue(claim+":reminder:2", 72)
+	check(
+		correction{"", "71", false},
+		correction{"2", "72", true},
+		correction{"3", "72", false},
+		correction{"2", "71", false},
+		correction{"", "72", false},
+	)
 }

@@ -3,6 +3,7 @@ import { eventResultRows, eventStatementSummary } from "./domain.js";
 import { guestPoster, guestSheets } from "./guest-sheets.js";
 import { wordFiles } from "./word-profile.js";
 import { invoiceReference, exportContext } from "./context.js";
+import { currentOriginal, invoiceAgrees, invoicedCents } from "./documents.js";
 import { t8, t9, t10 } from "bonfire:validators";
 import { tablesFor, renderTables } from "./layouts.js";
 import { addCarlito, headingFits, letterFace, letterTables, numberMark, renderLetter } from "./letter.js";
@@ -50,6 +51,8 @@ export function snapshot(index, s, rows, opts) {
 // the date of the booking it is about, as an invoice carries its claim's date.
 const isoDay = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(value || "") ? value : "");
 export function documentDay(index, opts, booking) {
+  // A payment reminder is written on the day it is sent.
+  if (index === 13) return isoDay(opts.date) || today();
   if (![0, 1, 2, 11, 12].includes(index)) return today();
   // As on the server: a booking dated ahead gives today.
   const booked = isoDay(booking?.Date);
@@ -67,6 +70,7 @@ function build(index, s, rows, opts) {
   const chosen = rows.find((r) => r.ID === opts.subject);
   const v = chosen?.Data || {};
   const day = documentDay(index, opts, v);
+  if (index === 13) return paymentReminder(s, rows, chosen, day, opts);
   if (index === 11 || index === 12) {
     if (chosen?.Kind !== (index === 11 ? "payment" : "donation"))
       throw Error("Choose the corresponding payment.");
@@ -420,6 +424,78 @@ function build(index, s, rows, opts) {
     pending: s.pending,
     conflicts: s.conflicts.length,
     assignments: s.event.General ? s.assignments : undefined,
+  });
+  return result;
+}
+// The days a payment reminder gives to pay.
+const reminderDays = 14;
+// The payment reference an issued invoice printed, from its archived snapshot:
+// the claim's own field may have changed since.
+function printedReference(invoice) {
+  try {
+    const reference = JSON.parse(invoice.row.Data.Note || "{}").context?.["payment.reference"];
+    return typeof reference === "string" ? reference.trim() : "";
+  } catch {
+    return "";
+  }
+}
+const laterDay = (iso, days) => new Date(Date.parse(iso + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+// A payment reminder for a sponsorship invoice that is not paid in full: it
+// names the invoice in force by number and date, what came in since and the
+// amount still open, and asks for the transfer with the invoice's payment
+// reference and a new due date.
+function paymentReminder(s, rows, chosen, day, opts) {
+  const v = chosen?.Data || {};
+  if (chosen?.Kind !== "sponsorship") throw Error("Choose an open sponsorship invoice.");
+  if (v.Fields?.pledge === "Zurückgezogen") throw Error("A withdrawn pledge gets no payment reminder.");
+  const invoice = currentOriginal(rows, chosen.ID);
+  if (!invoice) throw Error("Issue the invoice before its payment reminder.");
+  const paid = rows
+    .filter((r) => r.Kind === "payment" && r.Data.Reference === chosen.ID)
+    .reduce((n, r) => n + (r.Data.Amount || 0), 0);
+  const amount = v.Amount ?? 0;
+  if (paid >= amount) throw Error("This invoice is paid in full.");
+  // The reminder names the invoice in force, so it asks for what that invoice
+  // asked for: a claim changed since needs a corrected invoice first, and the
+  // open amount and the list of open invoices then agree with the letter.
+  if (invoicedCents(invoice) === null)
+    throw Error("The invoice names no amount. Correct the invoice before its payment reminder.");
+  if (!invoiceAgrees(invoice, amount))
+    throw Error("The claim differs from its invoice. Correct the invoice before its payment reminder.");
+  const org = rows.find((r) => r.Kind === "organization")?.Data;
+  const recipient = rows.find((r) => r.Kind === "contact" && r.ID === v.Contact)?.Data;
+  if (opts.number && (!org?.Label || !org.Address || !recipient?.Label || !recipient.Address))
+    throw Error("Enter the addresses of the fire brigade and the recipient.");
+  const due = laterDay(day, reminderDays);
+  const result = {
+    index: 13,
+    profile: profileID(13),
+    title: letterTitles[13],
+    width: 210,
+    height: 297,
+    organization: org?.Label || tr("Fire brigade"),
+    event: s.event.Name,
+    subject: chosen.ID,
+    date: day,
+    number: opts.number || null,
+    status: tr(opts.number ? "Original" : "Working copy"),
+    font: "carlito",
+    margin: 25,
+    lines: [],
+    context: { "payment.reference": printedReference(invoice) || invoiceReference(v, invoice.number) },
+    invoiceNumber: invoice.number,
+    invoiceDate: invoice.date,
+    receivedCents: paid,
+    openCents: amount - paid,
+    due,
+    note: "",
+    footer: "",
+  };
+  result.tables = letterTables(13, result, rows, chosen.ID, {
+    invoice: { number: invoice.number, date: invoice.date },
+    due,
+    workspaceName: printedWorkspace(s.event),
+    general: s.event.General,
   });
   return result;
 }

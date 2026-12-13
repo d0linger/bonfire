@@ -50,7 +50,7 @@ import {
   outgoing,
   trendEvents,
 } from "./workplace.js";
-import { sponsorshipStatus } from "./sponsorship.js";
+import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
@@ -63,6 +63,7 @@ import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence } from "./exchange.js";
+import { clipBytes, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
@@ -102,6 +103,7 @@ import {
   receiptForm,
   cashPayments,
   currentOriginal,
+  seriesForProfile,
   documentGroups,
   documentKind,
   documentKinds,
@@ -404,7 +406,7 @@ async function api(path, body, token = auth, signal = undefined) {
         suspendedRecord = {
           user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
           page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
-          values: recordValues(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
+          values: recordValues(form), copiedContact: carriedContact(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
           walletAction: entryTrigger?.dataset.walletAction,
           file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
           // A reduced or converted photo belongs to the attempt that carried it.
@@ -412,6 +414,9 @@ async function api(path, body, token = auth, signal = undefined) {
         };
       }
       endedSignIns++;
+      // Last year's figures were checked for this sign-in only.
+      previousStatement = null;
+      previousAsked++;
       unconfirmedWrites.clear();
       clearWalletBatches();
       closeEditor();
@@ -902,33 +907,43 @@ async function queueBatch(list) {
 // limit allows; the archived file comes first. A row another workspace
 // already holds refuses the request it is in, so that request's rows are sent
 // again one by one: the others are saved and the refused one is reported.
+// The reviewed file, archived once in the workspace with the rows taken from it.
+async function importSource(hash) {
+  const source = "source:" + hash;
+  if (rows().some((x) => x.ID === source)) return [];
+  return [["import-source", {
+    Label: "Verified import source",
+    Date: today(),
+    Reference: hash,
+    Filename: importFile.name,
+    File: await b64(importFile),
+    Status: importRole,
+  }, source]];
+}
+// A statement line's marks: with accounts, also the mark it had before them.
+const bankFields = (r) =>
+  r.bank ? { bankMark: r.bank.mark, ...(r.bank.legacy ? { bankLegacy: r.bank.legacy } : {}) } : {};
 async function importRows(list, account, reason) {
   canWrite();
   const source = "source:" + list[0].r.source,
-    pending = [];
-  if (!rows().some((x) => x.ID === source))
-    pending.push(["import-source", {
-      Label: "Verified import source",
-      Date: today(),
-      Reference: list[0].r.source,
-      Filename: importFile.name,
-      File: await b64(importFile),
-      Status: importRole,
-    }, source]);
+    pending = await importSource(list[0].r.source);
   for (const { r, kind, date } of list)
     pending.push([kind, {
       Label: r.label,
       Date: date,
       Amount: r.amount,
       Account: account,
+      // A statement line was paid through the bank.
+      ...(r.bank ? { Method: "Überweisung" } : {}),
       Reference: source,
       Note: reason,
       Fields: {
         cell: r.cell || String(r.row),
-        sheet: r.sheet || "Journal",
+        sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
         original: r.raw ?? String(r.amount),
         sourceColumn: r.column || "",
         dateOrigin: r.yearOrigin || "Source date",
+        ...bankFields(r),
       },
     }, importTarget(r)]);
   const refused = (err) => {
@@ -2334,6 +2349,9 @@ function inspectBooking(trigger) {
     ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
     : "";
   const removable = ownOpenBooking(row);
+  const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
+    ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
+    : "";
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
     (removable
       ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
@@ -2343,7 +2361,7 @@ function inspectBooking(trigger) {
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
     '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
-    '<div class="actions">' + pay + button("cancel", "Back to entries", true) + "</div>");
+    '<div class="actions">' + pay + repeat + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -2700,7 +2718,8 @@ function records() {
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
       : "") +
     (page === "Perioden" && !s.event.General
-      ? festivalPanel([...rows(), ...eventResultRows(s)]) + walletSettlementSummary(rows())
+      ? festivalPanel([...rows(), ...eventResultRows(s)], previousStatement?.event === s.event.ID && previousStatement.who === onlineUser ? previousStatement.last : null) +
+        walletSettlementSummary(rows())
       : "") +
     (page === "Geldtaschen" ? walletSettlementSummary(rows()) : "") +
     (page === "Journal" && !offlineEnabled ? balanceStrip(s.event, rows()) : "") +
@@ -2966,10 +2985,12 @@ function bookingTypeSelector(kinds) {
       "</select>",
   );
 }
-function openRecord(trigger, item = null) {
+// item: the entry to correct. copy: a booking whose text, amount and parties
+// a new booking takes over.
+function openRecord(trigger, item = null, copy = null) {
   canWrite();
   const kinds = editableKinds();
-  if (!kinds.length || (item && !kinds.includes(item.Kind))) return;
+  if (!kinds.length || (item && !kinds.includes(item.Kind)) || (copy && !kinds.includes(copy.Kind))) return;
   edit = item;
   const [walletKind, countPhase] = (trigger?.dataset.walletAction || "").split(
     ":",
@@ -2983,7 +3004,7 @@ function openRecord(trigger, item = null) {
     // Focus goes back to the booking in the list, as the details close.
     trigger = article.querySelector('[data-booking-detail="' + CSS.escape(attachTo.ID) + '"]') || trigger;
   }
-  kind = item?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
+  kind = item?.Kind || copy?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
   // On the closing page a new entry starts with what still blocks the
   // closing: the opening balance, then the actual balance.
   if (!item && !walletKind && page === "Perioden" && trigger?.dataset.act === "focusEntry") {
@@ -3066,6 +3087,9 @@ function openRecord(trigger, item = null) {
   }
   if (!item && kind === "opening") prepareOpening(record);
   if (!item) suggestDefaults(record);
+  delete record.dataset.copiedContact;
+  delete record.dataset.copied;
+  if (copy) fillCopy(record, copy);
   markPriceApproval(record);
   // A count of the event's only wallet needs no choice.
   const walletChoice = record.elements.Wallet;
@@ -3174,6 +3198,8 @@ async function resumeRecord() {
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);
+  // A copied booking's contact went along unseen, and goes along again.
+  if (!compare) carryContact(form, draft.copiedContact);
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -3580,6 +3606,7 @@ function exchange() {
               ["Journal", "BONFIRE-Journal"],
               ["D1", "Historical closing statement · D1"],
               ["D8", "Prepared follow-up template · D8"],
+              ["Bank", "Bank statement · CAMT.053 or CSV"],
             ]) +
               field(
                 "year",
@@ -3588,11 +3615,12 @@ function exchange() {
                 false,
               ) +
               label(
-                "Journal file (CSV or XLSX)",
-                '<input type="file" name="file" accept=".xlsx,.csv" required>',
+                "File (CSV, XLSX or bank statement XML)",
+                '<input type="file" name="file" accept=".xlsx,.csv,.xml" required>',
               ),
             "Review file",
           ) +
+            (importRole === "Bank" ? bankColumns() : "") +
             (imported.length ? importReview() : ""),
         )
       : "")
@@ -3604,15 +3632,19 @@ let importView = { sheet: "", status: "review" },
   importReport = "";
 const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
 const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
+// A statement line found among the bookings already entered.
+const matchTarget = (r) => "match:" + r.source + ":" + r.row;
 const importPlace = (r) => (r.sheet ? r.sheet + "!" + r.cell : "Row " + r.row);
 function importState(r, have) {
   if (have.has(importTarget(r))) return "imported";
   if (have.has(skipTarget(r))) return "skipped";
+  if (r.bank && have.has(matchTarget(r))) return "matched";
   return r.noBooking ? "none" : r.blocked ? "check" : "review";
 }
 // Rows that need no decision beyond the shared review note.
+// A statement line that may stand for a booking entered is decided on its own.
 const bulkImportable = (r, state) =>
-  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null &&
+  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null && !r.candidates?.length &&
   ["income", "expense"].includes(r.kind) && (importRole !== "Journal" || r.status === "Ready for review");
 // The cashbook sheet of a workbook, or the one with the most rows to review.
 function defaultImportSheet(list) {
@@ -3622,7 +3654,116 @@ function defaultImportSheet(list) {
   const open = (name) => list.filter((r) => r.sheet === name && !r.blocked).length;
   return sheets.reduce((best, name) => (open(name) > open(best) ? name : best), sheets[0]);
 }
+// The marks of statement lines already imported, matched or skipped, from
+// any statement; and the bookings that already stand for a line of the
+// statement's account. A transfer between two accounts stands for one line
+// on each, so a match on one account leaves it free on the other; a match
+// recorded before matches named their account counts on every account.
+const recordedMarks = () =>
+  new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
+const takenBookings = (account = "") =>
+  new Set([
+    ...rows()
+      .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
+      .map((r) => r.Data.Reference),
+    ...rows().filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
+  ]);
+// A bank statement as review rows. A CSV whose header does not name its
+// columns waits for the user to name them.
+async function readBankStatement(file, mapping = null) {
+  if (file.size > 4 << 20) throw Error("Choose a file of up to 4 MiB for the import preview.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const read = readStatement(bytes, file.name, mapping);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const source = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
+  const year = fiscalYear();
+  // With accounts, a line is told apart by the account the statement belongs to.
+  const account = s.event.Accounts ? importView.account || "" : "";
+  imported = read.lines
+    ? statementRows(read.lines, await lineMarks(read.lines, account), source, {
+        from: year?.Starts || "",
+        to: year?.Ends || "",
+        recorded: recordedMarks(),
+        // A line imported before the cashbook kept accounts has no account in its mark.
+        legacy: account ? await lineMarks(read.lines) : undefined,
+        account,
+      })
+    : [];
+  importFile = file;
+  importRole = "Bank";
+  importView = { sheet: "", status: "review", account: importView.account || "", header: read.header, mapping: read.mapping };
+  importReport = read.lines ? "" : read.error || "Name the date and amount columns of the statement.";
+}
+// The columns of a CSV statement, as guessed from its header or named by the user.
+function bankColumns() {
+  if (!importView.header) return "";
+  const options = [["-1", "Not in the file"], ...importView.header.map((h, i) => [String(i), verbatim(h || "Column " + (i + 1))])];
+  const pick = (name, title) => select(name, title, options, String(importView.mapping?.[name] ?? -1));
+  return (
+    '<details class="bank-columns"' + (imported.length ? "" : " open") + "><summary>Columns of the statement</summary>" +
+    (!imported.length && importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
+    form(
+      "bankColumns",
+      pick("date", "Booking date") +
+        pick("amount", "Amount, signed") +
+        pick("credit", "Or: money received") +
+        pick("debit", "And: money paid") +
+        pick("text", "Purpose") +
+        pick("party", "Counterparty") +
+        pick("reference", "Payment reference"),
+      "Read the statement",
+    ) +
+    "</details>"
+  );
+}
+// Lines the bookings already entered may stand for: each with its candidates,
+// the one proposed chosen.
+function bankMatches(open) {
+  if (!open.length) return "";
+  return (
+    '<form id="bankMatch" class="bank-matches"><h3>Bookings already entered</h3>' +
+    "<p>These lines have the amount and date of a booking entered. Record the match, or choose “No match” to import the line below.</p>" +
+    '<div class="list"><table><thead><tr><th>Line</th><th>Date</th><th>Description</th><th>Amount</th><th>Booking</th></tr></thead><tbody>' +
+    open
+      .map(
+        ([r, i]) =>
+          '<tr><td data-label="Line">' + r.row + '</td><td data-label="Date">' + esc(dat(r.date)) +
+          '</td><td class="match-text">' + esc(verbatim(r.label)) + '</td><td data-label="Amount">' +
+          esc(eur(r.kind === "expense" ? -r.amount : r.amount)) + '</td><td class="match-booking">' +
+          // The line's own cells name it; the choice needs no visible label.
+          select(
+            "match-" + i,
+            "Booking for line " + r.row,
+            [
+              ["", "No match"],
+              ...r.candidates.map((b) => [b.ID, [dat(b.Data.Date), verbatim(b.Data.Label || "—"), eur(b.Data.Amount)].join(" · ")]),
+            ],
+            r.proposed?.ID || "",
+          ).replace(/^<label>.*?(?=<select)/, "<label>") +
+          "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table></div>" +
+    '<div class="form">' + field("reason", "Note for the matches", "text", true, "Matched with the bank statement") + "</div>" +
+    '<div class="actions"><button>Record matches</button></div></form>'
+  );
+}
 function importReview() {
+  const bank = importRole === "Bank";
+  // A statement is read against its bank account, where the cashbook keeps accounts.
+  if (bank && s.event.Accounts && !importView.account)
+    return (
+      '<div class="import-filters">' +
+      select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), "", true) +
+      "</div><p>Choose the account the statement belongs to.</p>"
+    );
+  if (bank) {
+    const have = new Set(rows().map((r) => r.ID)),
+      open = imported.filter((r) => importState(r, have) === "review");
+    for (const r of imported) [r.candidates, r.proposed] = [[], null];
+    const found = matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
+    found.forEach((m, j) => Object.assign(open[j], { candidates: m.candidates, proposed: m.proposed }));
+  }
   const have = new Set(rows().map((r) => r.ID)),
     states = imported.map((r) => importState(r, have)),
     sheets = [...new Set(imported.map((r) => r.sheet).filter(Boolean))],
@@ -3634,19 +3775,32 @@ function importReview() {
       (importView.status === "all" || state === importView.status));
   const skipped = new Map(rows().filter((r) => r.Kind === "source-question" && r.ID.startsWith("skip:")).map((r) => [r.ID, r.Data.Note]));
   const stateText = (r, state) =>
-    state === "imported" ? "Imported" : state === "skipped" ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "") : r.status;
+    state === "imported"
+      ? "Imported"
+      : state === "skipped"
+        ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "")
+        : state === "matched"
+          ? "Matched to a booking entered"
+          : r.candidates?.length
+            ? "May be a booking entered: see above"
+            : r.status;
   const original = (r) =>
     r.cached != null
       ? verbatim(r.raw) + " · Cache " + (r.cached || "missing") +
         (r.calculatedCent != null ? " · Recalculated " + eur(r.calculatedCent) : "") +
         (r.differenceCent ? " · Difference " + eur(r.differenceCent) : "")
       : r.raw != null ? verbatim(r.raw) : r.amount == null ? "Pending" : String(r.amount);
-  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped"].includes(states[i]));
+  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped", "matched"].includes(states[i]));
   return (
     '<p role="status">' + esc(imported.length + " source rows · " + count("review") + " to review · " +
-      count("imported") + " imported · " + count("skipped") + " skipped · " + count("none") + " no booking") + "</p>" +
+      count("imported") + " imported · " + (bank ? count("matched") + " matched · " : "") + count("skipped") + " skipped · " +
+      count("none") + " no booking") + "</p>" +
     (importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
+    (bank ? bankMatches(open.filter(([r, i]) => states[i] === "review" && r.candidates?.length)) : "") +
     '<div class="import-filters">' +
+    (bank && s.event.Accounts
+      ? select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), importView.account, true)
+      : "") +
     (sheets.length
       ? select("importSheet", "Sheet", [["", "All sheets"], ...sheets.map((name) => [name, verbatim(name)])], importView.sheet)
       : "") +
@@ -3655,6 +3809,7 @@ function importReview() {
       ["none", "No booking"],
       ["check", "Needs checking"],
       ["imported", "Imported"],
+      ...(bank ? [["matched", "Matched"]] : []),
       ["skipped", "Skipped"],
       ["all", "All rows"],
     ], importView.status) +
@@ -3682,7 +3837,7 @@ function importReview() {
     "</table></div>" +
     (shown.some(([r, , state]) => bulkImportable(r, state))
       ? '<div class="form">' +
-        (s.event.Accounts ? field("account", "Account", "text", true) : "") +
+        (s.event.Accounts && !bank ? field("account", "Account", "text", true) : "") +
         field("reason", "Review note for the ticked rows", "text", true) +
         '</div><div class="actions"><button type="button" class="secondary" data-act="pickImportRows">Tick all rows shown</button><button>Import ticked rows</button></div>'
       : '<p>No row shown can be imported together. Review rows one by one below.</p>') +
@@ -3701,7 +3856,7 @@ function importReview() {
           ["expense", "Expense"],
         ]) +
         field("date", "Verified booking date", "date", true) +
-        field("account", "Account") +
+        (bank ? "" : field("account", "Account")) +
         field("reason", "Review note / decision", "text", true) +
         '<label><input type="checkbox" name="formulaChecked"> I checked the formula and import its stored value</label>',
       "Import reviewed row",
@@ -3886,6 +4041,28 @@ function documentFields(kind) {
       (paidIn ? documentDateField(paidIn) : "")
     );
   }
+  // A reminder is for an invoice that was issued and is not paid in full.
+  if (kind.id === "reminder") {
+    const open = remindableClaims(list);
+    if (!open.length) return note("No issued sponsorship invoice is open.");
+    // The summary names the sponsorship the select shows: the stored one, or
+    // else the first in its sorted list.
+    const options = captioned(open.map((c) => c.claim)),
+      shown = options.some(([id]) => id === values.sponsorship) ? values.sponsorship : options[0][0],
+      chosen = open.find((c) => c.claim.ID === shown) || open[0];
+    return (
+      documentSelect("sponsorship", "Sponsorship", options, true) +
+      note(
+        esc([
+          "Invoice No. " + chosen.invoice.number,
+          dat(chosen.invoice.date),
+          "Still open",
+          eur(chosen.outstanding),
+          ...(chosen.reminder ? ["Last reminder", dat(chosen.reminder.date)] : []),
+        ].join(" · ")),
+      )
+    );
+  }
   if (kind.id === "receipt") {
     const gifts = of("donation");
     if (!gifts.length) return missing("No donation is recorded in this workspace yet.", book, "donation", "Record donation");
@@ -4041,8 +4218,7 @@ function documentActions(kind, request) {
       save("ZIP", request.recipients.length + " letters as ZIP", false) +
       "</div>"
     );
-  const issued =
-    kind.original && request.subject ? currentOriginal(rows(), request.subject, request.profile >= 11) : null;
+  const issued = kind.original && request.subject ? originalStanding(request.subject, request.profile) : null;
   if (issued)
     return (
       '<div class="doc-issued"><p>Original no. ' +
@@ -4093,6 +4269,11 @@ function documentActions(kind, request) {
     "</p>"
   );
 }
+// A reminder sent again stands in place of the rounds before it: an earlier
+// round is kept as it was, and only the latest is corrected.
+const laterRound = (item) =>
+  item.series === "reminder" &&
+  rows().some((r) => r.Kind === "original" && r.Data.Reference === item.subject && r.Data.Fields?.series === "reminder" && (Number(r.Data.Fields?.round) || 1) > item.round);
 // Saving and correcting an issued original, in the list and next to the form.
 function originalButtons(item) {
   const key = esc(item.row.ID),
@@ -4110,7 +4291,7 @@ function originalButtons(item) {
   return (
     file("PDF", "PDF") +
     file("DOCX", "Word") +
-    (allowed && writableWorkspace() && item.replacedBy === null && [0, 1, 2, 11, 12].includes(item.profile)
+    (allowed && writableWorkspace() && item.replacedBy === null && !laterRound(item) && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
@@ -4236,7 +4417,7 @@ async function refreshProof() {
       status.textContent = "Loading…";
       note.hidden = true;
       article.querySelector("#doc-actions .doc-note")?.remove();
-      issued = kind.original ? currentOriginal(rows(), request.subject, request.profile >= 11) : null;
+      issued = kind.original ? originalStanding(request.subject, request.profile) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
       if (issued && !issued.row.Data.DOCX)
@@ -4325,7 +4506,7 @@ async function exportDocument(vals, workspace = "") {
   }
   const i = Number(vals.profile),
     original = ["Original", "Korrektur"].includes(vals.format);
-  let previous;
+  let previous, round = "";
   if (original) {
     canWrite();
     if ([2, 12].includes(i) && !s.donorAccess)
@@ -4338,23 +4519,23 @@ async function exportDocument(vals, workspace = "") {
       );
     if (vals.version === "draft")
       throw Error("Originals require an approved version.");
-    if (![0, 1, 2, 11, 12].includes(i) || !vals.subject)
+    if (![0, 1, 2, 11, 12, 13].includes(i) || !vals.subject)
       throw Error(
         "Select an invoice or donation with a linked transaction before issuing an original.",
       );
-    const old = rows().find(
-      (r) =>
-        r.ID ===
-        "original:" + vals.subject + (i >= 11 ? ":confirmation" : ""),
-    );
+    // A reminder sent again is a round of its own; a correction stays in
+    // the round of the reminder it corrects.
+    round = i === 13 && vals.format !== "Korrektur" ? reminderRound(vals.subject) : "";
+    const old = rows().find((r) => r.ID === originalKey(vals.subject, i, round));
     if (vals.format === "Korrektur") {
       // The original in force is the one no correction replaced, whatever its number.
-      const inForce = currentOriginal(rows(), vals.subject, i >= 11);
+      const inForce = currentOriginal(rows(), vals.subject, seriesForProfile(i));
       if (!old || !inForce || (vals.revisionReason || "").trim().length < 3)
         throw Error(
           "Select an issued original and enter a reason for the correction.",
         );
       previous = inForce.number;
+      round = inForce.row.Data.Fields?.round || "";
     }
     if (old && !previous) {
       await reprint(old, "PDF");
@@ -4367,9 +4548,9 @@ async function exportDocument(vals, workspace = "") {
       throw Error("Issuing permission or reserved numbers are missing.");
     if (!offlineEnabled) {
       const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
-      if (i >= 11) fields.series = "confirmation";
-      const target = "original:" + vals.subject +
-        (i >= 11 ? ":confirmation" : "") + (previous ? ":after:" + previous : "");
+      if (seriesForProfile(i)) fields.series = seriesForProfile(i);
+      if (round) fields.round = round;
+      const target = originalKey(vals.subject, i, round) + (previous ? ":after:" + previous : "");
       const number = s.nextNumber;
       await commit({
         ...s,
@@ -4437,16 +4618,13 @@ async function exportDocument(vals, workspace = "") {
       DOCX: await b64(blobs.docx),
       Note: JSON.stringify(snap),
     };
-    if (i >= 11) d.Fields.series = "confirmation";
+    if (seriesForProfile(i)) d.Fields.series = seriesForProfile(i);
+    if (round) d.Fields.round = round;
     next.ops.push({
       LocalTime: new Date().toISOString(),
       ID: crypto.randomUUID(),
       Seq: ++next.seq,
-      Target:
-        "original:" +
-        vals.subject +
-        (i >= 11 ? ":confirmation" : "") +
-        (previous ? ":after:" + previous : ""),
+      Target: originalKey(vals.subject, i, round) + (previous ? ":after:" + previous : ""),
       Base: 0,
       Kind: "original",
       Data: d,
@@ -4455,6 +4633,25 @@ async function exportDocument(vals, workspace = "") {
   }
   const ext = vals.format === "DOCX" ? "docx" : "pdf";
   download(blobs[ext], documentFile(snap.title, vals.subject, snap.date, snap.number, ext));
+}
+// An original's key: its booking, its series beside the invoice or receipt,
+// and for a reminder sent again its round.
+const originalKey = (subject, profile, round = "") =>
+  "original:" + subject + (seriesForProfile(profile) ? ":" + seriesForProfile(profile) : "") + (round ? ":" + round : "");
+// The original a document request stands under, shown and handed out in place
+// of a new one: none for a payment reminder whose days have passed, as the
+// overview lists it again and the next round is issued.
+function originalStanding(subject, profile) {
+  const issued = currentOriginal(rows(), subject, seriesForProfile(profile));
+  return issued && seriesForProfile(profile) === "reminder" && remindAgain(issued, today()) ? null : issued;
+}
+// A payment reminder sent again, once the one before has had its days, is
+// the next round; "" while the reminder in force still stands, or for the first.
+function reminderRound(subject) {
+  const inForce = currentOriginal(rows(), subject, "reminder");
+  if (!inForce || !remindAgain(inForce, today())) return "";
+  const sent = rows().filter((r) => r.Kind === "original" && r.Data.Reference === subject && r.Data.Fields?.series === "reminder" && !r.Data.Fields?.previous);
+  return String(sent.length + 1);
 }
 // Reporting data stays locked until an Admin or Write account asks for it; a
 // donation receipt needs it for the donor's details.
@@ -4493,7 +4690,7 @@ async function openRecordDocument(trigger) {
     row = rows().find((r) => r.ID === id);
   }
   const i = { sponsorship: 0, payment: 11, donation: 12 }[row.Kind];
-  const existing = currentOriginal(rows(), id, i >= 11)?.row;
+  const existing = currentOriginal(rows(), id, seriesForProfile(i))?.row;
   if (existing) {
     const key = esc(existing.ID);
     openEditor(
@@ -5844,6 +6041,8 @@ async function selectFiscalWorkspace(yearID, eventID) {
   globalRows = [];
   imported = [];
   importFile = null;
+  // The statement's account belongs to the workspace left.
+  importView = { sheet: "", status: "review" };
   syncDetail = "";
   try {
     sessionStorage.setItem("bonfire-selection-" + onlineUser.user, JSON.stringify([selectedYear]));
@@ -6570,9 +6769,45 @@ async function fillEventResults() {
     host.removeAttribute("aria-busy");
   }
 }
+// Last year's event beside the event's statement on the closing page: asked
+// for once each time the page is opened, and kept for the sign-in that asked,
+// since another account may not be allowed to see it.
+let previousStatement = null, previousAsked = 0;
+async function fillPreviousEvent() {
+  if (page !== "Perioden" || !s || s.event.General || offlineEnabled) {
+    previousStatement = null;
+    return;
+  }
+  const event = s.event.ID, who = onlineUser;
+  if (previousStatement?.event === event && previousStatement.who === who) return;
+  const asked = ++previousAsked;
+  previousStatement = { event, who, last: null };
+  try {
+    const out = await api("events/previous?event=" + encodeURIComponent(event));
+    if (asked !== previousAsked) return;
+    // An answer for a page left meanwhile is dropped, and the next visit asks again.
+    if (s?.event.ID !== event || page !== "Perioden" || onlineUser !== who) {
+      previousStatement = null;
+      return;
+    }
+    if (!out.event) return;
+    previousStatement.last = { name: out.event.Name, yearName: out.yearName, rows: [...out.entries, ...eventResultRows(out)] };
+    const host = article.querySelector("#event-statement");
+    if (!host) return;
+    const open = [...host.querySelectorAll("details")].map((d) => d.open);
+    host.outerHTML = festivalPanel([...rows(), ...eventResultRows(s)], previousStatement.last);
+    article.querySelectorAll("#event-statement details").forEach((d, i) => (d.open = !!open[i]));
+  } catch {
+    // The statement stands without last year's figures.
+    if (asked === previousAsked) previousStatement = null;
+  }
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
+  // Last year's figures are asked for again on the next visit of the closing
+  // page, also when a page drawn meanwhile returned before asking.
+  if (page !== "Perioden") previousStatement = null;
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   rememberPlace();
@@ -6769,6 +7004,8 @@ function show() {
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
+            // On the general cashbook's overview and an event's.
+            remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
@@ -6853,6 +7090,7 @@ function show() {
       .querySelector(".page-head")
       ?.insertAdjacentHTML("beforeend", closingControls());
   fillEventResults();
+  fillPreviousEvent();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
@@ -6925,8 +7163,8 @@ function show() {
   }
 }
 
-function fillRecord(f) {
-  for (const [k, v] of Object.entries(edit.Data)) {
+function fillRecord(f, from = edit) {
+  for (const [k, v] of Object.entries(from.Data)) {
     if (f.elements.namedItem(k)) f.elements.namedItem(k).value = v ?? "";
     if (k === "Amount" && f.elements.amount)
       f.elements.amount.value =
@@ -6960,9 +7198,41 @@ function fillRecord(f) {
   }
   if (f?.elements.Note) f.elements.Note.value = "";
   // A price that settled a unit discrepancy shows how it was settled.
-  if (edit.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
+  if (from.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
     f.querySelector("details.record-extra")?.setAttribute("open", "");
   if (f.querySelector("#count-total")) updateCount(f);
+}
+// A booking used as a new one: its text, amount, method, category, contact,
+// account and positions, under the date the new form suggests, without its
+// receipt, original, import source or event shares.
+const repeatableKinds = ["income", "expense", "donation", "sponsorship", "fee", "outlay"];
+const copiedData = ["Label", "Amount", "Method", "Category", "Contact", "Account", "Lines"];
+// A fee keeps its card provider: the provider's balance is the one it adds to.
+const copiedFields = ["issuer", "payer", "claimType", "provider"];
+function fillCopy(f, source) {
+  const pick = (data, names) => Object.fromEntries(Object.entries(data || {}).filter(([name]) => names.includes(name)));
+  fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, copiedFields) } });
+  // An event's form has no contact field: a contact still in use goes along
+  // unseen. The form keeps it also where the field shows it, for a type change.
+  f.dataset.copied = "true";
+  carryContact(f, source.Data.Contact);
+}
+// The contact a copied booking carries now: the one its contact field shows,
+// cleared too, or else the one it carries unseen; null for a form that is no copy.
+function carriedContact(f) {
+  if (!f.dataset.copied) return null;
+  const field = f.elements.namedItem("Contact");
+  return field ? field.value : f.dataset.copiedContact || "";
+}
+// A rebuilt form of a copy stays one, and carries its contact on: into its
+// contact field, or unseen.
+function carryContact(f, contact) {
+  if (contact == null) return;
+  f.dataset.copied = "true";
+  if (!contact || !rows().some((r) => r.Kind === "contact" && r.ID === contact && !r.Data.Retired)) return;
+  f.dataset.copiedContact = contact;
+  const field = f.elements.namedItem("Contact");
+  if (field instanceof HTMLSelectElement && [...field.options].some((o) => !o.disabled && o.value === contact)) field.value = contact;
 }
 let backgroundSync;
 // A click that arrives while a save is still running, such as the next
@@ -7657,7 +7927,46 @@ async function submit(f) {
       prev?.Revision || 0,
     );
   }
-  if (id === "preview") {
+  if (id === "preview" && vals.sourceRole === "Bank") await readBankStatement(vals.file);
+  if (id === "bankColumns") {
+    if (!importFile || importRole !== "Bank") throw Error("Choose the statement file again.");
+    const column = (name) => Number(vals[name] ?? -1);
+    // The IBAN column found in the header stays: it is part of a line's mark,
+    // which must not differ from that of the same file read without naming columns.
+    await readBankStatement(importFile, {
+      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])),
+      iban: importView.mapping?.iban ?? -1,
+      currency: importView.mapping?.currency ?? -1,
+    });
+    if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
+  }
+  if (id === "bankMatch") {
+    if (!keepsBooks(s.role)) throw Error("Write access is required.");
+    if (vals.reason.trim().length < 3) throw Error("Enter a note for the matches.");
+    const chosen = new FormData(f), have = new Set(rows().map((x) => x.ID));
+    const picked = imported
+      .map((r, i) => [r, String(chosen.get("match-" + i) || "")])
+      .filter(([r, booking]) => r?.bank && booking && importState(r, have) === "review" && r.candidates?.some((b) => b.ID === booking));
+    if (!picked.length) throw Error("Choose the booking of at least one line.");
+    if (new Set(picked.map(([, booking]) => booking)).size !== picked.length) throw Error("Choose each booking for one line only.");
+    const pending = await importSource(picked[0][0].source);
+    for (const [r, booking] of picked)
+      pending.push(["source-question", {
+        Label: clipBytes("Matched: line " + r.row + " · " + r.label, 200),
+        Date: today(),
+        Reference: booking,
+        Status: "Resolved",
+        Note: vals.reason.trim(),
+        Fields: {
+          sourceFile: r.source, sheet: "Bank", cell: String(r.row), ...bankFields(r),
+          // The account the line was read for, which its mark names.
+          ...(r.bank.account ? { bankAccount: r.bank.account } : {}),
+        },
+      }, matchTarget(r)]);
+    await queueBatch(pending);
+    importReport = picked.length + (picked.length === 1 ? " line matched" : " lines matched") + " to bookings entered.";
+  }
+  if (id === "preview" && vals.sourceRole !== "Bank") {
     const result = vals.sourceRole === "Journal"
       ? await preview(vals.file, rows())
       : await historyPreview(vals.file, vals.sourceRole, vals.year);
@@ -7702,11 +8011,14 @@ async function submit(f) {
       throw Error("This source row is blocked from posting.");
     if (r.formula && vals.formulaChecked !== "on")
       throw Error("Check the formula and its stored value, then tick the confirmation.");
-    if (s.event.Accounts && !vals.account)
+    const account = r.bank ? r.bank.account : vals.account;
+    if (s.event.Accounts && !account)
       throw Error("Account allocation required.");
+    // A bank line's direction is the bank's.
+    if (r.bank && vals.kind !== r.kind) throw Error("A bank line keeps its direction: money received is income, money paid out an expense.");
     const have = new Set(rows().map((x) => x.ID));
-    if (importState(r, have) === "imported") throw Error("This source item was already imported.");
-    await importRows([{ r, kind: vals.kind, date: vals.date }], vals.account, vals.reason);
+    if (["imported", "matched"].includes(importState(r, have))) throw Error("This source item was already imported.");
+    await importRows([{ r, kind: vals.kind, date: vals.date }], account, vals.reason);
   }
   if (id === "importBulk") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -7714,8 +8026,9 @@ async function submit(f) {
     const picked = new FormData(f).getAll("pick").map((ix) => imported[Number(ix)])
       .filter((r) => r && bulkImportable(r, importState(r, have)));
     if (!picked.length) throw Error("Tick the rows to import.");
-    if (s.event.Accounts && !vals.account) throw Error("Account allocation required.");
-    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), vals.account, vals.reason);
+    const account = importRole === "Bank" ? picked[0].bank?.account || "" : vals.account;
+    if (s.event.Accounts && !account) throw Error("Account allocation required.");
+    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), account, vals.reason);
   }
   if (id === "importSkip") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -7723,19 +8036,24 @@ async function submit(f) {
     if (vals.ix === "" || !r) throw Error("Select the row that is not imported.");
     if (vals.reason.trim().length < 3) throw Error("Enter why the row is not imported.");
     const have = new Set(rows().map((x) => x.ID));
-    if (["imported", "skipped"].includes(importState(r, have)))
+    if (["imported", "skipped", "matched"].includes(importState(r, have)))
       throw Error("This row was already imported or skipped.");
     // A resolved source question records the decision with its reason; it is
     // part of the review package and does not hold up closing.
     await queue(
       "source-question",
       {
-        Label: ("Not imported: " + importPlace(r) + " · " + r.label).slice(0, 200),
+        Label: clipBytes("Not imported: " + importPlace(r) + " · " + r.label, 200),
         Date: today(),
         Reference: (importPlace(r) + " · " + importFile.name).slice(0, 500),
         Status: "Resolved",
         Note: vals.reason.trim(),
-        Fields: { sourceFile: r.source, sheet: r.sheet || "Journal", cell: r.cell || String(r.row) },
+        Fields: {
+          sourceFile: r.source,
+          sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
+          cell: r.cell || String(r.row),
+          ...bankFields(r),
+        },
       },
       skipTarget(r),
     );
@@ -7774,6 +8092,7 @@ async function submit(f) {
     }
     if (edit?.Data.Contact && !("Contact" in vals))
       d.Contact = edit.Data.Contact;
+    else if (!edit && !("Contact" in vals) && f.dataset.copiedContact) d.Contact = f.dataset.copiedContact;
     if (kind === "supply") {
       const wallet = rows().find(
         (r) => r.Kind === "wallet" && r.ID === d.Wallet,
@@ -8061,7 +8380,7 @@ async function submit(f) {
       if (f.dataset.event !== s.event.ID) throw Error("The selected workspace has changed.");
       const request = { subject: vals.subject, profile: Number(vals.profile) };
       const unlocked = await refreshForOriginal(request.profile);
-      if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
+      if (originalStanding(request.subject, request.profile)) {
         const issuedElsewhere = "An original has been issued for this booking in the meantime.";
         show();
         // The dialog turns into the one of the archived original, as opening it again would show it.
@@ -8091,6 +8410,16 @@ async function submit(f) {
   show();
 }
 document.addEventListener("change", (e) => {
+  if (e.target.name === "bankAccount") {
+    importView = { ...importView, account: e.target.value };
+    // The lines recorded before are those on this account: the statement is read again.
+    const file = importRole === "Bank" ? importFile : null;
+    void action(async () => {
+      if (file) await readBankStatement(file, importView.mapping);
+      show();
+      article.querySelector('[name="bankAccount"]')?.focus();
+    }, true);
+  }
   if (e.target.name === "importSheet" || e.target.name === "importStatus") {
     importView = { ...importView, [e.target.name === "importSheet" ? "sheet" : "status"]: e.target.value };
     show();
@@ -8290,6 +8619,8 @@ document.addEventListener("change", (e) => {
     kind = e.target.value;
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
+    // A copied booking's contact goes along, as its form shows it or unseen.
+    carryContact(current, carriedContact(previous));
     if (current.elements.field_countMode) updateCountOptions(current);
     const restored = new Set();
     for (const input of current.elements) {
@@ -8724,7 +9055,12 @@ document.addEventListener("click", (e) => {
         await selectFiscalWorkspace(selectedYear);
       }
       // A button may name the document the documents page opens on.
-      if (b.dataset.doc && s && target === "Dokumente") chosenDocument().doc = b.dataset.doc;
+      if (b.dataset.doc && s && target === "Dokumente") {
+        chosenDocument().doc = b.dataset.doc;
+        // An overdue invoice opens its reminder, or the sponsorship's transfer
+        // invoice to be corrected, whatever method was chosen there before.
+        if (b.dataset.sponsorship) Object.assign(chosenDocument().values, { sponsorship: b.dataset.sponsorship, method: "transfer" });
+      }
       // Choosing the page already open starts it again from the top.
       const again = sidebar && target === page;
       rememberBookingList();
@@ -8817,6 +9153,12 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.bookingDetail) {
       inspectBooking(b);
+      return;
+    }
+    if (b.dataset.repeatBooking) {
+      const source = rows().find((r) => r.ID === b.dataset.repeatBooking);
+      // Focus goes back to the booking in the list, as the details close.
+      if (source) openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(source.ID) + '"]') || b, null, source);
       return;
     }
     if (b.dataset.attachTo) {
@@ -9191,7 +9533,7 @@ document.addEventListener("click", (e) => {
         if (original) {
           const pressedFor = JSON.stringify(request);
           const unlocked = await refreshForOriginal(request.profile);
-          if (currentOriginal(rows(), request.subject, request.profile >= 11)) {
+          if (originalStanding(request.subject, request.profile)) {
             show();
             focusDocumentAction();
             throw Error("An original has been issued for this booking in the meantime.");
@@ -9253,7 +9595,7 @@ document.addEventListener("click", (e) => {
           item.name + " · No. " + item.number + (item.recipient ? " · " + verbatim(item.recipient) : ""),
           async (reason) => {
             await refreshForOriginal(item.profile);
-            if (currentOriginal(rows(), item.subject, item.confirmation)?.number !== item.number) {
+            if (currentOriginal(rows(), item.subject, item.series)?.number !== item.number) {
               show();
               throw Error("This original has been replaced in the meantime. Check the list of originals.");
             }
