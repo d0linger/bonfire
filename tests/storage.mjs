@@ -2,17 +2,15 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { chromium } from "./english-browser.mjs";
-const content = await readFile("web/store.js");
+// The vault and the file helpers it is tested with.
+const modules = new Map([
+  ["/store.js", await readFile("web/store.js")],
+  ["/files.js", await readFile("web/files.js")],
+]);
 const server = http.createServer((req, res) => {
-  res.setHeader(
-    "Content-Type",
-    req.url === "/store.js" ? "text/javascript" : "text/html",
-  );
-  res.end(
-    req.url === "/store.js"
-      ? content
-      : "<!doctype html><title>Speichertest</title>",
-  );
+  const module = modules.get(req.url);
+  res.setHeader("Content-Type", module ? "text/javascript" : "text/html");
+  res.end(module ?? "<!doctype html><title>Speichertest</title>");
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 let browser;
@@ -85,7 +83,7 @@ try {
         version: 1,
         iv: [...vault.iv],
         salt: [...vault.salt],
-        ciphertext: await store.b64(new Blob([vault.bytes])),
+        ciphertext: await (await import("/files.js")).b64(new Blob([vault.bytes])),
       }),
     ]);
     try {
@@ -178,7 +176,7 @@ try {
         version: 1,
         salt: [...vault.salt],
         iv: [...vault.iv],
-        ciphertext: await store.b64(new Blob([vault.bytes])),
+        ciphertext: await (await import("/files.js")).b64(new Blob([vault.bytes])),
       }),
     ]);
     const recovered = await store.recoverReadOnly(archive, pass);
@@ -219,8 +217,8 @@ try {
       if (
         !blocked ||
         before.rev !== after.rev ||
-        (await store.b64(new Blob([before.bytes]))) !==
-          (await store.b64(new Blob([after.bytes])))
+        (await (await import("/files.js")).b64(new Blob([before.bytes]))) !==
+          (await (await import("/files.js")).b64(new Blob([after.bytes])))
       )
         return false;
     }

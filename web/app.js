@@ -19,7 +19,6 @@ import {
   icon,
   esc,
   flowAmount,
-  moduleList,
   panelHeading,
   titleOf,
   sectionOf,
@@ -36,9 +35,7 @@ import {
   adminTabs,
   recordKinds,
   overview,
-  bookings,
   walletTable,
-  ledger,
   dat,
   balanceStrip,
   own,
@@ -72,10 +69,9 @@ import {
   save,
   slots,
   recoverReadOnly,
-  download,
-  b64,
-  from64,
 } from "./store.js";
+import { download, b64, from64 } from "./files.js";
+import { offlineScreens, readinessNotes } from "./offline.js";
 import {
   types,
   denom,
@@ -1465,7 +1461,6 @@ function entryActions(r, editable) {
       : "")
   );
 }
-let readiness = [];
 let conflictFiles;
 function incidentPanel() {
   const devices = s.devices || [];
@@ -1658,7 +1653,7 @@ function devicePage() {
         panel(
           "Reconcile",
           button("readiness", "Check offline readiness", true) +
-            readiness.map((t) => "<p>" + esc(t) + "</p>").join("") +
+            readinessNotes() +
             "<p>" +
             s.ops.length +
             " local transactions pending · " +
@@ -5292,44 +5287,6 @@ async function approveTemplate() {
     form.inert = false;
   }
 }
-function preparePanel() {
-  return panel(
-    "Prepare event",
-    events.some((e) => !e.Closed)
-      ? form(
-          "prepare",
-          select(
-            "event",
-            "Event",
-            events.filter((e) => !e.Closed).map((e) => [e.ID, namedText(e)]),
-          ) +
-            field("name", "Device name", "text", true) +
-            (onlineUser?.role === "Read"
-              ? '<input name="digitalCount" type="hidden" value="0">'
-              : field(
-                  "digitalCount",
-                  "Digital receipt numbers needed (0–1000)",
-                  "number",
-                  true,
-                  "1000",
-                )) +
-            select("donor", "Reporting data on this device", [
-              ["", "Standard profile"],
-              ...(keepsBooks(onlineUser?.role)
-                ? [["ja", "Receipt profile with sensitive data"]]
-                : []),
-            ]) +
-            field(
-              "pass",
-              "Local password (at least 10 characters)",
-              "password",
-              true,
-            ),
-          "Save offline profile",
-        )
-      : "<p>No open event assigned.</p>",
-  );
-}
 let years = [],
   allSpaces = [],
   selectedYear = "";
@@ -6117,35 +6074,6 @@ function onlineAdmin() {
     )
   );
 }
-function profileTools() {
-  return panel(
-    "Offline profiles on this device",
-    '<div class="actions">' +
-      button("newProfile", "New work profile", true) +
-      profilesLocal
-        .map(
-          (k, i) =>
-            ' <a href="/?profil=' +
-            encodeURIComponent(k) +
-            '">Profile ' +
-            (i + 1) +
-            "</a>",
-        )
-        .join("") +
-      "</div>" +
-      (!saved
-        ? "<h3>View device backup</h3><p>Enter the previous local password to open the encrypted backup. It opens as a read-only snapshot.</p>" +
-          form(
-            "recoverProfile",
-            label(
-              "Encrypted device backup",
-              '<input type="file" name="file" required>',
-            ) + field("pass", "Previous local password", "password", true),
-            "Open as read-only archive",
-          )
-        : ""),
-  );
-}
 let loginChallenge = "",
   loginIdentity = "",
   useRecoveryCode = false,
@@ -6259,18 +6187,6 @@ function pageHead(title, description = "", action = "") {
     "</div>" +
     action +
     "</div>"
-  );
-}
-function prepareView() {
-  return (
-    pageHead(
-      "Prepare device",
-      "For local recording, issuing receipts and working offline.",
-    ) +
-    preparePanel() +
-    "<details><summary>Other profiles and recovery</summary>" +
-    profileTools() +
-    "</details>"
   );
 }
 async function onlineStart(user) {
@@ -6550,82 +6466,6 @@ function shell() {
     .filter(Boolean)
     .join(" · ");
 }
-function onlineView() {
-  if (page === "Einrichtung") return prepareView();
-  if (
-    page === "Verwaltung" ||
-    page === "Gerät & Sync" ||
-    page === "Datenaustausch"
-  )
-    return (
-      pageHead("Administration", pageDescriptions.Verwaltung) +
-      route("Einrichtung", "Prepare device", "secondary", "Laptop") +
-      onlineAdmin() +
-      "<details><summary>Profiles and backups</summary>" +
-      profileTools() +
-      "</details>"
-    );
-  if (!onlineData)
-    return (
-      pageHead(
-        "Your workspace",
-        "No workspace has been assigned yet.",
-      ) +
-      (keepsBooks(onlineUser.role)
-        ? route("Verwaltung", "Create workspace", "primary", "Plus")
-        : "<p>An administrator can assign you an event or a cashbook.</p>")
-    );
-  const { event: e, entries: list, pending, conflicts } = onlineData;
-  if (onOverview())
-    return overview(
-      e,
-      list,
-      pending,
-      conflicts,
-      false,
-      page === "Veranstaltungen",
-      onlineUser.role,
-      overviewPeriod,
-    );
-  const isEvent = sectionOf(page) === "Veranstaltungen";
-  const content =
-    page === "Journal" || page === "Zahlungen"
-      ? ledger(bookings(list))
-      : page === "Dokumente"
-        ? '<ul class="catalog">' +
-          profiles
-            .map((p) => "<li>" + icon("Files") + esc(p) + "</li>")
-            .join("") +
-          "</ul>"
-        : moduleList(page, list);
-  return (
-    pageHead(
-      isEvent ? namedText(e) : titleOf(page),
-      pageDescriptions[page] || namedText(e),
-      e.Closed
-        ? ""
-        : route(
-            "Einrichtung",
-            onlineUser.role === "Read"
-              ? "Prepare read-only profile"
-              : "Prepare recording",
-            "primary",
-            "Laptop",
-          ),
-    ) +
-    (isEvent ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page, sectionAddress) : "") +
-    panel(
-      page === "Dokumente"
-        ? "Template profiles"
-        : isEvent
-          ? eventTabs.find(([k]) => k === page)[1]
-          : page === "Journal"
-            ? "Bookings"
-            : "Entries",
-      content,
-    )
-  );
-}
 const adminViews = {
   Benutzer: mountUsers,
   Backup: mountBackup,
@@ -6714,6 +6554,20 @@ function entryAddress(requested, sidebar) {
 }
 const sidebarAddress = (p) => entryAddress(p, true);
 const sectionAddress = (p) => entryAddress(p, false);
+// The offline capture screens and the device's own buttons, shown only when
+// offline entry is on. offline.js reads this page's state through these
+// getters.
+const { profileTools, onlineView, deviceAction } = offlineScreens({
+  panel, form, select, field, button, label, pageHead, pageDescriptions, onlineAdmin, onOverview, sectionAddress, commit, sync,
+  get s() { return s; },
+  get page() { return page; },
+  get onlineData() { return onlineData; },
+  get onlineUser() { return onlineUser; },
+  get overviewPeriod() { return overviewPeriod; },
+  get events() { return events; },
+  get saved() { return saved; },
+  get profilesLocal() { return profilesLocal; },
+});
 // A page the navigation leads to and this account may open.
 const knownPage = (p) =>
   typeof p === "string" &&
@@ -9785,40 +9639,11 @@ document.addEventListener("click", (e) => {
       case "nextJournalPage":
         auditRows = await api("manage", { Action: "journal", After: auditRows.at(-1).next }, bearer());
         break;
-      case "readiness": {
-        const missing = [];
-        for (const path of [
-          "/",
-          "/app.js",
-          "/app.css",
-          "/theme.js",
-          "/manifest.webmanifest",
-          "/logo-original.svg",
-          "/icon-192.png",
-          "/icon-512.png",
-        ])
-          if (!(await caches.match(path))) missing.push(path);
-        const usage = await navigator.storage.estimate();
-        readiness = [
-          missing.length
-            ? "Offline package incomplete: " + missing.join(", ")
-            : "App, renderer, branding and icons available locally",
-          s.synced
-            ? "Records last confirmed: " + s.synced
-            : "Records have not been synchronized",
-          Date.parse(s.expires) > Date.now()
-            ? "Device authorization valid"
-            : "Device authorization expired",
-          "Available receipt numbers: " + availableNumbers(s),
-          "Estimated free space: " +
-            Math.floor(((usage.quota || 0) - (usage.usage || 0)) / 1048576) +
-            " MiB",
-          (await navigator.storage.persisted())
-            ? "Browser granted persistent storage"
-            : "Persistent storage unconfirmed",
-        ];
+      case "readiness":
+      case "seal":
+      case "recover":
+        if (!(await deviceAction(b.dataset.act))) return;
         break;
-      }
       case "audit":
         auditRows = await api("manage", { Action: "audit" }, bearer());
         break;
@@ -9866,33 +9691,9 @@ document.addEventListener("click", (e) => {
         }
         break;
       }
-      case "seal":
-        if (!confirm("Finish recording on this device?")) return;
-        await commit({ ...s, ending: true });
-        await sync();
-        await sync({ Action: "Ende", Last: s.seq });
-        break;
       case "close":
         await sync({ Action: "Abschluss" });
         break;
-      case "recover": {
-        const v = await readVault();
-        download(
-          new Blob(
-            [
-              JSON.stringify({
-                version: 1,
-                salt: [...v.salt],
-                iv: [...v.iv],
-                ciphertext: await b64(new Blob([v.bytes])),
-              }),
-            ],
-            { type: "application/json" },
-          ),
-          "bonfire-device-backup.json",
-        );
-        break;
-      }
       default:
         return;
     }

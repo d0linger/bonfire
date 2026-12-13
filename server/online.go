@@ -162,9 +162,7 @@ func (a *app) registerCapture(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /api/online", route(a.syncEvent))
 	if offlineEnabled() {
-		mux.HandleFunc("POST /api/prepare", route(a.prepare))
-		mux.HandleFunc("POST /api/renew", route(a.renew))
-		mux.HandleFunc("POST /api/sync", route(a.syncEvent))
+		a.registerOfflineCapture(mux)
 		return
 	}
 	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, _ *http.Request) {
