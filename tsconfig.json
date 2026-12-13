@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "target": "es2024",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "skipLibCheck": true,
+    "strict": false
+  },
+  "files": ["web/domain.js", "web/bank-statement.js", "web/exchange.js", "web/export.js", "types/bonfire-validators.d.ts"]
+}

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { api, admin, basic, onlineClient, practiceEvent } from "./local-api.mjs";
+import { admin, basic, onlineClient, practiceEvent, createUser } from "./local-api.mjs";
 import { pricesAt } from "../web/price-history.js";
 const day = "2702-09-01";
 const lead = await onlineClient();
 const event = await practiceEvent(lead, "Price history exercise", day);
 const person = "k-" + randomUUID().slice(0, 10),
   pw = randomUUID();
-await api("users", admin, {
+await createUser(admin, {
   Name: person,
   Password: pw,
   Role: "Write",
@@ -46,7 +46,7 @@ const resolved = {
   Fields: { ...base.Fields, unitReason: "Erfundene Portionsvorgabe geprüft" },
 };
 const reviewer = "r-" + randomUUID().slice(0, 10);
-await api("users", admin, { Name: reviewer, Password: pw, Role: "Read", Event: event.ID });
+await createUser(admin, { Name: reviewer, Password: pw, Role: "Read", Event: event.ID });
 const reader = await onlineClient(basic(reviewer, pw));
 await send(reader, rec(1, 0, resolved), 403);
 // Write keeps the books: it approves a price, and an administrator changes it later.

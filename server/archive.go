@@ -8,6 +8,20 @@ import (
 	"strings"
 )
 
+// The payment reminder for an open sponsorship invoice.
+const reminderProfile = "payment_reminder_a4"
+
+// profileSeries is the number series a profile's originals belong to.
+func profileSeries(profile string) string {
+	switch profile {
+	case "payment_confirmation_a4", "donation_confirmation_a4":
+		return "confirmation"
+	case reminderProfile:
+		return "reminder"
+	}
+	return ""
+}
+
 func checkArchive(d device, v data) ([]byte, []byte, error) {
 	var snapshot struct {
 		Profile, Subject, Date string
@@ -17,12 +31,11 @@ func checkArchive(d device, v data) ([]byte, []byte, error) {
 	if json.Unmarshal([]byte(v.Note), &snapshot) != nil || snapshot.Subject != v.Reference || snapshot.Number != v.Number || snapshot.Date != v.Date {
 		return nil, nil, fail("The document files do not match the recorded details at issuance.")
 	}
-	confirmation := snapshot.Profile == "payment_confirmation_a4" || snapshot.Profile == "donation_confirmation_a4"
-	if (v.Fields["series"] == "confirmation") != confirmation {
+	if v.Fields["series"] != profileSeries(snapshot.Profile) {
 		return nil, nil, fail("The document number series does not match the profile.")
 	}
 	switch snapshot.Profile {
-	case "invoice_cash_a4", "invoice_transfer_a4", "payment_confirmation_a4":
+	case "invoice_cash_a4", "invoice_transfer_a4", "payment_confirmation_a4", reminderProfile:
 	case "donation_lfk_a6", "donation_confirmation_a4":
 		if !d.Donor {
 			return nil, nil, problem{403, "The document profile is unavailable."}

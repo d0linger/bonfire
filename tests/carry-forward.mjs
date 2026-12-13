@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
-import { api, auth, admin, basic } from "./local-api.mjs";
+import { api, auth, admin, basic, createUser } from "./local-api.mjs";
 const year = randomInt(3800, 9000),
   start = year + "-09-04",
   next = year + "-09-05";
@@ -11,7 +11,7 @@ const first = await create("Vorperiode " + randomUUID(), start),
 const user = "p-" + randomUUID().slice(0, 10),
   pw = randomUUID(),
   review = basic(user, pw);
-await api("users", admin, {
+await createUser(admin, {
   Name: user,
   Password: pw,
   Role: "Read",

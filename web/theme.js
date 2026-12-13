@@ -1,8 +1,17 @@
 // Runs in the head so returning users get their chosen colors on first paint.
+// The button steps through light, dark and the system's setting; a device
+// that switches by itself in the evening keeps doing so in the third state.
 (() => {
   const key = "bonfire-theme";
   const system = matchMedia("(prefers-color-scheme: dark)");
   const meta = document.querySelector('meta[name="theme-color"]');
+  const next = { light: "dark", dark: "system", system: "light" };
+  const named = { light: "Light", dark: "Dark", system: "As the system" };
+  const action = {
+    light: "Switch to light mode",
+    dark: "Switch to dark mode",
+    system: "Follow the system's setting",
+  };
   let preference;
   function apply(value) {
     preference = value === "light" || value === "dark" ? value : "system";
@@ -16,11 +25,9 @@
     meta.content = effective === "dark" ? "#222730" : "#ffffff";
     const button = document.getElementById("theme-mode");
     if (button) {
-      button.setAttribute("aria-pressed", String(effective === "dark"));
-      button.title =
-        effective === "dark"
-          ? "Switch to light mode"
-          : "Switch to dark mode";
+      button.dataset.preference = preference;
+      button.setAttribute("aria-label", "Colour scheme: " + named[preference]);
+      button.title = action[next[preference]];
     }
   }
   function restore() {
@@ -39,11 +46,10 @@
     const button = document.getElementById("theme-mode");
     apply(preference);
     button.addEventListener("click", () => {
-      apply(
-        document.documentElement.dataset.theme === "dark" ? "light" : "dark",
-      );
+      apply(next[preference]);
       try {
-        localStorage.setItem(key, preference);
+        if (preference === "system") localStorage.removeItem(key);
+        else localStorage.setItem(key, preference);
       } catch {
         // Browsers with storage disabled keep the choice for this page.
       }

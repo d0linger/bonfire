@@ -10,6 +10,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/api/appearance/style" />
     <script type="module" src="/app.js"></script>
   </head>
   <body class="auth-screen">
@@ -29,6 +30,7 @@
       <div class="stripe" aria-hidden="true"></div>
       <div id="sidebar-year"></div>
       <nav aria-label="Workspaces"></nav>
+      <p id="release" class="release" hidden></p>
     </aside>
     <main>
       <div class="topbar">
@@ -47,8 +49,8 @@
         <button
           id="theme-mode"
           type="button"
-          aria-label="Dark mode"
-          aria-pressed="false"
+          aria-label="Colour scheme: As the system"
+          title="Switch to light mode"
         >
           <svg
             width="22"
@@ -73,7 +75,22 @@
           <div id="workspace-picker"></div>
           <div id="state" role="status"></div>
         </div>
+        <div id="release-check" class="release-check" role="status" hidden>
+          <p>
+            This page comes from another release than the server runs. Reload
+            it to use the current one.
+          </p>
+          <button type="button" class="secondary">Reload</button>
+        </div>
+        <div id="backup-check" class="release-check backup-check" role="status" hidden>
+          <div>
+            <strong>Backups need attention</strong>
+            <ul></ul>
+          </div>
+          <button type="button" class="secondary" data-page="Backup">Open backup</button>
+        </div>
         <div id="notice" role="alert"></div>
+        <div id="confirmation" role="status"></div>
         <article id="content" tabindex="-1"></article>
       </div>
     </main>

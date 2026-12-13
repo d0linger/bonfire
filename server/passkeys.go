@@ -28,7 +28,12 @@ func (a *app) registerPasskeys(mux *http.ServeMux) {
 
 // Configure one canonical origin from installation settings, never from the request.
 func passkeyPolicy() (*webauthn.WebAuthn, error) {
-	raw := strings.TrimSpace(os.Getenv("BONFIRE_WEBAUTHN_ORIGIN"))
+	return passkeyPolicyFor(os.Getenv("BONFIRE_WEBAUTHN_ORIGIN"))
+}
+
+// passkeyPolicyFor checks one origin setting; checkSettings uses it at start.
+func passkeyPolicyFor(raw string) (*webauthn.WebAuthn, error) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		raw = "http://localhost:8137"
 	}

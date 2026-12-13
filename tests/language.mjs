@@ -78,7 +78,8 @@ try {
   await page.goto(base);
   await page.getByRole("button", { name: "Anmelden", exact: true }).waitFor();
   assert.deepEqual(await language(), ["de", null]);
-  assert.equal(await page.title(), "BONFIRE · Feuerwehrfinanzen");
+  // The tab names the page, in the page's language.
+  assert.equal(await page.title(), "Anmeldung · BONFIRE");
   assert.equal(await page.getByLabel("Passwort", { exact: true }).count(), 1);
   assert.equal((await control.innerText()).trim(), "EN");
   assert.equal(await control.getAttribute("aria-label"), "EN – switch to English");
@@ -88,7 +89,7 @@ try {
   await control.click();
   await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
   assert.deepEqual(await language(), ["en", "en"]);
-  assert.equal(await page.title(), "BONFIRE · Fire Brigade Finance");
+  assert.equal(await page.title(), "Sign-in · BONFIRE");
   assert.equal((await control.innerText()).trim(), "DE");
   assert.equal(await control.getAttribute("aria-label"), "DE – auf Deutsch umstellen");
   assert.ok(await form.evaluate((node) => node.isConnected), "Switching the language must not rebuild the form.");

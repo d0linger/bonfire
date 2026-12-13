@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, api, onlineClient } from "./local-api.mjs";
+import { admin, onlineClient, createUser } from "./local-api.mjs";
 import { openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
@@ -11,7 +11,7 @@ const year = (await call("years")).find(item => item.Starts === date)
   || await call("years", {Name: "Entry recovery", Starts: date, Ends: date});
 const ledger = (await call("events?year=" + year.ID)).find(item => item.General);
 const writer = "recovery-" + randomUUID(), password = randomUUID();
-await api("users", admin, {Name: writer, Password: password, Role:"Write", Event:ledger.ID});
+await createUser(admin, {Name: writer, Password: password, Role:"Write", Event:ledger.ID});
 const browser = await chromium.launch({executablePath:process.env.BONFIRE_BROWSER});
 const run = randomUUID();
 const label = "Equal payment " + run, firstCorrection = "First correction " + run,
@@ -194,9 +194,9 @@ try {
   }));
   await call("online?event=" + event.ID,{Ops:wallets});
   await desktop.reload();
-  await button(desktop.locator("nav"),"Events").click();
+  await desktop.locator("nav").getByRole("link", { name: "Events", exact: true }).click();
   await desktop.locator('[data-space="' + event.ID + '"]').click();
-  await button(desktop.locator(".tabs"),"Wallets").click();
+  await desktop.locator(".tabs").getByRole("link", { name: "Wallets", exact: true }).click();
   await button(desktop,"Add change").click();
   await dialog.locator("[name=Wallet]").selectOption(wallets[1].Target);
   await dialog.locator("[name=sourceWallet]").selectOption(wallets[0].Target);

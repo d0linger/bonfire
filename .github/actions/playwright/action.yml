@@ -1,0 +1,25 @@
+name: Playwright browser
+description: >-
+  Installs one Playwright browser with its system packages. The browser comes
+  from a cache keyed on the Playwright version; the system packages are
+  installed every time, with the retries of ops/playwright-install.sh.
+inputs:
+  browser:
+    description: chromium, firefox or webkit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Name the Playwright version
+      id: version
+      shell: bash
+      run: echo "playwright=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ steps.version.outputs.playwright }}-${{ inputs.browser }}
+    - name: Install the browser and its system packages
+      shell: bash
+      env:
+        BROWSER: ${{ inputs.browser }}
+      run: sh ops/playwright-install.sh "$BROWSER"

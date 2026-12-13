@@ -219,49 +219,69 @@ func (a *app) saveEventBookings(ctx context.Context, w http.ResponseWriter, r *h
 	if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", d.ID); err != nil {
 		return nil, err
 	}
-	changed := 0
+	// Every selected booking's state in one round trip: its kind and version,
+	// its latest assignment, and whether it is allocated to event wallets.
+	// The checks below then run in the order of the request, as before.
+	ids := make([]string, len(q.Entries))
+	for i, e := range q.Entries {
+		ids[i] = e.ID
+	}
+	type bookingState struct {
+		kind, event        string
+		revision, current  int64
+		allocatedToWallets bool
+	}
+	states := make(map[string]bookingState, len(ids))
+	rows, err := tx.Query(ctx, `SELECT e.id,e.kind,e.revision,
+		coalesce((SELECT max(revision) FROM event_booking_revisions WHERE ledger=$1 AND entry=e.id),0),
+		coalesce((SELECT event::text FROM event_booking_revisions WHERE ledger=$1 AND entry=e.id ORDER BY revision DESC LIMIT 1),''),
+		EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=e.id AND amount>0)
+		FROM entries e WHERE e.event=$1 AND e.id=ANY($2::text[])`, ledger, ids)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	var state bookingState
+	if _, err = pgx.ForEachRow(rows, []any{&id, &state.kind, &state.revision, &state.current, &state.event, &state.allocatedToWallets}, func() error {
+		states[id] = state
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var entries []string
+	var sources, revisions []int64
 	for _, e := range q.Entries {
-		var kind string
-		var revision int64
-		err = tx.QueryRow(ctx, "SELECT kind,revision FROM entries WHERE event=$1 AND id=$2", ledger, e.ID).Scan(&kind, &revision)
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && revision != e.SourceRevision {
+		state, found := states[e.ID]
+		if !found || state.revision != e.SourceRevision {
 			return nil, problem{409, "A selected booking changed. Review it again."}
 		}
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(assignableKinds, kind) {
+		if !slices.Contains(assignableKinds, state.kind) {
 			return nil, fail("Only income and expenses of the cashbook can be assigned to an event.")
 		}
-		var current int64
-		var event string
-		if err = tx.QueryRow(ctx, `SELECT coalesce(max(revision),0),coalesce((SELECT event::text FROM event_booking_revisions
-			WHERE ledger=$1 AND entry=$2 ORDER BY revision DESC LIMIT 1),'') FROM event_booking_revisions WHERE ledger=$1 AND entry=$2`,
-			ledger, e.ID).Scan(&current, &event); err != nil {
-			return nil, err
-		}
-		if current != e.Revision {
+		if state.current != e.Revision {
 			return nil, problem{409, "An assignment changed in the meantime. Refresh the list."}
 		}
-		if event == q.Event {
+		if state.event == q.Event {
 			continue
 		}
-		if q.Event != "" && kind == "income" {
-			var allocated bool
-			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND amount>0)", ledger, e.ID).Scan(&allocated); err != nil {
-				return nil, err
-			}
-			if allocated {
-				return nil, problem{409, "A selected receipt is already allocated to event wallets. Remove that allocation first."}
-			}
+		if q.Event != "" && state.kind == "income" && state.allocatedToWallets {
+			return nil, problem{409, "A selected receipt is already allocated to event wallets. Remove that allocation first."}
 		}
-		// The reason goes only into the protected store, with the audit row below.
+		entries = append(entries, e.ID)
+		sources = append(sources, state.revision)
+		revisions = append(revisions, state.current+1)
+	}
+	// The reason goes only into the protected store, with the audit row below.
+	// One statement writes every change, in the order of the request.
+	if len(entries) > 0 {
 		if _, err = tx.Exec(ctx, `INSERT INTO event_booking_revisions(request,entry,digest,ledger,event,source_revision,revision,actor)
-			VALUES($1,$2,$3,$4,nullif($5,'')::uuid,$6,$7,$8)`, q.Request, e.ID, digest, ledger, q.Event, revision, current+1, d.ID); err != nil {
+			SELECT $1,u.entry,$3,$4,nullif($5,'')::uuid,u.source,u.revision,$8
+			FROM unnest($2::text[],$6::bigint[],$7::bigint[]) WITH ORDINALITY AS u(entry,source,revision,position) ORDER BY u.position`,
+			q.Request, entries, digest, ledger, q.Event, sources, revisions, d.ID); err != nil {
 			return nil, err
 		}
-		changed++
 	}
+	changed := len(entries)
 	if changed > 0 {
 		action, workspace := "Veranstaltung zugeordnet", q.Event
 		if q.Event == "" {

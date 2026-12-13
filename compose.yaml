@@ -18,7 +18,13 @@ services:
     restart: unless-stopped
   app:
     image: "${COMPOSE_PROJECT_NAME:-bonfire-app}:local"
-    build: .
+    # A build from source may name its release (the commit and its date) for
+    # the app to show; without them it shows "Local build".
+    build:
+      context: .
+      args:
+        BONFIRE_RELEASE_COMMIT: ${BONFIRE_RELEASE_COMMIT:-}
+        BONFIRE_RELEASE_DATE: ${BONFIRE_RELEASE_DATE:-}
     pull_policy: never
     # The backup worker migrates the database when it starts and reports
     # ready afterwards. The app refuses a database it was not built for.
@@ -48,6 +54,9 @@ services:
     build:
       context: .
       target: backup-worker
+      args:
+        BONFIRE_RELEASE_COMMIT: ${BONFIRE_RELEASE_COMMIT:-}
+        BONFIRE_RELEASE_DATE: ${BONFIRE_RELEASE_DATE:-}
     depends_on:
       db:
         condition: service_healthy
@@ -66,6 +75,10 @@ services:
       BONFIRE_S3_ACCESS_KEY: ${BONFIRE_S3_ACCESS_KEY:-}
       BONFIRE_S3_SECRET_KEY: ${BONFIRE_S3_SECRET_KEY:-}
       BONFIRE_S3_USE_SSL: ${BONFIRE_S3_USE_SSL:-true}
+      # Optional push message on a failed backup job; off while the address is empty.
+      BONFIRE_BACKUP_ALERT_URL: ${BONFIRE_BACKUP_ALERT_URL:-}
+      BONFIRE_BACKUP_ALERT_FORMAT: ${BONFIRE_BACKUP_ALERT_FORMAT:-}
+      BONFIRE_BACKUP_ALERT_TOKEN: ${BONFIRE_BACKUP_ALERT_TOKEN:-}
       TZ: ${BONFIRE_TIMEZONE:-Europe/Vienna}
     tmpfs:
       - /run/bonfire-scratch:rw,noexec,nosuid,nodev,mode=0700,uid=65532,gid=65532,size=${BONFIRE_BACKUP_SCRATCH_BYTES:-536870912}

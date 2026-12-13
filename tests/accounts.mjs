@@ -1,3 +1,4 @@
+import { createUser } from "./local-api.mjs";
 import { testPassword } from "./test-password.mjs";
 import { createHash, randomUUID, randomInt } from "node:crypto";
 import assert from "node:assert/strict";
@@ -28,7 +29,7 @@ const event = await api("events", admin, {
 });
 const reviewer = "p-" + randomUUID().slice(0, 12),
   pw = randomUUID();
-await api("users", admin, {
+await createUser(admin, {
   Name: reviewer,
   Role: "Read",
   Password: pw,
@@ -38,7 +39,7 @@ const prepare = (name, who = admin) =>
   api("prepare", who, { Name: name, Event: event.ID });
 const cashier = "k-" + randomUUID().slice(0, 12),
   cashierPassword = randomUUID();
-await api("users", admin, {
+await createUser(admin, {
   Name: cashier,
   Role: "Write",
   Password: cashierPassword,

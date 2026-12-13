@@ -55,6 +55,9 @@ type backupHealth struct {
 	LastSuccess *time.Time `json:"lastSuccess,omitempty"`
 	LastAttempt *time.Time `json:"lastAttempt,omitempty"`
 	Outcome     string     `json:"outcome"`
+	// Overdue counts the seconds since the schedule's next success was due,
+	// as the overdue metric does; the overview warns an admin from it.
+	Overdue int64 `json:"overdue,omitempty"`
 	// Blocked says why scheduled and manual jobs are held back.
 	Blocked string `json:"blocked,omitempty"`
 }
@@ -70,9 +73,11 @@ type backupState struct {
 }
 type backupWorker struct {
 	storageDir string
-	service    context.Context
-	jobs       sync.WaitGroup
-	db         *pgx.ConnConfig
+	// alert, when the operator set one, hears of each failed job.
+	alert   *backupAlert
+	service context.Context
+	jobs    sync.WaitGroup
+	db      *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
 	toolTLS        []string
@@ -281,11 +286,19 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	h := b.state.Last[target]
 	h.Due = false
 	h.Next = nil
+	h.Overdue = 0
 	h.Blocked = ""
 	if b.state.PendingSchedule != nil {
 		h.Blocked = "The audit receipt of the last schedule change is not written yet."
 	}
 	h.Enabled = sched.Cron != "" && (target != "s3" || b.s3 != nil) && (target != "probe" || !operatorBackupsOnly())
+	// A schedule that can no longer run, such as S3 after its settings were
+	// removed, still falls overdue, as its metric does.
+	if sched.Cron != "" && (target != "probe" || !operatorBackupsOnly()) {
+		if deadline := successDeadline(sched, h); !deadline.IsZero() && now.After(deadline) {
+			h.Overdue = int64(now.Sub(deadline) / time.Second)
+		}
+	}
 	if !h.Enabled {
 		return h
 	}
@@ -304,6 +317,21 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	h.Next = &next
 	h.Due = !next.After(now)
 	return h
+}
+
+// successDeadline is when a schedule's next success is due: its first run
+// after the later of its start and its last success. It is zero for a
+// schedule without a valid future run.
+func successDeadline(s backupSchedule, h backupHealth) time.Time {
+	since := s.Since
+	if h.LastSuccess != nil && h.LastSuccess.After(since) {
+		since = *h.LastSuccess
+	}
+	cron, err := parseBackupCron(s.Cron)
+	if err != nil {
+		return time.Time{}
+	}
+	return cron.Next(since.In(time.Local))
 }
 
 // readiness answers the health check with one value, whatever the size of
@@ -653,6 +681,17 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	if err = b.audit(actor, q.Action+" "+result.Outcome, q.Target); err != nil {
 		log.Print("Could not record backup audit event")
 	}
+	if result.Outcome == "failed" && b.alert != nil {
+		title, message := backupAlertText(q.Action, q.Target, at)
+		// Counted with the jobs, so a shutdown waits for the message; the send
+		// is bounded by its client's timeout and not tied to the job's context.
+		alert := b.alert
+		b.jobs.Go(func() {
+			if err := alert.send(title, message); err != nil {
+				log.Printf("Backup alert not delivered: %v", err)
+			}
+		})
+	}
 	b.active = false
 	b.promoting = false
 }
@@ -831,19 +870,12 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 			continue
 		}
 		h := b.state.Last[target]
-		since := s.Since
 		var success int64
 		if h.LastSuccess != nil {
 			success = h.LastSuccess.Unix()
-			if h.LastSuccess.After(since) {
-				since = *h.LastSuccess
-			}
 		}
 		fmt.Fprintf(&out, "bonfire_backup_last_success_timestamp_seconds{target=%q} %d\n", target, success)
-		var deadline time.Time
-		if cron, err := parseBackupCron(s.Cron); err == nil {
-			deadline = cron.Next(since.In(time.Local))
-		}
+		deadline := successDeadline(s, h)
 		if deadline.IsZero() {
 			// A persisted schedule may be invalid or have no future occurrence.
 			fmt.Fprintf(&out, "bonfire_backup_schedule_invalid{target=%q} 1\n", target)
@@ -947,6 +979,9 @@ func (b *backupWorker) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func runBackupWorker() error {
+	if err := checkSettings(os.Getenv, true); err != nil {
+		return err
+	}
 	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return errors.New("Invalid database configuration.")
@@ -972,6 +1007,8 @@ func runBackupWorker() error {
 	service, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
+	// checkSettings has refused a wrong alert setting already.
+	b.alert, _ = backupAlertFrom(os.Getenv)
 	b.key, err = os.ReadFile(backupKeyPath)
 	if os.IsNotExist(err) {
 		data := make([]byte, 32)
@@ -1032,6 +1069,7 @@ func runBackupWorker() error {
 	if b.state.Last == nil {
 		b.state.Last = map[string]backupHealth{}
 	}
+	var interrupted []string
 	for _, target := range []string{"local", "s3", "probe"} {
 		if _, ok := b.state.Schedules[target]; !ok {
 			b.state.Schedules[target] = backupSchedule{Days: 30, Since: backupNow()}
@@ -1040,8 +1078,13 @@ func runBackupWorker() error {
 		if h.Outcome == "running" {
 			h.Outcome = "failed"
 			b.state.Last[target] = h
+			interrupted = append(interrupted, target)
 		}
 	}
+	// Reported, and the sends ended, before anything below can fail or save
+	// the failure: the next start no longer sees a saved job as interrupted.
+	// A start that fails before saving reports it again.
+	b.alertInterrupted(interrupted)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c, err := b.connect(ctx, "postgres")
@@ -1118,6 +1161,7 @@ func runBackupWorker() error {
 	<-drained
 	// Synchronize with any submission that passed the stopping check before cancellation.
 	b.mu.Lock()
+	//lint:ignore SA2001 the empty section is the barrier: a submission holding the lock adds its job before Wait.
 	b.mu.Unlock()
 	b.jobs.Wait()
 	if errors.Is(err, http.ErrServerClosed) {

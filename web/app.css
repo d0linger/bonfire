@@ -90,6 +90,47 @@
   --radius: 6px;
   --radius-lg: 8px;
   --control: 40px;
+  /* Fixed colours, the same in both modes: text on the brand colour, the
+     anthracite navigation, paper in print, and the previews of each mode. */
+  --on-brand: #fff;
+  --nav-strong: #fff;
+  --nav-title: #f7f7f1;
+  --nav-focus: #9cc2ff;
+  --nav-hover: #414852;
+  --nav-hover-line: #5f6775;
+  --nav-current: #4a242b;
+  --nav-current-line: #84353c;
+  --nav-chosen: #3a2a30;
+  --print-paper: #fff;
+  --print-ink: #000;
+  --print-line: #999;
+  --preview-light-bg: #f4f5f7;
+  --preview-light-ink: #5c6470;
+  --preview-dark-bg: #171a20;
+  --preview-dark-ink: #bbc2ce;
+  --highlight: light-dark(#fff4d6, #4a3b12);
+  /* Shadows and the dimming behind dialogs and the phone's sheet */
+  --shadow-menu: 0 8px 24px rgb(0 0 0 / 35%);
+  --shadow-dialog: 0 16px 48px rgb(32 36 43 / 30%);
+  --shadow-drawer: -8px 0 28px rgb(32 36 43 / 22%);
+  --shadow-card: 0 12px 36px rgb(24 30 38 / 8%);
+  --shadow-sign-in: 0 18px 48px rgb(16 20 26 / 16%);
+  --shadow-sign-in-dark: 0 18px 48px rgb(0 0 0 / 45%);
+  --shadow-record: 0 6px 16px rgb(0 0 0 / 35%);
+  --shadow-sheet: 0 -12px 32px rgb(0 0 0 / 40%);
+  --scrim: rgb(32 36 43 / 45%);
+  --scrim-sheet: rgb(8 10 14 / 55%);
+  --scrim-backup: #191d246e;
+  --scrim-account: #17202a75;
+  /* Type sizes: every text between 11 and 18 pixels takes one of these. */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-base: 15px;
+  --text-lg: 16px;
+  --text-heading: 17px;
+  --text-xl: 18px;
 }
 
 .word-preview-frame {
@@ -112,7 +153,7 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--bg);
-  font: 400 14px/1.45 var(--font);
+  font: 400 var(--text-md)/1.45 var(--font);
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
   min-height: 100vh;
@@ -137,13 +178,13 @@ h1 {
 }
 h2 {
   margin: 0 0 12px;
-  font-size: 17px;
+  font-size: var(--text-heading);
   font-weight: 600;
   line-height: 1.3;
 }
 h3 {
   margin: 18px 0 6px;
-  font-size: 15px;
+  font-size: var(--text-base);
   font-weight: 600;
 }
 p {
@@ -151,7 +192,7 @@ p {
   margin: 0 0 10px;
 }
 small {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 a {
   color: var(--link);
@@ -196,8 +237,8 @@ button {
   border: 1px solid var(--brand);
   border-radius: var(--radius);
   background: var(--brand);
-  color: #fff;
-  font-size: 14px;
+  color: var(--on-brand);
+  font-size: var(--text-md);
   font-weight: 500;
   line-height: 1.25;
 }
@@ -208,6 +249,29 @@ button:hover {
 button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+/* Entries of the navigation are links, so a page also opens in a new tab;
+   they look as the buttons beside them, at the same specificity. */
+:where(nav, .tabs, #tabbar) a {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--control);
+  padding: 6px 14px;
+  border: 1px solid var(--brand);
+  border-radius: var(--radius);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+}
+:where(nav, .tabs, #tabbar) a:hover {
+  background: var(--brand-hover);
+  border-color: var(--brand-hover);
 }
 .secondary {
   background: var(--surface);
@@ -259,7 +323,7 @@ label {
   display: grid;
   align-content: start;
   gap: 4px;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 label small,
@@ -278,7 +342,7 @@ textarea {
   padding: 8px 10px;
   color: var(--ink);
   background: var(--surface);
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 400;
 }
 input[type="checkbox"],
@@ -326,7 +390,7 @@ summary {
   border-radius: 4px;
   background: var(--neutral);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.55;
   white-space: nowrap;
@@ -367,7 +431,47 @@ summary {
 }
 #state {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
+}
+#confirmation:not(:empty) {
+  background: var(--okbg);
+  color: var(--ok);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 12px 0;
+  font-weight: 500;
+}
+/* The release the server runs, at the foot of the navigation. */
+.release {
+  margin: auto 0 0;
+  padding: 16px 9px 0;
+  color: var(--nav-muted);
+  font-size: var(--text-xs);
+}
+/* A page from another release than the server's offers a reload. */
+.release-check:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--warnbg);
+  color: var(--warn);
+  font-weight: 500;
+}
+.release-check p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+.backup-check > div {
+  flex: 1 1 260px;
+}
+.backup-check ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-weight: 400;
 }
 #notice:not(:empty) {
   background: var(--warnbg);
@@ -407,8 +511,8 @@ header img {
 }
 header strong {
   display: block;
-  color: #f7f7f1;
-  font-size: 17px;
+  color: var(--nav-title);
+  font-size: var(--text-heading);
   font-weight: 600;
   letter-spacing: 0.09em;
   line-height: 1.1;
@@ -416,7 +520,7 @@ header strong {
 header small {
   display: block;
   margin-top: 3px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--nav-muted);
 }
 .brand-home {
@@ -429,8 +533,8 @@ header small {
   text-underline-offset: 3px;
 }
 .brand-home:focus-visible,
-aside :is(button, summary):focus-visible {
-  outline-color: #9cc2ff;
+aside :is(button, summary, a):focus-visible {
+  outline-color: var(--nav-focus);
 }
 .stripe {
   flex: none;
@@ -445,7 +549,7 @@ nav {
   flex-direction: column;
   gap: 2px;
 }
-nav button {
+nav :is(button, a) {
   justify-content: flex-start;
   gap: 10px;
   width: 100%;
@@ -456,25 +560,25 @@ nav button {
   color: var(--nav-muted);
   text-align: left;
 }
-nav button:hover {
+nav :is(button, a):hover {
   background: var(--nav-raised);
   border-color: transparent;
   color: var(--nav-ink);
 }
-nav button[aria-current="page"] {
-  background: #4a242b;
-  border-color: #84353c;
+nav :is(button, a)[aria-current="page"] {
+  background: var(--nav-current);
+  border-color: var(--nav-current-line);
   box-shadow: inset 3px 0 0 var(--yellow);
-  color: #fff;
+  color: var(--nav-strong);
 }
-nav button[aria-current="page"] svg {
+nav :is(button, a)[aria-current="page"] svg {
   color: var(--yellow);
 }
 .nav-group {
   padding: 0 10px;
   margin: 2px 0 4px;
   color: var(--nav-muted);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -512,14 +616,14 @@ nav button[aria-current="page"] svg {
   border: 1px solid var(--nav-line);
 }
 #fiscal-switch summary:hover {
-  border-color: #5f6775;
+  border-color: var(--nav-hover-line);
 }
 #admin-navigation summary:hover {
   background: var(--nav-raised);
 }
 .fiscal-caption {
   color: var(--nav-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
 }
 .fiscal-value,
@@ -548,7 +652,7 @@ nav button[aria-current="page"] svg {
 .fiscal-options small {
   display: block;
   color: var(--nav-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
@@ -569,7 +673,7 @@ nav button[aria-current="page"] svg {
   background: var(--nav-raised);
   border: 1px solid var(--nav-line);
   border-radius: var(--radius-lg);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  box-shadow: var(--shadow-menu);
 }
 .fiscal-options button {
   width: 100%;
@@ -581,19 +685,19 @@ nav button[aria-current="page"] svg {
 }
 .fiscal-options button:hover,
 .fiscal-options button:focus-visible {
-  background: #414852;
+  background: var(--nav-hover);
   border-color: transparent;
 }
 .fiscal-options button[aria-current] {
   box-shadow: inset 3px 0 0 var(--yellow);
-  background: #3a2a30;
+  background: var(--nav-chosen);
 }
 .fiscal-options button[aria-current] svg {
   color: var(--yellow);
 }
 .fiscal-options .fiscal-manage {
   justify-content: flex-start;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   border-top: 1px solid var(--nav-line);
   border-radius: 0;
 }
@@ -602,14 +706,14 @@ nav button[aria-current="page"] svg {
   min-height: 40px;
   padding: 6px 10px;
   color: var(--nav-muted);
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 #admin-navigation summary span {
   flex: 1;
 }
 #admin-navigation summary small {
   display: block;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 400;
   color: var(--nav-muted);
 }
@@ -623,7 +727,7 @@ nav button[aria-current="page"] svg {
   margin: 4px 0 6px 18px;
   padding-left: 6px;
 }
-.admin-links button {
+.admin-links :is(button, a) {
   min-height: 36px;
 }
 .nav-tail {
@@ -642,7 +746,7 @@ nav button[aria-current="page"] svg {
 .identity small {
   display: block;
   color: var(--nav-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
 }
 .avatar,
@@ -654,8 +758,8 @@ nav button[aria-current="page"] svg {
   height: 32px;
   border-radius: var(--radius);
   background: var(--nav-raised);
-  color: #fff;
-  font-size: 12px;
+  color: var(--nav-strong);
+  font-size: var(--text-xs);
 }
 .ui-icon {
   width: 18px;
@@ -675,7 +779,7 @@ main {
   padding: 6px clamp(16px, 3vw, 28px);
   border-bottom: 1px solid var(--line);
   background: var(--surface);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .station {
@@ -699,7 +803,7 @@ main {
   gap: 6px;
   margin-left: auto;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .topbar #connection svg {
@@ -719,8 +823,22 @@ main {
   background: transparent;
   color: var(--muted);
 }
+/* Following the system's setting carries a small mark, so the third state
+   of the switch can be seen. */
+#theme-mode {
+  position: relative;
+}
+#theme-mode[data-preference="system"]::after {
+  content: "A";
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
 #language-mode {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -749,7 +867,7 @@ article:focus {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .workspace-line:has(#state:empty):has(#workspace-picker:empty) {
   display: none;
@@ -766,7 +884,7 @@ article:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 #workspace-picker select {
@@ -848,7 +966,7 @@ details > summary + section {
 }
 .panel-foot,
 .empty {
-  font-size: 13px;
+  font-size: var(--text-sm);
   margin: 12px 0 0;
 }
 .featured {
@@ -868,7 +986,7 @@ details > summary + section {
   padding: 16px 18px;
 }
 .kpi span {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .kpi strong {
@@ -882,7 +1000,7 @@ details > summary + section {
 .task small {
   display: block;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .kpi .opening-action {
@@ -992,7 +1110,7 @@ thead th {
   border-bottom-color: var(--line-strong);
   background: var(--surface);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
   vertical-align: bottom;
@@ -1028,7 +1146,7 @@ tbody tr:last-child > * {
 .entry-actions button {
   min-height: 32px;
   padding: 3px 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 /* The action column takes the width of its widest button: a row with two
@@ -1113,7 +1231,7 @@ tbody tr:last-child > * {
   border-radius: 15px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .chip:hover {
@@ -1127,7 +1245,7 @@ tbody tr:last-child > * {
 .sums-caption {
   margin: 0 0 3px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   text-align: right;
 }
 .sums {
@@ -1149,12 +1267,12 @@ tbody tr:last-child > * {
 }
 .sums dt {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .sums dd {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1169,7 +1287,7 @@ tbody tr:last-child > * {
 }
 .stock > .panel-head p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .figures {
   display: grid;
@@ -1191,17 +1309,17 @@ tbody tr:last-child > * {
 }
 .figures dt {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .figures dd {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .figures .total dd {
-  font-size: 18px;
+  font-size: var(--text-xl);
   font-weight: 600;
 }
 /* A card too narrow for five figures in a row, as beside the side bar on a
@@ -1246,7 +1364,7 @@ tbody tr:last-child > * {
   white-space: nowrap;
 }
 .journal .amount {
-  font-size: 14.5px;
+  font-size: var(--text-base);
   font-weight: 500;
 }
 .journal .outside-totals {
@@ -1256,7 +1374,7 @@ tbody tr:last-child > * {
 .journal-note {
   max-width: none;
   margin: 8px 0 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .journal-more {
   align-items: center;
@@ -1264,7 +1382,7 @@ tbody tr:last-child > * {
 }
 .journal-more p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .journal td .outside-mark {
   margin-left: 1px;
@@ -1321,7 +1439,7 @@ tbody tr:last-child > * {
   margin: 0 0 16px;
   border-bottom: 1px solid var(--line);
 }
-.tabs button {
+.tabs :is(button, a) {
   min-height: 40px;
   padding: 6px 10px;
   border: 0;
@@ -1330,11 +1448,11 @@ tbody tr:last-child > * {
   background: transparent;
   color: var(--muted);
 }
-.tabs button:hover {
+.tabs :is(button, a):hover {
   background: transparent;
   color: var(--ink);
 }
-.tabs button[aria-current="page"] {
+.tabs :is(button, a)[aria-current="page"] {
   border-bottom-color: var(--brand);
   color: var(--ink);
   font-weight: 600;
@@ -1373,7 +1491,7 @@ tbody tr:last-child > * {
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 15px;
+  font-size: var(--text-base);
   font-weight: 600;
   text-align: left;
   overflow-wrap: anywhere;
@@ -1394,7 +1512,7 @@ tbody tr:last-child > * {
 .event-figures dt,
 .event-figures small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .event-date svg {
   width: 15px;
@@ -1404,7 +1522,7 @@ tbody tr:last-child > * {
   border-radius: 4px;
   background: var(--okbg);
   color: var(--ok);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.55;
 }
@@ -1425,7 +1543,7 @@ tbody tr:last-child > * {
 }
 .event-figures dd {
   margin: 2px 0 0;
-  font-size: 15px;
+  font-size: var(--text-base);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1478,7 +1596,7 @@ tbody tr:last-child > * {
   padding-top: 12px;
   border-bottom-color: var(--line-strong);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .settle-line {
@@ -1518,7 +1636,55 @@ section .statement-line {
   margin: 0;
   padding: 3px 0 3px 18px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
+}
+/* Beside last year's event: this year's and last year's figure in two columns. */
+.statement-prior {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  max-width: none;
+  margin: 0 0 8px;
+  color: var(--muted);
+}
+.statement-prior strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.statement-head {
+  max-width: none;
+  margin: 0;
+  padding-left: 24px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.statement-head,
+.statement-compare .statement-row,
+.statement-compare .statement-total {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem 7rem;
+  gap: 8px;
+}
+.statement-compare .statement-row {
+  display: inline-grid;
+}
+/* A line ends 9px short of the panel, beside its disclosure marker; the
+   column heads and the result end with it. */
+.statement-head,
+.statement-compare .statement-total {
+  padding-right: 9px;
+}
+.statement-head span,
+.statement-compare .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.statement-compare .num .unknown {
+  white-space: normal;
+}
+.statement-compare .num.previous {
+  color: var(--muted);
+  font-weight: 400;
 }
 .statement-total {
   display: flex;
@@ -1530,7 +1696,7 @@ section .statement-line {
   border-top: 3px solid var(--brand);
   border-radius: var(--radius);
   background: var(--soft);
-  font-size: 15px;
+  font-size: var(--text-base);
   font-weight: 600;
 }
 .event-counts .actions {
@@ -1555,7 +1721,7 @@ section .statement-line {
 }
 .wallet-actions h2 {
   margin: 0 0 2px;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .wallet-actions button {
   justify-content: flex-start;
@@ -1611,7 +1777,7 @@ section .statement-line {
   font-variant-numeric: tabular-nums;
 }
 .pieces input {
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -1646,7 +1812,7 @@ section .statement-line {
   border-top: 3px solid var(--brand);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -1691,7 +1857,7 @@ section .statement-line {
 }
 .bulk-preview dd {
   margin: 0.2rem 0 0;
-  font-size: 1.12rem;
+  font-size: var(--text-xl);
   font-weight: 600;
 }
 .bulk-denominations,
@@ -1724,7 +1890,7 @@ section .statement-line {
 }
 .verdict strong {
   display: block;
-  font-size: 17px;
+  font-size: var(--text-heading);
   font-weight: 600;
   line-height: 1.3;
 }
@@ -1820,7 +1986,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   border-radius: var(--radius);
   background: var(--neutral);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .booking-target strong {
   color: var(--ink);
@@ -1865,12 +2031,12 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   display: block;
 }
 .quick-record strong {
-  font-size: 15px;
+  font-size: var(--text-base);
   font-weight: 600;
 }
 .quick-record small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .booking-source,
@@ -1906,7 +2072,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   display: block;
   margin-top: 3px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .booking-documents {
@@ -1972,7 +2138,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   align-items: center;
   gap: 8px;
   margin: 18px 0 10px;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .doc-step:first-child {
@@ -1986,7 +2152,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   border-radius: 50%;
   background: var(--ink);
   color: var(--surface);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .doc-group {
   min-width: 0;
@@ -1998,7 +2164,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .doc-template-list .group {
   padding: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2032,7 +2198,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 }
 .doc-tile strong {
   display: block;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 600;
   line-height: 1.25;
   /* German page, German hyphenation; a word breaks without a hyphen only
@@ -2043,7 +2209,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .doc-tile small {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .doc-tile:hover {
   border-color: var(--ink);
@@ -2074,14 +2240,14 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .doc-checks legend {
   margin-bottom: 4px;
   padding: 0;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .doc-checks label {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 400;
 }
 .doc-checks input {
@@ -2107,7 +2273,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .form-legend {
   margin: 0 0 8px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .doc-blocked,
 .doc-note {
@@ -2121,7 +2287,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .doc-hint {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .doc-confirm,
 .doc-issued {
@@ -2163,7 +2329,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 }
 .doc-preview-head span {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 #proof-sheet[aria-busy="true"] > * {
   visibility: hidden;
@@ -2181,7 +2347,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   width: 100%;
   height: min(calc((100cqw - 18px) * var(--sheet-ratio, 1.47) + 2px), 70vh, 760px);
   border: 1px solid var(--line);
-  background: white;
+  background: var(--print-paper);
 }
 #proof-note {
   margin: 0;
@@ -2199,7 +2365,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .originals td small {
   display: block;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
 }
 .originals tr[hidden] {
@@ -2266,7 +2432,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   padding: 10px 12px;
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
 }
 .doc-upload small {
@@ -2285,7 +2451,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 500;
   cursor: pointer;
 }
@@ -2298,7 +2464,7 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   min-height: 32px;
   margin-top: -6px;
   padding: 3px 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 @container (max-width: 1040px) {
   .doc-editor-grid {
@@ -2359,10 +2525,10 @@ dialog.entry-modal {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 16px 48px rgb(32 36 43 / 30%);
+  box-shadow: var(--shadow-dialog);
 }
 dialog.entry-modal::backdrop {
-  background: rgb(32 36 43 / 45%);
+  background: var(--scrim);
 }
 /* Booking details open beside the journal, as in the design preview. */
 dialog.entry-modal.detail-drawer {
@@ -2372,7 +2538,7 @@ dialog.entry-modal.detail-drawer {
   margin: 0 0 0 auto;
   border-width: 0 0 0 1px;
   border-radius: 0;
-  box-shadow: -8px 0 28px rgb(32 36 43 / 22%);
+  box-shadow: var(--shadow-drawer);
 }
 body:has(dialog[open]) {
   overflow: hidden;
@@ -2465,7 +2631,7 @@ dialog.entry-modal > #record {
   border-bottom: 1px solid var(--line);
 }
 .record-editor > .panel-head h2 {
-  font-size: 18px;
+  font-size: var(--text-xl);
 }
 .record-editor .form {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2529,11 +2695,12 @@ body.auth-screen {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 12px 36px rgb(24 30 38 / 8%);
+  box-shadow: var(--shadow-card);
 }
-/* The picture behind the sign-in card: the built-in line drawing until the
-   server names the one an administrator chose (admin-appearance.js). Phones
-   leave it out, the card fills their screen. */
+/* The picture behind the sign-in card. /api/appearance/style, linked in the
+   page's head, names the one an administrator chose before the first paint;
+   the line drawing here only applies when that stylesheet could not be read.
+   Phones leave it out, the card fills their screen. */
 body.auth-screen::before {
   content: "";
   position: fixed;
@@ -2546,10 +2713,10 @@ body.auth-screen::before {
   background-image: var(--backdrop-dark, url("/backdrops/linie-dark.webp"));
 }
 body.auth-screen .auth-card {
-  box-shadow: 0 18px 48px rgb(16 20 26 / 16%);
+  box-shadow: var(--shadow-sign-in);
 }
 :root[data-theme="dark"] body.auth-screen .auth-card {
-  box-shadow: 0 18px 48px rgb(0 0 0 / 45%);
+  box-shadow: var(--shadow-sign-in-dark);
 }
 /* Only a phone's screen is too small for it; a narrow window on a computer keeps it. */
 @media (max-width: 520px), (max-height: 500px) and (pointer: coarse), print {
@@ -2589,7 +2756,7 @@ body.auth-screen .auth-card {
 .auth-body input {
   width: 100%;
   min-height: 46px;
-  font-size: 16px;
+  font-size: var(--text-lg);
 }
 .auth-body .actions button {
   width: 100%;
@@ -2623,21 +2790,177 @@ body.auth-screen .auth-card {
   padding: 0;
 }
 
+/* ---------- Cashbook chart ----------
+   Bars take their size from SVG attributes and their colour from these
+   classes: the page allows no inline styles. */
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.trend-legend li::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+.trend-legend .trend-in::before {
+  background: var(--ok);
+}
+.trend-legend .trend-out::before {
+  background: var(--red);
+}
+.trend rect.trend-in {
+  fill: var(--ok);
+}
+.trend rect.trend-out {
+  fill: var(--red);
+}
+.trend rect.trend-axis {
+  fill: var(--line-strong);
+}
+.trend-months {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trend-months li {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.3;
+}
+.trend-months svg {
+  display: block;
+  width: 100%;
+  height: 120px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.trend-events {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trend-events li {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-md);
+}
+.trend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trend-events svg {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+.trend-events strong {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 600px) {
+  .trend-events li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .trend-events svg {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+/* ---------- Overdue invoices ---------- */
+.overdue-list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.overdue-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-md);
+}
+.overdue-list li:first-child {
+  border-top: 0;
+}
+.overdue-who {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.overdue-what {
+  color: var(--muted);
+}
+.overdue-list strong {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+@media (max-width: 600px) {
+  .overdue-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .overdue-what {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .overdue-list button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ---------- Narrow screens ---------- */
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   body {
     display: block;
-    font-size: 15px;
+    font-size: var(--text-base);
   }
   button,
-  nav button {
+  nav :is(button, a) {
     min-height: 44px;
   }
   input,
   select,
   textarea {
     min-height: 44px;
-    font-size: 16px;
+    font-size: var(--text-lg);
   }
   /* The brand bar of the preview: anthracite with the red, yellow and white line. */
   .topbar {
@@ -2649,11 +2972,11 @@ body.auth-screen .auth-card {
     padding: 6px 12px 9px;
     border-bottom: 0;
     background: var(--nav) var(--stripe) left bottom / 100% 3px no-repeat;
-    color: #f7f7f1;
+    color: var(--nav-title);
   }
   /* The page's focus colour is too dark on the anthracite bar; the navigation's lighter one reads there. */
   .topbar :is(button, a, summary):focus-visible {
-    outline-color: #9cc2ff;
+    outline-color: var(--nav-focus);
   }
   .auth-screen .topbar :is(button, a, summary):focus-visible {
     outline-color: var(--focus);
@@ -2665,11 +2988,11 @@ body.auth-screen .auth-card {
   .topbar #crumb {
     min-width: 0;
     overflow-wrap: anywhere;
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   .topbar #connection {
     color: var(--nav-muted);
-    font-size: 11.5px;
+    font-size: var(--text-xs);
   }
   .topbar #connection:has(.connection-queue) {
     display: block;
@@ -2694,8 +3017,8 @@ body.auth-screen .auth-card {
   }
   #language-mode:hover,
   #theme-mode:hover {
-    background: #414852;
-    color: #fff;
+    background: var(--nav-hover);
+    color: var(--nav-strong);
   }
   .auth-screen #language-mode,
   .auth-screen #theme-mode {
@@ -2725,7 +3048,7 @@ body.auth-screen .auth-card {
     display: contents;
   }
   /* A longer label takes more of the width; none wraps. */
-  #tabbar button {
+  #tabbar :is(button, a) {
     flex: 1 1 auto;
     min-width: 0;
     min-height: 54px;
@@ -2737,23 +3060,23 @@ body.auth-screen .auth-card {
     border-radius: var(--radius);
     background: transparent;
     color: var(--nav-muted);
-    font-size: 11px;
+    font-size: var(--text-2xs);
     font-weight: 600;
     line-height: 1.15;
     text-align: center;
   }
-  #tabbar button > span:last-child {
+  #tabbar :is(button, a) > span:last-child {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  #tabbar button:hover {
+  #tabbar :is(button, a):hover {
     background: transparent;
     color: var(--nav-ink);
   }
-  #tabbar button:focus-visible {
-    outline-color: #9cc2ff;
+  #tabbar :is(button, a):focus-visible {
+    outline-color: var(--nav-focus);
   }
   .tab-icon {
     display: grid;
@@ -2766,11 +3089,11 @@ body.auth-screen .auth-card {
     width: 22px;
     height: 22px;
   }
-  #tabbar :is(button[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) {
-    color: #fff;
+  #tabbar :is(button[aria-current="page"], a[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) {
+    color: var(--nav-strong);
   }
-  #tabbar :is(button[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) .tab-icon {
-    background: #4a242b;
+  #tabbar :is(button[aria-current="page"], a[aria-current="page"], #menu-toggle[aria-expanded="true"], #menu-toggle.tab-elsewhere) .tab-icon {
+    background: var(--nav-current);
     color: var(--yellow);
   }
   /* Record stands out of the bar in the middle. */
@@ -2785,8 +3108,8 @@ body.auth-screen .auth-card {
     border: 4px solid var(--bg);
     border-radius: 50%;
     background: var(--brand);
-    color: #fff;
-    box-shadow: 0 6px 16px rgb(0 0 0 / 35%);
+    color: var(--on-brand);
+    box-shadow: var(--shadow-record);
   }
   .tab-record:hover .tab-icon {
     background: var(--brand-hover);
@@ -2812,7 +3135,7 @@ body.auth-screen .auth-card {
     border: 1px solid var(--nav-line);
     border-bottom: 0;
     border-radius: 16px 16px 0 0;
-    box-shadow: 0 -12px 32px rgb(0 0 0 / 40%);
+    box-shadow: var(--shadow-sheet);
   }
   .menu-open aside {
     display: flex;
@@ -2822,10 +3145,10 @@ body.auth-screen .auth-card {
     position: fixed;
     z-index: 5;
     inset: 0;
-    background: rgb(8 10 14 / 55%);
+    background: var(--scrim-sheet);
   }
   aside :is(.brand-home, .stripe),
-  aside nav > button:is([data-page="Übersicht"], [data-page="Journal"], [data-page="Veranstaltungen"]) {
+  aside nav > :is(button, a):is([data-page="Übersicht"], [data-page="Journal"], [data-page="Veranstaltungen"]) {
     display: none;
   }
   aside nav {
@@ -2840,7 +3163,7 @@ body.auth-screen .auth-card {
   aside nav > .nav-group {
     margin: 0;
   }
-  aside nav > button {
+  aside nav > :is(button, a) {
     flex-direction: column;
     justify-content: center;
     gap: 6px;
@@ -2849,11 +3172,11 @@ body.auth-screen .auth-card {
     border: 1px solid var(--nav-line);
     background: var(--nav-raised);
     color: var(--nav-ink);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     text-align: center;
     overflow-wrap: anywhere;
   }
-  aside nav > button[aria-current="page"] {
+  aside nav > :is(button, a)[aria-current="page"] {
     box-shadow: inset 0 -3px 0 var(--yellow);
   }
   aside .nav-tail {
@@ -2906,7 +3229,7 @@ body.auth-screen .auth-card {
   #prepare .form {
     grid-template-columns: 1fr;
   }
-  .tabs button {
+  .tabs :is(button, a) {
     padding: 6px 9px;
   }
   /* A table wider than the screen shows a shadow at the edge it continues
@@ -2972,7 +3295,7 @@ body.auth-screen .auth-card {
     border-left: 1px solid var(--line);
   }
   .sums dd {
-    font-size: 15px;
+    font-size: var(--text-base);
   }
   .ledger-list .mobile-kind {
     display: block;
@@ -3000,7 +3323,7 @@ body.auth-screen .auth-card {
 
   .pieces input {
     min-height: 48px;
-    font-size: 18px;
+    font-size: var(--text-xl);
   }
   dialog.entry-modal:not(.detail-drawer) {
     width: 100%;
@@ -3133,13 +3456,13 @@ body.auth-screen .auth-card {
   .entry-list td:nth-child(1) {
     grid-area: date;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
   .entry-list td:nth-child(2) {
     grid-area: kind;
     text-align: end;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
   .entry-list td:nth-child(3) {
     grid-area: name;
@@ -3189,7 +3512,7 @@ body.auth-screen .auth-card {
   .originals td:nth-child(2) {
     grid-area: date;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--text-sm);
     text-align: end;
   }
   .originals td:nth-child(3) {
@@ -3199,7 +3522,7 @@ body.auth-screen .auth-card {
   .originals td:nth-child(4) {
     grid-area: recipient;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
   .originals td:nth-child(5) {
     grid-area: amount;
@@ -3218,7 +3541,7 @@ body.auth-screen .auth-card {
   .contact-list td:nth-child(1) {
     grid-area: name;
     color: var(--ink);
-    font-size: 15px;
+    font-size: var(--text-base);
     font-weight: 600;
   }
   .contact-list td:nth-child(2) {
@@ -3246,7 +3569,7 @@ body.auth-screen .auth-card {
   .contact-list td[data-label]::before {
     content: attr(data-label);
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
   /* The date heading stays visible, as the journal's only sort control, and
      scrolls with the rows. It anchors the other headings, hidden, inside the
@@ -3301,7 +3624,7 @@ body.auth-screen .auth-card {
     grid-area: method;
     text-align: end;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--text-sm);
     font-weight: 400;
   }
   .journal td:nth-child(2) {
@@ -3309,7 +3632,7 @@ body.auth-screen .auth-card {
   }
   .journal td:is(:nth-child(5), :nth-child(6)) {
     grid-area: amount;
-    font-size: 16px;
+    font-size: var(--text-lg);
     font-weight: 600;
   }
   .journal td:is(:nth-child(4), :nth-child(5), :nth-child(6)):empty {
@@ -3343,7 +3666,7 @@ body.auth-screen .auth-card {
   }
   :is(.wallet-table, .recon) th[scope="row"] {
     grid-column: 1 / -1;
-    font-size: 15px;
+    font-size: var(--text-base);
     font-weight: 600;
   }
   :is(.wallet-table, .recon) td.num {
@@ -3357,7 +3680,7 @@ body.auth-screen .auth-card {
   :is(.wallet-table, .recon) td[data-label]::before {
     content: attr(data-label);
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: var(--text-sm);
     font-weight: 400;
   }
   .wallet-table tr:has(.total-row),
@@ -3368,7 +3691,7 @@ body.auth-screen .auth-card {
     padding-top: 0;
   }
   .wallet-table tr:has(.group-row) th[scope="row"] {
-    font-size: 12.5px;
+    font-size: var(--text-sm);
   }
 }
 /* The narrowest phones: the bar keeps its room for the trail and the controls. */
@@ -3377,7 +3700,7 @@ body.auth-screen .auth-card {
     display: none;
   }
   /* The narrowest phones keep every label of the quick navigation whole. */
-  #tabbar button {
+  #tabbar :is(button, a) {
     font-size: 10px;
   }
   .tab-icon {
@@ -3419,7 +3742,7 @@ body.auth-screen .auth-card {
   dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
     flex: 1 1 auto;
   }
-  #tabbar button {
+  #tabbar :is(button, a) {
     flex: 1 1 0;
     padding: 0;
   }
@@ -3505,7 +3828,7 @@ body.auth-screen .auth-card {
   border-radius: var(--radius);
   background: var(--neutral);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -3557,7 +3880,7 @@ body.auth-screen .auth-card {
   padding: 0.6rem 1rem;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
-  background: light-dark(#fff4d6, #4a3b12);
+  background: var(--highlight);
 }
 body > .session-warning {
   position: fixed;
@@ -3594,7 +3917,7 @@ dialog > .session-warning,
     margin-bottom: 8px;
   }
   .record-editor > .panel-head h2 {
-    font-size: 16px;
+    font-size: var(--text-lg);
   }
   .entry-modal .booking-target {
     display: block;
@@ -3626,7 +3949,7 @@ dialog > .session-warning,
 .line-editor td {
   padding: 3px 4px;
   text-align: left;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .line-editor td:first-child {
   width: 5em;
@@ -3650,4 +3973,205 @@ dialog > .session-warning,
 /* The account reconciliation shows eight columns of figures. */
 dialog.entry-modal.wide-dialog {
   width: min(72rem, calc(100% - 2rem));
+}
+
+/* ---------- Printing ---------- */
+/* A list, a settlement or the contact list printed from the browser: the page
+   alone, black on white, tables over the full width with their header on
+   every page. Formal documents come as PDFs. */
+@media print {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+  body {
+    display: block;
+    background: var(--print-paper);
+    color: var(--print-ink);
+  }
+  #sidebar,
+  #tabbar,
+  .topbar,
+  .workspace-line,
+  .skip,
+  #release-check,
+  #backup-check,
+  #confirmation,
+  #notice,
+  .filter-box,
+  .chips li:has([data-clear-filter="*"]),
+  .actions:not(.journal-more),
+  .journal-more button,
+  .page-head button,
+  .phone-actions {
+    display: none !important;
+  }
+  .work-area {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+  /* The active filters and the note on rows not listed print as text. */
+  .chip {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: none !important;
+    color: inherit;
+  }
+  .chip svg {
+    display: none;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr,
+  li {
+    break-inside: avoid;
+  }
+  th,
+  td {
+    background: var(--print-paper) !important;
+    color: var(--print-ink);
+    border-color: var(--print-line);
+  }
+  /* A booking's text opens its details on screen; on paper it is the text. */
+  table button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+  }
+  a {
+    color: var(--print-ink);
+    text-decoration: none;
+  }
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+}
+
+/* ---------- Search everywhere and keyboard shortcuts ---------- */
+kbd {
+  padding: 2px 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font: 500 var(--text-xs)/1 var(--font);
+  white-space: nowrap;
+  opacity: 0.8;
+}
+nav .nav-search {
+  margin-bottom: 12px;
+  border-color: var(--nav-line);
+}
+nav .nav-search kbd {
+  margin-left: auto;
+}
+/* A phone has no keyboard to press it with. */
+@media (pointer: coarse) {
+  nav .nav-search kbd {
+    display: none;
+  }
+}
+.search-dialog .search-summary {
+  min-height: 1.45em;
+  margin: 10px 0 8px;
+  color: var(--muted);
+}
+.search-dialog .search-hits {
+  display: grid;
+  gap: 6px;
+  max-height: min(55vh, 520px);
+  margin: 0 0 12px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.search-hit {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  text-align: left;
+}
+.search-hit:hover {
+  background: var(--soft);
+  border-color: var(--muted);
+}
+.search-hit .hit-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.search-hit :is(.hit-meta, .hit-place) {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.shortcut-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 14px;
+  align-items: baseline;
+  margin: 0 0 14px;
+}
+.shortcut-list dd {
+  margin: 0;
+}
+/* Bank statement import: a CSV's columns, and the lines matched to bookings entered. */
+.bank-columns {
+  margin: 12px 0;
+}
+.bank-matches select {
+  min-width: 12em;
+  max-width: 100%;
+}
+/* On a phone each line is a card: its figures in two columns, its text and
+   the choice of booking across the full width. */
+@media (max-width: 600px) {
+  .bank-matches thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bank-matches tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, auto));
+    justify-content: start;
+    gap: 6px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .bank-matches tr > * {
+    padding: 0;
+    border: 0;
+  }
+  .bank-matches td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .bank-matches :is(.match-text, .match-booking) {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+  .bank-matches select {
+    width: 100%;
+    min-width: 0;
+  }
 }

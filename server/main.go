@@ -4,18 +4,21 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +57,64 @@ type problem struct {
 func (p problem) Error() string { return p.message }
 func fail(s string) error       { return problem{422, s} }
 
+// fieldProblem is a refusal that names the request field it concerns and a
+// stable code, so the interface can mark that field whatever the wording.
+// errors.As still finds the problem inside.
+type fieldProblem struct {
+	problem
+	field, key string
+}
+
+func (f fieldProblem) Unwrap() error { return f.problem }
+
+// failField refuses a value of one field: field is its JSON name, key a code
+// such as "amount_invalid".
+func failField(field, key, message string) error {
+	return fieldProblem{problem{422, message}, field, key}
+}
+
+// acceptsJSON reports whether the Accept header names application/json with
+// a quality above zero and at most one; "application/json;q=0" rules JSON out,
+// as does a quality that is no number, such as NaN.
+func acceptsJSON(r *http.Request) bool {
+	for _, part := range strings.Split(strings.Join(r.Header.Values("Accept"), ","), ",") {
+		media, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || media != "application/json" {
+			continue
+		}
+		if q, ok := params["q"]; ok {
+			if quality, err := strconv.ParseFloat(q, 64); err != nil || !(quality > 0 && quality <= 1) {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// A client that accepts JSON gets a refusal as {"message", "code", "field"};
+// any other gets the message as plain text, as before.
+func writeProblem(w http.ResponseWriter, r *http.Request, p problem, err error) {
+	if !acceptsJSON(r) {
+		http.Error(w, p.message, p.code)
+		return
+	}
+	answer := struct {
+		Message string `json:"message"`
+		Code    string `json:"code,omitempty"`
+		Field   string `json:"field,omitempty"`
+	}{Message: p.message}
+	var named fieldProblem
+	if errors.As(err, &named) {
+		answer.Code, answer.Field = named.key, named.field
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(p.code)
+	if json.NewEncoder(w).Encode(answer) != nil {
+		failedRequests.Add(1)
+	}
+}
+
 var onlineSaveErrors atomic.Uint64
 var rejectedSync atomic.Uint64
 var failedRequests atomic.Uint64
@@ -79,15 +140,18 @@ func route(fn endpoint) http.HandlerFunc {
 					p = problem{500, "The database operation failed."}
 					// The pattern is the route as registered, never the URL or its
 					// query; the ID in the answer finds this line in the log.
-					requestID := uuid()
-					w.Header().Set("X-Request-ID", requestID)
-					log.Printf("request failed route=%q id=%s class=%T", r.Pattern, requestID, err) // #nosec G706 -- r.Pattern is the pattern the route was registered with, never request data, and %q quotes it.
+					id := requestID(r.Context())
+					if id == "" {
+						id = uuid()
+						w.Header().Set("X-Request-ID", id)
+					}
+					slog.Error("request failed", "route", r.Pattern, "id", id, "class", fmt.Sprintf("%T", err)) // #nosec G706 -- r.Pattern is the pattern the route was registered with, never request data.
 				}
 			}
 			if r.Method == http.MethodPost && r.URL.Path == "/api/online" && p.code >= 500 {
 				onlineSaveErrors.Add(1)
 			}
-			http.Error(w, p.message, p.code)
+			writeProblem(w, r, p, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -446,75 +510,6 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return e, err
 	})
 }
-func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	name, role, err := a.auth(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	var in struct {
-		Event, Name  string
-		Donor        bool
-		DigitalCount *int64
-	}
-	if err = read(r, &in); err != nil {
-		return nil, err
-	}
-	capacity := int64(1000)
-	if in.DigitalCount != nil {
-		capacity = *in.DigitalCount
-	}
-	if capacity < 0 || capacity > 1000 {
-		return nil, fail("Select between 0 and 1000 digital numbers.")
-	}
-	if len(in.Name) < 1 || len(in.Name) > 100 {
-		return nil, fail("Enter a device name.")
-	}
-	tx, err := a.db.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	if err = setAuditActor(ctx, tx, name); err != nil {
-		return nil, err
-	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
-		return nil, err
-	}
-	if role, err = lockedRole(ctx, tx, name); err != nil {
-		return nil, err
-	}
-	var e event
-	err = tx.QueryRow(ctx, "SELECT id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,'') FROM events WHERE id=$1 AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event WHERE event=$1 AND username=$3)) FOR UPDATE", in.Event, role, name).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
-	if err != nil || e.Closed {
-		return nil, problem{403, "The event is locked or has not been assigned to you."}
-	}
-	if in.Donor && !keepsBooks(role) {
-		return nil, problem{403, "Write access is required for reporting data."}
-	}
-	id, token := uuid(), secret()
-	var block int64
-	expiry := time.Now().UTC().Add(72 * time.Hour)
-	err = tx.QueryRow(ctx, "INSERT INTO devices(id,username,event,name,secret,expires,donor_access,digital_count) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING block", id, name, e.ID, in.Name, hash(token), expiry, in.Donor, capacity).Scan(&block)
-	if err != nil {
-		return nil, err
-	}
-	if err = audit(ctx, tx, e.ID, name, "Gerät vorbereitet", id); err != nil {
-		return nil, err
-	}
-	return map[string]any{"device": id, "user": name, "role": role, "event": e, "token": token, "first": block * 1000, "limit": block*1000 + capacity - 1, "paperLimit": block*1000 + 999, "expires": expiry, "donorAccess": in.Donor}, tx.Commit(ctx)
-}
-
-// lockedRole reads the account's role again once the caller holds the
-// installation lock. Account changes take that lock exclusively, so a role
-// change or deactivation committed while the request waited applies to it.
-func lockedRole(ctx context.Context, tx pgx.Tx, name string) (string, error) {
-	var role string
-	err := tx.QueryRow(ctx, "SELECT role FROM users WHERE name=$1 AND active AND NOT password_change_required", name).Scan(&role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", problem{401, "Sign-in failed."}
-	}
-	return role, err
-}
 func audit(ctx context.Context, tx pgx.Tx, event, user, act, subject string) error {
 	_, err := tx.Exec(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1,$2,$3,$4)", event, user, act, subject)
 	return err
@@ -538,26 +533,7 @@ func lock(ctx context.Context, tx pgx.Tx, r *http.Request) (device, error) {
 	if !offlineEnabled() {
 		return d, problem{403, "Offline entry is disabled."}
 	}
-	var digest []byte
-	id, token, ok := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
-	if !ok {
-		return d, problem{401, "Device authorization is required."}
-	}
-	// Lock event before any reads of operations, balances or other device seals.
-	err := tx.QueryRow(ctx, "SELECT e.id::text FROM events e JOIN devices d ON d.event=e.id WHERE d.id=$1 FOR UPDATE OF e", id).Scan(&d.Event)
-	if err != nil {
-		return d, problem{403, "Unknown device."}
-	}
-	err = tx.QueryRow(ctx, "SELECT d.id::text,d.username,u.role,d.block,d.last_seq,d.sealed,e.closed,e.accounts,d.secret,d.donor_access,d.incident_state,d.digital_count FROM devices d JOIN users u ON u.name=d.username JOIN events e ON e.id=d.event WHERE d.id=$1 AND NOT d.online_actor AND u.active AND NOT u.password_change_required AND d.expires>now() AND (u.role IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event g WHERE g.username=u.name AND g.event=e.id))", id).Scan(&d.ID, &d.User, &d.Role, &d.Block, &d.Last, &d.Sealed, &d.Closed, &d.Accounts, &digest, &d.Donor, &d.IncidentState, &d.DigitalCount)
-	if err != nil || subtle.ConstantTimeCompare(digest, hash(token)) != 1 {
-		return d, problem{403, "The device authorization expired or was revoked."}
-	}
-	d.Donor = d.Donor && keepsBooks(d.Role)
-	if d.IncidentState == "missing" || d.IncidentState == "incomplete" || (d.IncidentState == "returning" && r.URL.Path != "/api/sync") {
-		return d, problem{403, "An incident is open for this device. Ask an administrator to confirm its return."}
-	}
-	_, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", d.ID)
-	return d, err
+	return lockDevice(ctx, tx, r)
 }
 func date(s string) bool {
 	_, err := time.Parse("2006-01-02", s)
@@ -706,6 +682,7 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 	return tx.Commit(ctx)
 }
 func main() {
+	useJSONLogs()
 	if len(os.Args) > 1 && os.Args[1] == "operator-backup" {
 		if err := runOperatorBackup(os.Args[2:]); err != nil {
 			log.Fatal(err)
@@ -742,6 +719,9 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	}
+	if err = checkSettings(os.Getenv, false); err != nil {
+		log.Fatal(err)
 	}
 	if err = db.Ping(ctx); err != nil {
 		log.Fatal("Datenbank nicht bereit")
@@ -801,6 +781,8 @@ func main() {
 	mux.HandleFunc("GET /api/session", route(a.sessionState))
 	mux.HandleFunc("POST /api/session", route(a.sessionState))
 	mux.HandleFunc("GET /api/events", route(a.events))
+	mux.HandleFunc("POST /api/search", route(a.search))
+	mux.HandleFunc("GET /api/events/previous", route(a.previousEvent))
 	mux.HandleFunc("GET /api/years", route(a.years))
 	mux.HandleFunc("POST /api/years", route(a.years))
 	mux.HandleFunc("POST /api/years/edit", route(a.editYear))
@@ -827,7 +809,6 @@ func main() {
 	mux.HandleFunc("POST /api/events/entries", route(a.changeEventEntry))
 	a.registerCapture(mux)
 	mux.HandleFunc("POST /api/access", route(a.access))
-	mux.HandleFunc("POST /api/users", route(a.user))
 	mux.HandleFunc("GET /health", route(func(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 		return "bereit", db.Ping(ctx)
 	}))
@@ -837,18 +818,7 @@ func main() {
 	}
 	mux.Handle("GET /", web)
 	protected := http.NewCrossOriginProtection().Handler(mux)
-	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		// No page uses these devices; passkeys and sharing stay allowed.
-		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		if r.URL.Path == "/word-renderer.html" {
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src 'self' about:; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
-		}
-		protected.ServeHTTP(w, r)
-	})}
+	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: observe(frontDoor(protected))}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go a.maintainSessions(stopping)
@@ -888,4 +858,26 @@ func main() {
 		log.Fatal(err)
 	}
 	<-drained
+}
+
+// frontDoor sets the headers every answer carries. Every API answer, also a
+// refusal, a proxied backup or a download, names the release the server runs,
+// so a page served from an older copy learns of the update from whichever
+// answer comes. The name is percent-encoded: a header is read as Latin-1.
+func frontDoor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		// No page uses these devices; passkeys and sharing stay allowed.
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if r.URL.Path == "/word-renderer.html" {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src 'self' about:; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("X-Bonfire-Release", url.PathEscape(release()))
+		}
+		next.ServeHTTP(w, r)
+	})
 }

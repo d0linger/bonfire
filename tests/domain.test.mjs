@@ -10,9 +10,10 @@ import {
   cashAfterCount,
   pooledRevenue,
   summary,
+  monthCount, monthlySummary,
   journalMatches,
 } from "../web/domain.js";
-import { walletTable } from "../web/workplace.js";
+import { overview, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -304,4 +305,107 @@ test("a zero reached by subtraction prints without a sign", async () => {
   const { eur } = await import("../web/domain.js");
   assert.equal(eur(-0), eur(0));
   assert.ok(!eur(-0).startsWith("-"));
+});
+
+test("the cashbook's monthly chart adds up to its income and expense tiles", () => {
+  const r = (Kind, Amount, Date) => ({ ID: Kind + Date, Kind, Revision: 1, Data: { Amount, Date, Label: "Synthetic " + Kind } });
+  const rows = [
+    r("account", 50000, "2026-10-01"),
+    r("income", 12000, "2026-10-04"),
+    r("expense", 3000, "2026-11-12"),
+    r("refund", 500, "2027-01-03"),
+    r("donation", 2500, "2027-01-20"),
+    r("outlay", 700, "2027-02-02"),
+    r("fee", 150, "2027-02-02"),
+    r("payment", 900, "2027-10-02"),
+  ];
+  const ledger0 = { ID: "c", Name: "Cashbook", General: true };
+  const months = monthlySummary(rows, "2026-10-01", "2027-09-30");
+  // Twelve months of the fiscal year and the month of the booking after it.
+  assert.deepEqual(months.map((m) => m.month).slice(0, 2), ["2026-10", "2026-11"]);
+  assert.equal(months.length, 13);
+  const tiles = summary(rows);
+  assert.equal(months.reduce((n, m) => n + m.receipts, 0), tiles.receipts);
+  assert.equal(months.reduce((n, m) => n + m.paid, 0), tiles.paid);
+  assert.deepEqual(months.find((m) => m.month === "2027-01"), { month: "2027-01", receipts: 2000, paid: 0 });
+  // A range of many years lists each of its months, booked or not.
+  const long = monthlySummary([], "2015-01-01", "2026-12-31").map((m) => m.month);
+  assert.deepEqual([long.length, long[0], long.at(-1)], [144, "2015-01", "2026-12"]);
+  assert.deepEqual(monthlySummary([], "2026-13-01", "2027-01-31"), []);
+  // Thirteen years are drawn month by month; a range of thousands of years
+  // is measured before its months are counted, and not drawn.
+  assert.deepEqual(
+    [monthCount("2015-01-01", "2027-12-31"), monthCount("0001-01-01", "9999-12-31"), monthCount("2026-13-01", "2027-01-31"), monthCount("2027-02-01", "2027-01-31")],
+    [156, 119988, 0, 0],
+  );
+  const decade = { ...ledger0, Starts: "2015-01-01", Ends: "2027-12-31" };
+  assert.equal([...overview(decade, rows, 0, 0, true, false, "Admin", "", true, false, { events: [decade] }).matchAll(/<tr><th scope="row">/g)].length, 156);
+  const ages = { ...ledger0, Starts: "0001-01-01", Ends: "9999-12-31" };
+  assert.doesNotMatch(overview(ages, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ages] }), /trend-months/);
+
+  // The overview's table for screen readers carries the same months and sums.
+  const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2026-10-01", Ends: "2027-09-30" };
+  const fair = { ID: "f", Name: "Fair", General: false, Starts: "2027-05-01", ReceiptsCents: 9000, PaidCents: 2000, OutstandingCents: 500 };
+  const html = overview(ledger, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
+  const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
+  const table = [...html.matchAll(/<tr><th scope="row">.*?<\/th><td>(.*?)<\/td><td>(.*?)<\/td><\/tr>/g)];
+  assert.equal(table.length, 13);
+  assert.equal(table.reduce((n, m) => n + money(m[1]), 0), tiles.receipts);
+  assert.equal(table.reduce((n, m) => n + money(m[2]), 0), tiles.paid);
+  // Each event's result as the event list counts it; the cashbook is no event.
+  assert.match(html, /<span class="trend-name">.*Fair.*<\/span>.*€\s65,00/);
+  assert.doesNotMatch(html, /trend-name">[^<]*Cashbook/);
+  // An event's own overview and an empty cashbook draw no chart.
+  assert.doesNotMatch(overview(fair, rows, 0, 0, true, true, "Admin", "", true), /class="trend"/);
+  assert.doesNotMatch(overview(ledger, [rows[0]], 0, 0, true, false, "Admin", "", true), /class="trend"/);
+  // A cashbook without bookings of its own still lists the events' results.
+  // With none to list, their place stays, hidden, for the results loaded later.
+  const quiet = overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
+  assert.doesNotMatch(quiet, /trend-months/);
+  assert.match(quiet, /<section class="trend trend-alone" aria-labelledby="trend-events"><div class="trend-results"><h3 id="trend-events">/);
+  assert.match(quiet, /<span class="trend-name">.*Fair.*<\/span>.*€\s65,00/);
+  assert.match(
+    overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger] }),
+    /<section class="trend trend-alone" aria-labelledby="trend-events" hidden><div class="trend-results"><\/div><\/section>/,
+  );
+  // Income below zero hangs below a zero line instead of looking like no income.
+  const refunded = [r("income", 3000, "2027-03-01"), r("refund", 1000, "2027-04-01")];
+  const signed = overview(ledger, refunded, 0, 0, true, false, "Admin", "", true, false, { events: [ledger] });
+  const bars = [...signed.matchAll(/<rect class="trend-in" x="1" y="(\d+)" width="8" height="(\d+)">/g)].map((m) => m.slice(1).map(Number));
+  const [march, april] = [bars[5], bars[6]];
+  assert.deepEqual(march, [0, 75]);
+  assert.deepEqual(april, [75, 25]);
+  assert.match(signed, /<rect class="trend-axis" x="0" y="74.5" width="20" height="1">/);
+  assert.doesNotMatch(html, /trend-axis" x="0"/);
+});
+
+test("the overdue invoices count every payment, also one after the chosen reporting period", () => {
+  const at = (ID, Kind, Date, Data = {}) => ({ ID, Kind, Data: { Date, ...Data } });
+  const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2042-01-01", Ends: "2042-12-31" };
+  const rows = [
+    at("january", "period", "2042-01-01", { To: "2042-01-31", Label: "January" }),
+    at("claim", "sponsorship", "2042-01-05", { Amount: 5000, Label: "Practice banner" }),
+    at("invoice", "original", "2042-01-06", { Reference: "claim", Number: 4, Note: JSON.stringify({ context: { "invoice.total_cents": 5000 } }), Fields: {} }),
+    at("paid", "payment", "2042-02-10", { Amount: 5000, Reference: "claim" }),
+  ];
+  const panel = (periodID) => overview(ledger, rows, 0, 0, true, false, "Admin", periodID, true, false, { remindDay: "2042-03-31" });
+  assert.doesNotMatch(panel(""), /class="overdue"/);
+  // January alone does not hold the February payment, and the invoice is still paid.
+  assert.doesNotMatch(panel("january"), /class="overdue"/);
+  // Without the payment it is overdue in both views.
+  const open = rows.slice(0, 3);
+  assert.match(overview(ledger, open, 0, 0, true, false, "Admin", "january", true, false, { remindDay: "2042-03-31" }), /class="overdue"/);
+  // A claim raised since its invoice is listed with the way to correct the
+  // invoice, not to a reminder that could not name what is owed.
+  assert.match(overview(ledger, open, 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" }), /data-doc="reminder"[^>]*>Payment reminder</);
+  const invoiced = { ...open[2], Data: { ...open[2].Data, Note: JSON.stringify({ profile: "invoice_transfer_a4", context: { "invoice.total_cents": 4000 } }) } };
+  const changed = overview(ledger, [open[0], open[1], invoiced], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
+  assert.match(changed, /Amount changed since the invoice/);
+  assert.match(changed, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
+  assert.doesNotMatch(changed, /Payment reminder</);
+  // An invoice whose archive names no amount is corrected first as well.
+  const unnamed = { ...open[2], Data: { ...open[2].Data, Note: "{}" } };
+  const unknown = overview(ledger, [open[0], open[1], unnamed], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
+  assert.match(unknown, /The invoice names no amount/);
+  assert.match(unknown, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
 });

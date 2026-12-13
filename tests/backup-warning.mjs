@@ -1,0 +1,104 @@
+// An administrator sees on the overview, on a computer and on a phone, when a
+// backup or restore test failed or is overdue, and reaches the backup page
+// from there. An account that is not an administrator never reads the status.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chromium } from "./english-browser.mjs";
+import { admin, createUser, onlineClient } from "./local-api.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
+
+const origin = disposableURL(), day = "2854-05-20", call = await onlineClient();
+const year =
+  (await call("years")).find((y) => y.Starts === day) ||
+  (await call("years", { Name: "Backup warning practice", Starts: day, Ends: day }));
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+const writer = "backup-watch-" + randomUUID().slice(0, 8), writerPassword = testPassword() + "-w";
+await createUser(admin, { Name: writer, Password: writerPassword, Role: "Write", Event: ledger.ID });
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+const open = async (viewport, phone, login, password, answer) => {
+  const context = await browser.newContext({ viewport, isMobile: phone, hasTouch: phone });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  const errors = [], reads = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/admin/backup") reads.push(request.url());
+  });
+  if (answer)
+    await page.route("**/api/admin/backup?files=none", (route) =>
+      route.fulfill({ status: answer.status || 200, contentType: "application/json", body: JSON.stringify(answer.body ?? {}) }),
+    );
+  await page.goto(origin);
+  await page.locator("#login [name=user]").fill(login);
+  await page.locator("#login [name=pass]").fill(password);
+  await page.locator("#login button:not([type=button])").click();
+  await page.locator("#fiscal-switch").waitFor({ state: "attached" });
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  return { context, page, errors, reads };
+};
+
+try {
+  for (const [width, height, phone] of [[1360, 900, false], [390, 844, true]]) {
+    // A failed local backup and a restore test two hours late; S3 is off.
+    const failing = {
+      local: { enabled: true, outcome: "failed" },
+      s3: { enabled: false, outcome: "failed" },
+      probe: { enabled: true, outcome: "ok", overdue: 2 * 3600 + 120 },
+    };
+    let { context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), { body: failing });
+    const box = page.locator("#backup-check");
+    await box.waitFor();
+    assert.equal(await box.getAttribute("role"), "status");
+    assert.deepEqual(await box.locator("li").allInnerTexts(), [
+      "Local volume · The last run failed.",
+      "Restore test · Overdue for 2 hours.",
+    ]);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the screen.");
+    await box.getByRole("button", { name: "Open backup", exact: true }).click();
+    await page.locator("article .admin-console").getByRole("heading", { name: "Backup", exact: true, level: 1 }).waitFor();
+    assert.ok(await box.isHidden(), "The warning stays on the backup page.");
+    assert.deepEqual(errors, []);
+    await context.close();
+
+    // On time, and late by less than the alert's 15 minutes: no warning.
+    ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
+      body: { local: { enabled: true, outcome: "ok", overdue: 600 }, probe: { enabled: true, outcome: "ok" } },
+    }));
+    // The warning is busy while it reads the status and done once it has painted the answer.
+    await page.locator('#backup-check[aria-busy="false"]').waitFor({ state: "attached" });
+    assert.ok(await page.locator("#backup-check").isHidden(), "A backup on time raised a warning.");
+    await context.close();
+
+    // A backup service that does not answer is a finding of its own.
+    ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
+      status: 503,
+      body: "unavailable",
+    }));
+    await page.locator("#backup-check li").getByText("The backup service does not answer.", { exact: true }).waitFor();
+    await context.close();
+  }
+
+  // The real status of this installation's worker is read without a warning
+  // about the service itself.
+  const real = await open({ width: 1360, height: 900 }, false, "leitung", testPassword());
+  let { context, page, errors, reads } = real;
+  await page.locator('#backup-check[aria-busy="false"]').waitFor({ state: "attached" });
+  assert.equal(reads.length, 1, "The status was not read exactly once: " + reads.join(", "));
+  assert.equal(await page.locator("#backup-check li").getByText("The backup service does not answer.").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  // A Write account books but has no backups: the status is not read.
+  ({ context, page, errors, reads } = await open({ width: 390, height: 844 }, true, writer, writerPassword));
+  // No read starts, so there is nothing to wait for: the pause shows that none starts late.
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator("#backup-check").getAttribute("aria-busy"), null);
+  assert.deepEqual(reads, []);
+  assert.ok(await page.locator("#backup-check").isHidden());
+  assert.deepEqual(errors, []);
+  await context.close();
+} finally {
+  await browser.close();
+}
+console.log("PASS backup warning on the overview for administrators on a computer and a phone, none on time or for other roles");

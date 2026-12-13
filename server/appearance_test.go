@@ -140,6 +140,19 @@ func TestSignInPictures(t *testing.T) {
 	if got := pictures(); got["light"] != (signInPicture{"linie", "/backdrops/linie-light.webp"}) || got["dark"] != (signInPicture{"linie", "/backdrops/linie-dark.webp"}) {
 		t.Fatalf("Unexpected default: %+v", got)
 	}
+	// The stylesheet in the page's head names the same pictures before the
+	// first paint, and answers "not modified" while they stay the same.
+	style := func(want string) {
+		t.Helper()
+		got := file("/api/appearance/style", nil)
+		if got.Code != 200 || got.Body.String() != want || got.Header().Get("Content-Type") != "text/css; charset=utf-8" || got.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("Stylesheet: %d %q %v", got.Code, got.Body.String(), got.Header())
+		}
+		if again := file("/api/appearance/style", http.Header{"If-None-Match": {got.Header().Get("ETag")}}); again.Code != http.StatusNotModified {
+			t.Fatalf("An unchanged stylesheet is sent again: %d", again.Code)
+		}
+	}
+	style(`:root{--backdrop-light:url("/backdrops/linie-light.webp");--backdrop-dark:url("/backdrops/linie-dark.webp");}` + "\n")
 
 	picture := pngPicture(t, 960, 540)
 	sum := sha256.Sum256(picture)
@@ -148,6 +161,7 @@ func TestSignInPictures(t *testing.T) {
 	if saved["light"] != (signInPicture{"upload", address}) || saved["dark"].Choice != "linie" || pictures()["light"].URL != address {
 		t.Fatalf("Upload not shown: %+v", saved)
 	}
+	style(`:root{--backdrop-light:url("` + address + `");--backdrop-dark:url("/backdrops/linie-dark.webp");}` + "\n")
 	served := file(address, nil)
 	if served.Code != 200 || !bytes.Equal(served.Body.Bytes(), picture) {
 		t.Fatalf("Picture not served: %d", served.Code)
@@ -194,6 +208,7 @@ func TestSignInPictures(t *testing.T) {
 	if f.value("SELECT count(*) FROM sign_in_picture_files") != "0" || file(address, nil).Code != http.StatusNotFound {
 		t.Fatal("A picture no longer in use was kept.")
 	}
+	style(`:root{--backdrop-light:url("/backdrops/flaechig-light.webp");--backdrop-dark:none;}` + "\n")
 
 	refused(appearanceChange{Theme: "blue", Choice: "linie"}, 422)
 	refused(appearanceChange{Theme: "light", Choice: "photo"}, 422)

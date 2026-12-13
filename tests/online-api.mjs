@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { strFromU8, unzipSync } from "fflate";
-import { api, admin, basic } from "./local-api.mjs";
+import { admin, basic, createUser } from "./local-api.mjs";
 
 const base = process.env.BONFIRE_URL;
 if (
@@ -492,7 +492,7 @@ assert.ok(
 );
 const reviewer = "online-" + suffix,
   password = randomUUID();
-await api("users", admin, {
+await createUser(admin, {
   Name: reviewer,
   Password: password,
   Role: "Read",
@@ -506,7 +506,7 @@ const [ledger] = (await call("events?year=" + year.ID, cash)).filter(
 await call("online?event=" + ledger.ID, review, {}, 403);
 assert.equal((await call(path, review, {})).role, "Read");
 const writer = "buchung-" + suffix;
-await api("users", admin, {
+await createUser(admin, {
   Name: writer,
   Password: password,
   Role: "Write",

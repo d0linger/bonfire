@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
-import { api, admin, basic, onlineClient, practiceEvent } from "./local-api.mjs";
+import { admin, basic, onlineClient, practiceEvent, createUser } from "./local-api.mjs";
 const day = "2703-08-03";
 const cashier = await onlineClient();
 const event = await practiceEvent(cashier, "Wallet settlement exercise", day);
 const reviewer = "p-" + randomUUID().slice(0, 12),
   pw = randomUUID();
-await api("users", admin, {
+await createUser(admin, {
   Name: reviewer,
   Password: pw,
   Role: "Read",
@@ -88,11 +88,11 @@ const untilOpening = await entries();
 const opening = request("opening", { Pieces: { 1000: 2, 50: 3 } });
 const readerName = "bulk-reader-" + randomUUID().slice(0, 8);
 const readerPassword = randomUUID();
-await api("users", admin, { Name: readerName, Password: readerPassword, Role: "Read", Event: bulkEvent.ID });
+await createUser(admin, { Name: readerName, Password: readerPassword, Role: "Read", Event: bulkEvent.ID });
 await recordBatch(opening, 403, await onlineClient(basic(readerName, readerPassword)));
 const secondCashier = "bulk-cashier-" + randomUUID().slice(0, 8);
 const secondPassword = randomUUID();
-await api("users", admin, { Name: secondCashier, Password: secondPassword, Role: "Write", Event: bulkEvent.ID });
+await createUser(admin, { Name: secondCashier, Password: secondPassword, Role: "Write", Event: bulkEvent.ID });
 const secondSession = await onlineClient(basic(secondCashier, secondPassword));
 const ledger = (await cashier("events?year=" + event.Year)).find(item => item.General);
 await recordBatch({ ...opening, Event: ledger.ID }, 409);

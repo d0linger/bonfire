@@ -1,8 +1,9 @@
 import { esc } from "./workplace.js";
 
-// The picture behind the sign-in card, one for each theme. The stylesheet
-// shows the built-in line drawing; the server may name another picture or
-// none. The sign-in page is public, and so is the picture.
+// The picture behind the sign-in card, one for each theme. The page's head
+// links /api/appearance/style, in which the server names each theme's picture
+// before the page is first drawn; a save here shows the new one at once. The
+// sign-in page is public, and so is the picture.
 const themes = [
   ["light", "Light mode"],
   ["dark", "Dark mode"],
@@ -29,21 +30,6 @@ function showPicture(theme, picture) {
   document.documentElement.style.setProperty(
     "--backdrop-" + theme,
     typeof url === "string" && address.test(url) ? 'url("' + url + '")' : "none",
-  );
-}
-
-let requested = false;
-export function loadBackdrop(api) {
-  if (requested) return;
-  requested = true;
-  // A theme saved in this page meanwhile keeps the save's newer picture.
-  api("appearance").then(
-    (pictures) => {
-      for (const [theme] of themes) if (!shown[theme]) showPicture(theme, pictures?.[theme]);
-    },
-    () => {
-      requested = false;
-    },
   );
 }
 

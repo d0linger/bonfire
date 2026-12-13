@@ -28,12 +28,12 @@
   margin-bottom: 0.9rem;
 }
 .ap .ap-preview.ap-light {
-  background: #f4f5f7;
-  color: #5c6470;
+  background: var(--preview-light-bg);
+  color: var(--preview-light-ink);
 }
 .ap .ap-preview.ap-dark {
-  background: #171a20;
-  color: #bbc2ce;
+  background: var(--preview-dark-bg);
+  color: var(--preview-dark-ink);
 }
 .ap .ap-preview img {
   width: 100%;

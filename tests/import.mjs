@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { api, admin, auth, basic } from "./local-api.mjs";
+import { api, admin, auth, basic, createUser } from "./local-api.mjs";
 const date = "3334-08-20";
 const file = Buffer.from(
   "Datum;Art;Text;Cent\n" + date + ";income;Fiktiv-" + randomUUID() + ";1000\n",
@@ -41,7 +41,7 @@ await send(a, [excluded], 422);
 await Promise.all([send(a, [archive()]), send(b, [archive()])]);
 const user = "k-" + randomUUID().slice(0, 12),
   pw = randomUUID();
-await api("users", admin, {
+await createUser(admin, {
   Name: user,
   Password: pw,
   // Admin and Write see the source file; a read profile only its reference.

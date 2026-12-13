@@ -3,7 +3,7 @@ import { totp as code } from "./totp.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "./english-browser.mjs";
-import { api, admin, basic } from "./local-api.mjs";
+import { api, admin, basic, createUser } from "./local-api.mjs";
 
 const base = process.env.BONFIRE_URL;
 // How long the page waits for a sign-in's answer (signInWait in web/app.js).
@@ -24,7 +24,7 @@ const year = await yearResponse.json();
 const workspaces = await fetch(base + "/api/events?year=" + year.ID, { headers: { Cookie: cookie } });
 assert.equal(workspaces.status, 200);
 const ledger = (await workspaces.json()).find((e) => e.General);
-await api("users", admin, {
+await createUser(admin, {
   Name: user.toUpperCase(), Password: pw, Role: "Write", Event: ledger.ID,
 });
 const browser = await chromium.launch({
@@ -194,7 +194,7 @@ try {
   // read fails the sign-in, and that session is ended on the server too.
   const plain = "kassa+" + randomUUID().slice(0, 8) + "@example.test";
   const plainPassword = randomUUID();
-  await api("users", admin, { Name: plain, Password: plainPassword, Role: "Write", Event: ledger.ID });
+  await createUser(admin, { Name: plain, Password: plainPassword, Role: "Write", Event: ledger.ID });
   const broken = await browser.newContext();
   try {
     const tab = await broken.newPage();

@@ -1,4 +1,5 @@
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { createUser } from "./local-api.mjs";
 import { randomUUID, createHmac } from "node:crypto";
 import assert from "node:assert/strict";
 const base = disposableURL(),
@@ -24,12 +25,8 @@ const e = await (
 ).json();
 const user = "k-" + randomUUID().slice(0, 10),
   pw = randomUUID();
-await post(
-  "users",
-  { Authorization: admin },
-  // Admin and Write may open donor data; a read account may not.
-  { Name: user, Role: "Read", Password: pw, Event: e.ID },
-);
+// Admin and Write may open donor data; a read account may not.
+await createUser(admin, { Name: user, Role: "Read", Password: pw, Event: e.ID });
 const cred = { Authorization: basic(user, pw) };
 const login = await post("login", cred, {});
 const cookie = login.headers.get("set-cookie").split(";")[0],

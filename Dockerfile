@@ -9,12 +9,19 @@ RUN apk upgrade --no-cache && apk add --no-cache 'busybox>=1.37.0-r32' 'libxml2>
 COPY --from=postgres-helper /out/gosu /usr/local/bin/gosu
 RUN test "$(gosu postgres id -u)" = "$(id -u postgres)"
 
-FROM node:26-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS assets
+# The assets are built, the tests run and the renderer runs on one Node major
+# version, the one .nvmrc names: Alpine's nodejs package in the app image below.
+FROM node:24-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS assets
 WORKDIR /src
+RUN --mount=type=bind,source=.nvmrc,target=/tmp/node-version \
+    test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat /tmp/node-version)"
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY build.mjs ./
 COPY web ./web
+# The release workflow names the commit and its date; a local build names none.
+ARG BONFIRE_RELEASE_COMMIT=
+ARG BONFIRE_RELEASE_DATE=
 RUN npm run build
 
 FROM go-toolchain AS server
@@ -24,7 +31,11 @@ RUN go mod download
 COPY migrations ./migrations
 COPY server ./server
 ARG BONFIRE_COVER=false
-RUN CGO_ENABLED=0 go build -cover=$BONFIRE_COVER -trimpath -o /bonfire ./server
+ARG BONFIRE_RELEASE_COMMIT=
+ARG BONFIRE_RELEASE_DATE=
+RUN CGO_ENABLED=0 go build -cover=$BONFIRE_COVER -trimpath \
+    -ldflags "-X main.releaseCommit=$BONFIRE_RELEASE_COMMIT -X main.releaseDate=$BONFIRE_RELEASE_DATE" \
+    -o /bonfire ./server
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS backup-worker
 # Security fixes published after the pinned base image (for example OpenSSL).
@@ -44,8 +55,10 @@ ENTRYPOINT ["/app/bonfire", "backup-worker"]
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS app
 WORKDIR /app
 # The distro renderer uses Alpine's independently updatable OpenSSL libraries.
-RUN apk upgrade --no-cache && apk add --no-cache nodejs icu-data-full 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0' \
-    && test "$(apk version -t "$(node -p 'process.versions.openssl')" 3.5.10)" != '<'
+RUN --mount=type=bind,source=.nvmrc,target=/tmp/node-version \
+    apk upgrade --no-cache && apk add --no-cache nodejs icu-data-full 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0' \
+    && test "$(apk version -t "$(node -p 'process.versions.openssl')" 3.5.10)" != '<' \
+    && test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat /tmp/node-version)"
 RUN install -d -m 0700 -o 65532 -g 65532 /run/bonfire-totp && mkdir -p /run/bonfire-backup && chown 65532:65532 /run/bonfire-backup
 COPY --from=server /bonfire /app/bonfire
 COPY --from=assets /src/dist /app/dist

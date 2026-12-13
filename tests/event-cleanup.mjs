@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin } from "./local-api.mjs";
+import { admin, createUser } from "./local-api.mjs";
 import { openPage, openSidebar } from "./navigation.mjs";
 
 const url = new URL(process.env.BONFIRE_URL);
@@ -124,13 +124,7 @@ assert.ok(
 const pass = randomUUID();
 // Read only views its workspace; Write edits and deletes events like an administrator.
 async function signedIn(Name, Role) {
-  await call("users", {
-    CurrentPassword: process.env.BONFIRE_ADMIN_PASSWORD,
-    Name,
-    Password: pass,
-    Role,
-    Event: source.ID,
-  });
+  await createUser(admin, { Name, Password: pass, Role, Event: source.ID });
   const signIn = await fetch(new URL("/api/login", url), {
     method: "POST",
     headers: {

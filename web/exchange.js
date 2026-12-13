@@ -1,3 +1,4 @@
+// @ts-check
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { closure } from "./context.js";
 import { types, cents, financialLabel, outgoing, summary } from "./domain.js";
@@ -113,7 +114,7 @@ export function journalNumbers(rows, all = rows) {
 }
 const serialDay = (day) => {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || "");
-  return d ? (Date.UTC(+d[1], d[2] - 1, +d[3]) - Date.UTC(1899, 11, 30)) / 86400000 : null;
+  return d ? (Date.UTC(+d[1], +d[2] - 1, +d[3]) - Date.UTC(1899, 11, 30)) / 86400000 : null;
 };
 const column = (j) => String.fromCharCode(65 + j);
 // The journal as a reviewer reads it: euros, the interface's terms, names

@@ -438,7 +438,7 @@ func (a *app) adminStatus(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}
 	stat := a.db.Stat()
 	return map[string]any{"at": time.Now().UTC(), "started": processStarted.UTC(), "runtime": runtime.Version(),
-		"build": serverBuild(), "postgres": version, "databaseBytes": size, "schema": schema, "sessions": sessions, "conflicts": conflicts,
+		"build": serverBuild(), "release": release(), "postgres": version, "databaseBytes": size, "schema": schema, "sessions": sessions, "conflicts": conflicts,
 		"openConnections": stat.TotalConns(), "usedConnections": stat.AcquiredConns(), "maxConnections": stat.MaxConns(),
 		"offline": offlineEnabled(), "chains": chains, "chainsVerifiedAt": verifiedAt, "appDisk": appDiskCapacity(), "failedRequests": failedRequests.Load()}, nil
 }

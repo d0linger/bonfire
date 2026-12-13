@@ -1,3 +1,6 @@
+// The offline vault: a prepared device's encrypted local copy in IndexedDB.
+// Offline entry is switched off (offlineEnabled in app.js), so it is not
+// opened; see offline.js.
 const vaultSchema = 2;
 function profileState(state, readOnly = false) {
   if ((state.schemaVersion ?? 1) === 1)
@@ -173,26 +176,5 @@ export async function save(state) {
               : "Could not save the profile. Your last saved version is still available. Try again.",
         ),
       );
-  });
-}
-export function download(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
-export async function b64(blob) {
-  return new Promise((ok, no) => {
-    const f = new FileReader();
-    f.onload = () => ok(f.result.split(",")[1]);
-    f.onerror = () => no(f.error);
-    f.readAsDataURL(blob);
-  });
-}
-export function from64(value, type) {
-  return new Blob([Uint8Array.from(atob(value), (c) => c.charCodeAt(0))], {
-    type,
   });
 }
