@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import AxeBuilder from "@axe-core/playwright";
 import { admin, onlineClient } from "./local-api.mjs";
+import { balanceTable } from "../web/fire-accounts.js";
 
 // The cashbook and the closing view show totals, filters and details from the records the API returns.
 const first = "2817-03-09",
@@ -280,6 +281,31 @@ try {
   assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
   assert.deepEqual([printed.search, printed.refresh, ...printed.actions], ["none", "none", "none", "none", "none"]);
   assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
+  // A closed year's documented accounts: one with bookings keeps its button,
+  // one without has an empty action cell. Printed, each row loses its last
+  // cell, so no row is wider than the head. Synthetic amounts in cents.
+  const account = (ID, Opening, Actual, extra = {}) => ({
+    ID, Name: ID, Shared: true, Documented: true, Cashbook: "ledger", Opening, Actual,
+    Incoming: 0, Outgoing: 0, Transfers: 0, Soll: Opening, ...extra,
+  });
+  const balances = balanceTable(
+    [
+      { ID: "ledger", Cashbook: "ledger", Name: "General cashbook · Total", Ledger: true, Opening: 10000, Actual: 10300, Incoming: 300, Outgoing: 0, Transfers: 0, Soll: 10300 },
+      account("Savings", 6000, 6100, { Lines: [{ Date: first, Kind: "income", Amount: 100 }] }),
+      account("Till", 4000, 4200),
+    ],
+    true,
+  );
+  const widths = await page.evaluate((markup) => {
+    const probe = document.createElement("section");
+    probe.innerHTML = markup;
+    document.querySelector("article").append(probe);
+    const shown = (row) => [...row.cells].filter((cell) => getComputedStyle(cell).display !== "none").length;
+    const result = [...probe.querySelectorAll("table")].map((table) => [...new Set([...table.rows].map(shown))]);
+    probe.remove();
+    return result;
+  }, balances);
+  assert.ok(widths.length >= 2 && widths.every((w) => w.length === 1), "A printed row is wider than its head: " + JSON.stringify(widths));
   await page.emulateMedia({ media: "screen" });
   await page.locator('nav [data-page="Perioden"]').click();
   await recon.getByText("Balanced", { exact: true }).waitFor();

@@ -4026,10 +4026,11 @@ dialog.entry-modal.wide-dialog {
     display: none !important;
   }
   /* A list's action column holds only buttons: it leaves the paper whole,
-     head and foot included. Its head is named in the interface language, so
-     it is found as the empty last head of a table with actions. */
+     head and foot included, and so does a row's empty cell where no button
+     applies. Its head is named in the interface language, so it is found as
+     the empty last head of a table with actions. */
   td:has(> .entry-actions),
-  table:has(.entry-actions) :is(thead th, tfoot td):last-child:empty {
+  table:has(.entry-actions) :is(thead th, tbody td, tfoot td):last-child:empty {
     display: none;
   }
   .work-area {

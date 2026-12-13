@@ -3506,7 +3506,9 @@ function donationPanel() {
           const r = booking(Vorgang);
           return (
             "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
-            (r && editableKinds().includes(r.Kind) ? '<button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button>' : "") +
+            (r && editableKinds().includes(r.Kind)
+              ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
+              : "") +
             "</td></tr>"
           );
         }).join("") +
