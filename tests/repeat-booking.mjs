@@ -96,6 +96,16 @@ try {
   // shown where the type has a contact field and unseen where not.
   await desk.page.locator("#entry-dialog [name=type]").selectOption("donation");
   assert.equal(await desk.page.locator("#record [name=Contact]").inputValue(), supplier.Target);
+  // A contact cleared there is a change of the entry, also once it is out of
+  // sight again: Escape asks before discarding it.
+  await desk.page.locator("#record [name=Contact]").selectOption("");
+  await desk.page.locator("#entry-dialog [name=type]").selectOption("income");
+  await desk.page.locator("#record [name=Label]").focus();
+  await desk.page.keyboard.press("Escape");
+  await dialog(desk.page).getByRole("button", { name: "Keep editing" }).click();
+  await desk.page.locator("#entry-dialog [name=type]").selectOption("donation");
+  assert.equal(await desk.page.locator("#record [name=Contact]").inputValue(), "");
+  await desk.page.locator("#record [name=Contact]").selectOption(supplier.Target);
   await desk.page.locator("#entry-dialog [name=type]").selectOption("expense");
   await desk.page.locator("#entry-dialog [name=type]").selectOption("income");
   await desk.page.locator("#record [name=Label]").waitFor();

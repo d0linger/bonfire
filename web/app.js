@@ -3088,6 +3088,7 @@ function openRecord(trigger, item = null, copy = null) {
   if (!item && kind === "opening") prepareOpening(record);
   if (!item) suggestDefaults(record);
   delete record.dataset.copiedContact;
+  delete record.dataset.copied;
   if (copy) fillCopy(record, copy);
   markPriceApproval(record);
   // A count of the event's only wallet needs no choice.
@@ -7208,19 +7209,21 @@ function fillCopy(f, source) {
   fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, copiedFields) } });
   // An event's form has no contact field: a contact still in use goes along
   // unseen. The form keeps it also where the field shows it, for a type change.
-  const contact = source.Data.Contact;
-  if (contact && rows().some((r) => r.Kind === "contact" && r.ID === contact && !r.Data.Retired))
-    f.dataset.copiedContact = contact;
+  f.dataset.copied = "true";
+  carryContact(f, source.Data.Contact);
 }
 // The contact a copied booking carries now: the one its contact field shows,
-// cleared too, or else the one it carries unseen.
+// cleared too, or else the one it carries unseen; null for a form that is no copy.
 function carriedContact(f) {
-  if (!f.dataset.copiedContact) return "";
+  if (!f.dataset.copied) return null;
   const field = f.elements.namedItem("Contact");
-  return field ? field.value : f.dataset.copiedContact;
+  return field ? field.value : f.dataset.copiedContact || "";
 }
-// A rebuilt form carries the contact on: into its contact field, or unseen.
+// A rebuilt form of a copy stays one, and carries its contact on: into its
+// contact field, or unseen.
 function carryContact(f, contact) {
+  if (contact == null) return;
+  f.dataset.copied = "true";
   if (!contact || !rows().some((r) => r.Kind === "contact" && r.ID === contact && !r.Data.Retired)) return;
   f.dataset.copiedContact = contact;
   const field = f.elements.namedItem("Contact");
