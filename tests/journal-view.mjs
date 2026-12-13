@@ -267,8 +267,17 @@ try {
     background: getComputedStyle(document.body).backgroundColor,
     table: document.querySelector("table").getBoundingClientRect().width,
     page: document.querySelector("article").getBoundingClientRect().width,
+    // The search, the refresh button and the column of edit buttons are controls.
+    search: getComputedStyle(document.querySelector("#filter")).display,
+    refresh: getComputedStyle(document.querySelector('.panel-head [data-act="sync"]')).display,
+    actions: [
+      document.querySelector(".journal thead th:last-child"),
+      document.querySelector(".journal tbody td:has(> .entry-actions)"),
+      document.querySelector(".journal tfoot td:last-child"),
+    ].map((cell) => getComputedStyle(cell).display),
   }));
   assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
+  assert.deepEqual([printed.search, printed.refresh, ...printed.actions], ["none", "none", "none", "none", "none"]);
   assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
   await page.emulateMedia({ media: "screen" });
   await page.locator('nav [data-page="Perioden"]').click();
