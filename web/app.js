@@ -6561,6 +6561,9 @@ async function fillEventResults() {
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
     host.innerHTML = trendEvents(spaces);
+    // Results without a monthly chart stand alone, hidden while there are none.
+    const alone = host.closest(".trend-alone");
+    if (alone instanceof HTMLElement) alone.hidden = !host.innerHTML;
   } catch {
     // The chart stands without the event results; the events page lists them.
   } finally {

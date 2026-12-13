@@ -46,6 +46,7 @@ import {
   outgoing,
   eventStatementSummary,
   summary,
+  monthCount,
   monthlySummary,
   groups,
   types,
@@ -436,12 +437,20 @@ export function trendEvents(events) {
 }
 // A chart of more months than this, as for a fiscal year entered with a
 // wrong end, is not drawn: no screen shows its bars, and the tiles still
-// give its totals.
+// give its totals. The range is measured before any month is counted.
 const trendMonths = 240;
+// Event results without a monthly chart, as for a cashbook without bookings
+// of its own. The section stays, hidden while it lists no event, so that the
+// results loaded after it have their place.
+function eventsAlone(events) {
+  if (!events) return "";
+  const list = trendEvents(events);
+  return '<section class="trend trend-alone" aria-labelledby="trend-events"' + (list ? "" : " hidden") + '><div class="trend-results">' + list + "</div></section>";
+}
 // Without events, as for a reporting period, the panel has no event results.
 function trendPanel(rows, from, to, events) {
-  const months = monthlySummary(rows, from, to);
-  if (months.length > trendMonths || !months.some((m) => m.receipts || m.paid)) return "";
+  const months = monthCount(from, to) > trendMonths ? [] : monthlySummary(rows, from, to);
+  if (months.length > trendMonths || !months.some((m) => m.receipts || m.paid)) return eventsAlone(events);
   // Refunds can leave a month's income below zero: its bar then hangs below
   // a zero line, which is drawn only when a month needs it.
   // Reduced, not spread: a range of many years has more months than a call takes arguments.

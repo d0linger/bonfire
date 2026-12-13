@@ -208,6 +208,17 @@ export function summary(rows) {
 }
 // The kinds the income and expense tiles count.
 const tileKinds = ["income", "donation", "payment", "presale", "card", "refund", "expense", "reimbursement", "fee"];
+// A day's month as a number, so that months are counted, not spelled out.
+const monthOf = (/** @type {string} */ day) => {
+  const found = /^(\d{4})-(0[1-9]|1[0-2])/.exec(day);
+  return found ? Number(found[1]) * 12 + Number(found[2]) - 1 : null;
+};
+// The months of a range, its first and last included; 0 without both ends.
+/** @param {string} [from] @param {string} [to] @returns {number} */
+export function monthCount(from = "", to = "") {
+  const first = monthOf(from), last = monthOf(to);
+  return first === null || last === null ? 0 : Math.max(0, last - first + 1);
+}
 // Income and expenses per month, counted as the overview's tiles count them,
 // so the months add up to the tiles: each month from `from` to `to`
 // (YYYY-MM-DD), and any other month a counted booking falls in.
@@ -217,10 +228,6 @@ export function monthlySummary(rows, from = "", to = "") {
   const months = new Set(counted.map((r) => (r.Data.Date || "").slice(0, 7)));
   // Every month of the range, however many years it spans; months are
   // counted as numbers, so the loop ends at the last one, also past 9999.
-  const monthOf = (/** @type {string} */ day) => {
-    const found = /^(\d{4})-(0[1-9]|1[0-2])/.exec(day);
-    return found ? Number(found[1]) * 12 + Number(found[2]) - 1 : null;
-  };
   const first = monthOf(from), last = monthOf(to);
   if (first !== null && last !== null)
     for (let n = first; n <= last; n++) months.add(String(Math.floor(n / 12)).padStart(4, "0") + "-" + String((n % 12) + 1).padStart(2, "0"));

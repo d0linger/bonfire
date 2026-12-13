@@ -1,8 +1,9 @@
 // The general cashbook's overview draws income and expenses per month of the
 // fiscal year and each event's result beside it. The months add up to the
 // Income and Expenses tiles, a table for screen readers carries the same
-// figures, a reporting period narrows the chart to its months, and the chart
-// fits a phone in both schemes.
+// figures, a reporting period narrows the chart to its months, a cashbook
+// without bookings still lists the event results, and the chart fits a phone
+// in both schemes.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
@@ -38,6 +39,15 @@ await call("online?event=" + ledger.ID, {
 await call("online?event=" + fair.ID, {
   Ops: [op("income", day("06-20"), { Amount: 4000, Method: "Bar" }), op("expense", day("06-20"), { Amount: 1000, Method: "Bar" })],
 });
+// A second fiscal year whose cashbook has no bookings of its own: its
+// overview lists the event results alone, loaded after the page.
+let quietYear = 0;
+while (!quietYear || quietYear === chartYear || taken.has(String(quietYear))) quietYear = 5000 + Math.floor(Math.random() * 1000);
+const quiet = await call("years", { Name: "Chart quiet " + quietYear, Starts: quietYear + "-01-01", Ends: quietYear + "-12-31" });
+const quietLedger = (await call("events?year=" + quiet.ID)).find((e) => e.General);
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": quietLedger.ID });
+const quietFair = await call("events", { Year: quiet.ID, Name: "Quiet fair " + randomUUID().slice(0, 6), Starts: quietYear + "-07-04", Ends: quietYear + "-07-04" });
+await call("online?event=" + quietFair.ID, { Ops: [op("income", quietYear + "-07-04", { Amount: 3000, Method: "Bar" })] });
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -74,6 +84,18 @@ async function check(page, where) {
   assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], where);
 }
 
+// The quiet year's overview, opened by its address in the same tab.
+async function checkQuiet(page, where) {
+  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + quiet.ID + "/" + quietLedger.ID);
+  const event = page.locator(".trend-alone .trend-events li").filter({ hasText: quietFair.Name });
+  await event.waitFor();
+  assert.match(await event.innerText(), /30,00/, where);
+  assert.equal(await page.locator(".trend-months").count(), 0, where);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + " is wider than the screen.");
+  const report = await new AxeBuilder({ page }).include(".trend-alone").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], where);
+}
+
 try {
   const desk = await open({ viewport: { width: 1360, height: 900 }, colorScheme: "light" });
   await check(desk.page, "1360 light");
@@ -86,13 +108,15 @@ try {
   await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");
   await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();
+  await checkQuiet(desk.page, "1360 light, no cashbook bookings");
   await desk.context.close();
 
   const phone = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
   await check(phone.page, "390 dark");
+  await checkQuiet(phone.page, "390 dark, no cashbook bookings");
   await phone.context.close();
   assert.deepEqual(errors, []);
-  console.log("PASS cashbook chart per month adds up to the tiles, event results as the event list counts them and kept current, a reporting period's months, 390 and 1360 pixels in both schemes");
+  console.log("PASS cashbook chart per month adds up to the tiles, event results as the event list counts them and kept current, a reporting period's months, event results alone where the cashbook has no bookings, 390 and 1360 pixels in both schemes");
 } finally {
   await browser.close();
 }

@@ -10,7 +10,7 @@ import {
   cashAfterCount,
   pooledRevenue,
   summary,
-  monthlySummary,
+  monthCount, monthlySummary,
   journalMatches,
 } from "../web/domain.js";
 import { overview, walletTable } from "../web/workplace.js";
@@ -333,11 +333,15 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   assert.deepEqual([long.length, long[0], long.at(-1)], [144, "2015-01", "2026-12"]);
   assert.deepEqual(monthlySummary([], "2026-13-01", "2027-01-31"), []);
   // Thirteen years are drawn month by month; a range of thousands of years
-  // is not drawn, and does not fail.
+  // is measured before its months are counted, and not drawn.
+  assert.deepEqual(
+    [monthCount("2015-01-01", "2027-12-31"), monthCount("0001-01-01", "9999-12-31"), monthCount("2026-13-01", "2027-01-31"), monthCount("2027-02-01", "2027-01-31")],
+    [156, 119988, 0, 0],
+  );
   const decade = { ...ledger0, Starts: "2015-01-01", Ends: "2027-12-31" };
   assert.equal([...overview(decade, rows, 0, 0, true, false, "Admin", "", true, false, { events: [decade] }).matchAll(/<tr><th scope="row">/g)].length, 156);
   const ages = { ...ledger0, Starts: "0001-01-01", Ends: "9999-12-31" };
-  assert.doesNotMatch(overview(ages, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ages] }), /class="trend"/);
+  assert.doesNotMatch(overview(ages, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ages] }), /trend-months/);
 
   // The overview's table for screen readers carries the same months and sums.
   const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2026-10-01", Ends: "2027-09-30" };
@@ -354,6 +358,16 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   // An event's own overview and an empty cashbook draw no chart.
   assert.doesNotMatch(overview(fair, rows, 0, 0, true, true, "Admin", "", true), /class="trend"/);
   assert.doesNotMatch(overview(ledger, [rows[0]], 0, 0, true, false, "Admin", "", true), /class="trend"/);
+  // A cashbook without bookings of its own still lists the events' results.
+  // With none to list, their place stays, hidden, for the results loaded later.
+  const quiet = overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
+  assert.doesNotMatch(quiet, /trend-months/);
+  assert.match(quiet, /<section class="trend trend-alone" aria-labelledby="trend-events"><div class="trend-results"><h3 id="trend-events">/);
+  assert.match(quiet, /<span class="trend-name">.*Fair.*<\/span>.*€\s65,00/);
+  assert.match(
+    overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger] }),
+    /<section class="trend trend-alone" aria-labelledby="trend-events" hidden><div class="trend-results"><\/div><\/section>/,
+  );
   // Income below zero hangs below a zero line instead of looking like no income.
   const refunded = [r("income", 3000, "2027-03-01"), r("refund", 1000, "2027-04-01")];
   const signed = overview(ledger, refunded, 0, 0, true, false, "Admin", "", true, false, { events: [ledger] });
