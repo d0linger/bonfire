@@ -192,3 +192,50 @@ func TestOriginalSeriesKeepApartKeys(t *testing.T) {
 		}
 	}
 }
+
+// A correction of a payment reminder names a reminder of its own round: a
+// correction claiming the next round for the reminder before is no match.
+func TestReminderCorrectionStaysInItsRound(t *testing.T) {
+	f := newTxFixture(t)
+	const day = "2871-04-02"
+	year := f.atomic(f.app.years, "/api/years", fiscalYear{Name: "Reminder round test", Starts: day, Ends: day}).(fiscalYear)
+	f.event = f.value("SELECT id::text FROM events WHERE general_ledger AND fiscal_year=$1", year.ID)
+	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+f.event, request{}); err != nil {
+		t.Fatal(err)
+	}
+	issuer := f.value("SELECT id::text FROM devices ORDER BY id LIMIT 1")
+	claim := uuid()
+	const note = `{"profile":"payment_reminder_a4","subject":"%s"}`
+	for _, o := range []struct {
+		subject string
+		number  int64
+	}{{claim + ":reminder", 71}, {claim + ":reminder:2", 72}} {
+		f.value(`INSERT INTO originals(event,subject,number,device,pdf,docx,snapshot) VALUES($1,$2,$3,$4,'synthetic','synthetic',$5::jsonb) RETURNING number::text`,
+			f.event, o.subject, o.number, issuer, fmt.Sprintf(note, claim))
+	}
+	tx, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	d := device{ID: issuer, Event: f.event}
+	for _, c := range []struct {
+		round, previous string
+		match           bool
+	}{
+		{"", "71", true},
+		{"2", "72", true},
+		{"3", "72", false},
+		{"2", "71", false},
+		{"", "72", false},
+	} {
+		fields := map[string]string{"series": "reminder", "previous": c.previous, "reason": "Typo corrected"}
+		if c.round != "" {
+			fields["round"] = c.round
+		}
+		_, match, err := predecessor(t.Context(), tx, d, data{Reference: claim, Note: `{"profile":"payment_reminder_a4"}`, Fields: fields})
+		if err != nil || match != c.match {
+			t.Fatalf("round %q correcting no. %s: match %v, %v", c.round, c.previous, match, err)
+		}
+	}
+}

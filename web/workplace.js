@@ -420,7 +420,7 @@ function overduePanel(rows, day) {
           esc(verbatim(contact(c.claim.Data.Contact) || c.claim.Data.Label || "")) +
           '</span><span class="overdue-what">' +
           esc(["Invoice No. " + c.invoice.number, dat(c.invoice.date), ...(c.reminder ? ["Reminded " + dat(c.reminder.date)] : []),
-            ...(c.agrees ? [] : ["Amount changed since the invoice"])].join(" · ")) +
+            ...(c.agrees ? [] : [c.invoiced === null ? "The invoice names no amount" : "Amount changed since the invoice"])].join(" · ")) +
           "</span><strong>" +
           esc(eur(c.outstanding)) +
           // A changed claim gets its invoice corrected first.

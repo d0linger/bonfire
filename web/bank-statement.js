@@ -55,6 +55,8 @@ export const statementLimit = 2000;
  * @param {string} raw @returns {number} cents, signed
  */
 export function statementCents(raw) {
+  // An empty cell says so in a message of its own, which reads in German too.
+  if (!String(raw).trim()) throw Error("Missing amount");
   let text = String(raw).replace(/[\s\u00a0'€]|EUR/g, "");
   let sign = 1;
   if (/^\(.*\)$/.test(text)) [text, sign] = [text.slice(1, -1), -1];

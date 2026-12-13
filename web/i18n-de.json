@@ -2577,5 +2577,12 @@
   "Not imported: {}": "Nicht importiert: {}",
   "Amount changed since the invoice": "Betrag seit der Rechnung geändert",
   "Correct invoice": "Rechnung korrigieren",
-  "A reminder round follows the reminder before it.": "Eine weitere Zahlungserinnerung folgt auf die vorige."
+  "A reminder round follows the reminder before it.": "Eine weitere Zahlungserinnerung folgt auf die vorige.",
+  "Unreadable amount: {} in line {}": "Unlesbarer Betrag: {} in Zeile {}",
+  "Unreadable date: {} in line {}": "Unlesbares Datum: {} in Zeile {}",
+  "Only amounts in EUR can be read: {} in line {}": "Nur Beträge in EUR sind lesbar: {} in Zeile {}",
+  "Missing amount": "Betrag fehlt",
+  "Missing amount in line {}": "Betrag fehlt in Zeile {}",
+  "The invoice names no amount": "Die Rechnung nennt keinen Betrag",
+  "The invoice names no amount. Correct the invoice before its payment reminder.": "Die Rechnung nennt keinen Betrag. Bitte zuerst die Rechnung korrigieren, dann die Zahlungserinnerung erstellen."
 }

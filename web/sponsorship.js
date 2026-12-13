@@ -1,4 +1,4 @@
-import { currentOriginal, invoiceAgrees } from "./documents.js";
+import { currentOriginal, invoiceAgrees, invoicedCents } from "./documents.js";
 
 export function sponsorshipStatus(rows) {
   const byID = new Map(rows.map((r) => [r.ID, r]));
@@ -54,7 +54,10 @@ export function remindableClaims(rows) {
     .map((c) => {
       const invoice = currentOriginal(rows, c.claim.ID);
       // A claim changed since its invoice needs a corrected invoice before a reminder.
-      return { ...c, invoice, reminder: currentOriginal(rows, c.claim.ID, "reminder"), agrees: invoiceAgrees(invoice, c.claim.Data.Amount ?? 0) };
+      return {
+        ...c, invoice, reminder: currentOriginal(rows, c.claim.ID, "reminder"),
+        agrees: invoiceAgrees(invoice, c.claim.Data.Amount ?? 0), invoiced: invoicedCents(invoice),
+      };
     })
     .filter((c) => c.invoice);
 }

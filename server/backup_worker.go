@@ -1083,6 +1083,10 @@ func runBackupWorker() error {
 			interrupted = append(interrupted, target)
 		}
 	}
+	// Reported before anything below can fail: once the failure is saved, the
+	// next start no longer sees the job as interrupted. A start that fails
+	// before saving reports it again.
+	b.alertInterrupted(interrupted)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c, err := b.connect(ctx, "postgres")
@@ -1096,7 +1100,6 @@ func runBackupWorker() error {
 	if err = b.persist(); err != nil {
 		return err
 	}
-	b.alertInterrupted(interrupted)
 	if err = b.deliverScheduleAudit(ctx); err != nil {
 		log.Print("Backup schedule audit delivery is pending")
 	}

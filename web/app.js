@@ -9057,8 +9057,9 @@ document.addEventListener("click", (e) => {
       // A button may name the document the documents page opens on.
       if (b.dataset.doc && s && target === "Dokumente") {
         chosenDocument().doc = b.dataset.doc;
-        // An overdue invoice opens its reminder.
-        if (b.dataset.sponsorship) chosenDocument().values.sponsorship = b.dataset.sponsorship;
+        // An overdue invoice opens its reminder, or the sponsorship's transfer
+        // invoice to be corrected, whatever method was chosen there before.
+        if (b.dataset.sponsorship) Object.assign(chosenDocument().values, { sponsorship: b.dataset.sponsorship, method: "transfer" });
       }
       // Choosing the page already open starts it again from the top.
       const again = sidebar && target === page;

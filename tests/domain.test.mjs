@@ -385,7 +385,7 @@ test("the overdue invoices count every payment, also one after the chosen report
   const rows = [
     at("january", "period", "2042-01-01", { To: "2042-01-31", Label: "January" }),
     at("claim", "sponsorship", "2042-01-05", { Amount: 5000, Label: "Practice banner" }),
-    at("invoice", "original", "2042-01-06", { Reference: "claim", Number: 4, Note: "{}", Fields: {} }),
+    at("invoice", "original", "2042-01-06", { Reference: "claim", Number: 4, Note: JSON.stringify({ context: { "invoice.total_cents": 5000 } }), Fields: {} }),
     at("paid", "payment", "2042-02-10", { Amount: 5000, Reference: "claim" }),
   ];
   const panel = (periodID) => overview(ledger, rows, 0, 0, true, false, "Admin", periodID, true, false, { remindDay: "2042-03-31" });
@@ -403,4 +403,9 @@ test("the overdue invoices count every payment, also one after the chosen report
   assert.match(changed, /Amount changed since the invoice/);
   assert.match(changed, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
   assert.doesNotMatch(changed, /Payment reminder</);
+  // An invoice whose archive names no amount is corrected first as well.
+  const unnamed = { ...open[2], Data: { ...open[2].Data, Note: "{}" } };
+  const unknown = overview(ledger, [open[0], open[1], unnamed], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
+  assert.match(unknown, /The invoice names no amount/);
+  assert.match(unknown, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
 });

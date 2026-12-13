@@ -214,10 +214,9 @@ export function invoicedCents(invoice) {
 }
 // A claim agrees with its invoice in force while their amounts match: a
 // payment reminder names that invoice, so it can only ask for what it asked.
-export const invoiceAgrees = (invoice, amount) => {
-  const total = invoicedCents(invoice);
-  return total === null || total === amount;
-};
+// An invoice whose archive names no amount agrees with none; every invoice
+// this application issues names it.
+export const invoiceAgrees = (invoice, amount) => invoicedCents(invoice) === amount;
 // The original in force for a booking: the one of its series that no
 // correction has replaced. The series is named, or true for the confirmation.
 export const currentOriginal = (rows, subject, series = "") => {

@@ -235,20 +235,23 @@ test("the sample bookings give every template something to show", () => {
 test("a reminder is offered for an issued invoice still open, and shown overdue after 30 days", async () => {
   const { overdueClaims, remindableClaims } = await import("../web/sponsorship.js");
   const at = (ID, Kind, Date, Data) => ({ ID, Kind, Data: { Date, ...Data } });
-  const original = (ID, Reference, Number, Date, series) =>
-    at(ID, "original", Date, { Reference, Number, Note: "{}", Fields: series ? { series } : {} });
+  // An invoice's archive names the amount it asked for.
+  const original = (ID, Reference, Number, Date, series, total) =>
+    at(ID, "original", Date, {
+      Reference, Number, Note: total == null ? "{}" : JSON.stringify({ context: { "invoice.total_cents": total } }), Fields: series ? { series } : {},
+    });
   const rows = [
     at("open", "sponsorship", "2042-01-10", { Amount: 10000 }),
     at("part", "payment", "2042-02-01", { Amount: 4000, Reference: "open" }),
-    original("o-open", "open", 5, "2042-01-12"),
+    original("o-open", "open", 5, "2042-01-12", "", 10000),
     at("paid", "sponsorship", "2042-01-10", { Amount: 5000 }),
     at("paid-in", "payment", "2042-01-20", { Amount: 5000, Reference: "paid" }),
-    original("o-paid", "paid", 6, "2042-01-12"),
+    original("o-paid", "paid", 6, "2042-01-12", "", 5000),
     at("never", "sponsorship", "2042-01-10", { Amount: 3000 }),
     at("withdrawn", "sponsorship", "2042-01-10", { Amount: 3000, Fields: { pledge: "Zurückgezogen" } }),
-    original("o-withdrawn", "withdrawn", 7, "2042-01-12"),
+    original("o-withdrawn", "withdrawn", 7, "2042-01-12", "", 3000),
     at("recent", "sponsorship", "2042-03-01", { Amount: 2000 }),
-    original("o-recent", "recent", 8, "2042-03-01"),
+    original("o-recent", "recent", 8, "2042-03-01", "", 2000),
   ];
   const open = remindableClaims(rows);
   assert.deepEqual(open.map((c) => [c.claim.ID, c.outstanding, c.invoice.number]), [["open", 6000, 5], ["recent", 2000, 8]]);
@@ -272,7 +275,11 @@ test("a reminder is offered for an issued invoice still open, and shown overdue 
   assert.deepEqual(remindableClaims(changed).map((c) => [c.claim.ID, c.agrees]), [["open", false], ["recent", true]]);
   assert.deepEqual(overdueClaims(changed, "2042-03-10").map((c) => [c.claim.ID, c.agrees]), [["open", false]]);
   assert.equal(invoiceAgrees(currentOriginal(changed, "open"), 8000), true);
-  assert.equal(invoiceAgrees(null, 1), true);
+  // An invoice whose archive names no amount agrees with none.
+  assert.equal(invoiceAgrees(null, 1), false);
+  const unnamed = [...rows.filter((r) => r.ID !== "o-open"), original("o-open", "open", 5, "2042-01-12")];
+  assert.equal(invoicedCents(currentOriginal(unnamed, "open")), null);
+  assert.deepEqual(remindableClaims(unnamed).map((c) => [c.claim.ID, c.agrees, c.invoiced]), [["open", false, null], ["recent", true, 2000]]);
   // A reminder is sent again once 30 days have passed since the one in force.
   assert.deepEqual([remindAgain(null, "2042-03-10"), remindAgain({ date: "2042-03-01" }, "2042-03-31"), remindAgain({ date: "2042-03-01" }, "2042-04-01")], [true, false, true]);
   const again = [...reminded, original("r-open-2", "open", 10, "2042-04-02", "reminder")];

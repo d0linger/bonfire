@@ -9,7 +9,8 @@ test("bank amounts read in the ways banks write them", () => {
     "1 234,56": 123456, "EUR 7,00": 700, "0,01": 1, "1.234.567,89": 123456789, "1'234.50": 123450,
   };
   for (const [raw, cents] of Object.entries(cases)) assert.equal(statementCents(raw), cents, raw);
-  for (const raw of ["", "abc", "1.234.56", "1,2,3", "12,345,6"]) assert.throws(() => statementCents(raw), /Unreadable amount/, raw);
+  for (const raw of ["abc", "1.234.56", "1,2,3", "12,345,6"]) assert.throws(() => statementCents(raw), /Unreadable amount/, raw);
+  assert.throws(() => statementCents(" "), /^Error: Missing amount$/);
 });
 
 test("bank dates read as ISO dates and impossible days are refused", () => {
@@ -41,7 +42,7 @@ test("a CSV export reads with its separator, quotes and line breaks", () => {
   // A bank that writes 0,00 in the other direction's column: what came in less what went out.
   const zeros = csvLines([["d", "in", "out"], ["03.03.2026", "0,00", "12,34"], ["04.03.2026", "5,00", "0,00"]], { date: 0, amount: -1, credit: 1, debit: 2 });
   assert.deepEqual(zeros.map((l) => l.cents), [-1234, 500]);
-  assert.throws(() => csvLines([["d", "in", "out"], ["05.03.2026", "", ""]], { date: 0, amount: -1, credit: 1, debit: 2 }), /Unreadable amount/);
+  assert.throws(() => csvLines([["d", "in", "out"], ["05.03.2026", "", ""]], { date: 0, amount: -1, credit: 1, debit: 2 }), /^Error: Missing amount in line 2$/);
   // A refusal names the line as the file counts it.
   assert.throws(() => csvLines([["d", "a"], ["01.03.2026", "1,00"], ["kein Datum", "1,00"]], { date: 0, amount: 1 }), /Unreadable date: kein Datum in line 3/);
 });
@@ -135,7 +136,7 @@ test("a bank's CSV reads with the columns its header names, in either encoding",
   const empty = readStatement(new TextEncoder().encode("Datum;Betrag;Haben;Soll\n02.03.2026;;5,00;\n"), "export.csv");
   assert.equal(empty.lines, null);
   assert.deepEqual(empty.header, ["Datum", "Betrag", "Haben", "Soll"]);
-  assert.match(empty.error, /^Unreadable amount: {2}in line 2$/);
+  assert.match(empty.error, /^Missing amount in line 2$/);
   assert.deepEqual(readStatement(new TextEncoder().encode("Datum;Betrag;Haben;Soll\n02.03.2026;;5,00;\n"), "export.csv", { date: 0, amount: -1, credit: 2, debit: 3 }).lines.map((l) => l.cents), [500]);
 });
 
@@ -180,4 +181,25 @@ test("a statement line matches only bookings on its account, or none paid in cas
   const list = [b("cash", { Method: "Bar" }), b("bank", { Method: "Überweisung", Account: "giro" }), b("other", { Method: "Überweisung", Account: "savings" })];
   assert.deepEqual(matchLines([line], list)[0].candidates.map((r) => r.ID), ["bank", "other"]);
   assert.deepEqual(matchLines([line], list, { account: "giro" })[0].candidates.map((r) => r.ID), ["bank"]);
+});
+
+test("a statement line's error reads German with its line number", async () => {
+  const { createTranslator } = await import("../web/i18n.js");
+  const german = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../web/i18n-de.json", import.meta.url), "utf8"));
+  const translate = createTranslator(german);
+  const map = { date: 0, amount: 1, currency: 2 };
+  for (const [line, wording] of [
+    [["32.13.2026", "5,00", "EUR"], "Unlesbares Datum: 32.13.2026 in Zeile 2"],
+    [["02.03.2026", "5x", "EUR"], "Unlesbarer Betrag: 5x in Zeile 2"],
+    [["02.03.2026", "", "EUR"], "Betrag fehlt in Zeile 2"],
+    [["02.03.2026", "5,00", "USD"], "Nur Beträge in EUR sind lesbar: USD in Zeile 2"],
+  ]) {
+    let message = "";
+    try {
+      csvLines([["Datum", "Betrag", "Währung"], line], map);
+    } catch (err) {
+      message = /** @type {Error} */ (err).message;
+    }
+    assert.equal(translate(message), wording);
+  }
 });

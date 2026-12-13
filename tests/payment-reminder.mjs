@@ -166,6 +166,26 @@ try {
   assert.equal(await reading.page.locator(".overdue").count(), 0);
   await reading.context.close();
 
+  // The second claim changed from its current revision.
+  const reviseSecond = async (Amount, Note) => {
+    const now = (await call(path, {})).entries.find((r) => r.ID === second.Target);
+    await call(path, { Ops: [{ ...second, ID: randomUUID(), Base: now.Revision, Data: { ...second.Data, Amount, Note } }] });
+  };
+  // A claim raised since its invoice is listed with the way to correct the
+  // invoice: the sponsorship's transfer invoice, also after "Payment
+  // received" was chosen on the Documents page.
+  await reviseSecond(3500, "Raised after the invoice");
+  const fix = await open({ viewport: { width: 1360, height: 900 } });
+  const correctLink = () => fix.page.locator(".overdue-list li").filter({ hasText: patron.Data.Label }).getByRole("button", { name: "Correct invoice" });
+  await correctLink().click();
+  await fix.page.locator("#documents [name=method]").selectOption("cash");
+  await fix.page.goto(origin + "/#Veranstaltungen/" + year.ID + "/" + fair.ID);
+  await correctLink().click();
+  assert.equal(await fix.page.locator("#documents [name=method]").inputValue(), "transfer");
+  assert.equal(await fix.page.locator("#documents [name=sponsorship]").inputValue(), second.Target);
+  await fix.context.close();
+  await reviseSecond(second.Data.Amount, "Back to the invoiced amount");
+
   // Reminded 40 days ago, the second invoice's reminder now is the next
   // round; the first stays as it was.
   const again = await open({ viewport: { width: 1360, height: 900 } });
@@ -190,16 +210,17 @@ try {
   assert.equal(await listed(rounds.find((r) => !r.Data.Fields.round).Data.Number).getByRole("button", { name: "Correct", exact: true }).count(), 0);
   await again.context.close();
 
-  // A round cannot skip the one before it.
-  const sent = new Date().toISOString().slice(0, 10);
+  // A round cannot skip the one before it. The requests are dated as round
+  // 2 is, which the page dates in its own time zone.
+  const sent = rounds.find((r) => r.Data.Fields.round === "2").Data.Date;
   assert.match(await call(path, { Ops: [reminderOp(4, sent, (await call(path, {})).nextNumber)] }, 422), /A reminder round follows the reminder before it/);
   // A claim raised after its invoice gets no reminder: the reminder can only
   // ask for what the invoice asked for, so the invoice is corrected first.
   // The renderer refuses with one message for every reason, so the same
   // round is sent again once the claim agrees with its invoice once more.
-  await call(path, { Ops: [{ ...second, ID: randomUUID(), Base: 1, Data: { ...second.Data, Amount: 3500, Note: "Raised after the invoice" } }] });
+  await reviseSecond(3500, "Raised after the invoice");
   await call(path, { Ops: [reminderOp(3, sent, (await call(path, {})).nextNumber)] }, 422);
-  await call(path, { Ops: [{ ...second, ID: randomUUID(), Base: 2, Data: { ...second.Data, Note: "Back to the invoiced amount" } }] });
+  await reviseSecond(second.Data.Amount, "Back to the invoiced amount");
   await call(path, { Ops: [reminderOp(3, sent, (await call(path, {})).nextNumber)] });
   assert.ok((await call(path, {})).entries.some((r) => r.ID === "original:" + second.Target + ":reminder:3"));
 
