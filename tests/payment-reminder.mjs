@@ -123,7 +123,10 @@ try {
   assert.deepEqual([note.invoiceNumber, note.invoiceDate, note.receivedCents, note.openCents], [invoiced[claim.Target], Y + "-03-01", 4000, 6000]);
   assert.ok(reminder.Data.Date > "2026-01-01", "The reminder is dated the day it is sent, not by its claim: " + reminder.Data.Date);
   assert.equal(note.due, new Date(Date.parse(reminder.Data.Date + "T00:00:00Z") + 14 * 86400000).toISOString().slice(0, 10));
-  const word = strFromU8(unzipSync(Buffer.from(reminder.Data.DOCX, "base64"))["word/document.xml"]).replace(/<[^>]+>/g, "");
+  // The document's text: its text runs, joined.
+  const word = [...strFromU8(unzipSync(Buffer.from(reminder.Data.DOCX, "base64"))["word/document.xml"]).matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)]
+    .map((m) => m[1])
+    .join("");
   for (const text of ["Zahlungserinnerung", "Rechnung Nr. " + invoiced[claim.Target] + " vom 01. März " + Y, "Bereits bezahlt", "Offener Betrag", "EUR 60,00", "AT611904300234573201", "gegenstandslos", "Verwendungszweck: Practice reference A"])
     assert.ok(word.includes(text), "The reminder lacks: " + text);
   assert.ok(!word.includes("Practice reference B"), "The reminder took the claim's changed reference.");

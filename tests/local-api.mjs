@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { disposableURL, testPassword } from "./test-password.mjs";
 import assert from "node:assert/strict";
 const pass =
@@ -43,7 +43,7 @@ export async function unusedYears(call, low, high, count = 1) {
   const taken = new Set();
   for (const y of await call("years"))
     for (let year = Number(y.Starts.slice(0, 4)); year <= Number(y.Ends.slice(0, 4)); year++) taken.add(year);
-  const starts = high - low - count + 1, offset = Math.floor(Math.random() * starts);
+  const starts = high - low - count + 1, offset = randomInt(starts);
   for (let i = 0; i < starts; i++) {
     const first = low + ((offset + i) % starts);
     const run = Array.from({ length: count }, (_, k) => first + k);

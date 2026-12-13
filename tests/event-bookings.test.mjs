@@ -181,5 +181,6 @@ test("last year's figures stand beside each line of the event statement", () => 
   assert.deepEqual(lines.find((l) => l[0] === "Direct expenses"), ["Direct expenses", eur(0), eur(-4000)]);
   // A line only last year had shows nothing this year.
   assert.deepEqual(lines.find((l) => l[0] === "From the cashbook"), ["From the cashbook", eur(0), eur(111000)]);
-  assert.match(html, new RegExp('<p class="statement-total"><span>Result</span><span class="num">' + eur(25000).replace(/[.]/g, "\\.") + '</span><span class="num previous"><span class="visually-hidden">Last year</span> ' + eur(117000).replace(/[.]/g, "\\.")));
+  const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.match(html, new RegExp('<p class="statement-total"><span>Result</span><span class="num">' + literal(eur(25000)) + '</span><span class="num previous"><span class="visually-hidden">Last year</span> ' + literal(eur(117000))));
 });
