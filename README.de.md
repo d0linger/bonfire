@@ -146,7 +146,7 @@ npx playwright install chromium
 
 ## Früherer hostseitiger Sicherungslauf
 
-Der Sicherungsdienst ersetzt diesen Lauf. Er bleibt für vorhandene `BONFIRE1`-Archive beschrieben. Für die Werkzeuge wird zusätzlich Node.js 24 benötigt. Beispiel für den Betrieb unter PowerShell aus dem Repositoryverzeichnis. Schlüsselverzeichnis und Sicherungsziel vorab mit passenden Zugriffsrechten bereitstellen. Ein Wiederherstellungsschlüssel benötigt eine separate, zugriffsgeschützte Kopie.
+Der Sicherungsdienst ersetzt diesen Lauf. Er bleibt für vorhandene `BONFIRE1`-Archive beschrieben. Für die Werkzeuge wird zusätzlich Node.js 26 benötigt. Beispiel für den Betrieb unter PowerShell aus dem Repositoryverzeichnis. Schlüsselverzeichnis und Sicherungsziel vorab mit passenden Zugriffsrechten bereitstellen. Ein Wiederherstellungsschlüssel benötigt eine separate, zugriffsgeschützte Kopie.
 
 ```powershell
 node ops/crypt.mjs keygen X:/Schluessel/bonfire.key

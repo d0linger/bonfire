@@ -283,7 +283,7 @@ npm run build
 make test-integration
 ```
 
-Use the Go toolchain from `go.mod`, Node.js 24 (`.nvmrc`), PowerShell and Docker. The
+Use the Go toolchain from `go.mod`, Node.js 26 (`.nvmrc`), PowerShell and Docker. The
 integration suite provisions and removes its own disposable stack.
 
 | Folder | Contents |

@@ -11,7 +11,7 @@ RUN test "$(gosu postgres id -u)" = "$(id -u postgres)"
 
 # The assets are built, the tests run and the renderer runs on one Node major
 # version, the one .nvmrc names: Alpine's nodejs package in the app image below.
-FROM node:24-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS assets
+FROM node:26-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS assets
 WORKDIR /src
 RUN --mount=type=bind,source=.nvmrc,target=/tmp/node-version \
     test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat /tmp/node-version)"
