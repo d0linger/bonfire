@@ -29,6 +29,10 @@ const feeA = op("fee", { Label: "Card fee A", Amount: 120, Method: "Überweisung
 const feeB = op("fee", { Label: "Card fee B", Amount: 90, Method: "Überweisung", Fields: { provider: providers[1] }, Date: R + "-05-20" });
 const path = "online?event=" + ledger.ID;
 await call(path, { Ops: [supplier, first, ...sales, feeA, feeB] });
+// An event income with a contact: the event's form has no contact field.
+const fair = await call("events", { Year: year.ID, Name: "Repeat fair " + R, Starts: R + "-06-01", Ends: R + "-06-01" });
+const takings = op("income", { Label: "Fair takings " + randomUUID().slice(0, 6), Amount: 4000, Method: "Überweisung", Contact: supplier.Target, Date: R + "-06-01" });
+await call("online?event=" + fair.ID, { Ops: [takings] });
 const reader = "repeat-reader-" + randomUUID().slice(0, 8), readerPassword = randomUUID();
 await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });
 
@@ -80,6 +84,19 @@ try {
   await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
   await desk.page.locator("#record [name=field_provider]").waitFor();
   assert.equal(await desk.page.locator("#record [name=field_provider]").inputValue(), providers[0]);
+  await desk.page.keyboard.press("Escape");
+  await desk.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));
+  // An event income used as a new one keeps its contact, unseen on the form.
+  await desk.page.goto(origin + "/#Zahlungen/" + year.ID + "/" + fair.ID);
+  await desk.page.locator('[data-booking-detail="' + takings.Target + '"]').click();
+  await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
+  await desk.page.locator("#record [name=Label]").waitFor();
+  assert.equal(await desk.page.locator("#record [name=Contact]").count(), 0);
+  await desk.page.locator("#record [name=Date]").fill(R + "-06-01");
+  await desk.page.locator("#record").getByRole("button", { name: "Save", exact: true }).click();
+  await desk.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));
+  const takingsNow = (await call("online?event=" + fair.ID, {})).entries.filter((r) => r.Kind === "income" && r.Data.Label === takings.Data.Label);
+  assert.deepEqual(takingsNow.map((r) => r.Data.Contact), [supplier.Target, supplier.Target]);
   await desk.context.close();
 
   // On a phone the action sits in the details as well, and the form fits the screen.

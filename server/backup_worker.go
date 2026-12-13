@@ -1069,6 +1069,7 @@ func runBackupWorker() error {
 	if b.state.Last == nil {
 		b.state.Last = map[string]backupHealth{}
 	}
+	var interrupted []string
 	for _, target := range []string{"local", "s3", "probe"} {
 		if _, ok := b.state.Schedules[target]; !ok {
 			b.state.Schedules[target] = backupSchedule{Days: 30, Since: backupNow()}
@@ -1077,6 +1078,7 @@ func runBackupWorker() error {
 		if h.Outcome == "running" {
 			h.Outcome = "failed"
 			b.state.Last[target] = h
+			interrupted = append(interrupted, target)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1092,6 +1094,7 @@ func runBackupWorker() error {
 	if err = b.persist(); err != nil {
 		return err
 	}
+	b.alertInterrupted(interrupted)
 	if err = b.deliverScheduleAudit(ctx); err != nil {
 		log.Print("Backup schedule audit delivery is pending")
 	}

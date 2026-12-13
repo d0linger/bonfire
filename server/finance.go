@@ -206,6 +206,9 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if free, err := bankLineFree(ctx, tx, d.Event, o); err != nil || !free {
 			return false, err
 		}
+		if free, err := bookingUnmatched(ctx, tx, d.Event, o); err != nil || !free {
+			return false, err
+		}
 	}
 	if o.Kind == "income" && o.Base > 0 {
 		var allocated int64

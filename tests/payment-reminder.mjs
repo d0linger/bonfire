@@ -71,7 +71,8 @@ async function open(options, user = "leitung", password = testPassword()) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(origin + "/#Übersicht/" + year.ID + "/" + fair.ID);
+  // The event's own overview, as the workspace switch opens it.
+  await page.goto(origin + "/#Veranstaltungen/" + year.ID + "/" + fair.ID);
   await page.locator("#login [name=user]").fill(user);
   await page.locator("#login [name=pass]").fill(password);
   await page.locator("#login button:not([type=button])").click();
@@ -134,7 +135,7 @@ try {
   await desk.page.locator(".originals tbody tr").filter({ hasText: "Payment reminder" }).filter({ hasText: String(reminderNumber) }).waitFor();
 
   // Reminded today, the invoice leaves the overview's list for 30 days.
-  await desk.page.goto(origin + "/#Übersicht/" + year.ID + "/" + fair.ID);
+  await desk.page.goto(origin + "/#Veranstaltungen/" + year.ID + "/" + fair.ID);
   await desk.page.locator(".overdue-list li").first().waitFor();
   assert.deepEqual(await desk.page.locator(".overdue-who").allInnerTexts(), [patron.Data.Label]);
   await desk.context.close();
@@ -153,6 +154,20 @@ try {
   const reading = await open({ viewport: { width: 1360, height: 900 } }, reader, readerPassword);
   assert.equal(await reading.page.locator(".overdue").count(), 0);
   await reading.context.close();
+
+  // A claim raised after its invoice gets no reminder: the reminder can only
+  // ask for what the invoice asked for, so the invoice is corrected first.
+  await call(path, { Ops: [{ ...second, ID: randomUUID(), Base: 1, Data: { ...second.Data, Amount: 3500, Note: "Raised after the invoice" } }] });
+  const sent = new Date().toISOString().slice(0, 10);
+  await call(path, {
+    Ops: [{
+      ID: randomUUID(), Kind: "original", Target: "original:" + second.Target + ":reminder", Base: 0,
+      Data: {
+        Label: "Issue original", Date: sent, Number: (await call(path, {})).nextNumber, Reference: second.Target, Fields: { series: "reminder" },
+        Note: JSON.stringify({ profile: "payment_reminder_a4", language: "de", date: sent }),
+      },
+    }],
+  }, 422);
 
   assert.deepEqual(errors, []);
   console.log("PASS payment reminder: overdue open invoices on the overview, reminder issued in its own series with invoice, payments, open amount and new due date, invoice kept in force, list on a phone, not shown to a Read account");

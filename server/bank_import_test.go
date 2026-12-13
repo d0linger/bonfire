@@ -51,6 +51,29 @@ func TestBankLineIsImportedOnce(t *testing.T) {
 	if got := f.value(`SELECT count(*)::text FROM entries WHERE event=$1 AND kind='income' AND data->'Fields'->>'bankMark' LIKE 'ref:%SYN-1'`, f.event); got != "2" {
 		t.Fatalf("expected one booking per account, got %s", got)
 	}
+	// A line from a bank statement is recorded under its mark; one without is
+	// refused, so a later statement cannot post it again.
+	if err := post(line(april, "7", "")); !errors.As(err, &p) || p.code != 409 {
+		t.Fatalf("a bank line without its mark was imported: %v", err)
+	}
+	// A line imported before the cashbook kept accounts is found by the mark
+	// it had then; two accounts' lines never meet in that mark.
+	legacy := func(source op, row, mark, before string) op {
+		o := line(source, row, mark)
+		o.Data.Fields["bankLegacy"] = before
+		return o
+	}
+	if err := post(line(march, "8", "ref:SYN-L")); err != nil {
+		t.Fatal(err)
+	}
+	if err := post(legacy(april, "8", "ref:account-a:SYN-L", "ref:SYN-L")); !errors.As(err, &p) || p.code != 409 {
+		t.Fatalf("a line recorded before accounts were kept was imported again: %v", err)
+	}
+	for _, o := range []op{legacy(april, "9", "ref:account-a:SYN-M", "ref:SYN-M"), legacy(april, "10", "ref:account-b:SYN-M", "ref:SYN-M")} {
+		if err := post(o); err != nil {
+			t.Fatalf("%s was refused: %v", o.Data.Fields["bankMark"], err)
+		}
+	}
 	// A line skipped or matched from one statement is not imported, skipped
 	// or matched again from the next; an imported one is not skipped.
 	skip := func(source op, row, mark string) op {
@@ -108,5 +131,48 @@ func TestBankLineIsImportedOnce(t *testing.T) {
 	added.Data.Fields = map[string]string{"bankMark": "ref:SYN-1"}
 	if err := post(added); !errors.As(err, &p) || p.code != 422 {
 		t.Fatalf("a correction added a mark: %v", err)
+	}
+}
+
+// A booking takes one matched bank line per account. A second line matched to
+// it, from another tab say, is refused; the other account's side of a
+// transfer is not.
+func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
+	f := newTxFixture(t)
+	day := "2869-03-10"
+	year := f.atomic(f.app.years, "/api/years", fiscalYear{Name: "Bank match test", Starts: day, Ends: day}).(fiscalYear)
+	f.event = f.value("SELECT id::text FROM events WHERE general_ledger AND fiscal_year=$1", year.ID)
+	path := "/api/online?event=" + f.event
+	post := func(operations ...op) error {
+		_, err := f.request(t.Context(), f.app.syncEvent, path, request{Ops: operations})
+		return err
+	}
+	booking := op{ID: uuid(), Kind: "income", Target: uuid(), Data: data{Date: day, Label: "Sample transfer", Amount: amount(1000), Method: "Überweisung"}}
+	if err := post(booking); err != nil {
+		t.Fatal(err)
+	}
+	match := func(mark, account string) op {
+		fields := map[string]string{"sheet": "Bank", "bankMark": mark}
+		if account != "" {
+			fields["bankAccount"] = account
+		}
+		return op{ID: uuid(), Kind: "source-question", Target: "match:" + uuid(), Data: data{
+			Date: day, Label: "Matched", Reference: booking.Target, Status: "Resolved", Note: "Matched to the booking", Fields: fields,
+		}}
+	}
+	var p problem
+	for _, c := range []struct {
+		match op
+		taken bool
+	}{
+		{match("ref:SYN-7", ""), false},
+		{match("ref:SYN-8", ""), true},
+		{match("ref:account-b:SYN-9", "account-b"), false},
+		{match("ref:account-b:SYN-10", "account-b"), true},
+	} {
+		err := post(c.match)
+		if refused := errors.As(err, &p) && p.code == 409; refused != c.taken || (!c.taken && err != nil) {
+			t.Fatalf("%s on %q: %v", c.match.Data.Fields["bankMark"], c.match.Data.Fields["bankAccount"], err)
+		}
 	}
 }

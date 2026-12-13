@@ -80,6 +80,10 @@ func TestPreviousEvent(t *testing.T) {
 			t.Fatalf("last year's booking carries more than its amount: %+v", r)
 		}
 		total += *r.Data.Amount
+		// The order sorts counts and cash on one day, as on the event's own page.
+		if r.Data.PostingOrder <= 0 {
+			t.Fatalf("last year's booking has no posting order: %+v", r)
+		}
 	}
 	if total != 5700 || len(out["entries"].([]row)) != 2 {
 		t.Fatalf("last year's statement is incomplete: %+v", out["entries"])

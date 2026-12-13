@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -50,10 +51,17 @@ func backupAlertFrom(get func(string) string) (*backupAlert, error) {
 	default:
 		return nil, errors.New("BONFIRE_BACKUP_ALERT_FORMAT must be ntfy or gotify")
 	}
+	// The token travels in a header, so it is printable ASCII without spaces.
+	token := strings.TrimSpace(get("BONFIRE_BACKUP_ALERT_TOKEN"))
+	for _, c := range token {
+		if c < '!' || c > '~' {
+			return nil, errors.New("BONFIRE_BACKUP_ALERT_TOKEN may hold only visible ASCII characters")
+		}
+	}
 	return &backupAlert{
 		url:    u.String(),
 		format: format,
-		token:  strings.TrimSpace(get("BONFIRE_BACKUP_ALERT_TOKEN")),
+		token:  token,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -70,7 +78,9 @@ func backupAlertText(action, target string, at time.Time) (string, string) {
 		"backup s3":    "Die Kopie in den S3-Speicher",
 		"probe local":  "Der Wiederherstellungstest",
 		"probe s3":     "Der Wiederherstellungstest aus S3",
-		"probe probe":  "Der Wiederherstellungstest",
+		"probe upload": "Der Wiederherstellungstest einer hochgeladenen Sicherung",
+		"probe":        "Der Wiederherstellungstest",
+		"test s3":      "Der Verbindungstest zum S3-Speicher",
 		"restore":      "Eine Wiederherstellung",
 		"promote":      "Eine Wiederherstellung",
 	}
@@ -83,6 +93,31 @@ func backupAlertText(action, target string, at time.Time) (string, string) {
 	}
 	return "BONFIRE: Sicherung fehlgeschlagen",
 		subject + " ist am " + at.UTC().Format("02.01.2006 um 15:04") + " UTC fehlgeschlagen. Details unter Verwaltung › Systemstatus."
+}
+
+// alertInterrupted reports the jobs a stopped worker left running, which
+// startup has just marked as failed, as each failed job reports itself.
+func (b *backupWorker) alertInterrupted(keys []string) {
+	if b.alert == nil {
+		return
+	}
+	for _, key := range keys {
+		action, target := "backup", key
+		if key == "probe" {
+			action, target = "probe", ""
+		}
+		at := backupNow()
+		if attempt := b.state.Last[key].LastAttempt; attempt != nil {
+			at = *attempt
+		}
+		title, message := backupAlertText(action, target, at)
+		alert := b.alert
+		b.jobs.Go(func() {
+			if err := alert.send(title, message); err != nil {
+				log.Printf("Backup alert not delivered: %v", err)
+			}
+		})
+	}
 }
 
 // send delivers one message; the error never contains the address.

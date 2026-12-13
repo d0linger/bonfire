@@ -30,6 +30,8 @@ test("a CSV export reads with its separator, quotes and line breaks", () => {
     ["02.03.2026", "50,00", "two\nlines", "Sponsor"],
   ]);
   assert.deepEqual(csvRows("a,b\n1,2"), [["a", "b"], ["1", "2"]]);
+  // A quote left open would swallow the lines after it: the file is refused.
+  assert.throws(() => csvRows('Datum;Betrag;Text\n01.03.2026;5,00;"open\n02.03.2026;7,00;Later\n'), /^Error: The statement ends inside a quoted field\.$/);
   assert.deepEqual(csvRows("a\tb\n1\t2"), [["a", "b"], ["1", "2"]]);
   const lines = csvLines(rows, { date: 0, amount: 1, text: 2, party: 3 });
   assert.deepEqual(lines.map((l) => [l.n, l.date, l.cents, l.party]), [[1, "2026-03-01", -123456, 'Synthetic "Landlord"'], [2, "2026-03-02", 5000, "Sponsor"]]);
@@ -112,7 +114,12 @@ test("a movement between accounts counts by the side the account is on, and clai
 
 test("a bank's CSV reads with the columns its header names, in either encoding", () => {
   assert.deepEqual(guessMapping(["Buchungsdatum", "Valutadatum", "Auftraggeber/Empfänger", "IBAN", "Verwendungszweck", "Betrag"]),
-    { date: 0, amount: 5, credit: -1, debit: -1, text: 4, party: 2, iban: 3, reference: -1 });
+    { date: 0, amount: 5, credit: -1, debit: -1, text: 4, party: 2, iban: 3, reference: -1, currency: -1 });
+  // A line in another currency is not read as euros; a euro column reads.
+  const foreign = readStatement(new TextEncoder().encode("Datum;Betrag;Währung\n02.03.2026;5,00;EUR\n03.03.2026;50,00;USD\n"), "export.csv");
+  assert.equal(foreign.lines, null);
+  assert.equal(foreign.error, "Only amounts in EUR can be read: USD in line 3");
+  assert.deepEqual(readStatement(new TextEncoder().encode("Datum;Betrag;Währung\n02.03.2026;5,00;eur\n"), "export.csv").lines.map((l) => l.cents), [500]);
   assert.equal(guessMapping(["Valuta", "Soll", "Haben", "Text"]).date, 0);
   // Windows-1252, as many banks still write: "Müller" with a single byte for ü.
   const latin = Uint8Array.from([..."Datum;Betrag;Name\n02.03.2026;-12,50;M"].map((c) => c.charCodeAt(0)).concat([0xfc], [..."ller\n"].map((c) => c.charCodeAt(0))));
@@ -153,6 +160,14 @@ test("statement lines become review rows, held back outside the year or once rec
     [5, "expense", 1200, "Twice in this statement"],
   ]);
   assert.equal(rows[0].label, "Sample club · Synthetic payment");
+  // A line recorded before the cashbook kept accounts is still found on an
+  // account; a line recorded on another account is not.
+  const legacy = statementRows(lines, onA, "f".repeat(64), { from: "2026-01-01", to: "2026-12-31", recorded: new Set([marks[0], onB[1]]), legacy: marks });
+  assert.deepEqual(legacy.slice(0, 2).map((r) => [r.status, r.bank.mark, r.bank.legacy]), [
+    ["Already recorded from another statement", onA[0], marks[0]],
+    ["Ready for review", onA[1], marks[1]],
+  ]);
+  assert.equal(rows[0].bank.legacy, undefined);
   assert.equal(rows[2].raw, "-9.00");
   // A label stays within 200 bytes, cut at a whole character.
   assert.equal(new TextEncoder().encode(clipBytes("ü".repeat(150), 200)).length, 200);

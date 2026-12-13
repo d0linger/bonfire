@@ -42,7 +42,7 @@ export function camtDocument(text) {
 /**
  * @typedef {{ n: number, date: string, cents: number, text: string, reference: string, party: string, iban: string, bankRef: string }} StatementLine
  * @typedef {{ ID: string, Kind: string, Data: { Date?: string, Amount?: number, Label?: string, Reference?: string, Method?: string, Account?: string, To?: string, Fields?: Record<string, string> } }} Booking
- * @typedef {{ date: number, amount: number, text?: number, reference?: number, party?: number, iban?: number, credit?: number, debit?: number }} Mapping
+ * @typedef {{ date: number, amount: number, text?: number, reference?: number, party?: number, iban?: number, credit?: number, debit?: number, currency?: number }} Mapping
  */
 
 /** The most lines one statement may bring. */
@@ -117,6 +117,8 @@ export function csvRows(text) {
     } else field += c;
     if (rows.length > statementLimit + 1) throw Error("The statement has more than " + statementLimit + " lines.");
   }
+  // A quote left open would have swallowed the lines after it.
+  if (quoted) throw Error("The statement ends inside a quoted field.");
   row.push(field);
   if (row.some((f) => f.trim())) rows.push(row);
   return rows;
@@ -132,6 +134,9 @@ export function csvLines(rows, map) {
   return rows.slice(1).map((r, i) => {
     const where = " in line " + (i + 2);
     try {
+      // A line in another currency would be posted as euros.
+      const currency = cell(r, map.currency).toUpperCase();
+      if (currency && currency !== "EUR" && currency !== "€") throw Error("Only amounts in EUR can be read: " + currency);
       const credit = cell(r, map.credit), debit = cell(r, map.debit);
       // A bank may write 0,00 in the column of the other direction: the line
       // is what came in less what went out.
@@ -268,6 +273,7 @@ const headerWords = /** @type {const} */ ([
   ["party", /^(name|auftraggeber|empfänger|zahlungspflichtiger|partner(name)?|counterparty|payee|payer)/i],
   ["iban", /iban/i],
   ["reference", /^(zahlungsreferenz|referenz|reference|kundenreferenz|end-to-end)/i],
+  ["currency", /^(währung|waehrung|currency|whg\.?|ccy)$/i],
 ]);
 /**
  * The columns a CSV header names; a column not found is -1.
@@ -357,7 +363,7 @@ export async function lineMarks(lines, account = "") {
 
 /**
  * @typedef {{ source: string, row: number, label: string, date: string, kind: string, amount: number,
- *   raw: string, status: string, blocked: boolean, bank: StatementLine & { mark: string } }} StatementRow
+ *   raw: string, status: string, blocked: boolean, bank: StatementLine & { mark: string, account: string, legacy?: string } }} StatementRow
  */
 /**
  * Review rows for the import from a statement's lines: income for money
@@ -365,17 +371,21 @@ export async function lineMarks(lines, account = "") {
  * already recorded from another statement and the second of two lines with
  * one mark are held back.
  * @param {StatementLine[]} lines @param {string[]} marks @param {string} source the file's SHA-256
- * @param {{ from: string, to: string, recorded: Set<string> }} context
+ * A line recorded before the cashbook kept accounts carries its mark without
+ * the account; `legacy` holds those marks, so such a line is still found.
+ * Each line keeps the account its mark was made for, which is the one a
+ * decision on it is recorded under.
+ * @param {{ from: string, to: string, recorded: Set<string>, legacy?: string[], account?: string }} context
  * @returns {StatementRow[]}
  */
-export function statementRows(lines, marks, source, { from, to, recorded }) {
+export function statementRows(lines, marks, source, { from, to, recorded, legacy, account = "" }) {
   const first = new Map();
   marks.forEach((mark, i) => first.has(mark) || first.set(mark, i));
   return lines.map((line, i) => {
     const mark = marks[i];
     const status = (from && line.date < from) || (to && line.date > to)
       ? "Outside this fiscal year"
-      : recorded.has(mark)
+      : recorded.has(mark) || (!!legacy?.[i] && recorded.has(legacy[i]))
         ? "Already recorded from another statement"
         : first.get(mark) !== i
           ? "Twice in this statement"
@@ -391,7 +401,7 @@ export function statementRows(lines, marks, source, { from, to, recorded }) {
       raw: (line.cents / 100).toFixed(2),
       status,
       blocked: status !== "Ready for review",
-      bank: { ...line, mark },
+      bank: { ...line, mark, account, ...(legacy?.[i] ? { legacy: legacy[i] } : {}) },
     };
   });
 }

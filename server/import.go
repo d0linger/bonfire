@@ -87,11 +87,18 @@ func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, 
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", o.Target); err != nil {
 		return false, err
 	}
-	var allowed bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND kind='import-source' AND data->>'Status'=ANY($3))
- AND NOT EXISTS(SELECT 1 FROM entries WHERE event<>$1 AND id=$4)`, event, o.Data.Reference, roles, o.Target).Scan(&allowed)
+	var role string
+	var elsewhere bool
+	err := tx.QueryRow(ctx, `SELECT coalesce((SELECT data->>'Status' FROM entries WHERE event=$1 AND id=$2 AND kind='import-source' AND data->>'Status'=ANY($3)),''),
+ EXISTS(SELECT 1 FROM entries WHERE event<>$1 AND id=$4)`, event, o.Data.Reference, roles, o.Target).Scan(&role, &elsewhere)
+	allowed := role != "" && !elsewhere
 	if err != nil || !allowed || o.Base > 0 {
 		return allowed, err
+	}
+	// A bank line is recorded under its mark, so that a later statement
+	// covering the same days finds it.
+	if role == "Bank" && strings.TrimSpace(o.Data.Fields["bankMark"]) == "" {
+		return false, nil
 	}
 	return bankLineFree(ctx, tx, event, o)
 }
@@ -103,16 +110,43 @@ func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, 
 // skipped from another statement is not recorded again, also when both
 // statements are handled at the same time: imports, matches and skips take
 // the same lock.
+//
+// With accounts, a line also brings the mark it had before the cashbook kept
+// them, bankLegacy: a line recorded then is found under it. It is compared
+// with recorded marks only, so two accounts' lines never meet in it.
 func bankLineFree(ctx context.Context, tx pgx.Tx, event string, o op) (bool, error) {
 	mark := o.Data.Fields["bankMark"]
 	if mark == "" {
 		return true, nil
 	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "bank:"+event+":"+mark); err != nil {
-		return false, err
+	marks := []string{mark}
+	if legacy := o.Data.Fields["bankLegacy"]; legacy != "" && legacy != mark {
+		marks = append(marks, legacy)
+	}
+	for _, m := range marks {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "bank:"+event+":"+m); err != nil {
+			return false, err
+		}
 	}
 	var taken bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id<>$2
- AND data->'Fields'->>'bankMark'=$3 AND NOT coalesce((data->>'Retired')::boolean,false))`, event, o.Target, mark).Scan(&taken)
+ AND data->'Fields'->>'bankMark'=ANY($3) AND NOT coalesce((data->>'Retired')::boolean,false))`, event, o.Target, marks).Scan(&taken)
+	return !taken, err
+}
+
+// bookingUnmatched tells whether a booking a bank line is matched to has no
+// bank line of the same account yet. Two tabs can each match a different line
+// to one booking; the second is refused here, under a lock per booking. The
+// other account of a transfer still matches its own side.
+func bookingUnmatched(ctx context.Context, tx pgx.Tx, event string, o op) (bool, error) {
+	account := o.Data.Fields["bankAccount"]
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "bank-match:"+event+":"+o.Data.Reference+":"+account); err != nil {
+		return false, err
+	}
+	var taken bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries b WHERE b.event=$1 AND b.id=$3 AND b.kind<>'source-question')
+ AND EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id<>$2 AND kind='source-question' AND data->>'Reference'=$3
+ AND coalesce(data->'Fields'->>'bankMark','')<>'' AND coalesce(data->'Fields'->>'bankAccount','')=$4
+ AND NOT coalesce((data->>'Retired')::boolean,false))`, event, o.Target, o.Data.Reference, account).Scan(&taken)
 	return !taken, err
 }

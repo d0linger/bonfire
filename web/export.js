@@ -455,6 +455,11 @@ function paymentReminder(s, rows, chosen, day, opts) {
     .reduce((n, r) => n + (r.Data.Amount || 0), 0);
   const amount = v.Amount ?? 0;
   if (paid >= amount) throw Error("This invoice is paid in full.");
+  // The reminder names the invoice in force, so it asks for what that invoice
+  // asked for: a claim changed since needs a corrected invoice first, and the
+  // open amount and the list of open invoices then agree with the letter.
+  if (invoice.amount != null && invoice.amount !== amount)
+    throw Error("The claim differs from its invoice. Correct the invoice before its payment reminder.");
   const org = rows.find((r) => r.Kind === "organization")?.Data;
   const recipient = rows.find((r) => r.Kind === "contact" && r.ID === v.Contact)?.Data;
   if (opts.number && (!org?.Label || !org.Address || !recipient?.Label || !recipient.Address))

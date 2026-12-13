@@ -414,6 +414,9 @@ async function api(path, body, token = auth, signal = undefined) {
         };
       }
       endedSignIns++;
+      // Last year's figures were checked for this sign-in only.
+      previousStatement = null;
+      previousAsked++;
       unconfirmedWrites.clear();
       clearWalletBatches();
       closeEditor();
@@ -917,6 +920,9 @@ async function importSource(hash) {
     Status: importRole,
   }, source]];
 }
+// A statement line's marks: with accounts, also the mark it had before them.
+const bankFields = (r) =>
+  r.bank ? { bankMark: r.bank.mark, ...(r.bank.legacy ? { bankLegacy: r.bank.legacy } : {}) } : {};
 async function importRows(list, account, reason) {
   canWrite();
   const source = "source:" + list[0].r.source,
@@ -937,7 +943,7 @@ async function importRows(list, account, reason) {
         original: r.raw ?? String(r.amount),
         sourceColumn: r.column || "",
         dateOrigin: r.yearOrigin || "Source date",
-        ...(r.bank ? { bankMark: r.bank.mark } : {}),
+        ...bankFields(r),
       },
     }, importTarget(r)]);
   const refused = (err) => {
@@ -2712,7 +2718,7 @@ function records() {
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
       : "") +
     (page === "Perioden" && !s.event.General
-      ? festivalPanel([...rows(), ...eventResultRows(s)], previousStatement?.event === s.event.ID ? previousStatement.last : null) +
+      ? festivalPanel([...rows(), ...eventResultRows(s)], previousStatement?.event === s.event.ID && previousStatement.who === onlineUser ? previousStatement.last : null) +
         walletSettlementSummary(rows())
       : "") +
     (page === "Geldtaschen" ? walletSettlementSummary(rows()) : "") +
@@ -3081,6 +3087,7 @@ function openRecord(trigger, item = null, copy = null) {
   }
   if (!item && kind === "opening") prepareOpening(record);
   if (!item) suggestDefaults(record);
+  delete record.dataset.copiedContact;
   if (copy) fillCopy(record, copy);
   markPriceApproval(record);
   // A count of the event's only wallet needs no choice.
@@ -3674,6 +3681,9 @@ async function readBankStatement(file, mapping = null) {
         from: year?.Starts || "",
         to: year?.Ends || "",
         recorded: recordedMarks(),
+        // A line imported before the cashbook kept accounts has no account in its mark.
+        legacy: account ? await lineMarks(read.lines) : undefined,
+        account,
       })
     : [];
   importFile = file;
@@ -6737,22 +6747,23 @@ async function fillEventResults() {
   }
 }
 // Last year's event beside the event's statement on the closing page: asked
-// for once each time the page is opened.
+// for once each time the page is opened, and kept for the sign-in that asked,
+// since another account may not be allowed to see it.
 let previousStatement = null, previousAsked = 0;
 async function fillPreviousEvent() {
   if (page !== "Perioden" || !s || s.event.General || offlineEnabled) {
     previousStatement = null;
     return;
   }
-  const event = s.event.ID;
-  if (previousStatement?.event === event) return;
+  const event = s.event.ID, who = onlineUser;
+  if (previousStatement?.event === event && previousStatement.who === who) return;
   const asked = ++previousAsked;
-  previousStatement = { event, last: null };
+  previousStatement = { event, who, last: null };
   try {
     const out = await api("events/previous?event=" + encodeURIComponent(event));
     if (asked !== previousAsked) return;
     // An answer for a page left meanwhile is dropped, and the next visit asks again.
-    if (s?.event.ID !== event || page !== "Perioden") {
+    if (s?.event.ID !== event || page !== "Perioden" || onlineUser !== who) {
       previousStatement = null;
       return;
     }
@@ -6970,7 +6981,8 @@ function show() {
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
-            remindDay: !offlineEnabled && writableWorkspace() && page === "Übersicht" ? today() : "",
+            // On the general cashbook's overview and an event's.
+            remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
@@ -7177,6 +7189,10 @@ const copiedFields = ["issuer", "payer", "claimType", "provider"];
 function fillCopy(f, source) {
   const pick = (data, names) => Object.fromEntries(Object.entries(data || {}).filter(([name]) => names.includes(name)));
   fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, copiedFields) } });
+  // An event's form has no contact field: a contact still in use goes along unseen.
+  const contact = source.Data.Contact;
+  if (contact && !f.elements.namedItem("Contact") && rows().some((r) => r.Kind === "contact" && r.ID === contact && !r.Data.Retired))
+    f.dataset.copiedContact = contact;
 }
 let backgroundSync;
 // A click that arrives while a save is still running, such as the next
@@ -7880,6 +7896,7 @@ async function submit(f) {
     await readBankStatement(importFile, {
       ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])),
       iban: importView.mapping?.iban ?? -1,
+      currency: importView.mapping?.currency ?? -1,
     });
     if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
   }
@@ -7901,8 +7918,9 @@ async function submit(f) {
         Status: "Resolved",
         Note: vals.reason.trim(),
         Fields: {
-          sourceFile: r.source, sheet: "Bank", cell: String(r.row), bankMark: r.bank.mark,
-          ...(importView.account ? { bankAccount: importView.account } : {}),
+          sourceFile: r.source, sheet: "Bank", cell: String(r.row), ...bankFields(r),
+          // The account the line was read for, which its mark names.
+          ...(r.bank.account ? { bankAccount: r.bank.account } : {}),
         },
       }, matchTarget(r)]);
     await queueBatch(pending);
@@ -7953,9 +7971,11 @@ async function submit(f) {
       throw Error("This source row is blocked from posting.");
     if (r.formula && vals.formulaChecked !== "on")
       throw Error("Check the formula and its stored value, then tick the confirmation.");
-    const account = r.bank ? importView.account || "" : vals.account;
+    const account = r.bank ? r.bank.account : vals.account;
     if (s.event.Accounts && !account)
       throw Error("Account allocation required.");
+    // A bank line's direction is the bank's.
+    if (r.bank && vals.kind !== r.kind) throw Error("A bank line keeps its direction: money received is income, money paid out an expense.");
     const have = new Set(rows().map((x) => x.ID));
     if (["imported", "matched"].includes(importState(r, have))) throw Error("This source item was already imported.");
     await importRows([{ r, kind: vals.kind, date: vals.date }], account, vals.reason);
@@ -7966,7 +7986,7 @@ async function submit(f) {
     const picked = new FormData(f).getAll("pick").map((ix) => imported[Number(ix)])
       .filter((r) => r && bulkImportable(r, importState(r, have)));
     if (!picked.length) throw Error("Tick the rows to import.");
-    const account = importRole === "Bank" ? importView.account || "" : vals.account;
+    const account = importRole === "Bank" ? picked[0].bank?.account || "" : vals.account;
     if (s.event.Accounts && !account) throw Error("Account allocation required.");
     await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), account, vals.reason);
   }
@@ -7983,7 +8003,7 @@ async function submit(f) {
     await queue(
       "source-question",
       {
-        Label: ("Not imported: " + importPlace(r) + " · " + r.label).slice(0, 200),
+        Label: clipBytes("Not imported: " + importPlace(r) + " · " + r.label, 200),
         Date: today(),
         Reference: (importPlace(r) + " · " + importFile.name).slice(0, 500),
         Status: "Resolved",
@@ -7992,7 +8012,7 @@ async function submit(f) {
           sourceFile: r.source,
           sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
           cell: r.cell || String(r.row),
-          ...(r.bank ? { bankMark: r.bank.mark } : {}),
+          ...bankFields(r),
         },
       },
       skipTarget(r),
@@ -8032,6 +8052,7 @@ async function submit(f) {
     }
     if (edit?.Data.Contact && !("Contact" in vals))
       d.Contact = edit.Data.Contact;
+    else if (!edit && !("Contact" in vals) && f.dataset.copiedContact) d.Contact = f.dataset.copiedContact;
     if (kind === "supply") {
       const wallet = rows().find(
         (r) => r.Kind === "wallet" && r.ID === d.Wallet,

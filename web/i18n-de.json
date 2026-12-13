@@ -2569,5 +2569,10 @@
   "Record matches": "Zuordnungen speichern",
   "These lines have the amount and date of a booking entered. Record the match, or choose “No match” to import the line below.": "Diese Zeilen haben Betrag und Datum einer erfassten Buchung. Die Zuordnung speichern oder „Keine Zuordnung“ wählen, um die Zeile unten zu importieren.",
   "Twice in this statement": "Zweimal in diesem Kontoauszug",
-  "The file holds statements of several accounts. Export one account per file.": "Die Datei enthält Auszüge mehrerer Konten. Bitte je Konto eine Datei exportieren."
+  "The file holds statements of several accounts. Export one account per file.": "Die Datei enthält Auszüge mehrerer Konten. Bitte je Konto eine Datei exportieren.",
+  "The statement ends inside a quoted field.": "Der Kontoauszug endet innerhalb eines Feldes in Anführungszeichen.",
+  "Only amounts in EUR can be read: {}": "Nur Beträge in EUR sind lesbar: {}",
+  "A bank line keeps its direction: money received is income, money paid out an expense.": "Eine Kontozeile behält ihre Richtung: Eingänge sind Einnahmen, Ausgänge sind Ausgaben.",
+  "The claim differs from its invoice. Correct the invoice before its payment reminder.": "Die Forderung weicht von ihrer Rechnung ab. Bitte zuerst die Rechnung korrigieren, dann die Zahlungserinnerung erstellen.",
+  "Not imported: {}": "Nicht importiert: {}"
 }

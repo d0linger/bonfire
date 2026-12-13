@@ -86,8 +86,10 @@ func (a *app) previousEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if err != nil {
 		return nil, err
 	}
+	// The orders come from their columns, as settlement_entries gives them to
+	// the event's own statement; the stored data does not carry them.
 	rows, err := tx.Query(ctx, `SELECT id,kind,'',revision,jsonb_strip_nulls(jsonb_build_object(
-			'Amount',data->'Amount','Date',data->'Date','PostingOrder',data->'PostingOrder','Phase',data->'Phase',
+			'Amount',data->'Amount','Date',data->'Date','PostingOrder',cash_order::text,'BalanceOrder',balance_order::text,'Phase',data->'Phase',
 			'Method',data->'Method','Wallet',data->'Wallet','Account',data->'Account','To',data->'To',
 			'Reference',data->'Reference','Retired',data->'Retired',
 			'Fields',nullif(jsonb_strip_nulls(jsonb_build_object('countScope',data->'Fields'->'countScope',

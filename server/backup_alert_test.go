@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -26,12 +28,17 @@ func TestBackupAlertSettings(t *testing.T) {
 		"unknown format":     {"BONFIRE_BACKUP_ALERT_URL": "https://ntfy.example/backup", "BONFIRE_BACKUP_ALERT_FORMAT": "slack"},
 		"token without url":  {"BONFIRE_BACKUP_ALERT_TOKEN": "tk_x"},
 		"format without url": {"BONFIRE_BACKUP_ALERT_FORMAT": "gotify"},
+		"token with newline": {"BONFIRE_BACKUP_ALERT_URL": "https://ntfy.example/backup", "BONFIRE_BACKUP_ALERT_TOKEN": "tk_a\nb"},
+		"token with space":   {"BONFIRE_BACKUP_ALERT_URL": "https://ntfy.example/backup", "BONFIRE_BACKUP_ALERT_TOKEN": "tk a"},
 	} {
 		if _, err := backupAlertFrom(alertSettings(values)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 		if err := checkSettings(alertSettings(values), true); err == nil {
 			t.Errorf("%s: the worker would start", name)
+		}
+		if _, err := backupAlertFrom(alertSettings(values)); err != nil && strings.Contains(err.Error(), "tk_") {
+			t.Errorf("%s: the error shows the token", name)
 		}
 	}
 	alert, err := backupAlertFrom(alertSettings(map[string]string{"BONFIRE_BACKUP_ALERT_URL": " https://ntfy.example/backup "}))
@@ -65,6 +72,19 @@ func TestBackupAlertDelivery(t *testing.T) {
 		}
 	}
 
+	// Every job the worker starts is named, and an unknown one still reads.
+	for _, c := range [][3]string{
+		{"probe", "upload", "hochgeladenen Sicherung"},
+		{"test", "s3", "Verbindungstest zum S3-Speicher"},
+		{"probe", "", "Der Wiederherstellungstest ist"},
+		{"promote", "upload", "Eine Wiederherstellung"},
+		{"other", "x", "Ein Sicherungsauftrag"},
+	} {
+		if _, text := backupAlertText(c[0], c[1], at); !strings.Contains(text, c[2]) {
+			t.Errorf("%s %s: %q", c[0], c[1], text)
+		}
+	}
+
 	ntfy := &backupAlert{url: server.URL + "/backup", format: "ntfy", token: "tk_n", client: server.Client()}
 	if err := ntfy.send(title, message); err != nil {
 		t.Fatal(err)
@@ -93,4 +113,30 @@ func TestBackupAlertDelivery(t *testing.T) {
 	if err := gone.send(title, message); err == nil || strings.Contains(err.Error(), "secret-topic") {
 		t.Fatalf("unreachable: %v", err)
 	}
+}
+
+// A job the worker left running is reported once startup marks it failed,
+// with the time it began; a worker without alerts stays silent.
+func TestBackupAlertInterrupted(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, string(body))
+		mu.Unlock()
+	}))
+	defer server.Close()
+	began := time.Date(2026, 5, 6, 7, 8, 0, 0, time.UTC)
+	b := &backupWorker{alert: &backupAlert{url: server.URL, format: "ntfy", client: server.Client()}}
+	b.state.Last = map[string]backupHealth{"s3": {Outcome: "failed", LastAttempt: &began}, "probe": {Outcome: "failed"}}
+	b.alertInterrupted([]string{"s3", "probe"})
+	b.jobs.Wait()
+	sort.Strings(got)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "Der Wiederherstellungstest ist") || !strings.Contains(got[1], "S3-Speicher ist am 06.05.2026 um 07:08") {
+		t.Fatalf("alerts: %q", got)
+	}
+	quiet := &backupWorker{}
+	quiet.alertInterrupted([]string{"local"})
+	quiet.jobs.Wait()
 }
