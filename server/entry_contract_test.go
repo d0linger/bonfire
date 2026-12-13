@@ -197,7 +197,7 @@ func TestOriginalSeriesKeepApartKeys(t *testing.T) {
 // correction claiming the next round for the reminder before is no match.
 func TestReminderCorrectionStaysInItsRound(t *testing.T) {
 	f := newTxFixture(t)
-	const day = "2871-04-02"
+	const day = "2876-04-02"
 	year := f.atomic(f.app.years, "/api/years", fiscalYear{Name: "Reminder round test", Starts: day, Ends: day}).(fiscalYear)
 	f.event = f.value("SELECT id::text FROM events WHERE general_ledger AND fiscal_year=$1", year.ID)
 	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+f.event, request{}); err != nil {
