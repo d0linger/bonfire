@@ -16,7 +16,7 @@ Ohne weitere Einstellung warnen die Seite Systemstatus und die Übersicht eines 
 
 Eine Warnung bei Fehlern erreicht niemanden, wenn der Backup-Dienst gar nicht mehr läuft. Dafür gibt es `BONFIRE_BACKUP_HEARTBEAT_URL`: Nach jeder erfolgreichen Sicherung ruft der Dienst diese https-Adresse einmal auf, ohne Inhalt. Ein Totmanndienst wie healthchecks.io oder ein Push-Monitor von Uptime Kuma meldet sich dann, wenn der Aufruf ausbleibt. Die Prüfregeln sind dieselben wie für die Alarmadresse: nur https, kein Benutzername in der Adresse, keine Weiterleitung.
 
-Vor jeder Aktualisierung, die das Datenbankschema ändert, legt der Backup-Dienst selbst eine lokale Sicherung an, bevor er migriert. Misslingt sie, migriert er nicht, versucht es erneut und meldet den Fehler wie jede fehlgeschlagene Sicherung. Das gilt auch für automatische Aktualisierungen, etwa durch Watchtower.
+Vor jeder Aktualisierung, die das Datenbankschema ändert, legt der Backup-Dienst selbst eine lokale Sicherung an, bevor er migriert. Misslingt sie, migriert er nicht, versucht es erneut und meldet den Fehler wie jede fehlgeschlagene Sicherung. Das gilt auch für automatische Aktualisierungen, etwa durch Watchtower, aber erst ab Schemaversion 18: Eine ältere Datenbank migriert der Dienst ohne diese Sicherung, und vor ihrer Aktualisierung ist ein Abzug auf dem Host nötig ([Betrieb](BETRIEB.md)).
 
 ## Was eine Probe nachweist
 

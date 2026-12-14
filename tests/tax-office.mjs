@@ -214,4 +214,15 @@ try {
 } finally {
   await browser.close();
 }
+// The second run's file is transmitted. Bert's date of birth is then
+// corrected, which clears his identifier until a new lookup: the next file
+// keeps the total the tax office holds for him instead of cancelling it.
+await run.step("Übermittelt");
+await run.step("Korrektur");
+const bertNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === bert);
+await send(ledger.ID, op("contact", bert, { ...person("Bert", "1980-03-05"), Note: "Invented correction" }, bertNow.Revision));
+const pending = await review();
+const kept = await command("FinanzOnline", { Report: pending.report });
+assert.equal(kept.S, 0);
+assert.equal(records(kept.datei).find((r) => r.ref === refs[bert]), undefined);
 console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");

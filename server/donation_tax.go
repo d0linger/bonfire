@@ -177,13 +177,14 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// own year, or the one the bookkeeper gave it for a payment booked later.
 	// A donation without an identifier waits for the register lookup and is
 	// counted.
-	byKey, missing := map[string]int64{}, map[string]bool{}
+	byKey, missing, contactOf := map[string]int64{}, map[string]bool{}, map[string]string{}
 	for _, line := range snapshot.Spenden {
 		if line.Person.VBPK == "" {
 			missing[line.Kontakt] = true
 			continue
 		}
 		byKey[line.Person.VBPK] += line.BetragCent
+		contactOf[line.Person.VBPK] = line.Kontakt
 	}
 	sent, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
@@ -200,11 +201,33 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		if cents > taxAmountLimit {
 			return nil, fail("A donor's yearly total exceeds what the file can carry.")
 		}
-		ref, err := donorReference(ctx, tx, q.Period, vbpk)
+		ref, err := donorReference(ctx, tx, q.Period, vbpk, contactOf[vbpk])
 		if err != nil {
 			return nil, err
 		}
 		totals[ref], keys[ref] = cents, vbpk
+	}
+	// A donor reported before whose identifier awaits a new lookup (after a
+	// change of name or date of birth) keeps the total the tax office holds,
+	// instead of being cancelled; the file after the lookup corrects it.
+	waiting := make([]string, 0, len(missing))
+	for contact := range missing {
+		waiting = append(waiting, contact)
+	}
+	rows, err := tx.Query(ctx, `SELECT refnr FROM donation_refs WHERE period=$1 AND contact=ANY($2)`, q.Period, waiting)
+	if err != nil {
+		return nil, err
+	}
+	held, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range held {
+		if cents, ok := sent[ref]; ok {
+			if _, counted := totals[ref]; !counted {
+				totals[ref] = cents
+			}
+		}
 	}
 	records := taxRecords(totals, sent, keys)
 	if len(records) == 0 {
@@ -317,6 +340,13 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	if protocol.Spec.Uebermittlung != "P" {
 		return nil, fail("This is the protocol of a test transmission; it changes nothing the tax office holds.")
 	}
+	// Protocols of one review run are read one after the other, under a lock
+	// of the run, so the check for another read protocol below sees any that
+	// committed meanwhile.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('donation-protocol:'||coalesce((SELECT report::text FROM donation_transmissions WHERE message_ref=$1),''),0))`,
+		protocol.Spec.MessageRefID); err != nil {
+		return nil, err
+	}
 	var base, state, sentFile []byte
 	var read bool
 	err := tx.QueryRow(ctx, `SELECT base,state,file,protocol_at IS NOT NULL FROM donation_transmissions WHERE message_ref=$1 FOR UPDATE`,
@@ -392,16 +422,16 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 
 // donorReference is the donor's reference number for the year, the same in
 // every file: the year and a running number, as "2026-00001".
-func donorReference(ctx context.Context, tx pgx.Tx, period, vbpk string) (string, error) {
+func donorReference(ctx context.Context, tx pgx.Tx, period, vbpk, contact string) (string, error) {
 	digest := sha256.Sum256([]byte(vbpk))
 	donor := hex.EncodeToString(digest[:])
 	var ref string
-	err := tx.QueryRow(ctx, `SELECT refnr FROM donation_refs WHERE period=$1 AND donor=$2`, period, donor).Scan(&ref)
+	err := tx.QueryRow(ctx, `UPDATE donation_refs SET contact=$3 WHERE period=$1 AND donor=$2 RETURNING refnr`, period, donor, contact).Scan(&ref)
 	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
 		return ref, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO donation_refs(period,donor,refnr)
-		SELECT $1,$2,$1||'-'||lpad((count(*)+1)::text,5,'0') FROM donation_refs WHERE period=$1 RETURNING refnr`, period, donor).Scan(&ref)
+	err = tx.QueryRow(ctx, `INSERT INTO donation_refs(period,donor,refnr,contact)
+		SELECT $1,$2,$1||'-'||lpad((count(*)+1)::text,5,'0'),$3 FROM donation_refs WHERE period=$1 RETURNING refnr`, period, donor, contact).Scan(&ref)
 	return ref, err
 }
 

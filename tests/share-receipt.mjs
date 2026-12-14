@@ -13,7 +13,7 @@ assert.equal(manifest.share_target.action, "/share/receipt");
 assert.equal(manifest.share_target.method, "POST");
 const direct = await fetch(origin + "/share/receipt", { method: "POST", body: new FormData(), redirect: "manual" });
 assert.equal(direct.status, 303);
-assert.equal(direct.headers.get("location"), "/#Journal");
+assert.equal(direct.headers.get("location"), "/?share=lost#Journal");
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -60,7 +60,12 @@ try {
   const form = page.locator("dialog[open] #record");
   await form.waitFor();
   assert.equal(await form.locator("[name=file]").evaluate((input) => input.files[0]?.name), "shared-receipt.pdf");
-  assert.equal(await page.evaluate(async () => !!(await (await caches.open("share-pending")).match("/share/pending"))), false);
+  // The receipt leaves the worker's cache once the form holds it.
+  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).match("/share/pending")));
+  // A share the server answered, before the worker was ready, asks to share again.
+  await page.goto(origin + "/?share=lost#Journal");
+  await page.getByText("The shared receipt could not be kept on this device. Share it again.").waitFor();
+  assert.equal(new URL(page.url()).search, "");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

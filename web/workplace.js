@@ -549,7 +549,7 @@ function trendPanel(rows, from, to, events) {
       .join("") +
     "</ol>" +
     // The same figures as a table, for the keyboard and screen readers.
-    '<details class="trend-table"><summary>Figures per month</summary><div class="trend-table-scroll"><table><caption class="visually-hidden">Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col" class="num">Income</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Net</th><th scope="col" class="num">Bookings</th><th scope="col" class="num">Net so far</th></tr></thead><tbody>' +
+    '<details class="trend-table"><summary>Figures per month</summary><div class="trend-table-scroll" tabindex="0" role="region" aria-label="Figures per month"><table><caption class="visually-hidden">Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col" class="num">Income</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Net</th><th scope="col" class="num">Bookings</th><th scope="col" class="num">Net so far</th></tr></thead><tbody>' +
     (() => {
       let total = 0;
       return months

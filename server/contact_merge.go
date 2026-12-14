@@ -91,10 +91,18 @@ func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http
 	if err = setAuditActor(ctx, tx, name); err != nil {
 		return nil, err
 	}
+	// Both contacts stay as read until this request ends, so a save between
+	// the two statements cannot rename one and get an identifier back; and
+	// an identifier only goes to a contact with the same name and birth.
+	if _, err = tx.Exec(ctx, "SELECT 1 FROM directory WHERE id IN ($1,$2) ORDER BY id FOR UPDATE", in.From, in.To); err != nil {
+		return nil, err
+	}
+	samePerson := namesMatch("k.data->'Fields'->>'given'", "d.data->'Fields'->>'given'") + " AND " +
+		namesMatch("k.data->'Fields'->>'family'", "d.data->'Fields'->>'family'")
 	tag, err := tx.Exec(ctx, `UPDATE directory k SET revision=k.revision+1,
 		data=jsonb_set(k.data,'{Fields}',coalesce(k.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',d.data->'Fields'->>'vbpk'))
 		FROM directory d WHERE k.id=$2 AND d.id=$1 AND coalesce(k.data->'Fields'->>'vbpk','')='' AND coalesce(d.data->'Fields'->>'vbpk','')<>''
-		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth'`, in.From, in.To)
+		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth' AND `+samePerson, in.From, in.To)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +119,7 @@ func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http
 	tag, err = tx.Exec(ctx, `UPDATE directory d SET revision=d.revision+1,
 		data=jsonb_set(d.data,'{Fields}',coalesce(d.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',k.data->'Fields'->>'vbpk'))
 		FROM directory k WHERE d.id=$1 AND k.id=$2 AND coalesce(k.data->'Fields'->>'vbpk','')<>'' AND coalesce(d.data->'Fields'->>'vbpk','')<>k.data->'Fields'->>'vbpk'
-		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth'`, in.From, in.To)
+		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth' AND `+samePerson, in.From, in.To)
 	if err != nil {
 		return nil, err
 	}

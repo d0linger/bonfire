@@ -367,6 +367,11 @@ function keepDraft() {
   storeDraft(recordDraft(form, uncertain));
 }
 entryDialog.addEventListener("input", keepDraft);
+// A shared receipt waits while another entry is open, such as a resumed
+// draft, and is taken once that closes.
+entryDialog.addEventListener("close", () => {
+  if (!offlineEnabled && s && onlineUser) takeSharedReceipt().catch(() => {});
+});
 entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   if (busy) return;
@@ -801,7 +806,13 @@ async function workspaceRequest(id, body) {
     throw Error(
       "Refresh the server records and check the last entry before saving again.",
     );
-  if (body.Ops?.length && entryDialog.dataset.recordWorkspace === id) recordAttempt = body;
+  if (body.Ops?.length && entryDialog.dataset.recordWorkspace === id) {
+    recordAttempt = body;
+    // Kept before it goes out, so a reload while it is on its way checks
+    // the server on resume instead of saving it a second time.
+    const form = entryDialog.querySelector("#record");
+    if (form && !offlineEnabled && onlineUser && s && !suspendedRecord) storeDraft(recordDraft(form, true));
+  }
   try {
     const result = await api("online?event=" + encodeURIComponent(id), body);
     unconfirmedWrites.delete(id);
@@ -1884,6 +1895,11 @@ const sharedReceiptLife = 15 * 60 * 1000;
 async function takeSharedReceipt() {
   if (offlineEnabled || !("caches" in window) || !s || !onlineUser || entryDialog.open) return;
   const cache = await caches.open("share-pending");
+  // The server's own answer when the share worker was not ready yet.
+  if (new URLSearchParams(location.search).get("share") === "lost") {
+    history.replaceState(null, "", location.pathname + location.hash);
+    notice.textContent = "The shared receipt could not be kept on this device. Share it again.";
+  }
   const failed = await cache.match("/share/failed");
   if (failed) {
     await cache.delete("/share/failed");
@@ -7226,11 +7242,13 @@ async function fillRenewals() {
   if (!host) return;
   const event = s.event.ID, who = onlineUser;
   if (renewals?.event !== event || renewals.who !== who) {
-    renewals = { event, who, out: null };
+    // A request answers only for the state it started; another may have replaced it.
+    const mine = { event, who, out: null };
+    renewals = mine;
     try {
-      renewals.out = await api("events/renewals?event=" + encodeURIComponent(event));
+      mine.out = await api("events/renewals?event=" + encodeURIComponent(event));
     } catch {
-      renewals = null;
+      if (renewals === mine) renewals = null;
       return;
     }
   }
@@ -9174,6 +9192,8 @@ document.addEventListener("change", (e) => {
     if (kind === "opening") prepareOpening(current);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
+    // The stored draft follows the new type.
+    keepDraft();
   }
 });
 document.addEventListener("click", (e) => {

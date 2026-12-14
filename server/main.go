@@ -823,9 +823,10 @@ func main() {
 		log.Fatalf("Web files: %v", err)
 	}
 	mux.Handle("GET /", web)
-	// A receipt shared before the share worker was ready opens the app without it.
+	// A receipt shared before the share worker was ready opens the app
+	// without it, which then asks to share it again.
 	mux.HandleFunc("POST /share/receipt", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/#Journal", http.StatusSeeOther)
+		http.Redirect(w, r, "/?share=lost#Journal", http.StatusSeeOther)
 	})
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: observe(frontDoor(protected))}
