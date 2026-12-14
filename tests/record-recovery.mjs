@@ -57,6 +57,10 @@ try {
     payload = route.request().postDataJSON();
     await route.abort("failed");
   },{times:1});
+  // The same values again: the dialog asks once, and a second Save records it.
+  await button(dialog,"Save").click();
+  await dialog.getByRole("alert").getByText("This looks like a booking already recorded",{exact:false}).waitFor();
+  assert.equal(payload, undefined);
   await button(dialog,"Save").click();
   await button(dialog,"Refresh entries").waitFor();
   assert.ok(await dialog.locator("#record").evaluate(form => form.inert));
