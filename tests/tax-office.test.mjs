@@ -15,6 +15,9 @@ const lines = [
 test("the federation sheet has the template's sheet, headers and one line per donor", () => {
   assert.equal(excelDay("1980-01-01"), 29221);
   assert.equal(excelDay("1900-03-01"), 61);
+  // Before March 1900 Excel counts from 1, with its 29 February 1900 after.
+  assert.equal(excelDay("1900-01-01"), 1);
+  assert.equal(excelDay("1900-02-28"), 59);
   const files = unzipSync(federationSheet(lines));
   assert.match(strFromU8(files["xl/workbook.xml"]), /<sheet name="Tabelle1"/);
   const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);

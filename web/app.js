@@ -1613,6 +1613,10 @@ function openContactMerge(b) {
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
       const { bookings } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID));
+      // A donation reported for the duplicate needs the donor's details on the contact kept.
+      const details = (c) => ["given", "family", "birth"].every((k) => String(c.Data.Fields?.[k] || "").trim());
+      if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && details(duplicate) && !details(keep))
+        throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
       let moved = 0, kept = 0;
       for (const use of bookings) {
         if (use.Closed) {
@@ -1624,8 +1628,11 @@ function openContactMerge(b) {
           await workspaceRequest(use.Event, { Ops: [op], Prints: [], ReceiptOnly: true });
           moved++;
         } catch (error) {
-          // A booking the server keeps as it is stays with the archived duplicate.
+          // A booking the server keeps as it is stays with the archived
+          // duplicate; one changed meanwhile stops the merge before archiving.
           if (error.status !== 409 && error.status !== 422) throw error;
+          if (/conflicts with the current records/.test(error.message))
+            throw Error("A booking of this contact changed meanwhile. Refresh and merge again.", { cause: error });
           kept++;
         }
       }
@@ -4120,13 +4127,16 @@ async function taxOfficeAction(form) {
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
     let stored = 0, changed = 0;
-    for (let at = 0; at < keys.length; at += 10000) {
-      const part = await donorRequest({ Action: "vbPK", Keys: keys.slice(at, at + 10000) });
-      stored += part.stored;
-      changed += part.changed;
+    try {
+      for (let at = 0; at < keys.length; at += 10000) {
+        const part = await donorRequest({ Action: "vbPK", Keys: keys.slice(at, at + 10000) });
+        stored += part.stored;
+        changed += part.changed;
+      }
+    } finally {
+      // The contacts that received one have a new revision, also when a later batch failed.
+      if (stored) await sync();
     }
-    // The contacts that received one have a new revision.
-    await sync();
     donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
     show();
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +

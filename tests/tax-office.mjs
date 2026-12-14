@@ -220,14 +220,23 @@ try {
   await browser.close();
 }
 // The second run's file is transmitted. Bert's date of birth is then
-// corrected, which clears his identifier until a new lookup: the next file
-// keeps the total the tax office holds for him instead of cancelling it.
+// corrected, which clears his identifier until a new lookup: no file is built
+// that would cancel his total, until the new lookup is read in.
 await run.step("Übermittelt");
 await run.step("Korrektur");
 const bertNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === bert);
 await send(ledger.ID, op("contact", bert, { ...person("Bert", "1980-03-05"), Note: "Invented correction" }, bertNow.Revision));
-const pending = await review();
-const kept = await command("FinanzOnline", { Report: pending.report });
-assert.equal(kept.S, 0);
-assert.equal(records(kept.datei).find((r) => r.ref === refs[bert]), undefined);
+let pending = await review();
+assert.match(await command("FinanzOnline", { Report: pending.report }, 422), /has no identifier now/);
+keys[bert] = key();
+born[bert] = "1980-03-05";
+assert.equal((await command("vbPK", { Keys: [line(bert)] })).stored, 1);
+await pending.step("Korrektur");
+pending = await review();
+const relooked = await command("FinanzOnline", { Report: pending.report });
+// His new lookup is a new encrypted identifier: the old reference is
+// cancelled and he is reported again under a new one, with the same total.
+const relookedRecords = records(relooked.datei);
+assert.deepEqual(relookedRecords.filter((r) => r.ref === refs[bert]).map((r) => r.type), ["S"]);
+assert.equal(byKey(relookedRecords, bert)?.type, "E");
 console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");

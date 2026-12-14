@@ -1,4 +1,6 @@
 {
+  "A booking of this contact changed meanwhile. Refresh and merge again.": "Eine Buchung dieses Kontakts wurde inzwischen geändert. Aktualisieren und erneut zusammenführen.",
+  "A donor reported before has no identifier now, after a change of name or date of birth. Read the register lookup for them in, then start a correction run.": "Ein bereits gemeldeter Spender hat nach einer Änderung von Name oder Geburtsdatum kein Kennzeichen mehr. Zuerst das Ergebnis der Registerabfrage für ihn einlesen, dann einen Korrekturlauf beginnen.",
   "A donor's yearly total exceeds what the file can carry.": "Eine Jahressumme übersteigt, was die Datei fassen kann.",
   "A receipt was shared with BONFIRE, but this account cannot record supporting documents.": "Ein Beleg wurde mit BONFIRE geteilt, aber dieses Konto kann keine Belege erfassen.",
   "Access period ended": "Zugriffsende erreicht",
@@ -7,6 +9,7 @@
   "Administrative code for the register lookup (VKZ, optional)": "Verwaltungskennzeichen für die Registerabfrage (VKZ, optional)",
   "Administrative code of the brigade (VKZ)": "Verwaltungskennzeichen der Feuerwehr (VKZ)",
   "Annual plan saved": "Jahresplan gespeichert",
+  "Another review run of this year was transmitted after this file was built. Build the file for FinanzOnline again before transmitting it.": "Ein anderer Prüflauf dieses Jahres wurde übermittelt, nachdem diese Datei erstellt wurde. Die Datei für FinanzOnline vor der Übermittlung neu erstellen.",
   "Approved export": "Freigegebener Export",
   "Balances per account": "Kontostände je Konto",
   "Bookings of {} move to the contact you keep; then it is archived.": "Die Buchungen von {} gehen an den behaltenen Kontakt; danach wird er archiviert.",
@@ -26,6 +29,7 @@
   "Email for notices from the register": "E-Mail für Verständigungen des Registers",
   "Enter each planned amount as a category of up to 100 characters and a valid amount.": "Bitte jeden Planbetrag mit einer Kategorie von höchstens 100 Zeichen und einem gültigen Betrag eingeben.",
   "Enter the brigade's administrative code (VKZ) as the register assigned it.": "Das Verwaltungskennzeichen (VKZ) der Feuerwehr so eingeben, wie es das Register vergeben hat.",
+  "Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.": "Zuerst Vorname, Nachname und Geburtsdatum des behaltenen Kontakts eintragen, damit seine Spenden weiter gemeldet werden können.",
   "Enter the invoice amount and, if it has one, a valid due date.": "Bitte den Rechnungsbetrag und, falls vorhanden, ein gültiges Fälligkeitsdatum eingeben.",
   "Event results include the cashbook bookings assigned to them.": "Die Ergebnisse der Veranstaltungen enthalten die ihnen zugeordneten Kassenbuchungen.",
   "Every donor of this review already has an identifier.": "Alle Spenderinnen und Spender dieser Prüfung haben bereits ein Kennzeichen.",

@@ -72,13 +72,10 @@ $$;
 -- year in every file sent (donor: the SHA-256 of the identifier, never the
 -- identifier itself); each file built is kept with its MessageRefId, which is
 -- used once, and the totals it leaves the tax office with.
--- contact: the contact the donor was last reported for, so a donor whose
--- identifier awaits a new lookup keeps the total reported for them.
 CREATE TABLE donation_refs (
     period text NOT NULL,
     donor text NOT NULL,
     refnr text NOT NULL,
-    contact text,
     PRIMARY KEY (period, donor),
     UNIQUE (period, refnr)
 );

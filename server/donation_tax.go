@@ -10,6 +10,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -177,18 +178,32 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// own year, or the one the bookkeeper gave it for a payment booked later.
 	// A donation without an identifier waits for the register lookup and is
 	// counted.
-	byKey, missing, contactOf := map[string]int64{}, map[string]bool{}, map[string]string{}
+	byKey, missing := map[string]int64{}, map[string]bool{}
 	for _, line := range snapshot.Spenden {
 		if line.Person.VBPK == "" {
 			missing[line.Kontakt] = true
 			continue
 		}
 		byKey[line.Person.VBPK] += line.BetragCent
-		contactOf[line.Person.VBPK] = line.Kontakt
 	}
-	sent, err := transmittedTotals(ctx, tx, q.Period, q.Report)
+	sent, lastTransmitted, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
 		return nil, err
+	}
+	// A contact reported with an identifier whose identifier is gone now,
+	// after a change of name or date of birth, would be cancelled or lowered
+	// by this file: its new lookup comes first. Merged contacts that shared
+	// one identifier are each checked.
+	if len(missing) > 0 && lastTransmitted != "" {
+		var waiting bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM jsonb_array_elements(convert_from((SELECT payload FROM donation_reports WHERE id=$1::uuid),'UTF8')::jsonb->'Spenden') l
+			WHERE coalesce(l->'Person'->>'VBPK','')<>'' AND l->>'Kontakt'=ANY($2))`, lastTransmitted, slices.Collect(maps.Keys(missing))).Scan(&waiting)
+		if err != nil {
+			return nil, err
+		}
+		if waiting {
+			return nil, fail("A donor reported before has no identifier now, after a change of name or date of birth. Read the register lookup for them in, then start a correction run.")
+		}
 	}
 	if len(byKey) == 0 && len(sent) == 0 {
 		return nil, fail("No donor of this year has an identifier yet. Read the result of the register lookup first.")
@@ -201,33 +216,11 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		if cents > taxAmountLimit {
 			return nil, fail("A donor's yearly total exceeds what the file can carry.")
 		}
-		ref, err := donorReference(ctx, tx, q.Period, vbpk, contactOf[vbpk])
+		ref, err := donorReference(ctx, tx, q.Period, vbpk)
 		if err != nil {
 			return nil, err
 		}
 		totals[ref], keys[ref] = cents, vbpk
-	}
-	// A donor reported before whose identifier awaits a new lookup (after a
-	// change of name or date of birth) keeps the total the tax office holds,
-	// instead of being cancelled; the file after the lookup corrects it.
-	waiting := make([]string, 0, len(missing))
-	for contact := range missing {
-		waiting = append(waiting, contact)
-	}
-	rows, err := tx.Query(ctx, `SELECT refnr FROM donation_refs WHERE period=$1 AND contact=ANY($2)`, q.Period, waiting)
-	if err != nil {
-		return nil, err
-	}
-	held, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	for _, ref := range held {
-		if cents, ok := sent[ref]; ok {
-			if _, counted := totals[ref]; !counted {
-				totals[ref] = cents
-			}
-		}
 	}
 	records := taxRecords(totals, sent, keys)
 	if len(records) == 0 {
@@ -280,7 +273,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 // files here, its protocol's rejections taken back. A run may build several
 // files; the protocol names the one that was uploaded, so a correction waits
 // until it has been read.
-func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (map[string]int64, error) {
+func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (map[string]int64, string, error) {
 	sent := map[string]int64{}
 	var last *string
 	err := tx.QueryRow(ctx, `SELECT r.id::text FROM donation_reports r
@@ -289,21 +282,21 @@ func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (m
 		ORDER BY (SELECT max(s.seq) FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt') DESC NULLS LAST LIMIT 1`,
 		period, report).Scan(&last)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return sent, nil
+		return sent, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var state []byte
 	err = tx.QueryRow(ctx, `SELECT state FROM donation_transmissions WHERE report=$1 AND protocol_at IS NOT NULL
 		ORDER BY protocol_at DESC LIMIT 1`, *last).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fail("Read FinanzOnline's protocol of the file last transmitted for this year first; the correction builds on what it accepted.")
+		return nil, "", fail("Read FinanzOnline's protocol of the file last transmitted for this year first; the correction builds on what it accepted.")
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return sent, json.Unmarshal(state, &sent)
+	return sent, *last, json.Unmarshal(state, &sent)
 }
 
 // taxProtocol: the answer FinanzOnline gives to a file. Info is OK, TWOK
@@ -422,16 +415,16 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 
 // donorReference is the donor's reference number for the year, the same in
 // every file: the year and a running number, as "2026-00001".
-func donorReference(ctx context.Context, tx pgx.Tx, period, vbpk, contact string) (string, error) {
+func donorReference(ctx context.Context, tx pgx.Tx, period, vbpk string) (string, error) {
 	digest := sha256.Sum256([]byte(vbpk))
 	donor := hex.EncodeToString(digest[:])
 	var ref string
-	err := tx.QueryRow(ctx, `UPDATE donation_refs SET contact=$3 WHERE period=$1 AND donor=$2 RETURNING refnr`, period, donor, contact).Scan(&ref)
+	err := tx.QueryRow(ctx, `SELECT refnr FROM donation_refs WHERE period=$1 AND donor=$2`, period, donor).Scan(&ref)
 	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
 		return ref, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO donation_refs(period,donor,refnr,contact)
-		SELECT $1,$2,$1||'-'||lpad((count(*)+1)::text,5,'0'),$3 FROM donation_refs WHERE period=$1 RETURNING refnr`, period, donor, contact).Scan(&ref)
+	err = tx.QueryRow(ctx, `INSERT INTO donation_refs(period,donor,refnr)
+		SELECT $1,$2,$1||'-'||lpad((count(*)+1)::text,5,'0') FROM donation_refs WHERE period=$1 RETURNING refnr`, period, donor).Scan(&ref)
 	return ref, err
 }
 

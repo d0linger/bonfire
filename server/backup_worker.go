@@ -468,7 +468,9 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	if b.service.Err() != nil {
 		return "", errors.New("Backup service is stopping")
 	}
-	if b.state.PendingSchedule != nil {
+	// The backup before a migration runs even so: an older schema may not
+	// take the receipt, which is written once the migration is done.
+	if b.state.PendingSchedule != nil && (actor != "service/system" || schedule != "") {
 		return "", errors.New("A backup schedule change is awaiting audit confirmation.")
 	}
 	if schedule != "" && !b.health(schedule, backupNow()).Due {

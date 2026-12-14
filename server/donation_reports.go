@@ -285,6 +285,19 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, fail("The data has changed. Start a correction run.")
 		}
 	}
+	if q.Action == "Übermittelt" {
+		// A file built before another run of the year was transmitted holds
+		// an older baseline: transmitting it could report donors twice.
+		var stale bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
+			WHERE o.period=$1 AND o.id<>$2 AND s.status='Übermittelt'
+			AND s.at>(SELECT max(created_at) FROM donation_transmissions WHERE report=$2))`, q.Period, q.Report).Scan(&stale); err != nil {
+			return nil, err
+		}
+		if stale {
+			return nil, fail("Another review run of this year was transmitted after this file was built. Build the file for FinanzOnline again before transmitting it.")
+		}
+	}
 	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence) VALUES($1,$2,$3,$4,$5)", q.Request, q.Report, q.Action, d.User, q.Reason)
 	if err != nil {
 		return nil, err

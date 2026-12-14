@@ -29,11 +29,13 @@ export function donorTotals(lines) {
   );
 }
 
-// Excel's day number of a date: days since 30 December 1899.
+// Excel's day number of a date: days since 30 December 1899, one fewer
+// before March 1900, where Excel counts a 29 February 1900.
 /** @param {string} day */
 export const excelDay = (day) => {
   const [y, m, d] = day.split("-").map(Number);
-  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  return day < "1900-03-01" ? days - 1 : days;
 };
 // Characters XML 1.0 does not allow are left out, so the sheet stays readable.
 // eslint-disable-next-line no-control-regex
