@@ -7,10 +7,10 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 | Bereich | Inhalt | Zweck |
 |---|---|---|
 | Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt), Passkeys, Sitzungen, Anmeldeversuche | Zugang und Nachvollziehbarkeit |
-| Kontakte | Name, Anrede, Adresse, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung | Belege, Forderungen, Spendenmeldung |
+| Kontakte | Name, Anrede, Adresse, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung, verschlüsseltes bereichsspezifisches Personenkennzeichen für Steuern (vbPK SA) aus der Registerabfrage | Belege, Forderungen, Spendenmeldung |
 | Buchungen | Kontaktbezug und eine Kopie der Belegadresse | Buchhaltung |
 | Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse | Buchhaltung |
-| Spendenmeldungen | an das Finanzamt übermittelte Daten | Spendenabsetzbarkeit |
+| Spendenmeldungen | an das Finanzamt übermittelte Daten; jede für FinanzOnline erstellte Datei mit ihrer MessageRefId; je Spender und Jahr eine Referenznummer, die nur der Prüfsumme des Kennzeichens zugeordnet ist | Spendenabsetzbarkeit |
 | Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
 | Sicherungen | Kopien aller Daten: die Archive des Sicherungsdienstes verschlüsselt, eine manuelle Sicherung mit `ops/backup.ps1` unverschlüsselt | Wiederherstellung |
 

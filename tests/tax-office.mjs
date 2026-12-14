@@ -1,0 +1,160 @@
+// Donation data for the tax office, end to end through the API: the general
+// cashbook's review holds the donations of every workspace, identifiers from
+// the register lookup are read onto contacts and kept on later edits, and the
+// file for FinanzOnline sends new donors first (E), changed totals as changes
+// (A) and donors gone as cancellations (S), each under its yearly reference.
+// Every name, date and amount here is invented.
+import assert from "node:assert/strict";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { unzipSync, strFromU8 } from "fflate";
+import { chromium } from "./english-browser.mjs";
+import { onlineClient } from "./local-api.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
+
+const call = await onlineClient();
+const far = randomInt(4000, 9000), day = far + "-05-04";
+const fiscal = await call("years", { Name: "Tax office exercise " + far, Starts: day, Ends: day });
+const ledger = (await call("events?year=" + fiscal.ID)).find((e) => e.General);
+const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " + far, Starts: day, Ends: day });
+// A past year, as the tax office takes; reruns on one stack add their own donors.
+const period = String(randomInt(2017, 2026));
+const donor = { "X-Bonfire-Event": ledger.ID, "X-Bonfire-Donor": "true" };
+const ordinary = { "X-Bonfire-Event": ledger.ID };
+const command = (Action, data = {}, status = 200, headers = donor) => call("donation-reports", { Action, Period: period, ...data }, status, headers);
+const op = (Kind, Target, Data, Base = 0) => ({ ID: randomUUID(), Seq: 1, Kind, Target, Base, Data: { Date: day, ...Data } });
+const send = (where, ...Ops) => call("online?event=" + where, { Ops }, 200, { ...donor, "X-Bonfire-Event": where });
+const tag = randomUUID().slice(0, 6);
+const person = (given, birth) => ({ Label: given + " Invented " + tag, Fields: { given, family: "Invented " + tag, birth, zip: "4020", town: "Linz" } });
+const [anna, bert, cara, dora] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+await send(ledger.ID, op("contact", anna, person("Anna", "1970-01-02")), op("contact", bert, person("Bert", "1980-03-04")),
+  op("contact", cara, person("Cara", "1990-05-06")), op("contact", dora, person("Dora", "1960-07-08")));
+const gift = (Contact, Amount) => ({ target: randomUUID(), Contact, Amount });
+const gifts = [gift(anna, 5000), gift(anna, 5000), gift(bert, 3000), gift(cara, 1234), gift(dora, 700)];
+const donation = (g, extra = {}) => op("donation", g.target, { Label: "Gift " + tag, Amount: g.Amount, Contact: g.Contact, Method: "Bar", Fields: { reporting: period }, ...extra });
+await send(ledger.ID, ...gifts.slice(0, 3).map((g) => donation(g)), donation(gifts[4]));
+// A donation in an event counts in the general cashbook's review too.
+await send(event.ID, donation(gifts[3]));
+const mine = (preview) => preview.daten.Spenden.filter((l) => [anna, bert, cara, dora].includes(l.Kontakt));
+let preview = await command("Vorschau");
+assert.equal(preview.daten.Format, "BONFIRE-Spendenpruefung/2");
+assert.equal(mine(preview).length, 5);
+assert.ok(mine(preview).some((l) => l.Kontakt === cara && l.Arbeitsbereich === event.Name));
+assert.ok(mine(preview).every((l) => l.Person.PLZ === "4020" && l.Person.Ort === "Linz" && !l.Person.VBPK));
+
+// Identifiers from the register lookup; only an account with donor access reads them in.
+const key = () => randomBytes(128).toString("base64");
+const keys = { [anna]: key(), [bert]: key(), [dora]: key(), [cara]: key() };
+await command("vbPK", { Keys: [{ Kontakt: anna, VBPK: keys[anna] }] }, 403, ordinary);
+await command("vbPK", { Keys: [{ Kontakt: anna, VBPK: "too short" }] }, 422);
+assert.equal((await command("vbPK", { Keys: [anna, bert, dora].map((c) => ({ Kontakt: c, VBPK: keys[c] })) })).stored, 3);
+// A contact change neither sets an identifier nor loses it; without donor access it is not shown.
+// Reading the identifiers in gave the contacts a new revision.
+await call("online?event=" + ledger.ID, { Ops: [op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction", Fields: { ...person("Anna", "1970-01-02").Fields, vbpk: key() } }, 2)] }, 403, donor);
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Label: "Anna Renamed " + tag, Note: "Invented correction" }, 2));
+const shown = (await call("online?event=" + ledger.ID, {}, 200, ordinary)).entries.find((r) => r.ID === anna);
+assert.equal(shown.Data.Fields.vbpk, undefined);
+assert.equal(shown.Data.Fields.birth, undefined);
+preview = await command("Vorschau");
+assert.equal(mine(preview).find((l) => l.Kontakt === anna).Person.VBPK, keys[anna]);
+
+const records = (xml) =>
+  [...xml.matchAll(/<Sonderausgaben Uebermittlungs_Typ="([EAS])">\s*<RefNr>([^<]+)<\/RefNr>(?:\s*<Betrag>([^<]+)<\/Betrag>)?(?:\s*<vbPK>([^<]+)<\/vbPK>)?/g)]
+    .map(([, type, ref, amount, vbpk]) => ({ type, ref, amount, vbpk }));
+const review = async () => {
+  const report = randomUUID(), now = await command("Vorschau");
+  const step = (Action) => command(Action, { Report: report, Request: randomUUID(), Reason: "Invented review note", Digest: now.sha256 });
+  await step("Geprüft");
+  await command("FinanzOnline", { Report: report }, 422);
+  await step("Exportiert");
+  return { report, step };
+};
+let run = await review();
+await call("donation-reports", { Action: "FinanzOnline", Period: String(new Date().getFullYear()), Report: run.report }, 422, donor);
+const first = await command("FinanzOnline", { Report: run.report });
+assert.match(first.datei, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<SonderausgabenUebermittlung xmlns="https:\/\/finanzonline.bmf.gv.at\/fon\/ws\/uebermittlungSonderausgaben">/);
+assert.match(first.datei, new RegExp("<Uebermittlungsart>FF</Uebermittlungsart>\\s*<Zeitraum>" + period + "</Zeitraum>"));
+assert.ok(first.OhneKennzeichen >= 1);
+const byKey = (list, contact) => list.find((r) => r.vbpk === keys[contact]);
+const sent = records(first.datei);
+assert.deepEqual([byKey(sent, anna)?.amount, byKey(sent, bert)?.amount, byKey(sent, dora)?.amount], ["100.00", "30.00", "7.00"]);
+assert.ok([anna, bert, dora].every((c) => byKey(sent, c).type === "E" && byKey(sent, c).ref.startsWith(period + "-")));
+const refs = Object.fromEntries([anna, bert, dora].map((c) => [c, byKey(sent, c).ref]));
+// Built again before it was sent, the file is the same with a new MessageRefId.
+const again = await command("FinanzOnline", { Report: run.report });
+assert.notEqual(again.MessageRefId, first.MessageRefId);
+assert.equal(byKey(records(again.datei), bert).ref, refs[bert]);
+await run.step("Übermittelt");
+await run.step("Korrektur");
+
+// After the transmission: Bert's total changes, Dora's gift moves to another
+// year, Cara gets her identifier. Anna's unchanged total is not sent again.
+await send(ledger.ID, { ...donation({ ...gifts[2], Amount: 4000 }, { Note: "Invented correction" }), Base: 1 },
+  { ...donation(gifts[4], { Note: "Invented correction", Fields: { reporting: String(Number(period) - 1) } }), Base: 1 });
+await command("vbPK", { Keys: [{ Kontakt: cara, VBPK: keys[cara] }] });
+run = await review();
+const second = records((await command("FinanzOnline", { Report: run.report })).datei);
+const ofRef = (contact) => second.find((r) => r.ref === refs[contact]);
+assert.equal(ofRef(anna), undefined);
+assert.deepEqual(ofRef(bert), { type: "A", ref: refs[bert], amount: "40.00", vbpk: undefined });
+assert.deepEqual(ofRef(dora), { type: "S", ref: refs[dora], amount: undefined, vbpk: undefined });
+assert.equal(byKey(second, cara)?.type, "E");
+assert.equal(byKey(second, cara)?.amount, "12.34");
+// The approved export also gives the federation's sheet its data.
+const released = JSON.parse((await command("Datei", { Report: run.report })).datei);
+assert.equal(released.Spenden.find((l) => l.Kontakt === anna).Person.Geburtsdatum, "1970-01-02");
+
+// The same through the page: a donor without an identifier is looked up,
+// the result read back, and the approved export gives both files.
+const eve = randomUUID();
+await send(ledger.ID, op("contact", eve, person("Eve", "2000-09-10")));
+await send(ledger.ID, donation(gift(eve, 2500)));
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+const errors = [];
+try {
+  const page = await browser.newPage({ acceptDownloads: true });
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(disposableURL() + "/#" + encodeURIComponent("Datenaustausch") + "/" + fiscal.ID + "/" + ledger.ID);
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login button:not([type=button])").click();
+  await page.getByRole("button", { name: "Unlock reporting data for this session" }).click();
+  await page.locator("form#donorLoad [name=period]").fill(period);
+  await page.locator("form#donorLoad button:not([type=button])").click();
+  await page.getByRole("heading", { name: "Tax office" }).waitFor();
+  const lookup = page.locator("form#registerLookup");
+  await lookup.locator("[name=contact]").fill("Invented Treasurer 0000");
+  await lookup.locator("[name=email]").fill("treasurer@example.invalid");
+  await lookup.locator("[name=vkz]").fill("XFW-" + tag);
+  const fetched = async (trigger) => {
+    const [file] = await Promise.all([page.waitForEvent("download"), trigger()]);
+    return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
+  };
+  const csv = await fetched(() => lookup.locator("button:not([type=button])").click());
+  assert.equal(csv.name, "BPK_XFW-" + tag + "_" + period + ".csv");
+  const text = csv.bytes.toString("utf8");
+  assert.match(text, /VERSCHLÜSSELTEBPK=BMF\+SA/);
+  assert.ok(text.includes(eve + ";Invented " + tag + ";Eve;10.09.2000;4020"));
+  assert.ok(!text.includes(anna));
+  const result = text.split("\r\n").filter((l) => l.startsWith("LAUFNR") || l.startsWith(eve))
+    .map((l, i) => l + (i ? ";ZMR;" + key() + ";" : ";REGISTER;VBPK_FÜR=BMF+SA;ZUSATZINFO")).join("\r\n");
+  await page.locator("form#registerResult [name=file]").setInputFiles({ name: "result_VERSCHL_BPK.csv", mimeType: "text/csv", buffer: Buffer.from(result) });
+  await page.locator("form#registerResult button:not([type=button])").click();
+  await page.getByText("1 identifiers read; 1 contacts received one.").waitFor();
+  const tax = page.locator("form#taxFile");
+  await tax.locator("[name=report]").selectOption(run.report);
+  await tax.locator("[name=format]").selectOption("sheet");
+  const sheet = await fetched(() => tax.locator("button:not([type=button])").click());
+  assert.equal(sheet.name, "Spenden-" + period + ".xlsx");
+  const rows = strFromU8(unzipSync(new Uint8Array(sheet.bytes))["xl/worksheets/sheet1.xml"]);
+  assert.match(rows, /<t>Spender Geb\.Datum<\/t>/);
+  assert.ok(rows.includes("<t>Bert</t>") && rows.includes("<v>40.00</v>"));
+  await tax.locator("[name=format]").selectOption("xml");
+  const xml = await fetched(() => page.locator("form#taxFile button:not([type=button])").click());
+  assert.match(xml.bytes.toString("utf8"), /<Zeitraum>/);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}
+console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");

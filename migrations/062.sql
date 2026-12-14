@@ -67,3 +67,23 @@ BEGIN
     RETURN '"***REDACTED***"';
 END
 $$;
+
+-- Donation data for the tax office. Each donor keeps one reference number per
+-- year in every file sent (donor: the SHA-256 of the identifier, never the
+-- identifier itself); each file built is kept with its MessageRefId, which is
+-- used once, and the totals it leaves the tax office with.
+CREATE TABLE donation_refs (
+    period text NOT NULL,
+    donor text NOT NULL,
+    refnr text NOT NULL,
+    PRIMARY KEY (period, donor),
+    UNIQUE (period, refnr)
+);
+CREATE TABLE donation_transmissions (
+    message_ref text PRIMARY KEY,
+    report uuid NOT NULL REFERENCES donation_reports,
+    state jsonb NOT NULL,
+    file bytea NOT NULL,
+    actor text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);

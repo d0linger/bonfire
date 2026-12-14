@@ -1,0 +1,50 @@
+// The files the page builds for the tax office: the federation's sheet, the
+// register lookup and the reading of its result. Names and amounts are invented.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { unzipSync, strFromU8, zipSync, strToU8 } from "fflate";
+import { excelDay, federationSheet, readRegisterResult, registerLookup } from "../web/tax-office.js";
+
+const person = (Vorname, Nachname, Geburtsdatum, extra = {}) => ({ Vorname, Nachname, Geburtsdatum, PLZ: "4020", Ort: "Linz", ...extra });
+const lines = [
+  { Vorgang: "g1", Kontakt: "c-b", BetragCent: 5000, Person: person("Bea", "Zettl", "1980-01-01") },
+  { Vorgang: "g2", Kontakt: "c-a", BetragCent: 1234, Person: person("Alf", "Ameis", "1975-06-30", { VBPK: "x".repeat(172) }) },
+  { Vorgang: "g3", Kontakt: "c-b", BetragCent: 2500, Person: person("Bea", "Zettl", "1980-01-01") },
+];
+
+test("the federation sheet has the template's sheet, headers and one line per donor", () => {
+  assert.equal(excelDay("1980-01-01"), 29221);
+  assert.equal(excelDay("1900-03-01"), 61);
+  const files = unzipSync(federationSheet(lines));
+  assert.match(strFromU8(files["xl/workbook.xml"]), /<sheet name="Tabelle1"/);
+  const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
+  for (const header of ["Spender Vorname", "Spender Nachname", "Spender Geb.Datum", "PLZ (optional!)", "Ort  (optional!)", "Jahresbetrag"])
+    assert.ok(sheet.includes("<t>" + header + "</t>"), header);
+  assert.match(sheet, /<row r="2"><c r="A2" t="inlineStr"><is><t>Alf<\/t><\/is><\/c><c r="B2" t="inlineStr"><is><t>Ameis<\/t><\/is><\/c><c r="C2" s="1"><v>27575<\/v><\/c>/);
+  assert.match(sheet, /<row r="3">.*<t>Zettl<\/t>.*<c r="C3" s="1"><v>29221<\/v><\/c>.*<c r="F3" s="2"><v>75.00<\/v><\/c><\/row>/);
+  assert.equal((sheet.match(/<row /g) || []).length, 3);
+  assert.match(strFromU8(files["xl/styles.xml"]), /<xf numFmtId="14"/);
+});
+
+test("the register lookup asks for the donors without an identifier", () => {
+  const file = registerLookup(lines, { contact: "Kassier; 0664 000", email: "kassa@example.invalid", vkz: "XFW-123", period: "2025" });
+  assert.equal(file.name, "BPK_XFW-123_2025.csv");
+  assert.equal(file.count, 1);
+  const rows = file.text.split("\r\n");
+  assert.deepEqual(rows.slice(0, 4), ["KONTAKT=Kassier 0664 000", "EMAIL=kassa@example.invalid", "REFERENZ=Spendenmeldung 2025 nach § 18 EStG", "VKZ=XFW-123"]);
+  assert.ok(rows.includes("VERSCHLÜSSELTEBPK=BMF+SA") && rows.includes("MEHRFACHTREFFER=FALSE") && rows.includes("DATUMSFORMAT=TT.MM.JJJJ"));
+  assert.deepEqual(rows.slice(8, 10), ["LAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ", "c-b;Zettl;Bea;01.01.1980;4020"]);
+  assert.throws(() => registerLookup(lines, { contact: "x", email: "y", vkz: "", period: "2025" }), /VKZ/);
+  assert.throws(() => registerLookup(lines.slice(1, 2), { contact: "x", email: "y", vkz: "X1", period: "2025" }), /already/);
+});
+
+test("the register result is read from its CSV or its ZIP", () => {
+  const key = "A".repeat(170) + "==";
+  const csv = "﻿KONTAKT=x\r\nVERSCHLÜSSELTEBPK=BMF+SA\r\nLAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ;REGISTER;VBPK_FÜR=BMF+SA;ZUSATZINFO\r\n" +
+    "c-b;Zettl;Bea;01.01.1980;4020;ZMR;" + key + ";\r\nc-x;Broken;Line;01.01.1990;;ZMR;short;\r\n";
+  assert.deepEqual(readRegisterResult(strToU8(csv)), [{ Kontakt: "c-b", VBPK: key }]);
+  const zip = zipSync({ "BPK_X_2025_20260201-101010_VERSCHL_BPK.csv": strToU8(csv), "BPK_X_2025_20260201-101010_STATISTIK.csv": strToU8("x") });
+  assert.deepEqual(readRegisterResult(zip), [{ Kontakt: "c-b", VBPK: key }]);
+  assert.throws(() => readRegisterResult(strToU8("LAUFNR;NACHNAME\r\n1;x\r\n")), /BMF\+SA/);
+  assert.throws(() => readRegisterResult(strToU8("no lookup")), /not a result file/);
+});

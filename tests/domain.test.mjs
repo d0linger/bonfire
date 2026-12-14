@@ -12,6 +12,8 @@ import {
   summary,
   monthCount, monthlySummary,
   journalMatches,
+  openBills,
+  yearFigures,
 } from "../web/domain.js";
 import { overview, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
@@ -408,4 +410,14 @@ test("the overdue invoices count every payment, also one after the chosen report
   const unknown = overview(ledger, [open[0], open[1], unnamed], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
   assert.match(unknown, /The invoice names no amount/);
   assert.match(unknown, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
+});
+test("an incoming invoice counts in no total until an expense pays it", () => {
+  const bill = (id, amount, due) => ({ ID: id, Kind: "bill", Data: { Date: "2042-02-01", Label: id, Amount: amount, Fields: { due } } });
+  const pay = (bill, amount, extra = {}) => ({ ID: "pay-" + bill + amount, Kind: "expense", Data: { Date: "2042-02-10", Label: "Pay", Amount: amount, Fields: { bill }, ...extra } });
+  const rows = [bill("late", 48000, "2042-03-31"), bill("soon", 12000, "2042-02-15"), bill("done", 5000, "2042-02-20"),
+    pay("late", 30000), pay("done", 5000), pay("late", 9999, { Retired: true })];
+  assert.deepEqual(openBills(rows).map((b) => [b.bill.ID, b.paid, b.open]), [["soon", 0, 12000], ["late", 30000, 18000]]);
+  const figures = summary(rows.filter((r) => r.Kind === "bill"));
+  assert.equal(figures.receipts + figures.paid + figures.costs, 0);
+  assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
 });

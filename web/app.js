@@ -52,6 +52,7 @@ import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { byName, denominationNeeds, financialLabel, openBills, sameWords, yearFigures } from "./domain.js";
+import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
@@ -2354,7 +2355,10 @@ function formFields(k, countPhase = "") {
       label("Approved invoice text", '<textarea name="field_legal" rows="3"></textarea>') +
       label("Closing line of letters", '<textarea name="field_purpose" rows="2"></textarea>') +
       label("Approved donation text", '<textarea name="field_donationLegal" rows="3"></textarea>') +
-      field("field_cardProvider", "Usual card provider");
+      field("field_cardProvider", "Usual card provider") +
+      // For donation data sent to the tax office.
+      field("field_vkz", "Administrative code for the register lookup (VKZ, optional)") +
+      field("field_taxNumber", "Tax number for FinanzOnline (9 digits, optional)");
   if (k === "contact")
     f +=
       field("field_salutation", "Letter salutation (optional)") +
@@ -3990,8 +3994,71 @@ function donationPanel() {
       ),
       "Download verified file",
     );
-  return panel("Donation reporting data", content);
+  return panel("Donation reporting data", content + taxOfficeTools(review, released));
 }
+// The files for the tax office, in the general cashbook's review, which holds
+// the donations of every workspace: the register lookup for donors without an
+// identifier and the reading of its result, and from an approved export the
+// federation's sheet or the file for FinanzOnline.
+function taxOfficeTools(review, released) {
+  const data = review.preview.daten;
+  if (!s.event.General || data.Format !== "BONFIRE-Spendenpruefung/2") return "";
+  const donors = new Set(data.Spenden.map((l) => l.Kontakt)).size;
+  const without = new Set(data.Spenden.filter((l) => !l.Person.VBPK).map((l) => l.Kontakt)).size;
+  const profile = rows().find((r) => r.Kind === "organization")?.Data.Fields || {};
+  return (
+    '<h3>Tax office</h3><p>' + esc(donors + " donors · " + without + " without identifier") + "</p>" +
+    (without && !s.closed
+      ? form("registerLookup",
+          field("contact", "Contact person and phone for the register", "text", true) +
+          field("email", "Email for notices from the register", "email", true) +
+          field("vkz", "Administrative code of the brigade (VKZ)", "text", true, profile.vkz || ""),
+          "Download register lookup file")
+      : "") +
+    (s.closed ? "" : form("registerResult", label("Result of the register lookup (CSV or ZIP)", '<input type="file" name="file" accept=".csv,.zip" required>'), "Read identifiers")) +
+    (released.length
+      ? form("taxFile",
+          select("report", "Approved export", released.map((h) => [h.id, h.at + " · " + h.id])) +
+          select("format", "File", [["sheet", "Federation sheet (Excel)"], ["xml", "File for FinanzOnline (XML)"]]),
+          "Download file for the tax office")
+      : "")
+  );
+}
+// The tax office forms run here, before the page's own form handling.
+async function taxOfficeAction(form) {
+  if (donorReview?.device !== s.device || !s.donorAccess) throw Error("Reload review status.");
+  const { period, preview } = donorReview, values = Object.fromEntries(new FormData(form));
+  if (form.id === "registerLookup") {
+    const file = registerLookup(preview.daten.Spenden, { ...values, period });
+    download(new Blob([file.text], { type: "text/csv;charset=utf-8" }), file.name);
+    confirmDone("Register lookup file for " + file.count + " donors downloaded. Upload it to the register's batch service.");
+    return;
+  }
+  if (form.id === "registerResult") {
+    const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
+    const { stored } = await donorRequest({ Action: "vbPK", Keys: keys });
+    donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
+    show();
+    confirmDone(keys.length + " identifiers read; " + stored + " contacts received one.");
+    return;
+  }
+  if (values.format === "sheet") {
+    const file = await donorRequest({ Action: "Datei", Period: period, Report: values.report });
+    download(new Blob([federationSheet(JSON.parse(file.datei).Spenden)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+      "Spenden-" + period + ".xlsx");
+    return;
+  }
+  const file = await donorRequest({ Action: "FinanzOnline", Period: period, Report: values.report });
+  download(new Blob([file.datei], { type: "application/xml" }), "Spenden-" + period + "-" + file.MessageRefId + ".xml");
+  confirmDone("File for FinanzOnline built: " + file.E + " new, " + file.A + " changed, " + file.S + " cancelled; " + file.OhneKennzeichen + " donors still without identifier.");
+}
+article.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (!["registerLookup", "registerResult", "taxFile"].includes(form.id)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  action(() => taxOfficeAction(form));
+});
 function exchange() {
   const periods = rows().filter((r) => r.Kind === "period");
   return (

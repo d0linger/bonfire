@@ -187,7 +187,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT EXECUTE ON FUNCTION record_audit_decision(uuid,text,text,text,text) TO bonfire_runtime;
  REVOKE INSERT ON audit FROM bonfire_runtime;
  GRANT INSERT(username,action,subject,event,actor_device) ON audit TO bonfire_runtime;
- GRANT INSERT ON users,events,fiscal_years,grants_event,devices,entries,operations,originals,sessions,recovery_codes,event_closures,period_closures,directory,journal_history,print_log,donation_reports,donation_report_steps,price_history TO bonfire_runtime;
+ GRANT INSERT ON users,events,fiscal_years,grants_event,devices,entries,operations,originals,sessions,recovery_codes,event_closures,period_closures,directory,journal_history,print_log,donation_reports,donation_report_steps,donation_refs,donation_transmissions,price_history TO bonfire_runtime;
  GRANT UPDATE ON entries,events,devices,directory TO bonfire_runtime;
  GRANT UPDATE(name,starts,ends,closed,budget,budget_revision) ON fiscal_years TO bonfire_runtime;
  GRANT INSERT,UPDATE,DELETE ON login_attempt_windows TO bonfire_runtime;

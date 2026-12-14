@@ -312,20 +312,27 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !ok {
 			return "Konflikt", nil
 		}
+		// The date of birth is changed only with donor access; the tax
+		// identifier only by reading a register lookup's result. A change
+		// without them keeps what the contact holds.
+		if o.Data.Fields["vbpk"] != "" || !d.Donor && o.Data.Fields["birth"] != "" {
+			return "", problem{403, "Access to reporting data is required."}
+		}
+		var birth, vbpk *string
+		err = tx.QueryRow(ctx, "SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk' FROM directory WHERE id=$1", o.Target).Scan(&birth, &vbpk)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		kept := map[string]*string{"vbpk": vbpk}
 		if !d.Donor {
-			if o.Data.Fields["birth"] != "" {
-				return "", problem{403, "Access to reporting data is required."}
-			}
-			var kept *string
-			err := tx.QueryRow(ctx, "SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1", o.Target).Scan(&kept)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return "", err
-			}
-			if kept != nil {
+			kept["birth"] = birth
+		}
+		for name, value := range kept {
+			if value != nil {
 				if o.Data.Fields == nil {
 					o.Data.Fields = map[string]string{}
 				}
-				o.Data.Fields["birth"] = *kept
+				o.Data.Fields[name] = *value
 			}
 		}
 		tag, err := tx.Exec(ctx, "INSERT INTO directory(id,revision,data,device) SELECT $1,1,$2,$3 WHERE $4::bigint=0 OR EXISTS(SELECT 1 FROM directory WHERE id=$1) ON CONFLICT(id) DO UPDATE SET revision=directory.revision+1,data=excluded.data WHERE directory.revision=$4", o.Target, o.Data, d.ID, o.Base)

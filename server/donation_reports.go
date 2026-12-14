@@ -14,12 +14,19 @@ import (
 // Unicode White_Space characters recognized by strings.TrimSpace.
 const trimWhitespace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
-type donationCommand struct{ Action, Period, Report, Request, Digest, Reason string }
-type donationPerson struct{ Vorname, Nachname, Geburtsdatum string }
+type donationCommand struct {
+	Action, Period, Report, Request, Digest, Reason string
+	// Keys: the identifiers a register lookup returned, for the action "vbPK".
+	Keys []donorKey
+}
+
+// The person a donation names. Postal code and town are optional on the
+// federation's sheet; the identifier (vbPK) is what the tax office matches.
+type donationPerson struct{ Vorname, Nachname, Geburtsdatum, PLZ, Ort, VBPK string }
 type donationLine struct {
-	Vorgang, Datum       string
-	Revision, BetragCent int64
-	Person               donationPerson
+	Vorgang, Datum, Kontakt, Arbeitsbereich string
+	Revision, BetragCent                    int64
+	Person                                  donationPerson
 }
 type excludedDonation struct{ Vorgang, Grund string }
 type donationSnapshot struct {
@@ -29,12 +36,17 @@ type donationSnapshot struct {
 	SummeCent                            int64
 }
 
+// The donations a review run holds: those of its workspace, and in a general
+// cashbook those of every workspace, since the tax office takes one yearly
+// total per donor from the organization.
 func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte, string, error) {
-	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/1", event, period, []donationLine{}, []excludedDonation{}, 0}
+	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
- coalesce(e.data->>'Status',''),coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
- coalesce(c.data->'Fields'->>'birth','') FROM entries e LEFT JOIN directory c ON c.id=e.data->>'Contact'
- WHERE e.event=$1 AND e.kind='donation' AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id`, event, period, trimWhitespace)
+ coalesce(e.data->>'Status',''),coalesce(e.data->>'Contact',''),w.name,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
+ coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
+ FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=e.data->>'Contact'
+ WHERE (e.event=$1 OR (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
+ AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id`, event, period, trimWhitespace)
 	if err != nil {
 		return nil, "", err
 	}
@@ -43,7 +55,8 @@ func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte
 		var line donationLine
 		var status string
 		p := &line.Person
-		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &p.Vorname, &p.Nachname, &p.Geburtsdatum); err != nil {
+		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich,
+			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK); err != nil {
 			return nil, "", err
 		}
 		reason := ""
@@ -103,6 +116,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if !d.Donor || !keepsBooks(d.Role) {
 		return nil, problem{403, "An approved reporting profile is required."}
 	}
+	if q.Action == "vbPK" {
+		return importDonorKeys(ctx, tx, d, q.Keys)
+	}
 	q.Period = strings.TrimSpace(q.Period)
 	q.Reason = strings.TrimSpace(q.Reason)
 	if len(q.Period) > 100 {
@@ -141,7 +157,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if !idPattern.MatchString(q.Report) {
 		return nil, fail("Select a review run.")
 	}
-	if q.Action != "Datei" {
+	if q.Action != "Datei" && q.Action != "FinanzOnline" {
 		if !idPattern.MatchString(q.Request) || len(q.Reason) < 5 || len(q.Reason) > 500 {
 			return nil, fail("Enter a reason or provide external evidence.")
 		}
@@ -158,7 +174,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, err
 		}
 	}
-	if d.Closed && q.Action != "Datei" {
+	if d.Closed && q.Action != "Datei" && q.Action != "FinanzOnline" {
 		return nil, problem{409, "This workspace is closed."}
 	}
 	var raw []byte
@@ -191,6 +207,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	if err != nil {
 		return nil, err
+	}
+	if q.Action == "FinanzOnline" {
+		return taxOfficeFile(ctx, tx, d, q, raw, status)
 	}
 	if q.Action == "Datei" {
 		var released bool
