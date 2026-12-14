@@ -88,10 +88,13 @@ func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http
 	if !keepsBooks(role) {
 		return nil, problem{http.StatusForbidden, "Only accounts that keep the books can merge contacts."}
 	}
+	if err = setAuditActor(ctx, tx, name); err != nil {
+		return nil, err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE directory k SET revision=k.revision+1,
 		data=jsonb_set(k.data,'{Fields}',coalesce(k.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',d.data->'Fields'->>'vbpk'))
 		FROM directory d WHERE k.id=$2 AND d.id=$1 AND coalesce(k.data->'Fields'->>'vbpk','')='' AND coalesce(d.data->'Fields'->>'vbpk','')<>''
-		AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth'`, in.From, in.To)
+		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth'`, in.From, in.To)
 	if err != nil {
 		return nil, err
 	}

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -61,7 +62,7 @@ func importDonorKeys(ctx context.Context, tx pgx.Tx, d device, keys []donorKey) 
 		// The lookup file names a person by family and given name, spaces
 		// and separators collapsed as the page writes them.
 		same := func(field, param string) string {
-			return "lower(regexp_replace(btrim(coalesce(data->'Fields'->>'" + field + "','')),'[;[:space:]]+',' ','g'))=lower(regexp_replace(btrim(" + param + "),'[;[:space:]]+',' ','g'))"
+			return "lower(btrim(regexp_replace(coalesce(data->'Fields'->>'" + field + "',''),'[;[:space:]]+',' ','g')))=lower(btrim(regexp_replace(" + param + ",'[;[:space:]]+',' ','g')))"
 		}
 		err := tx.QueryRow(ctx, `WITH c AS (SELECT id,CASE WHEN `+same("given", "$4")+` AND `+same("family", "$5")+` THEN data->'Fields'->>'birth' END AS birth,
 				coalesce(data->'Fields'->>'vbpk','') AS vbpk FROM directory WHERE id=$1 FOR UPDATE),
@@ -253,16 +254,30 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		"E": count["E"], "A": count["A"], "S": count["S"], "OhneKennzeichen": len(missing)}, tx.Commit(ctx)
 }
 
-// transmittedTotals: what the tax office holds for the year, as the last file
-// of a transmitted run left it, a protocol's rejections taken back.
+// transmittedTotals: what the tax office holds for the year. It is the state
+// of the file FinanzOnline answered for the last transmitted run that built
+// files here, its protocol's rejections taken back. A run may build several
+// files; the protocol names the one that was uploaded, so a correction waits
+// until it has been read.
 func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (map[string]int64, error) {
 	sent := map[string]int64{}
-	var state []byte
-	err := tx.QueryRow(ctx, `SELECT t.state FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report
-		WHERE r.period=$1 AND t.report<>$2 AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=t.report AND s.status IN ('Übermittelt','Bestätigt'))
-		ORDER BY t.created_at DESC LIMIT 1`, period, report).Scan(&state)
+	var last *string
+	err := tx.QueryRow(ctx, `SELECT r.id::text FROM donation_reports r
+		WHERE r.period=$1 AND r.id<>$2 AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
+		AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status IN ('Übermittelt','Bestätigt'))
+		ORDER BY (SELECT max(s.seq) FROM donation_report_steps s WHERE s.report=r.id AND s.status IN ('Übermittelt','Bestätigt')) DESC LIMIT 1`,
+		period, report).Scan(&last)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sent, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var state []byte
+	err = tx.QueryRow(ctx, `SELECT state FROM donation_transmissions WHERE report=$1 AND protocol_at IS NOT NULL
+		ORDER BY protocol_at DESC LIMIT 1`, *last).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fail("Read FinanzOnline's protocol of the file last transmitted for this year first; the correction builds on what it accepted.")
 	}
 	if err != nil {
 		return nil, err
@@ -275,7 +290,9 @@ func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (m
 type taxProtocol struct {
 	Spec struct {
 		MessageRefID string `xml:"MessageRefId"`
-		Info         string `xml:"Info"`
+		// Uebermittlung: T for a test transmission, P for a real one.
+		Uebermittlung string `xml:"Uebermittlung"`
+		Info          string `xml:"Info"`
 	} `xml:"MessageSpec"`
 	Errors []struct {
 		RefNr string `xml:"RefNr"`
@@ -290,10 +307,13 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 		!slices.Contains([]string{"OK", "TWOK", "NOK"}, protocol.Spec.Info) {
 		return nil, fail("This is not a protocol of FinanzOnline for donation data.")
 	}
-	var base, state []byte
+	if protocol.Spec.Uebermittlung != "P" {
+		return nil, fail("This is the protocol of a test transmission; it changes nothing the tax office holds.")
+	}
+	var base, state, sentFile []byte
 	var read bool
-	err := tx.QueryRow(ctx, `SELECT base,state,protocol_at IS NOT NULL FROM donation_transmissions WHERE message_ref=$1 FOR UPDATE`,
-		protocol.Spec.MessageRefID).Scan(&base, &state, &read)
+	err := tx.QueryRow(ctx, `SELECT base,state,file,protocol_at IS NOT NULL FROM donation_transmissions WHERE message_ref=$1 FOR UPDATE`,
+		protocol.Spec.MessageRefID).Scan(&base, &state, &sentFile, &read)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fail("No file built here has this MessageRefId.")
 	}
@@ -311,10 +331,16 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 		return nil, err
 	}
 	// A protocol names only records of its own file.
+	var uploaded taxFile
+	if err = xml.Unmarshal(sentFile, &uploaded); err != nil {
+		return nil, err
+	}
+	inFile := map[string]bool{}
+	for _, r := range uploaded.Records {
+		inFile[r.RefNr] = true
+	}
 	for _, e := range protocol.Errors {
-		_, was := before[e.RefNr]
-		_, is := after[e.RefNr]
-		if !was && !is {
+		if !inFile[e.RefNr] {
 			return nil, fail("This is not a protocol of FinanzOnline for donation data.")
 		}
 	}
@@ -366,11 +392,15 @@ func donorReference(ctx context.Context, tx pgx.Tx, period, vbpk string) (string
 func organizationTaxNumber(ctx context.Context, tx pgx.Tx) (string, error) {
 	var number *string
 	err := tx.QueryRow(ctx, `SELECT p.data->'Fields'->>'taxNumber'`+profileRows).Scan(&number)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && (number == nil || !taxNumber.MatchString(*number)) {
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (number == nil || strings.TrimSpace(*number) == "") {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	return *number, nil
+	// A number entered must be one: without any, the file goes without it.
+	if !taxNumber.MatchString(strings.TrimSpace(*number)) {
+		return "", fail("The tax number in the organization profile must have 9 digits, or stay empty.")
+	}
+	return strings.TrimSpace(*number), nil
 }

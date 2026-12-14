@@ -548,16 +548,20 @@ function trendPanel(rows, from, to, events) {
       )
       .join("") +
     "</ol>" +
-    '<div class="visually-hidden"><table><caption>Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th><th scope="col">Net</th><th scope="col">Bookings</th></tr></thead><tbody>' +
-    months
-      .map(
-        (m) =>
-          '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + "</th><td>" +
-          esc(eur(m.receipts)) + "</td><td>" + esc(eur(m.paid)) + "</td><td>" + esc(eur(m.receipts - m.paid)) + "</td><td>" + m.count + "</td></tr>",
-      )
-      .join("") +
-    // A table ignores the hidden box's width; the box around it clips it.
-    "</tbody></table></div>" +
+    // The same figures as a table, for the keyboard and screen readers.
+    '<details class="trend-table"><summary>Figures per month</summary><div class="trend-table-scroll"><table><caption class="visually-hidden">Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col" class="num">Income</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Net</th><th scope="col" class="num">Bookings</th><th scope="col" class="num">Net so far</th></tr></thead><tbody>' +
+    (() => {
+      let total = 0;
+      return months
+        .map((m) => {
+          total += m.receipts - m.paid;
+          return '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + '</th><td class="num">' +
+            esc(eur(m.receipts)) + '</td><td class="num">' + esc(eur(m.paid)) + '</td><td class="num">' + esc(eur(m.receipts - m.paid)) +
+            '</td><td class="num">' + m.count + '</td><td class="num">' + esc(eur(total)) + "</td></tr>";
+        })
+        .join("");
+    })() +
+    "</tbody></table></div></details>" +
     (events ? '<div class="trend-results">' + trendEvents(events) + "</div>" : "") +
     "</section>"
   );

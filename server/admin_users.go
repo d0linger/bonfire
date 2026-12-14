@@ -317,7 +317,9 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if q.Role != roleRead {
 			q.Until = ""
 		}
-		if q.Until != "" && (!date(q.Until) || q.Until < viennaToday()) {
+		// An edit may keep an end date that has passed (checked against the
+		// stored one below); a new one starts today at the earliest.
+		if q.Until != "" && (!date(q.Until) || creating && q.Until < viennaToday()) {
 			return nil, fail("The end of access must be a date from today on.")
 		}
 		slices.Sort(q.Events)
@@ -401,8 +403,11 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			}
 		} else {
 			var oldUntil string
-			if err = tx.QueryRow(ctx, `SELECT coalesce(access_until::text,'') FROM users WHERE name=$1`, q.ID).Scan(&oldUntil); err != nil {
+			if err = tx.QueryRow(ctx, `SELECT coalesce(access_until::text,'') FROM users WHERE name=$1 FOR UPDATE`, q.ID).Scan(&oldUntil); err != nil {
 				return nil, err
+			}
+			if q.Until != "" && q.Until != oldUntil && q.Until < viennaToday() {
+				return nil, fail("The end of access must be a date from today on.")
 			}
 			if _, err = tx.Exec(ctx, `UPDATE users SET display_name=$2,login_alias=nullif($3,name),role=$4,access_until=nullif($5,'')::date WHERE name=$1`, q.ID, q.Label, q.Login, q.Role, q.Until); err != nil {
 				return nil, err
@@ -451,6 +456,14 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		next := q.Action == "enable"
 		if active == next {
 			return nil, fail("The account already has this status.")
+		}
+		// An account past its end of access would be disabled again at once.
+		var expired bool
+		if err = tx.QueryRow(ctx, `SELECT coalesce(access_until::text<$2,false) FROM users WHERE name=$1`, q.ID, viennaToday()).Scan(&expired); err != nil {
+			return nil, err
+		}
+		if next && expired {
+			return nil, fail("The access of this account ended. Clear or extend its end date first.")
 		}
 		if _, err = tx.Exec(ctx, "UPDATE users SET active=$2 WHERE name=$1", q.ID, next); err != nil {
 			return nil, err
@@ -612,9 +625,12 @@ func (a *app) changeRequiredPassword(ctx context.Context, w http.ResponseWriter,
 }
 
 // viennaToday is the brigade's calendar day, as the database's Vienna dates read.
+// viennaToday: the binary carries its own time zone database (time/tzdata
+// in main.go), so the Vienna day never falls back to UTC.
 func viennaToday() string {
-	if zone, err := time.LoadLocation("Europe/Vienna"); err == nil {
-		return time.Now().In(zone).Format(time.DateOnly)
+	zone, err := time.LoadLocation("Europe/Vienna")
+	if err != nil {
+		panic(err)
 	}
-	return time.Now().Format(time.DateOnly)
+	return time.Now().In(zone).Format(time.DateOnly)
 }

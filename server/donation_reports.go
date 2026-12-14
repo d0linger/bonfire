@@ -67,7 +67,7 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
  coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
  FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=e.data->>'Contact'
  WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
- AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id`, event, period, trimWhitespace, legacy)
+ AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
 	if err != nil {
 		return nil, "", err
 	}

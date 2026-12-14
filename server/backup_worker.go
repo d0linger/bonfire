@@ -855,6 +855,13 @@ func (b *backupWorker) migrationsPending(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, errors.New("The schema version could not be read from the database.")
 	}
+	// The backup format reads the installation's lineage, which schema 18
+	// added: an older database is migrated without a backup before it, as
+	// before this backup existed.
+	if version > 0 && version < 18 {
+		log.Print("The database predates the backup format; it is migrated without a backup before it.")
+		return false, nil
+	}
 	return version > 0 && version < len(files), nil
 }
 

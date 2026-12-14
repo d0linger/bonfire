@@ -24,6 +24,11 @@ test("the federation sheet has the template's sheet, headers and one line per do
   assert.match(sheet, /<row r="3">.*<t>Zettl<\/t>.*<c r="C3" s="1"><v>29221<\/v><\/c>.*<c r="F3" s="2"><v>75.00<\/v><\/c><\/row>/);
   assert.equal((sheet.match(/<row /g) || []).length, 3);
   assert.match(strFromU8(files["xl/styles.xml"]), /<xf numFmtId="14"/);
+  // A merged duplicate shares the identifier: one line with both gifts.
+  const merged = unzipSync(federationSheet([...lines, { Vorgang: "g4", Kontakt: "c-a2", BetragCent: 100, Person: person("Alf", "Ameis", "1975-06-30", { VBPK: "x".repeat(172) }) }]));
+  const twice = strFromU8(merged["xl/worksheets/sheet1.xml"]);
+  assert.equal((twice.match(/<row /g) || []).length, 3);
+  assert.match(twice, /<c r="F2" s="2"><v>13.34<\/v><\/c>/);
 });
 
 test("the register lookup asks for the donors without an identifier", () => {

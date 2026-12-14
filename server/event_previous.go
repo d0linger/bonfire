@@ -162,7 +162,8 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	if err = tx.QueryRow(ctx, "SELECT name FROM events WHERE id=$1", previous).Scan(&name); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT coalesce(e.data->>'Contact',''),
+	// An archived contact cannot be chosen again: its renewal goes by its text.
+	rows, err := tx.Query(ctx, `SELECT coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN e.data->>'Contact' END,''),
 			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.data->>'Label' END,''),
 			coalesce(e.data->>'Label',''),coalesce(e.data->'Fields'->>'claimType',''),coalesce((e.data->>'Amount')::bigint,0)
 		FROM entries e LEFT JOIN directory c ON c.id=e.data->>'Contact'

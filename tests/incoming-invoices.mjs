@@ -64,6 +64,13 @@ try {
   await browser.close();
 }
 const entries = (await call("online?event=" + ledger.ID, {})).entries;
+// An invoice entered by mistake is deleted like an own booking; one an expense pays is kept.
+const remove = (row, status) => call("events/entries", { Event: ledger.ID, Target: row.ID, Revision: row.Revision, Action: "remove", Destination: "", Reason: "Entered by mistake", Request: randomUUID() }, status);
+await remove(entries.find((r) => r.ID === late), 409);
+const mistaken = randomUUID();
+await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "bill", Target: mistaken, Base: 0, Data: { Date: clamp(day(0)), Label: "Twice " + tag, Amount: 100 } }] });
+await remove((await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === mistaken));
+assert.ok(!(await call("online?event=" + ledger.ID, {})).entries.some((r) => r.ID === mistaken));
 const payment = entries.find((r) => r.Kind === "expense" && r.Data.Fields?.bill === late);
 assert.equal(payment.Data.Amount, 30000);
 assert.equal(payment.Data.Contact, supplier);

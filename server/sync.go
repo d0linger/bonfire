@@ -322,13 +322,21 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		}
 		delete(o.Data.Fields, "vbpk")
 		var birth, vbpk *string
-		err = tx.QueryRow(ctx, "SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk' FROM directory WHERE id=$1", o.Target).Scan(&birth, &vbpk)
+		var sameName, sameBirth bool
+		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',
+			coalesce(data->'Fields'->>'given','')=$2 AND coalesce(data->'Fields'->>'family','')=$3,coalesce(data->'Fields'->>'birth','')=$4
+			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &sameName, &sameBirth)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
 		kept := map[string]*string{"vbpk": vbpk}
 		if !d.Donor {
 			kept["birth"] = birth
+		}
+		// The identifier belongs to the person the register found: a new
+		// name or date of birth needs a new lookup.
+		if !sameName || d.Donor && !sameBirth {
+			kept["vbpk"] = nil
 		}
 		// The kept values go into the contact only, never into the record of
 		// the operation that shares this map.

@@ -323,10 +323,14 @@ export function availableNumbers(s) {
 // A cashbook's year as the general assembly reads it: what came in and went
 // out, as the income and expense tiles count it, and both by category. A
 // refund lowers the income of its category; a booking without one is "".
+// Categories count without surrounding spaces, as the year's plan keeps them.
 /** @param {Row[]} rows */
 export function yearFigures(rows) {
   const income = new Map(), expenses = new Map();
-  const add = (map, r, sign) => map.set(r.Data.Category || "", (map.get(r.Data.Category || "") || 0) + sign * (r.Data.Amount ?? 0));
+  const add = (map, r, sign) => {
+    const name = (r.Data.Category || "").trim();
+    map.set(name, (map.get(name) || 0) + sign * (r.Data.Amount ?? 0));
+  };
   const counted = rows.filter((r) => !r.Data.Retired);
   for (const r of counted) {
     if (["income", "donation", "payment", "presale", "card"].includes(r.Kind)) add(income, r, 1);

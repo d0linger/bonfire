@@ -103,7 +103,8 @@ try {
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
   await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);
   assert.equal(await desk.page.locator(".trend-events").count(), 0);
-  assert.match(await desk.page.locator(".trend table tbody").innerText(), /50,00[\s\S]*25,00/);
+  // The table sits in a closed details box: its text, not its rendering.
+  assert.match(await desk.page.locator(".trend table tbody").textContent(), /50,00[\s\S]*25,00/);
   // A booking in the event since shows once the chart is drawn again.
   await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");

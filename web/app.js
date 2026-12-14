@@ -1721,7 +1721,7 @@ function budgetPanel(plan, actual) {
       (outflow ? "Left" : "Still expected") + '</th><th scope="col" aria-label="Share of plan"></th></tr></thead><tbody>' +
       names
         .map((name) => {
-          const p = plan[planKey][name] || 0, a = actual[actualKey].get(name) || 0;
+          const p = (Object.hasOwn(plan[planKey], name) && plan[planKey][name]) || 0, a = actual[actualKey].get(name) || 0;
           const over = outflow && a > p;
           const share = p ? Math.min(100, Math.round((Math.max(a, 0) / p) * 100)) : a ? 100 : 0;
           return (
@@ -1763,7 +1763,8 @@ function openBudgetEditor(trigger) {
     event.stopPropagation();
     action(async () => {
       const read = (key) => {
-        const out = {};
+        // A category is a key of its own, also one named like an object property.
+        const out = Object.create(null);
         for (const input of f.querySelectorAll('[name^="' + key + '-name-"]')) {
           const amount = f.elements[input.name.replace("-name-", "-amount-")].value.trim();
           if (!amount) continue;
@@ -1834,8 +1835,9 @@ function fillFromBill(form) {
   const filled = JSON.parse(form.dataset.billFilled || "{}"), now = {};
   const { bill, open } = found, set = (name, value) => {
     const input = form.elements.namedItem(name);
-    if (input && value && (!input.value || input.value === filled[name])) input.value = value;
-    if (input) now[name] = input.value;
+    if (!input || !value || input.value && input.value !== filled[name]) return;
+    input.value = value;
+    now[name] = value;
   };
   set("Label", bill.Data.Label);
   set("amount", amountInput(open));
@@ -1877,6 +1879,12 @@ const sharedReceiptLife = 15 * 60 * 1000;
 async function takeSharedReceipt() {
   if (offlineEnabled || !("caches" in window) || !s || !onlineUser || entryDialog.open) return;
   const cache = await caches.open("share-pending");
+  const failed = await cache.match("/share/failed");
+  if (failed) {
+    await cache.delete("/share/failed");
+    if (Date.now() - Number(failed.headers.get("X-Shared-At")) < sharedReceiptLife)
+      notice.textContent = "The shared receipt could not be kept on this device. Share it again.";
+  }
   const shared = await cache.match("/share/pending");
   if (!shared) return;
   const file = new File([await shared.blob()], decodeURIComponent(shared.headers.get("X-File-Name") || "receipt"), { type: shared.headers.get("Content-Type") || "" });
@@ -2773,7 +2781,7 @@ function rememberBookingList() {
 function ownOpenBooking(row) {
   return (
     !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
-    journalKinds.has(row.Kind) && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
+    (journalKinds.has(row.Kind) || row.Kind === "bill") && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
     !isImportedBooking(row) && !assignmentOf(row) &&
     !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
   );
@@ -2782,7 +2790,7 @@ function ownOpenBooking(row) {
 // the booking as its wallet, account, target, reference, sale or allocation.
 function refersTo(r, id) {
   const d = r.Data || {};
-  if ([d.Bar, d.Wallet, d.Account, d.To, d.Reference, d.Subject, d.Fields?.sale].includes(id)) return true;
+  if ([d.Bar, d.Wallet, d.Account, d.To, d.Reference, d.Subject, d.Fields?.sale, d.Fields?.bill].includes(id)) return true;
   const allocations = d.Allocations;
   return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
 }
@@ -4035,7 +4043,7 @@ function taxOfficeTools(review, released) {
   const without = new Set(data.Spenden.filter((l) => !l.Person.VBPK).map((l) => l.Kontakt)).size;
   const profile = rows().find((r) => r.Kind === "organization")?.Data.Fields || {};
   return (
-    '<h3>Tax office</h3><p>' + esc(donors + " donors · " + without + " without identifier") + "</p>" +
+    '<h3>Tax office</h3><p>' + esc(donors + " donors") + " · " + esc(without + " without identifier") + "</p>" +
     (without && !s.closed
       ? form("registerLookup",
           field("contact", "Contact person and phone for the register", "text", true) +
@@ -4068,10 +4076,12 @@ async function taxOfficeAction(form) {
   if (form.id === "registerResult") {
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     const { stored, changed } = await donorRequest({ Action: "vbPK", Keys: keys });
+    // The contacts that received one have a new revision.
+    await sync();
     donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
     show();
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
-      (changed ? " " + changed + " contacts whose date of birth changed since the lookup received none: look them up again." : ""));
+      (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));
     return;
   }
   if (form.id === "taxProtocol") {
@@ -4085,7 +4095,10 @@ async function taxOfficeAction(form) {
   }
   if (values.format === "sheet") {
     const file = await donorRequest({ Action: "Datei", Period: period, Report: values.report });
-    download(new Blob([federationSheet(JSON.parse(file.datei).Spenden)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+    const saved = JSON.parse(file.datei);
+    // An export approved before donors were named by contact cannot be totalled per donor.
+    if (saved.Format !== "BONFIRE-Spendenpruefung/2") throw Error("This export was approved before the files for the tax office existed. Approve a new review run.");
+    download(new Blob([federationSheet(saved.Spenden)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
       "Spenden-" + period + ".xlsx");
     return;
   }

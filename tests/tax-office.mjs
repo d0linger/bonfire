@@ -9,11 +9,12 @@ import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { chromium } from "./english-browser.mjs";
-import { onlineClient } from "./local-api.mjs";
+import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const call = await onlineClient();
-const far = randomInt(4000, 9000), day = far + "-05-04";
+// A year no other suite holds, so its fiscal year never overlaps theirs.
+const [far] = await unusedYears(call, 4000, 9000, 1), day = far + "-05-04";
 const fiscal = await call("years", { Name: "Tax office exercise " + far, Starts: day, Ends: day });
 const ledger = (await call("events?year=" + fiscal.ID)).find((e) => e.General);
 const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " + far, Starts: day, Ends: day });
@@ -66,6 +67,11 @@ assert.equal(shown.Data.Fields.vbpk, undefined);
 assert.equal(shown.Data.Fields.birth, undefined);
 preview = await command("Vorschau");
 assert.equal(mine(preview).find((l) => l.Kontakt === anna).Person.VBPK, keys[anna]);
+// A corrected date of birth names another person: the identifier needs a new lookup.
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-03"), Note: "Invented correction" }, 4));
+assert.equal(mine(await command("Vorschau")).find((l) => l.Kontakt === anna).Person.VBPK ?? "", "");
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction" }, 5));
+assert.equal((await command("vbPK", { Keys: [line(anna)] })).stored, 1);
 
 const records = (xml) =>
   [...xml.matchAll(/<Sonderausgaben Uebermittlungs_Typ="([EAS])">\s*<RefNr>([^<]+)<\/RefNr>(?:\s*<Betrag>([^<]+)<\/Betrag>)?(?:\s*<vbPK>([^<]+)<\/vbPK>)?/g)]
@@ -94,18 +100,13 @@ const again = await command("FinanzOnline", { Report: run.report });
 assert.notEqual(again.MessageRefId, first.MessageRefId);
 assert.equal(byKey(records(again.datei), bert).ref, refs[bert]);
 await run.step("Übermittelt");
-// FinanzOnline's protocol rejects Anna's record: the next file sends it again.
-const protocol = (ref, info, refs = []) =>
+// FinanzOnline's protocol names the file uploaded; its rejections are sent again.
+const protocol = (ref, info, refs = [], mode = "P") =>
   '<?xml version="1.0" encoding="UTF-8"?><SonderausgabenResponse xmlns="https://finanzonline.bmf.gv.at/fon/ws/uebermittlungSonderausgaben">' +
-  "<MessageSpec><MessageRefId>" + ref + "</MessageRefId><EinbringungsTimestamp>2026-02-01T10:00:00</EinbringungsTimestamp><Art>T</Art>" +
-  "<Uebermittlung>UEB_SA</Uebermittlung><Info>" + info + "</Info></MessageSpec>" +
+  "<MessageSpec><MessageRefId>" + ref + "</MessageRefId><EinbringungsTimestamp>2026-02-01T10:00:00</EinbringungsTimestamp><Art>UEB_SA</Art>" +
+  "<Uebermittlung>" + mode + "</Uebermittlung><Info>" + info + "</Info></MessageSpec>" +
   refs.map((r) => "<SonderausgabenError><RefNr>" + r + "</RefNr><Error><Code>1</Code><Text>Invented</Text></Error></SonderausgabenError>").join("") +
   "</SonderausgabenResponse>";
-await command("Protokoll", { File: "<not-a-protocol/>" }, 422);
-await command("Protokoll", { File: protocol("0".repeat(32), "OK") }, 422);
-await command("Protokoll", { File: protocol(again.MessageRefId, "TWOK", [period + "-99999"]) }, 422);
-assert.deepEqual(await command("Protokoll", { File: protocol(again.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
-await command("Protokoll", { File: protocol(again.MessageRefId, "OK") }, 422);
 await run.step("Korrektur");
 
 // After the transmission: Bert's total changes, Dora's gift moves to another
@@ -114,6 +115,15 @@ await send(ledger.ID, { ...donation({ ...gifts[2], Amount: 4000 }, { Note: "Inve
   { ...donation(gifts[4], { Note: "Invented correction", Fields: { reporting: String(Number(period) - 1) } }), Base: 1 });
 await command("vbPK", { Keys: [line(cara)] });
 run = await review();
+// The correction waits for the protocol of the file that was uploaded.
+await command("FinanzOnline", { Report: run.report }, 422);
+await command("Protokoll", { File: "<not-a-protocol/>" }, 422);
+await command("Protokoll", { File: protocol("0".repeat(32), "OK") }, 422);
+await command("Protokoll", { File: protocol(first.MessageRefId, "OK", [], "T") }, 422);
+await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [period + "-99999"]) }, 422);
+// The first file was uploaded, not the one built again: its protocol counts.
+assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
+await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422);
 const second = records((await command("FinanzOnline", { Report: run.report })).datei);
 const ofRef = (contact) => second.find((r) => r.ref === refs[contact]);
 assert.deepEqual(ofRef(anna), { type: "E", ref: refs[anna], amount: "100.00", vbpk: keys[anna] });

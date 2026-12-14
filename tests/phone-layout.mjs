@@ -41,8 +41,8 @@ const pages = [
   ["overview of the cashbook", "Übersicht", later.ledger.ID, ".trend"],
   ["cashbook journal", "Journal", later.ledger.ID, "table"],
   ["event overview", "Übersicht", copied, "main h1, main h2"],
-  ["statement with last year", "Perioden", copied, "#event-statement"],
-  ["documents", "Dokumente", later.ledger.ID, "main h1, main h2"],
+  ["statement with last year", "Perioden", copied, "#event-statement.statement-compare"],
+  ["documents", "Dokumente", later.ledger.ID, "#documents"],
 ];
 
 // Pieces of text whose drawn lines meet by more than a sliver. Each text is

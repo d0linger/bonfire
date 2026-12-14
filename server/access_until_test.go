@@ -41,7 +41,7 @@ func TestReadAccessEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.value(`SELECT concat_ws(' ',active,(SELECT count(*) FROM sessions WHERE username=u.name),
-		(SELECT count(*) FROM audit WHERE action='Zugriffsende erreicht · Konto deaktiviert' AND subject IN (u.name,audit_actor_id(u.name))))
+		(SELECT count(*) FROM audit WHERE action='Zugriffsende erreicht · Konto deaktiviert' AND subject=audit_actor_id(u.name)))
 		FROM users u WHERE name=$1`, auditor); got != "f 0 1" {
 		t.Fatalf("an account past its access end stayed open: %s", got)
 	}

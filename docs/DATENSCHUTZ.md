@@ -32,7 +32,13 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit 
 
 ## Anfragen betroffener Personen
 
-**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, Geburtsdatum, Buchungen und ausgestellte Belege zusammen. BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
+**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, Geburtsdatum, Buchungen und ausgestellte Belege zusammen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT data->'Fields'->>'vbpk' FROM directory WHERE id='<id>'"
+```
+
+ BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, data FROM operations WHERE kind='contact' AND target='<id>' ORDER BY recorded_at"

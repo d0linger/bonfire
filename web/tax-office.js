@@ -11,12 +11,14 @@ import { strToU8, unzipSync, strFromU8, zipSync } from "fflate";
 /** @typedef {{ Vorname: string, Nachname: string, Geburtsdatum: string, PLZ?: string, Ort?: string, VBPK?: string }} Person */
 /** @typedef {{ Vorgang: string, Kontakt?: string, BetragCent: number, Person: Person }} Line */
 
-// One donor per contact, with the yearly total, in the order of the names.
+// One donor per identifier, or per contact without one, with the yearly
+// total, in the order of the names. A merged duplicate keeps its bookings
+// and shares the identifier of the contact kept, as the FinanzOnline file does.
 /** @param {Line[]} lines */
 export function donorTotals(lines) {
   const donors = new Map();
   for (const line of lines) {
-    const key = line.Kontakt || line.Vorgang;
+    const key = line.Person.VBPK ? "vbpk:" + line.Person.VBPK : line.Kontakt || line.Vorgang;
     const donor = donors.get(key) || { contact: key, person: line.Person, cents: 0 };
     donor.cents += line.BetragCent;
     donors.set(key, donor);

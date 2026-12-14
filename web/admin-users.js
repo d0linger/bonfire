@@ -51,6 +51,11 @@ const state = (txt, good) =>
   "</span>";
 // The day a Read account's access ends, where one is set.
 const untilFact = (user) => (user.Until ? "<dt>Access until</dt><dd>" + esc(user.Until.split("-").reverse().join(".")) + "</dd>" : "");
+// Only a Read account ends on a date: the field is open for that role alone.
+const limitAccessDate = (e) => {
+  if (e.target.name !== "Role" || !e.target.form?.elements.Until) return;
+  e.target.form.elements.Until.disabled = e.target.value !== "Read";
+};
 const field = (text, name, type, value = "", attrs = "") =>
   "<label>" +
   text +
@@ -148,7 +153,7 @@ function editFields(action, user, events) {
         .join("") +
       "</select></label>" +
       // Only a Read account can end on a date, as auditors' access does.
-      field("Read access until (optional)", "Until", "date", user?.Until || "") +
+      field("Read access until (optional)", "Until", "date", user?.Until || "", (user?.Role || "Write") === "Read" ? "" : "disabled") +
       '<p class="hint">For a Read account only, for example the auditors. From the day after, the account is disabled and its sessions end.</p>' +
       accessFields(events, user?.Events || []);
   }
@@ -328,14 +333,11 @@ export async function mountUsers(host, { api }) {
           (action === "edit" ? "Save changes" : titles[action]) +
           "</button></div></form>";
       dialog.scrollTop = 0;
-      if (dialog.open)
-        (
-          dialog.querySelector("input, select, textarea") ||
-          dialog.querySelector("button")
-        ).focus();
+      if (dialog.open) (dialog.querySelector("input, select, textarea") || dialog.querySelector("button")).focus();
     }
     display(initialAction);
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.addEventListener("change", limitAccessDate);
     dialog.addEventListener("cancel", (e) => {
       if (saving) e.preventDefault();
     });

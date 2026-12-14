@@ -237,7 +237,9 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 			EXISTS(SELECT FROM event_bookings WHERE ledger=$3 AND entry=$4)`, current.Device, source.User, q.Event, current.ID).Scan(&own, &assigned); err != nil {
 			return nil, err
 		}
-		if !slices.Contains(journalKinds, current.Kind) || !own {
+		// An incoming invoice entered by mistake goes the same way; one an
+		// expense pays is kept by the check of what refers to it below.
+		if !slices.Contains(journalKinds, current.Kind) && current.Kind != "bill" || !own {
 			return nil, problem{409, "Only your own bookings can be deleted from the cashbook. Correct other bookings with a reason."}
 		}
 		if assigned {
