@@ -51,7 +51,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel, sameWords } from "./domain.js";
+import { byName, denominationNeeds, financialLabel, sameWords, yearFigures } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
@@ -213,7 +213,7 @@ let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
-  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog");
+  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report");
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
@@ -256,7 +256,7 @@ function closeEditor() {
   if (!suspendedRecord) dropDraft();
   if (!entryDialog.open) return;
   entryDialog.close();
-  entryDialog.classList.remove("detail-drawer");
+  entryDialog.classList.remove("detail-drawer", "print-report");
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
@@ -1612,6 +1612,63 @@ function openContactMerge(b) {
     });
   });
 }
+// The report for the general assembly: the fiscal year and the two before it,
+// each from its own cashbook, events and account balances as the server
+// holds them. Event results include the cashbook bookings assigned to them,
+// so they stand beside the cashbook's figures, not added to them.
+async function openAssemblyReport(trigger) {
+  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
+  const at = ordered.findIndex((y) => y.ID === selectedYear);
+  if (at < 0) throw Error("Select a fiscal year.");
+  const shown = ordered.slice(at, at + 3);
+  const figures = await Promise.all(shown.map(async (year) => {
+    const spaces = await api("events?year=" + encodeURIComponent(year.ID));
+    const ledger = spaces.find((e) => e.General);
+    const own = s.event.General && ledger?.ID === s.event.ID;
+    const ledgerRows = !ledger ? [] : own ? rows() : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }));
+    const balances = await api("year-balances?year=" + encodeURIComponent(year.ID));
+    const accounts = balances.filter((b) => b.General || b.Ledger || !b.Space);
+    const total = (key) => (accounts.some((b) => b[key] != null) ? accounts.reduce((n, b) => n + (b[key] ?? 0), 0) : null);
+    return { year, ...yearFigures(ledgerRows), events: spaces.filter((e) => !e.General), accounts, opening: total("Opening"), actual: total("Actual") };
+  }));
+  const money = (v) => (v == null ? "—" : eur(v));
+  const head = (first) => "<thead><tr><th scope=\"col\">" + first + "</th>" + figures.map((f) => '<th scope="col" class="num">' + own(f.year.Name) + "</th>").join("") + "</tr></thead>";
+  const line = (label, pick) => "<tr><th scope=\"row\">" + label + "</th>" + figures.map((f) => '<td class="num">' + money(pick(f)) + "</td>").join("") + "</tr>";
+  const byCategory = (key) => {
+    const names = [...new Set(figures.flatMap((f) => [...f[key].keys()]))].sort((a, b) => byName(a, b));
+    return names.map((name) => line(name ? own(name) : "Without category", (f) => f[key].get(name) ?? 0)).join("");
+  };
+  const events = figures[0].events;
+  const report =
+    '<div class="assembly-report">' +
+    (figures[0].year.Closed ? "" : '<p class="st warn">Provisional: this fiscal year is not closed yet.</p>') +
+    '<div class="list"><table>' + head("Cashbook") + "<tbody>" +
+    line("Opening balance", (f) => f.opening) + line("Income", (f) => f.receipts) + line("Expenses", (f) => f.paid) +
+    line("Net result", (f) => f.net) + line("Closing balance", (f) => f.actual) +
+    line("Result of the events", (f) => f.events.reduce((n, e) => n + (e.ReceiptsCents ?? 0) - (e.PaidCents ?? 0), 0)) +
+    "</tbody></table></div>" +
+    "<h3>Income by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("income") + "</tbody></table></div>" +
+    "<h3>Expenses by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("expenses") + "</tbody></table></div>" +
+    (events.length
+      ? "<h3>Events</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Event</th><th scope=\"col\" class=\"num\">Receipts</th><th scope=\"col\" class=\"num\">Costs</th><th scope=\"col\" class=\"num\">Result</th></tr></thead><tbody>" +
+        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : e.ReceiptsCents - (e.PaidCents ?? 0)) + "</td></tr>").join("") +
+        "</tbody></table></div><p class=\"muted\">Event results include the cashbook bookings assigned to them.</p>"
+      : "") +
+    (figures[0].accounts.length
+      ? "<h3>Balances per account</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Account</th><th scope=\"col\" class=\"num\">Opening balance</th><th scope=\"col\" class=\"num\">Closing balance</th></tr></thead><tbody>" +
+        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + own(b.Name) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
+        "</tbody></table></div>"
+      : "") +
+    '<div class="actions"><button type="button" data-print-report>Print</button>' + button("cancel", "Close", true) + "</div></div>";
+  openEditor(trigger, "Report for the general assembly · " + verbatim(figures[0].year.Name), report);
+  entryDialog.classList.add("wide-dialog", "print-report");
+  entryDialog.querySelector("[data-print-report]").addEventListener("click", () => window.print());
+}
+// The report's button sits outside the main click handler's list.
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.("[data-assembly-report]");
+  if (b) action(() => openAssemblyReport(b));
+});
 let conflictFiles;
 function incidentPanel() {
   const devices = s.devices || [];
@@ -2770,6 +2827,8 @@ function records() {
         )
         .join("");
   }
+  if (page === "Perioden" && s.event.General && keepsBooks(s.role) && !offlineEnabled)
+    detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",

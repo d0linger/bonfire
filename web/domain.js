@@ -322,6 +322,22 @@ export function availableNumbers(s) {
 // amount within three days, with the same description or the same contact.
 // Entering a pile of receipts makes the same one twice easy to type.
 /** @param {Row[]} rows @param {{ Kind: string, Data: Record<string, any> }} candidate @returns {Row[]} */
+// A cashbook's year as the general assembly reads it: what came in and went
+// out, as the income and expense tiles count it, and both by category. A
+// refund lowers the income of its category; a booking without one is "".
+/** @param {Row[]} rows */
+export function yearFigures(rows) {
+  const income = new Map(), expenses = new Map();
+  const add = (map, r, sign) => map.set(r.Data.Category || "", (map.get(r.Data.Category || "") || 0) + sign * (r.Data.Amount ?? 0));
+  const counted = rows.filter((r) => !r.Data.Retired);
+  for (const r of counted) {
+    if (["income", "donation", "payment", "presale", "card"].includes(r.Kind)) add(income, r, 1);
+    else if (r.Kind === "refund") add(income, r, -1);
+    else if (["expense", "reimbursement", "fee"].includes(r.Kind)) add(expenses, r, 1);
+  }
+  const { receipts, paid } = summary(counted);
+  return { receipts, paid, net: receipts - paid, income, expenses };
+}
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
 export function likelyDuplicates(rows, candidate, days = 3) {
