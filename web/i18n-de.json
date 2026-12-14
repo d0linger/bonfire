@@ -17,6 +17,7 @@
   "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.": "Das PDF ist gespeichert. Der Kontakt hat keine E-Mail-Adresse: bitte den Empfänger in der geöffneten E-Mail eintragen.",
   "The PDF is saved; attach it to the email that opened.": "Das PDF ist gespeichert; bitte an die geöffnete E-Mail anhängen.",
   "This looks like a booking already recorded: “{}” on {} with the same amount. Check it, or save again to record this one too.": "Das sieht aus wie eine bereits erfasste Buchung: „{}“ am {} mit demselben Betrag. Bitte prüfen, oder erneut speichern, um auch diese zu erfassen.",
+  "This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.": "Dieser Tab hatte vor dem Neuladen der Seite einen Eintrag offen. Fortsetzen, um den Server zu prüfen und den Entwurf durchzusehen.",
   "With a document": "Mit Beleg",
   "Without a document": "Ohne Beleg",
   "{} hours": "{} Stunden",

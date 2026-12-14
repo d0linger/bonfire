@@ -253,6 +253,7 @@ function openReasonEditor(trigger, title, subject, saveReason) {
   });
 }
 function closeEditor() {
+  if (!suspendedRecord) dropDraft();
   if (!entryDialog.open) return;
   entryDialog.close();
   entryDialog.classList.remove("detail-drawer");
@@ -307,6 +308,43 @@ function recordChanged() {
   const form = entryDialog.querySelector("#record");
   return !!form && !!recordBaseline && JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]);
 }
+// A booking typed in this tab outlives a reload or a crashed tab: its values
+// stay in the tab's session storage, which ends with the tab, until it is
+// saved or discarded, and the next start in this tab offers to resume it.
+const draftKey = "bonfire-record-draft";
+function storeDraft(draft) {
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, baseline: draft.baseline ? [...draft.baseline] : null, values: [...draft.values] }));
+  } catch {
+    /* A full or blocked storage keeps the draft in this page only. */
+  }
+}
+function dropDraft() {
+  try {
+    sessionStorage.removeItem(draftKey);
+  } catch {
+    /* Nothing was stored. */
+  }
+}
+function storedDraft() {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(draftKey) || "null");
+    return d && Array.isArray(d.values) ? { ...d, baseline: d.baseline ? new Map(d.baseline) : null, values: new Map(d.values) } : null;
+  } catch {
+    return null;
+  }
+}
+entryDialog.addEventListener("input", () => {
+  const form = entryDialog.querySelector("#record");
+  if (offlineEnabled || !form || !onlineUser || !s) return;
+  if (!recordChanged()) return dropDraft();
+  storeDraft({
+    user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
+    page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
+    values: recordValues(form), copiedContact: carriedContact(form), attempt: null,
+    walletAction: entryTrigger?.dataset.walletAction, file: false, donorAccess, photoReduced: "",
+  });
+});
 entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   if (busy) return;
@@ -410,6 +448,7 @@ async function api(path, body, token = auth, signal = undefined) {
           // A reduced or converted photo belongs to the attempt that carried it.
           photoReduced,
         };
+        storeDraft(suspendedRecord);
       }
       endedSignIns++;
       // Last year's figures were checked for this sign-in only.
@@ -3168,16 +3207,20 @@ const amountInput = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(
 async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
   page = destination;
+  offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
+}
+// Offers an entry left open by an ended session or a reload of this tab.
+function offerResume(text) {
   const draft = suspendedRecord;
-  if (!draft) return;
+  if (!draft || !onlineUser) return;
   if (draft.user !== onlineUser.user || draft.role !== onlineUser.role ||
       !allSpaces.some(space => space.ID === draft.workspace && !space.Closed)) {
     suspendedRecord = null;
+    dropDraft();
     return;
   }
   openEditor(null, "Resume your unsaved entry?",
-    "<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>" +
-    '<div class="actions">' + button("resumeRecord", "Resume entry") + button("cancel", "Discard draft", true) + "</div>");
+    text + '<div class="actions">' + button("resumeRecord", "Resume entry") + button("cancel", "Discard draft", true) + "</div>");
 }
 
 async function resumeRecord() {
@@ -9799,10 +9842,14 @@ if (!saved) {
     // once and the sign-out is finished alongside.
     if (signOutPending()) void finishSignOut();
     else {
+      // An entry this tab had open before a reload is offered again.
+      if (!offlineEnabled && !suspendedRecord) suspendedRecord = storedDraft();
       const identity = await api("workplace");
       // Another tab may have signed out while this one waited for the answer.
-      if (!signOutPending()) await onlineStart(identity);
-      else void finishSignOut();
+      if (!signOutPending()) {
+        await onlineStart(identity);
+        offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
+      } else void finishSignOut();
     }
   } catch {
     /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
