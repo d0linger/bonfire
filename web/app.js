@@ -1516,9 +1516,101 @@ function entryActions(r, editable) {
         esc(r.ID) +
         '">' +
         (r.Data.Retired ? "Restore" : "Archive") +
-        "</button>"
+        "</button>" +
+        (r.Kind === "contact" && !r.Data.Retired && !offlineEnabled
+          ? '<button type="button" class="secondary" data-merge-contact="' + esc(r.ID) + '" aria-haspopup="dialog">Merge</button>'
+          : "")
       : "")
   );
+}
+// Archives or restores a contact or a price, with the reason given.
+function changeLifecycle(b) {
+  const row = rows().find((r) => r.ID === b.dataset.lifecycle);
+  openReasonEditor(
+    b,
+    row.Data.Retired ? "Restore entry" : "Archive entry",
+    describedText(row),
+    async (reason) => {
+      if (reason.length < 3) throw Error("Enter a reason.");
+      await queue(
+        row.Kind,
+        {
+          ...row.Data,
+          Retired: !row.Data.Retired,
+          Fields: {
+            ...row.Data.Fields,
+            lifecycle: row.Data.Retired
+              ? "Wiederhergestellt"
+              : "Archiviert",
+            lifecycleReason: reason,
+          },
+        },
+        row.ID,
+        row.Revision,
+      );
+    },
+  );
+}
+// Merges a duplicate contact into the one kept: every booking that names it
+// and can still be changed is saved again with the kept contact, workspace by
+// workspace, through the usual save, and the duplicate is archived with the
+// reason. A booking of a closed period or fiscal year, or one an issued
+// original stands on, keeps the archived duplicate, as its records say.
+function openContactMerge(b) {
+  const duplicate = rows().find((r) => r.ID === b.dataset.mergeContact && r.Kind === "contact");
+  if (!duplicate) throw Error("This entry is no longer available.");
+  const others = rows()
+    .filter((r) => r.Kind === "contact" && !r.Data.Retired && r.ID !== duplicate.ID)
+    .sort((x, y) => byName(x.Data.Label, y.Data.Label));
+  if (!others.length) throw Error("There is no other contact to keep.");
+  openEditor(
+    b,
+    "Merge contact",
+    "<p>" + esc("Bookings of " + verbatim(duplicate.Data.Label) + " move to the contact you keep; then it is archived.") + "</p>" +
+      form(
+        "contact-merge",
+        select("keep", "Contact to keep", others.map((r) => [r.ID, verbatim(r.Data.Label)])) + field("reason", "Reason", "text", true),
+        "Merge contact",
+        button("cancel", "Cancel", true),
+      ),
+  );
+  entryDialog.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const values = new FormData(event.target);
+      const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
+      if (!keep) throw Error("Select a contact.");
+      if (reason.length < 3) throw Error("Enter a reason.");
+      const { bookings } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID));
+      let moved = 0, kept = 0;
+      for (const use of bookings) {
+        if (use.Closed) {
+          kept++;
+          continue;
+        }
+        const op = { LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: 1, Kind: use.Kind, Target: use.ID, Base: use.Revision, Data: { ...use.Data, Contact: keep.ID, Note: reason } };
+        try {
+          await workspaceRequest(use.Event, { Ops: [op], Prints: [], ReceiptOnly: true });
+          moved++;
+        } catch (error) {
+          // A booking the server keeps as it is stays with the archived duplicate.
+          if (error.status !== 409 && error.status !== 422) throw error;
+          kept++;
+        }
+      }
+      await queue("contact", {
+        ...duplicate.Data,
+        Retired: true,
+        Fields: { ...duplicate.Data.Fields, lifecycle: "Archiviert", lifecycleReason: "Zusammengeführt mit " + keep.Data.Label + ": " + reason },
+      }, duplicate.ID, duplicate.Revision);
+      show();
+      closeEditor();
+      confirmDone(
+        "Merged. " + moved + " bookings now name " + verbatim(keep.Data.Label) + "; " + kept + " that can no longer be changed keep the archived contact.",
+      );
+    });
+  });
 }
 let conflictFiles;
 function incidentPanel() {
@@ -9191,34 +9283,8 @@ document.addEventListener("click", (e) => {
       openRecord(b, row);
       return;
     }
-    if (b.dataset.lifecycle) {
-      const row = rows().find((r) => r.ID === b.dataset.lifecycle);
-      openReasonEditor(
-        b,
-        row.Data.Retired ? "Restore entry" : "Archive entry",
-        describedText(row),
-        async (reason) => {
-          if (reason.length < 3) throw Error("Enter a reason.");
-          await queue(
-            row.Kind,
-            {
-              ...row.Data,
-              Retired: !row.Data.Retired,
-              Fields: {
-                ...row.Data.Fields,
-                lifecycle: row.Data.Retired
-                  ? "Wiederhergestellt"
-                  : "Archiviert",
-                lifecycleReason: reason,
-              },
-            },
-            row.ID,
-            row.Revision,
-          );
-        },
-      );
-      return;
-    }
+    if (b.dataset.lifecycle) return changeLifecycle(b);
+    if (b.dataset.mergeContact) return openContactMerge(b);
     if ("assignBookings" in b.dataset) {
       if (!mayAssign()) throw Error("Write access is required.");
       const eventID = s.event.ID,

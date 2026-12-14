@@ -17,7 +17,7 @@ func TestReadAccessEnds(t *testing.T) {
 	yesterday := f.value("SELECT ((now() AT TIME ZONE 'Europe/Vienna')::date-1)::text")
 
 	auditor := "auditor-" + uuid()[:8]
-	q := changeAccount{Action: "create", Login: auditor, Label: "Synthetic auditor", Role: roleRead, Password: secret(), CurrentPassword: proof, Events: []string{workspace}, Reason: "Synthetic audit", Until: yesterday}
+	q := changeAccount{Action: "create", Login: auditor, Label: "Invented examiner", Role: roleRead, Password: secret(), CurrentPassword: proof, Events: []string{workspace}, Reason: "Year-end review access", Until: yesterday}
 	if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", q); err != fail("The end of access must be a date from today on.") {
 		t.Fatalf("an access end in the past was accepted: %v", err)
 	}
