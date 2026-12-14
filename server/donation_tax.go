@@ -29,9 +29,9 @@ import (
 // builds and reads. They are kept in the contact's field "vbpk", which only an
 // account with donor access sees and only the import below sets.
 
-// donorKey: one line of the lookup's result, with the date of birth it was
-// looked up for (ISO date).
-type donorKey struct{ Kontakt, VBPK, Geburtsdatum string }
+// donorKey: one line of the lookup's result, with the name and date of birth
+// it was looked up for (ISO date).
+type donorKey struct{ Kontakt, VBPK, Geburtsdatum, Vorname, Nachname string }
 
 var vbpkShape = regexp.MustCompile(`^[A-Za-z0-9+/]{168}[A-Za-z0-9+/=]{4}$`)
 
@@ -46,8 +46,8 @@ func validVBPK(v string) bool {
 
 // importDonorKeys stores the identifiers of a register lookup's result on the
 // contacts its lines name. A contact keeps an identifier it already has, and
-// one whose date of birth changed since the lookup gets none: the result may
-// belong to the person it named before.
+// one whose name or date of birth changed since the lookup gets none: the
+// result may belong to the person it named before.
 func importDonorKeys(ctx context.Context, tx pgx.Tx, d device, keys []donorKey) (any, error) {
 	if len(keys) == 0 || len(keys) > 10000 {
 		return nil, fail("The file names no identifier.")
@@ -58,12 +58,18 @@ func importDonorKeys(ctx context.Context, tx pgx.Tx, d device, keys []donorKey) 
 			return nil, fail("The file holds an invalid line. Read the result file of the register lookup as it was returned.")
 		}
 		var outcome string
-		err := tx.QueryRow(ctx, `WITH c AS (SELECT id,data->'Fields'->>'birth' AS birth,coalesce(data->'Fields'->>'vbpk','') AS vbpk FROM directory WHERE id=$1 FOR UPDATE),
+		// The lookup file names a person by family and given name, spaces
+		// and separators collapsed as the page writes them.
+		same := func(field, param string) string {
+			return "lower(regexp_replace(btrim(coalesce(data->'Fields'->>'" + field + "','')),'[;[:space:]]+',' ','g'))=lower(regexp_replace(btrim(" + param + "),'[;[:space:]]+',' ','g'))"
+		}
+		err := tx.QueryRow(ctx, `WITH c AS (SELECT id,CASE WHEN `+same("given", "$4")+` AND `+same("family", "$5")+` THEN data->'Fields'->>'birth' END AS birth,
+				coalesce(data->'Fields'->>'vbpk','') AS vbpk FROM directory WHERE id=$1 FOR UPDATE),
 			u AS (UPDATE directory SET revision=revision+1,
 				data=jsonb_set(data,'{Fields}',coalesce(data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',$2::text))
 				WHERE id=(SELECT id FROM c WHERE vbpk='' AND birth=$3) RETURNING id)
 			SELECT CASE WHEN EXISTS(SELECT FROM u) THEN 'stored' WHEN EXISTS(SELECT FROM c WHERE vbpk='' AND birth IS DISTINCT FROM $3) THEN 'changed' ELSE 'kept' END`,
-			k.Kontakt, k.VBPK, k.Geburtsdatum).Scan(&outcome)
+			k.Kontakt, k.VBPK, k.Geburtsdatum, k.Vorname, k.Nachname).Scan(&outcome)
 		if err != nil {
 			return nil, err
 		}
@@ -303,6 +309,14 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	}
 	if err = json.Unmarshal(state, &after); err != nil {
 		return nil, err
+	}
+	// A protocol names only records of its own file.
+	for _, e := range protocol.Errors {
+		_, was := before[e.RefNr]
+		_, is := after[e.RefNr]
+		if !was && !is {
+			return nil, fail("This is not a protocol of FinanzOnline for donation data.")
+		}
 	}
 	rejected := 0
 	if protocol.Spec.Info == "NOK" {

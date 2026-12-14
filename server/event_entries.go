@@ -60,6 +60,10 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		strings.HasPrefix(current.ID, "import:") || current.ID == "settlement:"+v.Wallet || current.ID == pooledSettlement || v.Fields["previous"] != "" {
 		return problem{409, "This entry belongs to a dedicated workflow. Use that workflow to preserve the history of documents, transfers and settlements."}
 	}
+	// An invoice stays in its workspace, so the expense paying it stays too.
+	if moving && v.Fields["bill"] != "" {
+		return problem{409, "This expense pays an incoming invoice of this workspace. Remove the invoice from it first."}
+	}
 	if current.Kind == "price" && v.Status == "Freigegeben" {
 		return problem{409, "An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first."}
 	}

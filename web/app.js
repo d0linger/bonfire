@@ -1634,6 +1634,7 @@ function openContactMerge(b) {
 // each from its own cashbook, events and account balances as the server
 // holds them. Event results include the cashbook bookings assigned to them,
 // so they stand beside the cashbook's figures, not added to them.
+const eventResult = (e) => (e.ReceiptsCents ?? 0) - (e.PaidCents ?? 0) - (e.OutstandingCents ?? 0);
 async function openAssemblyReport(trigger) {
   const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
   const at = ordered.findIndex((y) => y.ID === selectedYear);
@@ -1664,13 +1665,14 @@ async function openAssemblyReport(trigger) {
     '<div class="list"><table>' + head("Cashbook") + "<tbody>" +
     line("Opening balance", (f) => f.opening) + line("Income", (f) => f.receipts) + line("Expenses", (f) => f.paid) +
     line("Net result", (f) => f.net) + line("Closing balance", (f) => f.actual) +
-    line("Result of the events", (f) => f.events.reduce((n, e) => n + (e.ReceiptsCents ?? 0) - (e.PaidCents ?? 0), 0)) +
+    // As the event list counts it: unreimbursed expenses lower the result.
+    line("Result of the events", (f) => f.events.reduce((n, e) => n + eventResult(e), 0)) +
     "</tbody></table></div>" +
     "<h3>Income by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("income") + "</tbody></table></div>" +
     "<h3>Expenses by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("expenses") + "</tbody></table></div>" +
     (events.length
       ? "<h3>Events</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Event</th><th scope=\"col\" class=\"num\">Receipts</th><th scope=\"col\" class=\"num\">Costs</th><th scope=\"col\" class=\"num\">Result</th></tr></thead><tbody>" +
-        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : e.ReceiptsCents - (e.PaidCents ?? 0)) + "</td></tr>").join("") +
+        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : eventResult(e)) + "</td></tr>").join("") +
         "</tbody></table></div><p class=\"muted\">Event results include the cashbook bookings assigned to them.</p>"
       : "") +
     (figures[0].accounts.length

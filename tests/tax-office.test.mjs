@@ -42,9 +42,10 @@ test("the register result is read from its CSV or its ZIP", () => {
   const key = "A".repeat(170) + "==";
   const csv = "﻿KONTAKT=x\r\nVERSCHLÜSSELTEBPK=BMF+SA\r\nLAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ;REGISTER;VBPK_FÜR=BMF+SA;ZUSATZINFO\r\n" +
     "c-b;Zettl;Bea;01.01.1980;4020;ZMR;" + key + ";\r\nc-x;Broken;Line;01.01.1990;;ZMR;short;\r\n";
-  assert.deepEqual(readRegisterResult(strToU8(csv)), [{ Kontakt: "c-b", VBPK: key, Geburtsdatum: "1980-01-01" }]);
+  const bea = { Kontakt: "c-b", VBPK: key, Geburtsdatum: "1980-01-01", Vorname: "Bea", Nachname: "Zettl" };
+  assert.deepEqual(readRegisterResult(strToU8(csv)), [bea]);
   const zip = zipSync({ "BPK_X_2025_20260201-101010_VERSCHL_BPK.csv": strToU8(csv), "BPK_X_2025_20260201-101010_STATISTIK.csv": strToU8("x") });
-  assert.deepEqual(readRegisterResult(zip), [{ Kontakt: "c-b", VBPK: key, Geburtsdatum: "1980-01-01" }]);
+  assert.deepEqual(readRegisterResult(zip), [bea]);
   assert.throws(() => readRegisterResult(strToU8("LAUFNR;NACHNAME\r\n1;x\r\n")), /BMF\+SA/);
   assert.throws(() => readRegisterResult(strToU8("no lookup")), /not a result file/);
 });

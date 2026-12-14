@@ -46,13 +46,16 @@ assert.ok(mine(preview).every((l) => l.Person.PLZ === "4020" && l.Person.Ort ===
 const key = () => randomBytes(128).toString("base64");
 const keys = { [anna]: key(), [bert]: key(), [dora]: key(), [cara]: key() };
 const born = { [anna]: "1970-01-02", [bert]: "1980-03-04", [cara]: "1990-05-06", [dora]: "1960-07-08" };
-const line = (c, Geburtsdatum = born[c]) => ({ Kontakt: c, VBPK: keys[c], Geburtsdatum });
+const given = { [anna]: "Anna", [bert]: "Bert", [cara]: "Cara", [dora]: "Dora" };
+const line = (c, Geburtsdatum = born[c], Vorname = given[c]) => ({ Kontakt: c, VBPK: keys[c], Geburtsdatum, Vorname, Nachname: "Invented " + tag });
 await command("vbPK", { Keys: [line(anna)] }, 403, ordinary);
 await command("vbPK", { Keys: [{ ...line(anna), VBPK: "too short" }] }, 422);
 await command("vbPK", { Keys: [{ ...line(anna), VBPK: keys[anna].slice(0, 84) + "\n" + keys[anna].slice(85) }] }, 422);
 // A result for a date of birth the contact no longer has stores nothing.
 assert.deepEqual(await command("vbPK", { Keys: [line(anna, "1970-01-03")] }), { stored: 0, changed: 1 });
-assert.equal((await command("vbPK", { Keys: [anna, bert, dora].map((c) => line(c)) })).stored, 3);
+// So does one for a name the contact no longer has; spaces do not count.
+assert.deepEqual(await command("vbPK", { Keys: [line(anna, born[anna], "Annette")] }), { stored: 0, changed: 1 });
+assert.equal((await command("vbPK", { Keys: [anna, bert, dora].map((c) => line(c, born[c], " " + given[c] + "  ")) })).stored, 3);
 // A contact change neither sets an identifier nor loses it; without donor access it is not shown.
 // Reading the identifiers in gave the contacts a new revision.
 // A change that sends another identifier, as a copy of the fields would, keeps the stored one.
@@ -100,6 +103,7 @@ const protocol = (ref, info, refs = []) =>
   "</SonderausgabenResponse>";
 await command("Protokoll", { File: "<not-a-protocol/>" }, 422);
 await command("Protokoll", { File: protocol("0".repeat(32), "OK") }, 422);
+await command("Protokoll", { File: protocol(again.MessageRefId, "TWOK", [period + "-99999"]) }, 422);
 assert.deepEqual(await command("Protokoll", { File: protocol(again.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
 await command("Protokoll", { File: protocol(again.MessageRefId, "OK") }, 422);
 await run.step("Korrektur");

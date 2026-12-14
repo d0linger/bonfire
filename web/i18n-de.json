@@ -112,6 +112,7 @@
   "The ZIP file holds no file of encrypted identifiers.": "Die ZIP-Datei enthält keine Datei mit verschlüsselten Kennzeichen.",
   "There is no fiscal year before this one.": "Es gibt kein Geschäftsjahr vor diesem.",
   "There is no other contact to keep.": "Es gibt keinen anderen Kontakt, der bleiben könnte.",
+  "This expense pays an incoming invoice of this workspace. Remove the invoice from it first.": "Diese Ausgabe bezahlt eine Eingangsrechnung dieses Arbeitsbereichs. Entfernen Sie zuerst die Rechnung aus der Ausgabe.",
   "This is not a protocol of FinanzOnline for donation data.": "Das ist kein Protokoll von FinanzOnline zu Spendendaten.",
   "This is not a result file of the register lookup.": "Das ist keine Ergebnisdatei der Registerabfrage.",
   "This looks like a booking already recorded: “{}” on {} with the same amount. Check it, or save again to record this one too.": "Das sieht aus wie eine bereits erfasste Buchung: „{}“ am {} mit demselben Betrag. Bitte prüfen, oder erneut speichern, um auch diese zu erfassen.",

@@ -42,7 +42,7 @@ func backupAlertFrom(get func(string) string) (*backupAlert, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return nil, errors.New("BONFIRE_BACKUP_ALERT_URL must be an https address without a user name or password")
 	}
 	switch format {
@@ -183,7 +183,7 @@ func backupHeartbeatFrom(get func(string) string) (*backupHeartbeat, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return nil, errors.New("BONFIRE_BACKUP_HEARTBEAT_URL must be an https address without a user name or password")
 	}
 	return &backupHeartbeat{
