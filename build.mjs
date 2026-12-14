@@ -130,6 +130,8 @@ const staticFiles = [
 ];
 for (const file of staticFiles)
   await copyFile("web/" + file, "dist/" + file);
+// The worker that takes receipts shared from a phone; it caches no app file.
+await copyFile("web/share-sw.js", "dist/share-sw.js");
 // The page is served in German, so it reads German before the script runs.
 // The script takes each wording back to its English source, which therefore
 // has to be unambiguous.

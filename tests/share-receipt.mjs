@@ -1,0 +1,62 @@
+// A receipt shared from a phone's share sheet reaches BONFIRE as a form POST
+// to /share/receipt (Web Share Target). The share worker, scoped to /share/
+// alone, keeps the file and opens the app, which puts it into a new
+// supporting document of the cashbook's journal. The server answers a share
+// that arrives without the worker by opening the app.
+import assert from "node:assert/strict";
+import { chromium } from "./english-browser.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
+
+const origin = disposableURL();
+const manifest = await (await fetch(origin + "/manifest.webmanifest")).json();
+assert.equal(manifest.share_target.action, "/share/receipt");
+assert.equal(manifest.share_target.method, "POST");
+const direct = await fetch(origin + "/share/receipt", { method: "POST", body: new FormData(), redirect: "manual" });
+assert.equal(direct.status, 303);
+assert.equal(direct.headers.get("location"), "/#Journal");
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+const errors = [];
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/");
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login button:not([type=button])").click();
+  await page.locator("#fiscal-switch").waitFor({ state: "attached" });
+  // The share worker controls /share/ only; the app's own pages stay without one.
+  const scopes = await page.evaluate(async () => {
+    for (let i = 0; i < 50; i++) {
+      const found = await navigator.serviceWorker.getRegistration("/share/receipt");
+      if (found?.active) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return (await navigator.serviceWorker.getRegistrations()).map((r) => new URL(r.scope).pathname);
+  });
+  assert.deepEqual(scopes, ["/share/"]);
+  assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), false);
+  // The share sheet sends the file as a form, as a phone does.
+  await Promise.all([
+    page.waitForURL(origin + "/#Journal"),
+    page.evaluate(() => {
+      const form = Object.assign(document.createElement("form"), { method: "post", action: "/share/receipt", enctype: "multipart/form-data" });
+      const input = Object.assign(document.createElement("input"), { type: "file", name: "file" });
+      const files = new DataTransfer();
+      files.items.add(new File(["%PDF-1.4\n%invented receipt\n"], "shared-receipt.pdf", { type: "application/pdf" }));
+      input.files = files.files;
+      form.append(input);
+      document.body.append(form);
+      form.submit();
+    }),
+  ]);
+  const form = page.locator("dialog[open] #record");
+  await form.waitFor();
+  assert.equal(await form.locator("[name=file]").evaluate((input) => input.files[0]?.name), "shared-receipt.pdf");
+  assert.equal(await page.evaluate(async () => !!(await (await caches.open("share-pending")).match("/share/pending"))), false);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}
+console.log("PASS a receipt shared from the phone opens as a new supporting document");

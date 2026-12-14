@@ -399,6 +399,10 @@ if (!offlineEnabled && navigator.serviceWorker)
     .getRegistration()
     .then((registration) => registration?.update())
     .catch(() => {});
+// Receipts shared from a phone's share sheet arrive through a worker scoped
+// to /share/ alone, which caches no file of the app.
+if (!offlineEnabled && navigator.serviceWorker)
+  navigator.serviceWorker.register("/share-sw.js", { scope: "/share/" }).catch(() => {});
 // The release this page's script was built from, and the one the server runs.
 // They differ when an old copy of the page was served, as by a caching proxy
 // after an update: the page then offers a reload. Local builds name none.
@@ -1843,6 +1847,34 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-pay-bill]");
   if (b) action(async () => openBillPayment(b));
 });
+// A receipt shared from the phone waits in the share worker's cache. Once a
+// workspace is open, it becomes a new supporting document in the cashbook's
+// journal, where the booking it belongs to is chosen; a Read account is told
+// it cannot record one.
+async function takeSharedReceipt() {
+  if (offlineEnabled || !("caches" in window) || !s || !onlineUser || entryDialog.open) return;
+  const cache = await caches.open("share-pending");
+  const shared = await cache.match("/share/pending");
+  if (!shared) return;
+  await cache.delete("/share/pending");
+  const file = new File([await shared.blob()], decodeURIComponent(shared.headers.get("X-File-Name") || "receipt"), { type: shared.headers.get("Content-Type") || "" });
+  if (!keepsBooks(s.role)) {
+    notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
+    return;
+  }
+  if (!s.event.General) await selectFiscalWorkspace(selectedYear);
+  page = "Journal";
+  show();
+  kind = "attachment";
+  openRecord(article.querySelector('[data-act="focusEntry"]'));
+  const input = entryDialog.querySelector('#record [name="file"]');
+  if (!input) return;
+  const files = new DataTransfer();
+  files.items.add(file);
+  input.files = files.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
+}
 let conflictFiles;
 function incidentPanel() {
   const devices = s.devices || [];
@@ -3548,6 +3580,7 @@ async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
   page = destination;
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
+  afterBusy ??= takeSharedReceipt;
 }
 // Offers an entry left open by an ended session or a reload of this tab.
 function offerResume(text) {
@@ -10220,6 +10253,7 @@ if (!saved) {
       if (!signOutPending()) {
         await onlineStart(identity);
         offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
+        void action(takeSharedReceipt);
       } else void finishSignOut();
     }
   } catch {

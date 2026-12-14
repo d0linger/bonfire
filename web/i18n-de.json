@@ -1,4 +1,5 @@
 {
+  "A receipt was shared with BONFIRE, but this account cannot record supporting documents.": "Ein Beleg wurde mit BONFIRE geteilt, aber dieses Konto kann keine Belege erfassen.",
   "Access period ended": "Zugriffsende erreicht",
   "Access until": "Zugriff bis",
   "Account disabled": "Konto deaktiviert",
@@ -69,6 +70,7 @@
   "The PDF is saved; attach it to the email that opened.": "Das PDF ist gespeichert; bitte an die geöffnete E-Mail anhängen.",
   "The plan has been changed in the meantime. Open it again.": "Der Plan wurde inzwischen geändert. Bitte erneut öffnen.",
   "The plan is saved.": "Der Plan ist gespeichert.",
+  "The shared receipt is in a new supporting document: choose the booking it belongs to and save.": "Der geteilte Beleg liegt in einem neuen Beleg-Eintrag: die zugehörige Buchung wählen und speichern.",
   "There is no fiscal year before this one.": "Es gibt kein Geschäftsjahr vor diesem.",
   "There is no other contact to keep.": "Es gibt keinen anderen Kontakt, der bleiben könnte.",
   "This looks like a booking already recorded: “{}” on {} with the same amount. Check it, or save again to record this one too.": "Das sieht aus wie eine bereits erfasste Buchung: „{}“ am {} mit demselben Betrag. Bitte prüfen, oder erneut speichern, um auch diese zu erfassen.",

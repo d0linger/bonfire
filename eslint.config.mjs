@@ -15,6 +15,7 @@ export default defineConfig([
   { files: ["web/admin-audit.js"], languageOptions: { globals: { __BONFIRE_RELEASE__: "readonly" } } },
   { files: ["web/render-original.js"], languageOptions: { globals: { ...globals.node, __BONFIRE_RENDER_BUILD__: "readonly" } } },
   { files: ["web/sw.js"], languageOptions: { globals: { ...globals.serviceworker, CACHE: "readonly", FILES: "readonly" } } },
+  { files: ["web/share-sw.js"], languageOptions: { globals: globals.serviceworker } },
   // Playwright tests run page.evaluate callbacks inside the browser.
   { files: ["tests/*.mjs"], languageOptions: { globals: globals.browser } },
   { files: ["tests/*.mjs", "ops/*.mjs", "build.mjs"], languageOptions: { globals: globals.node } },
