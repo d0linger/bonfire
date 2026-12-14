@@ -703,7 +703,8 @@ function signInTurn(send, signedIn) {
       // api() marks an answer it could not read; a refusal carries its status.
       if (unsure || error?.answered || (stop.signal.aborted && error?.status === undefined)) {
         keepSignOut();
-        await endSession();
+        // A sign-in that failed on the way keeps the entry for this account.
+        await endSession(true);
       }
       throw error;
     } finally {
@@ -721,12 +722,14 @@ function finishSignOut(requested = false) {
 }
 // endSession asks the server to end the session, within a turn the caller
 // holds; true once the server has confirmed it.
-async function endSession() {
+async function endSession(keepEntry = false) {
   // A sign-out leaves no booking of this account in the tab for the next person.
-  suspendedRecord = null;
-  dropDraft();
-  duplicateConfirmed = "";
-  dropSharedReceipt();
+  if (!keepEntry) {
+    suspendedRecord = null;
+    dropDraft();
+    duplicateConfirmed = "";
+    dropSharedReceipt();
+  }
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
   try {
@@ -1921,7 +1924,17 @@ async function takeSharedReceipt() {
     if (!keepsBooks(s.role)) notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
     return;
   }
-  if (!s.event.General) await selectFiscalWorkspace(selectedYear);
+  if (!s.event.General) {
+    // The year's one general cashbook; without one the page stays as it is.
+    const ledger = defaultLedger(allSpaces.filter((e) => (selectedYear === legacyGroup ? !e.Year : e.Year === selectedYear)));
+    if (!ledger) {
+      notice.textContent = "Open the general cashbook to record the shared receipt.";
+      return;
+    }
+    // Leaving the event ends its unlocked reporting data, as any other way out.
+    donorAccess = false;
+    await selectFiscalWorkspace(selectedYear, ledger.ID);
+  }
   // A booking opened while this waited keeps the dialog; the receipt waits on.
   if (entryDialog.open || !s || !onlineUser) return;
   page = "Journal";
