@@ -491,6 +491,22 @@ function trendPanel(rows, from, to, events) {
     return '<rect class="' + kind + '" x="' + x + '" y="' + (value < 0 ? zero : zero - height) + '" width="8" height="' + height + '"></rect>';
   };
   const axis = low ? '<rect class="trend-axis" x="0" y="' + (zero - 0.5) + '" width="20" height="1"></rect>' : "";
+  // Each month's figures show beside its bars on hover or a tap: income,
+  // expenses, their difference, the bookings counted and the difference
+  // since the chart's first month. Months in the right half open their
+  // figures to the left, so they stay inside the panel.
+  let sofar = 0;
+  const tip = (m, i) => {
+    sofar += m.receipts - m.paid;
+    const row = (label, cents, sign = false) =>
+      "<div><dt>" + label + "</dt><dd" + (sign && cents < 0 ? ' class="negative"' : "") + ">" + esc(eur(cents)) + "</dd></div>";
+    return (
+      '<div class="trend-tip' + (i >= months.length / 2 ? " trend-tip-end" : "") + '"><strong>' + monthName(m.month) +
+      (m.month ? " " + m.month.slice(0, 4) : "") + "</strong><dl>" +
+      row("Income", m.receipts) + row("Expenses", m.paid) + row("Net", m.receipts - m.paid, true) +
+      "<div><dt>Bookings</dt><dd>" + m.count + "</dd></div>" + row("Net so far", sofar, true) + "</dl></div>"
+    );
+  };
   return (
     '<section class="trend" aria-labelledby="trend-title">' +
     '<div class="panel-head"><h2 id="trend-title">Income and expenses per month</h2></div>' +
@@ -498,12 +514,12 @@ function trendPanel(rows, from, to, events) {
     '<ol class="trend-months" aria-hidden="true">' +
     months
       .map(
-        (m) =>
+        (m, i) =>
           '<li><svg viewBox="0 0 20 100" preserveAspectRatio="none" focusable="false">' +
           bar(m.receipts, 1, "trend-in") +
           bar(m.paid, 11, "trend-out") +
           axis +
-          "</svg>" + monthName(m.month) + "</li>",
+          "</svg>" + monthName(m.month) + tip(m, i) + "</li>",
       )
       .join("") +
     "</ol>" +

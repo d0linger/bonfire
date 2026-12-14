@@ -165,3 +165,48 @@ func (a *backupAlert) send(title, message string) error {
 	}
 	return nil
 }
+
+// backupHeartbeat calls the address in BONFIRE_BACKUP_HEARTBEAT_URL after
+// every successful backup. A dead-man check such as healthchecks.io or an
+// Uptime Kuma push monitor then alerts when the calls stop, which also
+// catches a worker that is stopped or never runs its schedule. The call
+// carries nothing but the request itself: no archive name, no figures.
+type backupHeartbeat struct {
+	url    string
+	client *http.Client
+}
+
+// backupHeartbeatFrom reads the setting; nil, nil means it is off.
+func backupHeartbeatFrom(get func(string) string) (*backupHeartbeat, error) {
+	raw := strings.TrimSpace(get("BONFIRE_BACKUP_HEARTBEAT_URL"))
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return nil, errors.New("BONFIRE_BACKUP_HEARTBEAT_URL must be an https address without a user name or password")
+	}
+	return &backupHeartbeat{
+		url: u.String(),
+		client: &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
+}
+
+// ping makes the call; the error never contains the address.
+func (h *backupHeartbeat) ping() error {
+	resp, err := h.client.Get(h.url) // #nosec G107 G704 -- the operator sets the address in BONFIRE_BACKUP_HEARTBEAT_URL; requests never carry it from users.
+	if err != nil {
+		return errors.New("the heartbeat service is unreachable")
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("the heartbeat service answered %d", resp.StatusCode)
+	}
+	return nil
+}

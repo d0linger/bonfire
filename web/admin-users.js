@@ -145,6 +145,9 @@ function editFields(action, user, events) {
         )
         .join("") +
       "</select></label>" +
+      // Only a Read account can end on a date, as auditors' access does.
+      field("Read access until (optional)", "Until", "date", user?.Until || "") +
+      '<p class="hint">For a Read account only, for example the auditors. From the day after, the account is disabled and its sessions end.</p>' +
       accessFields(events, user?.Events || []);
   }
   if (action === "create" || action === "password") {
@@ -281,6 +284,7 @@ export async function mountUsers(host, { api }) {
       "</dd><dt>Passkeys</dt><dd>" +
       user.Passkeys +
       "</dd>" +
+      (user.Until ? "<dt>Access until</dt><dd>" + esc(user.Until.split("-").reverse().join(".")) + "</dd>" : "") +
       (user.MustChange
         ? "<dt>Password change</dt><dd>Required at next sign-in</dd>"
         : "") +
@@ -366,6 +370,7 @@ export async function mountUsers(host, { api }) {
           Label: f.get("Label"),
           Role: f.get("Role"),
           Events: f.getAll("Events"),
+          Until: f.get("Role") === "Read" ? f.get("Until") || "" : "",
         });
       if (["password", "create"].includes(action))
         Object.assign(input, {

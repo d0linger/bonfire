@@ -75,6 +75,7 @@ type backupWorker struct {
 	storageDir string
 	// alert, when the operator set one, hears of each failed job.
 	alert   *backupAlert
+	beat    *backupHeartbeat
 	service context.Context
 	jobs    sync.WaitGroup
 	db      *pgx.ConnConfig
@@ -92,6 +93,8 @@ type backupWorker struct {
 	// ready is set once the start-up migration has succeeded; until then
 	// the app does not start (operator-backup ready).
 	ready bool
+	// lastExpiry is when expireAccounts last ran.
+	lastExpiry time.Time
 }
 
 // State and its pending receipt are published by the same atomic rename. The
@@ -681,6 +684,14 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	if err = b.audit(actor, q.Action+" "+result.Outcome, q.Target); err != nil {
 		log.Print("Could not record backup audit event")
 	}
+	if q.Action == "backup" && result.Outcome != "failed" && b.beat != nil {
+		beat := b.beat
+		b.jobs.Go(func() {
+			if err := beat.ping(); err != nil {
+				log.Printf("Backup heartbeat not delivered: %v", err)
+			}
+		})
+	}
 	if result.Outcome == "failed" && b.alert != nil {
 		title, message := backupAlertText(q.Action, q.Target, at)
 		// Counted with the jobs, so a shutdown waits for the message; the send
@@ -791,6 +802,12 @@ func migrationLogError(err error) string {
 // migrateOnce runs the migration as a job, so that no backup or restore
 // overlaps it.
 func (b *backupWorker) migrateOnce() error {
+	// An update that changes the schema of an existing database is preceded
+	// by a backup of it, as the operator guide asks; one that changes
+	// nothing, or a first start, needs none.
+	if err := b.backupBeforeMigration(); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	if b.active {
 		b.mu.Unlock()
@@ -815,6 +832,72 @@ func (b *backupWorker) migrateOnce() error {
 	return err
 }
 
+// migrationsPending says whether the database already holds books at an
+// older schema than this build's. A new, empty database has nothing to save.
+func (b *backupWorker) migrationsPending(ctx context.Context) (bool, error) {
+	files, err := migrations.ReadDir(".")
+	if err != nil {
+		return false, err
+	}
+	c, err := b.connect(ctx, b.db.Database)
+	if err != nil {
+		return false, err
+	}
+	defer c.Close(ctx)
+	// A table that does not exist cannot be named even in a branch never
+	// taken, so the first start of a new database is asked about first.
+	var exists bool
+	var version int
+	if err = c.QueryRow(ctx, "SELECT to_regclass('migrations') IS NOT NULL").Scan(&exists); err == nil && exists {
+		err = c.QueryRow(ctx, "SELECT coalesce(max(version),0) FROM migrations").Scan(&version)
+	}
+	if err != nil {
+		return false, errors.New("The schema version could not be read from the database.")
+	}
+	return version > 0 && version < len(files), nil
+}
+
+// backupBeforeMigration runs a local backup and waits for its result. A
+// failed backup stops the migration: the worker retries both, and the
+// failure alert reaches the operator like any other failed backup.
+func (b *backupWorker) backupBeforeMigration() error {
+	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
+	defer cancel()
+	pending, err := b.migrationsPending(ctx)
+	if err != nil || !pending {
+		return err
+	}
+	job, err := b.startIfDue(backupCommand{Action: "backup", Target: "local"}, "service/system", "")
+	if err != nil {
+		return fmt.Errorf("The backup before the migration did not start: %w", err)
+	}
+	log.Print("Backing up the database before its migration.")
+	for {
+		b.mu.Lock()
+		var outcome string
+		for _, r := range b.state.Recent {
+			if r.Job == job {
+				outcome = r.Outcome
+				break
+			}
+		}
+		done := outcome != "" && !b.active
+		b.mu.Unlock()
+		if done {
+			// A warning means the archive was written but its record was not.
+			if outcome == "failed" {
+				return errors.New("The backup before the migration did not succeed; the migration waits.")
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("The backup before the migration did not finish in time.")
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // Read under mu. A long-running local job must not repeatedly jump ahead of
 // an off-site copy or rehearsal whose scheduled time is earlier.
 func (b *backupWorker) dueTargets(now time.Time) []string {
@@ -834,7 +917,57 @@ func (b *backupWorker) dueTargets(now time.Time) []string {
 	return due
 }
 
+// expireAccounts ends Read accounts whose access date has passed: they are
+// deactivated, their sessions end, and the audit log names each one. It runs
+// at most every ten minutes, once the schema has the column.
+func (b *backupWorker) expireAccounts() {
+	b.mu.Lock()
+	run := b.ready && time.Since(b.lastExpiry) >= 10*time.Minute
+	if run {
+		b.lastExpiry = time.Now()
+	}
+	b.mu.Unlock()
+	if !run {
+		return
+	}
+	ctx, cancel := context.WithTimeout(b.service, 30*time.Second)
+	defer cancel()
+	c, err := b.connect(ctx, b.db.Database)
+	if err != nil {
+		log.Print("Account expiry could not connect to the database")
+		return
+	}
+	defer c.Close(ctx)
+	err = pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
+		if err := setAuditActor(ctx, tx, "service/system"); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE users SET active=false,account_revision=account_revision+1
+			WHERE active AND deleted_at IS NULL AND access_until IS NOT NULL AND access_until<current_date RETURNING name`)
+		if err != nil {
+			return err
+		}
+		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(names) == 0 {
+			return err
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM sessions WHERE username=ANY($1)", names); err != nil {
+			return err
+		}
+		for _, name := range names {
+			if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES('service/system','Zugriffsende erreicht · Konto deaktiviert',$1)", name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		log.Print("Account expiry did not complete; it runs again later")
+	}
+}
+
 func (b *backupWorker) tick() {
+	b.expireAccounts()
 	b.retryPendingSwap()
 	b.mu.Lock()
 	err := b.deliverScheduleAudit(b.service)
@@ -1009,6 +1142,7 @@ func runBackupWorker() error {
 	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
 	// checkSettings has refused a wrong alert setting already.
 	b.alert, _ = backupAlertFrom(os.Getenv)
+	b.beat, _ = backupHeartbeatFrom(os.Getenv)
 	b.key, err = os.ReadFile(backupKeyPath)
 	if os.IsNotExist(err) {
 		data := make([]byte, 32)

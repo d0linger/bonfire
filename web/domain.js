@@ -222,7 +222,7 @@ export function monthCount(from = "", to = "") {
 // Income and expenses per month, counted as the overview's tiles count them,
 // so the months add up to the tiles: each month from `from` to `to`
 // (YYYY-MM-DD), and any other month a counted booking falls in.
-/** @param {Row[]} rows @param {string} [from] @param {string} [to] @returns {{ month: string, receipts: number, paid: number }[]} */
+/** @param {Row[]} rows @param {string} [from] @param {string} [to] @returns {{ month: string, receipts: number, paid: number, count: number }[]} */
 export function monthlySummary(rows, from = "", to = "") {
   const counted = rows.filter((r) => tileKinds.includes(r.Kind));
   const months = new Set(counted.map((r) => (r.Data.Date || "").slice(0, 7)));
@@ -232,8 +232,9 @@ export function monthlySummary(rows, from = "", to = "") {
   if (first !== null && last !== null)
     for (let n = first; n <= last; n++) months.add(String(Math.floor(n / 12)).padStart(4, "0") + "-" + String((n % 12) + 1).padStart(2, "0"));
   return [...months].sort().map((month) => {
-    const { receipts, paid } = summary(counted.filter((r) => (r.Data.Date || "").slice(0, 7) === month));
-    return { month, receipts, paid };
+    const booked = counted.filter((r) => (r.Data.Date || "").slice(0, 7) === month);
+    const { receipts, paid } = summary(booked);
+    return { month, receipts, paid, count: booked.length };
   });
 }
 // Cashbook bookings assigned to an event, as rows of the event. Their kind
@@ -317,9 +318,39 @@ export function availableNumbers(s) {
     return 0;
   return s.limit - s.nextNumber + 1;
 }
-export function journalMatches(row, filters) {
+// Bookings that look like the one about to be saved: the same kind and
+// amount within three days, with the same description or the same contact.
+// Entering a pile of receipts makes the same one twice easy to type.
+/** @param {Row[]} rows @param {{ Kind: string, Data: Record<string, any> }} candidate @returns {Row[]} */
+export function likelyDuplicates(rows, candidate, days = 3) {
+  const words = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
+  const day = (d) => Date.parse(String(d) + "T00:00:00Z");
+  const { Data: c } = candidate;
+  if (c.Amount == null || !Number.isFinite(day(c.Date))) return [];
+  return rows.filter(
+    (r) =>
+      r.Kind === candidate.Kind &&
+      !r.Data.Retired &&
+      r.Data.Amount === c.Amount &&
+      Math.abs(day(r.Data.Date) - day(c.Date)) <= days * 86400000 &&
+      ((words(c.Label) !== "" && words(r.Data.Label) === words(c.Label)) || (!!c.Contact && r.Data.Contact === c.Contact)),
+  );
+}
+// The bookings a receipt or an issued original's PDF is linked to.
+/** @param {Row[]} entries @returns {Set<string>} */
+export function documentedBookings(entries) {
+  return new Set(
+    entries
+      .filter((r) => r.Kind === "attachment" || (r.Kind === "original" && r.Data.PDF))
+      .map((r) => r.Data.Reference)
+      .filter(Boolean),
+  );
+}
+/** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document */
+export function journalMatches(row, filters, documented = new Set()) {
   const data = row.Data;
   return (
+    (!filters.document || (filters.document === "missing") !== documented.has(row.ID)) &&
     (!filters.from || data.Date >= filters.from) &&
     (!filters.until || data.Date <= filters.until) &&
     (!filters.kind || row.Kind === filters.kind) &&

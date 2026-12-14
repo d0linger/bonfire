@@ -82,6 +82,8 @@ import {
   poolCount,
   availableNumbers,
   journalMatches,
+  documentedBookings,
+  likelyDuplicates,
   countID,
   bookingDate,
   today,
@@ -1224,7 +1226,14 @@ const filterTitles = {
   account: "Account",
   bar: "Bar",
   event: "Event",
+  document: "Supporting document",
 };
+// The bookings a duplicate is looked for in before saving.
+const duplicateKinds = new Set(["income", "expense", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
+const documentChoices = [
+  ["missing", "Without a document"],
+  ["present", "With a document"],
+];
 // The event a booking of the general cashbook is assigned to, if any.
 const assignmentOf = (r) => (!offlineEnabled && s?.event.General ? s.assignments?.[r.ID] : undefined);
 function eventMark(r) {
@@ -1254,7 +1263,9 @@ function activeFilters() {
           ? financialLabel(value)
           : key === "from" || key === "until"
             ? dat(value)
-            : key === "event"
+            : key === "document"
+              ? documentChoices.find(([v]) => v === value)?.[1] || value
+              : key === "event"
               ? value === "none"
                 ? "No event"
                 : verbatim(events.find((e) => e.ID === value)?.Name || "Unknown event")
@@ -2279,6 +2290,7 @@ function journalFilterFields() {
         .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]),
     ]),
     ...(eventChoices().length ? [["event", "Event", eventChoices()]] : []),
+    ["document", "Supporting document", documentChoices],
   ]) {
     fields += label(
       title,
@@ -2460,10 +2472,11 @@ function walletSettlementSummary(entries) {
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
+  const documented = isBookingList() && journalFilters.document ? documentedBookings(rows()) : undefined;
   const set = rows().filter(
     (r) =>
       kinds.includes(r.Kind) &&
-      (!isBookingList() || journalMatches(r, journalFilters)) &&
+      (!isBookingList() || journalMatches(r, journalFilters, documented)) &&
       (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
       (!filter ||
         (
@@ -7981,6 +7994,19 @@ async function submit(f) {
         "A contact with this name exists. Select it or enter a distinguishing detail for the new person or company.",
       );
     if (monetary.has(kind) && kind !== "supply") d.Amount = cents(vals.amount);
+    // A booking like one already recorded asks once: saving the same values
+    // again records it all the same.
+    if (!edit && duplicateKinds.has(kind)) {
+      const twin = likelyDuplicates(rows(), { Kind: kind, Data: d })[0];
+      const key = JSON.stringify([kind, d.Amount, d.Date, d.Label, d.Contact || ""]);
+      if (twin && f.dataset.duplicateAsked !== key) {
+        f.dataset.duplicateAsked = key;
+        throw Error(
+          "This looks like a booking already recorded: “" + verbatim(twin.Data.Label) + "” on " + dat(twin.Data.Date) +
+            " with the same amount. Check it, or save again to record this one too.",
+        );
+      }
+    }
     if (kind === "organization") {
       if (vals.logo?.size) {
         if (vals.logo.type !== "image/png" || vals.logo.size > 300000)
@@ -9851,6 +9877,14 @@ document.addEventListener("click", (event) => {
   if (!place.hasAttribute("tabindex")) place.setAttribute("tabindex", "-1");
   place.focus();
   place.scrollIntoView({ block: "start" });
+});
+
+// On a touch screen, where nothing hovers, a tap on a month of the overview
+// chart shows its figures and a second tap, or a tap elsewhere, hides them.
+document.addEventListener("click", (event) => {
+  const month = event.target.closest?.(".trend-months > li");
+  for (const open of document.querySelectorAll(".trend-months > li.active")) if (open !== month) open.classList.remove("active");
+  month?.classList.toggle("active");
 });
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {

@@ -143,3 +143,48 @@ func TestBackupAlertInterrupted(t *testing.T) {
 	quiet := &backupWorker{}
 	quiet.alertInterrupted([]string{"local"})
 }
+
+func TestBackupHeartbeat(t *testing.T) {
+	if beat, err := backupHeartbeatFrom(alertSettings(nil)); beat != nil || err != nil {
+		t.Fatalf("no address: heartbeat %v, error %v", beat, err)
+	}
+	for name, raw := range map[string]string{
+		"plain http":      "http://hc.example/ping/x",
+		"user in address": "https://user:secret@hc.example/ping/x",
+		"no host":         "https:///ping/x",
+		"fragment":        "https://hc.example/ping/x#y",
+	} {
+		values := map[string]string{"BONFIRE_BACKUP_HEARTBEAT_URL": raw}
+		if _, err := backupHeartbeatFrom(alertSettings(values)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		if err := checkSettings(alertSettings(values), true); err == nil {
+			t.Errorf("%s: the worker would start", name)
+		}
+	}
+	calls := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != http.MethodGet || r.ContentLength > 0 {
+			t.Errorf("the heartbeat sent %s with a body", r.Method)
+		}
+		if r.URL.Path == "/moved" {
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		}
+	}))
+	defer server.Close()
+	beat, err := backupHeartbeatFrom(alertSettings(map[string]string{"BONFIRE_BACKUP_HEARTBEAT_URL": server.URL + "/ping"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beat.client = server.Client()
+	beat.client.Timeout = 10 * time.Second
+	beat.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if err := beat.ping(); err != nil || calls != 1 {
+		t.Fatalf("ping: %v after %d calls", err, calls)
+	}
+	beat.url = server.URL + "/moved"
+	if err := beat.ping(); err == nil || calls != 2 || strings.Contains(err.Error(), server.URL) {
+		t.Fatalf("a redirect counts as a failure without the address: %v after %d calls", err, calls)
+	}
+}

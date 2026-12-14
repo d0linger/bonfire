@@ -28,6 +28,7 @@ type accountSummary struct {
 	Version                 int64
 	Events                  []string
 	Sessions, Passkeys      int
+	Until                   string
 }
 
 type accountEvent struct{ ID, Name, Year string }
@@ -236,7 +237,8 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 		password_change_required,last_login_at,account_revision,
 		ARRAY(SELECT event::text FROM grants_event WHERE username=u.name ORDER BY event),
 		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now()),
-		(SELECT count(*) FROM passkeys WHERE username=u.name)
+		(SELECT count(*) FROM passkeys WHERE username=u.name),
+		coalesce(u.access_until::text,'')
 		FROM users u WHERE u.deleted_at IS NULL ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`)
 	if err != nil {
 		return nil, err
@@ -263,9 +265,11 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 type changeAccount struct {
 	Action, ID, Login, Label, Role, Password, Reason string
 	CurrentPassword, Code                            string
-	MustChange                                       bool
-	Version                                          int64
-	Events                                           []string
+	// Until ends a Read account's access after this date (YYYY-MM-DD); empty keeps it open.
+	Until      string
+	MustChange bool
+	Version    int64
+	Events     []string
 }
 
 func accountPassword(value string) ([]byte, error) {
@@ -308,6 +312,13 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		q.Role = canonicalRole(q.Role)
 		if !validLoginName(q.Login) || (creating && reservedLogin(q.Login)) || len(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
 			return nil, fail("Invalid sign-in name, display name or role.")
+		}
+		q.Until = strings.TrimSpace(q.Until)
+		if q.Role != roleRead {
+			q.Until = ""
+		}
+		if q.Until != "" && (!date(q.Until) || q.Until < time.Now().Format(time.DateOnly)) {
+			return nil, fail("The end of access must be a date from today on.")
 		}
 		slices.Sort(q.Events)
 		q.Events = slices.Compact(q.Events)
@@ -376,7 +387,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			if err != nil {
 				return nil, err
 			}
-			_, err = tx.Exec(ctx, `INSERT INTO users(name,display_name,password,role,password_change_required) VALUES($1,$2,$3,$4,$5)`, q.ID, q.Label, string(digest), q.Role, q.MustChange)
+			_, err = tx.Exec(ctx, `INSERT INTO users(name,display_name,password,role,password_change_required,access_until) VALUES($1,$2,$3,$4,$5,nullif($6,'')::date)`, q.ID, q.Label, string(digest), q.Role, q.MustChange, q.Until)
 			if err != nil {
 				var violation *pgconn.PgError
 				if errors.As(err, &violation) && violation.Code == "23505" {
@@ -385,11 +396,21 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 				return nil, err
 			}
 			action = "Benutzer angelegt · Rolle " + q.Role
+			if q.Until != "" {
+				action += " · Zugriff bis " + q.Until
+			}
 		} else {
-			if _, err = tx.Exec(ctx, `UPDATE users SET display_name=$2,login_alias=nullif($3,name),role=$4 WHERE name=$1`, q.ID, q.Label, q.Login, q.Role); err != nil {
+			var oldUntil string
+			if err = tx.QueryRow(ctx, `SELECT coalesce(access_until::text,'') FROM users WHERE name=$1`, q.ID).Scan(&oldUntil); err != nil {
+				return nil, err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE users SET display_name=$2,login_alias=nullif($3,name),role=$4,access_until=nullif($5,'')::date WHERE name=$1`, q.ID, q.Label, q.Login, q.Role, q.Until); err != nil {
 				return nil, err
 			}
 			action = "Kontodaten bearbeitet"
+			if oldUntil != q.Until {
+				action += " · Zugriff bis " + map[bool]string{true: "unbefristet", false: q.Until}[q.Until == ""]
+			}
 			if oldRole != q.Role {
 				action += " · Rolle " + oldRole + " → " + q.Role
 			}
