@@ -78,8 +78,13 @@ func (a *app) saveBudget(ctx context.Context, w http.ResponseWriter, r *http.Req
 			if utf8.RuneCountInString(name) > 100 || cents < 0 || cents > 999999999999 {
 				return nil, fail("Enter each planned amount as a category of up to 100 characters and a valid amount.")
 			}
+			// Names that differ only in spaces count as one category, whose
+			// total is held to the same limit.
 			if cents > 0 {
 				plan[side][name] += cents
+				if plan[side][name] > 999999999999 {
+					return nil, fail("Enter each planned amount as a category of up to 100 characters and a valid amount.")
+				}
 			}
 		}
 	}

@@ -45,13 +45,19 @@ assert.ok(mine(preview).every((l) => l.Person.PLZ === "4020" && l.Person.Ort ===
 // Identifiers from the register lookup; only an account with donor access reads them in.
 const key = () => randomBytes(128).toString("base64");
 const keys = { [anna]: key(), [bert]: key(), [dora]: key(), [cara]: key() };
-await command("vbPK", { Keys: [{ Kontakt: anna, VBPK: keys[anna] }] }, 403, ordinary);
-await command("vbPK", { Keys: [{ Kontakt: anna, VBPK: "too short" }] }, 422);
-assert.equal((await command("vbPK", { Keys: [anna, bert, dora].map((c) => ({ Kontakt: c, VBPK: keys[c] })) })).stored, 3);
+const born = { [anna]: "1970-01-02", [bert]: "1980-03-04", [cara]: "1990-05-06", [dora]: "1960-07-08" };
+const line = (c, Geburtsdatum = born[c]) => ({ Kontakt: c, VBPK: keys[c], Geburtsdatum });
+await command("vbPK", { Keys: [line(anna)] }, 403, ordinary);
+await command("vbPK", { Keys: [{ ...line(anna), VBPK: "too short" }] }, 422);
+await command("vbPK", { Keys: [{ ...line(anna), VBPK: keys[anna].slice(0, 84) + "\n" + keys[anna].slice(85) }] }, 422);
+// A result for a date of birth the contact no longer has stores nothing.
+assert.deepEqual(await command("vbPK", { Keys: [line(anna, "1970-01-03")] }), { stored: 0, changed: 1 });
+assert.equal((await command("vbPK", { Keys: [anna, bert, dora].map((c) => line(c)) })).stored, 3);
 // A contact change neither sets an identifier nor loses it; without donor access it is not shown.
 // Reading the identifiers in gave the contacts a new revision.
-await call("online?event=" + ledger.ID, { Ops: [op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction", Fields: { ...person("Anna", "1970-01-02").Fields, vbpk: key() } }, 2)] }, 403, donor);
-await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Label: "Anna Renamed " + tag, Note: "Invented correction" }, 2));
+// A change that sends another identifier, as a copy of the fields would, keeps the stored one.
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction", Fields: { ...person("Anna", "1970-01-02").Fields, vbpk: key() } }, 2));
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Label: "Anna Renamed " + tag, Note: "Invented correction" }, 3));
 const shown = (await call("online?event=" + ledger.ID, {}, 200, ordinary)).entries.find((r) => r.ID === anna);
 assert.equal(shown.Data.Fields.vbpk, undefined);
 assert.equal(shown.Data.Fields.birth, undefined);
@@ -85,21 +91,37 @@ const again = await command("FinanzOnline", { Report: run.report });
 assert.notEqual(again.MessageRefId, first.MessageRefId);
 assert.equal(byKey(records(again.datei), bert).ref, refs[bert]);
 await run.step("Übermittelt");
+// FinanzOnline's protocol rejects Anna's record: the next file sends it again.
+const protocol = (ref, info, refs = []) =>
+  '<?xml version="1.0" encoding="UTF-8"?><SonderausgabenResponse xmlns="https://finanzonline.bmf.gv.at/fon/ws/uebermittlungSonderausgaben">' +
+  "<MessageSpec><MessageRefId>" + ref + "</MessageRefId><EinbringungsTimestamp>2026-02-01T10:00:00</EinbringungsTimestamp><Art>T</Art>" +
+  "<Uebermittlung>UEB_SA</Uebermittlung><Info>" + info + "</Info></MessageSpec>" +
+  refs.map((r) => "<SonderausgabenError><RefNr>" + r + "</RefNr><Error><Code>1</Code><Text>Invented</Text></Error></SonderausgabenError>").join("") +
+  "</SonderausgabenResponse>";
+await command("Protokoll", { File: "<not-a-protocol/>" }, 422);
+await command("Protokoll", { File: protocol("0".repeat(32), "OK") }, 422);
+assert.deepEqual(await command("Protokoll", { File: protocol(again.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
+await command("Protokoll", { File: protocol(again.MessageRefId, "OK") }, 422);
 await run.step("Korrektur");
 
 // After the transmission: Bert's total changes, Dora's gift moves to another
 // year, Cara gets her identifier. Anna's unchanged total is not sent again.
 await send(ledger.ID, { ...donation({ ...gifts[2], Amount: 4000 }, { Note: "Invented correction" }), Base: 1 },
   { ...donation(gifts[4], { Note: "Invented correction", Fields: { reporting: String(Number(period) - 1) } }), Base: 1 });
-await command("vbPK", { Keys: [{ Kontakt: cara, VBPK: keys[cara] }] });
+await command("vbPK", { Keys: [line(cara)] });
 run = await review();
 const second = records((await command("FinanzOnline", { Report: run.report })).datei);
 const ofRef = (contact) => second.find((r) => r.ref === refs[contact]);
-assert.equal(ofRef(anna), undefined);
+assert.deepEqual(ofRef(anna), { type: "E", ref: refs[anna], amount: "100.00", vbpk: keys[anna] });
 assert.deepEqual(ofRef(bert), { type: "A", ref: refs[bert], amount: "40.00", vbpk: undefined });
 assert.deepEqual(ofRef(dora), { type: "S", ref: refs[dora], amount: undefined, vbpk: undefined });
 assert.equal(byKey(second, cara)?.type, "E");
 assert.equal(byKey(second, cara)?.amount, "12.34");
+// A merge gives the contact kept the duplicate's identifier, never over its own.
+const twin = randomUUID();
+await send(ledger.ID, op("contact", twin, { ...person("Dora", "1960-07-08"), Fields: { ...person("Dora", "1960-07-08").Fields, distinct: "Entered twice" } }));
+assert.deepEqual(await call("contacts/identifier", { From: bert, To: dora }, 200, {}), { moved: false });
+assert.deepEqual(await call("contacts/identifier", { From: dora, To: twin }, 200, {}), { moved: true });
 // The approved export also gives the federation's sheet its data.
 const released = JSON.parse((await command("Datei", { Report: run.report })).datei);
 assert.equal(released.Spenden.find((l) => l.Kontakt === anna).Person.Geburtsdatum, "1970-01-02");
@@ -153,6 +175,10 @@ try {
   await tax.locator("[name=format]").selectOption("xml");
   const xml = await fetched(() => page.locator("form#taxFile button:not([type=button])").click());
   assert.match(xml.bytes.toString("utf8"), /<Zeitraum>/);
+  const answered = /<MessageRefId>([^<]+)<\/MessageRefId>/.exec(xml.bytes.toString("utf8"))[1];
+  await page.locator("form#taxProtocol [name=file]").setInputFiles({ name: "protocol.xml", mimeType: "application/xml", buffer: Buffer.from(protocol(answered, "OK")) });
+  await page.locator("form#taxProtocol button:not([type=button])").click();
+  await page.getByText("Protocol read: FinanzOnline accepted every record.").waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

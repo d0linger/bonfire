@@ -241,7 +241,8 @@ try {
   assert.equal(mailed.bytes.toString("base64"), archived.Data.PDF);
   const [mail] = await page.evaluate(() => window.mailOpened);
   assert.ok(mail?.startsWith("mailto:?subject="), mail);
-  assert.ok(decodeURIComponent(mail).includes(String(number)), mail);
+  const subject = new URL(mail).searchParams.get("subject") || "";
+  assert.ok(subject.includes(String(number)), mail);
   await page.locator("#confirmation").filter({ hasText: "enter the recipient" }).waitFor();
   // When the print entry is not confirmed, the next click reads the server and hands the file out.
   const unprinted = (route) => (route.request().postDataJSON()?.Prints?.length ? route.abort() : route.continue());

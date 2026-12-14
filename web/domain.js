@@ -320,10 +320,6 @@ export function availableNumbers(s) {
     return 0;
   return s.limit - s.nextNumber + 1;
 }
-// Bookings that look like the one about to be saved: the same kind and
-// amount within three days, with the same description or the same contact.
-// Entering a pile of receipts makes the same one twice easy to type.
-/** @param {Row[]} rows @param {{ Kind: string, Data: Record<string, any> }} candidate @returns {Row[]} */
 // A cashbook's year as the general assembly reads it: what came in and went
 // out, as the income and expense tiles count it, and both by category. A
 // refund lowers the income of its category; a booking without one is "".
@@ -356,6 +352,10 @@ export function openBills(rows) {
 }
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
+// Bookings that look like the one about to be saved: the same kind and
+// amount within three days, with the same description or the same contact.
+// Entering a pile of receipts makes the same one twice easy to type.
+/** @param {Row[]} rows @param {{ Kind: string, Data: Record<string, any> }} candidate @returns {Row[]} */
 export function likelyDuplicates(rows, candidate, days = 3) {
   const words = sameWords;
   const day = (d) => Date.parse(String(d) + "T00:00:00Z");
@@ -384,7 +384,8 @@ export function documentedBookings(entries) {
 export function journalMatches(row, filters, documented = new Set()) {
   const data = row.Data;
   return (
-    (!filters.document || (filters.document === "missing") !== documented.has(row.ID)) &&
+    // Only money bookings carry a supporting document; the documents themselves never match.
+    (!filters.document || (monetary.has(row.Kind) && (filters.document === "missing") !== documented.has(row.ID))) &&
     (!filters.from || data.Date >= filters.from) &&
     (!filters.until || data.Date <= filters.until) &&
     (!filters.kind || row.Kind === filters.kind) &&

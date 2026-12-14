@@ -317,7 +317,9 @@ function storeDraft(draft) {
   try {
     sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, baseline: draft.baseline ? [...draft.baseline] : null, values: [...draft.values] }));
   } catch {
-    /* A full or blocked storage keeps the draft in this page only. */
+    // A full or blocked storage keeps the draft in this page only, and an
+    // older stored one is not offered later in its place.
+    dropDraft();
   }
 }
 function dropDraft() {
@@ -711,6 +713,7 @@ async function endSession() {
   // A sign-out leaves no booking of this account in the tab for the next person.
   suspendedRecord = null;
   dropDraft();
+  dropSharedReceipt();
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
   try {
@@ -1604,6 +1607,8 @@ function openContactMerge(b) {
           kept++;
         }
       }
+      // The donor keeps the tax identifier the duplicate had.
+      await api("contacts/identifier", { From: duplicate.ID, To: keep.ID });
       await queue("contact", {
         ...duplicate.Data,
         Retired: true,
@@ -1627,7 +1632,8 @@ async function openAssemblyReport(trigger) {
   if (at < 0) throw Error("Select a fiscal year.");
   const shown = ordered.slice(at, at + 3);
   const figures = await Promise.all(shown.map(async (year) => {
-    const spaces = await api("events?year=" + encodeURIComponent(year.ID));
+    // overview=1 carries each event's result.
+    const spaces = await api("events?overview=1&year=" + encodeURIComponent(year.ID));
     const ledger = spaces.find((e) => e.General);
     const own = s.event.General && ledger?.ID === s.event.ID;
     const ledgerRows = !ledger ? [] : own ? rows() : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }));
@@ -1852,15 +1858,16 @@ article.addEventListener("click", (event) => {
 // workspace is open, it becomes a new supporting document in the cashbook's
 // journal, where the booking it belongs to is chosen; a Read account is told
 // it cannot record one.
+const sharedReceiptLife = 15 * 60 * 1000;
 async function takeSharedReceipt() {
   if (offlineEnabled || !("caches" in window) || !s || !onlineUser || entryDialog.open) return;
   const cache = await caches.open("share-pending");
   const shared = await cache.match("/share/pending");
   if (!shared) return;
-  await cache.delete("/share/pending");
   const file = new File([await shared.blob()], decodeURIComponent(shared.headers.get("X-File-Name") || "receipt"), { type: shared.headers.get("Content-Type") || "" });
-  if (!keepsBooks(s.role)) {
-    notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
+  if (!keepsBooks(s.role) || !(Date.now() - Number(shared.headers.get("X-Shared-At")) < sharedReceiptLife)) {
+    await cache.delete("/share/pending");
+    if (!keepsBooks(s.role)) notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
     return;
   }
   if (!s.event.General) await selectFiscalWorkspace(selectedYear);
@@ -1874,7 +1881,13 @@ async function takeSharedReceipt() {
   files.items.add(file);
   input.files = files.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
+  // Kept until the form holds it, so a failure on the way leaves it for the next start.
+  await cache.delete("/share/pending");
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
+}
+// dropSharedReceipt: a sign-out leaves no shared receipt for the next account.
+function dropSharedReceipt() {
+  if ("caches" in window) caches.delete("share-pending").catch(() => {});
 }
 let conflictFiles;
 function incidentPanel() {
@@ -4021,6 +4034,9 @@ function taxOfficeTools(review, released) {
           select("report", "Approved export", released.map((h) => [h.id, h.at + " · " + h.id])) +
           select("format", "File", [["sheet", "Federation sheet (Excel)"], ["xml", "File for FinanzOnline (XML)"]]),
           "Download file for the tax office")
+      : "") +
+    (released.length && !s.closed
+      ? form("taxProtocol", label("Protocol of FinanzOnline (XML)", '<input type="file" name="file" accept=".xml" required>'), "Read protocol")
       : "")
   );
 }
@@ -4036,10 +4052,20 @@ async function taxOfficeAction(form) {
   }
   if (form.id === "registerResult") {
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
-    const { stored } = await donorRequest({ Action: "vbPK", Keys: keys });
+    const { stored, changed } = await donorRequest({ Action: "vbPK", Keys: keys });
     donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
     show();
-    confirmDone(keys.length + " identifiers read; " + stored + " contacts received one.");
+    confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
+      (changed ? " " + changed + " contacts whose date of birth changed since the lookup received none: look them up again." : ""));
+    return;
+  }
+  if (form.id === "taxProtocol") {
+    const result = await donorRequest({ Action: "Protokoll", File: await values.file.text() });
+    confirmDone(result.Info === "NOK"
+      ? "FinanzOnline rejected the file: the next file sends its records again."
+      : result.Abgewiesen
+        ? "Protocol read: " + result.Abgewiesen + " records were rejected and go into the next file again."
+        : "Protocol read: FinanzOnline accepted every record.");
     return;
   }
   if (values.format === "sheet") {
@@ -4054,7 +4080,7 @@ async function taxOfficeAction(form) {
 }
 article.addEventListener("submit", (event) => {
   const form = event.target;
-  if (!["registerLookup", "registerResult", "taxFile"].includes(form.id)) return;
+  if (!["registerLookup", "registerResult", "taxFile", "taxProtocol"].includes(form.id)) return;
   event.preventDefault();
   event.stopPropagation();
   action(() => taxOfficeAction(form));
@@ -7173,8 +7199,12 @@ async function fillRenewals() {
 }
 function renewalPanel(out) {
   const current = rows().filter((r) => r.Kind === "sponsorship" && !r.Data.Retired);
+  // A sponsor with one receivable last year has renewed with any new one; one
+  // with several renews each by its text.
+  const several = (sponsor) => sponsor.Contact && out.sponsors.filter((x) => x.Contact === sponsor.Contact).length > 1;
   const renewed = (sponsor) =>
-    current.some((r) => (sponsor.Contact ? r.Data.Contact === sponsor.Contact : sameWords(r.Data.Label) === sameWords(sponsor.Label)));
+    current.some((r) =>
+      (!sponsor.Contact || r.Data.Contact === sponsor.Contact) && (sponsor.Contact && !several(sponsor) || sameWords(r.Data.Label) === sameWords(sponsor.Label)));
   const open = out.sponsors.filter((sponsor) => !renewed(sponsor)).length;
   return (
     '<section id="renewals"><h2>Last year\'s sponsors</h2><p class="muted">' +

@@ -37,7 +37,7 @@ func TestTaxRecordsCompareWithWhatWasSent(t *testing.T) {
 func TestTaxFileFollowsTheSchema(t *testing.T) {
 	file := taxFile{Info: &taxInfo{"123456789", "123456789"},
 		Spec: taxSpec{"0123456789abcdef0123456789abcdef", "2026-02-01T10:00:00", "FF", "2025"},
-		Records: taxRecords(map[string]int64{"2025-00001": 99999999, "2025-00002": 1}, map[string]int64{"2025-00003": 1},
+		Records: taxRecords(map[string]int64{"2025-00001": 99999999, "2025-00002": 1, "2025-00004": 5000}, map[string]int64{"2025-00003": 1, "2025-00004": 4000},
 			map[string]string{"2025-00001": inventedKey('x'), "2025-00002": inventedKey('/')})}
 	body, err := xml.MarshalIndent(file, "", " ")
 	if err != nil {
@@ -49,7 +49,8 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 		"<MessageSpec>", "<MessageRefId>", "<Timestamp>", "<Uebermittlungsart>FF</Uebermittlungsart>", "<Zeitraum>2025</Zeitraum>", "</MessageSpec>",
 		`<Sonderausgaben Uebermittlungs_Typ="E">`, "<RefNr>2025-00001</RefNr>", "<Betrag>999999.99</Betrag>", "<vbPK>",
 		`<Sonderausgaben Uebermittlungs_Typ="E">`, "<Betrag>0.01</Betrag>",
-		`<Sonderausgaben Uebermittlungs_Typ="S">`, "<RefNr>2025-00003</RefNr>", "</Sonderausgaben>", "</SonderausgabenUebermittlung>"}
+		`<Sonderausgaben Uebermittlungs_Typ="S">`, "<RefNr>2025-00003</RefNr>", "</Sonderausgaben>",
+		`<Sonderausgaben Uebermittlungs_Typ="A">`, "<RefNr>2025-00004</RefNr>", "<Betrag>50.00</Betrag>", "</Sonderausgaben>", "</SonderausgabenUebermittlung>"}
 	at := 0
 	for _, part := range order {
 		i := strings.Index(text[at:], part)
@@ -72,7 +73,9 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 	if strings.Contains(text, "<Betrag></Betrag>") || strings.Count(text, "<vbPK>") != 2 {
 		t.Fatalf("a cancellation carries an amount or a change an identifier:\n%s", text)
 	}
-	if !validVBPK(inventedKey('A')) || validVBPK(inventedKey('A')[1:]) || validVBPK(strings.Repeat("!", 172)) {
+	// Line breaks inside, which a lenient decoder skips, make no identifier.
+	broken := strings.Repeat("A", 84) + "\n\n" + strings.Repeat("A", 84) + "\n\n"
+	if !validVBPK(inventedKey('A')) || validVBPK(inventedKey('A')[1:]) || validVBPK(strings.Repeat("!", 172)) || validVBPK(broken) {
 		t.Fatal("identifier check")
 	}
 }

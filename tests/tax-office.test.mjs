@@ -33,7 +33,7 @@ test("the register lookup asks for the donors without an identifier", () => {
   const rows = file.text.split("\r\n");
   assert.deepEqual(rows.slice(0, 4), ["KONTAKT=Kassier 0664 000", "EMAIL=kassa@example.invalid", "REFERENZ=Spendenmeldung 2025 nach § 18 EStG", "VKZ=XFW-123"]);
   assert.ok(rows.includes("VERSCHLÜSSELTEBPK=BMF+SA") && rows.includes("MEHRFACHTREFFER=FALSE") && rows.includes("DATUMSFORMAT=TT.MM.JJJJ"));
-  assert.deepEqual(rows.slice(8, 10), ["LAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ", "c-b;Zettl;Bea;01.01.1980;4020"]);
+  assert.deepEqual(rows.slice(8, 11), ["", "LAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ", "c-b;Zettl;Bea;01.01.1980;4020"]);
   assert.throws(() => registerLookup(lines, { contact: "x", email: "y", vkz: "", period: "2025" }), /VKZ/);
   assert.throws(() => registerLookup(lines.slice(1, 2), { contact: "x", email: "y", vkz: "X1", period: "2025" }), /already/);
 });
@@ -42,9 +42,9 @@ test("the register result is read from its CSV or its ZIP", () => {
   const key = "A".repeat(170) + "==";
   const csv = "﻿KONTAKT=x\r\nVERSCHLÜSSELTEBPK=BMF+SA\r\nLAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ;REGISTER;VBPK_FÜR=BMF+SA;ZUSATZINFO\r\n" +
     "c-b;Zettl;Bea;01.01.1980;4020;ZMR;" + key + ";\r\nc-x;Broken;Line;01.01.1990;;ZMR;short;\r\n";
-  assert.deepEqual(readRegisterResult(strToU8(csv)), [{ Kontakt: "c-b", VBPK: key }]);
+  assert.deepEqual(readRegisterResult(strToU8(csv)), [{ Kontakt: "c-b", VBPK: key, Geburtsdatum: "1980-01-01" }]);
   const zip = zipSync({ "BPK_X_2025_20260201-101010_VERSCHL_BPK.csv": strToU8(csv), "BPK_X_2025_20260201-101010_STATISTIK.csv": strToU8("x") });
-  assert.deepEqual(readRegisterResult(zip), [{ Kontakt: "c-b", VBPK: key }]);
+  assert.deepEqual(readRegisterResult(zip), [{ Kontakt: "c-b", VBPK: key, Geburtsdatum: "1980-01-01" }]);
   assert.throws(() => readRegisterResult(strToU8("LAUFNR;NACHNAME\r\n1;x\r\n")), /BMF\+SA/);
   assert.throws(() => readRegisterResult(strToU8("no lookup")), /not a result file/);
 });

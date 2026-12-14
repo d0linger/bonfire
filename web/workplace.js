@@ -548,15 +548,16 @@ function trendPanel(rows, from, to, events) {
       )
       .join("") +
     "</ol>" +
-    '<table class="visually-hidden"><caption>Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th></tr></thead><tbody>' +
+    '<div class="visually-hidden"><table><caption>Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th><th scope="col">Net</th><th scope="col">Bookings</th></tr></thead><tbody>' +
     months
       .map(
         (m) =>
           '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + "</th><td>" +
-          esc(eur(m.receipts)) + "</td><td>" + esc(eur(m.paid)) + "</td></tr>",
+          esc(eur(m.receipts)) + "</td><td>" + esc(eur(m.paid)) + "</td><td>" + esc(eur(m.receipts - m.paid)) + "</td><td>" + m.count + "</td></tr>",
       )
       .join("") +
-    "</tbody></table>" +
+    // A table ignores the hidden box's width; the box around it clips it.
+    "</tbody></table></div>" +
     (events ? '<div class="trend-results">' + trendEvents(events) + "</div>" : "") +
     "</section>"
   );

@@ -18,7 +18,13 @@ self.addEventListener("fetch", (event) => {
           await cache.put(
             "/share/pending",
             new Response(file, {
-              headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name || "receipt") },
+              headers: {
+                "Content-Type": file.type || "application/octet-stream",
+                "X-File-Name": encodeURIComponent(file.name || "receipt"),
+                // A receipt not taken soon after the share is dropped, so it
+                // never reaches someone who signs in later.
+                "X-Shared-At": String(Date.now()),
+              },
             }),
           );
         }

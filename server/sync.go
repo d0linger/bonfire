@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -313,11 +314,13 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "Konflikt", nil
 		}
 		// The date of birth is changed only with donor access; the tax
-		// identifier only by reading a register lookup's result. A change
-		// without them keeps what the contact holds.
-		if o.Data.Fields["vbpk"] != "" || !d.Donor && o.Data.Fields["birth"] != "" {
+		// identifier only by reading a register lookup's result, so a change
+		// keeps the stored one whatever it sends, as a copy of the contact's
+		// fields does.
+		if !d.Donor && o.Data.Fields["birth"] != "" {
 			return "", problem{403, "Access to reporting data is required."}
 		}
+		delete(o.Data.Fields, "vbpk")
 		var birth, vbpk *string
 		err = tx.QueryRow(ctx, "SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk' FROM directory WHERE id=$1", o.Target).Scan(&birth, &vbpk)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -327,6 +330,9 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !d.Donor {
 			kept["birth"] = birth
 		}
+		// The kept values go into the contact only, never into the record of
+		// the operation that shares this map.
+		o.Data.Fields = maps.Clone(o.Data.Fields)
 		for name, value := range kept {
 			if value != nil {
 				if o.Data.Fields == nil {

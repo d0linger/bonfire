@@ -79,11 +79,20 @@ CREATE TABLE donation_refs (
     PRIMARY KEY (period, donor),
     UNIQUE (period, refnr)
 );
+-- base: the totals the tax office held before the file; state: after it.
+-- A protocol from FinanzOnline that rejects records sets those back to base.
 CREATE TABLE donation_transmissions (
     message_ref text PRIMARY KEY,
     report uuid NOT NULL REFERENCES donation_reports,
+    base jsonb NOT NULL,
     state jsonb NOT NULL,
     file bytea NOT NULL,
     actor text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
+    created_at timestamptz NOT NULL DEFAULT now(),
+    protocol bytea,
+    protocol_at timestamptz
 );
+CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON donation_refs
+ FOR EACH ROW EXECUTE FUNCTION capture_audit_change('period','refnr');
+CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON donation_transmissions
+ FOR EACH ROW EXECUTE FUNCTION capture_audit_change('message_ref');

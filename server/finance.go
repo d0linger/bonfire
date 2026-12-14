@@ -420,13 +420,20 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 				WHERE x.event=b.event AND x.kind='expense' AND x.id<>$3 AND x.data->'Fields'->>'bill'=b.id
 				AND NOT coalesce((x.data->>'Retired')::boolean,false)),0)::bigint
 			FROM entries b WHERE b.event=$1 AND b.id=$2 AND b.kind='bill' AND NOT coalesce((b.data->>'Retired')::boolean,false)`, d.Event, bill, o.Target).Scan(&amount, &paid)
+		// A device's queued payment becomes a conflict, so its outbox moves on.
 		if errors.Is(err, pgx.ErrNoRows) {
+			if !d.Online {
+				return false, nil
+			}
 			return false, fail("The incoming invoice is no longer available.")
 		}
 		if err != nil {
 			return false, err
 		}
 		if paid+*v.Amount > amount {
+			if !d.Online {
+				return false, nil
+			}
 			return false, fail("The payment is larger than what is still open on the incoming invoice.")
 		}
 	}

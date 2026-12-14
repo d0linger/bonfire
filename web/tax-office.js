@@ -93,6 +93,8 @@ export function registerLookup(lines, sender) {
     "TRENNZEICHEN=;",
     "DATUMSFORMAT=TT.MM.JJJJ",
     "MEHRFACHTREFFER=FALSE",
+    // Exactly one empty line ends the header.
+    "",
     "LAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ",
     ...wanted.map(({ contact, person }) =>
       [contact, person.Nachname, person.Vorname, germanDay(person.Geburtsdatum), person.PLZ].map(cell).join(";")),
@@ -101,8 +103,9 @@ export function registerLookup(lines, sender) {
 }
 
 // The identifiers of a register lookup's result: its file of encrypted
-// identifiers, or the result ZIP that holds it.
-/** @param {Uint8Array} bytes @returns {{ Kontakt: string, VBPK: string }[]} */
+// identifiers, or the result ZIP that holds it, each with the date of birth it
+// was looked up for, which the server compares with the contact's.
+/** @param {Uint8Array} bytes @returns {{ Kontakt: string, VBPK: string, Geburtsdatum: string }[]} */
 export function readRegisterResult(bytes) {
   let text;
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
@@ -116,10 +119,11 @@ export function readRegisterResult(bytes) {
   if (start < 0) throw Error("This is not a result file of the register lookup.");
   const unquote = (v) => v.replace(/^"(.*)"$/, "$1").trim();
   const header = lines[start].split(";").map(unquote);
-  const column = header.findIndex((name) => name.includes("BMF+SA"));
-  if (column < 0) throw Error("The result holds no encrypted identifier for tax (BMF+SA).");
+  const column = header.findIndex((name) => name.includes("BMF+SA")), born = header.indexOf("GEBDATUM");
+  if (column < 0 || born < 0) throw Error("The result holds no encrypted identifier for tax (BMF+SA).");
+  const isoDay = (v) => (/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v || "") || []).slice(1).reverse().join("-");
   return lines.slice(start + 1).filter((line) => line.trim()).map((line) => {
     const values = line.split(";").map(unquote);
-    return { Kontakt: values[0], VBPK: values[column] || "" };
-  }).filter((key) => key.Kontakt && /^[0-9A-Za-z+/=]{172}$/.test(key.VBPK));
+    return { Kontakt: values[0], VBPK: values[column] || "", Geburtsdatum: isoDay(values[born]) };
+  }).filter((key) => key.Kontakt && key.Geburtsdatum && /^[0-9A-Za-z+/=]{172}$/.test(key.VBPK));
 }

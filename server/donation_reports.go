@@ -18,6 +18,8 @@ type donationCommand struct {
 	Action, Period, Report, Request, Digest, Reason string
 	// Keys: the identifiers a register lookup returned, for the action "vbPK".
 	Keys []donorKey
+	// File: FinanzOnline's protocol, for the action "Protokoll".
+	File string
 }
 
 // The person a donation names. Postal code and town are optional on the
@@ -40,13 +42,32 @@ type donationSnapshot struct {
 // cashbook those of every workspace, since the tax office takes one yearly
 // total per donor from the organization.
 func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte, string, error) {
+	return donationSnapshotBytes(ctx, tx, event, period, false)
+}
+
+// A review run approved before format 2 held its own workspace's donations
+// with name and date of birth alone; its export is checked against the same.
+type legacyPerson struct{ Vorname, Nachname, Geburtsdatum string }
+type legacyLine struct {
+	Vorgang, Datum       string
+	Revision, BetragCent int64
+	Person               legacyPerson
+}
+type legacySnapshot struct {
+	Format, Veranstaltung, Meldezeitraum string
+	Spenden                              []legacyLine
+	Ausgeschlossen                       []excludedDonation
+	SummeCent                            int64
+}
+
+func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string, legacy bool) ([]byte, string, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
  coalesce(e.data->>'Status',''),coalesce(e.data->>'Contact',''),w.name,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
  coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
  FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=e.data->>'Contact'
- WHERE (e.event=$1 OR (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
- AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id`, event, period, trimWhitespace)
+ WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
+ AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id`, event, period, trimWhitespace, legacy)
 	if err != nil {
 		return nil, "", err
 	}
@@ -78,7 +99,15 @@ func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte
 	if err = rows.Err(); err != nil {
 		return nil, "", err
 	}
-	raw, err := json.MarshalIndent(snapshot, "", "  ")
+	var shown any = snapshot
+	if legacy {
+		old := legacySnapshot{"BONFIRE-Spendenpruefung/1", event, period, []legacyLine{}, snapshot.Ausgeschlossen, snapshot.SummeCent}
+		for _, l := range snapshot.Spenden {
+			old.Spenden = append(old.Spenden, legacyLine{l.Vorgang, l.Datum, l.Revision, l.BetragCent, legacyPerson{l.Person.Vorname, l.Person.Nachname, l.Person.Geburtsdatum}})
+		}
+		shown = old
+	}
+	raw, err := json.MarshalIndent(shown, "", "  ")
 	if err != nil {
 		return nil, "", err
 	}
@@ -118,6 +147,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	if q.Action == "vbPK" {
 		return importDonorKeys(ctx, tx, d, q.Keys)
+	}
+	if q.Action == "Protokoll" {
+		return readTaxProtocol(ctx, tx, d, q.File)
 	}
 	q.Period = strings.TrimSpace(q.Period)
 	q.Reason = strings.TrimSpace(q.Reason)
@@ -228,7 +260,11 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, fail("Invalid status transition. Reload the history.")
 	}
 	if q.Action == "Exportiert" {
-		_, current, err := donationBytes(ctx, tx, d.Event, q.Period)
+		var stored struct{ Format string }
+		if err = json.Unmarshal(raw, &stored); err != nil {
+			return nil, err
+		}
+		_, current, err := donationSnapshotBytes(ctx, tx, d.Event, q.Period, stored.Format == "BONFIRE-Spendenpruefung/1")
 		if err != nil {
 			return nil, err
 		}

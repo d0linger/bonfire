@@ -29,40 +29,55 @@ import (
 // builds and reads. They are kept in the contact's field "vbpk", which only an
 // account with donor access sees and only the import below sets.
 
-type donorKey struct{ Kontakt, VBPK string }
+// donorKey: one line of the lookup's result, with the date of birth it was
+// looked up for (ISO date).
+type donorKey struct{ Kontakt, VBPK, Geburtsdatum string }
 
-// validVBPK: 172 characters of standard base64.
+var vbpkShape = regexp.MustCompile(`^[A-Za-z0-9+/]{168}[A-Za-z0-9+/=]{4}$`)
+
+// validVBPK: 172 characters of canonical standard base64.
 func validVBPK(v string) bool {
-	if len(v) != 172 {
+	if !vbpkShape.MatchString(v) {
 		return false
 	}
-	_, err := base64.StdEncoding.DecodeString(v)
+	_, err := base64.StdEncoding.Strict().DecodeString(v)
 	return err == nil
 }
 
 // importDonorKeys stores the identifiers of a register lookup's result on the
-// contacts its lines name. A contact keeps an identifier it already has.
+// contacts its lines name. A contact keeps an identifier it already has, and
+// one whose date of birth changed since the lookup gets none: the result may
+// belong to the person it named before.
 func importDonorKeys(ctx context.Context, tx pgx.Tx, d device, keys []donorKey) (any, error) {
 	if len(keys) == 0 || len(keys) > 10000 {
 		return nil, fail("The file names no identifier.")
 	}
-	stored := 0
+	stored, changed := 0, 0
 	for _, k := range keys {
-		if !key.MatchString(k.Kontakt) || !validVBPK(k.VBPK) {
+		if !key.MatchString(k.Kontakt) || !validVBPK(k.VBPK) || !date(k.Geburtsdatum) {
 			return nil, fail("The file holds an invalid line. Read the result file of the register lookup as it was returned.")
 		}
-		tag, err := tx.Exec(ctx, `UPDATE directory SET revision=revision+1,
-			data=jsonb_set(data,'{Fields}',coalesce(data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',$2::text))
-			WHERE id=$1 AND coalesce(data->'Fields'->>'vbpk','')=''`, k.Kontakt, k.VBPK)
+		var outcome string
+		err := tx.QueryRow(ctx, `WITH c AS (SELECT id,data->'Fields'->>'birth' AS birth,coalesce(data->'Fields'->>'vbpk','') AS vbpk FROM directory WHERE id=$1 FOR UPDATE),
+			u AS (UPDATE directory SET revision=revision+1,
+				data=jsonb_set(data,'{Fields}',coalesce(data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',$2::text))
+				WHERE id=(SELECT id FROM c WHERE vbpk='' AND birth=$3) RETURNING id)
+			SELECT CASE WHEN EXISTS(SELECT FROM u) THEN 'stored' WHEN EXISTS(SELECT FROM c WHERE vbpk='' AND birth IS DISTINCT FROM $3) THEN 'changed' ELSE 'kept' END`,
+			k.Kontakt, k.VBPK, k.Geburtsdatum).Scan(&outcome)
 		if err != nil {
 			return nil, err
 		}
-		stored += int(tag.RowsAffected())
+		switch outcome {
+		case "stored":
+			stored++
+		case "changed":
+			changed++
+		}
 	}
 	if err := audit(ctx, tx, d.Event, d.User, "Spender-Kennzeichen eingelesen", strconv.Itoa(stored)); err != nil {
 		return nil, err
 	}
-	return map[string]int{"stored": stored}, tx.Commit(ctx)
+	return map[string]int{"stored": stored, "changed": changed}, tx.Commit(ctx)
 }
 
 type taxFile struct {
@@ -153,8 +168,10 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Format != "BONFIRE-Spendenpruefung/2" {
 		return nil, fail("This review run predates the identifiers. Start a correction run.")
 	}
-	// One total per donor; a donation without an identifier waits for the
-	// register lookup and is counted.
+	// One total per donor of the year the review run holds: a donation's
+	// own year, or the one the bookkeeper gave it for a payment booked later.
+	// A donation without an identifier waits for the register lookup and is
+	// counted.
 	byKey, missing := map[string]int64{}, map[string]bool{}
 	for _, line := range snapshot.Spenden {
 		if line.Person.VBPK == "" {
@@ -163,7 +180,11 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		}
 		byKey[line.Person.VBPK] += line.BetragCent
 	}
-	if len(byKey) == 0 {
+	sent, err := transmittedTotals(ctx, tx, q.Period, q.Report)
+	if err != nil {
+		return nil, err
+	}
+	if len(byKey) == 0 && len(sent) == 0 {
 		return nil, fail("No donor of this year has an identifier yet. Read the result of the register lookup first.")
 	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('donation-refs',0))"); err != nil {
@@ -179,19 +200,6 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 			return nil, err
 		}
 		totals[ref], keys[ref] = cents, vbpk
-	}
-	sent := map[string]int64{}
-	var state []byte
-	err := tx.QueryRow(ctx, `SELECT t.state FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report
-		WHERE r.period=$1 AND t.report<>$2 AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=t.report AND s.status IN ('Übermittelt','Bestätigt'))
-		ORDER BY t.created_at DESC LIMIT 1`, q.Period, q.Report).Scan(&state)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-	if state != nil {
-		if err = json.Unmarshal(state, &sent); err != nil {
-			return nil, err
-		}
 	}
 	records := taxRecords(totals, sent, keys)
 	if len(records) == 0 {
@@ -215,11 +223,16 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		return nil, err
 	}
 	body = append([]byte(xml.Header), body...)
-	if state, err = json.Marshal(totals); err != nil {
+	base, err := json.Marshal(sent)
+	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO donation_transmissions(message_ref,report,state,file,actor) VALUES($1,$2,$3,$4,$5)`,
-		file.Spec.MessageRefID, q.Report, state, body, d.User); err != nil {
+	state, err := json.Marshal(totals)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO donation_transmissions(message_ref,report,base,state,file,actor) VALUES($1,$2,$3,$4,$5,$6)`,
+		file.Spec.MessageRefID, q.Report, base, state, body, d.User); err != nil {
 		return nil, err
 	}
 	if err = audit(ctx, tx, d.Event, d.User, "Spendendaten für das Finanzamt erstellt", file.Spec.MessageRefID); err != nil {
@@ -232,6 +245,91 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	digest := sha256.Sum256(body)
 	return map[string]any{"datei": string(body), "sha256": hex.EncodeToString(digest[:]), "MessageRefId": file.Spec.MessageRefID,
 		"E": count["E"], "A": count["A"], "S": count["S"], "OhneKennzeichen": len(missing)}, tx.Commit(ctx)
+}
+
+// transmittedTotals: what the tax office holds for the year, as the last file
+// of a transmitted run left it, a protocol's rejections taken back.
+func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (map[string]int64, error) {
+	sent := map[string]int64{}
+	var state []byte
+	err := tx.QueryRow(ctx, `SELECT t.state FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report
+		WHERE r.period=$1 AND t.report<>$2 AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=t.report AND s.status IN ('Übermittelt','Bestätigt'))
+		ORDER BY t.created_at DESC LIMIT 1`, period, report).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sent, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return sent, json.Unmarshal(state, &sent)
+}
+
+// taxProtocol: the answer FinanzOnline gives to a file. Info is OK, TWOK
+// (some records rejected) or NOK (the file rejected).
+type taxProtocol struct {
+	Spec struct {
+		MessageRefID string `xml:"MessageRefId"`
+		Info         string `xml:"Info"`
+	} `xml:"MessageSpec"`
+	Errors []struct {
+		RefNr string `xml:"RefNr"`
+	} `xml:"SonderausgabenError"`
+}
+
+// readTaxProtocol reads FinanzOnline's protocol of a file built here: the
+// records it rejected count as not sent, so the next file sends them again.
+func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any, error) {
+	var protocol taxProtocol
+	if len(text) > 8<<20 || xml.Unmarshal([]byte(text), &protocol) != nil || protocol.Spec.MessageRefID == "" ||
+		!slices.Contains([]string{"OK", "TWOK", "NOK"}, protocol.Spec.Info) {
+		return nil, fail("This is not a protocol of FinanzOnline for donation data.")
+	}
+	var base, state []byte
+	var read bool
+	err := tx.QueryRow(ctx, `SELECT base,state,protocol_at IS NOT NULL FROM donation_transmissions WHERE message_ref=$1 FOR UPDATE`,
+		protocol.Spec.MessageRefID).Scan(&base, &state, &read)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fail("No file built here has this MessageRefId.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if read {
+		return nil, fail("The protocol of this file has been read already.")
+	}
+	before, after := map[string]int64{}, map[string]int64{}
+	if err = json.Unmarshal(base, &before); err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(state, &after); err != nil {
+		return nil, err
+	}
+	rejected := 0
+	if protocol.Spec.Info == "NOK" {
+		after, rejected = before, -1
+	}
+	for _, e := range protocol.Errors {
+		if protocol.Spec.Info == "NOK" {
+			break
+		}
+		rejected++
+		if cents, ok := before[e.RefNr]; ok {
+			after[e.RefNr] = cents
+		} else {
+			delete(after, e.RefNr)
+		}
+	}
+	if state, err = json.Marshal(after); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE donation_transmissions SET state=$2,protocol=$3,protocol_at=now() WHERE message_ref=$1`,
+		protocol.Spec.MessageRefID, state, []byte(text)); err != nil {
+		return nil, err
+	}
+	if err = audit(ctx, tx, d.Event, d.User, "FinanzOnline-Protokoll eingelesen · "+protocol.Spec.Info, protocol.Spec.MessageRefID); err != nil {
+		return nil, err
+	}
+	return map[string]any{"Info": protocol.Spec.Info, "Abgewiesen": rejected}, tx.Commit(ctx)
 }
 
 // donorReference is the donor's reference number for the year, the same in

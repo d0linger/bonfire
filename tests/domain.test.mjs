@@ -350,10 +350,13 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   const fair = { ID: "f", Name: "Fair", General: false, Starts: "2027-05-01", ReceiptsCents: 9000, PaidCents: 2000, OutstandingCents: 500 };
   const html = overview(ledger, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
   const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
-  const table = [...html.matchAll(/<tr><th scope="row">.*?<\/th><td>(.*?)<\/td><td>(.*?)<\/td><\/tr>/g)];
+  const table = [...html.matchAll(/<tr><th scope="row">.*?<\/th><td>(.*?)<\/td><td>(.*?)<\/td><td>(.*?)<\/td><td>(\d+)<\/td><\/tr>/g)];
   assert.equal(table.length, 13);
   assert.equal(table.reduce((n, m) => n + money(m[1]), 0), tiles.receipts);
   assert.equal(table.reduce((n, m) => n + money(m[2]), 0), tiles.paid);
+  // Net and bookings, which the chart shows on hover, are in the table too.
+  assert.ok(table.every((m) => money(m[3]) === money(m[1]) - money(m[2])));
+  assert.ok(table.reduce((n, m) => n + Number(m[4]), 0) > 0);
   // Each event's result as the event list counts it; the cashbook is no event.
   assert.match(html, /<span class="trend-name">.*Fair.*<\/span>.*€\s65,00/);
   assert.doesNotMatch(html, /trend-name">[^<]*Cashbook/);
