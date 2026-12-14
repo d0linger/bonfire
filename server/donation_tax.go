@@ -286,7 +286,7 @@ func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (m
 	err := tx.QueryRow(ctx, `SELECT r.id::text FROM donation_reports r
 		WHERE r.period=$1 AND r.id<>$2 AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
 		AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status IN ('Übermittelt','Bestätigt'))
-		ORDER BY (SELECT max(s.seq) FROM donation_report_steps s WHERE s.report=r.id AND s.status IN ('Übermittelt','Bestätigt')) DESC LIMIT 1`,
+		ORDER BY (SELECT max(s.seq) FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt') DESC NULLS LAST LIMIT 1`,
 		period, report).Scan(&last)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sent, nil

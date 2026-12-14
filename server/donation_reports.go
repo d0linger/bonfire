@@ -60,6 +60,14 @@ type legacySnapshot struct {
 	SummeCent                            int64
 }
 
+// lockDonationPeriod serializes the steps of review runs of a reporting period
+// with the removal or move of a donation reported in it. Both take it after
+// their other locks, so their order stays the same.
+func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('donation-period:'||$1,0))", period)
+	return err
+}
+
 func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string, legacy bool) ([]byte, string, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
@@ -188,6 +196,11 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	if !idPattern.MatchString(q.Report) {
 		return nil, fail("Select a review run.")
+	}
+	// A general cashbook's run reads donations of workspaces this request
+	// holds no lock on: their removal waits for the same lock of the period.
+	if err = lockDonationPeriod(ctx, tx, q.Period); err != nil {
+		return nil, err
 	}
 	if q.Action != "Datei" && q.Action != "FinanzOnline" {
 		if !idPattern.MatchString(q.Request) || len(q.Reason) < 5 || len(q.Reason) > 500 {

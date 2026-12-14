@@ -35,7 +35,10 @@ export const excelDay = (day) => {
   const [y, m, d] = day.split("-").map(Number);
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
 };
-const XML = (v) => String(v).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
+// Characters XML 1.0 does not allow are left out, so the sheet stays readable.
+// eslint-disable-next-line no-control-regex
+const forbidden = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+const XML = (v) => String(v).replace(forbidden, "").replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
 const ss = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const rel = "http://schemas.openxmlformats.org/package/2006/relationships";
 const doc = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";

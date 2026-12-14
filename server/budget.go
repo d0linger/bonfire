@@ -114,7 +114,8 @@ func (a *app) saveBudget(ctx context.Context, w http.ResponseWriter, r *http.Req
 	var ledger string
 	err = tx.QueryRow(ctx, `SELECT y.budget_revision,y.closed OR e.closed,e.id::text
 		FROM fiscal_years y JOIN events e ON e.fiscal_year=y.id AND e.general_ledger
-		WHERE y.id=$1 ORDER BY e.id LIMIT 1 FOR UPDATE OF y FOR SHARE OF e`, in.Year).Scan(&revision, &closed, &ledger)
+		WHERE y.id=$1 ORDER BY EXISTS(SELECT FROM audit a WHERE a.event=e.id AND a.action='Geschäftsjahr angelegt' AND a.subject=y.id::text) DESC,e.id
+		LIMIT 1 FOR UPDATE OF y FOR SHARE OF e`, in.Year).Scan(&revision, &closed, &ledger)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, problem{404, "Fiscal year not found."}
 	}

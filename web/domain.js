@@ -379,7 +379,8 @@ export function likelyDuplicates(rows, candidate, days = 3) {
 export function documentedBookings(entries) {
   return new Set(
     entries
-      .filter((r) => r.Kind === "attachment" || (r.Kind === "original" && r.Data.PDF))
+      // A receipt whose file has not arrived yet documents nothing so far.
+      .filter((r) => (r.Kind === "attachment" && Boolean(r.Data.File || r.Data.FileAvailable)) || (r.Kind === "original" && r.Data.PDF))
       .map((r) => r.Data.Reference)
       .filter(Boolean),
   );

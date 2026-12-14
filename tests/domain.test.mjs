@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fiscalRange } from "../web/fiscal-picker.js";
 import {
+  documentedBookings,
   visible,
   cents,
   bookingDate,
@@ -426,4 +427,13 @@ test("an incoming invoice counts in no total until an expense pays it", () => {
   const figures = summary(rows.filter((r) => r.Kind === "bill"));
   assert.equal(figures.receipts + figures.paid + figures.costs, 0);
   assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
+});
+
+test("a receipt whose file has not arrived documents no booking yet", () => {
+  const rows = [
+    { ID: "a1", Kind: "attachment", Data: { Reference: "b1", FileAvailable: true } },
+    { ID: "a2", Kind: "attachment", Data: { Reference: "b2", FileAvailable: false } },
+    { ID: "o1", Kind: "original", Data: { Reference: "b3", PDF: "x" } },
+  ];
+  assert.deepEqual([...documentedBookings(rows)].sort(), ["b1", "b3"]);
 });

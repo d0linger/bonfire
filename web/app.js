@@ -370,7 +370,7 @@ entryDialog.addEventListener("input", keepDraft);
 // A shared receipt waits while another entry is open, such as a resumed
 // draft, and is taken once that closes.
 entryDialog.addEventListener("close", () => {
-  if (!offlineEnabled && s && onlineUser) takeSharedReceipt().catch(() => {});
+  if (!offlineEnabled && s && onlineUser) void action(takeSharedReceipt);
 });
 entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
@@ -1922,6 +1922,8 @@ async function takeSharedReceipt() {
     return;
   }
   if (!s.event.General) await selectFiscalWorkspace(selectedYear);
+  // A booking opened while this waited keeps the dialog; the receipt waits on.
+  if (entryDialog.open || !s || !onlineUser) return;
   page = "Journal";
   show();
   kind = "attachment";
@@ -4103,7 +4105,13 @@ async function taxOfficeAction(form) {
   }
   if (form.id === "registerResult") {
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
-    const { stored, changed } = await donorRequest({ Action: "vbPK", Keys: keys });
+    // The server takes at most 10,000 at once; a batch stored stays stored.
+    let stored = 0, changed = 0;
+    for (let at = 0; at < keys.length; at += 10000) {
+      const part = await donorRequest({ Action: "vbPK", Keys: keys.slice(at, at + 10000) });
+      stored += part.stored;
+      changed += part.changed;
+    }
     // The contacts that received one have a new revision.
     await sync();
     donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });

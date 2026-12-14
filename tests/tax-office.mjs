@@ -154,8 +154,10 @@ const third = randomUUID();
 await send(ledger.ID, op("contact", third, { ...person("Dora", "1960-07-08"), Fields: { ...person("Dora", "1960-07-08").Fields, distinct: "Entered a third time" } }));
 assert.equal((await command("vbPK", { Keys: [{ Kontakt: third, VBPK: key(), Geburtsdatum: "1960-07-08", Vorname: "Dora", Nachname: "Invented " + tag }] })).stored, 1);
 assert.deepEqual(await call("contacts/identifier", { From: third, To: twin }, 200, {}), { moved: false });
-const contactsNow = (await call("online?event=" + ledger.ID, {})).entries;
-assert.equal(contactsNow.find((r) => r.ID === third).Data.Fields.vbpk, contactsNow.find((r) => r.ID === twin).Data.Fields.vbpk);
+// Read with donor access, which alone sees the identifiers.
+const contactsNow = (await call("online?event=" + ledger.ID, {}, 200, { ...donor, "X-Bonfire-Event": ledger.ID })).entries;
+assert.equal(contactsNow.find((r) => r.ID === third).Data.Fields.vbpk, keys[dora]);
+assert.equal(contactsNow.find((r) => r.ID === twin).Data.Fields.vbpk, keys[dora]);
 // The approved export also gives the federation's sheet its data.
 const released = JSON.parse((await command("Datei", { Report: run.report })).datei);
 assert.equal(released.Spenden.find((l) => l.Kontakt === anna).Person.Geburtsdatum, "1970-01-02");

@@ -54,3 +54,11 @@ test("the register result is read from its CSV or its ZIP", () => {
   assert.throws(() => readRegisterResult(strToU8("LAUFNR;NACHNAME\r\n1;x\r\n")), /BMF\+SA/);
   assert.throws(() => readRegisterResult(strToU8("no lookup")), /not a result file/);
 });
+
+test("the federation sheet leaves out characters XML does not allow", () => {
+  const odd = [{ Vorgang: "g9", Kontakt: "c-z", BetragCent: 100, Person: person("Zoe", "Ze\u0001ller", "1990-01-01", { Ort: "Li\u000bnz" }) }];
+  const sheet = strFromU8(unzipSync(federationSheet(odd))["xl/worksheets/sheet1.xml"]);
+  assert.ok(!sheet.includes("\u0001") && !sheet.includes("\u000b"));
+  assert.match(sheet, /Zeller/);
+  assert.match(sheet, /Linz/);
+});

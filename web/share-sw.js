@@ -17,9 +17,10 @@ self.addEventListener("fetch", (event) => {
     let reason = "";
     try {
       const data = await event.request.formData();
-      const files = data.getAll("file").filter((value) => value instanceof File && value.size > 0);
+      // Every file counts, an empty one too: one receipt, and not empty.
+      const files = data.getAll("file").filter((value) => value instanceof File);
       if (files.length > 1) reason = "several";
-      if (files.length !== 1) throw new TypeError();
+      if (files.length !== 1 || files[0].size === 0) throw new TypeError();
       const [file] = files;
       const cache = await caches.open("share-pending");
       // A later share that is kept ends the note of an earlier failure.
