@@ -20,6 +20,8 @@ Dies ist die Betriebsanleitung einer BONFIRE-Installation; die READMEs verweisen
 4. Der Sicherungsdienst migriert die Datenbank beim Start, die App startet erst danach. **Verwaltung → Systemstatus** zeigt die Server-Version und die Version der geladenen Seite. Weichen beide ab, bietet die Seite das Neuladen an; bleibt die Abweichung danach bestehen, liefert ein Proxy-Cache noch die alte Seite aus.
 5. Anmelden und Jahresübersicht, eine Buchung und die nächste Sicherung prüfen.
 
+Vor jeder Migration einer bestehenden Datenbank legt der Sicherungsdienst selbst eine lokale Sicherung an und migriert erst nach ihrem Erfolg. Eine Datenbank unter Schemaversion 18 (vor Dezember 2025) kennt das Sicherungsformat noch nicht: Für sie entfällt diese automatische Sicherung, und Schritt 1 geht nur mit einem Abzug auf dem Host, etwa `docker exec bonfire-db pg_dump -U bonfire -Fc bonfire > vor-update.dump`, der getrennt aufbewahrt wird.
+
 Umbenannte Umgebungsvariablen nennt das [README](../README.md#backup-updates-and-monitoring).
 
 ## Zuständigkeit

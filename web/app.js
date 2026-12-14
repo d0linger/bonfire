@@ -1617,11 +1617,14 @@ function openContactMerge(b) {
       }
       // The donor keeps the tax identifier the duplicate had.
       await api("contacts/identifier", { From: duplicate.ID, To: keep.ID });
+      // That may give the duplicate a new revision: archive the current one.
+      await sync();
+      const current = rows().find((r) => r.ID === duplicate.ID) || duplicate;
       await queue("contact", {
-        ...duplicate.Data,
+        ...current.Data,
         Retired: true,
-        Fields: { ...duplicate.Data.Fields, lifecycle: "Archiviert", lifecycleReason: "Zusammengeführt mit " + keep.Data.Label + ": " + reason },
-      }, duplicate.ID, duplicate.Revision);
+        Fields: { ...current.Data.Fields, lifecycle: "Archiviert", lifecycleReason: "Zusammengeführt mit " + keep.Data.Label + ": " + reason },
+      }, duplicate.ID, current.Revision);
       show();
       closeEditor();
       confirmDone(
@@ -1744,10 +1747,12 @@ function openBudgetEditor(trigger) {
   const actual = yearFigures(rows());
   const lines = (key, actualKey) => {
     const names = [...new Set([...Object.keys(plan[key]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
+    // The three added rows stay empty, also beside a category without a name.
     return [...names, "", "", ""]
-      .map((name, i) =>
+      .map((name, i) => [name, i < names.length])
+      .map(([name, saved], i) =>
         '<div class="budget-line"><input name="' + key + "-name-" + i + '" aria-label="Category" placeholder="Category" value="' + esc(name) + '"><input name="' + key + "-amount-" + i +
-        '" inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (Object.hasOwn(plan[key], name) && plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
+        '" inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (saved && Object.hasOwn(plan[key], name) && plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
       .join("");
   };
   openEditor(
@@ -1835,9 +1840,9 @@ function fillFromBill(form) {
   const filled = JSON.parse(form.dataset.billFilled || "{}"), now = {};
   const { bill, open } = found, set = (name, value) => {
     const input = form.elements.namedItem(name);
-    if (!input || !value || input.value && input.value !== filled[name]) return;
-    input.value = value;
-    now[name] = value;
+    if (!input || input.value && input.value !== filled[name]) return;
+    input.value = value || "";
+    if (value) now[name] = value;
   };
   set("Label", bill.Data.Label);
   set("amount", amountInput(open));
@@ -1890,8 +1895,13 @@ async function takeSharedReceipt() {
   const shared = await cache.match("/share/pending");
   if (!shared) return;
   const file = new File([await shared.blob()], decodeURIComponent(shared.headers.get("X-File-Name") || "receipt"), { type: shared.headers.get("Content-Type") || "" });
-  if (!keepsBooks(s.role) || !(Date.now() - Number(shared.headers.get("X-Shared-At")) < sharedReceiptLife)) {
-    await cache.delete("/share/pending");
+  // A newer share may replace the entry meanwhile: only the one read here is removed.
+  const stamp = shared.headers.get("X-Shared-At");
+  const drop = async () => {
+    if ((await cache.match("/share/pending"))?.headers.get("X-Shared-At") === stamp) await cache.delete("/share/pending");
+  };
+  if (!keepsBooks(s.role) || !(Date.now() - Number(stamp) < sharedReceiptLife)) {
+    await drop();
     if (!keepsBooks(s.role)) notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
     return;
   }
@@ -1907,7 +1917,7 @@ async function takeSharedReceipt() {
   input.files = files.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
   // Kept until the form holds it, so a failure on the way leaves it for the next start.
-  await cache.delete("/share/pending");
+  await drop();
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
 }
 // dropSharedReceipt: a sign-out leaves no shared receipt for the next account.
@@ -2677,7 +2687,7 @@ function formFields(k, countPhase = "") {
     f +=
       '</div>' + denominationFields() + '<div class="form">';
   }
-  if (edit && ownOpenBooking(edit))
+  if (edit && ownOpenBooking(edit) && journalKinds.has(edit.Kind))
     f += field("Note", "Reason for correction (optional for a booking of your own)");
   else if (edit) f += field("Note", "Reason for correction", "text", true);
   else if (k === "contact") f += field("Note", "Note");
@@ -4106,7 +4116,9 @@ async function taxOfficeAction(form) {
   }
   const file = await donorRequest({ Action: "FinanzOnline", Period: period, Report: values.report });
   download(new Blob([file.datei], { type: "application/xml" }), "Spenden-" + period + "-" + file.MessageRefId + ".xml");
-  confirmDone("File for FinanzOnline built: " + file.E + " new, " + file.A + " changed, " + file.S + " cancelled; " + file.OhneKennzeichen + " donors still without identifier.");
+  // An approved export keeps the data it was approved with.
+  confirmDone("File for FinanzOnline built: " + file.E + " new, " + file.A + " changed, " + file.S + " cancelled; " + file.OhneKennzeichen + " donors still without identifier." +
+    (file.OhneKennzeichen ? " Identifiers read in later go into a new review run, once its export is approved." : ""));
 }
 article.addEventListener("submit", (event) => {
   const form = event.target;
@@ -7231,10 +7243,16 @@ function renewalPanel(out) {
   const current = rows().filter((r) => r.Kind === "sponsorship" && !r.Data.Retired);
   // A sponsor with one receivable last year has renewed with any new one; one
   // with several renews each by its text.
+  // Each new receivable renews one of last year's, those with a contact first.
   const several = (sponsor) => sponsor.Contact && out.sponsors.filter((x) => x.Contact === sponsor.Contact).length > 1;
-  const renewed = (sponsor) =>
-    current.some((r) =>
-      (!sponsor.Contact || r.Data.Contact === sponsor.Contact) && (sponsor.Contact && !several(sponsor) || sameWords(r.Data.Label) === sameWords(sponsor.Label)));
+  const matches = (sponsor, r) =>
+    (!sponsor.Contact || r.Data.Contact === sponsor.Contact) && (sponsor.Contact && !several(sponsor) || sameWords(r.Data.Label) === sameWords(sponsor.Label));
+  const claimed = new Set(), done = new Set();
+  for (const sponsor of [...out.sponsors].sort((a, b) => Number(!a.Contact) - Number(!b.Contact))) {
+    const r = current.find((c) => !claimed.has(c.ID) && matches(sponsor, c));
+    if (r) claimed.add(r.ID), done.add(sponsor);
+  }
+  const renewed = (sponsor) => done.has(sponsor);
   const open = out.sponsors.filter((sponsor) => !renewed(sponsor)).length;
   return (
     '<section id="renewals"><h2>Last year\'s sponsors</h2><p class="muted">' +

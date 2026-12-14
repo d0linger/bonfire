@@ -40,7 +40,8 @@ await call("online?event=" + later.ledger.ID, {
 const pages = [
   ["overview of the cashbook", "Übersicht", later.ledger.ID, ".trend"],
   ["cashbook journal", "Journal", later.ledger.ID, "table"],
-  ["event overview", "Übersicht", copied, "main h1, main h2"],
+  // The journal before it has no figure tiles.
+  ["event overview", "Übersicht", copied, "main .kpis"],
   ["statement with last year", "Perioden", copied, "#event-statement.statement-compare"],
   ["documents", "Dokumente", later.ledger.ID, "#documents"],
 ];

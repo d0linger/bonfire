@@ -100,6 +100,11 @@ func (a *app) saveBudget(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err = requireBookkeeper(ctx, tx, r); err != nil {
 		return nil, err
 	}
+	// The shared accounting lock first, as every writer takes it: a close,
+	// which holds it exclusively, then runs wholly before or after the save.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
+		return nil, err
+	}
 	user, err := bookkeeper(ctx, tx, r, true)
 	if err != nil {
 		return nil, err

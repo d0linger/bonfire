@@ -324,7 +324,7 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		var birth, vbpk *string
 		var sameName, sameBirth bool
 		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',
-			coalesce(data->'Fields'->>'given','')=$2 AND coalesce(data->'Fields'->>'family','')=$3,coalesce(data->'Fields'->>'birth','')=$4
+			`+namesMatch("data->'Fields'->>'given'", "$2")+` AND `+namesMatch("data->'Fields'->>'family'", "$3")+`,coalesce(data->'Fields'->>'birth','')=$4
 			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &sameName, &sameBirth)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err

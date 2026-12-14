@@ -61,9 +61,7 @@ func importDonorKeys(ctx context.Context, tx pgx.Tx, d device, keys []donorKey) 
 		var outcome string
 		// The lookup file names a person by family and given name, spaces
 		// and separators collapsed as the page writes them.
-		same := func(field, param string) string {
-			return "lower(btrim(regexp_replace(coalesce(data->'Fields'->>'" + field + "',''),'[;[:space:]]+',' ','g')))=lower(btrim(regexp_replace(" + param + ",'[;[:space:]]+',' ','g')))"
-		}
+		same := func(field, param string) string { return namesMatch("data->'Fields'->>'"+field+"'", param) }
 		err := tx.QueryRow(ctx, `WITH c AS (SELECT id,CASE WHEN `+same("given", "$4")+` AND `+same("family", "$5")+` THEN data->'Fields'->>'birth' END AS birth,
 				coalesce(data->'Fields'->>'vbpk','') AS vbpk FROM directory WHERE id=$1 FOR UPDATE),
 			u AS (UPDATE directory SET revision=revision+1,
@@ -297,6 +295,15 @@ type taxProtocol struct {
 	Errors []struct {
 		RefNr string `xml:"RefNr"`
 	} `xml:"SonderausgabenError"`
+}
+
+// namesMatch compares two names as the register lookup file writes them:
+// separators and runs of spaces as one space, trimmed, case ignored.
+func namesMatch(column, param string) string {
+	norm := func(x string) string {
+		return "lower(btrim(regexp_replace(coalesce(" + x + ",''),'[;[:space:]]+',' ','g')))"
+	}
+	return norm(column) + "=" + norm(param)
 }
 
 // readTaxProtocol reads FinanzOnline's protocol of a file built here: the

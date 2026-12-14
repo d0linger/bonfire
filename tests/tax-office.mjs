@@ -72,6 +72,10 @@ await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-03"), Not
 assert.equal(mine(await command("Vorschau")).find((l) => l.Kontakt === anna).Person.VBPK ?? "", "");
 await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction" }, 5));
 assert.equal((await command("vbPK", { Keys: [line(anna)] })).stored, 1);
+// A name written differently, as the register compares it, is the same person.
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction", Fields: { ...person("Anna", "1970-01-02").Fields, given: "ANNA" } }, 7));
+assert.equal(mine(await command("Vorschau")).find((l) => l.Kontakt === anna).Person.VBPK, keys[anna]);
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction" }, 8));
 
 const records = (xml) =>
   [...xml.matchAll(/<Sonderausgaben Uebermittlungs_Typ="([EAS])">\s*<RefNr>([^<]+)<\/RefNr>(?:\s*<Betrag>([^<]+)<\/Betrag>)?(?:\s*<vbPK>([^<]+)<\/vbPK>)?/g)]

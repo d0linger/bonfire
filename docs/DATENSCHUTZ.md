@@ -38,6 +38,13 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit 
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT data->'Fields'->>'vbpk' FROM directory WHERE id='<id>'"
 ```
 
+Gespeicherte Prüfläufe der Spendenmeldung halten Name, Geburtsdatum, Postleitzahl, Ort und Kennzeichen so, wie sie beim Lauf waren, auch wenn der Kontakt sich seither geändert hat. Die erste Abfrage liefert sie; die zweite die Dateien für FinanzOnline, die ein Kennzeichen aus der ersten nennen:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT r.period, s.status, l FROM donation_reports r JOIN LATERAL (SELECT status FROM donation_report_steps WHERE report=r.id ORDER BY seq DESC LIMIT 1) s ON true, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l WHERE l->>'Kontakt'='<id>'"
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT message_ref, created_at, protocol_at FROM donation_transmissions WHERE position('<Kennzeichen>' in convert_from(file,'UTF8'))>0 ORDER BY created_at"
+```
+
  BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
 
 ```sh

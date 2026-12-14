@@ -34,6 +34,7 @@
   "Figures per month": "Zahlen je Monat",
   "File for FinanzOnline (XML)": "Datei für FinanzOnline (XML)",
   "File for FinanzOnline built: {} new, {} changed, {} cancelled; {} donors still without identifier.": "Datei für FinanzOnline erstellt: {} neu, {} geändert, {} storniert; {} Spenderinnen und Spender noch ohne Kennzeichen.",
+  "File for FinanzOnline built: {} new, {} changed, {} cancelled; {} donors still without identifier. Identifiers read in later go into a new review run, once its export is approved.": "Datei für FinanzOnline erstellt: {} neu, {} geändert, {} storniert; {} Spenderinnen und Spender noch ohne Kennzeichen. Später eingelesene Kennzeichen kommen in einen neuen Prüflauf, sobald dessen Export freigegeben ist.",
   "Fill in last year's actual figures": "Ist-Werte des Vorjahres übernehmen",
   "FinanzOnline protocol read": "FinanzOnline-Protokoll eingelesen",
   "FinanzOnline rejected the file: the next file sends its records again.": "FinanzOnline hat die Datei abgewiesen: Die nächste Datei übermittelt ihre Datensätze erneut.",
