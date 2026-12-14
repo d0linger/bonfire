@@ -51,7 +51,7 @@ type eventEntryChange struct {
 	Revision                                            int64
 }
 
-var portableKinds = strings.Fields("income expense refund deposit deposit-return donation presale transfer outlay sponsorship bar wallet shift account price")
+var portableKinds = strings.Fields("bill income expense refund deposit deposit-return donation presale transfer outlay sponsorship bar wallet shift account price")
 var removableKinds = append(slices.Clone(portableKinds), strings.Fields("payment reimbursement opening actual plan count reserve supply skim return period")...)
 
 func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current row, moving bool) error {

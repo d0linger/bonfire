@@ -65,8 +65,8 @@ type request struct {
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
 var idPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-var kinds = strings.Fields("income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question")
-var money = strings.Fields("income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price supply skim return opening actual")
+var kinds = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question")
+var money = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price supply skim return opening actual")
 var denoms = map[string]int64{"20000": 20000, "10000": 10000, "5000": 5000, "2000": 2000, "1000": 1000, "500": 500, "200": 200, "100": 100, "50": 50, "20": 20, "10": 10, "5": 5, "2": 2, "1": 1}
 
 func checkCashAmount(v data) error {
@@ -166,6 +166,14 @@ func validate(o op, accounts bool) error {
 	}
 	if slices.Contains([]string{"supply", "skim", "return", "cashback"}, o.Kind) && v.Wallet == "" {
 		return failField("Wallet", "wallet_missing", "Select a wallet.")
+	}
+	// An incoming invoice to pay: an amount owed, due by a date, which an
+	// expense that names it in its field "bill" pays.
+	if o.Kind == "bill" && (v.Amount == nil || *v.Amount <= 0 || v.Fields["due"] != "" && !date(v.Fields["due"])) {
+		return fail("Enter the invoice amount and, if it has one, a valid due date.")
+	}
+	if v.Fields["bill"] != "" && o.Kind != "expense" {
+		return fail("Only an expense pays an incoming invoice.")
 	}
 	if o.Kind == "sponsorship" && !slices.Contains([]string{"", "Offen", "Zugesagt", "Zurückgezogen"}, v.Fields["pledge"]) {
 		return fail("Invalid pledge status.")

@@ -51,7 +51,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel, sameWords, yearFigures } from "./domain.js";
+import { byName, denominationNeeds, financialLabel, openBills, sameWords, yearFigures } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
@@ -1277,7 +1277,7 @@ const filterTitles = {
   document: "Supporting document",
 };
 // The bookings a duplicate is looked for in before saving.
-const duplicateKinds = new Set(["income", "expense", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
+const duplicateKinds = new Set(["income", "expense", "bill", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
 const documentChoices = [
   ["missing", "Without a document"],
   ["present", "With a document"],
@@ -1789,6 +1789,60 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-budget-edit]");
   if (b) action(async () => openBudgetEditor(b));
 });
+// An incoming invoice: its number, category and the day it is due.
+const billFields = () =>
+  field("Category", "Category") + field("Reference", "Invoice number") + field("field_due", "Due date", "date");
+// The open incoming invoices an expense can pay; one it already pays stays listed.
+function billChoice() {
+  const open = openBills(rows());
+  const own = edit?.Data.Fields?.bill;
+  if (!open.length && !own) return "";
+  return select("field_bill", "Pays incoming invoice (optional)", [
+    ["", "None"],
+    ...open.map(({ bill, open: left }) => [bill.ID, verbatim(bill.Data.Label) + " · open " + eur(left)]),
+    ...(own && !open.some(({ bill }) => bill.ID === own) ? [[own, verbatim(rows().find((r) => r.ID === own)?.Data.Label || own)]] : []),
+  ]);
+}
+// Choosing an incoming invoice fills in what is still open, its text,
+// supplier and category, as far as nothing has been typed there yet.
+function fillFromBill(form) {
+  const found = openBills(rows()).find(({ bill }) => bill.ID === form.elements.field_bill.value);
+  if (!found) return;
+  const { bill, open } = found, set = (name, value) => {
+    const input = form.elements.namedItem(name);
+    if (input && value && !input.value) input.value = value;
+  };
+  set("Label", bill.Data.Label);
+  set("amount", amountInput(open));
+  set("Contact", bill.Data.Contact);
+  set("Category", bill.Data.Category);
+}
+// The payment of an incoming invoice starts from it: an expense that names it.
+function openBillPayment(trigger) {
+  if (!openBills(rows()).some(({ bill }) => bill.ID === trigger.dataset.payBill)) throw Error("This entry is no longer available.");
+  // The overview records only opening balances: the payment is entered in the journal.
+  if (!editableKinds().includes("expense")) {
+    rememberBookingList();
+    page = "Journal";
+    filter = "";
+    journalFilters = {};
+    edit = null;
+    show();
+  }
+  kind = "expense";
+  openRecord(article.querySelector('[data-act="focusEntry"]') || trigger);
+  const form = entryDialog.querySelector("#record");
+  if (!form?.elements.field_bill) return;
+  form.elements.field_bill.value = trigger.dataset.payBill;
+  fillFromBill(form);
+  recordBaseline = recordValues(form);
+  (form.elements.Date || form.elements.amount)?.focus();
+}
+// The Pay button of the overview's incoming invoices.
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.("[data-pay-bill]");
+  if (b) action(async () => openBillPayment(b));
+});
 let conflictFiles;
 function incidentPanel() {
   const devices = s.devices || [];
@@ -2230,6 +2284,7 @@ function formFields(k, countPhase = "") {
   if (
     k === "sponsorship" ||
     k === "donation" ||
+    k === "bill" ||
     (!eventBooking &&
       ["payment", "outlay", "income", "expense"].includes(k))
   ) {
@@ -2373,7 +2428,7 @@ function formFields(k, countPhase = "") {
       field("Category", "Person / company") +
       field("field_email", "Email address (optional)", "email");
   }
-  if (monetary.has(k) && !["price", "cashback", "skim", "return"].includes(k)) {
+  if (monetary.has(k) && !["price", "cashback", "skim", "return", "bill"].includes(k)) {
     const sourceLabel = walletTopUp
       ? "Taken from (source)"
       : "Account / source";
@@ -2410,6 +2465,9 @@ function formFields(k, countPhase = "") {
           "text",
           true,
         );
+  if (k === "bill") f += billFields();
+  // An expense can pay an incoming invoice; choosing one fills in what is open.
+  if (k === "expense" && !offlineEnabled) f += billChoice();
   if (
     [
       "income",
@@ -10304,6 +10362,7 @@ function markPriceApproval(form) {
   if (!approving && marked) marked.replaceWith(...marked.childNodes);
 }
 document.addEventListener("change", (e) => {
+  if (e.target.name === "field_bill" && e.target.form?.id === "record") fillFromBill(e.target.form);
   if (e.target.name === "Status" && e.target.form?.id === "record") markPriceApproval(e.target.form);
 });
 // A new event's end date follows its start date until the end is chosen.

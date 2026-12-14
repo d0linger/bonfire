@@ -55,6 +55,7 @@ import {
   counted,
   cashAfterCount,
   pooledRevenue,
+  openBills,
 } from "./domain.js";
 
 const shapes = {
@@ -406,6 +407,28 @@ export const bookings = (rows) =>
     .sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || ""));
 // Sponsorship invoices issued more than 30 days ago and still open, each with
 // the way to its payment reminder.
+// Incoming invoices still to pay, the earliest due first, each with the way
+// to its payment; one past its due date says so.
+function billsPanel(rows, day) {
+  const bills = openBills(rows);
+  if (!bills.length) return "";
+  const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
+  return (
+    '<section class="overdue" aria-labelledby="bills-title"><div class="panel-head"><h2 id="bills-title">Incoming invoices to pay</h2></div><ul class="overdue-list">' +
+    bills
+      .map(({ bill, open }) => {
+        const due = bill.Data.Fields?.due || "";
+        return (
+          '<li><span class="overdue-who">' + esc(verbatim(contact(bill.Data.Contact) || bill.Data.Label || "")) + '</span><span class="overdue-what">' +
+          esc([bill.Data.Label, due ? "Due " + dat(due) : "No due date"].join(" · ")) +
+          (due && due < day ? ' <span class="st warn">Overdue</span>' : "") +
+          "</span><strong>" + esc(eur(open)) + '</strong><button type="button" class="secondary" data-pay-bill="' + esc(bill.ID) + '" aria-haspopup="dialog">Pay</button></li>'
+        );
+      })
+      .join("") +
+    "</ul></section>"
+  );
+}
 function overduePanel(rows, day) {
   const claims = overdueClaims(rows, day);
   if (!claims.length) return "";
@@ -1002,7 +1025,7 @@ export function overview(
     ) +
     "</div>" +
     lead +
-    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) : "") +
+    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.
     (!eventMode && e.General && !sheet
       ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events) + (period ? "" : budgetSlot)

@@ -8,6 +8,7 @@ export const types = {
   // One booking of each: "Einnahme" beside "Ausgabe" in German.
   income: "Income received",
   expense: "Expense",
+  bill: "Incoming invoice",
   refund: "Customer refund",
   deposit: "Deposit received",
   "deposit-return": "Deposit returned",
@@ -68,6 +69,7 @@ export const groups = {
   Journal: [
     "income",
     "expense",
+    "bill",
     "refund",
     "deposit",
     "deposit-return",
@@ -110,7 +112,7 @@ export const denom = [
   20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1,
 ];
 export const monetary = new Set(
-  "income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback presale opening actual supply skim return sponsorship payment donation price".split(
+  "income expense bill refund deposit deposit-return transfer outlay reimbursement card fee payout cashback presale opening actual supply skim return sponsorship payment donation price".split(
     " ",
   ),
 );
@@ -337,6 +339,20 @@ export function yearFigures(rows) {
   }
   const { receipts, paid } = summary(counted);
   return { receipts, paid, net: receipts - paid, income, expenses };
+}
+// Incoming invoices not yet paid in full, the earliest due first: what each
+// asks for, what expenses naming it have paid and what is still open.
+/** @param {Row[]} rows */
+export function openBills(rows) {
+  const paid = new Map();
+  for (const r of rows)
+    if (r.Kind === "expense" && !r.Data.Retired && r.Data.Fields?.bill)
+      paid.set(r.Data.Fields.bill, (paid.get(r.Data.Fields.bill) || 0) + (r.Data.Amount ?? 0));
+  return rows
+    .filter((r) => r.Kind === "bill" && !r.Data.Retired)
+    .map((bill) => ({ bill, paid: paid.get(bill.ID) || 0, open: (bill.Data.Amount ?? 0) - (paid.get(bill.ID) || 0) }))
+    .filter((b) => b.open > 0)
+    .sort((a, b) => (a.bill.Data.Fields?.due || a.bill.Data.Date || "").localeCompare(b.bill.Data.Fields?.due || b.bill.Data.Date || ""));
 }
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
