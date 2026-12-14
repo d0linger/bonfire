@@ -1623,10 +1623,10 @@ function openContactMerge(b) {
       const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
-      const { bookings } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID));
-      // A donation reported for the duplicate needs the donor's details on the contact kept.
-      const details = (c) => ["given", "family", "birth"].every((k) => String(c.Data.Fields?.[k] || "").trim());
-      if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && details(duplicate) && !details(keep))
+      const { bookings, keepLacksDonorDetails } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID) + "&keep=" + encodeURIComponent(keep.ID));
+      // A donation reported for the duplicate needs the donor's details on the
+      // contact kept; the server checks them, dates of birth included.
+      if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
       let moved = 0, kept = 0;
       for (const use of bookings) {
@@ -1727,11 +1727,12 @@ article.addEventListener("click", (event) => {
 });
 // The general cashbook's plan for the fiscal year beside what has been
 // booked, per category: for accounts that keep the books, on the overview.
-let budgetShown = null;
+let budgetShown = null, budgetRequest = 0;
 async function fillBudget() {
   const host = article.querySelector("#budget");
   if (!host || !keepsBooks(s.role) || offlineEnabled) return;
-  const year = selectedYear, event = s.event.ID;
+  // Only the latest request's answer is shown; an earlier one may arrive later.
+  const year = selectedYear, event = s.event.ID, mine = ++budgetRequest;
   let plan;
   try {
     plan = await api("years/budget?year=" + encodeURIComponent(year));
@@ -1739,7 +1740,7 @@ async function fillBudget() {
     return;
   }
   const target = article.querySelector("#budget");
-  if (!target || selectedYear !== year || s?.event.ID !== event) return;
+  if (!target || mine !== budgetRequest || selectedYear !== year || s?.event.ID !== event) return;
   budgetShown = plan;
   target.outerHTML = budgetPanel(plan, yearFigures(rows()));
 }

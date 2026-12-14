@@ -144,6 +144,12 @@ assert.equal(byKey(second, cara)?.amount, "12.34");
 const twin = randomUUID();
 await send(ledger.ID, op("contact", twin, { ...person("Dora", "1960-07-08"), Fields: { ...person("Dora", "1960-07-08").Fields, distinct: "Entered twice" } }));
 assert.deepEqual(await call("contacts/identifier", { From: bert, To: dora }, 200, {}), { moved: false });
+// A merge may not move donations to a contact without the donor's details;
+// the server tells, as the browser may not see dates of birth.
+const bare = randomUUID();
+await send(ledger.ID, op("contact", bare, { Label: "Bare " + tag }));
+assert.equal((await call("contacts/usage?contact=" + anna + "&keep=" + bare)).keepLacksDonorDetails, true);
+assert.equal((await call("contacts/usage?contact=" + anna + "&keep=" + twin)).keepLacksDonorDetails, false);
 // Another person, by the date of birth, never takes it.
 const stranger = randomUUID();
 await send(ledger.ID, op("contact", stranger, person("Stranger", "1985-11-12")));
@@ -212,6 +218,9 @@ try {
   const xml = await fetched(() => page.locator("form#taxFile button:not([type=button])").click());
   assert.match(xml.bytes.toString("utf8"), /<Zeitraum>/);
   const answered = /<MessageRefId>([^<]+)<\/MessageRefId>/.exec(xml.bytes.toString("utf8"))[1];
+  // A protocol counts once the run is recorded as transmitted.
+  assert.match(await command("Protokoll", { File: protocol(answered, "OK") }, 422), /Record the transmission/);
+  await run.step("Übermittelt");
   await page.locator("form#taxProtocol [name=file]").setInputFiles({ name: "protocol.xml", mimeType: "application/xml", buffer: Buffer.from(protocol(answered, "OK")) });
   await page.locator("form#taxProtocol button:not([type=button])").click();
   await page.getByText("Protocol read: FinanzOnline accepted every record.").waitFor();
@@ -219,10 +228,9 @@ try {
 } finally {
   await browser.close();
 }
-// The second run's file is transmitted. Bert's date of birth is then
+// The second run's file was transmitted. Bert's date of birth is then
 // corrected, which clears his identifier until a new lookup: no file is built
 // that would cancel his total, until the new lookup is read in.
-await run.step("Übermittelt");
 await run.step("Korrektur");
 const bertNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === bert);
 await send(ledger.ID, op("contact", bert, { ...person("Bert", "1980-03-05"), Note: "Invented correction" }, bertNow.Revision));

@@ -300,7 +300,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, fail("Another review run of this year was transmitted after this file was built. Build the file for FinanzOnline again before transmitting it.")
 		}
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence) VALUES($1,$2,$3,$4,$5)", q.Request, q.Report, q.Action, d.User, q.Reason)
+	// Stamped after the period's lock, so the times of steps and files
+	// follow the order in which they really happened.
+	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence,at) VALUES($1,$2,$3,$4,$5,clock_timestamp())", q.Request, q.Report, q.Action, d.User, q.Reason)
 	if err != nil {
 		return nil, err
 	}

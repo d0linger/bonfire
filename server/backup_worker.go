@@ -556,6 +556,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
 	var archiveDigest string
+	archived := false
 	var receipt *backupReceipt
 	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor}
 	do := func() error {
@@ -581,6 +582,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 			if err != nil {
 				return err
 			}
+			archived = true
 			return b.prune(ctx, q.Target, days)
 		case "probe", "promote", "restore":
 			db, m, fingerprint, e := b.stage(ctx, q.Target, q.Name)
@@ -616,6 +618,11 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	if err != nil {
 		result.Outcome = "failed"
 		result.Message = safeBackupError(err)
+		// The archive is written; only older ones stay. The failure is still
+		// reported, but a migration waiting for this backup goes ahead.
+		if archived {
+			result.Message = backupWrittenPruneFailed
+		}
 		if errors.Is(err, errRestoreUnconfirmed) {
 			result.Message = "The database was switched, but the connection could not be verified. The recovery journal was retained."
 		} else if errors.Is(err, errRestoredPending) {
@@ -858,14 +865,16 @@ func (b *backupWorker) migrationsPending(ctx context.Context) (bool, error) {
 		return false, errors.New("The schema version could not be read from the database.")
 	}
 	// The backup format reads the installation's lineage, which schema 18
-	// added: an older database is migrated without a backup before it, as
-	// before this backup existed.
-	if version > 0 && version < 18 {
+	// added, and a restore test takes schema 21 or newer: an older database
+	// is migrated without a backup before it, as before this backup existed.
+	if version > 0 && version < 21 {
 		log.Print("The database predates the backup format; it is migrated without a backup before it.")
 		return false, nil
 	}
 	return version > 0 && version < len(files), nil
 }
+
+const backupWrittenPruneFailed = "The backup was written, but older backups could not be removed."
 
 // backupBeforeMigration runs a local backup and waits for its result. A
 // failed backup stops the migration: the worker retries both, and the
@@ -887,18 +896,19 @@ func (b *backupWorker) backupBeforeMigration() error {
 	log.Print("Backing up the database before its migration.")
 	for {
 		b.mu.Lock()
-		var outcome string
+		var outcome, message string
 		for _, r := range b.state.Recent {
 			if r.Job == job {
-				outcome = r.Outcome
+				outcome, message = r.Outcome, r.Message
 				break
 			}
 		}
 		done := outcome != "" && !b.active
 		b.mu.Unlock()
 		if done {
-			// A warning means the archive was written but its record was not.
-			if outcome == "failed" {
+			// A warning means the archive was written but its record was not;
+			// a failure to remove older archives leaves the new one written.
+			if outcome == "failed" && message != backupWrittenPruneFailed {
 				return errors.New("The backup before the migration did not succeed; the migration waits.")
 			}
 			b.premigrated = true

@@ -59,7 +59,20 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"bookings": uses}, nil
+	// Donations moved to a contact without the donor's details would no
+	// longer be reported. The browser may not see the dates of birth, so the
+	// server tells, without naming them.
+	lacking := false
+	if keep := r.URL.Query().Get("keep"); idPattern.MatchString(keep) {
+		complete := func(c string) string {
+			return "(SELECT coalesce(btrim(data->'Fields'->>'given'),'')<>'' AND coalesce(btrim(data->'Fields'->>'family'),'')<>''" +
+				" AND coalesce(btrim(data->'Fields'->>'birth'),'')<>'' FROM directory WHERE id=" + c + ")"
+		}
+		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND NOT coalesce("+complete("$2")+",false)", contact, keep).Scan(&lacking); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"bookings": uses, "keepLacksDonorDetails": lacking}, nil
 }
 
 // keepIdentifier gives the contact kept in a merge the duplicate's tax

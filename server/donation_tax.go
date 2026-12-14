@@ -199,6 +199,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		var waiting bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l
 			WHERE r.period=$1 AND r.id<>$2::uuid AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
+			AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt')
 			AND coalesce(l->'Person'->>'VBPK','')<>'' AND l->>'Kontakt'=ANY($3))`, q.Period, q.Report, slices.Collect(maps.Keys(missing))).Scan(&waiting)
 		if err != nil {
 			return nil, err
@@ -254,7 +255,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO donation_transmissions(message_ref,report,base,state,file,actor) VALUES($1,$2,$3,$4,$5,$6)`,
+	if _, err = tx.Exec(ctx, `INSERT INTO donation_transmissions(message_ref,report,base,state,file,actor,created_at) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp())`,
 		file.Spec.MessageRefID, q.Report, base, state, body, d.User); err != nil {
 		return nil, err
 	}
@@ -365,6 +366,16 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	}
 	if other {
 		return nil, fail("The protocol of another file of this review run has been read already. Transmit one file per run.")
+	}
+	// What the tax office accepted counts once the run is recorded as
+	// transmitted; a correction builds on runs so recorded.
+	var transmitted bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_transmissions t ON t.report=s.report
+		WHERE t.message_ref=$1 AND s.status='Übermittelt')`, protocol.Spec.MessageRefID).Scan(&transmitted); err != nil {
+		return nil, err
+	}
+	if !transmitted {
+		return nil, fail("Record the transmission of this review run first, then read its protocol.")
 	}
 	before, after := map[string]int64{}, map[string]int64{}
 	if err = json.Unmarshal(base, &before); err != nil {

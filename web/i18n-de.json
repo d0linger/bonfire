@@ -88,6 +88,7 @@
   "Read FinanzOnline's protocol of the file last transmitted for this year first; the correction builds on what it accepted.": "Lesen Sie zuerst das FinanzOnline-Protokoll der zuletzt übermittelten Datei dieses Jahres ein; die Korrektur baut auf dem auf, was es angenommen hat.",
   "Read identifiers": "Kennzeichen einlesen",
   "Read protocol": "Protokoll einlesen",
+  "Record the transmission of this review run first, then read its protocol.": "Zuerst die Übermittlung dieses Prüflaufs vermerken, dann sein Protokoll einlesen.",
   "Register lookup file for {} donors downloaded. Upload it to the register's batch service.": "Datei für die Registerabfrage mit {} Spenderinnen und Spendern heruntergeladen. Im Batch-Dienst des Registers hochladen.",
   "Renewed": "Erneuert",
   "Report for the general assembly": "Bericht für die Hauptversammlung",
