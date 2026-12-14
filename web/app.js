@@ -2053,7 +2053,8 @@ function formFields(k, countPhase = "") {
       field("field_street", "Street and house number") +
       field("field_zip", "Postal code") +
       field("field_town", "Town or city") +
-      field("Category", "Person / company");
+      field("Category", "Person / company") +
+      field("field_email", "Email address (optional)", "email");
   }
   if (monetary.has(k) && !["price", "cashback", "skim", "return"].includes(k)) {
     const sourceLabel = walletTopUp
@@ -4302,12 +4303,38 @@ function originalButtons(item) {
   return (
     file("PDF", "PDF") +
     file("DOCX", "Word") +
+    (allowed
+      ? '<button type="button" class="secondary" data-act="docMail" data-original="' + key + '">Prepare email</button>'
+      : "") +
     (allowed && writableWorkspace() && item.replacedBy === null && !laterRound(item) && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
       : "")
   );
+}
+// Saves an issued original's PDF and opens the mail program with the
+// recipient, subject and a short text filled in; the cashier attaches the
+// file and sends it. Nothing leaves the server for this.
+function mailOriginal(id) {
+  const item = issuedOriginals(rows()).find((entry) => entry.row.ID === id);
+  if (!item) throw Error("This original is no longer available.");
+  const byID = new Map(rows().map((r) => [r.ID, r]));
+  const subject = byID.get(item.subject);
+  const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
+  const address = String(byID.get(bill?.Data.Contact || subject?.Data.Contact)?.Data.Fields?.email || "").trim();
+  const sender = rows().find((r) => r.Kind === "organization")?.Data.Label || "";
+  const lang = interfaceLanguage();
+  const title = translatedIn(lang, item.name) + " " + translatedIn(lang, "No.") + " " + item.number;
+  const body = translatedIn(lang, "Good day,") + "\n\n" +
+    translatedIn(lang, "Please find attached " + translatedIn(lang, item.name) + " no. " + item.number + " of " + dat(item.date) + ".") +
+    "\n\n" + translatedIn(lang, "Kind regards") + (sender ? "\n" + sender : "");
+  article.querySelector('[data-file="' + CSS.escape(item.row.ID) + '"][data-format="PDF"]')?.click();
+  const link = document.createElement("a");
+  link.href = "mailto:" + encodeURIComponent(address) + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
+  link.click();
+  confirmDone(address ? "The PDF is saved; attach it to the email that opened." : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
+
 }
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
@@ -9877,6 +9904,18 @@ document.addEventListener("click", (event) => {
   if (!place.hasAttribute("tabindex")) place.setAttribute("tabindex", "-1");
   place.focus();
   place.scrollIntoView({ block: "start" });
+});
+
+// An issued original's "Prepare email" button, beside its file buttons.
+document.addEventListener("click", (event) => {
+  const b = event.target.closest?.('button[data-act="docMail"]');
+  if (!b) return;
+  // Not through action(): the main click handler has just taken it for this click.
+  try {
+    mailOriginal(b.dataset.original);
+  } catch (err) {
+    notice.textContent = err.message;
+  }
 });
 
 // On a touch screen, where nothing hovers, a tap on a month of the overview
