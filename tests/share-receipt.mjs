@@ -37,20 +37,26 @@ try {
   });
   assert.deepEqual(scopes, ["/share/"]);
   assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), false);
-  // The share sheet sends the file as a form, as a phone does.
-  await Promise.all([
-    page.waitForURL(origin + "/#Journal"),
-    page.evaluate(() => {
+  // The share sheet sends the files as a form, as a phone does.
+  const share = (names) => Promise.all([
+    page.waitForEvent("load"),
+    page.evaluate((names) => {
       const form = Object.assign(document.createElement("form"), { method: "post", action: "/share/receipt", enctype: "multipart/form-data" });
-      const input = Object.assign(document.createElement("input"), { type: "file", name: "file" });
+      const input = Object.assign(document.createElement("input"), { type: "file", name: "file", multiple: true });
       const files = new DataTransfer();
-      files.items.add(new File(["%PDF-1.4\n%invented receipt\n"], "shared-receipt.pdf", { type: "application/pdf" }));
+      for (const name of names) files.items.add(new File(["%PDF-1.4\n%invented receipt\n"], name, { type: "application/pdf" }));
       input.files = files.files;
       form.append(input);
       document.body.append(form);
       form.submit();
-    }),
+    }, names),
   ]);
+  // Several files at once are refused as a whole, with a note.
+  await share(["first-receipt.pdf", "second-receipt.pdf"]);
+  await page.getByText("Several files were shared at once, and none was kept. Share one receipt at a time.").waitFor();
+  assert.equal(await page.evaluate(async () => !!(await (await caches.open("share-pending")).match("/share/pending"))), false);
+  await share(["shared-receipt.pdf"]);
+  assert.equal(new URL(page.url()).hash, "#Journal");
   const form = page.locator("dialog[open] #record");
   await form.waitFor();
   assert.equal(await form.locator("[name=file]").evaluate((input) => input.files[0]?.name), "shared-receipt.pdf");

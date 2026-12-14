@@ -104,5 +104,21 @@ func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http
 			return nil, err
 		}
 	}
+	// The register answers each lookup with another encrypted value, so two
+	// lookups of one person differ. The duplicate keeps bookings that can no
+	// longer change; it takes the kept contact's identifier, so the year's
+	// files total both under one donor.
+	tag, err = tx.Exec(ctx, `UPDATE directory d SET revision=d.revision+1,
+		data=jsonb_set(d.data,'{Fields}',coalesce(d.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',k.data->'Fields'->>'vbpk'))
+		FROM directory k WHERE d.id=$1 AND k.id=$2 AND coalesce(k.data->'Fields'->>'vbpk','')<>'' AND coalesce(d.data->'Fields'->>'vbpk','')<>k.data->'Fields'->>'vbpk'
+		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth'`, in.From, in.To)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 1 {
+		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", name, "Spender-Kennzeichen übernommen", in.From); err != nil {
+			return nil, err
+		}
+	}
 	return map[string]bool{"moved": moved}, tx.Commit(ctx)
 }

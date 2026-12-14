@@ -124,6 +124,8 @@ await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [period 
 // The first file was uploaded, not the one built again: its protocol counts.
 assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422);
+// The other file of that run was not transmitted: its protocol is refused.
+await command("Protokoll", { File: protocol(again.MessageRefId, "NOK") }, 422);
 const second = records((await command("FinanzOnline", { Report: run.report })).datei);
 const ofRef = (contact) => second.find((r) => r.ref === refs[contact]);
 assert.deepEqual(ofRef(anna), { type: "E", ref: refs[anna], amount: "100.00", vbpk: keys[anna] });
@@ -140,6 +142,13 @@ const stranger = randomUUID();
 await send(ledger.ID, op("contact", stranger, person("Stranger", "1985-11-12")));
 assert.deepEqual(await call("contacts/identifier", { From: bert, To: stranger }, 200, {}), { moved: false });
 assert.deepEqual(await call("contacts/identifier", { From: dora, To: twin }, 200, {}), { moved: true });
+// A duplicate looked up on its own got another encrypted value: it takes the kept one's.
+const third = randomUUID();
+await send(ledger.ID, op("contact", third, { ...person("Dora", "1960-07-08"), Fields: { ...person("Dora", "1960-07-08").Fields, distinct: "Entered a third time" } }));
+assert.equal((await command("vbPK", { Keys: [{ Kontakt: third, VBPK: key(), Geburtsdatum: "1960-07-08", Vorname: "Dora", Nachname: "Invented " + tag }] })).stored, 1);
+assert.deepEqual(await call("contacts/identifier", { From: third, To: twin }, 200, {}), { moved: false });
+const contactsNow = (await call("online?event=" + ledger.ID, {})).entries;
+assert.equal(contactsNow.find((r) => r.ID === third).Data.Fields.vbpk, contactsNow.find((r) => r.ID === twin).Data.Fields.vbpk);
 // The approved export also gives the federation's sheet its data.
 const released = JSON.parse((await command("Datei", { Report: run.report })).datei);
 assert.equal(released.Spenden.find((l) => l.Kontakt === anna).Person.Geburtsdatum, "1970-01-02");

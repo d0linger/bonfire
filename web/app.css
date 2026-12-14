@@ -2876,7 +2876,11 @@ body.auth-screen .auth-card {
   .trend-months li:hover svg {
     background: color-mix(in srgb, var(--line-strong) 25%, transparent);
   }
-  .trend-months li:hover /* The chart's figures as a table, closed by default. */
+  .trend-months li:hover .trend-tip {
+    display: block;
+  }
+}
+/* The chart's figures as a table, closed by default. */
 details.trend-table {
   border: 0;
   background: none;
@@ -2885,10 +2889,6 @@ details.trend-table {
 }
 .trend-table-scroll {
   overflow-x: auto;
-}
-.trend-tip {
-    display: block;
-  }
 }
 .trend-months li {
   position: relative;

@@ -10,32 +10,37 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "POST" || url.origin !== location.origin || url.pathname !== "/share/receipt") return;
   event.respondWith(
     (async () => {
+      // A receipt is one file: several shared at once are refused as a
+      // whole, so none is taken for a booking it does not belong to.
+      let reason = "";
       try {
         const data = await event.request.formData();
-        const file = data.getAll("file").find((value) => value instanceof File && value.size > 0);
-        if (!file) throw new TypeError();
-        {
-          const cache = await caches.open("share-pending");
-          await cache.put(
-            "/share/pending",
-            new Response(file, {
-              headers: {
-                "Content-Type": file.type || "application/octet-stream",
-                "X-File-Name": encodeURIComponent(file.name || "receipt"),
-                // A receipt not taken soon after the share is dropped, so it
-                // never reaches someone who signs in later.
-                "X-Shared-At": String(Date.now()),
-              },
-            }),
-          );
-        }
+        const files = data.getAll("file").filter((value) => value instanceof File && value.size > 0);
+        if (files.length > 1) reason = "several";
+        if (files.length !== 1) throw new TypeError();
+        const [file] = files;
+        const cache = await caches.open("share-pending");
+        // A later share that is kept ends the note of an earlier failure.
+        await cache.delete("/share/failed");
+        await cache.put(
+          "/share/pending",
+          new Response(file, {
+            headers: {
+              "Content-Type": file.type || "application/octet-stream",
+              "X-File-Name": encodeURIComponent(file.name || "receipt"),
+              // A receipt not taken soon after the share is dropped, so it
+              // never reaches someone who signs in later.
+              "X-Shared-At": String(Date.now()),
+            },
+          }),
+        );
       } catch {
         // A share that cannot be kept opens the app with a note to share it
         // again; an older receipt still waiting is not taken for this one.
         try {
           const cache = await caches.open("share-pending");
           await cache.delete("/share/pending");
-          await cache.put("/share/failed", new Response("", { headers: { "X-Shared-At": String(Date.now()) } }));
+          await cache.put("/share/failed", new Response("", { headers: { "X-Shared-At": String(Date.now()), "X-Reason": reason } }));
         } catch {
           // Without any storage the app opens as it is.
         }

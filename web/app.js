@@ -1747,7 +1747,7 @@ function openBudgetEditor(trigger) {
     return [...names, "", "", ""]
       .map((name, i) =>
         '<div class="budget-line"><input name="' + key + "-name-" + i + '" aria-label="Category" placeholder="Category" value="' + esc(name) + '"><input name="' + key + "-amount-" + i +
-        '" inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
+        '" inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (Object.hasOwn(plan[key], name) && plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
       .join("");
   };
   openEditor(
@@ -1883,7 +1883,9 @@ async function takeSharedReceipt() {
   if (failed) {
     await cache.delete("/share/failed");
     if (Date.now() - Number(failed.headers.get("X-Shared-At")) < sharedReceiptLife)
-      notice.textContent = "The shared receipt could not be kept on this device. Share it again.";
+      notice.textContent = failed.headers.get("X-Reason") === "several"
+        ? "Several files were shared at once, and none was kept. Share one receipt at a time."
+        : "The shared receipt could not be kept on this device. Share it again.";
   }
   const shared = await cache.match("/share/pending");
   if (!shared) return;

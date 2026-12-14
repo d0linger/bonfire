@@ -323,6 +323,17 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	if read {
 		return nil, fail("The protocol of this file has been read already.")
 	}
+	// One file of a review run is transmitted. A second upload of the same
+	// records is rejected as a duplicate, and its protocol would undo what
+	// the first one's accepted.
+	var other bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_transmissions o JOIN donation_transmissions t ON t.report=o.report
+		WHERE t.message_ref=$1 AND o.message_ref<>$1 AND o.protocol_at IS NOT NULL)`, protocol.Spec.MessageRefID).Scan(&other); err != nil {
+		return nil, err
+	}
+	if other {
+		return nil, fail("The protocol of another file of this review run has been read already. Transmit one file per run.")
+	}
 	before, after := map[string]int64{}, map[string]int64{}
 	if err = json.Unmarshal(base, &before); err != nil {
 		return nil, err
