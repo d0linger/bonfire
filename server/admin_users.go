@@ -317,7 +317,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if q.Role != roleRead {
 			q.Until = ""
 		}
-		if q.Until != "" && (!date(q.Until) || q.Until < time.Now().Format(time.DateOnly)) {
+		if q.Until != "" && (!date(q.Until) || q.Until < viennaToday()) {
 			return nil, fail("The end of access must be a date from today on.")
 		}
 		slices.Sort(q.Events)
@@ -609,4 +609,12 @@ func (a *app) changeRequiredPassword(ctx context.Context, w http.ResponseWriter,
 		return nil, err
 	}
 	return true, tx.Commit(ctx)
+}
+
+// viennaToday is the brigade's calendar day, as the database's Vienna dates read.
+func viennaToday() string {
+	if zone, err := time.LoadLocation("Europe/Vienna"); err == nil {
+		return time.Now().In(zone).Format(time.DateOnly)
+	}
+	return time.Now().Format(time.DateOnly)
 }

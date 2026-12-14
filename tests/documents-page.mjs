@@ -209,7 +209,7 @@ try {
   assert.ok(issued.name.endsWith("-" + number + ".pdf"));
   await settled();
   await actions.getByText("Original no. " + number + " was issued on").waitFor();
-  assert.deepEqual(await buttons(), ["PDF", "Word", "Correct"]);
+  assert.deepEqual(await buttons(), ["PDF", "Word", "Prepare email", "Correct"]);
   // The keyboard continues at the archived original, and the preview shows that document.
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), "PDF");
   await previewed("Sponsorship invoice · No. " + number + " · Archived original");
@@ -228,6 +228,21 @@ try {
   // The list hands out the archived file, not a new rendering.
   const reprint = await saved(originals.first().getByRole("button", { name: "PDF" }));
   assert.equal(reprint.bytes.toString("base64"), archived.Data.PDF);
+  // Prepare email saves the same file and opens a mail with the number in its subject.
+  await page.evaluate(() => {
+    window.mailOpened = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.href.startsWith("mailto:")) window.mailOpened.push(this.href);
+      else click.call(this);
+    };
+  });
+  const mailed = await saved(originals.first().getByRole("button", { name: "Prepare email" }));
+  assert.equal(mailed.bytes.toString("base64"), archived.Data.PDF);
+  const [mail] = await page.evaluate(() => window.mailOpened);
+  assert.ok(mail?.startsWith("mailto:?subject="), mail);
+  assert.ok(decodeURIComponent(mail).includes(String(number)), mail);
+  await page.locator("#confirmation").filter({ hasText: "enter the recipient" }).waitFor();
   // When the print entry is not confirmed, the next click reads the server and hands the file out.
   const unprinted = (route) => (route.request().postDataJSON()?.Prints?.length ? route.abort() : route.continue());
   await page.route("**/api/online?*", unprinted);

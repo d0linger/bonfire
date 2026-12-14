@@ -334,17 +334,29 @@ function storedDraft() {
     return null;
   }
 }
-entryDialog.addEventListener("input", () => {
-  const form = entryDialog.querySelector("#record");
-  if (offlineEnabled || !form || !onlineUser || !s) return;
-  if (!recordChanged()) return dropDraft();
-  storeDraft({
+// The entry open in the dialog, as a session end or a reload keeps it. An
+// attempt whose save is unconfirmed goes along, so resuming checks the server
+// before anything is saved again.
+function recordDraft(form, withAttempt) {
+  return {
     user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
     page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
-    values: recordValues(form), copiedContact: carriedContact(form), attempt: null,
-    walletAction: entryTrigger?.dataset.walletAction, file: false, donorAccess, photoReduced: "",
-  });
-});
+    values: recordValues(form), copiedContact: carriedContact(form), attempt: withAttempt ? recordAttempt : null,
+    walletAction: entryTrigger?.dataset.walletAction,
+    file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
+    // A reduced or converted photo belongs to the attempt that carried it.
+    photoReduced,
+  };
+}
+// Kept on every change, and after a save that did not close the dialog.
+function keepDraft() {
+  const form = entryDialog.querySelector("#record");
+  if (offlineEnabled || !form || !onlineUser || !s || suspendedRecord) return;
+  const uncertain = unconfirmedWrites.has(s.event.ID);
+  if (!uncertain && !recordChanged()) return dropDraft();
+  storeDraft(recordDraft(form, uncertain));
+}
+entryDialog.addEventListener("input", keepDraft);
 entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   if (busy) return;
@@ -439,15 +451,7 @@ async function api(path, body, token = auth, signal = undefined) {
     if (!offlineEnabled && response.status === 401 && logged) {
       const form = entryDialog.querySelector("#record");
       if (form && onlineUser && s && !suspendedRecord) {
-        suspendedRecord = {
-          user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
-          page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
-          values: recordValues(form), copiedContact: carriedContact(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
-          walletAction: entryTrigger?.dataset.walletAction,
-          file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
-          // A reduced or converted photo belongs to the attempt that carried it.
-          photoReduced,
-        };
+        suspendedRecord = recordDraft(form, unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length);
         storeDraft(suspendedRecord);
       }
       endedSignIns++;
@@ -699,6 +703,9 @@ function finishSignOut(requested = false) {
 // endSession asks the server to end the session, within a turn the caller
 // holds; true once the server has confirmed it.
 async function endSession() {
+  // A sign-out leaves no booking of this account in the tab for the next person.
+  suspendedRecord = null;
+  dropDraft();
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
   try {
@@ -820,7 +827,8 @@ const fileName = (parts, ext) =>
     .slice(0, 150) +
   "." +
   ext;
-async function reprint(row, format) {
+// With mail, an issued original from the list, the mail program opens after.
+async function reprint(row, format, mail) {
   if (!row.Data[format])
     throw Error("This original requires a receipt profile.");
   if (!s.recovery)
@@ -844,6 +852,7 @@ async function reprint(row, format) {
     ),
     documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()),
   );
+  if (mail) mailOriginal(mail);
 }
 // An answer for a sign-in that has ended in the meantime.
 const signInEnded = () => Object.assign(Error("Sign in again."), { status: 401, signedOut: true });
@@ -4346,8 +4355,9 @@ function originalButtons(item) {
   return (
     file("PDF", "PDF") +
     file("DOCX", "Word") +
+    // Saves the PDF like the PDF button, then opens the mail program.
     (allowed
-      ? '<button type="button" class="secondary" data-act="docMail" data-original="' + key + '">Prepare email</button>'
+      ? '<button type="button" class="secondary" data-file="' + key + '" data-format="PDF" data-mail="">Prepare email</button>'
       : "") +
     (allowed && writableWorkspace() && item.replacedBy === null && !laterRound(item) && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
@@ -4356,12 +4366,10 @@ function originalButtons(item) {
       : "")
   );
 }
-// Saves an issued original's PDF and opens the mail program with the
-// recipient, subject and a short text filled in; the cashier attaches the
-// file and sends it. Nothing leaves the server for this.
-function mailOriginal(id) {
-  const item = issuedOriginals(rows()).find((entry) => entry.row.ID === id);
-  if (!item) throw Error("This original is no longer available.");
+// Opens the mail program with an issued original's recipient, subject and a
+// short text filled in, once its PDF is saved; the cashier attaches the file
+// and sends it. Nothing leaves the server for this.
+function mailOriginal(item) {
   const byID = new Map(rows().map((r) => [r.ID, r]));
   const subject = byID.get(item.subject);
   const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
@@ -4372,12 +4380,11 @@ function mailOriginal(id) {
   const body = translatedIn(lang, "Good day,") + "\n\n" +
     translatedIn(lang, "Please find attached " + translatedIn(lang, item.name) + " no. " + item.number + " of " + dat(item.date) + ".") +
     "\n\n" + translatedIn(lang, "Kind regards") + (sender ? "\n" + sender : "");
-  article.querySelector('[data-file="' + CSS.escape(item.row.ID) + '"][data-format="PDF"]')?.click();
   const link = document.createElement("a");
-  link.href = "mailto:" + encodeURIComponent(address) + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
+  // Mail programs read the address with its "@" as typed.
+  link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
   link.click();
   confirmDone(address ? "The PDF is saved; attach it to the email that opened." : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
-
 }
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
@@ -8428,6 +8435,7 @@ document.addEventListener("submit", (e) => {
       }
     } finally {
       if (saveButton?.isConnected) {
+        keepDraft();
         saveButton.textContent = label;
         lockRecordForm(e.target, unconfirmedWrites.has(entryDialog.dataset.recordWorkspace));
         const status = entryDialog.querySelector(".entry-status");
@@ -9310,7 +9318,7 @@ document.addEventListener("click", (e) => {
         reread = true;
       }
       try {
-        await reprint(rows().find((r) => r.ID === b.dataset.file), ext);
+        await reprint(rows().find((r) => r.ID === b.dataset.file), ext, b.dataset.mail !== undefined && item);
       } finally {
         if (reread) {
           // The list and the preview now show what the records read from the server say.
@@ -9951,18 +9959,6 @@ document.addEventListener("click", (event) => {
   if (!place.hasAttribute("tabindex")) place.setAttribute("tabindex", "-1");
   place.focus();
   place.scrollIntoView({ block: "start" });
-});
-
-// An issued original's "Prepare email" button, beside its file buttons.
-document.addEventListener("click", (event) => {
-  const b = event.target.closest?.('button[data-act="docMail"]');
-  if (!b) return;
-  // Not through action(): the main click handler has just taken it for this click.
-  try {
-    mailOriginal(b.dataset.original);
-  } catch (err) {
-    notice.textContent = err.message;
-  }
 });
 
 // On a touch screen, where nothing hovers, a tap on a month of the overview

@@ -93,8 +93,6 @@ type backupWorker struct {
 	// ready is set once the start-up migration has succeeded; until then
 	// the app does not start (operator-backup ready).
 	ready bool
-	// lastExpiry is when expireAccounts last ran.
-	lastExpiry time.Time
 }
 
 // State and its pending receipt are published by the same atomic rename. The
@@ -917,57 +915,7 @@ func (b *backupWorker) dueTargets(now time.Time) []string {
 	return due
 }
 
-// expireAccounts ends Read accounts whose access date has passed: they are
-// deactivated, their sessions end, and the audit log names each one. It runs
-// at most every ten minutes, once the schema has the column.
-func (b *backupWorker) expireAccounts() {
-	b.mu.Lock()
-	run := b.ready && time.Since(b.lastExpiry) >= 10*time.Minute
-	if run {
-		b.lastExpiry = time.Now()
-	}
-	b.mu.Unlock()
-	if !run {
-		return
-	}
-	ctx, cancel := context.WithTimeout(b.service, 30*time.Second)
-	defer cancel()
-	c, err := b.connect(ctx, b.db.Database)
-	if err != nil {
-		log.Print("Account expiry could not connect to the database")
-		return
-	}
-	defer c.Close(ctx)
-	err = pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
-		if err := setAuditActor(ctx, tx, "service/system"); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `UPDATE users SET active=false,account_revision=account_revision+1
-			WHERE active AND deleted_at IS NULL AND access_until IS NOT NULL AND access_until<current_date RETURNING name`)
-		if err != nil {
-			return err
-		}
-		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil || len(names) == 0 {
-			return err
-		}
-		if _, err = tx.Exec(ctx, "DELETE FROM sessions WHERE username=ANY($1)", names); err != nil {
-			return err
-		}
-		for _, name := range names {
-			if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES('service/system','Zugriffsende erreicht · Konto deaktiviert',$1)", name); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		log.Print("Account expiry did not complete; it runs again later")
-	}
-}
-
 func (b *backupWorker) tick() {
-	b.expireAccounts()
 	b.retryPendingSwap()
 	b.mu.Lock()
 	err := b.deliverScheduleAudit(b.service)

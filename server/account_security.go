@@ -105,12 +105,44 @@ func (a *app) pruneExpiredSessions(ctx context.Context) error {
 	return err
 }
 
+// expireAccess disables Read accounts whose access date has passed and ends
+// their sessions, with an audit entry each. It runs every minute, so an
+// auditor's access ends shortly after midnight of the day after the date.
+func (a *app) expireAccess(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
+		if err := setAuditActor(ctx, tx, "service/system"); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `UPDATE users SET active=false,account_revision=account_revision+1
+			WHERE active AND deleted_at IS NULL AND access_until IS NOT NULL AND access_until<(now() AT TIME ZONE 'Europe/Vienna')::date RETURNING name`)
+		if err != nil {
+			return err
+		}
+		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(names) == 0 {
+			return err
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM sessions WHERE username=ANY($1)", names); err != nil {
+			return err
+		}
+		for _, name := range names {
+			if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES('service/system','Zugriffsende erreicht · Konto deaktiviert',$1)", name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (a *app) maintainSessions(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
 		if err := a.pruneExpiredSessions(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("expired session cleanup failed (%T)", err)
+		}
+		if err := a.expireAccess(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("access expiry failed (%T)", err)
 		}
 		select {
 		case <-ctx.Done():
