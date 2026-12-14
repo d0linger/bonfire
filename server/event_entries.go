@@ -93,7 +93,7 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
         WHEN $3<>'' AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement:' || $3) THEN 'This wallet has already been settled.'
 		WHEN ($3<>'' OR $4='count') AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement-total') THEN 'The wallets have been settled together.'
 		WHEN $4='period' AND EXISTS(SELECT FROM period_closures WHERE period_id=$2) THEN 'A closing record already exists for this period.'
-		WHEN $4='donation' AND EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger) AND r.period=$5) THEN 'A donation review already exists for this reporting period.'
+		WHEN $4='donation' AND EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2') AND r.period=$5) THEN 'A donation review already exists for this reporting period.'
 		ELSE '' END`, source.Event, current.ID, v.Wallet, current.Kind, donationPeriod(v), moving).Scan(&blocker)
 	if err != nil {
 		return err
@@ -301,8 +301,9 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		}
 		if replacement.Kind == "donation" {
 			var reported bool
-			// A general cashbook's review holds the donations of every workspace.
-			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger) AND r.period=$2)", dest.Event, donationPeriod(current.Data)).Scan(&reported); err != nil {
+			// A general cashbook's review holds the donations of every workspace,
+			// from its format 2 on.
+			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2') AND r.period=$2)", dest.Event, donationPeriod(current.Data)).Scan(&reported); err != nil {
 				return nil, err
 			}
 			if reported {

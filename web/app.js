@@ -1610,7 +1610,9 @@ function openContactMerge(b) {
     "<p>" + esc("Bookings of " + verbatim(duplicate.Data.Label) + " move to the contact you keep; then it is archived.") + "</p>" +
       form(
         "contact-merge",
-        select("keep", "Contact to keep", others.map((r) => [r.ID, verbatim(r.Data.Label)])) + field("reason", "Reason", "text", true),
+        // Nothing is chosen ahead, and same-name contacts show what tells them apart.
+        select("keep", "Contact to keep", [["", "Select a contact"], ...others.map((r) => [r.ID, verbatim([r.Data.Label, r.Data.Address, r.Data.Fields?.distinct].filter(Boolean).join(" · "))])], "", true) +
+          field("reason", "Reason", "text", true),
         "Merge contact",
         button("cancel", "Cancel", true),
       ),
