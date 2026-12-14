@@ -74,11 +74,14 @@ type backupState struct {
 type backupWorker struct {
 	storageDir string
 	// alert, when the operator set one, hears of each failed job.
-	alert   *backupAlert
-	beat    *backupHeartbeat
-	service context.Context
-	jobs    sync.WaitGroup
-	db      *pgx.ConnConfig
+	alert *backupAlert
+	beat  *backupHeartbeat
+	// premigrated: this start has its backup before the migration, so a
+	// retried migration does not take another.
+	premigrated bool
+	service     context.Context
+	jobs        sync.WaitGroup
+	db          *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
 	toolTLS        []string
@@ -861,6 +864,9 @@ func (b *backupWorker) migrationsPending(ctx context.Context) (bool, error) {
 func (b *backupWorker) backupBeforeMigration() error {
 	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
+	if b.premigrated {
+		return nil
+	}
 	pending, err := b.migrationsPending(ctx)
 	if err != nil || !pending {
 		return err
@@ -886,6 +892,7 @@ func (b *backupWorker) backupBeforeMigration() error {
 			if outcome == "failed" {
 				return errors.New("The backup before the migration did not succeed; the migration waits.")
 			}
+			b.premigrated = true
 			return nil
 		}
 		select {

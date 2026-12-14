@@ -64,8 +64,10 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 
 // keepIdentifier gives the contact kept in a merge the duplicate's tax
 // identifier when it has none, so the donor keeps the reference number the tax
-// office knows. Neither contact shows the identifier here, and it is never
-// sent; only accounts that keep the books merge contacts.
+// office knows. Only a duplicate of the same person moves it: both must hold
+// the date of birth the identifier was looked up for. Neither contact shows
+// the identifier here, and it is never sent; only accounts that keep the
+// books merge contacts.
 func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct{ From, To string }
 	if err := read(r, &in); err != nil {
@@ -88,7 +90,8 @@ func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	tag, err := tx.Exec(ctx, `UPDATE directory k SET revision=k.revision+1,
 		data=jsonb_set(k.data,'{Fields}',coalesce(k.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',d.data->'Fields'->>'vbpk'))
-		FROM directory d WHERE k.id=$2 AND d.id=$1 AND coalesce(k.data->'Fields'->>'vbpk','')='' AND coalesce(d.data->'Fields'->>'vbpk','')<>''`, in.From, in.To)
+		FROM directory d WHERE k.id=$2 AND d.id=$1 AND coalesce(k.data->'Fields'->>'vbpk','')='' AND coalesce(d.data->'Fields'->>'vbpk','')<>''
+		AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth'`, in.From, in.To)
 	if err != nil {
 		return nil, err
 	}

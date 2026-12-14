@@ -2869,12 +2869,21 @@ body.auth-screen .auth-card {
   border-bottom: 1px solid var(--line-strong);
 }
 /* A month's figures, shown beside its bars while the pointer is on the
-   month or after a tap; the table for screen readers carries the same. */
+   month or after a tap; the table for screen readers carries the same.
+   Only a pointer that can hover opens them on hover, so a second tap on a
+   phone closes them. */
+@media (hover: hover) {
+  .trend-months li:hover svg {
+    background: color-mix(in srgb, var(--line-strong) 25%, transparent);
+  }
+  .trend-months li:hover .trend-tip {
+    display: block;
+  }
+}
 .trend-months li {
   position: relative;
   cursor: default;
 }
-.trend-months li:hover svg,
 .trend-months li.active svg {
   background: color-mix(in srgb, var(--line-strong) 25%, transparent);
 }
@@ -2901,7 +2910,6 @@ body.auth-screen .auth-card {
   right: 0;
   left: auto;
 }
-.trend-months li:hover .trend-tip,
 .trend-months li.active .trend-tip {
   display: block;
 }

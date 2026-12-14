@@ -114,7 +114,7 @@ func (a *app) expireAccess(ctx context.Context) error {
 			return err
 		}
 		rows, err := tx.Query(ctx, `UPDATE users SET active=false,account_revision=account_revision+1
-			WHERE active AND deleted_at IS NULL AND access_until IS NOT NULL AND access_until<(now() AT TIME ZONE 'Europe/Vienna')::date RETURNING name`)
+			WHERE active AND role='Read' AND deleted_at IS NULL AND access_until IS NOT NULL AND access_until<(now() AT TIME ZONE 'Europe/Vienna')::date RETURNING name`)
 		if err != nil {
 			return err
 		}

@@ -1819,14 +1819,19 @@ function billChoice() {
 function fillFromBill(form) {
   const found = openBills(rows()).find(({ bill }) => bill.ID === form.elements.field_bill.value);
   if (!found) return;
+  // A field the previously chosen invoice filled takes the new one's value;
+  // one the user typed stays.
+  const filled = JSON.parse(form.dataset.billFilled || "{}"), now = {};
   const { bill, open } = found, set = (name, value) => {
     const input = form.elements.namedItem(name);
-    if (input && value && !input.value) input.value = value;
+    if (input && value && (!input.value || input.value === filled[name])) input.value = value;
+    if (input) now[name] = input.value;
   };
   set("Label", bill.Data.Label);
   set("amount", amountInput(open));
   set("Contact", bill.Data.Contact);
   set("Category", bill.Data.Category);
+  form.dataset.billFilled = JSON.stringify(now);
 }
 // The payment of an incoming invoice starts from it: an expense that names it.
 function openBillPayment(trigger) {

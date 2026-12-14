@@ -121,6 +121,10 @@ assert.equal(byKey(second, cara)?.amount, "12.34");
 const twin = randomUUID();
 await send(ledger.ID, op("contact", twin, { ...person("Dora", "1960-07-08"), Fields: { ...person("Dora", "1960-07-08").Fields, distinct: "Entered twice" } }));
 assert.deepEqual(await call("contacts/identifier", { From: bert, To: dora }, 200, {}), { moved: false });
+// Another person, by the date of birth, never takes it.
+const stranger = randomUUID();
+await send(ledger.ID, op("contact", stranger, person("Stranger", "1985-11-12")));
+assert.deepEqual(await call("contacts/identifier", { From: bert, To: stranger }, 200, {}), { moved: false });
 assert.deepEqual(await call("contacts/identifier", { From: dora, To: twin }, 200, {}), { moved: true });
 // The approved export also gives the federation's sheet its data.
 const released = JSON.parse((await command("Datei", { Report: run.report })).datei);
