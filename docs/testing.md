@@ -47,7 +47,7 @@ The interface is written in English and shown in German by default. `web/i18n.js
 
 `tests/i18n.test.mjs` derives every interface text and server message from the sources with `ops/i18n-catalogue.mjs` and fails when one has no German wording. Add the wording to `web/i18n-de.json`, or list a string that is never shown in `ops/i18n-internal.json`. `tests/language.mjs` checks the German default, switching in place, the stored choice and the phone layout, and that no name frame stays in a text or an attribute of the page. The other browser suites import their browsers from `tests/english-browser.mjs`, which pins them to the English source wording.
 
-To find wording that only appears at run time, set `BONFIRE_TEXT_AUDIT` to a file path before a browser run and then run `node ops/i18n-catalogue.mjs --untranslated <file>`. The list also contains names and other data from the test fixtures.
+To find wording that only appears at run time, set `BONFIRE_TEXT_AUDIT` to a file path before a browser run and then run `node ops/i18n-catalogue.mjs --untranslated <file>`. `ops/accept-online.ps1` does this for all its suites and writes the list to `screen-texts-without-german.txt` in its `test-results` folder. The list also contains names and other data from the test fixtures, so it is read, not enforced.
 
 ## Cashbook and event settlement review
 
