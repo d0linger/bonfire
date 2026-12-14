@@ -253,8 +253,15 @@ function openReasonEditor(trigger, title, subject, saveReason) {
     });
   });
 }
+// duplicateConfirmed: the booking whose duplicate warning was answered by
+// saving again, kept while its entry is suspended by an ended sign-in, so
+// the resumed entry does not ask twice.
+let duplicateConfirmed = "";
 function closeEditor() {
-  if (!suspendedRecord) dropDraft();
+  if (!suspendedRecord) {
+    dropDraft();
+    duplicateConfirmed = "";
+  }
   if (!entryDialog.open) return;
   entryDialog.close();
   entryDialog.classList.remove("detail-drawer", "print-report");
@@ -713,6 +720,7 @@ async function endSession() {
   // A sign-out leaves no booking of this account in the tab for the next person.
   suspendedRecord = null;
   dropDraft();
+  duplicateConfirmed = "";
   dropSharedReceipt();
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
@@ -8600,7 +8608,8 @@ async function submit(f) {
     if (!edit && duplicateKinds.has(kind)) {
       const twin = likelyDuplicates(rows(), { Kind: kind, Data: d })[0];
       const key = JSON.stringify([kind, d.Amount, d.Date, d.Label, d.Contact || ""]);
-      if (twin && f.dataset.duplicateAsked !== key) {
+      if (twin && f.dataset.duplicateAsked === key) duplicateConfirmed = key;
+      if (twin && f.dataset.duplicateAsked !== key && duplicateConfirmed !== key) {
         f.dataset.duplicateAsked = key;
         throw Error(
           "This looks like a booking already recorded: “" + verbatim(twin.Data.Label) + "” on " + dat(twin.Data.Date) +
