@@ -89,6 +89,9 @@ const review = async () => {
   return { report, step };
 };
 let run = await review();
+// The run holds the event's donation too: it can no longer be removed there.
+assert.match(await call("events/entries", { Event: event.ID, Target: gifts[3].target, Revision: 1, Action: "remove", Destination: "",
+  Reason: "Invented removal", Request: randomUUID() }, 409), /donation review already exists/);
 await call("donation-reports", { Action: "FinanzOnline", Period: String(new Date().getFullYear()), Report: run.report }, 422, donor);
 const first = await command("FinanzOnline", { Report: run.report });
 assert.match(first.datei, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<SonderausgabenUebermittlung xmlns="https:\/\/finanzonline.bmf.gv.at\/fon\/ws\/uebermittlungSonderausgaben">/);

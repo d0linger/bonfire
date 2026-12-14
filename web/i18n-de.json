@@ -122,6 +122,7 @@
   "There is no other contact to keep.": "Es gibt keinen anderen Kontakt, der bleiben könnte.",
   "This expense pays an incoming invoice of this workspace. Remove the invoice from it first.": "Diese Ausgabe bezahlt eine Eingangsrechnung dieses Arbeitsbereichs. Entfernen Sie zuerst die Rechnung aus der Ausgabe.",
   "This export was approved before the files for the tax office existed. Approve a new review run.": "Dieser Export wurde freigegeben, bevor es die Dateien für das Finanzamt gab. Geben Sie einen neuen Prüflauf frei.",
+  "This invoice has been paid beyond the new amount. Correct its payments first.": "Diese Rechnung ist über den neuen Betrag hinaus bezahlt. Zuerst ihre Zahlungen korrigieren.",
   "This is not a protocol of FinanzOnline for donation data.": "Das ist kein Protokoll von FinanzOnline zu Spendendaten.",
   "This is not a result file of the register lookup.": "Das ist keine Ergebnisdatei der Registerabfrage.",
   "This is the protocol of a test transmission; it changes nothing the tax office holds.": "Das ist das Protokoll einer Testübermittlung; es ändert nichts an den Daten beim Finanzamt.",

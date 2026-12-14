@@ -410,7 +410,10 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			return false, err
 		}
 		if paid > *v.Amount {
-			return false, nil
+			if !d.Online {
+				return false, nil
+			}
+			return false, problem{409, "This invoice has been paid beyond the new amount. Correct its payments first."}
 		}
 	}
 	if bill := v.Fields["bill"]; bill != "" {

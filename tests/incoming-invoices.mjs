@@ -73,6 +73,10 @@ await remove((await call("online?event=" + ledger.ID, {})).entries.find((r) => r
 assert.ok(!(await call("online?event=" + ledger.ID, {})).entries.some((r) => r.ID === mistaken));
 const payment = entries.find((r) => r.Kind === "expense" && r.Data.Fields?.bill === late);
 assert.equal(payment.Data.Amount, 30000);
+// It cannot shrink below what is paid of it, and says why.
+const paidBill = entries.find((r) => r.ID === late);
+assert.match(await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "bill", Target: late, Base: paidBill.Revision,
+  Data: { ...paidBill.Data, Amount: 100, Note: "Invented correction" } }] }, 409), /paid beyond the new amount/);
 assert.equal(payment.Data.Contact, supplier);
 assert.equal(payment.Data.Category, "Equipment");
 console.log("PASS an incoming invoice waits for its payment and shows when it is due");
