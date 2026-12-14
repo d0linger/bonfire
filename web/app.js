@@ -51,7 +51,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel } from "./domain.js";
+import { byName, denominationNeeds, financialLabel, sameWords } from "./domain.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
@@ -2639,6 +2639,8 @@ function records() {
       );
     }
   }
+  // Last year's sponsors are filled in once the server has answered.
+  if (page === "Sponsoring" && keepsBooks(s.role) && !s.closed && !s.event.General) detail += '<section id="renewals" hidden></section>';
   if (page === "Perioden") {
     detail =
       form(
@@ -6719,6 +6721,55 @@ async function fillEventResults() {
 // Last year's event beside the event's statement on the closing page: asked
 // for once each time the page is opened, and kept for the sign-in that asked,
 // since another account may not be allowed to see it.
+// Last year's sponsorship receivables, for the Sponsoring page of an event
+// that has a last year's event. Asked once per visit and kept per sign-in.
+let renewals = null;
+async function fillRenewals() {
+  const host = article.querySelector("#renewals");
+  if (!host) return;
+  const event = s.event.ID, who = onlineUser;
+  if (renewals?.event !== event || renewals.who !== who) {
+    renewals = { event, who, out: null };
+    try {
+      renewals.out = await api("events/renewals?event=" + encodeURIComponent(event));
+    } catch {
+      renewals = null;
+      return;
+    }
+  }
+  const out = renewals?.out;
+  const target = article.querySelector("#renewals");
+  if (!out?.sponsors?.length || !target || s?.event.ID !== event) return;
+  target.outerHTML = renewalPanel(out);
+}
+function renewalPanel(out) {
+  const current = rows().filter((r) => r.Kind === "sponsorship" && !r.Data.Retired);
+  const renewed = (sponsor) =>
+    current.some((r) => (sponsor.Contact ? r.Data.Contact === sponsor.Contact : sameWords(r.Data.Label) === sameWords(sponsor.Label)));
+  const open = out.sponsors.filter((sponsor) => !renewed(sponsor)).length;
+  return (
+    '<section id="renewals"><h2>Last year\'s sponsors</h2><p class="muted">' +
+    esc("From " + verbatim(out.event) + ": " + open + " of " + out.sponsors.length + " not renewed yet.") +
+    '</p><div class="list"><table><thead><tr><th scope="col">Sponsor</th><th scope="col">Receivable</th><th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    out.sponsors
+      .map(
+        (sponsor, i) =>
+          "<tr><td>" +
+          (sponsor.ContactLabel ? own(sponsor.ContactLabel) : "—") +
+          "</td><td>" +
+          own(sponsor.Label) +
+          '</td><td class="num">' +
+          eur(sponsor.Amount) +
+          "</td><td>" +
+          (renewed(sponsor)
+            ? '<span class="st">Renewed</span>'
+            : '<button type="button" class="secondary" data-repeat-booking="renewal:' + i + '" aria-haspopup="dialog">Create receivable</button>') +
+          "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table></div></section>"
+  );
+}
 let previousStatement = null, previousAsked = 0;
 async function fillPreviousEvent() {
   if (page !== "Perioden" || !s || s.event.General || offlineEnabled) {
@@ -7038,6 +7089,7 @@ function show() {
       ?.insertAdjacentHTML("beforeend", closingControls());
   fillEventResults();
   fillPreviousEvent();
+  void fillRenewals();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
@@ -7148,6 +7200,13 @@ function fillRecord(f, from = edit) {
   if (from.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
     f.querySelector("details.record-extra")?.setAttribute("open", "");
   if (f.querySelector("#count-total")) updateCount(f);
+}
+// A new sponsorship receivable as last year's was: sponsor, text, amount and
+// type. Its key is "renewal:" and its place in last year's list.
+function renewalSource(key) {
+  const sponsor = key.startsWith("renewal:") && renewals?.out?.sponsors?.[Number(key.slice(8))];
+  if (!sponsor) throw Error("This entry is no longer available.");
+  return { Kind: "sponsorship", Data: { Label: sponsor.Label, Amount: sponsor.Amount, Contact: sponsor.Contact, Fields: sponsor.ClaimType ? { claimType: sponsor.ClaimType } : {} } };
 }
 // A booking used as a new one: its text, amount, method, category, contact,
 // account and positions, under the date the new form suggests, without its
@@ -9117,7 +9176,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.repeatBooking) {
-      const source = rows().find((r) => r.ID === b.dataset.repeatBooking);
+      const source = rows().find((r) => r.ID === b.dataset.repeatBooking) || renewalSource(b.dataset.repeatBooking);
       // Focus goes back to the booking in the list, as the details close.
       if (source) openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(source.ID) + '"]') || b, null, source);
       return;

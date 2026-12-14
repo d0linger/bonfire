@@ -322,8 +322,10 @@ export function availableNumbers(s) {
 // amount within three days, with the same description or the same contact.
 // Entering a pile of receipts makes the same one twice easy to type.
 /** @param {Row[]} rows @param {{ Kind: string, Data: Record<string, any> }} candidate @returns {Row[]} */
+// A text as it is compared: lower case, with single spaces.
+export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
 export function likelyDuplicates(rows, candidate, days = 3) {
-  const words = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
+  const words = sameWords;
   const day = (d) => Date.parse(String(d) + "T00:00:00Z");
   const { Data: c } = candidate;
   if (c.Amount == null || !Number.isFinite(day(c.Date))) return [];
