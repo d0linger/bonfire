@@ -324,6 +324,17 @@ function storeDraft(draft) {
   try {
     sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, baseline: draft.baseline ? [...draft.baseline] : null, values: [...draft.values] }));
   } catch {
+    // A large file can fill the storage: the attempt is then kept without
+    // it, which still lets the server say whether the save arrived.
+    if (draft.attempt) {
+      const attempt = { ...draft.attempt, Trimmed: true, Ops: draft.attempt.Ops.map((o) => (o.Data?.File ? { ...o, Data: { ...o.Data, File: "" } } : o)) };
+      try {
+        sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, attempt, baseline: draft.baseline ? [...draft.baseline] : null, values: [...draft.values] }));
+        return;
+      } catch {
+        // Not even that fits: handled below.
+      }
+    }
     // A full or blocked storage keeps the draft in this page only, and an
     // older stored one is not offered later in its place.
     dropDraft();
@@ -3785,6 +3796,15 @@ async function checkRecordSave(retry = false) {
     const receipt = await api(path, { CheckOperation: body.Ops[0].ID });
     if (receipt.applied !== true) {
       if (receipt.applied !== false) throw Error("The server could not verify this entry.");
+      if (body.Trimmed) {
+        // The file did not fit the tab's storage: the entry is saved anew with it.
+        unconfirmedWrites.delete(event);
+        recordAttempt = null;
+        lockRecordForm(entryDialog.querySelector("#record"), false);
+        entryDialog.querySelector(".entry-error").textContent =
+          "The server has not received this entry. Choose its file again and save it.";
+        return;
+      }
       const alert = entryDialog.querySelector(".entry-error");
       lockRecordForm(entryDialog.querySelector("#record"), true);
       alert.innerHTML = "The server has no confirmation for this submission. Retry the original entry once using the same reference." +

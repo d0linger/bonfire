@@ -117,6 +117,7 @@
   "The protocol of another file of this review run has been read already. Transmit one file per run.": "Das Protokoll einer anderen Datei dieses Prüflaufs wurde bereits eingelesen. Übermitteln Sie je Prüflauf eine Datei.",
   "The protocol of this file has been read already.": "Das Protokoll dieser Datei wurde bereits eingelesen.",
   "The result holds no encrypted identifier for tax (BMF+SA).": "Das Ergebnis enthält kein verschlüsseltes Kennzeichen für Steuern (BMF+SA).",
+  "The server has not received this entry. Choose its file again and save it.": "Der Server hat diesen Eintrag nicht erhalten. Die Datei erneut auswählen und speichern.",
   "The shared receipt could not be kept on this device. Share it again.": "Der geteilte Beleg konnte auf diesem Gerät nicht gespeichert werden. Teilen Sie ihn noch einmal.",
   "The shared receipt is in a new supporting document: choose the booking it belongs to and save.": "Der geteilte Beleg liegt in einem neuen Beleg-Eintrag: die zugehörige Buchung wählen und speichern.",
   "The tax number in the organization profile must have 9 digits, or stay empty.": "Die Steuernummer im Organisationsprofil muss 9 Ziffern haben oder leer bleiben.",

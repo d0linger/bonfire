@@ -219,7 +219,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, err
 		}
 	}
-	if d.Closed && q.Action != "Datei" && q.Action != "FinanzOnline" {
+	// A closed cashbook still records what happened to a file it released:
+	// its transmission and the tax office's confirmation change no data.
+	if d.Closed && q.Action != "Datei" && q.Action != "FinanzOnline" && q.Action != "Übermittelt" && q.Action != "Bestätigt" {
 		return nil, problem{409, "This workspace is closed."}
 	}
 	var raw []byte

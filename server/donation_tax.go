@@ -193,11 +193,13 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// A contact reported with an identifier whose identifier is gone now,
 	// after a change of name or date of birth, would be cancelled or lowered
 	// by this file: its new lookup comes first. Merged contacts that shared
-	// one identifier are each checked.
+	// one identifier are each checked, in every transmitted run of the year,
+	// since a rejected cancellation leaves a donor the last run left out.
 	if len(missing) > 0 && lastTransmitted != "" {
 		var waiting bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM jsonb_array_elements(convert_from((SELECT payload FROM donation_reports WHERE id=$1::uuid),'UTF8')::jsonb->'Spenden') l
-			WHERE coalesce(l->'Person'->>'VBPK','')<>'' AND l->>'Kontakt'=ANY($2))`, lastTransmitted, slices.Collect(maps.Keys(missing))).Scan(&waiting)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l
+			WHERE r.period=$1 AND r.id<>$2::uuid AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
+			AND coalesce(l->'Person'->>'VBPK','')<>'' AND l->>'Kontakt'=ANY($3))`, q.Period, q.Report, slices.Collect(maps.Keys(missing))).Scan(&waiting)
 		if err != nil {
 			return nil, err
 		}
@@ -424,7 +426,7 @@ func donorReference(ctx context.Context, tx pgx.Tx, period, vbpk string) (string
 		return ref, err
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO donation_refs(period,donor,refnr)
-		SELECT $1,$2,$1||'-'||lpad((count(*)+1)::text,5,'0') FROM donation_refs WHERE period=$1 RETURNING refnr`, period, donor).Scan(&ref)
+		SELECT $1,$2,$1||'-'||lpad((count(*)+1)::text,greatest(5,length((count(*)+1)::text)),'0') FROM donation_refs WHERE period=$1 RETURNING refnr`, period, donor).Scan(&ref)
 	return ref, err
 }
 

@@ -36,6 +36,14 @@ func TestReadAccessEnds(t *testing.T) {
 
 	// The date passes: the account and its sessions end, with an audit entry.
 	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(secret()), auditor)
+	// On its last day the account still works.
+	f.value("UPDATE users SET access_until=$2::date WHERE name=$1 RETURNING name", auditor, today)
+	if err := a.expireAccess(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.value("SELECT concat_ws(' ',active,(SELECT count(*) FROM sessions WHERE username=u.name)) FROM users u WHERE name=$1", auditor); got != "t 1" {
+		t.Fatalf("an account ended on its last day: %s", got)
+	}
 	f.value("UPDATE users SET access_until=$2::date WHERE name=$1 RETURNING name", auditor, yesterday)
 	if err := a.expireAccess(t.Context()); err != nil {
 		t.Fatal(err)
