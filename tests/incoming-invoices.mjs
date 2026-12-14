@@ -10,14 +10,11 @@ import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
-// The fiscal year holds today, so that one invoice is overdue and one is not.
-const now = new Date().toISOString().slice(0, 10), Y = now.slice(0, 4);
-let year = (await call("years")).find((y) => y.Starts <= now && now <= y.Ends);
-if (!year) {
-  const [free] = await unusedYears(call, Number(Y), Number(Y) + 1, 1).catch(() => [null]);
-  assert.ok(free, "a fiscal year holding today is needed");
-  year = await call("years", { Name: "Bills " + Y + " " + tag, Starts: Y + "-01-01", Ends: Y + "-12-31" });
-}
+// A fiscal year of its own, open whatever other suites closed: the overview
+// judges invoices overdue by today, whichever year it shows.
+const Y = new Date().getUTCFullYear();
+const [free] = await unusedYears(call, Y + 20, Y + 80, 1);
+const year = await call("years", { Name: "Bills " + free + " " + tag, Starts: free + "-01-01", Ends: free + "-12-31" });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
 const supplier = randomUUID(), supplierName = "Synthetic Hose Supply " + tag;
 const late = randomUUID(), later = randomUUID();
