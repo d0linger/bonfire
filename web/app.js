@@ -1669,6 +1669,126 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-assembly-report]");
   if (b) action(() => openAssemblyReport(b));
 });
+// The general cashbook's plan for the fiscal year beside what has been
+// booked, per category: for accounts that keep the books, on the overview.
+let budgetShown = null;
+async function fillBudget() {
+  const host = article.querySelector("#budget");
+  if (!host || !keepsBooks(s.role) || offlineEnabled) return;
+  const year = selectedYear, event = s.event.ID;
+  let plan;
+  try {
+    plan = await api("years/budget?year=" + encodeURIComponent(year));
+  } catch {
+    return;
+  }
+  const target = article.querySelector("#budget");
+  if (!target || selectedYear !== year || s?.event.ID !== event) return;
+  budgetShown = plan;
+  target.outerHTML = budgetPanel(plan, yearFigures(rows()));
+}
+function budgetPanel(plan, actual) {
+  const writable = !s.closed && !s.yearClosed;
+  const edit = writable ? '<button type="button" class="secondary" data-budget-edit aria-haspopup="dialog">' + (plan.Revision ? "Edit plan" : "Plan the year") + "</button>" : "";
+  const planned = Object.keys(plan.Income).length + Object.keys(plan.Expenses).length;
+  if (!planned)
+    return '<section id="budget"><h2>Plan and actual</h2><p class="muted">No plan for this fiscal year yet. A plan per category shows here beside the bookings.</p>' + edit + "</section>";
+  const side = (title, planKey, actualKey, outflow) => {
+    const names = [...new Set([...Object.keys(plan[planKey]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
+    return (
+      "<h3>" + title + '</h3><div class="list"><table class="budget"><thead><tr><th scope="col">Category</th><th scope="col" class="num">Plan</th><th scope="col" class="num">Actual</th><th scope="col" class="num">' +
+      (outflow ? "Left" : "Still expected") + '</th><th scope="col" aria-label="Share of plan"></th></tr></thead><tbody>' +
+      names
+        .map((name) => {
+          const p = plan[planKey][name] || 0, a = actual[actualKey].get(name) || 0;
+          const over = outflow && a > p;
+          const share = p ? Math.min(100, Math.round((Math.max(a, 0) / p) * 100)) : a ? 100 : 0;
+          return (
+            "<tr" + (over ? ' class="over-plan"' : "") + '><th scope="row">' + (name ? own(name) : "Without category") + '</th><td class="num">' + (p ? eur(p) : "—") +
+            '</td><td class="num">' + eur(a) + '</td><td class="num">' + eur(p - a) + (over ? ' <span class="st warn">Over plan</span>' : "") +
+            '</td><td><svg class="budget-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="budget-track" x="0" y="0" width="100" height="8"></rect><rect class="budget-used" x="0" y="0" width="' + share + '" height="8"></rect></svg></td></tr>'
+          );
+        })
+        .join("") +
+      "</tbody></table></div>"
+    );
+  };
+  return '<section id="budget"><h2>Plan and actual</h2>' + side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true) + edit + "</section>";
+}
+// The plan's editor: one line per category on each side, with room for new
+// ones, optionally filled with last year's actual figures.
+function openBudgetEditor(trigger) {
+  const plan = budgetShown;
+  if (!plan) throw Error("Refresh the workspace.");
+  const actual = yearFigures(rows());
+  const lines = (key, actualKey) => {
+    const names = [...new Set([...Object.keys(plan[key]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
+    return [...names, "", "", ""]
+      .map((name, i) =>
+        '<div class="budget-line"><input name="' + key + "-name-" + i + '" aria-label="Category" placeholder="Category" value="' + esc(name) + '"><input name="' + key + "-amount-" + i +
+        '" inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
+      .join("");
+  };
+  openEditor(
+    trigger,
+    "Plan for " + verbatim(fiscalYear()?.Name || ""),
+    '<form id="budget-plan"><h3>Income</h3>' + lines("Income", "income") + "<h3>Expenses</h3>" + lines("Expenses", "expenses") +
+      '<div class="actions"><button type="submit">Save plan</button><button type="button" class="secondary" data-budget-fill>Fill in last year\'s actual figures</button>' + button("cancel", "Cancel", true) + "</div></form>",
+  );
+  const f = entryDialog.querySelector("#budget-plan");
+  f.querySelector("[data-budget-fill]").addEventListener("click", () => action(() => fillBudgetFromLastYear(f)));
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const read = (key) => {
+        const out = {};
+        for (const input of f.querySelectorAll('[name^="' + key + '-name-"]')) {
+          const amount = f.elements[input.name.replace("-name-", "-amount-")].value.trim();
+          if (!amount) continue;
+          const value = cents(amount);
+          if (!Number.isSafeInteger(value) || value < 0) throw Error("Enter each planned amount as a category of up to 100 characters and a valid amount.");
+          out[input.value.trim()] = (out[input.value.trim()] || 0) + value;
+        }
+        return out;
+      };
+      await api("years/budget", { Year: plan.Year, Revision: plan.Revision, Income: read("Income"), Expenses: read("Expenses") });
+      closeEditor();
+      show();
+      confirmDone("The plan is saved.");
+    });
+  });
+}
+// Last year's actual figures per category, as amounts of the plan.
+async function fillBudgetFromLastYear(f) {
+  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
+  const last = ordered[ordered.findIndex((y) => y.ID === selectedYear) + 1];
+  if (!last) throw Error("There is no fiscal year before this one.");
+  const ledger = (await api("events?year=" + encodeURIComponent(last.ID))).find((e) => e.General);
+  if (!ledger) throw Error("There is no fiscal year before this one.");
+  const figures = yearFigures(visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] })));
+  for (const [key, actualKey] of [["Income", "income"], ["Expenses", "expenses"]]) {
+    const inputs = [...f.querySelectorAll('[name^="' + key + '-name-"]')];
+    for (const [name, value] of figures[actualKey]) {
+      if (value <= 0) continue;
+      let input = inputs.find((i) => i.value.trim() === name) || inputs.find((i) => !i.value.trim() && !f.elements[i.name.replace("-name-", "-amount-")].value);
+      if (!input) {
+        const last = inputs.at(-1).closest(".budget-line"), copy = last.cloneNode(true), n = inputs.length;
+        copy.querySelectorAll("input").forEach((i) => ((i.name = i.name.replace(/-\d+$/, "-" + n)), (i.value = "")));
+        last.after(copy);
+        input = copy.querySelector("input");
+        inputs.push(input);
+      }
+      input.value = name;
+      f.elements[input.name.replace("-name-", "-amount-")].value = amountInput(value);
+    }
+  }
+}
+// The plan's buttons sit outside the main click handler's list.
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.("[data-budget-edit]");
+  if (b) action(async () => openBudgetEditor(b));
+});
 let conflictFiles;
 function incidentPanel() {
   const devices = s.devices || [];
@@ -7241,6 +7361,7 @@ function show() {
   fillEventResults();
   fillPreviousEvent();
   void fillRenewals();
+  void fillBudget();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();

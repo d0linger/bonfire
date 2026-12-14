@@ -477,6 +477,8 @@ function eventsAlone(events) {
   return '<section class="trend trend-alone" aria-labelledby="trend-events"' + (list ? "" : " hidden") + '><div class="trend-results">' + list + "</div></section>";
 }
 // Without events, as for a reporting period, the panel has no event results.
+// The year's plan beside the actual figures, filled in once the server has answered.
+const budgetSlot = '<section id="budget" hidden></section>';
 function trendPanel(rows, from, to, events) {
   const months = monthCount(from, to) > trendMonths ? [] : monthlySummary(rows, from, to);
   if (months.length > trendMonths || !months.some((m) => m.receipts || m.paid)) return eventsAlone(events);
@@ -1003,7 +1005,7 @@ export function overview(
     (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.
     (!eventMode && e.General && !sheet
-      ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events)
+      ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events) + (period ? "" : budgetSlot)
       : "") +
     (sheet
       ? ""
