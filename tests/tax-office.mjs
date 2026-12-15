@@ -134,16 +134,9 @@ const protocol = (ref, info, refs = [], mode = "P") =>
 // run has been read.
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422), /with this file/);
 await run.step("Übermittelt", { MessageRef: first.MessageRefId });
-await run.step("Korrektur");
-
-// After the transmission: Bert's total changes, Dora's gift moves to another
-// year, Cara gets her identifier. Anna's unchanged total is not sent again.
-await send(ledger.ID, { ...donation({ ...gifts[2], Amount: 4000 }, { Note: "Invented correction" }), Base: 1 },
-  { ...donation(gifts[4], { Note: "Invented correction", Fields: { reporting: String(Number(period) - 1) } }), Base: 1 });
-await command("vbPK", { Keys: [line(cara)] });
-run = await review();
-// The correction waits for the protocol of the file that was uploaded.
-await command("FinanzOnline", { Report: run.report }, 422);
+// The run is confirmed or corrected once the protocol of the file uploaded
+// has been read: until then its transmission can still name another file.
+assert.match(await run.step("Korrektur", {}, 422), /protocol/);
 await command("Protokoll", { File: "<not-a-protocol/>" }, 422);
 await command("Protokoll", { File: protocol("0".repeat(32), "OK") }, 422);
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK", [], "T") }, 422);
@@ -154,10 +147,20 @@ assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TW
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "OK", [refs[anna]]) }, 422), /names rejected/);
 // Only FinanzOnline's answer is read, not another document with its fields.
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK").replaceAll("SonderausgabenResponse", "Invented") }, 422);
+// A protocol is read in the workspace whose run built the file.
+assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }, 422, { ...donor, "X-Bonfire-Event": event.ID }), /No file built here/);
 assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422);
 // The other file of that run was not transmitted: its protocol is refused.
 await command("Protokoll", { File: protocol(again.MessageRefId, "NOK") }, 422);
+await run.step("Korrektur");
+
+// After the transmission: Bert's total changes, Dora's gift moves to another
+// year, Cara gets her identifier. Anna's unchanged total is not sent again.
+await send(ledger.ID, { ...donation({ ...gifts[2], Amount: 4000 }, { Note: "Invented correction" }), Base: 1 },
+  { ...donation(gifts[4], { Note: "Invented correction", Fields: { reporting: String(Number(period) - 1) } }), Base: 1 });
+await command("vbPK", { Keys: [line(cara)] });
+run = await review();
 const second = records((await command("FinanzOnline", { Report: run.report })).datei);
 const ofRef = (contact) => second.find((r) => r.ref === refs[contact]);
 assert.deepEqual(ofRef(anna), { type: "E", ref: refs[anna], amount: "100.00", vbpk: keys[anna] });
@@ -323,4 +326,10 @@ await send(other.ID, op("donation", gifts[0].target, { Label: "Gift " + tag, Amo
 const reused = await review();
 const reusedFile = await command("FinanzOnline", { Report: reused.report });
 assert.ok(!records(reusedFile.datei).some((r) => r.ref === refs[anna] && r.type === "S"));
+// A year reported with the federation sheet stays with it: a file from here
+// would report every donor a second time.
+await reused.step("Übermittelt");
+await reused.step("Korrektur");
+const later = await review();
+assert.match(await command("FinanzOnline", { Report: later.report }, 422), /federation sheet/);
 console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");

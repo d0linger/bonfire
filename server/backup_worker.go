@@ -896,7 +896,9 @@ func (b *backupWorker) migrationsPending(ctx context.Context) (bool, int, error)
 // statement names the schema reached, so it covers that one update and no
 // later one.
 func externalBackupFor(get func(string) string, target int) bool {
-	return target > 0 && strings.TrimSpace(get("BONFIRE_EXTERNAL_BACKUP_SCHEMA")) == strconv.Itoa(target)
+	// Read as a number, as the start check reads it: 062 names schema 62.
+	named, err := strconv.Atoi(strings.TrimSpace(get("BONFIRE_EXTERNAL_BACKUP_SCHEMA")))
+	return target > 0 && err == nil && named == target
 }
 
 const backupWrittenPruneFailed = "The backup was written, but older backups could not be removed."
@@ -913,6 +915,9 @@ func (b *backupWorker) backupBeforeMigration() error {
 	cancel()
 	if err != nil || !pending {
 		return err
+	}
+	if raw := strings.TrimSpace(os.Getenv("BONFIRE_EXTERNAL_BACKUP_SCHEMA")); raw != "" && !externalBackupFor(os.Getenv, target) {
+		log.Printf("BONFIRE_EXTERNAL_BACKUP_SCHEMA names another schema than %d, the one this update migrates to; the worker backs up the database itself.", target)
 	}
 	if externalBackupFor(os.Getenv, target) {
 		log.Printf("BONFIRE_EXTERNAL_BACKUP_SCHEMA confirms a backup made outside the worker; the database is migrated to schema %d without one of its own.", target)

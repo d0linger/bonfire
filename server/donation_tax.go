@@ -207,6 +207,19 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if twice := sameDonorTwice(snapshot.Spenden); twice {
 		return nil, fail("Two contacts hold the same donor, by name and date of birth, with different identifiers. Merge them on the Contacts page, then start a correction run.")
 	}
+	// A year reported through the federation's sheet, or another way, stays
+	// with it: the tax office holds those records under the federation's
+	// references, which a file from here can neither change nor cancel, so
+	// it would report every donor a second time.
+	var elsewhere bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r WHERE r.period=$1
+		AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt') AND `+sentFileOf("r.id")+` IS NULL)`,
+		q.Period).Scan(&elsewhere); err != nil {
+		return nil, err
+	}
+	if elsewhere {
+		return nil, fail("This year was reported with the federation sheet. Correct it with the federation sheet (Excel) too.")
+	}
 	sent, _, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
 		return nil, err
@@ -456,8 +469,12 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	}
 	var base, state, sentFile []byte
 	var read bool
-	err := tx.QueryRow(ctx, `SELECT base,state,file,protocol_at IS NOT NULL FROM donation_transmissions WHERE message_ref=$1 FOR UPDATE`,
-		protocol.Spec.MessageRefID).Scan(&base, &state, &sentFile, &read)
+	// Only a file of this workspace's runs: its steps are recorded under the
+	// same workspace lock, so a transmission recorded meanwhile with another
+	// file waits for this import, or this import for it.
+	err := tx.QueryRow(ctx, `SELECT t.base,t.state,t.file,t.protocol_at IS NOT NULL FROM donation_transmissions t
+		JOIN donation_reports r ON r.id=t.report WHERE t.message_ref=$1 AND r.event=$2 FOR UPDATE OF t`,
+		protocol.Spec.MessageRefID, d.Event).Scan(&base, &state, &sentFile, &read)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fail("No file built here has this MessageRefId.")
 	}

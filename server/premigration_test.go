@@ -55,6 +55,9 @@ func TestExternalBackupNamesItsSchema(t *testing.T) {
 	if !externalBackupFor(get, 62) {
 		t.Error("the named schema is not covered")
 	}
+	if !externalBackupFor(alertSettings(map[string]string{"BONFIRE_EXTERNAL_BACKUP_SCHEMA": "062"}), 62) {
+		t.Error("a leading zero is not read as the number")
+	}
 	if externalBackupFor(get, 63) || externalBackupFor(alertSettings(nil), 62) || externalBackupFor(alertSettings(nil), 0) {
 		t.Error("another schema, or none named, is covered")
 	}

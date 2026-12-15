@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
 	"regexp"
@@ -37,10 +39,20 @@ func TestTaxRecordsCompareWithWhatWasSent(t *testing.T) {
 
 // The file follows the schema's order and patterns (UebermittlungSonderausgaben_2).
 func TestTaxFileFollowsTheSchema(t *testing.T) {
+	// Two valid identifiers, one holding "/" and "+", as real ones may.
+	keys := map[string]string{
+		"2025-00001": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xff}, 128)),
+		"2025-00002": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xfb, 0xef, 0xbe}, 43)[:128]),
+	}
+	for ref, key := range keys {
+		if !validVBPK(key) {
+			t.Fatalf("invented identifier of %s is not valid: %s", ref, key)
+		}
+	}
 	file := taxFile{Info: &taxInfo{"123456789", "123456789"},
 		Spec: taxSpec{"0123456789abcdef0123456789abcdef", "2026-02-01T10:00:00", "FF", "2025"},
 		Records: taxRecords(map[string]int64{"2025-00001": 99999999, "2025-00002": 1, "2025-00004": 5000}, map[string]int64{"2025-00003": 1, "2025-00004": 4000},
-			map[string]string{"2025-00001": inventedKey('x'), "2025-00002": inventedKey('/')})}
+			keys)}
 	body, err := xml.MarshalIndent(file, "", " ")
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +102,10 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 		wants := map[string][2]bool{"E": {true, true}, "A": {true, false}, "S": {false, false}}[r.Type]
 		if r.RefNr == "" || (r.Betrag != nil) != wants[0] || (r.VBPK != nil) != wants[1] {
 			t.Fatalf("record %s %s holds the wrong fields:\n%s", r.Type, r.RefNr, text)
+		}
+		// A first transmission carries its donor's identifier as read in.
+		if r.Type == "E" && *r.VBPK != keys[r.RefNr] {
+			t.Fatalf("record %s carries %q, not its identifier %q", r.RefNr, *r.VBPK, keys[r.RefNr])
 		}
 	}
 	// Line breaks inside, which a lenient decoder skips, make no identifier.

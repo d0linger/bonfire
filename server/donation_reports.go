@@ -341,6 +341,20 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, err
 		}
 	}
+	// A run transmitted with a file is confirmed or corrected once that
+	// file's protocol has been read. Until then the transmission can still be
+	// recorded with the file really uploaded; afterwards it could not, and no
+	// protocol would ever settle what the tax office holds.
+	if q.Action == "Bestätigt" || q.Action == "Korrektur" {
+		var unread bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_transmissions t WHERE t.message_ref=`+sentFileOf("$1::uuid")+` AND t.protocol_at IS NULL)`,
+			q.Report).Scan(&unread); err != nil {
+			return nil, err
+		}
+		if unread {
+			return nil, fail("Read FinanzOnline's protocol of the file uploaded first, or record the transmission with the file really uploaded.")
+		}
+	}
 	// Stamped after the period's lock, so the times of steps and files
 	// follow the order in which they really happened.
 	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence,at,message_ref) VALUES($1,$2,$3,$4,$5,clock_timestamp(),NULLIF($6,''))",
