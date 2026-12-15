@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,6 +21,9 @@ type donationCommand struct {
 	Keys []donorKey
 	// File: FinanzOnline's protocol, for the action "Protokoll".
 	File string
+	// MessageRef: for the action "Übermittelt", the file uploaded to
+	// FinanzOnline; empty when the run went another way.
+	MessageRef string
 }
 
 // The person a donation names. Postal code and town are optional on the
@@ -153,7 +157,8 @@ func donationStepAllowed(from, to string) bool {
 	case "Exportiert":
 		return from == "Geprüft"
 	case "Übermittelt":
-		return from == "Exportiert"
+		// Recorded again, it names the file really uploaded.
+		return from == "Exportiert" || from == "Übermittelt"
 	case "Bestätigt":
 		return from == "Übermittelt"
 	case "Korrektur":
@@ -203,8 +208,17 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, fail("Enter a reporting period.")
 	}
 	if q.Action == "Verlauf" {
-		rows, err := tx.Query(ctx, `SELECT r.id::text,r.previous::text,r.digest,s.status,s.actor,s.evidence,s.at::text FROM donation_reports r
+		rows, err := tx.Query(ctx, `SELECT r.id::text,r.previous::text,r.digest,s.status,s.actor,s.evidence,s.at::text,coalesce(s.message_ref,'') AS file FROM donation_reports r
   JOIN donation_report_steps s ON s.report=r.id WHERE r.event=$1 AND r.period=$2 ORDER BY s.seq`, d.Event, q.Period)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowToMap)
+	}
+	if q.Action == "Dateien" {
+		// The files built for FinanzOnline, for recording which one was uploaded.
+		rows, err := tx.Query(ctx, `SELECT t.message_ref AS ref,t.report::text AS report,t.created_at::text AS at,t.protocol_at IS NOT NULL AS read
+  FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report WHERE r.event=$1 AND r.period=$2 ORDER BY t.created_at`, d.Event, q.Period)
 		if err != nil {
 			return nil, err
 		}
@@ -233,8 +247,12 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, fail("Enter a reason or provide external evidence.")
 		}
 		var same bool
+		if q.Action != "Übermittelt" {
+			q.MessageRef = ""
+		}
 		err = tx.QueryRow(ctx, `SELECT r.id=$2 AND r.event=$3 AND r.period=$4 AND s.status=$5 AND s.actor=$6 AND s.evidence=$7 AND (s.status<>'Geprüft' OR r.digest=$8)
-      FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.request_id=$1`, q.Request, q.Report, d.Event, q.Period, q.Action, d.User, q.Reason, q.Digest).Scan(&same)
+      AND coalesce(s.message_ref,'')=$9
+      FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.request_id=$1`, q.Request, q.Report, d.Event, q.Period, q.Action, d.User, q.Reason, q.Digest, q.MessageRef).Scan(&same)
 		if err == nil {
 			if !same {
 				return nil, fail("This decision ID has already been used.")
@@ -314,22 +332,14 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 	}
 	if q.Action == "Übermittelt" {
-		// A file built before another run of the year was transmitted holds
-		// an older baseline: transmitting it could report donors twice.
-		var stale bool
-		// Only runs that sent a file of their own change what the tax office holds.
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
-			WHERE o.period=$1 AND o.id<>$2 AND s.status='Übermittelt' AND EXISTS(SELECT FROM donation_transmissions x WHERE x.report=o.id)
-			AND s.at>(SELECT max(created_at) FROM donation_transmissions WHERE report=$2))`, q.Period, q.Report).Scan(&stale); err != nil {
+		if err = checkTransmittedFile(ctx, tx, q, status); err != nil {
 			return nil, err
-		}
-		if stale {
-			return nil, fail("Another review run of this year was transmitted after this file was built. Build the file for FinanzOnline again before transmitting it.")
 		}
 	}
 	// Stamped after the period's lock, so the times of steps and files
 	// follow the order in which they really happened.
-	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence,at) VALUES($1,$2,$3,$4,$5,clock_timestamp())", q.Request, q.Report, q.Action, d.User, q.Reason)
+	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence,at,message_ref) VALUES($1,$2,$3,$4,$5,clock_timestamp(),NULLIF($6,''))",
+		q.Request, q.Report, q.Action, d.User, q.Reason, q.MessageRef)
 	if err != nil {
 		return nil, err
 	}
@@ -337,4 +347,43 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, err
 	}
 	return q.Action, tx.Commit(ctx)
+}
+
+// checkTransmittedFile: a transmission recorded with a file names one built
+// for this run, from an approved state that no other run of the year
+// transmitted after it was built; a file built before that holds an older
+// baseline and could report donors twice. A transmission is recorded again,
+// to name the file really uploaded, only while no protocol of the run has
+// been read.
+func checkTransmittedFile(ctx context.Context, tx pgx.Tx, q donationCommand, status string) error {
+	if status == "Übermittelt" {
+		var read bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM donation_transmissions WHERE report=$1 AND protocol_at IS NOT NULL)", q.Report).Scan(&read); err != nil {
+			return err
+		}
+		if read {
+			return fail("FinanzOnline's protocol of this run has been read already; its transmission stays as recorded.")
+		}
+	}
+	if q.MessageRef == "" {
+		return nil
+	}
+	var built time.Time
+	err := tx.QueryRow(ctx, "SELECT created_at FROM donation_transmissions WHERE message_ref=$1 AND report=$2", q.MessageRef, q.Report).Scan(&built)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fail("Select a file built for this review run.")
+	}
+	if err != nil {
+		return err
+	}
+	var stale bool
+	// Only runs that sent a file of their own change what the tax office holds.
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
+		WHERE o.period=$1 AND o.id<>$2 AND s.status='Übermittelt' AND s.message_ref IS NOT NULL AND s.at>$3)`, q.Period, q.Report, built).Scan(&stale); err != nil {
+		return err
+	}
+	if stale {
+		return fail("Another review run of this year was transmitted after this file was built. Build the file for FinanzOnline again before transmitting it.")
+	}
+	return nil
 }

@@ -92,6 +92,10 @@ CREATE TABLE donation_transmissions (
     protocol bytea,
     protocol_at timestamptz
 );
+-- The transmission of a review run names the file uploaded to FinanzOnline;
+-- none when the run went through the federation's sheet or another way.
+ALTER TABLE donation_report_steps ADD COLUMN message_ref text REFERENCES donation_transmissions,
+    ADD CONSTRAINT donation_step_file CHECK (message_ref IS NULL OR status='Übermittelt');
 -- The automatic end of a Read account names the account, like the other
 -- account actions, so the audit log shows its label (from 052).
 CREATE OR REPLACE FUNCTION audit_subject_is_account(action text, subject text, username text, entity_type text, workspace uuid) RETURNS boolean

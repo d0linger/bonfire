@@ -4136,7 +4136,8 @@ function donationPanel() {
           (h) =>
             "<li>" +
             esc(
-              h.at + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence),
+              h.at + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence) +
+                (h.file ? " · " + verbatim(h.file) : ""),
             ) +
             "</li>",
         )
@@ -4150,15 +4151,29 @@ function donationPanel() {
   };
   const options =
     latest && latest.status !== "Korrektur" ? next[latest.status] : ["Geprüft"];
-  if (!s.closed)
+  // A transmission names the file uploaded to FinanzOnline, the newest of the
+  // run first; recorded again, it can name another one.
+  const runFiles = latest ? (donorReview.files || []).filter((f) => f.report === latest.id && !f.read).reverse() : [];
+  if (latest?.status === "Übermittelt" && runFiles.length) options.unshift("Übermittelt");
+  // A transmission or confirmation still records what happened to a file
+  // the cashbook released before it closed.
+  const shown = s.closed ? options.filter((v) => v === "Übermittelt" || v === "Bestätigt") : options;
+  if (shown.length)
     content += popupForm(
       "donorDecision",
       "Add review note",
       select(
         "step",
         "Decision",
-        options.map((v) => [v, financialLabel(v)]),
-      ) + field("reason", "Review note or external evidence", "text", true),
+        shown.map((v) => [v, financialLabel(v)]),
+      ) +
+        (shown.includes("Übermittelt")
+          ? select("file", "File uploaded to FinanzOnline", [
+              ...runFiles.map((f) => [f.ref, f.at + " · " + f.ref]),
+              ["", "None: the federation's sheet or another way"],
+            ])
+          : "") +
+        field("reason", "Review note or external evidence", "text", true),
       "Record decision",
     );
   const released = review.history.filter((h) => h.status === "Exportiert");
@@ -4268,6 +4283,9 @@ async function taxOfficeAction(form) {
   }
   const file = await donorRequest({ Action: "FinanzOnline", Period: period, Report: values.report });
   download(new Blob([file.datei], { type: "application/xml" }), "Spenden-" + period + "-" + file.MessageRefId + ".xml");
+  // The new file can be named when the transmission is recorded.
+  donorReview.files = await donorRequest({ Action: "Dateien", Period: period }).catch(() => donorReview.files);
+  show();
   // An approved export keeps the data it was approved with.
   confirmDone("File for FinanzOnline built: " + file.E + " new, " + file.A + " changed, " + file.S + " cancelled; " + file.OhneKennzeichen + " donors still without identifier." +
     (file.OhneKennzeichen ? " Identifiers read in later go into a new review run, once its export is approved." : ""));
@@ -8202,11 +8220,13 @@ async function submit(f) {
     const period = vals.period.trim();
     const preview = await donorRequest({ Action: "Vorschau", Period: period });
     const history = await donorRequest({ Action: "Verlauf", Period: period });
+    const files = await donorRequest({ Action: "Dateien", Period: period });
     donorReview = {
       device: s.device,
       period,
       preview,
       history,
+      files,
       report: crypto.randomUUID(),
     };
   }
@@ -8215,12 +8235,14 @@ async function submit(f) {
       throw Error("Reload review status.");
     const { period, preview, report, history } = donorReview;
     if (id === "donorDecision") {
+      const file = vals.step === "Übermittelt" ? vals.file || "" : "";
       const key = JSON.stringify([
         period,
         report,
         history.at(-1)?.id,
         vals.step,
         vals.reason,
+        file,
       ]);
       if (donorReview.pending?.key !== key)
         donorReview.pending = { key, id: crypto.randomUUID() };
@@ -8231,11 +8253,13 @@ async function submit(f) {
         Digest: preview.sha256,
         Reason: vals.reason,
         Request: donorReview.pending.id,
+        MessageRef: file,
       });
       donorReview.history = await donorRequest({
         Action: "Verlauf",
         Period: period,
       });
+      donorReview.files = await donorRequest({ Action: "Dateien", Period: period });
       donorReview.report = crypto.randomUUID();
     } else {
       const file = await donorRequest({

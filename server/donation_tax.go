@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -167,8 +168,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if !general {
 		return nil, fail("Build the file for the tax office in the general cashbook, which reviews the donations of every workspace.")
 	}
-	year, _ := strconv.Atoi(q.Period)
-	if !taxYear.MatchString(q.Period) || year < 2017 || year >= viennaYear {
+	if !taxPeriodAllowed(q.Period, viennaYear) {
 		return nil, fail("The tax office takes the donations of a past calendar year from 2017 on. Use the year as reporting period.")
 	}
 	if status != "Exportiert" {
@@ -192,6 +192,12 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 			continue
 		}
 		byKey[line.Person.VBPK] += line.BetragCent
+	}
+	// The register answers each lookup with another encrypted value, so one
+	// person entered as two contacts would be reported twice. The tax office
+	// takes one total per donor: such contacts are merged first.
+	if twice := sameDonorTwice(snapshot.Spenden); twice {
+		return nil, fail("Two contacts hold the same donor, by name and date of birth, with different identifiers. Merge them on the Contacts page, then start a correction run.")
 	}
 	sent, _, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
@@ -230,8 +236,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if len(missing) > 0 && len(accepted) > 0 {
 		var waiting bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l
-			WHERE r.period=$1 AND r.id<>$2::uuid AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
-			AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt')
+			WHERE r.period=$1 AND r.id<>$2::uuid AND `+sentFileOf("r.id")+` IS NOT NULL
 			AND coalesce(l->'Person'->>'VBPK','')<>'' AND (l->>'Kontakt'=ANY($3) OR l->>'Vorgang'=ANY($5))
 			AND EXISTS(SELECT FROM donation_refs f WHERE f.period=$1 AND f.refnr=ANY($4)
 				AND f.donor=encode(sha256(convert_to(l->'Person'->>'VBPK','UTF8')),'hex')))`,
@@ -327,18 +332,23 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		"E": count["E"], "A": count["A"], "S": count["S"], "OhneKennzeichen": len(missing)}, tx.Commit(ctx)
 }
 
+// sentFileOf: the file a review run's latest transmission names, NULL when
+// the run was not transmitted or went another way than FinanzOnline.
+func sentFileOf(run string) string {
+	return "(SELECT s.message_ref FROM donation_report_steps s WHERE s.report=" + run + " AND s.status='Übermittelt' ORDER BY s.seq DESC LIMIT 1)"
+}
+
 // transmittedTotals: what the tax office holds for the year. It is the state
-// of the file FinanzOnline answered for the last transmitted run that built
-// files here, its protocol's rejections taken back. A run may build several
-// files; the protocol names the one that was uploaded, so a correction waits
-// until it has been read.
+// of the file the last run transmitted to FinanzOnline names, its protocol's
+// rejections taken back, so a correction waits until that protocol has been
+// read. A run that went through the federation's sheet names no file and
+// changes nothing here.
 func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (map[string]int64, string, error) {
 	sent := map[string]int64{}
 	var last *string
 	err := tx.QueryRow(ctx, `SELECT r.id::text FROM donation_reports r
-		WHERE r.period=$1 AND r.id<>$2 AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
-		AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status IN ('Übermittelt','Bestätigt'))
-		ORDER BY (SELECT max(s.seq) FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt') DESC NULLS LAST LIMIT 1`,
+		WHERE r.period=$1 AND r.id<>$2 AND `+sentFileOf("r.id")+` IS NOT NULL
+		ORDER BY (SELECT max(s.seq) FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt') DESC LIMIT 1`,
 		period, report).Scan(&last)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sent, "", nil
@@ -347,8 +357,7 @@ func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (m
 		return nil, "", err
 	}
 	var state []byte
-	err = tx.QueryRow(ctx, `SELECT state FROM donation_transmissions WHERE report=$1 AND protocol_at IS NOT NULL
-		ORDER BY protocol_at DESC LIMIT 1`, *last).Scan(&state)
+	err = tx.QueryRow(ctx, `SELECT state FROM donation_transmissions WHERE message_ref=`+sentFileOf("$1::uuid")+` AND protocol_at IS NOT NULL`, *last).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", fail("Read FinanzOnline's protocol of the file last transmitted for this year first; the correction builds on what it accepted.")
 	}
@@ -371,6 +380,35 @@ type taxProtocol struct {
 	Errors []struct {
 		RefNr string `xml:"RefNr"`
 	} `xml:"SonderausgabenError"`
+}
+
+// taxPeriodAllowed: FinanzOnline takes the donations of a past calendar
+// year from 2017 on, the year in which the reporting began.
+func taxPeriodAllowed(period string, viennaYear int) bool {
+	year, err := strconv.Atoi(period)
+	return err == nil && taxYear.MatchString(period) && year >= 2017 && year < viennaYear
+}
+
+// sameDonorTwice: two lines of one person, by the names as namesMatch reads
+// them and the date of birth, carry different identifiers.
+func sameDonorTwice(lines []donationLine) bool {
+	norm := func(x string) string {
+		return strings.ToLower(strings.Join(strings.FieldsFunc(x, func(r rune) bool {
+			return r == ';' || r == '\u00a0' || r == '\ufeff' || unicode.IsSpace(r)
+		}), " "))
+	}
+	seen := map[string]string{}
+	for _, line := range lines {
+		if line.Person.VBPK == "" {
+			continue
+		}
+		who := norm(line.Person.Vorname) + "\x00" + norm(line.Person.Nachname) + "\x00" + line.Person.Geburtsdatum
+		if key, ok := seen[who]; ok && key != line.Person.VBPK {
+			return true
+		}
+		seen[who] = line.Person.VBPK
+	}
+	return false
 }
 
 // namesMatch compares two names as the register lookup file writes them:
@@ -415,34 +453,23 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	if read {
 		return nil, fail("The protocol of this file has been read already.")
 	}
-	// One file of a review run is transmitted. A second upload of the same
-	// records is rejected as a duplicate, and its protocol would undo what
-	// the first one's accepted.
-	var other bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_transmissions o JOIN donation_transmissions t ON t.report=o.report
-		WHERE t.message_ref=$1 AND o.message_ref<>$1 AND o.protocol_at IS NOT NULL)`, protocol.Spec.MessageRefID).Scan(&other); err != nil {
-		return nil, err
-	}
-	if other {
-		return nil, fail("The protocol of another file of this review run has been read already. Transmit one file per run.")
-	}
-	// What the tax office accepted counts once the run is recorded as
-	// transmitted; a correction builds on runs so recorded.
+	// One file of a review run is transmitted: the one its transmission
+	// names. A second upload of the same records is rejected as a duplicate,
+	// and its protocol would undo what the first one's accepted.
 	var transmitted bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_transmissions t ON t.report=s.report
-		WHERE t.message_ref=$1 AND s.status='Übermittelt')`, protocol.Spec.MessageRefID).Scan(&transmitted); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT coalesce(`+sentFileOf("t.report")+`=$1,false) FROM donation_transmissions t WHERE t.message_ref=$1`,
+		protocol.Spec.MessageRefID).Scan(&transmitted); err != nil {
 		return nil, err
 	}
 	if !transmitted {
-		return nil, fail("Record the transmission of this review run first, then read its protocol.")
+		return nil, fail("Record the transmission of this review run with this file first, then read its protocol.")
 	}
 	// A file built before another run of the year was transmitted holds an
 	// older baseline: what it reports cannot be taken as the tax office's.
 	var stale bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
 		JOIN donation_transmissions t ON t.message_ref=$1 JOIN donation_reports r ON r.id=t.report
-		WHERE o.period=r.period AND o.id<>r.id AND s.status='Übermittelt' AND s.at>t.created_at
-		AND EXISTS(SELECT FROM donation_transmissions x WHERE x.report=o.id))`, protocol.Spec.MessageRefID).Scan(&stale); err != nil {
+		WHERE o.period=r.period AND o.id<>r.id AND s.status='Übermittelt' AND s.message_ref IS NOT NULL AND s.at>t.created_at)`, protocol.Spec.MessageRefID).Scan(&stale); err != nil {
 		return nil, err
 	}
 	if stale {

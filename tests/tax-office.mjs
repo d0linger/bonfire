@@ -83,7 +83,7 @@ const records = (xml) =>
     .map(([, type, ref, amount, vbpk]) => ({ type, ref, amount, vbpk }));
 const review = async () => {
   const report = randomUUID(), now = await command("Vorschau");
-  const step = (Action) => command(Action, { Report: report, Request: randomUUID(), Reason: "Invented review note", Digest: now.sha256 });
+  const step = (Action, extra = {}, status = 200) => command(Action, { Report: report, Request: randomUUID(), Reason: "Invented review note", Digest: now.sha256, ...extra }, status);
   await step("Geprüft");
   await command("FinanzOnline", { Report: report }, 422);
   await step("Exportiert");
@@ -107,7 +107,9 @@ const refs = Object.fromEntries([anna, bert, dora].map((c) => [c, byKey(sent, c)
 const again = await command("FinanzOnline", { Report: run.report });
 assert.notEqual(again.MessageRefId, first.MessageRefId);
 assert.equal(byKey(records(again.datei), bert).ref, refs[bert]);
-await run.step("Übermittelt");
+// The transmission names the file uploaded, one built for this run.
+await run.step("Übermittelt", { MessageRef: "0".repeat(32) }, 422);
+await run.step("Übermittelt", { MessageRef: again.MessageRefId });
 // FinanzOnline's protocol names the file uploaded; its rejections are sent again.
 const protocol = (ref, info, refs = [], mode = "P") =>
   '<?xml version="1.0" encoding="UTF-8"?><SonderausgabenResponse xmlns="https://finanzonline.bmf.gv.at/fon/ws/uebermittlungSonderausgaben">' +
@@ -115,6 +117,11 @@ const protocol = (ref, info, refs = [], mode = "P") =>
   "<Uebermittlung>" + mode + "</Uebermittlung><Info>" + info + "</Info></MessageSpec>" +
   refs.map((r) => "<SonderausgabenError><RefNr>" + r + "</RefNr><Error><Code>1</Code><Text>Invented</Text></Error></SonderausgabenError>").join("") +
   "</SonderausgabenResponse>";
+// The first file was uploaded, not the one named: its protocol is refused
+// until the transmission names it, which it can while no protocol of the
+// run has been read.
+assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422), /with this file/);
+await run.step("Übermittelt", { MessageRef: first.MessageRefId });
 await run.step("Korrektur");
 
 // After the transmission: Bert's total changes, Dora's gift moves to another
@@ -249,10 +256,12 @@ try {
   const answered = /<MessageRefId>([^<]+)<\/MessageRefId>/.exec(xml.bytes.toString("utf8"))[1];
   // A protocol counts once the run is recorded as transmitted.
   assert.match(await command("Protokoll", { File: protocol(answered, "OK") }, 422), /Record the transmission/);
-  await run.step("Übermittelt");
+  await run.step("Übermittelt", { MessageRef: answered });
   await page.locator("form#taxProtocol [name=file]").setInputFiles({ name: "protocol.xml", mimeType: "application/xml", buffer: Buffer.from(protocol(answered, "OK")) });
   await page.locator("form#taxProtocol button:not([type=button])").click();
   await page.getByText("Protocol read: FinanzOnline accepted every record.").waitFor();
+  // Once its protocol is read, the run's transmission stays as recorded.
+  assert.match(await run.step("Übermittelt", { MessageRef: answered }, 422), /read already/);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

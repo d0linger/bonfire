@@ -72,9 +72,25 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 			}
 		}
 	}
-	// Two first transmissions and a change carry an amount; the cancellation none.
-	if strings.Count(text, "<Betrag>") != 3 || strings.Count(text, "<vbPK>") != 2 {
-		t.Fatalf("a cancellation carries an amount or a change an identifier:\n%s", text)
+	// Each record holds what its type requires: a first transmission its
+	// number, amount and identifier, a change its number and amount, a
+	// cancellation its number alone.
+	var decoded struct {
+		Records []struct {
+			Type   string  `xml:"Uebermittlungs_Typ,attr"`
+			RefNr  string  `xml:"RefNr"`
+			Betrag *string `xml:"Betrag"`
+			VBPK   *string `xml:"vbPK"`
+		} `xml:"Sonderausgaben"`
+	}
+	if err = xml.Unmarshal(body, &decoded); err != nil || len(decoded.Records) != 4 {
+		t.Fatalf("records: %v\n%s", err, text)
+	}
+	for _, r := range decoded.Records {
+		wants := map[string][2]bool{"E": {true, true}, "A": {true, false}, "S": {false, false}}[r.Type]
+		if r.RefNr == "" || (r.Betrag != nil) != wants[0] || (r.VBPK != nil) != wants[1] {
+			t.Fatalf("record %s %s holds the wrong fields:\n%s", r.Type, r.RefNr, text)
+		}
 	}
 	// Line breaks inside, which a lenient decoder skips, make no identifier.
 	broken := strings.Repeat("A", 84) + "\n\n" + strings.Repeat("A", 84) + "\n\n"
@@ -103,5 +119,33 @@ func TestLegacySnapshotKeepsItsShape(t *testing.T) {
 		`"Ausgeschlossen":[{"Vorgang":"a","Grund":"` + incompleteDonor + `"}],"SummeCent":500}`
 	if string(raw) != want {
 		t.Fatalf("format 1 is\n%s\nwant\n%s", raw, want)
+	}
+}
+
+func TestTaxPeriodIsAPastYearFrom2017(t *testing.T) {
+	for period, want := range map[string]bool{"2017": true, "2025": true, "2016": false, "2026": false, "2027": false, "25": false, "2025 ": false, "": false} {
+		if taxPeriodAllowed(period, 2026) != want {
+			t.Fatalf("%q: want %v", period, want)
+		}
+	}
+}
+
+func TestOneDonorUnderTwoIdentifiersIsFound(t *testing.T) {
+	line := func(given, family, birth, key string) donationLine {
+		return donationLine{Person: donationPerson{Vorname: given, Nachname: family, Geburtsdatum: birth, VBPK: key}}
+	}
+	same := []donationLine{line("Anna", "Invented", "1970-01-02", inventedKey('A')), line("anna\u00a0", " Invented", "1970-01-02", inventedKey('x'))}
+	if !sameDonorTwice(same) {
+		t.Fatal("one person under two identifiers")
+	}
+	// The same identifier twice, another person, or a line still without one is not.
+	for _, lines := range [][]donationLine{
+		{line("Anna", "Invented", "1970-01-02", inventedKey('A')), line("Anna", "Invented", "1970-01-02", inventedKey('A'))},
+		{line("Anna", "Invented", "1970-01-02", inventedKey('A')), line("Anna", "Invented", "1971-01-02", inventedKey('x'))},
+		{line("Anna", "Invented", "1970-01-02", inventedKey('A')), line("Anna", "Invented", "1970-01-02", "")},
+	} {
+		if sameDonorTwice(lines) {
+			t.Fatalf("not the same donor twice: %+v", lines)
+		}
 	}
 }
