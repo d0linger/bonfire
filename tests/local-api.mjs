@@ -29,8 +29,10 @@ export function disposableProject() {
   assert.match(project || "", /^bonfire-/, "Set COMPOSE_PROJECT_NAME to the disposable stack's Compose project.");
   const published = execFileSync("docker", ["ps", "--filter", "label=com.docker.compose.project=" + project,
     "--filter", "label=com.docker.compose.service=app", "--format", "{{.Ports}}"], { encoding: "utf8" });
-  const url = new URL(base);
-  assert.ok(published.split(/[\s,]+/).some((p) => p.startsWith(url.hostname + ":" + url.port + "->")),
+  // A host port is published by one container only, whichever loopback
+  // name BONFIRE_URL uses for it.
+  const port = new URL(base).port;
+  assert.ok(published.split(/[\s,]+/).some((p) => /:(\d+)->/.exec(p)?.[1] === port),
     "COMPOSE_PROJECT_NAME (" + project + ") does not serve BONFIRE_URL (" + base + ").");
   return project;
 }
