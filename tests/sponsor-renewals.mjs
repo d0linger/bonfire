@@ -72,4 +72,18 @@ try {
 } finally {
   await browser.close();
 }
-console.log("PASS last year's sponsors can be renewed from the Sponsoring page");
+// A sponsor merged into another contact, which was merged in turn, renews as
+// the contact the merges led to.
+const [middle, last] = [randomUUID(), randomUUID()];
+await call("online?event=" + earlier.ledger.ID, {
+  Ops: [middle, last].map((Target, i) => ({ ID: randomUUID(), Kind: "contact", Target, Base: 0, Data: { Date: E + "-01-03", Label: "Synthetic Bakery " + ["middle", "last"][i] + " " + tag } })),
+});
+const mergeAway = async (From, To) => {
+  const Seen = (await call("contacts/usage?contact=" + From)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+  return call("contacts/merge", { From, To, Reason: "Invented merge", Seen }, 200, {});
+};
+await mergeAway(contact, middle);
+await mergeAway(middle, last);
+const banner = (await call("events/renewals?event=" + copied)).sponsors.find((s) => s.Label === "Banner at the stage");
+assert.deepEqual([banner.Contact, banner.ContactLabel], [last, "Synthetic Bakery last " + tag]);
+console.log("PASS last year's sponsors can be renewed from the Sponsoring page, also after a merge of a merge");

@@ -165,13 +165,18 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, err
 	}
 	// An archived contact cannot be chosen again. One merged into another
-	// contact renews as that contact; any other renews by its text alone.
+	// contact renews as the contact the merges led to, through each merge of
+	// a merge; any other renews by its text alone.
 	rows, err := tx.Query(ctx, `SELECT coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.id WHEN m.id IS NOT NULL THEN m.id END,''),
 			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.data->>'Label' WHEN m.id IS NOT NULL THEN m.data->>'Label' END,''),
 			coalesce(e.data->>'Label',''),coalesce(e.data->'Fields'->>'claimType',''),coalesce((e.data->>'Amount')::bigint,0),
 			coalesce((c.data->>'Retired')::boolean,false) AND m.id IS NULL
 		FROM entries e LEFT JOIN directory c ON c.id=e.data->>'Contact'
-		LEFT JOIN directory m ON m.id=c.data->'Fields'->>'mergedInto' AND NOT coalesce((m.data->>'Retired')::boolean,false)
+		LEFT JOIN LATERAL (WITH RECURSIVE chain(id,depth) AS (SELECT c.data->'Fields'->>'mergedInto',1
+				UNION ALL SELECT d.data->'Fields'->>'mergedInto',chain.depth+1 FROM chain JOIN directory d ON d.id=chain.id
+				WHERE coalesce((d.data->>'Retired')::boolean,false) AND chain.depth<32)
+			SELECT d.id,d.data FROM chain JOIN directory d ON d.id=chain.id WHERE NOT coalesce((d.data->>'Retired')::boolean,false)
+			ORDER BY chain.depth LIMIT 1) m ON true
 		WHERE e.event=$1 AND e.kind='sponsorship' AND NOT coalesce((e.data->>'Retired')::boolean,false)
 		ORDER BY lower(coalesce(c.data->>'Label',e.data->>'Label')),e.id`, previous)
 	if err != nil {

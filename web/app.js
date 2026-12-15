@@ -1683,6 +1683,8 @@ function openContactMerge(b) {
       const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
+      // The reason goes into each booking moved, which keeps it as its note.
+      if ([...reason].length > 500) throw Error("Keep the reason to 500 characters.");
       // A save of an earlier attempt whose answer was lost is checked first,
       // so the bookings listed next are the ones still to move.
       for (const [event, operation] of mergeAttempts) {

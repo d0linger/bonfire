@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -115,6 +116,21 @@ type seenUse struct {
 	Revision  int64
 }
 
+// mergedBooking: a booking a merge under way saw, and whether it was a
+// reportable donation of the duplicate before it moved. Without a record,
+// from a merge that was not begun, it is read from the duplicate at the end.
+type mergedBooking struct {
+	Event, ID  string
+	Reportable *bool `json:",omitempty"`
+}
+
+// reportableOn: a donation e counts for the tax office as the contact c
+// holds it: named, with valid details and born by the donation's date.
+func reportableOn(c string) string {
+	return "e.kind='donation' AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0 AND " +
+		donorDetailsComplete(c) + " AND e.data->>'Date'>=(SELECT data->'Fields'->>'birth' FROM directory WHERE id=" + c + ")"
+}
+
 // mergeContact ends a merge in one transaction once the browser has saved
 // the duplicate's bookings with the contact kept. Every booking that still
 // names the duplicate must be one the browser saw at that revision, kept
@@ -138,6 +154,10 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	if len(in.Reason) < 3 {
 		return nil, fail("Enter a reason.")
+	}
+	// The reason goes into each booking moved, which keeps it as its note.
+	if utf8.RuneCountInString(in.Reason) > 500 {
+		return nil, fail("Keep the reason to 500 characters.")
 	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
@@ -167,38 +187,74 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	if open != 2 {
 		return nil, problem{http.StatusConflict, "This contact is no longer available."}
 	}
+	// A contact that another merge under way moves bookings to stays until
+	// that merge ends: archived now, it would leave them split.
+	var into string
+	err = tx.QueryRow(ctx, `SELECT coalesce(d.data->>'Label','') FROM contact_merges m JOIN directory d ON d.id=m.duplicate
+		WHERE m.kept=$1 ORDER BY m.duplicate LIMIT 1`, in.From).Scan(&into)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if err == nil {
+		return nil, problem{http.StatusConflict, "Finish the merge of " + into + " into this contact first."}
+	}
 	// A merge that began keeps its contact while that one is in use: some
 	// bookings name it already.
 	var begun, begunLabel string
-	var recorded []seenUse
-	var reportable bool
-	err = tx.QueryRow(ctx, `SELECT m.kept,coalesce(k.data->>'Label',''),m.bookings,m.reportable FROM contact_merges m
-		JOIN directory k ON k.id=m.kept AND NOT coalesce((k.data->>'Retired')::boolean,false) WHERE m.duplicate=$1 FOR UPDATE OF m`, in.From).Scan(&begun, &begunLabel, &recorded, &reportable)
+	var recorded []mergedBooking
+	err = tx.QueryRow(ctx, `SELECT m.kept,coalesce(k.data->>'Label',''),m.bookings FROM contact_merges m
+		LEFT JOIN directory k ON k.id=m.kept WHERE m.duplicate=$1 FOR UPDATE OF m`, in.From).Scan(&begun, &begunLabel, &recorded)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
 	if begun != "" && begun != in.To {
 		return nil, problem{http.StatusConflict, "Finish the merge into " + begunLabel + " that began, then merge again if needed."}
 	}
-	// The bookings this merge saw, in every attempt of it.
-	moving := map[[2]string]bool{}
-	for _, u := range append(recorded, in.Seen...) {
-		moving[[2]string{u.Event, u.ID}] = true
+	// The bookings this merge saw, in every attempt of it: those recorded
+	// keep what they were before they moved.
+	known := map[[2]string]bool{}
+	pairs := append([]mergedBooking{}, recorded...)
+	for _, u := range recorded {
+		known[[2]string{u.Event, u.ID}] = true
 	}
-	pairs := make([]seenUse, 0, len(moving))
-	for pair := range moving {
-		pairs = append(pairs, seenUse{Event: pair[0], ID: pair[1]})
+	var fresh []mergedBooking
+	for _, u := range in.Seen {
+		if pair := [2]string{u.Event, u.ID}; !known[pair] {
+			known[pair] = true
+			fresh = append(fresh, mergedBooking{Event: u.Event, ID: u.ID})
+		}
 	}
 	if in.Begin {
-		// Whether its donations were reportable is kept from the first attempt:
-		// an edit of the duplicate during the merge does not change it.
-		if _, err = tx.Exec(ctx, `INSERT INTO contact_merges(duplicate,kept,bookings,reportable) VALUES($1,$2,$3,`+donorDetailsComplete("$1")+`)
-			ON CONFLICT (duplicate) DO UPDATE SET kept=EXCLUDED.kept,bookings=EXCLUDED.bookings,
-			reportable=contact_merges.reportable OR EXCLUDED.reportable`, in.From, in.To, pairs); err != nil {
+		// Still on the duplicate: a donation is reportable as it holds it.
+		rows, err := tx.Query(ctx, `SELECT e.event::text,e.id::text FROM entries e JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text)
+			ON m."Event"=e.event::text AND m."ID"=e.id::text WHERE e.data->>'Contact'=$1 AND `+reportableOn("$1"), in.From, fresh)
+		if err != nil {
+			return nil, err
+		}
+		reportable := map[[2]string]bool{}
+		for rows.Next() {
+			var event, id string
+			if err = rows.Scan(&event, &id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			reportable[[2]string{event, id}] = true
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, u := range fresh {
+			flag := reportable[[2]string{u.Event, u.ID}]
+			pairs = append(pairs, mergedBooking{Event: u.Event, ID: u.ID, Reportable: &flag})
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO contact_merges(duplicate,kept,bookings) VALUES($1,$2,$3)
+			ON CONFLICT (duplicate) DO UPDATE SET bookings=EXCLUDED.bookings`, in.From, in.To, pairs); err != nil {
 			return nil, err
 		}
 		return map[string]any{"begun": true}, tx.Commit(ctx)
 	}
+	pairs = append(pairs, fresh...)
 	seen := map[[2]string]int64{}
 	for _, u := range in.Seen {
 		seen[[2]string{u.Event, u.ID}] = u.Revision
@@ -219,15 +275,17 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	// Donations this merge moved, the bookings it saw that name the contact
 	// kept now, are reported only while that contact holds the donor's
-	// details and was born before each of them; a change meanwhile stops it.
-	// A duplicate without those details, when the merge began, had nothing
-	// reported to lose.
+	// details and was born by each of them; a change meanwhile stops it.
+	// Only a donation reportable on the duplicate before it moved, as the
+	// merge's start recorded it, has anything to lose.
 	var lost bool
-	if err = tx.QueryRow(ctx, `SELECT ($4::boolean OR `+donorDetailsComplete("$3")+`) AND EXISTS(SELECT FROM entries e JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text) ON m."Event"=e.event::text AND m."ID"=e.id::text
-		WHERE e.kind='donation' AND e.data->>'Contact'=$1
-		AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0
-		AND (NOT `+donorDetailsComplete("$1")+` OR e.data->>'Date'<(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1)))`,
-		in.To, pairs, in.From, reportable).Scan(&lost); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries e
+		JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text,"Reportable" boolean) ON m."Event"=e.event::text AND m."ID"=e.id::text
+		WHERE e.data->>'Contact'=$1 AND e.kind='donation' AND NOT coalesce((e.data->>'Retired')::boolean,false)
+		AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0
+		AND coalesce(m."Reportable",`+donorDetailsComplete("$3")+` AND e.data->>'Date'>=(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$3))
+		AND NOT (`+donorDetailsComplete("$1")+` AND e.data->>'Date'>=(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1)))`,
+		in.To, pairs, in.From).Scan(&lost); err != nil {
 		return nil, err
 	}
 	if lost {
@@ -306,6 +364,26 @@ func keepReportedIdentifier(ctx context.Context, tx pgx.Tx, user, from, to strin
 	}
 	if tag.RowsAffected() == 1 {
 		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", user, "Spender-Kennzeichen übernommen", from); err != nil {
+			return false, err
+		}
+	}
+	// So do the duplicates merged into this one before, through each merge
+	// of a merge: their bookings that could not move are the same donor's.
+	rows, err := tx.Query(ctx, `WITH RECURSIVE earlier(id,depth) AS (SELECT id,1 FROM directory WHERE data->'Fields'->>'mergedInto'=$1
+			UNION ALL SELECT x.id,earlier.depth+1 FROM directory x JOIN earlier ON x.data->'Fields'->>'mergedInto'=earlier.id WHERE earlier.depth<32)
+		UPDATE directory d SET revision=d.revision+1,
+		data=jsonb_set(d.data,'{Fields}',coalesce(d.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',k.data->'Fields'->>'vbpk'))
+		FROM directory k WHERE d.id IN (SELECT id FROM earlier) AND k.id=$2 AND coalesce(`+keptKey+`,'')<>'' AND coalesce(`+dupKey+`,'')<>`+keptKey+` AND `+samePerson+`
+		RETURNING d.id`, from, to)
+	if err != nil {
+		return false, err
+	}
+	earlier, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return false, err
+	}
+	for _, id := range earlier {
+		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", user, "Spender-Kennzeichen übernommen", id); err != nil {
 			return false, err
 		}
 	}

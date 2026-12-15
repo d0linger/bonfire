@@ -218,6 +218,37 @@ const clearGina = async () => {
 };
 assert.match(await moveAndMerge(gina, bare, 409, clearGina), /donor details/);
 await moveAndMerge(bareTwin, bareOther, 200);
+// A donation dated before both contacts' births was not reportable before
+// the move, so it does not stop the merge's end either.
+const [early, earlyKept] = [randomUUID(), randomUUID()];
+await send(ledger.ID, op("contact", early, { ...person("Ida", lateBirth), Fields: { ...person("Ida", lateBirth).Fields, distinct: "Born late" } }),
+  op("contact", earlyKept, { ...person("Ida", lateBirth), Fields: { ...person("Ida", lateBirth).Fields, distinct: "Born late too" } }));
+await moveAndMerge(early, earlyKept, 200);
+// The reason goes into each booking moved: one too long for it is refused
+// before anything moves.
+assert.match(await call("contacts/merge", { From: bareOther, To: bare, Reason: "x".repeat(501), Seen: [] }, 422, {}), /500 characters/);
+// A contact a merge under way moves bookings to stays until that merge
+// ends: it can be neither archived nor merged away.
+const [held, holder] = [randomUUID(), randomUUID()];
+await send(ledger.ID, op("contact", held, { Label: "Held " + tag }), op("contact", holder, { Label: "Holder " + tag }));
+await send(ledger.ID, op("expense", randomUUID(), { Label: "Held expense " + tag, Amount: 100, Contact: held, Method: "Bar" }));
+const heldSeen = (await call("contacts/usage?contact=" + held)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+await call("contacts/merge", { From: held, To: holder, Reason: "Invented merge", Seen: heldSeen, Begin: true }, 200, {});
+assert.match(await send(ledger.ID, { ...op("contact", holder, { Label: "Holder " + tag, Retired: true, Fields: { lifecycle: "Archiviert", lifecycleReason: "Invented archive" } }), Base: 1 })
+  .then(() => "accepted", (error) => error.message), /merge into this contact began/);
+assert.match(await call("contacts/merge", { From: holder, To: bare, Reason: "Invented merge", Seen: [] }, 409, {}), /Finish the merge of Held/);
+// A merge of a merge: the duplicates merged before take the identifier
+// the contact kept gives the one merged now.
+const [first1, second1, third1] = [randomUUID(), randomUUID(), randomUUID()];
+const hanna = (distinct) => ({ ...person("Hanna", "1966-04-05"), Fields: { ...person("Hanna", "1966-04-05").Fields, distinct } });
+await send(ledger.ID, op("contact", first1, hanna("First entry")), op("contact", second1, hanna("Second entry")), op("contact", third1, hanna("Third entry")));
+const lookup = (Kontakt) => ({ Kontakt, VBPK: key(), Geburtsdatum: "1966-04-05", Vorname: "Hanna", Nachname: "Invented " + tag });
+assert.equal((await command("vbPK", { Keys: [lookup(first1), lookup(third1)] })).stored, 2);
+await merge(first1, second1);
+await merge(second1, third1);
+const hannas = (await call("online?event=" + ledger.ID, {}, 200, { ...donor, "X-Bonfire-Event": ledger.ID })).entries;
+const thirdKey = hannas.find((r) => r.ID === third1).Data.Fields.vbpk;
+assert.deepEqual([first1, second1].map((id) => hannas.find((r) => r.ID === id).Data.Fields.vbpk), [thirdKey, thirdKey]);
 // A booking the browser did not see stops the merge.
 assert.match(await call("contacts/merge", { From: cara, To: fourth, Reason: "Invented merge", Seen: [] }, 409, {}), /changed meanwhile/);
 // The duplicate's identifier was reported, the kept one's never was: the kept contact takes it.

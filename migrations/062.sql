@@ -114,13 +114,13 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
 $$;
 -- A contact merge under way: the contact kept and the bookings the browser
 -- saw, until the server ends the merge. It keeps that destination across a
--- reload, and the end of the merge knows which donations it moved.
+-- reload, and the end of the merge knows which donations it moved. Each
+-- booking says whether it was a reportable donation of the duplicate before
+-- it moved ({"Event","ID","Reportable"}).
 CREATE TABLE contact_merges (
     duplicate text PRIMARY KEY,
     kept text NOT NULL,
     bookings jsonb NOT NULL DEFAULT '[]',
-    -- The duplicate held the donor's details when the merge began.
-    reportable boolean NOT NULL DEFAULT false,
     started_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON contact_merges
