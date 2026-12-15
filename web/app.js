@@ -326,7 +326,9 @@ function storeDraft(draft) {
   } catch {
     // A large file can fill the storage: the attempt is then kept without
     // it, which still lets the server say whether the save arrived.
-    if (draft.attempt) {
+    // Only a supporting document's file, which the resend checks by its
+    // digest, is left out; a save that holds another file is not kept.
+    if (draft.attempt && draft.attempt.Ops.every((o) => !o.Data?.File || o.Data.Fields?.sha256)) {
       const attempt = { ...draft.attempt, Trimmed: true, Ops: draft.attempt.Ops.map((o) => (o.Data?.File ? { ...o, Data: { ...o.Data, File: "" } } : o)) };
       try {
         sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, attempt, baseline: draft.baseline ? [...draft.baseline] : null, values: [...draft.values] }));
@@ -392,6 +394,7 @@ entryDialog.addEventListener("close", () => {
   delete entryDialog.dataset.sharedReceipt;
   // A draft set aside as the session ended keeps it for its resumption.
   const kept = !!shared && suspendedRecord?.sharedReceipt === shared;
+  if (shared && !kept) releaseTabReceipt(shared);
   const done = shared && !kept && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
   // Removed before the next one is looked for, so it is not opened again.
   if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(offerSharedReceipt);
@@ -2065,9 +2068,10 @@ async function takeSharedReceipt() {
   if (failed) {
     await cache.delete("/share/failed");
     if (Date.now() - Number(failed.headers.get("X-Shared-At")) < sharedReceiptLife)
-      notice.textContent = failed.headers.get("X-Reason") === "several"
-        ? "Several files were shared at once, and none was kept. Share one receipt at a time."
-        : "The shared receipt could not be kept on this device. Share it again.";
+      notice.textContent = {
+        several: "Several files were shared at once, and none was kept. Share one receipt at a time.",
+        large: "The shared file is too large: a document takes 4 MiB at most. Share a smaller file.",
+      }[failed.headers.get("X-Reason")] || "The shared receipt could not be kept on this device. Share it again.";
   }
   // Each receipt has a key of its own, so removing this one never removes a
   // newer share; a worker of an earlier version kept one at /share/pending.
@@ -2086,7 +2090,8 @@ async function takeSharedReceipt() {
         await cache.delete(request);
         continue;
       }
-      if (!held.has(key)) entries.push({ key, response, opened: true });
+      // Another tab's stays with that tab.
+      if (!held.has(key) && key === tabReceipt()) entries.push({ key, response, opened: true });
     } else if (key.startsWith("/share/pending")) entries.push({ key, response, opened: false });
   }
   // A new share first, the newest of them; then one opened before.
@@ -2133,8 +2138,13 @@ async function takeSharedReceipt() {
         "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name),
         "X-Shared-At": String(stamp), "X-Taken-At": String(Date.now()), "X-Taken-By": user,
       } }));
-      await drop();
+      // Another tab took it first: that tab holds it.
+      if (!(await drop())) {
+        await cache.delete(claimed);
+        return;
+      }
       holding = claimed;
+      claimTabReceipt(claimed);
     } catch {
       // Without room for it, it stays where the share put it.
     }
@@ -2159,12 +2169,45 @@ function putFile(input, file) {
   input.files = files.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
-// The shared receipt held under a key, or null once it is gone.
+// The shared receipt this tab holds, by its key: the tab's storage outlasts
+// a reload, and another tab never opens it.
+const tabReceiptKey = "bonfire-shared-receipt";
+function tabReceipt() {
+  try {
+    return sessionStorage.getItem(tabReceiptKey) || "";
+  } catch {
+    return "";
+  }
+}
+function claimTabReceipt(key) {
+  try {
+    sessionStorage.setItem(tabReceiptKey, key);
+  } catch {
+    /* Without storage the receipt stays with this page. */
+  }
+}
+function releaseTabReceipt(key) {
+  if (tabReceipt() !== key) return;
+  try {
+    sessionStorage.removeItem(tabReceiptKey);
+  } catch {
+    /* Nothing was stored. */
+  }
+}
+// The shared receipt held under a key for this account, or null once it is
+// gone or its day has passed.
 async function heldReceipt(key) {
   try {
     if (!("caches" in window)) return null;
-    const response = await (await caches.open("share-pending")).match(key);
-    return response ? new File([await response.blob()], decodeURIComponent(response.headers.get("X-File-Name") || "receipt"), { type: response.headers.get("Content-Type") || "" }) : null;
+    const cache = await caches.open("share-pending");
+    const response = await cache.match(key);
+    if (!response) return null;
+    if (response.headers.get("X-Taken-By") !== onlineUser?.user || !(Date.now() - Number(response.headers.get("X-Taken-At")) < heldReceiptLife)) {
+      await cache.delete(key);
+      releaseTabReceipt(key);
+      return null;
+    }
+    return new File([await response.blob()], decodeURIComponent(response.headers.get("X-File-Name") || "receipt"), { type: response.headers.get("Content-Type") || "" });
   } catch {
     return null;
   }
@@ -2172,6 +2215,7 @@ async function heldReceipt(key) {
 // dropSharedReceipt: a sign-out leaves no shared receipt for the next account.
 function dropSharedReceipt() {
   receiptAwaitsCashbook = false;
+  releaseTabReceipt(tabReceipt());
   if ("caches" in window) caches.delete("share-pending").catch(() => {});
 }
 let conflictFiles;
@@ -3929,8 +3973,11 @@ async function resumeRecord() {
   // A copied booking's contact went along unseen, and goes along again.
   if (!compare) carryContact(form, draft.copiedContact);
   // So does the supplier of the invoice chosen, with what it filled in.
-  if (!compare && draft.billFilled) form.dataset.billFilled = draft.billFilled;
-  if (!compare && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
+  // Only while that invoice is still open and chosen again.
+  const billKept = !!draft.values.get("field_bill") && form.elements.field_bill?.value === draft.values.get("field_bill");
+  if (!compare && billKept && draft.billFilled) form.dataset.billFilled = draft.billFilled;
+  if (!compare && billKept && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
+  const billGone = !compare && !!draft.values.get("field_bill") && !billKept;
   // A shared receipt the document held comes back with it.
   const receipt = draft.sharedReceipt ? await heldReceipt(draft.sharedReceipt) : null;
   const fileInput = form.querySelector('[name="file"]');
@@ -3952,7 +3999,8 @@ async function resumeRecord() {
     await checkRecordSave();
   } else if (!compare) {
     entryDialog.querySelector(".entry-status").textContent =
-      "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "");
+      "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "") +
+      (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
   }
 }
 
@@ -9494,6 +9542,9 @@ document.addEventListener("change", (e) => {
     kind = e.target.value;
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
+    // A shared receipt belongs to a supporting document: another type leaves
+    // it held, and it opens again once this entry is closed.
+    if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));
     if (current.elements.field_countMode) updateCountOptions(current);

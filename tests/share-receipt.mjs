@@ -48,22 +48,25 @@ try {
   assert.deepEqual(scopes, ["/share/"]);
   assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), false);
   // The share sheet sends the files as a form, as a phone does.
-  const share = (names) => Promise.all([
+  const share = (names, size = 0) => Promise.all([
     page.waitForEvent("load"),
-    page.evaluate((names) => {
+    page.evaluate(([names, size]) => {
       const form = Object.assign(document.createElement("form"), { method: "post", action: "/share/receipt", enctype: "multipart/form-data" });
       const input = Object.assign(document.createElement("input"), { type: "file", name: "file", multiple: true });
       const files = new DataTransfer();
-      for (const name of names) files.items.add(new File(["%PDF-1.4\n%invented receipt\n"], name, { type: "application/pdf" }));
+      for (const name of names) files.items.add(new File(["%PDF-1.4\n%invented receipt\n", new Uint8Array(size)], name, { type: "application/pdf" }));
       input.files = files.files;
       form.append(input);
       document.body.append(form);
       form.submit();
-    }, names),
+    }, [names, size]),
   ]);
   // Several files at once are refused as a whole, with a note.
   await share(["first-receipt.pdf", "second-receipt.pdf"]);
   await page.getByText("Several files were shared at once, and none was kept. Share one receipt at a time.").waitFor();
+  // A document over the attachment limit is refused when it is shared.
+  await share(["large-receipt.pdf"], 5 << 20);
+  await page.getByText("The shared file is too large: a document takes 4 MiB at most. Share a smaller file.").waitFor();
   // Receipts kept on the device: waiting for the app, or held by a document.
   const pending = () => page.evaluate(async () => (await (await caches.open("share-pending")).keys()).filter((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)).length);
   assert.equal(await pending(), 0);
@@ -74,6 +77,16 @@ try {
   await form.waitFor();
   assert.equal(await form.locator("[name=file]").evaluate((input) => input.files[0]?.name), "shared-receipt.pdf");
   // The receipt stays on the device until its document is saved or discarded.
+  assert.equal(await pending(), 1);
+  // Another tab of the same account leaves it with the tab that holds it.
+  const other = await page.context().newPage();
+  other.on("pageerror", (error) => errors.push(error.message));
+  await other.goto(origin + "/#Journal/" + year.ID + "/" + ledger.ID);
+  await other.locator("#fiscal-switch").waitFor({ state: "attached" });
+  await other.getByRole("button", { name: "Refresh entries" }).waitFor();
+  await other.waitForTimeout(1500);
+  assert.equal(await other.locator("dialog[open] #record").count(), 0);
+  await other.close();
   assert.equal(await pending(), 1);
   // A reload while the document is open brings the receipt back.
   // An offer to resume the typed entry comes first; declining it leaves the

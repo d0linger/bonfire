@@ -24,6 +24,12 @@ self.addEventListener("fetch", (event) => {
       if (files.length > 1) reason = "several";
       if (files.length !== 1 || files[0].size === 0) throw new TypeError();
       const [file] = files;
+      // A document takes 4 MiB; a photo is reduced to that, from a size a
+      // phone's camera takes.
+      if (file.size > (file.type.startsWith("image/") ? 40 << 20 : 4 << 20)) {
+        reason = "large";
+        throw new RangeError();
+      }
       const cache = await caches.open("share-pending");
       // A later share that is kept ends the note of an earlier failure and
       // replaces a receipt still waiting.

@@ -96,6 +96,23 @@ try {
   await form.locator("[name=Date]").fill(clamp(day(0)));
   await form.locator("button:not([type=button]):not([data-next])").click();
   await form.waitFor({ state: "detached" });
+  // A resumed payment whose invoice was paid meanwhile loses the invoice and
+  // its supplier, and says so.
+  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + event.ID);
+  await page.locator("section[aria-labelledby=bills-title] li").filter({ hasText: "Ropes " + tag }).getByRole("button", { name: "Pay" }).click();
+  await form.waitFor();
+  await form.locator("[name=amount]").fill("15,00");
+  await form.locator("[name=amount]").dispatchEvent("change");
+  await call("online?event=" + event.ID, {
+    Ops: [{ ID: randomUUID(), Kind: "expense", Target: randomUUID(), Base: 0, Data: { Date: clamp(day(0)), Label: "Ropes paid " + tag, Amount: 4000, Method: "Bar", Fields: { bill: ropes } } }],
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Resume entry" }).click();
+  await form.waitFor();
+  await page.getByText("The invoice this entry paid is no longer open: check the entry before saving.", { exact: false }).waitFor();
+  // No invoice of this cashbook is open any more, so none is offered.
+  assert.equal(await form.locator("[name=field_bill]").count(), 0);
+  assert.equal(await form.evaluate((f) => f.dataset.billContact || ""), "");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
