@@ -15,6 +15,9 @@ const origin = disposableURL(), call = await onlineClient();
 const [free] = await unusedYears(call, 8100, 8900, 1);
 const year = await call("years", { Name: "Shares " + free + " " + randomUUID().slice(0, 8), Starts: free + "-01-01", Ends: free + "-12-31" });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+// The booking a shared receipt is saved for.
+const booked = randomUUID();
+await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "expense", Target: booked, Base: 0, Data: { Date: free + "-02-01", Label: "Shared expense", Amount: 1200, Method: "Bar" } }] });
 const manifest = await (await fetch(origin + "/manifest.webmanifest")).json();
 assert.equal(manifest.share_target.action, "/share/receipt");
 assert.equal(manifest.share_target.method, "POST");
@@ -61,7 +64,8 @@ try {
   // Several files at once are refused as a whole, with a note.
   await share(["first-receipt.pdf", "second-receipt.pdf"]);
   await page.getByText("Several files were shared at once, and none was kept. Share one receipt at a time.").waitFor();
-  const pending = () => page.evaluate(async () => (await (await caches.open("share-pending")).keys()).filter((r) => new URL(r.url).pathname.startsWith("/share/pending")).length);
+  // Receipts kept on the device: waiting for the app, or held by a document.
+  const pending = () => page.evaluate(async () => (await (await caches.open("share-pending")).keys()).filter((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)).length);
   assert.equal(await pending(), 0);
   await share(["shared-receipt.pdf"]);
   // The journal, or already the new supporting document opened in it.
@@ -79,6 +83,13 @@ try {
   const declined = page.getByRole("button", { name: "Discard draft" });
   if (await declined.isVisible()) await declined.click();
   await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "shared-receipt.pdf");
+  // A later share that fails leaves the receipt its document holds.
+  await share(["first-receipt.pdf", "second-receipt.pdf"]);
+  await page.locator("dialog[open]").waitFor();
+  const declinedAgain = page.getByRole("button", { name: "Discard draft" });
+  if (await declinedAgain.isVisible()) await declinedAgain.click();
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "shared-receipt.pdf");
+  assert.equal(await pending(), 1);
   // A newer receipt that arrives while this one is open is not removed with
   // it: it opens next, once this document is discarded.
   await page.evaluate(async () => {
@@ -96,7 +107,44 @@ try {
   await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "later-receipt.pdf");
   assert.equal(await pending(), 1);
   await close();
-  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => new URL(r.url).pathname.startsWith("/share/pending")));
+  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
+  // A save whose answer is lost, with a file the tab's storage cannot keep:
+  // the resumed entry gets its receipt back and goes out again under the
+  // same reference, with that file only.
+  await share(["kept-receipt.pdf"]);
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "kept-receipt.pdf");
+  await form.locator("[name=Reference]").selectOption(booked);
+  await form.locator("[name=Label]").fill("Shared receipt");
+  await page.evaluate(() => {
+    const store = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "bonfire-record-draft" && /"File":"[^"]/.test(value)) throw new DOMException("Invented full storage", "QuotaExceededError");
+      return store.call(this, key, value);
+    };
+  });
+  let sent;
+  await page.route("**/api/online?*", async (route) => {
+    const body = route.request().postDataJSON();
+    if (!body?.Ops?.length) return route.continue();
+    sent = body;
+    await route.abort("failed");
+  });
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator("#entry-dialog .entry-error").getByText("The server did not confirm this operation.", { exact: false }).waitFor();
+  assert.equal(sent?.Ops[0].Kind, "attachment");
+  await page.unroute("**/api/online?*");
+  await page.reload();
+  await page.getByRole("button", { name: "Resume entry" }).click();
+  await page.getByText("Choose its file again and save: it is sent under the same reference.").waitFor();
+  assert.equal(await form.locator("[name=file]").evaluate((input) => input.files[0]?.name), "kept-receipt.pdf");
+  await form.locator("[name=file]").setInputFiles({ name: "other-receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%another receipt\n") });
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Choose the file this entry was sent with.", { exact: false }).waitFor();
+  await form.locator("[name=file]").setInputFiles({ name: "kept-receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%invented receipt\n") });
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await form.waitFor({ state: "detached" });
+  assert.deepEqual(await call("online?event=" + ledger.ID, { CheckOperation: sent.Ops[0].ID }), { applied: true });
+  assert.equal(await pending(), 0);
   // A share the server answered, before the worker was ready, asks to share again.
   await page.goto(origin + "/?share=lost#Journal");
   await page.getByText("The shared receipt could not be kept on this device. Share it again.").waitFor();

@@ -366,6 +366,8 @@ function recordDraft(form, withAttempt) {
     // The chosen invoice's supplier, which a form without a contact field
     // carries unseen, and the values it filled in, which another invoice replaces.
     billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
+    // The shared receipt the document holds, which comes back with it.
+    sharedReceipt: entryDialog.dataset.sharedReceipt || "",
     walletAction: entryTrigger?.dataset.walletAction,
     file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
@@ -388,7 +390,9 @@ entryDialog.addEventListener("close", () => {
   // discarded; until then a reload brings it back.
   const shared = entryDialog.dataset.sharedReceipt;
   delete entryDialog.dataset.sharedReceipt;
-  const done = shared && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
+  // A draft set aside as the session ended keeps it for its resumption.
+  const kept = !!shared && suspendedRecord?.sharedReceipt === shared;
+  const done = shared && !kept && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
   // Removed before the next one is looked for, so it is not opened again.
   if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(offerSharedReceipt);
   else void done;
@@ -500,6 +504,7 @@ async function api(path, body, token = auth, signal = undefined) {
       previousAsked++;
       unconfirmedWrites.clear();
       mergeAttempts.clear();
+      mergeTargets.clear();
       clearWalletBatches();
       closeEditor();
       setDraftsAside();
@@ -815,6 +820,9 @@ let donorAccess = false;
 const unconfirmedWrites = new Set();
 // A merge's save per workspace whose answer was lost, checked before the merge runs again.
 const mergeAttempts = new Map();
+// A merge under way keeps its destination until the server has ended it: the
+// bookings moved already name that contact. Duplicate's ID to the one kept.
+const mergeTargets = new Map();
 // Template drafts belong to an account's work in one workspace. While another
 // workspace is open they wait here; they are gone when the page is closed.
 const keptDrafts = new Map();
@@ -883,7 +891,11 @@ async function workspaceRequest(id, body) {
         { cause: err },
       );
     }
-    if (recordAttempt === body) recordAttempt = null;
+    if (recordAttempt === body) {
+      recordAttempt = null;
+      // Refused for good: a reload resumes the entry, not the refused save.
+      keepDraft();
+    }
     throw err;
   }
 }
@@ -1646,6 +1658,7 @@ function openContactMerge(b) {
     .filter((r) => r.Kind === "contact" && !r.Data.Retired && r.ID !== duplicate.ID)
     .sort((x, y) => byName(x.Data.Label, y.Data.Label));
   if (!others.length) throw Error("There is no other contact to keep.");
+  const begun = others.find((r) => r.ID === mergeTargets.get(duplicate.ID));
   openEditor(
     b,
     "Merge contact",
@@ -1653,7 +1666,7 @@ function openContactMerge(b) {
       form(
         "contact-merge",
         // Nothing is chosen ahead, and same-name contacts show what tells them apart.
-        select("keep", "Contact to keep", [["", "Select a contact"], ...others.map((r) => [r.ID, verbatim([r.Data.Label, r.Data.Address, r.Data.Fields?.distinct].filter(Boolean).join(" · "))])], "", true) +
+        select("keep", "Contact to keep", [["", "Select a contact"], ...others.map((r) => [r.ID, verbatim([r.Data.Label, r.Data.Address, r.Data.Fields?.distinct].filter(Boolean).join(" · "))])], begun?.ID || "", true) +
           field("reason", "Reason", "text", true),
         "Merge contact",
         button("cancel", "Cancel", true),
@@ -1667,6 +1680,9 @@ function openContactMerge(b) {
       const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
+      // Some bookings name the contact chosen first already: the merge ends there.
+      const target = others.find((r) => r.ID === mergeTargets.get(duplicate.ID));
+      if (target && target.ID !== keep.ID) throw Error("Finish the merge into " + verbatim(target.Data.Label) + " that began, then merge again if needed.");
       // A save of an earlier attempt whose answer was lost is checked first,
       // so the bookings listed next are the ones still to move.
       for (const [event, operation] of mergeAttempts) {
@@ -1681,6 +1697,7 @@ function openContactMerge(b) {
       if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
       let moved = 0, kept = 0;
+      if (bookings.some((u) => !u.Closed)) mergeTargets.set(duplicate.ID, keep.ID);
       for (const use of bookings) {
         if (use.Closed) {
           kept++;
@@ -1709,6 +1726,7 @@ function openContactMerge(b) {
         Reason: reason,
         Seen: bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision })),
       });
+      mergeTargets.delete(duplicate.ID);
       await sync();
       show();
       closeEditor();
@@ -1868,6 +1886,9 @@ function openBudgetEditor(trigger) {
       '<div class="actions"><button type="submit">Save plan</button><button type="button" class="secondary" data-budget-fill>Fill in last year\'s actual figures</button>' + button("cancel", "Cancel", true) + "</div></form>",
   );
   const f = entryDialog.querySelector("#budget-plan");
+  // The revision this editor saves over; a conflict moves it on, once the
+  // user has seen that the plan changed.
+  let base = plan.Revision;
   f.querySelector("[data-budget-fill]").addEventListener("click", () => action(() => fillBudgetFromLastYear(f)));
   f.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1886,13 +1907,14 @@ function openBudgetEditor(trigger) {
         return out;
       };
       try {
-        await api("years/budget", { Year: plan.Year, Revision: plan.Revision, Income: read("Income"), Expenses: read("Expenses") });
+        await api("years/budget", { Year: plan.Year, Revision: base, Income: read("Income"), Expenses: read("Expenses") });
       } catch (error) {
-        // Changed elsewhere: the plan is read again, so opening it anew saves.
+        // Changed elsewhere: the amounts typed stay, and a second save
+        // replaces the plan as it is now with them.
         if (error.status === 409) {
           budgetShown = await api("years/budget?year=" + encodeURIComponent(plan.Year));
-          closeEditor();
-          show();
+          base = budgetShown.Revision;
+          throw Error("The plan was changed in the meantime. Your amounts are kept: Save plan replaces the current plan with them, Cancel keeps the current one.", { cause: error });
         }
         throw error;
       }
@@ -2012,6 +2034,8 @@ article.addEventListener("click", (event) => {
 // journal, where the booking it belongs to is chosen; a Read account is told
 // it cannot record one.
 const sharedReceiptLife = 15 * 60 * 1000;
+// A receipt opened in a document is held for its account for a day.
+const heldReceiptLife = 24 * 60 * 60 * 1000;
 // Set while a shared receipt waits for the general cashbook to be opened.
 let receiptAwaitsCashbook = false;
 // offerSharedReceipt looks for a shared receipt now, or after the action
@@ -2044,16 +2068,34 @@ async function takeSharedReceipt() {
   }
   // Each receipt has a key of its own, so removing this one never removes a
   // newer share; a worker of an earlier version kept one at /share/pending.
-  const waiting = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith("/share/pending"));
-  const entries = await Promise.all(waiting.map(async (key) => ({ key, response: await cache.match(key) })));
-  const newest = entries.filter((e) => e.response).sort((a, b) => Number(b.response.headers.get("X-Shared-At")) - Number(a.response.headers.get("X-Shared-At")))[0];
+  // One opened already is held for its account under /share/open/, which a
+  // later share leaves: it opens again after a reload, unless the draft set
+  // aside for its document holds it.
+  const user = onlineUser.user;
+  const held = new Set([suspendedRecord?.sharedReceipt, entryDialog.dataset.sharedReceipt].filter(Boolean));
+  const entries = [];
+  for (const request of await cache.keys()) {
+    const key = new URL(request.url).pathname, response = await cache.match(request);
+    if (!response) continue;
+    if (key.startsWith("/share/open/")) {
+      // Another account's, or one left for a day, goes.
+      if (response.headers.get("X-Taken-By") !== user || !(Date.now() - Number(response.headers.get("X-Taken-At")) < heldReceiptLife)) {
+        await cache.delete(request);
+        continue;
+      }
+      if (!held.has(key)) entries.push({ key, response, opened: true });
+    } else if (key.startsWith("/share/pending")) entries.push({ key, response, opened: false });
+  }
+  // A new share first, the newest of them; then one opened before.
+  const newest = entries.sort((a, b) => Number(a.opened) - Number(b.opened) ||
+    Number(b.response.headers.get("X-Shared-At")) - Number(a.response.headers.get("X-Shared-At")))[0];
   if (!newest) return;
-  const shared = newest.response, key = new URL(newest.key.url).pathname;
+  const shared = newest.response, key = newest.key;
   const file = new File([await shared.blob()], decodeURIComponent(shared.headers.get("X-File-Name") || "receipt"), { type: shared.headers.get("Content-Type") || "" });
   const stamp = shared.headers.get("X-Shared-At");
   const drop = () => cache.delete(key);
   const role = s?.role ?? onlineUser.role;
-  if (!keepsBooks(role) || !(Date.now() - Number(stamp) < sharedReceiptLife)) {
+  if (!keepsBooks(role) || !(newest.opened || Date.now() - Number(stamp) < sharedReceiptLife)) {
     await drop();
     if (!keepsBooks(role)) notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
     return;
@@ -2079,6 +2121,21 @@ async function takeSharedReceipt() {
     notice.textContent = "A receipt was shared with BONFIRE, but this fiscal year's cashbook is closed. Select an open year and share it again.";
     return;
   }
+  // Held for this account from now on, where a later share leaves it.
+  let holding = key;
+  if (!newest.opened) {
+    const claimed = "/share/open/" + crypto.randomUUID();
+    try {
+      await cache.put(claimed, new Response(file, { headers: {
+        "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name),
+        "X-Shared-At": String(stamp), "X-Taken-At": String(Date.now()), "X-Taken-By": user,
+      } }));
+      await drop();
+      holding = claimed;
+    } catch {
+      // Without room for it, it stays where the share put it.
+    }
+  }
   // A booking opened while this waited keeps the dialog; the receipt waits on.
   if (entryDialog.open || !s || !onlineUser) return;
   page = "Journal";
@@ -2087,13 +2144,27 @@ async function takeSharedReceipt() {
   openRecord(article.querySelector('[data-act="focusEntry"]'));
   const input = entryDialog.querySelector('#record [name="file"]');
   if (!input) return;
+  putFile(input, file);
+  // Kept until this document is saved or discarded, so a reload brings it back.
+  entryDialog.dataset.sharedReceipt = holding;
+  confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
+}
+// A file chosen for an input, as if picked by hand.
+function putFile(input, file) {
   const files = new DataTransfer();
   files.items.add(file);
   input.files = files.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
-  // Kept until this document is saved or discarded, so a reload brings it back.
-  entryDialog.dataset.sharedReceipt = key;
-  confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
+}
+// The shared receipt held under a key, or null once it is gone.
+async function heldReceipt(key) {
+  try {
+    if (!("caches" in window)) return null;
+    const response = await (await caches.open("share-pending")).match(key);
+    return response ? new File([await response.blob()], decodeURIComponent(response.headers.get("X-File-Name") || "receipt"), { type: response.headers.get("Content-Type") || "" }) : null;
+  } catch {
+    return null;
+  }
 }
 // dropSharedReceipt: a sign-out leaves no shared receipt for the next account.
 function dropSharedReceipt() {
@@ -3857,6 +3928,13 @@ async function resumeRecord() {
   // So does the supplier of the invoice chosen, with what it filled in.
   if (!compare && draft.billFilled) form.dataset.billFilled = draft.billFilled;
   if (!compare && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
+  // A shared receipt the document held comes back with it.
+  const receipt = draft.sharedReceipt ? await heldReceipt(draft.sharedReceipt) : null;
+  const fileInput = form.querySelector('[name="file"]');
+  if (receipt && fileInput) {
+    putFile(fileInput, receipt);
+    entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
+  }
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -3871,7 +3949,7 @@ async function resumeRecord() {
     await checkRecordSave();
   } else if (!compare) {
     entryDialog.querySelector(".entry-status").textContent =
-      "Draft restored. Review it before saving." + (draft.file ? " Select the attachment again." : "");
+      "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "");
   }
 }
 
@@ -3919,6 +3997,7 @@ async function checkRecordSave(retry = false) {
         unconfirmedWrites.delete(event);
         recordAttempt = null;
         lockRecordForm(entryDialog.querySelector("#record"), false);
+        keepDraft();
       }
       throw error;
     }
@@ -3927,12 +4006,12 @@ async function checkRecordSave(retry = false) {
     if (receipt.applied !== true) {
       if (receipt.applied !== false) throw Error("The server could not verify this entry.");
       if (body.Trimmed) {
-        // The file did not fit the tab's storage: the entry is saved anew with it.
-        unconfirmedWrites.delete(event);
-        recordAttempt = null;
+        // The file did not fit the tab's storage, and the first request may
+        // still arrive: with its file chosen again, the entry goes out under
+        // the same reference, so both are one save.
         lockRecordForm(entryDialog.querySelector("#record"), false);
         entryDialog.querySelector(".entry-error").textContent =
-          "The server has not received this entry. Choose its file again and save it.";
+          "The server has not confirmed this entry yet. Choose its file again and save: it is sent under the same reference.";
         return;
       }
       const alert = entryDialog.querySelector(".entry-error");
@@ -8939,6 +9018,18 @@ async function submit(f) {
         throw Error("The file name is too long (255 characters at most).");
       d.File = await b64(file);
       d.Filename = file.name;
+      // An unconfirmed save kept without its file goes out again as it was
+      // sent, with that file: a late first request is then the same save.
+      const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
+      if (sent) {
+        if (sent.Data.Fields.sha256 !== d.Fields.sha256)
+          throw Error("Choose the file this entry was sent with. To record another one, discard this entry first.");
+        const original = { ...recordAttempt };
+        delete original.Trimmed;
+        recordAttempt = { ...original, Ops: original.Ops.map((o) => (o === sent ? { ...o, Data: { ...o.Data, File: d.File } } : o)) };
+        await checkRecordSave(true);
+        return false;
+      }
     }
     if (d.positions) {
       d.Lines = positions(d.positions);
@@ -9256,7 +9347,8 @@ document.addEventListener("submit", (e) => {
       if (saveButton?.isConnected) {
         keepDraft();
         saveButton.textContent = label;
-        lockRecordForm(e.target, unconfirmedWrites.has(entryDialog.dataset.recordWorkspace));
+        // An unconfirmed save stays locked, except one waiting for its file.
+        lockRecordForm(e.target, unconfirmedWrites.has(entryDialog.dataset.recordWorkspace) && !recordAttempt?.Trimmed);
         const status = entryDialog.querySelector(".entry-status");
         if (status && sourceText(status) === "Saving…") status.textContent = "";
       }

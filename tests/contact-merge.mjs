@@ -13,10 +13,10 @@ const [Y] = await unusedYears(call, 6000, 7000, 1);
 const year = await call("years", { Name: "Merge year " + Y, Starts: Y + "-01-01", Ends: Y + "-12-31" });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
 const event = await call("events", { Year: year.ID, Name: "Merge fete " + tag, Starts: Y + "-06-20", Ends: Y + "-06-21" });
-const keep = randomUUID(), duplicate = randomUUID();
+const keep = randomUUID(), duplicate = randomUUID(), third = randomUUID();
 const keepName = "Synthetic Hardware " + tag, duplicateName = "Synthetic Hardware Ltd " + tag;
 const contact = (Target, Label) => ({ ID: randomUUID(), Kind: "contact", Target, Base: 0, Data: { Date: Y + "-01-02", Label } });
-await call("online?event=" + ledger.ID, { Ops: [contact(keep, keepName), contact(duplicate, duplicateName)] });
+await call("online?event=" + ledger.ID, { Ops: [contact(keep, keepName), contact(duplicate, duplicateName), contact(third, "Synthetic Third " + tag)] });
 const booking = (Kind, Date, Amount) => ({
   ID: randomUUID(), Kind, Target: randomUUID(), Base: 0,
   Data: { Date, Label: "Synthetic " + Kind + " " + tag, Amount, Method: "Überweisung", Contact: duplicate },
@@ -43,8 +43,27 @@ try {
   await dialog.getByText("Bookings of " + duplicateName + " move to the contact you keep").waitFor();
   await dialog.getByLabel("Contact to keep").selectOption(keep);
   await dialog.getByLabel("Reason").fill("Entered twice");
+  // The second booking's save fails: one booking names the contact kept.
+  let saves = 0;
+  await page.route("**/api/online?event=*", (route) =>
+    route.request().method() === "POST" && route.request().postData()?.includes('"ReceiptOnly":true') && ++saves === 2
+      ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Invented failure" }) })
+      : route.continue());
   await dialog.getByRole("button", { name: "Merge contact" }).click();
-  await page.locator("#confirmation").filter({ hasText: "Merged. 2 bookings now name " + keepName + "; 0 that can no longer" }).waitFor();
+  await dialog.locator(".entry-error").filter({ hasText: /\S/ }).waitFor();
+  await page.unroute("**/api/online?event=*");
+  // Opened again, the merge keeps its destination; another one is refused.
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await row.getByRole("button", { name: "Merge" }).click();
+  assert.equal(await dialog.getByLabel("Contact to keep").inputValue(), keep);
+  await dialog.getByLabel("Contact to keep").selectOption(third);
+  await dialog.getByLabel("Reason").fill("Entered twice");
+  await dialog.getByRole("button", { name: "Merge contact" }).click();
+  await dialog.getByText("Finish the merge into " + keepName + " that began").waitFor();
+  await dialog.getByLabel("Contact to keep").selectOption(keep);
+  await dialog.getByRole("button", { name: "Merge contact" }).click();
+  await page.locator("#confirmation").filter({ hasText: "Merged. 1 bookings now name " + keepName + "; 0 that can no longer" }).waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

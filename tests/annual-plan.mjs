@@ -51,10 +51,21 @@ try {
   await panel.getByRole("heading", { name: "Plan and actual" }).waitFor();
   assert.deepEqual((await cells("Subsidy")).slice(0, 3), ["€ 800,00", "€ 500,00", "€ 300,00"]);
   assert.deepEqual((await cells("Training")).slice(0, 3), ["€ 200,00", "€ 250,00", "-€ 50,00 Over plan"]);
+  // Changed elsewhere while open: the amounts typed stay, and a second save
+  // replaces the plan with them.
+  await panel.getByRole("button", { name: "Edit plan" }).click();
+  const subsidy = form.locator('[name^="Income-amount-"]').first();
+  await subsidy.fill("900,00");
+  await call("years/budget", { Year: later.year.ID, Revision: 1, Income: { Subsidy: 70000 }, Expenses: { Training: 20000 } });
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await page.getByText("The plan was changed in the meantime. Your amounts are kept", { exact: false }).waitFor();
+  assert.equal(await subsidy.inputValue(), "900,00");
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await page.locator("#confirmation").filter({ hasText: "The plan is saved." }).waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
 }
 const saved = await call("years/budget?year=" + later.year.ID);
-assert.deepEqual([saved.Revision, saved.Income, saved.Expenses], [1, { Subsidy: 80000 }, { Training: 20000 }]);
+assert.deepEqual([saved.Revision, saved.Income, saved.Expenses], [3, { Subsidy: 90000 }, { Training: 20000 }]);
 console.log("PASS the cashbook's plan stands beside its bookings and starts from last year");

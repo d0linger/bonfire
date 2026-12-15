@@ -2,8 +2,9 @@
 // installed as an app (Web Share Target). This worker serves nothing else and
 // keeps no copy of the app: its scope is /share/ only. The shared file waits
 // in a cache of its own, under a key of its own, until the page, signed in,
-// has put it into a new supporting document and that is saved or discarded;
-// the page then removes that receipt and no other.
+// puts it into a new supporting document. The page then holds it under
+// /share/open/, which no share here touches, until that document is saved or
+// discarded, and removes that receipt and no other.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 // Shares are handled one after the other, in the order they arrive, so an
