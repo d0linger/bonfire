@@ -295,7 +295,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		return nil, fail("A donor's identifier changed after this review run was approved. Start a correction run and approve its export.")
 	}
 	if len(byKey) == 0 && len(sent) == 0 {
-		return nil, fail("No donor of this year has an identifier yet. Read the result of the register lookup first.")
+		return nil, fail("No donor of this review run has an identifier. Read the result of the register lookup, then start a correction run and approve its export.")
 	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('donation-refs',0))"); err != nil {
 		return nil, err

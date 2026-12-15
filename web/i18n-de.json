@@ -69,7 +69,7 @@
   "Merged. {} bookings now name {}; {} that can no longer be changed keep the archived contact.": "Zusammengeführt. {} Buchungen nennen jetzt {}; {}, die nicht mehr geändert werden können, behalten den archivierten Kontakt.",
   "Net": "Saldo",
   "Net so far": "Saldo bisher",
-  "No donor of this year has an identifier yet. Read the result of the register lookup first.": "Noch niemand, der in diesem Jahr gespendet hat, hat ein Kennzeichen. Zuerst das Ergebnis der Registerabfrage einlesen.",
+  "No donor of this review run has an identifier. Read the result of the register lookup, then start a correction run and approve its export.": "Niemand in diesem Prüflauf hat ein Kennzeichen. Lesen Sie das Ergebnis der Registerabfrage ein, starten Sie dann einen Korrekturlauf und geben Sie dessen Export frei.",
   "No due date": "Ohne Fälligkeit",
   "No file built here has this MessageRefId.": "Keine hier erstellte Datei hat diese MessageRefId.",
   "No plan for this fiscal year yet. A plan per category shows here beside the bookings.": "Für dieses Geschäftsjahr gibt es noch keinen Plan. Ein Plan je Kategorie erscheint hier neben den Buchungen.",
