@@ -4211,7 +4211,7 @@ async function taxOfficeAction(form) {
   if (form.id === "registerResult") {
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
-    let stored = 0, changed = 0, failed = true;
+    let stored = 0, changed = 0, failed = true, stale = false;
     try {
       for (let at = 0; at < keys.length; at += 10000) {
         const part = await donorRequest({ Action: "vbPK", Keys: keys.slice(at, at + 10000) });
@@ -4223,15 +4223,14 @@ async function taxOfficeAction(form) {
       // The contacts that received one have a new revision, also when a later
       // batch failed or its answer was lost; the lookup then asks only for
       // those still without one. The batch's own error stays what is shown.
-      if (stored || failed)
-        await sync().catch(() => {
-          notice.textContent = "The identifiers were stored, but the contacts on this page could not be refreshed. Refresh the server records before editing a contact.";
-        });
+      if (stored || failed) await sync().catch(() => (stale = true));
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period }).catch(() => donorReview.preview);
       show();
     }
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
       (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));
+    // Shown after the redraw and the confirmation, which would clear it.
+    if (stale) notice.textContent = "The identifiers were stored, but the contacts on this page could not be refreshed. Refresh the server records before editing a contact.";
     return;
   }
   if (form.id === "taxProtocol") {
