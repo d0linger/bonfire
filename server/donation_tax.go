@@ -303,7 +303,9 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		return nil, fail("The tax office already has these totals; there is nothing to transmit.")
 	}
 	if len(records) > 10000 {
-		return nil, fail("The file takes at most 10,000 donors.")
+		// A year beyond that is reported through the federation's sheet,
+		// which the fire brigade federation transmits on its behalf.
+		return nil, fail("The file takes at most 10,000 donors. Report this year with the federation sheet (Excel) instead.")
 	}
 	id := make([]byte, 16)
 	if _, err = rand.Read(id); err != nil {

@@ -4,10 +4,17 @@
 // supporting document of the cashbook's journal. The server answers a share
 // that arrives without the worker by opening the app.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
+import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
-const origin = disposableURL();
+const origin = disposableURL(), call = await onlineClient();
+// A fiscal year of its own, whatever other suites left, whose general
+// cashbook the receipt goes to; the tab keeps it selected across the shares.
+const [free] = await unusedYears(call, 8100, 8900, 1);
+const year = await call("years", { Name: "Shares " + free + " " + randomUUID().slice(0, 8), Starts: free + "-01-01", Ends: free + "-12-31" });
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
 const manifest = await (await fetch(origin + "/manifest.webmanifest")).json();
 assert.equal(manifest.share_target.action, "/share/receipt");
 assert.equal(manifest.share_target.method, "POST");
@@ -21,7 +28,7 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(origin + "/");
+  await page.goto(origin + "/#Journal/" + year.ID + "/" + ledger.ID);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
@@ -54,15 +61,42 @@ try {
   // Several files at once are refused as a whole, with a note.
   await share(["first-receipt.pdf", "second-receipt.pdf"]);
   await page.getByText("Several files were shared at once, and none was kept. Share one receipt at a time.").waitFor();
-  assert.equal(await page.evaluate(async () => !!(await (await caches.open("share-pending")).match("/share/pending"))), false);
+  const pending = () => page.evaluate(async () => (await (await caches.open("share-pending")).keys()).filter((r) => new URL(r.url).pathname.startsWith("/share/pending")).length);
+  assert.equal(await pending(), 0);
   await share(["shared-receipt.pdf"]);
   // The journal, or already the new supporting document opened in it.
   assert.match(new URL(page.url()).hash, /^#Journal(\/|$)/);
   const form = page.locator("dialog[open] #record");
   await form.waitFor();
   assert.equal(await form.locator("[name=file]").evaluate((input) => input.files[0]?.name), "shared-receipt.pdf");
-  // The receipt leaves the worker's cache once the form holds it.
-  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).match("/share/pending")));
+  // The receipt stays on the device until its document is saved or discarded.
+  assert.equal(await pending(), 1);
+  // A reload while the document is open brings the receipt back.
+  // An offer to resume the typed entry comes first; declining it leaves the
+  // receipt, which then opens again.
+  await page.reload();
+  await page.locator("dialog[open]").waitFor();
+  const declined = page.getByRole("button", { name: "Discard draft" });
+  if (await declined.isVisible()) await declined.click();
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "shared-receipt.pdf");
+  // A newer receipt that arrives while this one is open is not removed with
+  // it: it opens next, once this document is discarded.
+  await page.evaluate(async () => {
+    const cache = await caches.open("share-pending");
+    await cache.put("/share/pending/" + crypto.randomUUID(), new Response(new Blob(["%PDF-1.4\n%later receipt\n"]), {
+      headers: { "Content-Type": "application/pdf", "X-File-Name": "later-receipt.pdf", "X-Shared-At": String(Date.now()) },
+    }));
+  });
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    const discard = page.getByRole("button", { name: "Discard entry" });
+    if (await discard.isVisible().catch(() => false)) await discard.click();
+  };
+  await close();
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "later-receipt.pdf");
+  assert.equal(await pending(), 1);
+  await close();
+  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => new URL(r.url).pathname.startsWith("/share/pending")));
   // A share the server answered, before the worker was ready, asks to share again.
   await page.goto(origin + "/?share=lost#Journal");
   await page.getByText("The shared receipt could not be kept on this device. Share it again.").waitFor();

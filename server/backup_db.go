@@ -191,7 +191,8 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 		return "", "", err
 	}
 	fingerprint := sha256.New()
-	if err = sealBackup(input, io.MultiWriter(out, fingerprint), b.key, m); err == nil {
+	// Sealing ends with the job's time limit, as the dump before it does.
+	if err = sealBackup(contextReader{ctx, input}, io.MultiWriter(out, fingerprint), b.key, m); err == nil {
 		err = out.Sync()
 	}
 	cerr := out.Close()
@@ -935,4 +936,17 @@ func clientCertDir() string {
 		return filepath.Join(home, ".postgresql")
 	}
 	return ""
+}
+
+// contextReader stops reading once its context ends.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }

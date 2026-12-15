@@ -120,10 +120,13 @@ export function readRegisterResult(bytes) {
   // A result for 10,000 donors is a few MB; far larger files are not one.
   if (bytes.length > 64 << 20) throw Error("This is not a result file of the register lookup.");
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    let taken = false;
+    // Every matching file is counted, but only the first is unpacked: a ZIP
+    // with two results is refused, so none is read for the wrong lookup.
+    let found = 0;
     const files = unzipSync(bytes, {
-      filter: (file) => !taken && /_VERSCHL_BPK\.csv$/i.test(file.name) && file.originalSize <= 64 << 20 && (taken = true),
+      filter: (file) => /_VERSCHL_BPK\.csv$/i.test(file.name) && ++found === 1 && file.originalSize <= 64 << 20,
     });
+    if (found > 1) throw Error("The ZIP file holds several files of encrypted identifiers. Read in each result file on its own.");
     const [name] = Object.keys(files);
     if (!name) throw Error("The ZIP file holds no file of encrypted identifiers.");
     text = strFromU8(files[name]);

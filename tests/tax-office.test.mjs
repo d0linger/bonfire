@@ -54,6 +54,9 @@ test("the register result is read from its CSV or its ZIP", () => {
   assert.deepEqual(readRegisterResult(strToU8(csv)), [bea]);
   const zip = zipSync({ "BPK_X_2025_20260201-101010_VERSCHL_BPK.csv": strToU8(csv), "BPK_X_2025_20260201-101010_STATISTIK.csv": strToU8("x") });
   assert.deepEqual(readRegisterResult(zip), [bea]);
+  // Two result files in one ZIP: neither is taken for the other's lookup.
+  const two = zipSync({ "A_VERSCHL_BPK.csv": strToU8(csv), "B_VERSCHL_BPK.csv": strToU8(csv) });
+  assert.throws(() => readRegisterResult(two), /several files/);
   // 172 characters without padding are 129 bytes: the whole file is refused.
   assert.throws(() => readRegisterResult(strToU8(csv.replace(key, "A".repeat(172)))), /invalid line/);
   // An answered line whose date cannot be read is not dropped silently.

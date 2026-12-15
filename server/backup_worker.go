@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -857,15 +858,16 @@ func (b *backupWorker) migrateOnce() error {
 }
 
 // migrationsPending says whether the database already holds books at an
-// older schema than this build's. A new, empty database has nothing to save.
-func (b *backupWorker) migrationsPending(ctx context.Context) (bool, error) {
+// older schema than this build's, and which schema the migration reaches. A
+// new, empty database has nothing to save.
+func (b *backupWorker) migrationsPending(ctx context.Context) (bool, int, error) {
 	files, err := migrations.ReadDir(".")
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	c, err := b.connect(ctx, b.db.Database)
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	defer c.Close(ctx)
 	// A table that does not exist cannot be named even in a branch never
@@ -876,16 +878,25 @@ func (b *backupWorker) migrationsPending(ctx context.Context) (bool, error) {
 		err = c.QueryRow(ctx, "SELECT coalesce(max(version),0) FROM migrations").Scan(&version)
 	}
 	if err != nil {
-		return false, errors.New("The schema version could not be read from the database.")
+		return false, 0, errors.New("The schema version could not be read from the database.")
 	}
 	// The backup format reads the installation's lineage, which schema 18
 	// added, and a restore test takes schema 21 or newer: an older database
 	// is migrated without a backup before it, as before this backup existed.
 	if version > 0 && version < 21 {
 		log.Print("The database predates the backup format; it is migrated without a backup before it.")
-		return false, nil
+		return false, 0, nil
 	}
-	return version > 0 && version < len(files), nil
+	return version > 0 && version < len(files), len(files), nil
+}
+
+// externalBackupFor: the operator states with BONFIRE_EXTERNAL_BACKUP_SCHEMA
+// that a backup made and checked outside the worker covers the migration to
+// this schema, for a database whose dump exceeds what an archive holds. The
+// statement names the schema reached, so it covers that one update and no
+// later one.
+func externalBackupFor(get func(string) string, target int) bool {
+	return target > 0 && strings.TrimSpace(get("BONFIRE_EXTERNAL_BACKUP_SCHEMA")) == strconv.Itoa(target)
 }
 
 const backupWrittenPruneFailed = "The backup was written, but older backups could not be removed."
@@ -894,14 +905,19 @@ const backupWrittenPruneFailed = "The backup was written, but older backups coul
 // failed backup stops the migration: the worker retries both, and the
 // failure alert reaches the operator like any other failed backup.
 func (b *backupWorker) backupBeforeMigration() error {
-	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
-	defer cancel()
 	if b.premigrated {
 		return nil
 	}
-	pending, err := b.migrationsPending(ctx)
+	ctx, cancel := context.WithTimeout(b.service, time.Minute)
+	pending, target, err := b.migrationsPending(ctx)
+	cancel()
 	if err != nil || !pending {
 		return err
+	}
+	if externalBackupFor(os.Getenv, target) {
+		log.Printf("BONFIRE_EXTERNAL_BACKUP_SCHEMA confirms a backup made outside the worker; the database is migrated to schema %d without one of its own.", target)
+		b.premigrated = true
+		return nil
 	}
 	job := b.premigrationJob
 	if job == "" {
@@ -909,8 +925,16 @@ func (b *backupWorker) backupBeforeMigration() error {
 			return fmt.Errorf("The backup before the migration did not start: %w", err)
 		}
 		b.premigrationJob = job
-		log.Print("Backing up the database before its migration.")
+		log.Printf("Backing up the database before its migration to schema %d.", target)
 	}
+	return b.awaitPremigration(job)
+}
+
+// awaitPremigration waits for the backup before the migration to record its
+// outcome. The job ends on its own, within its time limit; the migration
+// waits for as long as it runs, and only a stop of the service ends the wait.
+func (b *backupWorker) awaitPremigration(job string) error {
+	started, report := time.Now(), 10*time.Minute
 	for {
 		b.mu.Lock()
 		var outcome, message string
@@ -935,9 +959,13 @@ func (b *backupWorker) backupBeforeMigration() error {
 			return nil
 		}
 		select {
-		case <-ctx.Done():
-			return errors.New("The backup before the migration did not finish in time.")
+		case <-b.service.Done():
+			return errors.New("The service stopped before the backup before the migration ended; the migration waits.")
 		case <-time.After(time.Second):
+		}
+		if waited := time.Since(started); waited >= report {
+			log.Printf("The migration still waits for the backup before it, after %s.", waited.Round(time.Minute))
+			report += 10 * time.Minute
 		}
 	}
 }

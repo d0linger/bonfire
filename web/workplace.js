@@ -422,7 +422,9 @@ function billsPanel(rows, day) {
           '<li><span class="overdue-who">' + esc(verbatim(contact(bill.Data.Contact) || bill.Data.Label || "")) + '</span><span class="overdue-what">' +
           esc([bill.Data.Label, due ? "Due " + dat(due) : "No due date"].join(" · ")) +
           (due && due < day ? ' <span class="st warn">Overdue</span>' : "") +
-          "</span><strong>" + esc(eur(open)) + '</strong><button type="button" class="secondary" data-pay-bill="' + esc(bill.ID) + '" aria-haspopup="dialog">Pay</button></li>'
+          "</span><strong>" + esc(eur(open)) + '</strong><button type="button" class="secondary" data-pay-bill="' + esc(bill.ID) + '" aria-haspopup="dialog"' +
+          // Each Pay names its invoice and what is open, for a list of buttons read out.
+          ' aria-label="' + esc("Pay · " + verbatim([contact(bill.Data.Contact), bill.Data.Label].filter(Boolean).join(" · ")) + " · " + eur(open)) + '">Pay</button></li>'
         );
       })
       .join("") +

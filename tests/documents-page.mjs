@@ -852,6 +852,37 @@ try {
   await page.locator('nav [data-page="Dokumente"]').click();
   await form.waitFor();
   assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Reports"]);
+  // Prepare email suggests the contact's address only while the contact
+  // still carries the name the original was issued to.
+  const mailTo = async () => {
+    await page.evaluate(() => {
+      window.mailOpened = [];
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.href.startsWith("mailto:")) window.mailOpened.push(this.href);
+        else click.call(this);
+      };
+    });
+    await pick("invoice");
+    await choose("sponsorship", claim.Target);
+    const invoice = originals.filter({ has: page.locator("td.num", { hasText: new RegExp("^" + number + "$") }) });
+    await saved(invoice.getByRole("button", { name: "Prepare email" }));
+    return (await page.evaluate(() => window.mailOpened))[0] || "";
+  };
+  const renameSponsor = async (data) => {
+    const current = (await post(path, {})).entries.find((r) => r.ID === sponsor.Target);
+    await post(path, { Ops: [{ ID: randomUUID(), Kind: "contact", Target: sponsor.Target, Base: current.Revision, Data: { ...current.Data, ...data, Note: "Invented correction" } }] });
+  };
+  const sponsorMail = "accounts-" + tag + "@example.invalid";
+  await renameSponsor({ Fields: { email: sponsorMail } });
+  await open(page);
+  const addressed = await mailTo();
+  assert.ok(addressed.startsWith("mailto:" + sponsorMail + "?"), addressed);
+  await renameSponsor({ Label: "Andere Firma " + tag });
+  await open(page);
+  const unaddressed = await mailTo();
+  assert.ok(unaddressed.startsWith("mailto:?subject="), unaddressed);
+  await page.locator("#confirmation").filter({ hasText: "name changed since this document was issued" }).waitFor();
   await open(page);
   // Both pages read in the dark scheme as well.
   await page.emulateMedia({ colorScheme: "dark" });

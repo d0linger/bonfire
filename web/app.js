@@ -51,7 +51,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel, openBills, renewedSponsors, yearFigures } from "./domain.js";
+import { byName, denominationNeeds, financialLabel, openBills, renewedSponsors, sameWords, yearFigures } from "./domain.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -363,6 +363,9 @@ function recordDraft(form, withAttempt) {
     user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
     page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
     values: recordValues(form), copiedContact: carriedContact(form), attempt: withAttempt ? recordAttempt : null,
+    // The chosen invoice's supplier, which a form without a contact field
+    // carries unseen, and the values it filled in, which another invoice replaces.
+    billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
     walletAction: entryTrigger?.dataset.walletAction,
     file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
@@ -381,7 +384,14 @@ entryDialog.addEventListener("input", keepDraft);
 // A shared receipt waits while another entry is open, such as a resumed
 // draft, and is taken once that closes.
 entryDialog.addEventListener("close", () => {
-  if (!offlineEnabled && s && onlineUser) void action(takeSharedReceipt);
+  // A shared receipt leaves the device once its document is saved or
+  // discarded; until then a reload brings it back.
+  const shared = entryDialog.dataset.sharedReceipt;
+  delete entryDialog.dataset.sharedReceipt;
+  const done = shared && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
+  // Removed before the next one is looked for, so it is not opened again.
+  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(offerSharedReceipt);
+  else void done;
 });
 entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
@@ -635,8 +645,18 @@ const signOutCookie = signOutCookieName + "=1";
 // Every browser with Web Locks, which signing in needs, has the channel too.
 const signOutNews = typeof BroadcastChannel === "function" ? new BroadcastChannel(signOutKey) : null;
 signOutNews?.addEventListener("message", (e) => {
-  if (e.data === "signed-out") location.reload();
+  if (e.data === "signed-out") signedOutElsewhere();
 });
+// A sign-out in another tab leaves no booking of the account in this one
+// either: its draft goes before the reload, which may find the sign-out
+// already finished. A tab whose own sign-in failed keeps its entry.
+function signedOutElsewhere() {
+  if (!entryKeptOnSignOut()) {
+    suspendedRecord = null;
+    dropDraft();
+  }
+  location.reload();
+}
 function signOutCookieKept() {
   try {
     return document.cookie.split("; ").includes(signOutCookie);
@@ -785,7 +805,7 @@ async function endSession(keepEntry = false) {
 // A sign-out in another tab ends the session for every tab, also while this
 // one is still loading it: the start sees the mark and shows the sign-in.
 window.addEventListener("storage", (e) => {
-  if (e.key === signOutKey && e.newValue !== null) location.reload();
+  if (e.key === signOutKey && e.newValue !== null) signedOutElsewhere();
 });
 window.addEventListener("online", () => void finishSignOut());
 import { donationReport } from "./donors.js";
@@ -1708,12 +1728,15 @@ async function openAssemblyReport(trigger) {
   const at = ordered.findIndex((y) => y.ID === selectedYear);
   if (at < 0) throw Error("Select a fiscal year.");
   const shown = ordered.slice(at, at + 3);
+  const session = s;
   const figures = await Promise.all(shown.map(async (year) => {
     // overview=1 carries each event's result.
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year.ID));
-    const ledger = spaces.find((e) => e.General);
-    const shownHere = s.event.General && ledger?.ID === s.event.ID;
-    const ledgerRows = !ledger ? [] : shownHere ? rows() : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }));
+    // Every general cashbook of the year, an older one assigned to it too,
+    // read as the server holds it now, like the balances beside it.
+    const ledgers = spaces.filter((e) => e.General);
+    const ledgerRows = (await Promise.all(ledgers.map(async (ledger) =>
+      visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }))))).flat();
     const balances = await api("year-balances?year=" + encodeURIComponent(year.ID));
     // Documented accounts hold the money of the cashbook total beside them:
     // like the accounts page, the report counts it once, as that total.
@@ -1722,6 +1745,8 @@ async function openAssemblyReport(trigger) {
     const total = (key) => (accounts.length && accounts.every((b) => b[key] != null) ? accounts.reduce((n, b) => n + b[key], 0) : null);
     return { year, ...yearFigures(ledgerRows), events: spaces.filter((e) => !e.General), accounts, opening: total("Opening"), actual: total("Actual") };
   }));
+  // Answers that arrive after the session ended or changed are not shown.
+  if (s !== session || !s) return;
   const money = (v) => (v == null ? "—" : eur(v));
   const head = (first) => "<thead><tr><th scope=\"col\">" + first + "</th>" + figures.map((f) => '<th scope="col" class="num">' + own(f.year.Name) + "</th>").join("") + "</tr></thead>";
   const line = (label, pick) => "<tr><th scope=\"row\">" + label + "</th>" + figures.map((f) => '<td class="num">' + money(pick(f)) + "</td>").join("") + "</tr>";
@@ -1742,8 +1767,8 @@ async function openAssemblyReport(trigger) {
     "<h3>Income by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("income") + "</tbody></table></div>" +
     "<h3>Expenses by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("expenses") + "</tbody></table></div>" +
     (events.length
-      ? "<h3>Events</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Event</th><th scope=\"col\" class=\"num\">Receipts</th><th scope=\"col\" class=\"num\">Costs</th><th scope=\"col\" class=\"num\">Result</th></tr></thead><tbody>" +
-        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : eventResult(e)) + "</td></tr>").join("") +
+      ? "<h3>Events</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Event</th><th scope=\"col\" class=\"num\">Receipts</th><th scope=\"col\" class=\"num\">Costs</th><th scope=\"col\" class=\"num\">Unreimbursed expenses</th><th scope=\"col\" class=\"num\">Result</th></tr></thead><tbody>" +
+        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.OutstandingCents ?? 0) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : eventResult(e)) + "</td></tr>").join("") +
         "</tbody></table></div><p class=\"muted\">Event results include the cashbook bookings assigned to them.</p>"
       : "") +
     (figures[0].accounts.length
@@ -1976,8 +2001,20 @@ article.addEventListener("click", (event) => {
 // journal, where the booking it belongs to is chosen; a Read account is told
 // it cannot record one.
 const sharedReceiptLife = 15 * 60 * 1000;
+// Set while a shared receipt waits for the general cashbook to be opened.
+let receiptAwaitsCashbook = false;
+// offerSharedReceipt looks for a shared receipt now, or after the action
+// under way, behind whatever already waits for it: a click dropped while busy
+// would leave the receipt until the next start.
+function offerSharedReceipt() {
+  if (!busy) return void action(takeSharedReceipt);
+  const waiting = afterBusy;
+  if (waiting === takeSharedReceipt) return;
+  afterBusy = waiting ? async () => (await waiting(), await takeSharedReceipt()) : takeSharedReceipt;
+}
 async function takeSharedReceipt() {
-  if (offlineEnabled || !("caches" in window) || !s || !onlineUser || entryDialog.open) return;
+  // The notes need only a signed-in account; a receipt waits for a cashbook.
+  if (offlineEnabled || !("caches" in window) || !onlineUser || entryDialog.open) return;
   // The storage may be what failed: the note in the address is shown without it.
   const cache = await caches.open("share-pending").catch(() => null);
   // The server's or the worker's answer when the share could not be kept.
@@ -1994,24 +2031,30 @@ async function takeSharedReceipt() {
         ? "Several files were shared at once, and none was kept. Share one receipt at a time."
         : "The shared receipt could not be kept on this device. Share it again.";
   }
-  const shared = await cache.match("/share/pending");
-  if (!shared) return;
+  // Each receipt has a key of its own, so removing this one never removes a
+  // newer share; a worker of an earlier version kept one at /share/pending.
+  const waiting = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith("/share/pending"));
+  const entries = await Promise.all(waiting.map(async (key) => ({ key, response: await cache.match(key) })));
+  const newest = entries.filter((e) => e.response).sort((a, b) => Number(b.response.headers.get("X-Shared-At")) - Number(a.response.headers.get("X-Shared-At")))[0];
+  if (!newest) return;
+  const shared = newest.response, key = new URL(newest.key.url).pathname;
   const file = new File([await shared.blob()], decodeURIComponent(shared.headers.get("X-File-Name") || "receipt"), { type: shared.headers.get("Content-Type") || "" });
-  // A newer share may replace the entry meanwhile: only the one read here is removed.
   const stamp = shared.headers.get("X-Shared-At");
-  const drop = async () => {
-    if ((await cache.match("/share/pending"))?.headers.get("X-Shared-At") === stamp) await cache.delete("/share/pending");
-  };
-  if (!keepsBooks(s.role) || !(Date.now() - Number(stamp) < sharedReceiptLife)) {
+  const drop = () => cache.delete(key);
+  const role = s?.role ?? onlineUser.role;
+  if (!keepsBooks(role) || !(Date.now() - Number(stamp) < sharedReceiptLife)) {
     await drop();
-    if (!keepsBooks(s.role)) notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
+    if (!keepsBooks(role)) notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
     return;
   }
-  if (!s.event.General) {
+  if (!s?.event.General) {
+    // A booking opened meanwhile keeps the editor; the receipt waits on.
+    if (entryDialog.open) return;
     // The year's one general cashbook; without one the page stays as it is.
     const ledger = defaultLedger(allSpaces.filter((e) => (selectedYear === legacyGroup ? !e.Year : e.Year === selectedYear)));
     if (!ledger) {
       notice.textContent = "Open the general cashbook to record the shared receipt.";
+      receiptAwaitsCashbook = true;
       return;
     }
     // Leaving the event ends its unlocked reporting data, as any other way out.
@@ -2037,12 +2080,13 @@ async function takeSharedReceipt() {
   files.items.add(file);
   input.files = files.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
-  // Kept until the form holds it, so a failure on the way leaves it for the next start.
-  await drop();
+  // Kept until this document is saved or discarded, so a reload brings it back.
+  entryDialog.dataset.sharedReceipt = key;
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
 }
 // dropSharedReceipt: a sign-out leaves no shared receipt for the next account.
 function dropSharedReceipt() {
+  receiptAwaitsCashbook = false;
   if ("caches" in window) caches.delete("share-pending").catch(() => {});
 }
 let conflictFiles;
@@ -3753,7 +3797,7 @@ async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
   page = destination;
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
-  afterBusy ??= takeSharedReceipt;
+  offerSharedReceipt();
 }
 // Offers an entry left open by an ended session or a reload of this tab.
 function offerResume(text) {
@@ -3799,6 +3843,9 @@ async function resumeRecord() {
   else restoreValues(form, draft.values);
   // A copied booking's contact went along unseen, and goes along again.
   if (!compare) carryContact(form, draft.copiedContact);
+  // So does the supplier of the invoice chosen, with what it filled in.
+  if (!compare && draft.billFilled) form.dataset.billFilled = draft.billFilled;
+  if (!compare && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.copiedContact = form.dataset.billContact = draft.billContact;
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -4260,7 +4307,12 @@ async function taxOfficeAction(form) {
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
       (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));
     // Shown after the redraw and the confirmation, which would clear it.
-    if (stale) notice.textContent = "The identifiers were stored, but the contacts on this page could not be refreshed. Refresh the server records before editing a contact.";
+    // With a way to try again: a contact edited before then would meet a
+    // revision conflict.
+    if (stale) {
+      notice.textContent = "The identifiers were stored, but the contacts on this page could not be refreshed. Refresh the server records before editing a contact.";
+      notice.insertAdjacentHTML("beforeend", " " + button("sync", "Refresh entries", true));
+    }
     return;
   }
   if (form.id === "taxProtocol") {
@@ -5042,7 +5094,11 @@ function mailOriginal(item) {
   const byID = new Map(rows().map((r) => [r.ID, r]));
   const subject = byID.get(item.subject);
   const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
-  const address = String(byID.get(bill?.Data.Contact || subject?.Data.Contact)?.Data.Fields?.email || "").trim();
+  const contact = byID.get(bill?.Data.Contact || subject?.Data.Contact);
+  // The address belongs to the recipient the document names: a contact
+  // renamed since, perhaps to another company, gets none suggested.
+  const renamed = !!item.recipient && !!contact && sameWords(contact.Data.Label) !== sameWords(item.recipient);
+  const address = renamed ? "" : String(contact?.Data.Fields?.email || "").trim();
   const sender = rows().find((r) => r.Kind === "organization")?.Data.Label || "";
   const lang = interfaceLanguage();
   const title = translatedIn(lang, item.name) + " " + translatedIn(lang, "No.") + " " + item.number;
@@ -5053,7 +5109,9 @@ function mailOriginal(item) {
   // Mail programs read the address with its "@" as typed.
   link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
   link.click();
-  confirmDone(address ? "The PDF is saved; attach it to the email that opened." : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
+  confirmDone(address ? "The PDF is saved; attach it to the email that opened."
+    : renamed ? "The PDF is saved. The contact's name changed since this document was issued: enter the recipient in the email that opened."
+    : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
 }
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
@@ -6767,6 +6825,12 @@ async function selectFiscalWorkspace(yearID, eventID) {
     sessionStorage.setItem("bonfire-selection-" + onlineUser.user, JSON.stringify([selectedYear]));
   } catch {
     // The current workspace also works when browser storage is disabled.
+  }
+  // A receipt that waited for a general cashbook to open takes this one:
+  // after the action under way, or at once.
+  if (receiptAwaitsCashbook && s?.event.General && !offlineEnabled) {
+    receiptAwaitsCashbook = false;
+    offerSharedReceipt();
   }
 }
 function onlineAdmin() {
@@ -10577,7 +10641,7 @@ if (!saved) {
       if (!signOutPending()) {
         await onlineStart(identity);
         offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
-        void action(takeSharedReceipt);
+        offerSharedReceipt();
       } else void finishSignOut();
     }
   } catch {

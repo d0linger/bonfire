@@ -2876,8 +2876,11 @@ body.auth-screen .auth-card {
   .trend-months li:hover svg {
     background: color-mix(in srgb, var(--line-strong) 25%, transparent);
   }
+  /* The figures belong to their month: the pointer on them keeps it open,
+     also where they reach over the next month. */
   .trend-months li:hover .trend-tip {
     display: block;
+    pointer-events: auto;
   }
 }
 /* The chart's figures as a table, closed by default. */

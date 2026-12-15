@@ -26,6 +26,8 @@ func TestBackupAlertSettings(t *testing.T) {
 		"user in address":    {"BONFIRE_BACKUP_ALERT_URL": "https://user:secret@ntfy.example/backup"},
 		"no host":            {"BONFIRE_BACKUP_ALERT_URL": "https:///backup"},
 		"fragment":           {"BONFIRE_BACKUP_ALERT_URL": "https://ntfy.example/backup#x"},
+		"port out of range":  {"BONFIRE_BACKUP_ALERT_URL": "https://ntfy.example:65536/backup"},
+		"port zero":          {"BONFIRE_BACKUP_ALERT_URL": "https://ntfy.example:0/backup"},
 		"unknown format":     {"BONFIRE_BACKUP_ALERT_URL": "https://ntfy.example/backup", "BONFIRE_BACKUP_ALERT_FORMAT": "slack"},
 		"token without url":  {"BONFIRE_BACKUP_ALERT_TOKEN": "tk_x"},
 		"format without url": {"BONFIRE_BACKUP_ALERT_FORMAT": "gotify"},
@@ -155,6 +157,7 @@ func TestBackupHeartbeat(t *testing.T) {
 		"no host":         "https:///ping/x",
 		"fragment":        "https://hc.example/ping/x#y",
 		"port only":       "https://:8443/ping",
+		"port too high":   "https://hc.example:65536/ping/x",
 	} {
 		values := map[string]string{"BONFIRE_BACKUP_HEARTBEAT_URL": raw}
 		if _, err := backupHeartbeatFrom(alertSettings(values)); err == nil {
@@ -167,7 +170,8 @@ func TestBackupHeartbeat(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.Method != http.MethodGet || r.ContentLength > 0 {
+		// The body itself, also one streamed without a declared length.
+		if body, _ := io.ReadAll(io.LimitReader(r.Body, 1)); r.Method != http.MethodGet || len(body) > 0 {
 			t.Errorf("the heartbeat sent %s with a body", r.Method)
 		}
 		if r.URL.Path == "/moved" {

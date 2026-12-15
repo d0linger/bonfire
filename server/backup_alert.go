@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,7 @@ func backupAlertFrom(get func(string) string) (*backupAlert, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || !plainHTTPS(u) {
 		return nil, errors.New("BONFIRE_BACKUP_ALERT_URL must be an https address without a user name or password")
 	}
 	switch format {
@@ -183,7 +184,7 @@ func backupHeartbeatFrom(get func(string) string) (*backupHeartbeat, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || !plainHTTPS(u) {
 		return nil, errors.New("BONFIRE_BACKUP_HEARTBEAT_URL must be an https address without a user name or password")
 	}
 	return &backupHeartbeat{
@@ -209,4 +210,17 @@ func (h *backupHeartbeat) ping() error {
 		return fmt.Errorf("the heartbeat service answered %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// plainHTTPS: an https address with a host, a port the network takes if one
+// is named, and no user name, password or fragment.
+func plainHTTPS(u *url.URL) bool {
+	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		return err == nil && n >= 1 && n <= 65535
+	}
+	return true
 }

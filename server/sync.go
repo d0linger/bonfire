@@ -146,8 +146,17 @@ func validate(o op, accounts bool) error {
 	if len(v.Allocations) > 100 || len(v.Allocations) > 0 && o.Kind != "reimbursement" {
 		return fail("Invalid reimbursement allocation.")
 	}
-	// The identifier the server keeps on a contact does not count.
-	if extra := len(v.Fields); extra > 35 && (extra > 36 || o.Kind != "contact" || v.Fields["vbpk"] == "") {
+	// The date of birth and the identifier the server keeps on a contact do
+	// not count: an account without donor access neither sees nor sends them.
+	extra := len(v.Fields)
+	if o.Kind == "contact" {
+		for _, kept := range []string{"birth", "vbpk"} {
+			if _, ok := v.Fields[kept]; ok {
+				extra--
+			}
+		}
+	}
+	if extra > 35 {
 		return fail("Too many additional fields.")
 	}
 	for k, value := range v.Fields {

@@ -1,8 +1,9 @@
 // Receives a receipt shared from the phone's share sheet, where BONFIRE is
 // installed as an app (Web Share Target). This worker serves nothing else and
 // keeps no copy of the app: its scope is /share/ only. The shared file waits
-// in a cache of its own until the page, signed in, takes it into a new
-// supporting document; the page then removes it.
+// in a cache of its own, under a key of its own, until the page, signed in,
+// has put it into a new supporting document and that is saved or discarded;
+// the page then removes that receipt and no other.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 // Shares are handled one after the other, in the order they arrive, so an
@@ -23,10 +24,13 @@ self.addEventListener("fetch", (event) => {
       if (files.length !== 1 || files[0].size === 0) throw new TypeError();
       const [file] = files;
       const cache = await caches.open("share-pending");
-      // A later share that is kept ends the note of an earlier failure.
+      // A later share that is kept ends the note of an earlier failure and
+      // replaces a receipt still waiting.
       await cache.delete("/share/failed");
+      for (const waiting of await cache.keys())
+        if (new URL(waiting.url).pathname.startsWith("/share/pending")) await cache.delete(waiting);
       await cache.put(
-        "/share/pending",
+        "/share/pending/" + crypto.randomUUID(),
         new Response(file, {
           headers: {
             "Content-Type": file.type || "application/octet-stream",
@@ -42,7 +46,8 @@ self.addEventListener("fetch", (event) => {
       // again; an older receipt still waiting is not taken for this one.
       try {
         const cache = await caches.open("share-pending");
-        await cache.delete("/share/pending");
+        for (const waiting of await cache.keys())
+          if (new URL(waiting.url).pathname.startsWith("/share/pending")) await cache.delete(waiting);
         await cache.put("/share/failed", new Response("", { headers: { "X-Shared-At": String(Date.now()), "X-Reason": reason } }));
       } catch {
         // Without storage for the note the address carries it instead.

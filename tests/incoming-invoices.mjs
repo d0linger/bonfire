@@ -27,6 +27,13 @@ await call("online?event=" + ledger.ID, {
     { ID: randomUUID(), Kind: "bill", Target: later, Base: 0, Data: { Date: clamp(day(0)), Label: "Nozzles " + tag, Amount: 12000, Fields: { due: day(20) } } },
   ],
 });
+// An event's payment form has no contact field: the invoice's supplier goes
+// with the save unseen, also after a reload of the tab.
+const event = await call("events", { Year: year.ID, Name: "Bills fete " + tag, Starts: year.Starts, Ends: year.Ends });
+const ladders = randomUUID();
+await call("online?event=" + event.ID, {
+  Ops: [{ ID: randomUUID(), Kind: "bill", Target: ladders, Base: 0, Data: { Date: clamp(day(-3)), Label: "Ladders " + tag, Amount: 9000, Contact: supplier, Category: "Equipment", Fields: { due: day(10) } } }],
+});
 // A bill without an amount is refused, and so is an expense paying more than is open.
 await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "bill", Target: randomUUID(), Base: 0, Data: { Date: clamp(day(0)), Label: "No amount", Amount: 0 } }] }, 422);
 await call("online?event=" + ledger.ID, {
@@ -59,6 +66,18 @@ try {
   // The payment was entered in the journal; the overview now shows what is left.
   await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID);
   await first.locator("strong").filter({ hasText: "180,00" }).waitFor();
+  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + event.ID);
+  await page.locator("section[aria-labelledby=bills-title] li").filter({ hasText: "Ladders " + tag }).getByRole("button", { name: "Pay" }).click();
+  await form.waitFor();
+  assert.equal(await form.locator("[name=Contact]").count(), 0);
+  await form.locator("[name=Date]").fill(clamp(day(0)));
+  await form.locator("[name=Date]").dispatchEvent("change");
+  await page.reload();
+  await page.getByRole("button", { name: "Resume entry" }).click();
+  await form.waitFor();
+  assert.equal(await form.locator("[name=field_bill]").inputValue(), ladders);
+  await form.locator("button:not([type=button]):not([data-next])").click();
+  await form.waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
@@ -79,4 +98,6 @@ assert.match(await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(),
   Data: { ...paidBill.Data, Amount: 100, Note: "Invented correction" } }] }, 409), /paid beyond the new amount/);
 assert.equal(payment.Data.Contact, supplier);
 assert.equal(payment.Data.Category, "Equipment");
+const eventPayment = (await call("online?event=" + event.ID, {})).entries.find((r) => r.Kind === "expense" && r.Data.Fields?.bill === ladders);
+assert.equal(eventPayment?.Data.Contact, supplier);
 console.log("PASS an incoming invoice waits for its payment and shows when it is due");
