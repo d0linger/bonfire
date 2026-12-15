@@ -216,12 +216,13 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	// Donations this merge moved, the bookings it saw that name the contact
 	// kept now, are reported only while that contact holds the donor's
 	// details and was born before each of them; a change meanwhile stops it.
+	// A duplicate without those details had nothing reported to lose.
 	var lost bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries e JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text) ON m."Event"=e.event::text AND m."ID"=e.id::text
+	if err = tx.QueryRow(ctx, `SELECT `+donorDetailsComplete("$3")+` AND EXISTS(SELECT FROM entries e JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text) ON m."Event"=e.event::text AND m."ID"=e.id::text
 		WHERE e.kind='donation' AND e.data->>'Contact'=$1
 		AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0
 		AND (NOT `+donorDetailsComplete("$1")+` OR e.data->>'Date'<(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1)))`,
-		in.To, pairs).Scan(&lost); err != nil {
+		in.To, pairs, in.From).Scan(&lost); err != nil {
 		return nil, err
 	}
 	if lost {

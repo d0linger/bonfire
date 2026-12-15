@@ -149,12 +149,11 @@ assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TW
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "OK", [refs[anna]]) }, 422), /names rejected/);
 // Only FinanzOnline's answer is read, not another document with its fields.
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK").replaceAll("SonderausgabenResponse", "Invented") }, 422);
-// Records rejected as held already came with another upload: the protocol is
-// not read, so the transmission can still name the file accepted.
-assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]], "P", "ERR-U-008") }, 422), /another upload/);
 // A protocol is read in the workspace whose run built the file.
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }, 422, { ...donor, "X-Bonfire-Event": event.ID }), /No file built here/);
-assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
+// A donor FinanzOnline holds under another reference is rejected like the
+// others, and counted apart.
+assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]], "P", "ERR-U-008") }), { Info: "TWOK", Abgewiesen: 1, AndereReferenz: 1 });
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422);
 // The other file of that run was not transmitted: its protocol is refused.
 await command("Protokoll", { File: protocol(again.MessageRefId, "NOK") }, 422);
@@ -196,6 +195,21 @@ const late = randomUUID();
 const lateBirth = "9999-12-31";
 await send(ledger.ID, op("contact", late, { ...person("Anna", lateBirth), Fields: { ...person("Anna", lateBirth).Fields, distinct: "Born later" } }));
 assert.equal((await call("contacts/usage?contact=" + anna + "&keep=" + late)).keepLacksDonorDetails, true);
+// The merge's end checks the donations it moved: from a duplicate holding
+// the donor's details to a contact without them is refused, between two
+// contacts without them nothing was reportable and the merge ends.
+const moveAndMerge = async (from, to, status) => {
+  const gift = randomUUID();
+  await send(ledger.ID, op("donation", gift, { Label: "Moved gift " + tag, Amount: 800, Contact: from, Method: "Bar" }));
+  const seen = (await call("contacts/usage?contact=" + from)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+  assert.deepEqual(await call("contacts/merge", { From: from, To: to, Reason: "Invented merge", Seen: seen, Begin: true }, 200, {}), { begun: true });
+  await send(ledger.ID, { ...op("donation", gift, { Label: "Moved gift " + tag, Amount: 800, Contact: to, Method: "Bar", Note: "Invented merge" }), Base: 1 });
+  return call("contacts/merge", { From: from, To: to, Reason: "Invented merge", Seen: [] }, status, {});
+};
+const gina = randomUUID(), bareTwin = randomUUID(), bareOther = randomUUID();
+await send(ledger.ID, op("contact", gina, person("Gina", "1971-02-03")), op("contact", bareTwin, { Label: "Bare twin " + tag }), op("contact", bareOther, { Label: "Bare other " + tag }));
+assert.match(await moveAndMerge(gina, bare, 409), /donor details/);
+await moveAndMerge(bareTwin, bareOther, 200);
 // A booking the browser did not see stops the merge.
 assert.match(await call("contacts/merge", { From: cara, To: fourth, Reason: "Invented merge", Seen: [] }, 409, {}), /changed meanwhile/);
 // The duplicate's identifier was reported, the kept one's never was: the kept contact takes it.

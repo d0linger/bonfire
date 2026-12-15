@@ -410,8 +410,9 @@ type taxProtocol struct {
 	} `xml:"SonderausgabenError"`
 }
 
-// alreadyHeld: FinanzOnline's code for a first transmission of data it holds
-// already, as from another upload of the same records.
+// alreadyHeld: FinanzOnline's code for a first transmission of a donor it
+// holds already under another reference number, such as a second contact of
+// one person with another identifier.
 const alreadyHeld = "ERR-U-008"
 
 // taxPeriodAllowed: FinanzOnline takes the donations of a past calendar
@@ -532,14 +533,6 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 			return nil, fail("This is not a protocol of FinanzOnline for donation data.")
 		}
 	}
-	// Records rejected as held already came with another upload of them: the
-	// file to record is the one FinanzOnline accepted, and its protocol tells
-	// what the tax office holds. This one is not read, so that stays possible.
-	for _, e := range protocol.Errors {
-		if slices.Contains(e.Codes, alreadyHeld) {
-			return nil, fail("FinanzOnline holds records of this file from another upload already. Record the transmission with the file it accepted, then read that file's protocol.")
-		}
-	}
 	// A fully accepted file names nothing rejected.
 	if protocol.Spec.Info == "OK" && len(protocol.Errors) > 0 {
 		return nil, fail("This protocol reports every record accepted but names rejected ones. Read the complete protocol of FinanzOnline.")
@@ -552,8 +545,11 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	if protocol.Spec.Info == "NOK" {
 		after, rejected = before, -1
 	}
-	// A record may be named with several errors; it counts once.
+	// A record may be named with several errors; it counts once. One whose
+	// donor is held under another reference is rejected like the others: the
+	// tax office holds nothing under this one.
 	counted := map[string]bool{}
+	elsewhere := 0
 	for _, e := range protocol.Errors {
 		if protocol.Spec.Info == "NOK" {
 			break
@@ -563,6 +559,9 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 		}
 		counted[e.RefNr] = true
 		rejected++
+		if slices.Contains(e.Codes, alreadyHeld) {
+			elsewhere++
+		}
 		if cents, ok := before[e.RefNr]; ok {
 			after[e.RefNr] = cents
 		} else {
@@ -579,7 +578,7 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	if err = audit(ctx, tx, d.Event, d.User, "FinanzOnline-Protokoll eingelesen · "+protocol.Spec.Info, protocol.Spec.MessageRefID); err != nil {
 		return nil, err
 	}
-	return map[string]any{"Info": protocol.Spec.Info, "Abgewiesen": rejected}, tx.Commit(ctx)
+	return map[string]any{"Info": protocol.Spec.Info, "Abgewiesen": rejected, "AndereReferenz": elsewhere}, tx.Commit(ctx)
 }
 
 // donorReference is the donor's reference number for the year, the same in

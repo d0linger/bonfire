@@ -2091,7 +2091,7 @@ async function takeSharedReceipt() {
         continue;
       }
       // Another tab's stays with that tab.
-      if (!held.has(key) && key === tabReceipt()) entries.push({ key, response, opened: true });
+      if (!held.has(key) && tabReceipts().includes(key)) entries.push({ key, response, opened: true });
     } else if (key.startsWith("/share/pending")) entries.push({ key, response, opened: false });
   }
   // A new share first, the newest of them; then one opened before.
@@ -2172,28 +2172,25 @@ function putFile(input, file) {
 // The shared receipt this tab holds, by its key: the tab's storage outlasts
 // a reload, and another tab never opens it.
 const tabReceiptKey = "bonfire-shared-receipt";
-function tabReceipt() {
+// Every receipt the tab holds, as one may wait in a draft while another is open.
+function tabReceipts() {
   try {
-    return sessionStorage.getItem(tabReceiptKey) || "";
+    const keys = JSON.parse(sessionStorage.getItem(tabReceiptKey) || "[]");
+    return Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : [];
   } catch {
-    return "";
+    return [];
   }
 }
-function claimTabReceipt(key) {
+function storeTabReceipts(keys) {
   try {
-    sessionStorage.setItem(tabReceiptKey, key);
+    if (keys.length) sessionStorage.setItem(tabReceiptKey, JSON.stringify(keys));
+    else sessionStorage.removeItem(tabReceiptKey);
   } catch {
     /* Without storage the receipt stays with this page. */
   }
 }
-function releaseTabReceipt(key) {
-  if (tabReceipt() !== key) return;
-  try {
-    sessionStorage.removeItem(tabReceiptKey);
-  } catch {
-    /* Nothing was stored. */
-  }
-}
+const claimTabReceipt = (key) => storeTabReceipts([...tabReceipts().filter((held) => held !== key), key]);
+const releaseTabReceipt = (key) => storeTabReceipts(tabReceipts().filter((held) => held !== key));
 // The shared receipt held under a key for this account, or null once it is
 // gone or its day has passed.
 async function heldReceipt(key) {
@@ -2215,7 +2212,7 @@ async function heldReceipt(key) {
 // dropSharedReceipt: a sign-out leaves no shared receipt for the next account.
 function dropSharedReceipt() {
   receiptAwaitsCashbook = false;
-  releaseTabReceipt(tabReceipt());
+  storeTabReceipts([]);
   if ("caches" in window) caches.delete("share-pending").catch(() => {});
 }
 let conflictFiles;
@@ -4429,7 +4426,7 @@ async function taxOfficeAction(form) {
   if (form.id === "registerResult") {
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
-    let stored = 0, changed = 0, failed = true, stale = false;
+    let stored = 0, changed = 0, failed = true, stale = false, error = null;
     try {
       for (let at = 0; at < keys.length; at += 10000) {
         const part = await donorRequest({ Action: "vbPK", Keys: keys.slice(at, at + 10000) });
@@ -4440,6 +4437,7 @@ async function taxOfficeAction(form) {
     } catch (err) {
       // A batch stored before this one stays stored: the error says so.
       if (stored) err.message += " Before that, " + stored + " contacts received an identifier: read the same result again for the rest.";
+      error = err;
       throw err;
     } finally {
       // The contacts that received one have a new revision, also when a later
@@ -4448,7 +4446,7 @@ async function taxOfficeAction(form) {
       if (stored || failed) await sync().catch(() => (stale = true));
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period }).catch(() => donorReview.preview);
       show();
-      if (failed && stale) notice.insertAdjacentHTML("beforeend", " " + button("sync", "Refresh entries", true));
+      if (error && stale) error.refresh = true;
     }
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
       (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));
@@ -4466,7 +4464,8 @@ async function taxOfficeAction(form) {
     confirmDone(result.Info === "NOK"
       ? "FinanzOnline rejected the file. The next file compares the current totals with those it last accepted."
       : result.Abgewiesen
-        ? "Protocol read: " + result.Abgewiesen + " records were rejected. The next file compares the current totals with those last accepted."
+        ? "Protocol read: " + result.Abgewiesen + " records were rejected. The next file compares the current totals with those last accepted." +
+          (result.AndereReferenz ? " " + result.AndereReferenz + " of them FinanzOnline holds under another reference: where two contacts are one person, merge them and start a correction run." : "")
         : "Protocol read: FinanzOnline accepted every record.");
     return;
   }
@@ -8223,7 +8222,11 @@ async function action(fn, waitIfBusy = false) {
       }
       alert.scrollIntoView({ block: "nearest" });
       focusFieldInError(message, e.field);
-    } else notice.textContent = message;
+    } else {
+      notice.textContent = message;
+      // Records stored before the failure that this page could not read again.
+      if (e.refresh) notice.insertAdjacentHTML("beforeend", " " + button("sync", "Refresh entries", true));
+    }
   } finally {
     article.setAttribute("aria-busy", "false");
     busy = false;
