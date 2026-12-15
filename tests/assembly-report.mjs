@@ -8,12 +8,12 @@ import { chromium } from "./english-browser.mjs";
 import { disposableProject, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
-const origin = disposableURL(), call = await onlineClient();
-const tag = randomUUID().slice(0, 8);
 // The legacy cashbook below is written into the database of the disposable
 // stack, which COMPOSE_PROJECT_NAME names (docs/testing.md); checked against
-// BONFIRE_URL before any fixture is made.
+// BONFIRE_URL before anything is signed in or made.
 const project = disposableProject();
+const origin = disposableURL(), call = await onlineClient();
+const tag = randomUUID().slice(0, 8);
 const found = await unusedYears(call, 7000, 8000, 3);
 const made = [];
 for (const [i, y] of found.entries()) {

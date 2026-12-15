@@ -13,6 +13,9 @@ import { chromium } from "./english-browser.mjs";
 import { disposableProject, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
+// Transmissions are read from the stack's database: the Compose project is
+// checked against BONFIRE_URL before anything is signed in or made.
+const project = disposableProject();
 const call = await onlineClient();
 // A year no other suite holds, so its fiscal year never overlaps theirs.
 const [far] = await unusedYears(call, 4000, 9000, 1), day = far + "-05-04";
@@ -22,7 +25,6 @@ const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " +
 // A past year, as the tax office takes, that no earlier run transmitted: a
 // run stopped after its transmission would make the next file a correction.
 // Only the database knows every cashbook's transmissions.
-const project = disposableProject();
 const transmitted = execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-At", "-U", "bonfire", "-d", "bonfire",
   "-c", "SELECT DISTINCT r.period FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.status='Übermittelt'"], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
 const open = [];
