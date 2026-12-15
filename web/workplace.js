@@ -506,7 +506,7 @@ function eventsAlone(events) {
 const budgetSlot = '<section id="budget" hidden></section>';
 function trendPanel(rows, from, to, events) {
   const months = monthCount(from, to) > trendMonths ? [] : monthlySummary(rows, from, to);
-  if (months.length > trendMonths || !months.some((m) => m.receipts || m.paid)) return eventsAlone(events);
+  if (months.length > trendMonths || !months.some((m) => m.count)) return eventsAlone(events);
   // Refunds can leave a month's income below zero: its bar then hangs below
   // a zero line, which is drawn only when a month needs it.
   // Reduced, not spread: a range of many years has more months than a call takes arguments.

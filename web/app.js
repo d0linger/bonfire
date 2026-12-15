@@ -1788,15 +1788,25 @@ article.addEventListener("click", (event) => {
 });
 // The general cashbook's plan for the fiscal year beside what has been
 // booked, per category: for accounts that keep the books, on the overview.
-let budgetShown = null, budgetRequest = 0;
+let budgetShown = null, budgetActual = null, budgetRequest = 0;
+// The year's actual figures from every general cashbook assigned to it, an
+// older one too: the one open as shown, the others as the server holds them.
+// None for a year without a general cashbook.
+async function yearActuals(yearID, open) {
+  const ledgers = (await api("events?year=" + encodeURIComponent(yearID))).filter((e) => e.General);
+  if (!ledgers.length) return null;
+  const lists = await Promise.all(ledgers.map(async (ledger) => ledger.ID === open?.ID ? open.rows
+    : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }))));
+  return yearFigures(lists.flat());
+}
 async function fillBudget() {
   const host = article.querySelector("#budget");
   if (!host || !keepsBooks(s.role) || offlineEnabled) return;
   // Only the latest request's answer is shown; an earlier one may arrive later.
   const year = selectedYear, event = s.event.ID, session = s, mine = ++budgetRequest;
-  let plan;
+  let plan, actual;
   try {
-    plan = await api("years/budget?year=" + encodeURIComponent(year));
+    [plan, actual] = await Promise.all([api("years/budget?year=" + encodeURIComponent(year)), yearActuals(year, { ID: event, rows: rows() })]);
   } catch {
     return;
   }
@@ -1804,7 +1814,8 @@ async function fillBudget() {
   // An answer from before a new sign-in is not this account's.
   if (!target || mine !== budgetRequest || s !== session || !keepsBooks(s.role) || selectedYear !== year || s?.event.ID !== event) return;
   budgetShown = plan;
-  target.outerHTML = budgetPanel(plan, yearFigures(rows()));
+  budgetActual = actual || yearFigures(rows());
+  target.outerHTML = budgetPanel(plan, budgetActual);
 }
 function budgetPanel(plan, actual) {
   const writable = !s.closed && !s.yearClosed;
@@ -1839,7 +1850,7 @@ function budgetPanel(plan, actual) {
 function openBudgetEditor(trigger) {
   const plan = budgetShown;
   if (!plan) throw Error("Refresh the workspace.");
-  const actual = yearFigures(rows());
+  const actual = budgetActual || yearFigures(rows());
   const lines = (key, actualKey) => {
     const names = [...new Set([...Object.keys(plan[key]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
     // The three added rows stay empty, also beside a category without a name.
@@ -1896,9 +1907,8 @@ async function fillBudgetFromLastYear(f) {
   const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
   const last = ordered[ordered.findIndex((y) => y.ID === selectedYear) + 1];
   if (!last) throw Error("There is no fiscal year before this one.");
-  const ledger = (await api("events?year=" + encodeURIComponent(last.ID))).find((e) => e.General);
-  if (!ledger) throw Error("There is no fiscal year before this one.");
-  const figures = yearFigures(visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] })));
+  const figures = await yearActuals(last.ID);
+  if (!figures) throw Error("There is no fiscal year before this one.");
   for (const [key, actualKey] of [["Income", "income"], ["Expenses", "expenses"]]) {
     const inputs = [...f.querySelectorAll('[name^="' + key + '-name-"]')];
     for (const [name, value] of figures[actualKey]) {
@@ -1945,9 +1955,10 @@ function fillFromBill(form) {
   // An event's payment form has no contact field: the supplier goes with the
   // save as a copied contact, the way a copied booking keeps its contact.
   const hiddenContact = !form.elements.namedItem("Contact");
-  if (hiddenContact && form.dataset.billContact && form.dataset.copiedContact === form.dataset.billContact) delete form.dataset.copiedContact;
+  // It is kept apart from a copied booking's contact, which comes back when
+  // the invoice is cleared.
   delete form.dataset.billContact;
-  if (hiddenContact && found?.bill.Data.Contact) form.dataset.copiedContact = form.dataset.billContact = found.bill.Data.Contact;
+  if (hiddenContact && found?.bill.Data.Contact) form.dataset.billContact = found.bill.Data.Contact;
   if (!found) {
     // No invoice: what the last one filled in goes, what the user typed stays.
     for (const [name, value] of Object.entries(filled)) {
@@ -3254,7 +3265,7 @@ function records() {
         )
         .join("");
   }
-  if (page === "Perioden" && s.event.General && keepsBooks(s.role) && !offlineEnabled)
+  if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
     detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
@@ -3845,7 +3856,7 @@ async function resumeRecord() {
   if (!compare) carryContact(form, draft.copiedContact);
   // So does the supplier of the invoice chosen, with what it filled in.
   if (!compare && draft.billFilled) form.dataset.billFilled = draft.billFilled;
-  if (!compare && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.copiedContact = form.dataset.billContact = draft.billContact;
+  if (!compare && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -5096,8 +5107,10 @@ function mailOriginal(item) {
   const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
   const contact = byID.get(bill?.Data.Contact || subject?.Data.Contact);
   // The address belongs to the recipient the document names: a contact
-  // renamed since, perhaps to another company, gets none suggested.
-  const renamed = !!item.recipient && !!contact && sameWords(contact.Data.Label) !== sameWords(item.recipient);
+  // renamed or moved since, or another one of the same name linked to the
+  // booking now, gets none suggested.
+  const renamed = !!contact && (!!item.recipient && sameWords(contact.Data.Label) !== sameWords(item.recipient) ||
+    item.address != null && sameWords(contact.Data.Address || "") !== sameWords(item.address));
   const address = renamed ? "" : String(contact?.Data.Fields?.email || "").trim();
   const sender = rows().find((r) => r.Kind === "organization")?.Data.Label || "";
   const lang = interfaceLanguage();
@@ -5110,7 +5123,7 @@ function mailOriginal(item) {
   link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
   link.click();
   confirmDone(address ? "The PDF is saved; attach it to the email that opened."
-    : renamed ? "The PDF is saved. The contact's name changed since this document was issued: enter the recipient in the email that opened."
+    : renamed ? "The PDF is saved. The contact's name or address changed since this document was issued: enter the recipient in the email that opened."
     : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
 }
 // After the page was drawn anew, the keyboard continues at the first action of the document.
@@ -8319,12 +8332,14 @@ async function submit(f) {
         Request: donorReview.pending.id,
         MessageRef: file,
       });
+      // Recorded: a retry after a failed refresh starts a new decision.
+      donorReview.report = crypto.randomUUID();
+      donorReview.pending = null;
       donorReview.history = await donorRequest({
         Action: "Verlauf",
         Period: period,
       });
       donorReview.files = await donorRequest({ Action: "Dateien", Period: period });
-      donorReview.report = crypto.randomUUID();
     } else {
       const file = await donorRequest({
         Action: "Datei",
@@ -9404,6 +9419,11 @@ document.addEventListener("change", (e) => {
       restored.add(input.name);
     }
     suggestDefaults(current, restored);
+    // The invoice still chosen keeps its supplier and what it filled in.
+    if (restored.has("field_bill") && current.elements.field_bill.value === previous.elements.field_bill?.value) {
+      if (previous.dataset.billContact && !current.elements.namedItem("Contact")) current.dataset.billContact = previous.dataset.billContact;
+      if (previous.dataset.billFilled) current.dataset.billFilled = previous.dataset.billFilled;
+    }
     bindLineEditor(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());

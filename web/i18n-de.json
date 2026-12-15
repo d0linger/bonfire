@@ -123,7 +123,7 @@
   "The incoming invoice is no longer available.": "Die Eingangsrechnung ist nicht mehr verfügbar.",
   "The payment is larger than what is still open on the incoming invoice.": "Die Zahlung ist höher als der noch offene Betrag der Eingangsrechnung.",
   "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.": "Das PDF ist gespeichert. Der Kontakt hat keine E-Mail-Adresse: bitte den Empfänger in der geöffneten E-Mail eintragen.",
-  "The PDF is saved. The contact's name changed since this document was issued: enter the recipient in the email that opened.": "Das PDF ist gespeichert. Der Name des Kontakts hat sich seit der Ausstellung geändert: Tragen Sie den Empfänger in der geöffneten E-Mail ein.",
+  "The PDF is saved. The contact's name or address changed since this document was issued: enter the recipient in the email that opened.": "Das PDF ist gespeichert. Name oder Anschrift des Kontakts haben sich seit der Ausstellung geändert: Tragen Sie den Empfänger in der geöffneten E-Mail ein.",
   "The PDF is saved; attach it to the email that opened.": "Das PDF ist gespeichert; bitte an die geöffnete E-Mail anhängen.",
   "The plan has been changed in the meantime. Open it again.": "Der Plan wurde inzwischen geändert. Bitte erneut öffnen.",
   "The plan is saved.": "Der Plan ist gespeichert.",

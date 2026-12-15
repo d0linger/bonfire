@@ -634,7 +634,9 @@ export function bookingDate(scope, kind, phase, day = today()) {
 // receivable without a contact. The pairing takes back an earlier choice when
 // that lets one more sponsor count as renewed, trying the same text first.
 export function renewedSponsors(sponsors, current) {
-  const several = (sponsor) => sponsors.filter((x) => x.Contact === sponsor.Contact).length > 1;
+  const perContact = new Map();
+  for (const x of sponsors) perContact.set(x.Contact, (perContact.get(x.Contact) || 0) + 1);
+  const several = (sponsor) => perContact.get(sponsor.Contact) > 1;
   const sameText = (sponsor, r) => sameWords(r.Data.Label) === sameWords(sponsor.Label);
   const candidates = sponsors.map((sponsor) => {
     const fits = current.filter((r) =>

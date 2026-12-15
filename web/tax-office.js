@@ -139,7 +139,13 @@ export function readRegisterResult(bytes) {
   const column = header.findIndex((name) => name.includes("BMF+SA")), born = header.indexOf("GEBDATUM");
   const given = header.indexOf("VORNAME"), family = header.indexOf("NACHNAME");
   if (column < 0 || born < 0 || given < 0 || family < 0) throw Error("The result holds no encrypted identifier for tax (BMF+SA).");
-  const isoDay = (v) => (/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v || "") || []).slice(1).reverse().join("-");
+  // A calendar day only: the server refuses 31.02., and a batch after the
+  // first would fail when the earlier ones are stored already.
+  const isoDay = (v) => {
+    const iso = (/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v || "") || []).slice(1).reverse().join("-");
+    const day = new Date(iso + "T00:00:00Z");
+    return iso >= "0001-01-01" && !isNaN(day.getTime()) && day.toISOString().slice(0, 10) === iso ? iso : "";
+  };
   const keys = lines.slice(start + 1).filter((line) => line.trim()).map((line) => {
     const values = line.split(";").map(unquote);
     return { Kontakt: values[0], VBPK: values[column] || "", Geburtsdatum: isoDay(values[born]), Vorname: values[given] || "", Nachname: values[family] || "" };
@@ -147,7 +153,7 @@ export function readRegisterResult(bytes) {
   // As the server takes them: a contact, a date of birth and 128 bytes in
   // canonical base64. One bad line would refuse its whole batch, so the file
   // is refused here, before any. Lines the register did not answer are left out.
-  if (keys.some((key) => !key.Kontakt || !key.Geburtsdatum || !validIdentifier(key.VBPK))) throw Error("The file holds an invalid line. Read the result file of the register lookup as it was returned.");
+  if (keys.some((key) => !/^[a-zA-Z0-9_.:-]{1,160}$/.test(key.Kontakt) || !key.Geburtsdatum || !validIdentifier(key.VBPK))) throw Error("The file holds an invalid line. Read the result file of the register lookup as it was returned.");
   return keys;
 }
 function validIdentifier(v) {

@@ -368,6 +368,9 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   // An event's own overview and an empty cashbook draw no chart.
   assert.doesNotMatch(overview(fair, rows, 0, 0, true, true, "Admin", "", true), /class="trend"/);
   assert.doesNotMatch(overview(ledger, [rows[0]], 0, 0, true, false, "Admin", "", true), /class="trend"/);
+  // Bookings that net to zero are still bookings: their month is drawn.
+  const even = [r("income", 500, "2026-10-04"), r("refund", 500, "2026-10-05")];
+  assert.match(overview(ledger, even, 0, 0, true, false, "Admin", "", true), /class="trend"/);
   // A cashbook without bookings of its own still lists the events' results.
   // With none to list, their place stays, hidden, for the results loaded later.
   const quiet = overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });

@@ -882,7 +882,12 @@ try {
   await open(page);
   const unaddressed = await mailTo();
   assert.ok(unaddressed.startsWith("mailto:?subject="), unaddressed);
-  await page.locator("#confirmation").filter({ hasText: "name changed since this document was issued" }).waitFor();
+  await page.locator("#confirmation").filter({ hasText: "name or address changed since this document was issued" }).waitFor();
+  await open(page);
+  // The original name again, but another postal address: another recipient.
+  await renameSponsor({ Label: sponsor.Data.Label, Address: "Invented Lane 9\n9999 Elsewhere" });
+  await open(page);
+  assert.ok((await mailTo()).startsWith("mailto:?subject="));
   await open(page);
   // Both pages read in the dark scheme as well.
   await page.emulateMedia({ colorScheme: "dark" });

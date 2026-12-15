@@ -80,6 +80,24 @@ try {
   assert.equal(await dialog.locator("table").first().isVisible(), true);
   assert.equal(await dialog.getByRole("button", { name: "Print" }).isVisible(), false);
   if (process.env.BONFIRE_SCREENSHOT) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOT, fullPage: true });
+  // The plan's actual figures, and those filled in from the year before,
+  // count every general cashbook of the year, the older one assigned too.
+  await call("years/budget", { Year: middle.ID, Revision: 0, Income: { Subsidy: 100 }, Expenses: {} });
+  const own = (await call("events?year=" + middle.ID)).find((e) => e.General && e.ID !== older.ID);
+  const planned = await browser.newPage();
+  planned.on("pageerror", (error) => errors.push(error.message));
+  planned.setDefaultTimeout(15000);
+  await planned.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + middle.ID + "/" + own.ID);
+  await planned.locator("#login [name=user]").fill("leitung");
+  await planned.locator("#login [name=pass]").fill(testPassword());
+  await planned.locator("#login button:not([type=button])").click();
+  const subsidy = planned.locator("#budget table.budget").first().locator("tr").filter({ hasText: "Subsidy" });
+  assert.match(await subsidy.locator("td").nth(1).innerText(), /^€\s2\.500,00$/);
+  await planned.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + last.ID + "/" + ledger.ID);
+  await planned.locator("[data-budget-edit]").click();
+  await planned.getByRole("button", { name: "Fill in last year's actual figures" }).click();
+  await planned.waitForFunction(() => [...document.querySelectorAll('#budget-plan [name^="Income-name-"]')].some((i) => i.value === "Subsidy" &&
+    document.querySelector('#budget-plan [name="' + i.name.replace("-name-", "-amount-") + '"]').value === "2500,00"));
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

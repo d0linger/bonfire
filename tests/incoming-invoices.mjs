@@ -31,8 +31,14 @@ await call("online?event=" + ledger.ID, {
 // with the save unseen, also after a reload of the tab.
 const event = await call("events", { Year: year.ID, Name: "Bills fete " + tag, Starts: year.Starts, Ends: year.Ends });
 const ladders = randomUUID();
+const painter = randomUUID(), paint = randomUUID(), ropes = randomUUID();
+await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "contact", Target: painter, Base: 0, Data: { Date: clamp(day(0)), Label: "Painter " + tag } }] });
 await call("online?event=" + event.ID, {
-  Ops: [{ ID: randomUUID(), Kind: "bill", Target: ladders, Base: 0, Data: { Date: clamp(day(-3)), Label: "Ladders " + tag, Amount: 9000, Contact: supplier, Category: "Equipment", Fields: { due: day(10) } } }],
+  Ops: [
+    { ID: randomUUID(), Kind: "bill", Target: ladders, Base: 0, Data: { Date: clamp(day(-3)), Label: "Ladders " + tag, Amount: 9000, Contact: supplier, Category: "Equipment", Fields: { due: day(10) } } },
+    { ID: randomUUID(), Kind: "bill", Target: ropes, Base: 0, Data: { Date: clamp(day(-3)), Label: "Ropes " + tag, Amount: 4000, Contact: supplier, Fields: { due: day(30) } } },
+    { ID: randomUUID(), Kind: "expense", Target: paint, Base: 0, Data: { Date: clamp(day(-3)), Label: "Paint " + tag, Amount: 1500, Contact: painter, Method: "Bar" } },
+  ],
 });
 // A bill without an amount is refused, and so is an expense paying more than is open.
 await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "bill", Target: randomUUID(), Base: 0, Data: { Date: clamp(day(0)), Label: "No amount", Amount: 0 } }] }, 422);
@@ -78,6 +84,18 @@ try {
   assert.equal(await form.locator("[name=field_bill]").inputValue(), ladders);
   await form.locator("button:not([type=button]):not([data-next])").click();
   await form.waitFor({ state: "detached" });
+  // A copied expense keeps its own contact once an invoice chosen for it is
+  // cleared again.
+  await page.goto(origin + "/#Zahlungen/" + year.ID + "/" + event.ID);
+  await page.locator('[data-booking-detail="' + paint + '"]').click();
+  await page.locator("#entry-dialog").getByRole("button", { name: "Use as new booking" }).click();
+  await form.waitFor();
+  await form.locator("[name=field_bill]").selectOption(ropes);
+  await form.locator("[name=field_bill]").selectOption("");
+  await form.locator("[name=amount]").fill("12,00");
+  await form.locator("[name=Date]").fill(clamp(day(0)));
+  await form.locator("button:not([type=button]):not([data-next])").click();
+  await form.waitFor({ state: "detached" });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
@@ -100,4 +118,6 @@ assert.equal(payment.Data.Contact, supplier);
 assert.equal(payment.Data.Category, "Equipment");
 const eventPayment = (await call("online?event=" + event.ID, {})).entries.find((r) => r.Kind === "expense" && r.Data.Fields?.bill === ladders);
 assert.equal(eventPayment?.Data.Contact, supplier);
+const repeated = (await call("online?event=" + event.ID, {})).entries.find((r) => r.Kind === "expense" && r.ID !== paint && !r.Data.Fields?.bill);
+assert.equal(repeated?.Data.Contact, painter);
 console.log("PASS an incoming invoice waits for its payment and shows when it is due");

@@ -143,6 +143,8 @@ function archivedDetails(note, profile) {
   return {
     amount: Number.isSafeInteger(amount) ? amount : null,
     recipient: String(context["recipient.display_name"] || donor || note.tables?.address?.[0] || ""),
+    // The postal address it was issued to, where the original kept one.
+    address: context["recipient.address"] ?? context["donor.address"] ?? null,
   };
 }
 
@@ -192,6 +194,7 @@ export function issuedOriginals(rows) {
         recipient:
           archived.recipient || byID.get(bill?.Data.Contact || subject?.Data.Contact)?.Data.Label || "",
         amount: archived.amount ?? subject?.Data.Amount ?? null,
+        address: archived.address == null ? null : String(archived.address),
         previous,
         reason: previous ? row.Data.Fields?.reason || "" : "",
         replacedBy: successor?.Data.Number ?? null,

@@ -61,6 +61,12 @@ test("the register result is read from its CSV or its ZIP", () => {
   assert.throws(() => readRegisterResult(strToU8(csv.replace(key, "A".repeat(172)))), /invalid line/);
   // An answered line whose date cannot be read is not dropped silently.
   assert.throws(() => readRegisterResult(strToU8(csv.replace("01.01.1980", "1.01.1980"))), /invalid line/);
+  // A day that is not in the calendar, or a line number no contact can
+  // have, refuses the file before any batch is stored.
+  assert.throws(() => readRegisterResult(strToU8(csv.replace("01.01.1980", "31.02.1980"))), /invalid line/);
+  assert.throws(() => readRegisterResult(strToU8(csv.replace("01.01.1980", "29.02.1981"))), /invalid line/);
+  assert.deepEqual(readRegisterResult(strToU8(csv.replace("01.01.1980", "29.02.1980")))[0].Geburtsdatum, "1980-02-29");
+  assert.throws(() => readRegisterResult(strToU8(csv.replace("c-b;", "c b;"))), /invalid line/);
   assert.throws(() => readRegisterResult(strToU8("LAUFNR;NACHNAME\r\n1;x\r\n")), /BMF\+SA/);
   assert.throws(() => readRegisterResult(strToU8("no lookup")), /not a result file/);
 });
