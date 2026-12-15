@@ -13,7 +13,7 @@
   "Another review run of this year was transmitted after this file was built. Build the file for FinanzOnline again before transmitting it.": "Ein anderer Prüflauf dieses Jahres wurde übermittelt, nachdem diese Datei erstellt wurde. Die Datei für FinanzOnline vor der Übermittlung neu erstellen.",
   "Approved export": "Freigegebener Export",
   "Balances per account": "Kontostände je Konto",
-  "Bookings of {} move to the contact you keep; then it is archived.": "Die Buchungen von {} gehen an den behaltenen Kontakt; danach wird er archiviert.",
+  "Bookings of {} move to the contact you keep; then it is archived.": "Die Buchungen von {} gehen an den Kontakt, den Sie behalten. Danach wird der doppelte Kontakt archiviert.",
   "Build the file for the tax office in the general cashbook, which reviews the donations of every workspace.": "Die Datei für das Finanzamt im allgemeinen Kassabuch erstellen, das die Spenden aller Arbeitsbereiche prüft.",
   "Closing balance": "Endbestand",
   "Contact person and phone for the register": "Ansprechperson und Telefon für das Register",

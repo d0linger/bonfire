@@ -1900,10 +1900,18 @@ function billChoice() {
 // supplier and category, as far as nothing has been typed there yet.
 function fillFromBill(form) {
   const found = openBills(rows()).find(({ bill }) => bill.ID === form.elements.field_bill.value);
-  if (!found) return;
   // A field the previously chosen invoice filled takes the new one's value;
   // one the user typed stays.
   const filled = JSON.parse(form.dataset.billFilled || "{}"), now = {};
+  if (!found) {
+    // No invoice: what the last one filled in goes, what the user typed stays.
+    for (const [name, value] of Object.entries(filled)) {
+      const input = form.elements.namedItem(name);
+      if (input?.value === value) input.value = "";
+    }
+    form.dataset.billFilled = "{}";
+    return;
+  }
   const { bill, open } = found, set = (name, value) => {
     const input = form.elements.namedItem(name);
     if (!input || input.value && input.value !== filled[name]) return;
@@ -4190,11 +4198,18 @@ async function taxOfficeAction(form) {
         changed += part.changed;
       }
     } finally {
-      // The contacts that received one have a new revision, also when a later batch failed.
-      if (stored) await sync();
+      // The contacts that received one have a new revision, also when a later
+      // batch failed; the lookup then asks only for those still without one.
+      if (stored) {
+        await sync();
+        donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
+        show();
+      }
     }
-    donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
-    show();
+    if (!stored) {
+      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
+      show();
+    }
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
       (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));
     return;
@@ -10649,7 +10664,11 @@ function markPriceApproval(form) {
   if (!approving && marked) marked.replaceWith(...marked.childNodes);
 }
 document.addEventListener("change", (e) => {
-  if (e.target.name === "field_bill" && e.target.form?.id === "record") fillFromBill(e.target.form);
+  if (e.target.name === "field_bill" && e.target.form?.id === "record") {
+    fillFromBill(e.target.form);
+    // The draft keeps what the invoice filled in, not only its choice.
+    keepDraft();
+  }
   if (e.target.name === "Status" && e.target.form?.id === "record") markPriceApproval(e.target.form);
 });
 // A new event's end date follows its start date until the end is chosen.

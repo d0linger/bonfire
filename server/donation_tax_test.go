@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"regexp"
 	"strings"
@@ -70,7 +71,8 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(text, "<Betrag></Betrag>") || strings.Count(text, "<vbPK>") != 2 {
+	// Two first transmissions and a change carry an amount; the cancellation none.
+	if strings.Count(text, "<Betrag>") != 3 || strings.Count(text, "<vbPK>") != 2 {
 		t.Fatalf("a cancellation carries an amount or a change an identifier:\n%s", text)
 	}
 	// Line breaks inside, which a lenient decoder skips, make no identifier.
@@ -78,5 +80,26 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 	// 'B' before the padding leaves bits set that a canonical encoding clears.
 	if !validVBPK(inventedKey('A')) || validVBPK(inventedKey('B')) || validVBPK(inventedKey('A')[1:]) || validVBPK(strings.Repeat("!", 172)) || validVBPK(broken) {
 		t.Fatal("identifier check")
+	}
+}
+
+// A format-1 run is compared in the shape it was saved in: no contact on its
+// exclusions and no identifier on its lines.
+func TestLegacySnapshotKeepsItsShape(t *testing.T) {
+	var snapshot donationSnapshot
+	snapshot.Format, snapshot.Veranstaltung, snapshot.Meldezeitraum, snapshot.SummeCent = "BONFIRE-Spendenpruefung/2", "e", "2025", 500
+	snapshot.Ausgeschlossen = []excludedDonation{{Vorgang: "a", Grund: incompleteDonor, Kontakt: "c"}}
+	line := donationLine{Vorgang: "b", Datum: "2025-01-02", Revision: 1, BetragCent: 500, Kontakt: "c"}
+	line.Person.Vorname, line.Person.Nachname, line.Person.Geburtsdatum, line.Person.VBPK = "Invented", "Donor", "1970-01-01", inventedKey('A')
+	snapshot.Spenden = []donationLine{line}
+	raw, err := json.Marshal(legacyOf(snapshot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"Format":"BONFIRE-Spendenpruefung/1","Veranstaltung":"e","Meldezeitraum":"2025",` +
+		`"Spenden":[{"Vorgang":"b","Datum":"2025-01-02","Revision":1,"BetragCent":500,"Person":{"Vorname":"Invented","Nachname":"Donor","Geburtsdatum":"1970-01-01"}}],` +
+		`"Ausgeschlossen":[{"Vorgang":"a","Grund":"` + incompleteDonor + `"}],"SummeCent":500}`
+	if string(raw) != want {
+		t.Fatalf("format 1 is\n%s\nwant\n%s", raw, want)
 	}
 }

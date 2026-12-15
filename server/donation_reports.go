@@ -59,10 +59,14 @@ type legacyLine struct {
 	Revision, BetragCent int64
 	Person               legacyPerson
 }
+
+// legacyExclusion: format 1 names no contact, so a run rebuilt from the same
+// data keeps its digest.
+type legacyExclusion struct{ Vorgang, Grund string }
 type legacySnapshot struct {
 	Format, Veranstaltung, Meldezeitraum string
 	Spenden                              []legacyLine
-	Ausgeschlossen                       []excludedDonation
+	Ausgeschlossen                       []legacyExclusion
 	SummeCent                            int64
 }
 
@@ -122,17 +126,26 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 	}
 	var shown any = snapshot
 	if legacy {
-		old := legacySnapshot{"BONFIRE-Spendenpruefung/1", event, period, []legacyLine{}, snapshot.Ausgeschlossen, snapshot.SummeCent}
-		for _, l := range snapshot.Spenden {
-			old.Spenden = append(old.Spenden, legacyLine{l.Vorgang, l.Datum, l.Revision, l.BetragCent, legacyPerson{l.Person.Vorname, l.Person.Nachname, l.Person.Geburtsdatum}})
-		}
-		shown = old
+		shown = legacyOf(snapshot)
 	}
 	raw, err := json.MarshalIndent(shown, "", "  ")
 	if err != nil {
 		return nil, "", err
 	}
 	return raw, hex.EncodeToString(hash(string(raw))), nil
+}
+
+// legacyOf renders a snapshot as format 1 held it, to compare with a run of
+// that format.
+func legacyOf(snapshot donationSnapshot) legacySnapshot {
+	old := legacySnapshot{"BONFIRE-Spendenpruefung/1", snapshot.Veranstaltung, snapshot.Meldezeitraum, []legacyLine{}, []legacyExclusion{}, snapshot.SummeCent}
+	for _, x := range snapshot.Ausgeschlossen {
+		old.Ausgeschlossen = append(old.Ausgeschlossen, legacyExclusion{x.Vorgang, x.Grund})
+	}
+	for _, l := range snapshot.Spenden {
+		old.Spenden = append(old.Spenden, legacyLine{l.Vorgang, l.Datum, l.Revision, l.BetragCent, legacyPerson{l.Person.Vorname, l.Person.Nachname, l.Person.Geburtsdatum}})
+	}
+	return old
 }
 
 func donationStepAllowed(from, to string) bool {

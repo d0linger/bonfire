@@ -63,6 +63,7 @@ assert.equal((await command("vbPK", { Keys: [anna, bert, dora].map((c) => line(c
 await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction", Fields: { ...person("Anna", "1970-01-02").Fields, vbpk: key() } }, 2));
 await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Label: "Anna Renamed " + tag, Note: "Invented correction" }, 3));
 const shown = (await call("online?event=" + ledger.ID, {}, 200, ordinary)).entries.find((r) => r.ID === anna);
+assert.equal(shown.Data.Label, "Anna Renamed " + tag);
 assert.equal(shown.Data.Fields.vbpk, undefined);
 assert.equal(shown.Data.Fields.birth, undefined);
 preview = await command("Vorschau");
