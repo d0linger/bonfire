@@ -546,9 +546,15 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 		after, rejected = before, -1
 	}
 	// A record may be named with several errors; it counts once. One whose
-	// donor is held under another reference is rejected like the others: the
-	// tax office holds nothing under this one.
+	// donor is held under another reference, by any of its errors, is
+	// rejected like the others: the tax office holds nothing under this one.
 	counted := map[string]bool{}
+	heldElsewhere := map[string]bool{}
+	for _, e := range protocol.Errors {
+		if slices.Contains(e.Codes, alreadyHeld) {
+			heldElsewhere[e.RefNr] = true
+		}
+	}
 	elsewhere := 0
 	for _, e := range protocol.Errors {
 		if protocol.Spec.Info == "NOK" {
@@ -559,7 +565,7 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 		}
 		counted[e.RefNr] = true
 		rejected++
-		if slices.Contains(e.Codes, alreadyHeld) {
+		if heldElsewhere[e.RefNr] {
 			elsewhere++
 		}
 		if cents, ok := before[e.RefNr]; ok {

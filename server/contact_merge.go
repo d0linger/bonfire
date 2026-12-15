@@ -171,8 +171,9 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	// bookings name it already.
 	var begun, begunLabel string
 	var recorded []seenUse
-	err = tx.QueryRow(ctx, `SELECT m.kept,coalesce(k.data->>'Label',''),m.bookings FROM contact_merges m
-		JOIN directory k ON k.id=m.kept AND NOT coalesce((k.data->>'Retired')::boolean,false) WHERE m.duplicate=$1 FOR UPDATE OF m`, in.From).Scan(&begun, &begunLabel, &recorded)
+	var reportable bool
+	err = tx.QueryRow(ctx, `SELECT m.kept,coalesce(k.data->>'Label',''),m.bookings,m.reportable FROM contact_merges m
+		JOIN directory k ON k.id=m.kept AND NOT coalesce((k.data->>'Retired')::boolean,false) WHERE m.duplicate=$1 FOR UPDATE OF m`, in.From).Scan(&begun, &begunLabel, &recorded, &reportable)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
@@ -189,8 +190,11 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 		pairs = append(pairs, seenUse{Event: pair[0], ID: pair[1]})
 	}
 	if in.Begin {
-		if _, err = tx.Exec(ctx, `INSERT INTO contact_merges(duplicate,kept,bookings) VALUES($1,$2,$3)
-			ON CONFLICT (duplicate) DO UPDATE SET kept=EXCLUDED.kept,bookings=EXCLUDED.bookings`, in.From, in.To, pairs); err != nil {
+		// Whether its donations were reportable is kept from the first attempt:
+		// an edit of the duplicate during the merge does not change it.
+		if _, err = tx.Exec(ctx, `INSERT INTO contact_merges(duplicate,kept,bookings,reportable) VALUES($1,$2,$3,`+donorDetailsComplete("$1")+`)
+			ON CONFLICT (duplicate) DO UPDATE SET kept=EXCLUDED.kept,bookings=EXCLUDED.bookings,
+			reportable=contact_merges.reportable OR EXCLUDED.reportable`, in.From, in.To, pairs); err != nil {
 			return nil, err
 		}
 		return map[string]any{"begun": true}, tx.Commit(ctx)
@@ -216,13 +220,14 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	// Donations this merge moved, the bookings it saw that name the contact
 	// kept now, are reported only while that contact holds the donor's
 	// details and was born before each of them; a change meanwhile stops it.
-	// A duplicate without those details had nothing reported to lose.
+	// A duplicate without those details, when the merge began, had nothing
+	// reported to lose.
 	var lost bool
-	if err = tx.QueryRow(ctx, `SELECT `+donorDetailsComplete("$3")+` AND EXISTS(SELECT FROM entries e JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text) ON m."Event"=e.event::text AND m."ID"=e.id::text
+	if err = tx.QueryRow(ctx, `SELECT ($4::boolean OR `+donorDetailsComplete("$3")+`) AND EXISTS(SELECT FROM entries e JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text) ON m."Event"=e.event::text AND m."ID"=e.id::text
 		WHERE e.kind='donation' AND e.data->>'Contact'=$1
 		AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0
 		AND (NOT `+donorDetailsComplete("$1")+` OR e.data->>'Date'<(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1)))`,
-		in.To, pairs, in.From).Scan(&lost); err != nil {
+		in.To, pairs, in.From, reportable).Scan(&lost); err != nil {
 		return nil, err
 	}
 	if lost {

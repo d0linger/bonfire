@@ -2175,7 +2175,9 @@ const tabReceiptKey = "bonfire-shared-receipt";
 // Every receipt the tab holds, as one may wait in a draft while another is open.
 function tabReceipts() {
   try {
-    const keys = JSON.parse(sessionStorage.getItem(tabReceiptKey) || "[]");
+    const stored = sessionStorage.getItem(tabReceiptKey) || "[]";
+    // A single key, as a page of an earlier version stored it.
+    const keys = stored.startsWith("/share/") ? [stored] : JSON.parse(stored);
     return Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : [];
   } catch {
     return [];
@@ -4446,7 +4448,8 @@ async function taxOfficeAction(form) {
       if (stored || failed) await sync().catch(() => (stale = true));
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period }).catch(() => donorReview.preview);
       show();
-      if (error && stale) error.refresh = true;
+      // Only while still signed in: a sign-in that ended has nothing to refresh.
+      if (error && stale && s) error.refresh = true;
     }
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
       (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));

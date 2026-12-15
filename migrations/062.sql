@@ -119,6 +119,8 @@ CREATE TABLE contact_merges (
     duplicate text PRIMARY KEY,
     kept text NOT NULL,
     bookings jsonb NOT NULL DEFAULT '[]',
+    -- The duplicate held the donor's details when the merge began.
+    reportable boolean NOT NULL DEFAULT false,
     started_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON contact_merges
