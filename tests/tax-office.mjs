@@ -161,7 +161,8 @@ await command("Protokoll", { File: protocol(again.MessageRefId, "NOK") }, 422);
 await run.step("Korrektur");
 
 // After the transmission: Bert's total changes, Dora's gift moves to another
-// year, Cara gets her identifier. Anna's unchanged total is not sent again.
+// year, Cara gets her identifier. Anna's total is unchanged, but the protocol
+// rejected her record, so the next file sends it again as a first one.
 await send(ledger.ID, { ...donation({ ...gifts[2], Amount: 4000 }, { Note: "Invented correction" }), Base: 1 },
   { ...donation(gifts[4], { Note: "Invented correction", Fields: { reporting: String(Number(period) - 1) } }), Base: 1 });
 await command("vbPK", { Keys: [line(cara)] });
@@ -323,7 +324,8 @@ assert.equal((await command("vbPK", { Keys: [line(anna)] })).stored, 1);
 await cleared.step("Korrektur");
 // A booking's ID is unique only within its workspace: a new donation in
 // another workspace under the ID of Anna's reported gift, from a donor still
-// without an identifier, is not taken for hers and holds the file back.
+// without an identifier, is not taken for hers, so the file still holds
+// Anna's record and does not cancel it.
 const other = await call("events", { Year: fiscal.ID, Name: "Tax office other " + far, Starts: day, Ends: day });
 const fay = randomUUID();
 await send(ledger.ID, op("contact", fay, person("Fay", "1975-09-10")));

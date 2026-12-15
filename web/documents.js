@@ -194,6 +194,9 @@ export function issuedOriginals(rows) {
         recipient:
           archived.recipient || byID.get(bill?.Data.Contact || subject?.Data.Contact)?.Data.Label || "",
         amount: archived.amount ?? subject?.Data.Amount ?? null,
+        // The recipient as the document recorded it, without the contact's
+        // current name in its place.
+        archivedRecipient: archived.recipient,
         address: archived.address == null ? null : String(archived.address),
         previous,
         reason: previous ? row.Data.Fields?.reason || "" : "",

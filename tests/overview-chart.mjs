@@ -99,6 +99,15 @@ async function checkQuiet(page, where) {
 try {
   const desk = await open({ viewport: { width: 1360, height: 900 }, colorScheme: "light" });
   await check(desk.page, "1360 light");
+  // A month's figures show under the pointer, and Escape hides them there.
+  const month = desk.page.locator(".trend-months > li").nth(5);
+  await month.hover();
+  await month.locator(".trend-tip").waitFor();
+  await desk.page.keyboard.press("Escape");
+  await month.locator(".trend-tip").waitFor({ state: "hidden" });
+  await desk.page.locator(".trend-months > li").nth(2).hover();
+  await month.hover();
+  await month.locator(".trend-tip").waitFor();
   // A reporting period narrows the chart to its months and leaves out the events.
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
   await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);

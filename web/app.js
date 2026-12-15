@@ -1856,7 +1856,7 @@ function budgetPanel(plan, actual) {
         .map((name) => {
           const p = (Object.hasOwn(plan[planKey], name) && plan[planKey][name]) || 0, a = actual[actualKey].get(name) || 0;
           const over = outflow && a > p;
-          const share = p ? Math.min(100, Math.round((Math.max(a, 0) / p) * 100)) : a ? 100 : 0;
+          const share = p ? Math.min(100, Math.round((Math.max(a, 0) / p) * 100)) : a > 0 ? 100 : 0;
           return (
             "<tr" + (over ? ' class="over-plan"' : "") + '><th scope="row">' + (name ? own(name) : "Without category") + '</th><td class="num">' + (p ? eur(p) : "—") +
             '</td><td class="num">' + eur(a) + '</td><td class="num">' + eur(p - a) + (over ? ' <span class="st warn">Over plan</span>' : "") +
@@ -4437,6 +4437,10 @@ async function taxOfficeAction(form) {
         changed += part.changed;
       }
       failed = false;
+    } catch (err) {
+      // A batch stored before this one stays stored: the error says so.
+      if (stored) err.message += " Before that, " + stored + " contacts received an identifier: read the same result again for the rest.";
+      throw err;
     } finally {
       // The contacts that received one have a new revision, also when a later
       // batch failed or its answer was lost; the lookup then asks only for
@@ -4444,6 +4448,7 @@ async function taxOfficeAction(form) {
       if (stored || failed) await sync().catch(() => (stale = true));
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period }).catch(() => donorReview.preview);
       show();
+      if (failed && stale) notice.insertAdjacentHTML("beforeend", " " + button("sync", "Refresh entries", true));
     }
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
       (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));
@@ -5228,6 +5233,9 @@ function originalButtons(item) {
       : "")
   );
 }
+// An issued original as the records hold it now: read again, they may hold
+// its details only then.
+const issuedOriginal = (id) => issuedOriginals(rows()).find((entry) => entry.row.ID === id);
 // Opens the mail program with an issued original's recipient, subject and a
 // short text filled in, once its PDF is saved; the cashier attaches the file
 // and sends it. Nothing leaves the server for this.
@@ -5236,10 +5244,10 @@ function mailOriginal(item) {
   const subject = byID.get(item.subject);
   const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
   const contact = byID.get(bill?.Data.Contact || subject?.Data.Contact);
-  // The address belongs to the recipient the document names: a contact
-  // renamed or moved since, or another one of the same name linked to the
-  // booking now, gets none suggested.
-  const renamed = !!contact && (!!item.recipient && sameWords(contact.Data.Label) !== sameWords(item.recipient) ||
+  // The address belongs to the recipient the document names: a document
+  // that does not record one, a contact renamed or moved since, or another
+  // one of the same name linked to the booking now, gets none suggested.
+  const renamed = !!contact && (sameWords(contact.Data.Label) !== sameWords(item.archivedRecipient) ||
     item.address != null && sameWords(contact.Data.Address || "") !== sameWords(item.address));
   const address = renamed ? "" : String(contact?.Data.Fields?.email || "").trim();
   const sender = rows().find((r) => r.Kind === "organization")?.Data.Label || "";
@@ -5253,6 +5261,7 @@ function mailOriginal(item) {
   link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
   link.click();
   confirmDone(address ? "The PDF is saved; attach it to the email that opened."
+    : renamed && !item.archivedRecipient ? "The PDF is saved. This document does not record its recipient: enter the recipient in the email that opened."
     : renamed ? "The PDF is saved. The contact's name or address changed since this document was issued: enter the recipient in the email that opened."
     : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
 }
@@ -10264,7 +10273,7 @@ document.addEventListener("click", (e) => {
         reread = true;
       }
       try {
-        await reprint(rows().find((r) => r.ID === b.dataset.file), ext, b.dataset.mail !== undefined && item);
+        await reprint(rows().find((r) => r.ID === b.dataset.file), ext, b.dataset.mail !== undefined && issuedOriginal(b.dataset.file));
       } finally {
         if (reread) {
           // The list and the preview now show what the records read from the server say.
@@ -10918,6 +10927,19 @@ document.addEventListener("click", (event) => {
   const month = event.target.closest?.(".trend-months > li");
   for (const open of document.querySelectorAll(".trend-months > li.active")) if (open !== month) open.classList.remove("active");
   month?.classList.toggle("active");
+});
+// Escape hides the figures shown, also those under the pointer, until the
+// pointer leaves that month.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  for (const shown of document.querySelectorAll(".trend-months > li.active, .trend-months > li:hover")) {
+    shown.classList.remove("active");
+    shown.classList.add("tip-dismissed");
+  }
+});
+document.addEventListener("pointerover", (event) => {
+  const month = event.target.closest?.(".trend-months > li");
+  for (const dismissed of document.querySelectorAll(".trend-months > li.tip-dismissed")) if (dismissed !== month) dismissed.classList.remove("tip-dismissed");
 });
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {

@@ -154,7 +154,12 @@ try {
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Choose the file this entry was sent with.", { exact: false }).waitFor();
   await form.locator("[name=file]").setInputFiles({ name: "kept-receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%invented receipt\n") });
-  await form.getByRole("button", { name: "Save", exact: true }).click();
+  // The resend is the save first sent: the same operations, file and all.
+  const [resent] = await Promise.all([
+    page.waitForRequest((request) => /\/api\/online\?/.test(request.url()) && request.postDataJSON()?.Ops?.length > 0),
+    form.getByRole("button", { name: "Save", exact: true }).click(),
+  ]);
+  assert.deepEqual(resent.postDataJSON().Ops, sent.Ops);
   await form.waitFor({ state: "detached" });
   assert.deepEqual(await call("online?event=" + ledger.ID, { CheckOperation: sent.Ops[0].ID }), { applied: true });
   assert.equal(await pending(), 0);

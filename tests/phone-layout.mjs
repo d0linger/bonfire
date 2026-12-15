@@ -49,24 +49,19 @@ const pages = [
 
 // Pieces of text whose drawn lines meet by more than a sliver. Each text is
 // measured line by line, so a sentence that wraps beside a bold word is not
-// taken for an overlap; text inside a box that scrolls on its own is left out.
+// taken for an overlap; text inside a box that scrolls on its own counts by
+// the part of it that box shows.
 function overlaps() {
-  const scrolls = (el) => {
-    for (let p = el; p; p = p.parentElement) {
-      const s = getComputedStyle(p);
-      if (/(auto|scroll)/.test(s.overflowX) && p.scrollWidth > p.clientWidth + 1) return true;
-    }
-    return false;
-  };
   const walker = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
   const lines = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
-    if (!node.textContent.trim() || !el.checkVisibility?.() || el.closest(".visually-hidden, [hidden], .trend-tip") || scrolls(el)) continue;
-    // A text cut off with an ellipsis is drawn only inside its box.
+    if (!node.textContent.trim() || !el.checkVisibility?.() || el.closest(".visually-hidden, [hidden], .trend-tip")) continue;
+    // A text cut off with an ellipsis, or scrolled out of its box, is drawn
+    // only inside that box.
     let clip = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
     for (let p = el; p; p = p.parentElement)
-      if (/(hidden|clip)/.test(getComputedStyle(p).overflowX)) {
+      if (/(hidden|clip|auto|scroll)/.test(getComputedStyle(p).overflowX)) {
         const b = p.getBoundingClientRect();
         clip = { left: Math.max(clip.left, b.left), right: Math.min(clip.right, b.right), top: Math.max(clip.top, b.top), bottom: Math.min(clip.bottom, b.bottom) };
       }

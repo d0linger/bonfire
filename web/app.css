@@ -2926,6 +2926,9 @@ details.trend-table {
 .trend-months li.active .trend-tip {
   display: block;
 }
+.trend-months li.tip-dismissed .trend-tip {
+  display: none;
+}
 .trend-tip dl {
   display: grid;
   gap: 2px;
