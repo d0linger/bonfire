@@ -63,6 +63,9 @@ type legacySnapshot struct {
 // lockDonationPeriod serializes the steps of review runs of a reporting period
 // with the removal or move of a donation reported in it. Both take it after
 // their other locks, so their order stays the same.
+// incompleteDonor is the reason a donation is left out for its donor's details.
+const incompleteDonor = "Personendaten unvollständig oder ungültig"
+
 func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('donation-period:'||$1,0))", period)
 	return err
@@ -93,7 +96,7 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 		case status == "Anonym":
 			reason = "Anonym"
 		case strings.TrimSpace(p.Vorname) == "" || strings.TrimSpace(p.Nachname) == "" || !date(p.Geburtsdatum) || p.Geburtsdatum > line.Datum:
-			reason = "Personendaten unvollständig oder ungültig"
+			reason = incompleteDonor
 		case line.BetragCent <= 0:
 			reason = "Betrag prüfen"
 		}
@@ -291,8 +294,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		// A file built before another run of the year was transmitted holds
 		// an older baseline: transmitting it could report donors twice.
 		var stale bool
+		// Only runs that sent a file of their own change what the tax office holds.
 		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
-			WHERE o.period=$1 AND o.id<>$2 AND s.status='Übermittelt'
+			WHERE o.period=$1 AND o.id<>$2 AND s.status='Übermittelt' AND EXISTS(SELECT FROM donation_transmissions x WHERE x.report=o.id)
 			AND s.at>(SELECT max(created_at) FROM donation_transmissions WHERE report=$2))`, q.Period, q.Report).Scan(&stale); err != nil {
 			return nil, err
 		}

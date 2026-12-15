@@ -200,7 +200,11 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if lastTransmitted != "" && len(snapshot.Ausgeschlossen) > 0 {
 		left := make([]string, 0, len(snapshot.Ausgeschlossen))
 		for _, x := range snapshot.Ausgeschlossen {
-			left = append(left, x.Vorgang)
+			// An anonymous donation or one with an amount to check says
+			// nothing about the donor's identity.
+			if x.Grund == incompleteDonor {
+				left = append(left, x.Vorgang)
+			}
 		}
 		rows, err := tx.Query(ctx, `SELECT DISTINCT data->>'Contact' FROM entries WHERE kind='donation' AND id=ANY($1) AND coalesce(data->>'Contact','')<>''`, left)
 		if err != nil {
@@ -401,7 +405,8 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	var stale bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
 		JOIN donation_transmissions t ON t.message_ref=$1 JOIN donation_reports r ON r.id=t.report
-		WHERE o.period=r.period AND o.id<>r.id AND s.status='Übermittelt' AND s.at>t.created_at)`, protocol.Spec.MessageRefID).Scan(&stale); err != nil {
+		WHERE o.period=r.period AND o.id<>r.id AND s.status='Übermittelt' AND s.at>t.created_at
+		AND EXISTS(SELECT FROM donation_transmissions x WHERE x.report=o.id))`, protocol.Spec.MessageRefID).Scan(&stale); err != nil {
 		return nil, err
 	}
 	if stale {
