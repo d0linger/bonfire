@@ -61,6 +61,9 @@ try {
   await page.getByText("The plan was changed in the meantime. Your amounts are kept", { exact: false }).waitFor();
   assert.equal(await subsidy.inputValue(), "900,00");
   await form.getByRole("button", { name: "Save plan" }).click();
+  // The note of the first save may still show: the dialog closes only once
+  // this save is stored.
+  await form.waitFor({ state: "detached" });
   await page.locator("#confirmation").filter({ hasText: "The plan is saved." }).waitFor();
   assert.deepEqual(errors, []);
 } finally {
