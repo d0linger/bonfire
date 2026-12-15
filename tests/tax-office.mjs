@@ -150,6 +150,12 @@ const bare = randomUUID();
 await send(ledger.ID, op("contact", bare, { Label: "Bare " + tag }));
 assert.equal((await call("contacts/usage?contact=" + anna + "&keep=" + bare)).keepLacksDonorDetails, true);
 assert.equal((await call("contacts/usage?contact=" + anna + "&keep=" + twin)).keepLacksDonorDetails, false);
+// Born after the donations, the contact kept would leave them out as well.
+// They are booked in the test's own far-off fiscal year.
+const late = randomUUID();
+const lateBirth = "9999-12-31";
+await send(ledger.ID, op("contact", late, { ...person("Anna", lateBirth), Fields: { ...person("Anna", lateBirth).Fields, distinct: "Born later" } }));
+assert.equal((await call("contacts/usage?contact=" + anna + "&keep=" + late)).keepLacksDonorDetails, true);
 // Another person, by the date of birth, never takes it.
 const stranger = randomUUID();
 await send(ledger.ID, op("contact", stranger, person("Stranger", "1985-11-12")));
@@ -256,4 +262,9 @@ await send(ledger.ID, op("contact", anna, { Label: person("Anna", "").Label, Fie
 await pending.step("Korrektur");
 const cleared = await review();
 assert.match(await command("FinanzOnline", { Report: cleared.report }, 422), /has no identifier now/);
+// Anna gets her details and identifier back, so a later run of the same
+// period starts from a complete donor.
+await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction" }, annaNow.Revision + 1));
+assert.equal((await command("vbPK", { Keys: [line(anna)] })).stored, 1);
+await cleared.step("Korrektur");
 console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");

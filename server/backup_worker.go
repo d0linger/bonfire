@@ -903,7 +903,9 @@ func (b *backupWorker) backupBeforeMigration() error {
 				break
 			}
 		}
-		done := outcome != "" && !b.active
+		// A job records its outcome as it ends, under the same lock; a job
+		// started since does not hold this one back.
+		done := outcome != ""
 		b.mu.Unlock()
 		if done {
 			// A warning means the archive was written but its record was not;

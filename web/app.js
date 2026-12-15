@@ -664,6 +664,7 @@ function keepSignOut() {
   }
 }
 function forgetSignOut() {
+  keepEntryOnSignOut(false);
   try {
     localStorage.removeItem(signOutKey);
   } catch { /* Nothing was kept there. */ }
@@ -715,6 +716,7 @@ function signInTurn(send, signedIn) {
       if (unsure || error?.answered || (stop.signal.aborted && error?.status === undefined)) {
         keepSignOut();
         // A sign-in that failed on the way keeps the entry for this account.
+        keepEntryOnSignOut(true);
         await endSession(true);
       }
       throw error;
@@ -723,12 +725,29 @@ function signInTurn(send, signedIn) {
     }
   });
 }
+// A sign-in that failed on the way keeps this tab's entry until its sign-out
+// is confirmed, also when that sign-out is retried later.
+const keptEntryKey = "bonfire-sign-out-keeps-entry";
+function keepEntryOnSignOut(keep) {
+  try {
+    if (keep) sessionStorage.setItem(keptEntryKey, "1");
+    else sessionStorage.removeItem(keptEntryKey);
+  } catch { /* Then a retried sign-out drops the entry. */ }
+}
+function entryKeptOnSignOut() {
+  try {
+    return sessionStorage.getItem(keptEntryKey) !== null;
+  } catch {
+    return false;
+  }
+}
 function finishSignOut(requested = false) {
   if (!requested && !signOutPending()) return Promise.resolve(true);
   return sessionTurn(async () => {
     // A sign-in or a sign-out in another tab may have had the turn before.
     if (!requested && !signOutPending()) return true;
-    return endSession();
+    if (requested) keepEntryOnSignOut(false);
+    return endSession(entryKeptOnSignOut());
   }).catch(() => false);
 }
 // endSession asks the server to end the session, within a turn the caller

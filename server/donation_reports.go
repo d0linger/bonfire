@@ -30,7 +30,13 @@ type donationLine struct {
 	Revision, BetragCent                    int64
 	Person                                  donationPerson
 }
-type excludedDonation struct{ Vorgang, Grund string }
+
+// An exclusion for incomplete donor details names its contact, so the file
+// for the tax office can hold back a donor reported before.
+type excludedDonation struct {
+	Vorgang, Grund string
+	Kontakt        string `json:",omitempty"`
+}
 type donationSnapshot struct {
 	Format, Veranstaltung, Meldezeitraum string
 	Spenden                              []donationLine
@@ -60,12 +66,12 @@ type legacySnapshot struct {
 	SummeCent                            int64
 }
 
-// lockDonationPeriod serializes the steps of review runs of a reporting period
-// with the removal or move of a donation reported in it. Both take it after
-// their other locks, so their order stays the same.
 // incompleteDonor is the reason a donation is left out for its donor's details.
 const incompleteDonor = "Personendaten unvollständig oder ungültig"
 
+// lockDonationPeriod serializes the steps of review runs of a reporting period
+// with the removal or move of a donation reported in it. Both take it after
+// their other locks, so their order stays the same.
 func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('donation-period:'||$1,0))", period)
 	return err
@@ -101,7 +107,11 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 			reason = "Betrag prüfen"
 		}
 		if reason != "" {
-			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, excludedDonation{line.Vorgang, reason})
+			x := excludedDonation{Vorgang: line.Vorgang, Grund: reason}
+			if reason == incompleteDonor {
+				x.Kontakt = line.Kontakt
+			}
+			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, x)
 			continue
 		}
 		snapshot.Spenden = append(snapshot.Spenden, line)

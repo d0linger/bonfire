@@ -68,7 +68,10 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 			return "(SELECT coalesce(btrim(data->'Fields'->>'given'),'')<>'' AND coalesce(btrim(data->'Fields'->>'family'),'')<>''" +
 				" AND coalesce(btrim(data->'Fields'->>'birth'),'')<>'' FROM directory WHERE id=" + c + ")"
 		}
-		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND NOT coalesce("+complete("$2")+",false)", contact, keep).Scan(&lacking); err != nil {
+		// A date of birth after one of the donations leaves it out as well.
+		later := "EXISTS(SELECT FROM entries e WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
+			" AND e.data->>'Date'<(SELECT btrim(data->'Fields'->>'birth') FROM directory WHERE id=$2))"
+		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND (NOT coalesce("+complete("$2")+",false) OR "+later+")", contact, keep).Scan(&lacking); err != nil {
 			return nil, err
 		}
 	}

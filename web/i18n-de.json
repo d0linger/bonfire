@@ -1,6 +1,7 @@
 {
   "A booking of this contact changed meanwhile. Refresh and merge again.": "Eine Buchung dieses Kontakts wurde inzwischen geändert. Aktualisieren und erneut zusammenführen.",
   "A donor reported before has no identifier now, after a change of name or date of birth. Read the register lookup for them in, then start a correction run.": "Ein bereits gemeldeter Spender hat nach einer Änderung von Name oder Geburtsdatum kein Kennzeichen mehr. Zuerst das Ergebnis der Registerabfrage für ihn einlesen, dann einen Korrekturlauf beginnen.",
+  "A donor's identifier changed after this review run was approved. Start a correction run and approve its export.": "Das Kennzeichen eines Spenders hat sich nach der Freigabe dieses Prüflaufs geändert. Einen Korrekturlauf starten und seinen Export freigeben.",
   "A donor's yearly total exceeds what the file can carry.": "Eine Jahressumme übersteigt, was die Datei fassen kann.",
   "A receipt was shared with BONFIRE, but this account cannot record supporting documents.": "Ein Beleg wurde mit BONFIRE geteilt, aber dieses Konto kann keine Belege erfassen.",
   "Access period ended": "Zugriffsende erreicht",

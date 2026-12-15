@@ -42,10 +42,14 @@ Gespeicherte Prüfläufe der Spendenmeldung halten Name, Geburtsdatum, Postleitz
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT r.period, s.status, l FROM donation_reports r JOIN LATERAL (SELECT status FROM donation_report_steps WHERE report=r.id ORDER BY seq DESC LIMIT 1) s ON true, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l WHERE l->>'Kontakt'='<id>'"
-docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT t.message_ref, t.created_at, t.protocol_at, convert_from(t.file,'UTF8') AS datei FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report JOIN donation_refs f ON f.period=r.period AND f.donor=encode(sha256(convert_to('<Kennzeichen>','UTF8')),'hex') WHERE position('<RefNr>'||f.refnr||'</RefNr>' in convert_from(t.file,'UTF8'))>0 ORDER BY t.created_at"
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT t.message_ref, t.created_at, t.protocol_at, convert_from(t.file,'UTF8') AS datei, convert_from(t.protocol,'UTF8') AS protokoll FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report JOIN donation_refs f ON f.period=r.period AND f.donor=encode(sha256(convert_to('<Kennzeichen>','UTF8')),'hex') WHERE position('<RefNr>'||f.refnr||'</RefNr>' in convert_from(t.file,'UTF8'))>0 ORDER BY t.created_at"
 ```
 
- BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
+Das Protokoll von FinanzOnline nennt abgewiesene Meldungen mit ihrer RefNr; an die Person geht nur der Teil mit ihrer Nummer, nicht die Einträge anderer Spender.
+
+Prüfläufe im älteren Format `BONFIRE-Spendenpruefung/1` nennen keinen Kontakt, die erste Abfrage findet sie daher nicht. Sie halten Name und Geburtsdatum je Buchung (`Vorgang`): Ihre Einträge zu den Buchungen der Person, die die letzte Abfrage dieses Abschnitts liefert, sind von Hand herauszusuchen.
+
+BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT recorded_at, data FROM operations WHERE kind='contact' AND target='<id>' ORDER BY recorded_at"

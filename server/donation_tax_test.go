@@ -75,7 +75,8 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 	}
 	// Line breaks inside, which a lenient decoder skips, make no identifier.
 	broken := strings.Repeat("A", 84) + "\n\n" + strings.Repeat("A", 84) + "\n\n"
-	if !validVBPK(inventedKey('A')) || validVBPK(inventedKey('A')[1:]) || validVBPK(strings.Repeat("!", 172)) || validVBPK(broken) {
+	// 'B' before the padding leaves bits set that a canonical encoding clears.
+	if !validVBPK(inventedKey('A')) || validVBPK(inventedKey('B')) || validVBPK(inventedKey('A')[1:]) || validVBPK(strings.Repeat("!", 172)) || validVBPK(broken) {
 		t.Fatal("identifier check")
 	}
 }

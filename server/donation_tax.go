@@ -55,6 +55,9 @@ func importDonorKeys(ctx context.Context, tx pgx.Tx, d device, keys []donorKey) 
 		return nil, fail("The file names no identifier.")
 	}
 	stored, changed := 0, 0
+	// Contacts are locked in one order, so two imports cannot wait on each other.
+	keys = slices.Clone(keys)
+	slices.SortStableFunc(keys, func(a, b donorKey) int { return strings.Compare(a.Kontakt, b.Kontakt) })
 	for _, k := range keys {
 		if !key.MatchString(k.Kontakt) || !validVBPK(k.VBPK) || !date(k.Geburtsdatum) {
 			return nil, fail("The file holds an invalid line. Read the result file of the register lookup as it was returned.")
@@ -186,7 +189,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		}
 		byKey[line.Person.VBPK] += line.BetragCent
 	}
-	sent, lastTransmitted, err := transmittedTotals(ctx, tx, q.Period, q.Report)
+	sent, _, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
 		return nil, err
 	}
@@ -197,39 +200,52 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// since a rejected cancellation leaves a donor the last run left out.
 	// A donation left out for incomplete donor details, such as a cleared
 	// date of birth, names its contact too.
-	if lastTransmitted != "" && len(snapshot.Ausgeschlossen) > 0 {
-		left := make([]string, 0, len(snapshot.Ausgeschlossen))
-		for _, x := range snapshot.Ausgeschlossen {
-			// An anonymous donation or one with an amount to check says
-			// nothing about the donor's identity.
-			if x.Grund == incompleteDonor {
-				left = append(left, x.Vorgang)
-			}
-		}
-		rows, err := tx.Query(ctx, `SELECT DISTINCT data->>'Contact' FROM entries WHERE kind='donation' AND id=ANY($1) AND coalesce(data->>'Contact','')<>''`, left)
-		if err != nil {
-			return nil, err
-		}
-		contacts, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range contacts {
-			missing[c] = true
+	// An anonymous donation or one with an amount to check says nothing
+	// about the donor's identity.
+	for _, x := range snapshot.Ausgeschlossen {
+		if x.Grund == incompleteDonor && x.Kontakt != "" {
+			missing[x.Kontakt] = true
 		}
 	}
-	if len(missing) > 0 && lastTransmitted != "" {
+	// Only a total the tax office holds now can be lost: a donor whose
+	// records were all rejected holds nothing back.
+	accepted := make([]string, 0, len(sent))
+	for ref, cents := range sent {
+		if cents != 0 {
+			accepted = append(accepted, ref)
+		}
+	}
+	if len(missing) > 0 && len(accepted) > 0 {
 		var waiting bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l
 			WHERE r.period=$1 AND r.id<>$2::uuid AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
 			AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt')
-			AND coalesce(l->'Person'->>'VBPK','')<>'' AND l->>'Kontakt'=ANY($3))`, q.Period, q.Report, slices.Collect(maps.Keys(missing))).Scan(&waiting)
+			AND coalesce(l->'Person'->>'VBPK','')<>'' AND l->>'Kontakt'=ANY($3)
+			AND EXISTS(SELECT FROM donation_refs f WHERE f.period=$1 AND f.refnr=ANY($4)
+				AND f.donor=encode(sha256(convert_to(l->'Person'->>'VBPK','UTF8')),'hex')))`,
+			q.Period, q.Report, slices.Collect(maps.Keys(missing)), accepted).Scan(&waiting)
 		if err != nil {
 			return nil, err
 		}
 		if waiting {
 			return nil, fail("A donor reported before has no identifier now, after a change of name or date of birth. Read the register lookup for them in, then start a correction run.")
 		}
+	}
+	// The run holds the identifiers of its approval. One cleared or replaced
+	// since, after a correction of the donor, is no longer the person's.
+	var contacts, vbpks []string
+	for _, line := range snapshot.Spenden {
+		if line.Person.VBPK != "" {
+			contacts, vbpks = append(contacts, line.Kontakt), append(vbpks, line.Person.VBPK)
+		}
+	}
+	var replaced bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM unnest($1::text[],$2::text[]) x(contact,vbpk)
+		WHERE NOT EXISTS(SELECT FROM directory d WHERE d.id=x.contact AND d.data->'Fields'->>'vbpk'=x.vbpk))`, contacts, vbpks).Scan(&replaced); err != nil {
+		return nil, err
+	}
+	if replaced {
+		return nil, fail("A donor's identifier changed after this review run was approved. Start a correction run and approve its export.")
 	}
 	if len(byKey) == 0 && len(sent) == 0 {
 		return nil, fail("No donor of this year has an identifier yet. Read the result of the register lookup first.")
