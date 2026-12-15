@@ -218,6 +218,13 @@ const clearGina = async () => {
 };
 assert.match(await moveAndMerge(gina, bare, 409, clearGina), /donor details/);
 await moveAndMerge(bareTwin, bareOther, 200);
+// A duplicate without them at the start, given them during the merge, held
+// a reportable donation by its end: moved to a contact without them, the
+// end is refused as well.
+const completed = randomUUID();
+await send(ledger.ID, op("contact", completed, { Label: "Completed " + tag }));
+assert.match(await moveAndMerge(completed, bare, 409, () =>
+  send(ledger.ID, { ...op("contact", completed, { ...person("Jola", "1972-03-04"), Note: "Invented edit" }), Base: 1 })), /donor details/);
 // A donation dated before both contacts' births was not reportable before
 // the move, so it does not stop the merge's end either.
 const [early, earlyKept] = [randomUUID(), randomUUID()];
@@ -289,6 +296,7 @@ await send(ledger.ID, donation(gift(eve, 2500)));
 // this one, is named by its workspace and not corrected here.
 const side = await call("events", { Year: fiscal.ID, Name: "Tax office side " + far, Starts: day, Ends: day });
 await send(side.ID, op("donation", gifts[1].target, { Label: "Gift " + tag, Amount: 300, Method: "Bar", Status: "Anonym", Fields: { reporting: period } }));
+let pageRun;
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
 try {
@@ -351,11 +359,12 @@ try {
   await decision.locator("button:not([type=button])").click();
   await page.getByText("Select the file uploaded to FinanzOnline, or None.").waitFor();
   await decision.locator("[name=file]").selectOption(answered);
-  // The refresh after the record fails once: sent again, the same form
-  // refreshes only, and the transmission is recorded once.
+  // The refresh after the record fails once, its file list after the
+  // history came: sent again, the same form refreshes only, and the
+  // transmission is recorded once.
   let refreshes = 0;
   await page.route("**/api/donation-reports*", (route) =>
-    route.request().postDataJSON()?.Action === "Verlauf" && refreshes++ === 0 ? route.abort("failed") : route.continue());
+    route.request().postDataJSON()?.Action === "Dateien" && refreshes++ === 0 ? route.abort("failed") : route.continue());
   await decision.locator("button:not([type=button])").click();
   await page.locator("dialog[open] .entry-error").filter({ hasText: /\S/ }).waitFor();
   await decision.locator("button:not([type=button])").click();
@@ -371,15 +380,36 @@ try {
   assert.match(await run.step("Übermittelt", { MessageRef: answered }, 422), /read already/);
   await page.getByRole("button", { name: "Add review note" }).click();
   assert.deepEqual(await page.locator("dialog[open] form#donorDecision [name=step] option").evaluateAll((o) => o.map((x) => x.value)), ["Bestätigt", "Korrektur"]);
-  await page.keyboard.press("Escape");
+  await decision.locator("[name=step]").selectOption("Korrektur");
+  await decision.locator("[name=reason]").fill("Invented correction note");
+  await decision.locator("button:not([type=button])").click();
+  await decision.waitFor({ state: "detached" });
+  // A new review whose file list fails after the history named its run:
+  // sent again, the same form refreshes only, and the run is reviewed once.
+  await page.getByRole("button", { name: "Add review note" }).click();
+  await decision.locator("[name=step]").selectOption("Geprüft");
+  await decision.locator("[name=reason]").fill("Invented review note");
+  let lists = 0;
+  await page.route("**/api/donation-reports*", (route) =>
+    route.request().postDataJSON()?.Action === "Dateien" && lists++ === 0 ? route.abort("failed") : route.continue());
+  await decision.locator("button:not([type=button])").click();
+  await page.locator("dialog[open] .entry-error").filter({ hasText: /\S/ }).waitFor();
+  await decision.locator("button:not([type=button])").click();
+  await decision.waitFor({ state: "detached" });
+  await page.unroute("**/api/donation-reports*");
+  const reviewed = (await command("Verlauf")).at(-1);
+  assert.equal(reviewed.status, "Geprüft");
+  assert.notEqual(reviewed.id, run.report);
+  pageRun = reviewed.id;
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
 }
-// The second run's file was transmitted. Bert's date of birth is then
-// corrected, which clears his identifier until a new lookup: no file is built
-// that would cancel his total, until the new lookup is read in.
-await run.step("Korrektur");
+// The second run's file was transmitted and corrected on the page, and a
+// new run reviewed there. Bert's date of birth is then corrected, which
+// clears his identifier until a new lookup: no file is built that would
+// cancel his total, until the new lookup is read in.
+await command("Korrektur", { Report: pageRun, Request: randomUUID(), Reason: "Invented review note" });
 const bertNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === bert);
 await send(ledger.ID, op("contact", bert, { ...person("Bert", "1980-03-05"), Note: "Invented correction" }, bertNow.Revision));
 let pending = await review();

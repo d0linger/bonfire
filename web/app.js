@@ -8500,12 +8500,15 @@ async function submit(f) {
         });
         donorReview.recorded = key;
       }
+      // Both lists are taken together: the history names the decision, so
+      // one taken alone would let a retry send it again.
+      const [newHistory, newFiles] = await Promise.all([
+        donorRequest({ Action: "Verlauf", Period: period }),
+        donorRequest({ Action: "Dateien", Period: period }),
+      ]);
       donorReview.pending = null;
-      donorReview.history = await donorRequest({
-        Action: "Verlauf",
-        Period: period,
-      });
-      donorReview.files = await donorRequest({ Action: "Dateien", Period: period });
+      donorReview.history = newHistory;
+      donorReview.files = newFiles;
       // Recorded and shown: the next decision is a new one.
       donorReview.report = crypto.randomUUID();
     } else {

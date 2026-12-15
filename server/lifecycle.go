@@ -76,7 +76,8 @@ func lifecycle(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error) {
 	}
 	// Both contacts of a merge under way stay until that merge ends: either
 	// one archived now would leave the duplicate's bookings split, and the
-	// merge could not end.
+	// merge could not end. The save holds the contact's lock (inspect), the
+	// one a merge takes to begin, so neither passes its check unseen.
 	if o.Kind == "contact" && !archived {
 		var merging bool
 		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM contact_merges WHERE kept=$1 OR duplicate=$1)", o.Target).Scan(&merging); err != nil {
