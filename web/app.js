@@ -1966,12 +1966,14 @@ article.addEventListener("click", (event) => {
 const sharedReceiptLife = 15 * 60 * 1000;
 async function takeSharedReceipt() {
   if (offlineEnabled || !("caches" in window) || !s || !onlineUser || entryDialog.open) return;
-  const cache = await caches.open("share-pending");
-  // The server's own answer when the share worker was not ready yet.
+  // The storage may be what failed: the note in the address is shown without it.
+  const cache = await caches.open("share-pending").catch(() => null);
+  // The server's or the worker's answer when the share could not be kept.
   if (new URLSearchParams(location.search).get("share") === "lost") {
     history.replaceState(null, "", location.pathname + location.hash);
     notice.textContent = "The shared receipt could not be kept on this device. Share it again.";
   }
+  if (!cache) return;
   const failed = await cache.match("/share/failed");
   if (failed) {
     await cache.delete("/share/failed");

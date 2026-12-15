@@ -56,7 +56,8 @@ try {
   await page.getByText("Several files were shared at once, and none was kept. Share one receipt at a time.").waitFor();
   assert.equal(await page.evaluate(async () => !!(await (await caches.open("share-pending")).match("/share/pending"))), false);
   await share(["shared-receipt.pdf"]);
-  assert.equal(new URL(page.url()).hash, "#Journal");
+  // The journal, or already the new supporting document opened in it.
+  assert.match(new URL(page.url()).hash, /^#Journal(\/|$)/);
   const form = page.locator("dialog[open] #record");
   await form.waitFor();
   assert.equal(await form.locator("[name=file]").evaluate((input) => input.files[0]?.name), "shared-receipt.pdf");
