@@ -283,6 +283,10 @@ assert.equal(released.Spenden.find((l) => l.Kontakt === anna).Person.Geburtsdatu
 const eve = randomUUID();
 await send(ledger.ID, op("contact", eve, person("Eve", "2000-09-10")));
 await send(ledger.ID, donation(gift(eve, 2500)));
+// An anonymous donation of another workspace, under the ID of a booking of
+// this one, is named by its workspace and not corrected here.
+const side = await call("events", { Year: fiscal.ID, Name: "Tax office side " + far, Starts: day, Ends: day });
+await send(side.ID, op("donation", gifts[1].target, { Label: "Gift " + tag, Amount: 300, Method: "Bar", Status: "Anonym", Fields: { reporting: period } }));
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
 try {
@@ -297,6 +301,9 @@ try {
   await page.locator("form#donorLoad [name=period]").fill(period);
   await page.locator("form#donorLoad button:not([type=button])").click();
   await page.getByRole("heading", { name: "Tax office" }).waitFor();
+  const sideRow = page.locator("table", { has: page.locator("caption", { hasText: "Excluded donations" }) }).locator("tr", { hasText: "Tax office side " + far });
+  await sideRow.waitFor();
+  assert.equal(await sideRow.getByRole("button", { name: "Correct" }).count(), 0);
   const lookup = page.locator("form#registerLookup");
   await lookup.locator("[name=contact]").fill("Invented Treasurer 0000");
   await lookup.locator("[name=email]").fill("treasurer@example.invalid");
@@ -332,12 +339,37 @@ try {
   const answered = /<MessageRefId>([^<]+)<\/MessageRefId>/.exec(xml.bytes.toString("utf8"))[1];
   // A protocol counts once the run is recorded as transmitted.
   assert.match(await command("Protokoll", { File: protocol(answered, "OK") }, 422), /Record the transmission/);
-  await run.step("Übermittelt", { MessageRef: answered });
+  // The transmission names the file uploaded, chosen each time: none is
+  // taken for it.
+  await page.getByRole("button", { name: "Add review note" }).click();
+  const decision = page.locator("dialog[open] form#donorDecision");
+  await decision.locator("[name=step]").selectOption("Übermittelt");
+  assert.equal(await decision.locator("[name=file]").inputValue(), "");
+  await decision.locator("[name=reason]").fill("Invented upload note");
+  await decision.locator("button:not([type=button])").click();
+  await page.getByText("Select the file uploaded to FinanzOnline, or None.").waitFor();
+  await decision.locator("[name=file]").selectOption(answered);
+  // The refresh after the record fails once: sent again, the same form
+  // refreshes only, and the transmission is recorded once.
+  let refreshes = 0;
+  await page.route("**/api/donation-reports*", (route) =>
+    route.request().postDataJSON()?.Action === "Verlauf" && refreshes++ === 0 ? route.abort("failed") : route.continue());
+  await decision.locator("button:not([type=button])").click();
+  await page.locator("dialog[open] .entry-error").filter({ hasText: /\S/ }).waitFor();
+  await decision.locator("button:not([type=button])").click();
+  await decision.waitFor({ state: "detached" });
+  await page.unroute("**/api/donation-reports*");
+  const transmissions = (await command("Verlauf")).filter((h) => h.id === run.report && h.status === "Übermittelt");
+  assert.equal(transmissions.length, 1);
   await page.locator("form#taxProtocol [name=file]").setInputFiles({ name: "protocol.xml", mimeType: "application/xml", buffer: Buffer.from(protocol(answered, "OK")) });
   await page.locator("form#taxProtocol button:not([type=button])").click();
   await page.getByText("Protocol read: FinanzOnline accepted every record.").waitFor();
-  // Once its protocol is read, the run's transmission stays as recorded.
+  // Once its protocol is read, the run's transmission stays as recorded,
+  // and the page no longer offers to record it again.
   assert.match(await run.step("Übermittelt", { MessageRef: answered }, 422), /read already/);
+  await page.getByRole("button", { name: "Add review note" }).click();
+  assert.deepEqual(await page.locator("dialog[open] form#donorDecision [name=step] option").evaluateAll((o) => o.map((x) => x.value)), ["Bestätigt", "Korrektur"]);
+  await page.keyboard.press("Escape");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
@@ -383,8 +415,17 @@ const other = await call("events", { Year: fiscal.ID, Name: "Tax office other " 
 const fay = randomUUID();
 await send(ledger.ID, op("contact", fay, person("Fay", "1975-09-10")));
 await send(other.ID, op("donation", gifts[0].target, { Label: "Gift " + tag, Amount: 900, Contact: fay, Method: "Bar", Fields: { reporting: period } }));
+// Two contacts of one name and date of birth with different identifiers do
+// not hold the file back: FinanzOnline tells one person from two, and the
+// page says what its protocol may then reject.
+const [jana1, jana2] = [randomUUID(), randomUUID()];
+const jana = (distinct) => ({ ...person("Jana", "1977-08-09"), Fields: { ...person("Jana", "1977-08-09").Fields, distinct } });
+await send(ledger.ID, op("contact", jana1, jana("First Jana")), op("contact", jana2, jana("Second Jana")));
+await command("vbPK", { Keys: [jana1, jana2].map((Kontakt) => ({ Kontakt, VBPK: key(), Geburtsdatum: "1977-08-09", Vorname: "Jana", Nachname: "Invented " + tag })) });
+await send(ledger.ID, ...[jana1, jana2].map((Contact) => op("donation", randomUUID(), { Label: "Gift " + tag, Amount: 2500, Contact, Method: "Bar", Fields: { reporting: period } })));
 const reused = await review();
 const reusedFile = await command("FinanzOnline", { Report: reused.report });
+assert.equal(reusedFile.GleicherSpender, true);
 assert.ok(!records(reusedFile.datei).some((r) => r.ref === refs[anna] && r.type === "S"));
 // A year reported with files from here is not recorded as sent through the
 // federation's sheet as well.

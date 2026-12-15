@@ -4277,11 +4277,14 @@ function donationPanel() {
   );
   if (!review) return panel("Donation reporting data", content);
   const data = review.preview.daten;
-  const booking = (id) => rows().find((r) => r.ID === id);
+  // A booking's ID is unique only within its workspace: one of another
+  // workspace is named by that workspace and corrected there.
+  const booking = (id, space) => (space === s.event.ID ? rows().find((r) => r.ID === id) : undefined);
   // The review is a snapshot; a donation corrected since then says so.
-  const named = (id, day, amount) => {
-    const r = booking(id);
-    if (!r) return esc(id);
+  const named = (id, space, day, amount) => {
+    const r = booking(id, space);
+    const where = space === s.event.ID ? "" : allSpaces.find((e) => e.ID === space)?.Name;
+    if (!r) return esc((where ? verbatim(where) + " · " : "") + id);
     const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
     return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
   };
@@ -4296,18 +4299,18 @@ function donationPanel() {
     (data.Spenden.length
       ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th></tr></thead><tbody>' +
         data.Spenden.map(
-          ({ Vorgang, Datum, BetragCent, Person }) =>
-            "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
+          ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person }) =>
+            "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
             own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td></tr>",
         ).join("") +
         "</tbody></table></div>"
       : "") +
     (data.Ausgeschlossen.length
       ? '<div class="list"><table><caption>Excluded donations</caption><thead><tr><th>Date</th><th>Donation</th><th>Reason</th><th aria-label="Actions"></th></tr></thead><tbody>' +
-        data.Ausgeschlossen.map(({ Vorgang, Grund }) => {
-          const r = booking(Vorgang);
+        data.Ausgeschlossen.map(({ Vorgang, Grund, ArbeitsbereichID }) => {
+          const r = booking(Vorgang, ArbeitsbereichID);
           return (
-            "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
+            "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang, ArbeitsbereichID) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
             (r && editableKinds().includes(r.Kind)
               ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
               : "") +
@@ -4341,9 +4344,11 @@ function donationPanel() {
   const options =
     latest && latest.status !== "Korrektur" ? next[latest.status] : ["Geprüft"];
   // A transmission names the file uploaded to FinanzOnline, the newest of the
-  // run first; recorded again, it can name another one.
-  const runFiles = latest ? (donorReview.files || []).filter((f) => f.report === latest.id && !f.read).reverse() : [];
-  if (latest?.status === "Übermittelt" && runFiles.length) options.unshift("Übermittelt");
+  // run first; recorded again, it can name another one, until a protocol of
+  // the run is read.
+  const ofRun = latest ? (donorReview.files || []).filter((f) => f.report === latest.id) : [];
+  const runFiles = ofRun.filter((f) => !f.read).reverse();
+  if (latest?.status === "Übermittelt" && runFiles.length && !ofRun.some((f) => f.read)) options.unshift("Übermittelt");
   // A transmission or confirmation still records what happened to a file
   // the cashbook released before it closed.
   const shown = s.closed ? options.filter((v) => v === "Übermittelt" || v === "Bestätigt") : options;
@@ -4357,10 +4362,12 @@ function donationPanel() {
         shown.map((v) => [v, financialLabel(v)]),
       ) +
         (shown.includes("Übermittelt")
-          ? select("file", "File uploaded to FinanzOnline", [
+          ? // Chosen each time: the newest file is not always the one uploaded.
+            select("file", "File uploaded to FinanzOnline", [
+              ["", "Select the file uploaded"],
               ...runFiles.map((f) => [f.ref, f.at + " · " + f.ref]),
-              ["", "None: the federation's sheet or another way"],
-            ])
+              ["none", "None: the federation's sheet or another way"],
+            ], latest?.status === "Übermittelt" ? latest.file || "none" : "")
           : "") +
         field("reason", "Review note or external evidence", "text", true),
       "Record decision",
@@ -4466,6 +4473,9 @@ async function taxOfficeAction(form) {
   }
   if (form.id === "taxProtocol") {
     const result = await donorRequest({ Action: "Protokoll", File: await values.file.text() });
+    // With a protocol read, the run's transmission is settled.
+    donorReview.files = await donorRequest({ Action: "Dateien", Period: period }).catch(() => donorReview.files);
+    show();
     confirmDone(result.Info === "NOK"
       ? "FinanzOnline rejected the file. The next file compares the current totals with those it last accepted."
       : result.Abgewiesen
@@ -4490,7 +4500,8 @@ async function taxOfficeAction(form) {
   show();
   // An approved export keeps the data it was approved with.
   confirmDone("File for FinanzOnline built: " + file.E + " new, " + file.A + " changed, " + file.S + " cancelled; " + file.OhneKennzeichen + " donors still without identifier." +
-    (file.OhneKennzeichen ? " Identifiers read in later go into a new review run, once its export is approved." : ""));
+    (file.OhneKennzeichen ? " Identifiers read in later go into a new review run, once its export is approved." : "") +
+    (file.GleicherSpender ? " Two contacts with the same name and date of birth carry different identifiers: if they are one person, FinanzOnline rejects one record; merge the contacts and start a correction run." : ""));
 }
 article.addEventListener("submit", (event) => {
   const form = event.target;
@@ -8459,7 +8470,8 @@ async function submit(f) {
       throw Error("Reload review status.");
     const { period, preview, report, history } = donorReview;
     if (id === "donorDecision") {
-      const file = vals.step === "Übermittelt" ? vals.file || "" : "";
+      if (vals.step === "Übermittelt" && !vals.file) throw Error("Select the file uploaded to FinanzOnline, or None.");
+      const file = vals.step === "Übermittelt" && vals.file !== "none" ? vals.file : "";
       const key = JSON.stringify([
         period,
         report,
@@ -8470,23 +8482,28 @@ async function submit(f) {
       ]);
       if (donorReview.pending?.key !== key)
         donorReview.pending = { key, id: crypto.randomUUID() };
-      await donorRequest({
-        Action: vals.step,
-        Period: period,
-        Report: vals.step === "Geprüft" ? report : history.at(-1)?.id,
-        Digest: preview.sha256,
-        Reason: vals.reason,
-        Request: donorReview.pending.id,
-        MessageRef: file,
-      });
-      // Recorded: a retry after a failed refresh starts a new decision.
-      donorReview.report = crypto.randomUUID();
+      // A decision the server recorded is not sent again when only the
+      // refresh after it failed: the same form retries the refresh.
+      if (donorReview.recorded !== key) {
+        await donorRequest({
+          Action: vals.step,
+          Period: period,
+          Report: vals.step === "Geprüft" ? report : history.at(-1)?.id,
+          Digest: preview.sha256,
+          Reason: vals.reason,
+          Request: donorReview.pending.id,
+          MessageRef: file,
+        });
+        donorReview.recorded = key;
+      }
       donorReview.pending = null;
       donorReview.history = await donorRequest({
         Action: "Verlauf",
         Period: period,
       });
       donorReview.files = await donorRequest({ Action: "Dateien", Period: period });
+      // Recorded and shown: the next decision is a new one.
+      donorReview.report = crypto.randomUUID();
     } else {
       const file = await donorRequest({
         Action: "Datei",

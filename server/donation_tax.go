@@ -202,11 +202,11 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		byKey[line.Person.VBPK] += line.BetragCent
 	}
 	// The register answers each lookup with another encrypted value, so one
-	// person entered as two contacts would be reported twice. The tax office
-	// takes one total per donor: such contacts are merged first.
-	if twice := sameDonorTwice(snapshot.Spenden); twice {
-		return nil, fail("Two contacts with the same name and date of birth carry different identifiers. If they are one person, merge them on the Contacts page and start a correction run; if they are two, report this year with the federation sheet (Excel).")
-	}
+	// person entered as two contacts goes in twice. FinanzOnline takes one
+	// total per person and rejects the other record as held under another
+	// reference, which its protocol says; two people of one name and date of
+	// birth are both reported. The page says so when it hands out the file.
+	twice := sameDonorTwice(snapshot.Spenden)
 	// A year reported through the federation's sheet, or another way, stays
 	// with it: the tax office holds those records under the federation's
 	// references, which a file from here can neither change nor cancel, so
@@ -356,7 +356,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	}
 	digest := sha256.Sum256(body)
 	return map[string]any{"datei": string(body), "sha256": hex.EncodeToString(digest[:]), "MessageRefId": file.Spec.MessageRefID,
-		"E": count["E"], "A": count["A"], "S": count["S"], "OhneKennzeichen": len(missing)}, tx.Commit(ctx)
+		"E": count["E"], "A": count["A"], "S": count["S"], "OhneKennzeichen": len(missing), "GleicherSpender": twice}, tx.Commit(ctx)
 }
 
 // sentFileOf: the file a review run's latest transmission names, NULL when
