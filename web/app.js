@@ -1706,7 +1706,8 @@ async function openAssemblyReport(trigger) {
     // Documented accounts hold the money of the cashbook total beside them:
     // like the accounts page, the report counts it once, as that total.
     const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space));
-    const total = (key) => (accounts.some((b) => b[key] != null) ? accounts.reduce((n, b) => n + (b[key] ?? 0), 0) : null);
+    // A total is known only when every account has its figure.
+    const total = (key) => (accounts.length && accounts.every((b) => b[key] != null) ? accounts.reduce((n, b) => n + b[key], 0) : null);
     return { year, ...yearFigures(ledgerRows), events: spaces.filter((e) => !e.General), accounts, opening: total("Opening"), actual: total("Actual") };
   }));
   const money = (v) => (v == null ? "—" : eur(v));

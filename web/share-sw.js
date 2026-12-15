@@ -45,7 +45,8 @@ self.addEventListener("fetch", (event) => {
         await cache.delete("/share/pending");
         await cache.put("/share/failed", new Response("", { headers: { "X-Shared-At": String(Date.now()), "X-Reason": reason } }));
       } catch {
-        // Without any storage the app opens as it is.
+        // Without storage for the note the address carries it instead.
+        return Response.redirect("/?share=lost#Journal", 303);
       }
     }
     return Response.redirect("/#Journal", 303);

@@ -133,6 +133,8 @@ await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [period 
 // Partly accepted names what was rejected.
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", []) }, 422), /names none/);
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "OK", [refs[anna]]) }, 422), /names rejected/);
+// Only FinanzOnline's answer is read, not another document with its fields.
+await command("Protokoll", { File: protocol(first.MessageRefId, "OK").replaceAll("SonderausgabenResponse", "Invented") }, 422);
 assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422);
 // The other file of that run was not transmitted: its protocol is refused.

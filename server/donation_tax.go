@@ -361,7 +361,8 @@ func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (m
 // taxProtocol: the answer FinanzOnline gives to a file. Info is OK, TWOK
 // (some records rejected) or NOK (the file rejected).
 type taxProtocol struct {
-	Spec struct {
+	XMLName xml.Name
+	Spec    struct {
 		MessageRefID string `xml:"MessageRefId"`
 		// Uebermittlung: T for a test transmission, P for a real one.
 		Uebermittlung string `xml:"Uebermittlung"`
@@ -387,7 +388,7 @@ func namesMatch(column, param string) string {
 // current totals with those the tax office last accepted.
 func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any, error) {
 	var protocol taxProtocol
-	if len(text) > 8<<20 || xml.Unmarshal([]byte(text), &protocol) != nil || protocol.Spec.MessageRefID == "" ||
+	if len(text) > 8<<20 || xml.Unmarshal([]byte(text), &protocol) != nil || protocol.XMLName.Local != "SonderausgabenResponse" || protocol.Spec.MessageRefID == "" ||
 		!slices.Contains([]string{"OK", "TWOK", "NOK"}, protocol.Spec.Info) {
 		return nil, fail("This is not a protocol of FinanzOnline for donation data.")
 	}
@@ -480,10 +481,16 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	if protocol.Spec.Info == "NOK" {
 		after, rejected = before, -1
 	}
+	// A record may be named with several errors; it counts once.
+	counted := map[string]bool{}
 	for _, e := range protocol.Errors {
 		if protocol.Spec.Info == "NOK" {
 			break
 		}
+		if counted[e.RefNr] {
+			continue
+		}
+		counted[e.RefNr] = true
 		rejected++
 		if cents, ok := before[e.RefNr]; ok {
 			after[e.RefNr] = cents

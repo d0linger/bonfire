@@ -49,7 +49,11 @@ Eine Datei und ihr Protokoll enthalten auch die Meldungen anderer Spender. An di
 
 Nach einer Zusammenführung kann eine Buchung, etwa in einem abgeschlossenen Jahr, noch den archivierten doppelten Kontakt nennen; sein Lebenslauf-Grund beginnt mit „Zusammengeführt mit“. Die Abfragen dieses Abschnitts sind dann auch mit seiner Kennung auszuführen, und sein Kennzeichen kann von dem des behaltenen Kontakts abweichen.
 
-Prüfläufe im älteren Format `BONFIRE-Spendenpruefung/1` nennen keinen Kontakt, die erste Abfrage findet sie daher nicht. Sie halten Name und Geburtsdatum je Buchung (`Vorgang`): Ihre Einträge zu den Buchungen der Person, die die letzte Abfrage dieses Abschnitts liefert, sind von Hand herauszusuchen.
+Prüfläufe im älteren Format `BONFIRE-Spendenpruefung/1` nennen keinen Kontakt, die erste Abfrage findet sie daher nicht. Sie halten Name und Geburtsdatum je Buchung (`Vorgang`): Ihre Einträge zu den Buchungen der Person, die die letzte Abfrage dieses Abschnitts liefert (`target`), liefert:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT r.period, l FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l WHERE convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/1' AND l->>'Vorgang' IN ('<target>','<target>')"
+```
 
 BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:
 

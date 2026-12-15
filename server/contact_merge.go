@@ -72,8 +72,12 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 	lacking := false
 	if keep := r.URL.Query().Get("keep"); idPattern.MatchString(keep) {
 		// Complete as the report reads it: names, and a valid date of birth.
+		// A name of no-break spaces only is blank to the report as well.
+		named := func(field string) string {
+			return "regexp_replace(coalesce(data->'Fields'->>'" + field + "',''),'^[[:space:]\u00a0\u2000-\u200a\u3000]+','')<>''"
+		}
 		complete := func(c string) string {
-			return "(SELECT coalesce(btrim(data->'Fields'->>'given'),'')<>'' AND coalesce(btrim(data->'Fields'->>'family'),'')<>''" +
+			return "(SELECT " + named("given") + " AND " + named("family") +
 				" AND coalesce(data->'Fields'->>'birth','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" +
 				" AND pg_input_is_valid(data->'Fields'->>'birth','date') FROM directory WHERE id=" + c + ")"
 		}
@@ -82,7 +86,9 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 		movable := "EXISTS(SELECT FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year" +
 			" WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
 			" AND NOT (ev.closed OR coalesce(y.closed,false) OR " + inClosedPeriod + ")" +
-			" AND coalesce(e.data->>'Status','')<>'Anonym'"
+			" AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0" +
+			// One the duplicate's own date of birth leaves out already does not count.
+			" AND e.data->>'Date'>=coalesce((SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1),'')"
 		// A date of birth after one of them leaves it out as well.
 		later := movable + " AND e.data->>'Date'<(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$2))"
 		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND "+movable+") AND (NOT coalesce("+complete("$2")+",false) OR "+later+")", contact, keep).Scan(&lacking); err != nil {
