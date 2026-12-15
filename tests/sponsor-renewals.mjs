@@ -27,7 +27,7 @@ const claim = (Label, Amount, Data = {}) => ({
   Data: { Date: E + "-05-02", Label, Amount, ...Data },
 });
 await call("online?event=" + source.ID, {
-  Ops: [claim("Banner at the stage", 25000, { Contact: contact }), claim("Programme advert " + tag, 12000)],
+  Ops: [claim("Banner at the stage", 25000, { Contact: contact, Fields: { claimType: "invoice" } }), claim("Programme advert " + tag, 12000)],
 });
 const copied = await call("manage", { Action: "copy", Target: name, Start: L + "-06-19", End: L + "-06-20", Year: later.year.ID, CopyKinds: ["wallet"] },
   200, { "X-Bonfire-Event": source.ID });
@@ -35,9 +35,9 @@ const copied = await call("manage", { Action: "copy", Target: name, Start: L + "
 // The list is for accounts that keep the books; a cashbook has none.
 const answer = await call("events/renewals?event=" + copied);
 assert.equal(answer.event, name);
-assert.deepEqual(answer.sponsors.map((s) => [s.ContactLabel, s.Label, s.Amount]).sort(), [
-  ["", "Programme advert " + tag, 12000],
-  [sponsorName, "Banner at the stage", 25000],
+assert.deepEqual(answer.sponsors.map((s) => [s.ContactLabel, s.Label, s.Amount, s.ClaimType || ""]).sort(), [
+  ["", "Programme advert " + tag, 12000, ""],
+  [sponsorName, "Banner at the stage", 25000, "invoice"],
 ]);
 assert.deepEqual((await call("events/renewals?event=" + later.ledger.ID)).sponsors, []);
 
@@ -61,6 +61,8 @@ try {
   assert.equal(await form.locator("[name=Label]").inputValue(), "Banner at the stage");
   assert.equal(await form.locator("[name=amount]").inputValue(), "250,00");
   assert.equal(await form.locator("[name=Contact]").inputValue(), contact);
+  // The type goes along: an outgoing invoice stays one.
+  assert.equal(await form.locator("[name=field_claimType]").inputValue(), "invoice");
   await form.locator("[name=Date]").fill(L + "-05-03");
   await form.locator("button:not([type=button]):not([data-next])").click();
   await form.waitFor({ state: "detached" });

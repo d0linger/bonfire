@@ -5,6 +5,7 @@
 // (A) and donors gone as cancellations (S), each under its yearly reference.
 // Every name, date and amount here is invented.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
@@ -18,8 +19,17 @@ const [far] = await unusedYears(call, 4000, 9000, 1), day = far + "-05-04";
 const fiscal = await call("years", { Name: "Tax office exercise " + far, Starts: day, Ends: day });
 const ledger = (await call("events?year=" + fiscal.ID)).find((e) => e.General);
 const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " + far, Starts: day, Ends: day });
-// A past year, as the tax office takes; reruns on one stack add their own donors.
-const period = String(randomInt(2017, 2026));
+// A past year, as the tax office takes, that no earlier run transmitted: a
+// run stopped after its transmission would make the next file a correction.
+// Only the database knows every cashbook's transmissions.
+const project = process.env.COMPOSE_PROJECT_NAME;
+assert.match(project || "", /^bonfire-/, "COMPOSE_PROJECT_NAME names the disposable stack");
+const transmitted = execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-At", "-U", "bonfire", "-d", "bonfire",
+  "-c", "SELECT DISTINCT r.period FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report"], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
+const open = [];
+for (let y = 2017; y < new Date().getFullYear(); y++) if (!transmitted.includes(String(y))) open.push(String(y));
+assert.ok(open.length, "Every past reporting year holds a transmission already: run this suite on a fresh database.");
+const period = open[randomInt(open.length)];
 const donor = { "X-Bonfire-Event": ledger.ID, "X-Bonfire-Donor": "true" };
 const ordinary = { "X-Bonfire-Event": ledger.ID };
 const command = (Action, data = {}, status = 200, headers = donor) => call("donation-reports", { Action, Period: period, ...data }, status, headers);
@@ -51,7 +61,9 @@ const given = { [anna]: "Anna", [bert]: "Bert", [cara]: "Cara", [dora]: "Dora" }
 const line = (c, Geburtsdatum = born[c], Vorname = given[c]) => ({ Kontakt: c, VBPK: keys[c], Geburtsdatum, Vorname, Nachname: "Invented " + tag });
 await command("vbPK", { Keys: [line(anna)] }, 403, ordinary);
 await command("vbPK", { Keys: [{ ...line(anna), VBPK: "too short" }] }, 422);
-await command("vbPK", { Keys: [{ ...line(anna), VBPK: keys[anna].slice(0, 84) + "\n" + keys[anna].slice(85) }] }, 422);
+// A line break inserted into a valid identifier, every character kept: refused
+// for the break itself, not for a length that removing it would repair.
+await command("vbPK", { Keys: [{ ...line(anna), VBPK: keys[anna].slice(0, 84) + "\n" + keys[anna].slice(84) }] }, 422);
 // A result for a date of birth the contact no longer has stores nothing.
 assert.deepEqual(await command("vbPK", { Keys: [line(anna, "1970-01-03")] }), { stored: 0, changed: 1 });
 // So does one for a name the contact no longer has; spaces do not count.
@@ -249,7 +261,9 @@ try {
   assert.equal(sheet.name, "Spenden-" + period + ".xlsx");
   const rows = strFromU8(unzipSync(new Uint8Array(sheet.bytes))["xl/worksheets/sheet1.xml"]);
   assert.match(rows, /<t>Spender Geb\.Datum<\/t>/);
-  assert.ok(rows.includes("<t>Bert</t>") && rows.includes("<v>40.00</v>"));
+  // Bert's own row carries his total.
+  const bertRow = rows.match(/<row\b[^>]*>(?:(?!<\/row>).)*<t>Bert<\/t>(?:(?!<\/row>).)*<\/row>/s)?.[0] || "";
+  assert.ok(bertRow.includes("<v>40.00</v>"), bertRow);
   await tax.locator("[name=format]").selectOption("xml");
   const xml = await fetched(() => page.locator("form#taxFile button:not([type=button])").click());
   assert.match(xml.bytes.toString("utf8"), /<Zeitraum>/);

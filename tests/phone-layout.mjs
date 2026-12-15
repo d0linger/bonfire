@@ -40,7 +40,7 @@ await call("online?event=" + later.ledger.ID, {
 const pages = [
   // The event results come from their own request: their row marks the page complete.
   ["overview of the cashbook", "Übersicht", later.ledger.ID, ".trend-events li, .trend-events tr"],
-  ["cashbook journal", "Journal", later.ledger.ID, "table"],
+  ["cashbook journal", "Journal", later.ledger.ID, ".entry-list.journal table"],
   // The journal before it has no figure tiles.
   ["event overview", "Übersicht", copied, "main .kpis"],
   ["statement with last year", "Perioden", copied, "#event-statement.statement-compare"],
@@ -105,8 +105,12 @@ try {
     for (const [label, route, event, ready] of pages) {
       const where = label + " at 390 px, " + colorScheme;
       await page.goto(origin + "/#" + encodeURIComponent(route) + "/" + later.year.ID + "/" + event);
-      await page.locator(ready).first().waitFor();
-      await page.waitForTimeout(300);
+      // No request is under way and the page's own marker is drawn. Each
+      // marker belongs to its page and workspace alone, and the page before
+      // it in the list never shows it, so the old page cannot pass for it.
+      await page.waitForFunction((marker) => !document.querySelector('article[aria-busy="true"]') && !!document.querySelector(marker), ready);
+      // Two frames: the layout of what was just drawn has settled.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + ": the page is wider than the screen.");
       const spilled = await page.evaluate(() =>
         [...document.querySelectorAll("main section, main .panel, main article")]
