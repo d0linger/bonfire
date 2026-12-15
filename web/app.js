@@ -1700,8 +1700,8 @@ async function openAssemblyReport(trigger) {
     // overview=1 carries each event's result.
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year.ID));
     const ledger = spaces.find((e) => e.General);
-    const own = s.event.General && ledger?.ID === s.event.ID;
-    const ledgerRows = !ledger ? [] : own ? rows() : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }));
+    const shownHere = s.event.General && ledger?.ID === s.event.ID;
+    const ledgerRows = !ledger ? [] : shownHere ? rows() : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }));
     const balances = await api("year-balances?year=" + encodeURIComponent(year.ID));
     // Documented accounts hold the money of the cashbook total beside them:
     // like the accounts page, the report counts it once, as that total.
@@ -1888,12 +1888,12 @@ const billFields = () =>
 // The open incoming invoices an expense can pay; one it already pays stays listed.
 function billChoice() {
   const open = openBills(rows());
-  const own = edit?.Data.Fields?.bill;
-  if (!open.length && !own) return "";
+  const chosen = edit?.Data.Fields?.bill;
+  if (!open.length && !chosen) return "";
   return select("field_bill", "Pays incoming invoice (optional)", [
     ["", "None"],
     ...open.map(({ bill, open: left }) => [bill.ID, verbatim(bill.Data.Label) + " · open " + eur(left)]),
-    ...(own && !open.some(({ bill }) => bill.ID === own) ? [[own, verbatim(rows().find((r) => r.ID === own)?.Data.Label || own)]] : []),
+    ...(chosen && !open.some(({ bill }) => bill.ID === chosen) ? [[chosen, verbatim(rows().find((r) => r.ID === chosen)?.Data.Label || chosen)]] : []),
   ]);
 }
 // Choosing an incoming invoice fills in what is still open, its text,
@@ -1995,6 +1995,13 @@ async function takeSharedReceipt() {
     // Leaving the event ends its unlocked reporting data, as any other way out.
     donorAccess = false;
     await selectFiscalWorkspace(selectedYear, ledger.ID);
+  }
+  // A closed cashbook takes no new document: the receipt goes, with a word,
+  // instead of returning at every sign-in.
+  if (!writableWorkspace()) {
+    await drop();
+    notice.textContent = "A receipt was shared with BONFIRE, but this fiscal year's cashbook is closed. Select an open year and share it again.";
+    return;
   }
   // A booking opened while this waited keeps the dialog; the receipt waits on.
   if (entryDialog.open || !s || !onlineUser) return;
@@ -10518,8 +10525,12 @@ if (!saved) {
   try {
     // A pending sign-out never resumes the session, so the sign-in shows at
     // once and the sign-out is finished alongside.
-    if (signOutPending()) void finishSignOut();
-    else {
+    if (signOutPending()) {
+      // A sign-in that failed on the way kept this tab's entry: the next
+      // sign-in offers it again.
+      if (!offlineEnabled && !suspendedRecord && entryKeptOnSignOut()) suspendedRecord = storedDraft();
+      void finishSignOut();
+    } else {
       // An entry this tab had open before a reload is offered again.
       if (!offlineEnabled && !suspendedRecord) suspendedRecord = storedDraft();
       const identity = await api("workplace");

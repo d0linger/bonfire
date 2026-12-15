@@ -37,13 +37,14 @@ type donorKey struct{ Kontakt, VBPK, Geburtsdatum, Vorname, Nachname string }
 
 var vbpkShape = regexp.MustCompile(`^[A-Za-z0-9+/]{168}[A-Za-z0-9+/=]{4}$`)
 
-// validVBPK: 172 characters of canonical standard base64.
+// validVBPK: 172 characters of canonical standard base64 holding the 128
+// bytes a 1024-bit key's ciphertext has.
 func validVBPK(v string) bool {
 	if !vbpkShape.MatchString(v) {
 		return false
 	}
-	_, err := base64.StdEncoding.Strict().DecodeString(v)
-	return err == nil
+	raw, err := base64.StdEncoding.Strict().DecodeString(v)
+	return err == nil && len(raw) == 128
 }
 
 // importDonorKeys stores the identifiers of a register lookup's result on the

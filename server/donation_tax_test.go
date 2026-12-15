@@ -9,7 +9,8 @@ import (
 )
 
 // An invented identifier of the length and alphabet the tax office uses.
-func inventedKey(c byte) string { return strings.Repeat(string(c), 170) + "==" }
+// inventedKey: 128 bytes in base64, as a real identifier has.
+func inventedKey(c byte) string { return strings.Repeat(string(c), 171) + "=" }
 
 func TestTaxRecordsCompareWithWhatWasSent(t *testing.T) {
 	keys := map[string]string{"2025-00001": inventedKey('A'), "2025-00002": inventedKey('B'), "2025-00004": inventedKey('D')}
@@ -78,7 +79,8 @@ func TestTaxFileFollowsTheSchema(t *testing.T) {
 	// Line breaks inside, which a lenient decoder skips, make no identifier.
 	broken := strings.Repeat("A", 84) + "\n\n" + strings.Repeat("A", 84) + "\n\n"
 	// 'B' before the padding leaves bits set that a canonical encoding clears.
-	if !validVBPK(inventedKey('A')) || validVBPK(inventedKey('B')) || validVBPK(inventedKey('A')[1:]) || validVBPK(strings.Repeat("!", 172)) || validVBPK(broken) {
+	// 127 bytes are not a ciphertext of the register's key.
+	if !validVBPK(inventedKey('A')) || validVBPK(strings.Repeat("A", 170)+"==") || validVBPK(inventedKey('B')) || validVBPK(inventedKey('A')[1:]) || validVBPK(strings.Repeat("!", 172)) || validVBPK(broken) {
 		t.Fatal("identifier check")
 	}
 }

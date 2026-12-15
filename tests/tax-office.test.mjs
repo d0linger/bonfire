@@ -47,7 +47,7 @@ test("the register lookup asks for the donors without an identifier", () => {
 });
 
 test("the register result is read from its CSV or its ZIP", () => {
-  const key = "A".repeat(170) + "==";
+  const key = "A".repeat(171) + "=";
   const csv = "﻿KONTAKT=x\r\nVERSCHLÜSSELTEBPK=BMF+SA\r\nLAUFNR;NACHNAME;VORNAME;GEBDATUM;PLZ;REGISTER;VBPK_FÜR=BMF+SA;ZUSATZINFO\r\n" +
     "c-b;Zettl;Bea;01.01.1980;4020;ZMR;" + key + ";\r\nc-x;Broken;Line;01.01.1990;;ZMR;short;\r\n";
   const bea = { Kontakt: "c-b", VBPK: key, Geburtsdatum: "1980-01-01", Vorname: "Bea", Nachname: "Zettl" };
