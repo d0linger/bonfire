@@ -94,7 +94,9 @@ try {
   const subsidy = planned.locator("#budget table.budget").first().locator("tr").filter({ hasText: "Subsidy" });
   assert.match(await subsidy.locator("td").nth(1).innerText(), /^€\s2\.500,00$/);
   await planned.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + last.ID + "/" + ledger.ID);
-  await planned.locator("[data-budget-edit]").click();
+  // The last year has no plan yet: its own button, not the middle year's
+  // still on the page while the new one is drawn.
+  await planned.getByRole("button", { name: "Plan the year" }).click();
   await planned.getByRole("button", { name: "Fill in last year's actual figures" }).click();
   await planned.waitForFunction(() => [...document.querySelectorAll('#budget-plan [name^="Income-name-"]')].some((i) => i.value === "Subsidy" &&
     document.querySelector('#budget-plan [name="' + i.name.replace("-name-", "-amount-") + '"]').value === "2500,00"));
