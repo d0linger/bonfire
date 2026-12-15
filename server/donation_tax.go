@@ -203,8 +203,15 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// date of birth, names its contact too.
 	// An anonymous donation or one with an amount to check says nothing
 	// about the donor's identity.
+	// A contact whose other donations carry its identifier is not missing it.
+	keyed := map[string]bool{}
+	for _, line := range snapshot.Spenden {
+		if line.Person.VBPK != "" {
+			keyed[line.Kontakt] = true
+		}
+	}
 	for _, x := range snapshot.Ausgeschlossen {
-		if x.Grund == incompleteDonor && x.Kontakt != "" {
+		if x.Grund == incompleteDonor && x.Kontakt != "" && !keyed[x.Kontakt] {
 			missing[x.Kontakt] = true
 		}
 	}
@@ -239,6 +246,11 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		if line.Person.VBPK != "" {
 			contacts, vbpks = append(contacts, line.Kontakt), append(vbpks, line.Person.VBPK)
 		}
+	}
+	// The contacts stay as checked until the file is recorded: a save, an
+	// import or a merge of one of them waits, all locking in id order.
+	if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, contacts); err != nil {
+		return nil, err
 	}
 	var replaced bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM unnest($1::text[],$2::text[]) x(contact,vbpk)
@@ -360,13 +372,15 @@ type taxProtocol struct {
 // separators and runs of spaces as one space, trimmed, case ignored.
 func namesMatch(column, param string) string {
 	norm := func(x string) string {
-		return "lower(btrim(regexp_replace(coalesce(" + x + ",''),'[;[:space:]]+',' ','g')))"
+		// A no-break space, which a name may hold, reads as a space too.
+		return "lower(btrim(regexp_replace(coalesce(" + x + ",''),'[;[:space:]\u00a0]+',' ','g')))"
 	}
 	return norm(column) + "=" + norm(param)
 }
 
 // readTaxProtocol reads FinanzOnline's protocol of a file built here: the
-// records it rejected count as not sent, so the next file sends them again.
+// records it rejected count as not sent, so the next file compares the
+// current totals with those the tax office last accepted.
 func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any, error) {
 	var protocol taxProtocol
 	if len(text) > 8<<20 || xml.Unmarshal([]byte(text), &protocol) != nil || protocol.Spec.MessageRefID == "" ||
@@ -449,6 +463,10 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 		if !inFile[e.RefNr] {
 			return nil, fail("This is not a protocol of FinanzOnline for donation data.")
 		}
+	}
+	// A partly accepted file names what was rejected.
+	if protocol.Spec.Info == "TWOK" && len(protocol.Errors) == 0 {
+		return nil, fail("This protocol reports rejected records but names none. Read the complete protocol of FinanzOnline.")
 	}
 	rejected := 0
 	if protocol.Spec.Info == "NOK" {

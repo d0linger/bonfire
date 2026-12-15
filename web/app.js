@@ -1755,7 +1755,7 @@ async function fillBudget() {
   const host = article.querySelector("#budget");
   if (!host || !keepsBooks(s.role) || offlineEnabled) return;
   // Only the latest request's answer is shown; an earlier one may arrive later.
-  const year = selectedYear, event = s.event.ID, mine = ++budgetRequest;
+  const year = selectedYear, event = s.event.ID, session = s, mine = ++budgetRequest;
   let plan;
   try {
     plan = await api("years/budget?year=" + encodeURIComponent(year));
@@ -1763,7 +1763,8 @@ async function fillBudget() {
     return;
   }
   const target = article.querySelector("#budget");
-  if (!target || mine !== budgetRequest || selectedYear !== year || s?.event.ID !== event) return;
+  // An answer from before a new sign-in is not this account's.
+  if (!target || mine !== budgetRequest || s !== session || !keepsBooks(s.role) || selectedYear !== year || s?.event.ID !== event) return;
   budgetShown = plan;
   target.outerHTML = budgetPanel(plan, yearFigures(rows()));
 }
@@ -1903,6 +1904,12 @@ function fillFromBill(form) {
   // A field the previously chosen invoice filled takes the new one's value;
   // one the user typed stays.
   const filled = JSON.parse(form.dataset.billFilled || "{}"), now = {};
+  // An event's payment form has no contact field: the supplier goes with the
+  // save as a copied contact, the way a copied booking keeps its contact.
+  const hiddenContact = !form.elements.namedItem("Contact");
+  if (hiddenContact && form.dataset.billContact && form.dataset.copiedContact === form.dataset.billContact) delete form.dataset.copiedContact;
+  delete form.dataset.billContact;
+  if (hiddenContact && found?.bill.Data.Contact) form.dataset.copiedContact = form.dataset.billContact = found.bill.Data.Contact;
   if (!found) {
     // No invoice: what the last one filled in goes, what the user typed stays.
     for (const [name, value] of Object.entries(filled)) {
@@ -4185,7 +4192,8 @@ function taxOfficeTools(review, released) {
           select("format", "File", [["sheet", "Federation sheet (Excel)"], ["xml", "File for FinanzOnline (XML)"]]),
           "Download file for the tax office")
       : "") +
-    (released.length && !s.closed
+    // A protocol may arrive after the cashbook was closed; it is read even so.
+    (released.length
       ? form("taxProtocol", label("Protocol of FinanzOnline (XML)", '<input type="file" name="file" accept=".xml" required>'), "Read protocol")
       : "")
   );
@@ -4203,24 +4211,20 @@ async function taxOfficeAction(form) {
   if (form.id === "registerResult") {
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
-    let stored = 0, changed = 0;
+    let stored = 0, changed = 0, failed = true;
     try {
       for (let at = 0; at < keys.length; at += 10000) {
         const part = await donorRequest({ Action: "vbPK", Keys: keys.slice(at, at + 10000) });
         stored += part.stored;
         changed += part.changed;
       }
+      failed = false;
     } finally {
       // The contacts that received one have a new revision, also when a later
-      // batch failed; the lookup then asks only for those still without one.
-      if (stored) {
-        await sync();
-        donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
-        show();
-      }
-    }
-    if (!stored) {
-      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period });
+      // batch failed or its answer was lost; the lookup then asks only for
+      // those still without one. The batch's own error stays what is shown.
+      if (stored || failed) await sync().catch(() => {});
+      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period }).catch(() => donorReview.preview);
       show();
     }
     confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
@@ -4230,9 +4234,9 @@ async function taxOfficeAction(form) {
   if (form.id === "taxProtocol") {
     const result = await donorRequest({ Action: "Protokoll", File: await values.file.text() });
     confirmDone(result.Info === "NOK"
-      ? "FinanzOnline rejected the file: the next file sends its records again."
+      ? "FinanzOnline rejected the file. The next file compares the current totals with those it last accepted."
       : result.Abgewiesen
-        ? "Protocol read: " + result.Abgewiesen + " records were rejected and go into the next file again."
+        ? "Protocol read: " + result.Abgewiesen + " records were rejected. The next file compares the current totals with those last accepted."
         : "Protocol read: FinanzOnline accepted every record.");
     return;
   }

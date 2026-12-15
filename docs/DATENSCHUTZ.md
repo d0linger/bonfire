@@ -45,7 +45,7 @@ docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT r.period, s.status,
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT t.message_ref, t.created_at, t.protocol_at, convert_from(t.file,'UTF8') AS datei, convert_from(t.protocol,'UTF8') AS protokoll FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report JOIN donation_refs f ON f.period=r.period AND f.donor=encode(sha256(convert_to('<Kennzeichen>','UTF8')),'hex') WHERE position('<RefNr>'||f.refnr||'</RefNr>' in convert_from(t.file,'UTF8'))>0 ORDER BY t.created_at"
 ```
 
-Eine Datei und ihr Protokoll enthalten auch die Meldungen anderer Spender. An die Person gehen nur die Einträge mit ihrer Meldenummer (RefNr): aus der Datei die `Sonderausgaben`-Blöcke dieser Nummer, aus dem Protokoll die Zeilen, die sie nennen.
+Eine Datei und ihr Protokoll enthalten auch die Meldungen anderer Spender. An die Person gehen nur die Einträge mit ihrer Meldenummer (RefNr): aus der Datei die `Sonderausgaben`-Blöcke dieser Nummer, aus dem Protokoll die Zeilen, die sie nennen. Hat FinanzOnline die ganze Datei abgewiesen (`NOK`), nennt das Protokoll keine Nummer; dann geht an die Person, dass ihre Meldung mit dieser Datei abgewiesen wurde. Die Meldenummer gilt je verschlüsseltem Kennzeichen und Jahr: Wurde eine Person nach einer Korrektur neu abgefragt, kann sie in einem Jahr mehrere Nummern haben, und jede ist abzufragen.
 
 Prüfläufe im älteren Format `BONFIRE-Spendenpruefung/1` nennen keinen Kontakt, die erste Abfrage findet sie daher nicht. Sie halten Name und Geburtsdatum je Buchung (`Vorgang`): Ihre Einträge zu den Buchungen der Person, die die letzte Abfrage dieses Abschnitts liefert, sind von Hand herauszusuchen.
 

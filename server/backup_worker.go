@@ -82,9 +82,12 @@ type backupWorker struct {
 	// premigrationJob: the backup a migration waits for. A wait that ran out
 	// takes it up again instead of starting another.
 	premigrationJob string
-	service         context.Context
-	jobs            sync.WaitGroup
-	db              *pgx.ConnConfig
+	// migrating: a start's backup and migration are under way; scheduled
+	// jobs wait, so they cannot take the slot between the two.
+	migrating bool
+	service   context.Context
+	jobs      sync.WaitGroup
+	db        *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
 	toolTLS        []string
@@ -476,7 +479,7 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	if b.state.PendingSchedule != nil && (actor != "service/system" || schedule != "") {
 		return "", errors.New("A backup schedule change is awaiting audit confirmation.")
 	}
-	if schedule != "" && !b.health(schedule, backupNow()).Due {
+	if schedule != "" && (b.migrating || !b.health(schedule, backupNow()).Due) {
 		return "", nil
 	}
 	if b.active {
@@ -815,6 +818,14 @@ func migrationLogError(err error) string {
 // migrateOnce runs the migration as a job, so that no backup or restore
 // overlaps it.
 func (b *backupWorker) migrateOnce() error {
+	b.mu.Lock()
+	b.migrating = true
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.migrating = false
+		b.mu.Unlock()
+	}()
 	// An update that changes the schema of an existing database is preceded
 	// by a backup of it, as the operator guide asks; one that changes
 	// nothing, or a first start, needs none.

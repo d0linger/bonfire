@@ -130,6 +130,8 @@ await command("Protokoll", { File: protocol("0".repeat(32), "OK") }, 422);
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK", [], "T") }, 422);
 await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [period + "-99999"]) }, 422);
 // The first file was uploaded, not the one built again: its protocol counts.
+// Partly accepted names what was rejected.
+assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", []) }, 422), /names none/);
 assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK") }, 422);
 // The other file of that run was not transmitted: its protocol is refused.

@@ -147,7 +147,7 @@ func validate(o op, accounts bool) error {
 		return fail("Invalid reimbursement allocation.")
 	}
 	// The identifier the server keeps on a contact does not count.
-	if extra := len(v.Fields); extra > 35 && (extra > 36 || v.Fields["vbpk"] == "") {
+	if extra := len(v.Fields); extra > 35 && (extra > 36 || o.Kind != "contact" || v.Fields["vbpk"] == "") {
 		return fail("Too many additional fields.")
 	}
 	for k, value := range v.Fields {

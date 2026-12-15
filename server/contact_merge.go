@@ -64,17 +64,20 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 	// server tells, without naming them.
 	lacking := false
 	if keep := r.URL.Query().Get("keep"); idPattern.MatchString(keep) {
+		// Complete as the report reads it: names, and a valid date of birth.
 		complete := func(c string) string {
 			return "(SELECT coalesce(btrim(data->'Fields'->>'given'),'')<>'' AND coalesce(btrim(data->'Fields'->>'family'),'')<>''" +
-				" AND coalesce(btrim(data->'Fields'->>'birth'),'')<>'' FROM directory WHERE id=" + c + ")"
+				" AND coalesce(btrim(data->'Fields'->>'birth'),'') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" +
+				" AND pg_input_is_valid(btrim(data->'Fields'->>'birth'),'date') FROM directory WHERE id=" + c + ")"
 		}
-		// A date of birth after one of the donations leaves it out as well.
-		// Only donations that move count: a closed workspace or year keeps its own.
-		later := "EXISTS(SELECT FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year" +
+		// Only donations that move and are reported count: a closed workspace
+		// or year keeps its own, and an anonymous one is never reported.
+		movable := "EXISTS(SELECT FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year" +
 			" WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
-			" AND NOT (ev.closed OR coalesce(y.closed,false))" +
-			" AND e.data->>'Date'<(SELECT btrim(data->'Fields'->>'birth') FROM directory WHERE id=$2))"
-		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND (NOT coalesce("+complete("$2")+",false) OR "+later+")", contact, keep).Scan(&lacking); err != nil {
+			" AND NOT (ev.closed OR coalesce(y.closed,false)) AND coalesce(e.data->>'Status','')<>'Anonym'"
+		// A date of birth after one of them leaves it out as well.
+		later := movable + " AND e.data->>'Date'<(SELECT btrim(data->'Fields'->>'birth') FROM directory WHERE id=$2))"
+		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND "+movable+") AND (NOT coalesce("+complete("$2")+",false) OR "+later+")", contact, keep).Scan(&lacking); err != nil {
 			return nil, err
 		}
 	}

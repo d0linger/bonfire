@@ -130,8 +130,21 @@ export function readRegisterResult(bytes) {
   const given = header.indexOf("VORNAME"), family = header.indexOf("NACHNAME");
   if (column < 0 || born < 0 || given < 0 || family < 0) throw Error("The result holds no encrypted identifier for tax (BMF+SA).");
   const isoDay = (v) => (/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v || "") || []).slice(1).reverse().join("-");
-  return lines.slice(start + 1).filter((line) => line.trim()).map((line) => {
+  const keys = lines.slice(start + 1).filter((line) => line.trim()).map((line) => {
     const values = line.split(";").map(unquote);
     return { Kontakt: values[0], VBPK: values[column] || "", Geburtsdatum: isoDay(values[born]), Vorname: values[given] || "", Nachname: values[family] || "" };
-  }).filter((key) => key.Kontakt && key.Geburtsdatum && /^[0-9A-Za-z+/=]{172}$/.test(key.VBPK));
+  }).filter((key) => key.Kontakt && key.Geburtsdatum && key.VBPK);
+  // As the server takes them: 128 bytes in canonical base64. One bad line
+  // would refuse its whole batch, so the file is refused here, before any.
+  if (keys.some((key) => !validIdentifier(key.VBPK))) throw Error("The file holds an invalid line. Read the result file of the register lookup as it was returned.");
+  return keys;
+}
+function validIdentifier(v) {
+  if (!/^[0-9A-Za-z+/]{168}[0-9A-Za-z+/=]{4}$/.test(v)) return false;
+  try {
+    const raw = atob(v);
+    return raw.length === 128 && btoa(raw) === v;
+  } catch {
+    return false;
+  }
 }
