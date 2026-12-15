@@ -4223,7 +4223,10 @@ async function taxOfficeAction(form) {
       // The contacts that received one have a new revision, also when a later
       // batch failed or its answer was lost; the lookup then asks only for
       // those still without one. The batch's own error stays what is shown.
-      if (stored || failed) await sync().catch(() => {});
+      if (stored || failed)
+        await sync().catch(() => {
+          notice.textContent = "The identifiers were stored, but the contacts on this page could not be refreshed. Refresh the server records before editing a contact.";
+        });
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period }).catch(() => donorReview.preview);
       show();
     }
@@ -8741,7 +8744,9 @@ async function submit(f) {
       ].filter(Boolean);
       if (address.length) d.Address = address.join("\n");
     }
-    if (edit?.Data.Contact && !("Contact" in vals))
+    // An invoice chosen in a form without a contact field brings its supplier.
+    if (!("Contact" in vals) && f.dataset.billContact) d.Contact = f.dataset.billContact;
+    else if (edit?.Data.Contact && !("Contact" in vals))
       d.Contact = edit.Data.Contact;
     else if (!edit && !("Contact" in vals) && f.dataset.copiedContact) d.Contact = f.dataset.copiedContact;
     if (kind === "supply") {

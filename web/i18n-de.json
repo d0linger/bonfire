@@ -1,6 +1,7 @@
 {
   "A booking of this contact changed meanwhile. Refresh and merge again.": "Eine Buchung dieses Kontakts wurde inzwischen geändert. Aktualisieren und erneut zusammenführen.",
   "A donor reported before has no identifier now, after a change of name or date of birth. Read the register lookup for them in, then start a correction run.": "Ein bereits gemeldeter Spender hat nach einer Änderung von Name oder Geburtsdatum kein Kennzeichen mehr. Zuerst das Ergebnis der Registerabfrage für ihn einlesen, dann einen Korrekturlauf beginnen.",
+  "A donor's date of birth lies before 1900. Correct it before building the sheet.": "Das Geburtsdatum eines Spenders liegt vor 1900. Vor dem Erstellen der Tabelle korrigieren.",
   "A donor's identifier changed after this review run was approved. Start a correction run and approve its export.": "Das Kennzeichen eines Spenders hat sich nach der Freigabe dieses Prüflaufs geändert. Einen Korrekturlauf starten und seinen Export freigeben.",
   "A donor's yearly total exceeds what the file can carry.": "Eine Jahressumme übersteigt, was die Datei fassen kann.",
   "A receipt was shared with BONFIRE, but this account cannot record supporting documents.": "Ein Beleg wurde mit BONFIRE geteilt, aber dieses Konto kann keine Belege erfassen.",
@@ -112,6 +113,7 @@
   "The file holds an invalid line. Read the result file of the register lookup as it was returned.": "Die Datei enthält eine ungültige Zeile. Die Ergebnisdatei der Registerabfrage so einlesen, wie sie geliefert wurde.",
   "The file names no identifier.": "Die Datei enthält kein Kennzeichen.",
   "The file takes at most 10,000 donors.": "Die Datei fasst höchstens 10.000 Spenderinnen und Spender.",
+  "The identifiers were stored, but the contacts on this page could not be refreshed. Refresh the server records before editing a contact.": "Die Kennzeichen wurden gespeichert, aber die Kontakte auf dieser Seite konnten nicht aktualisiert werden. Vor dem Bearbeiten eines Kontakts die Serverdaten aktualisieren.",
   "The incoming invoice is no longer available.": "Die Eingangsrechnung ist nicht mehr verfügbar.",
   "The payment is larger than what is still open on the incoming invoice.": "Die Zahlung ist höher als der noch offene Betrag der Eingangsrechnung.",
   "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.": "Das PDF ist gespeichert. Der Kontakt hat keine E-Mail-Adresse: bitte den Empfänger in der geöffneten E-Mail eintragen.",
@@ -138,6 +140,7 @@
   "This is not a result file of the register lookup.": "Das ist keine Ergebnisdatei der Registerabfrage.",
   "This is the protocol of a test transmission; it changes nothing the tax office holds.": "Das ist das Protokoll einer Testübermittlung; es ändert nichts an den Daten beim Finanzamt.",
   "This looks like a booking already recorded: “{}” on {} with the same amount. Check it, or save again to record this one too.": "Das sieht aus wie eine bereits erfasste Buchung: „{}“ am {} mit demselben Betrag. Bitte prüfen, oder erneut speichern, um auch diese zu erfassen.",
+  "This protocol reports every record accepted but names rejected ones. Read the complete protocol of FinanzOnline.": "Dieses Protokoll meldet alle Datensätze als angenommen, nennt aber abgewiesene. Das vollständige Protokoll von FinanzOnline einlesen.",
   "This protocol reports rejected records but names none. Read the complete protocol of FinanzOnline.": "Dieses Protokoll meldet abgewiesene Datensätze, nennt aber keinen. Das vollständige Protokoll von FinanzOnline einlesen.",
   "This review run predates the identifiers. Start a correction run.": "Dieser Prüflauf stammt aus der Zeit vor den Kennzeichen. Einen Korrekturlauf starten.",
   "This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.": "Dieser Tab hatte vor dem Neuladen der Seite einen Eintrag offen. Fortsetzen, um den Server zu prüfen und den Entwurf durchzusehen.",

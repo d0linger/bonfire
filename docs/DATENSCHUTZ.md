@@ -47,6 +47,8 @@ docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT t.message_ref, t.cr
 
 Eine Datei und ihr Protokoll enthalten auch die Meldungen anderer Spender. An die Person gehen nur die Einträge mit ihrer Meldenummer (RefNr): aus der Datei die `Sonderausgaben`-Blöcke dieser Nummer, aus dem Protokoll die Zeilen, die sie nennen. Hat FinanzOnline die ganze Datei abgewiesen (`NOK`), nennt das Protokoll keine Nummer; dann geht an die Person, dass ihre Meldung mit dieser Datei abgewiesen wurde. Die Meldenummer gilt je verschlüsseltem Kennzeichen und Jahr: Wurde eine Person nach einer Korrektur neu abgefragt, kann sie in einem Jahr mehrere Nummern haben, und jede ist abzufragen.
 
+Nach einer Zusammenführung kann eine Buchung, etwa in einem abgeschlossenen Jahr, noch den archivierten doppelten Kontakt nennen; sein Lebenslauf-Grund beginnt mit „Zusammengeführt mit“. Die Abfragen dieses Abschnitts sind dann auch mit seiner Kennung auszuführen, und sein Kennzeichen kann von dem des behaltenen Kontakts abweichen.
+
 Prüfläufe im älteren Format `BONFIRE-Spendenpruefung/1` nennen keinen Kontakt, die erste Abfrage findet sie daher nicht. Sie halten Name und Geburtsdatum je Buchung (`Vorgang`): Ihre Einträge zu den Buchungen der Person, die die letzte Abfrage dieses Abschnitts liefert, sind von Hand herauszusuchen.
 
 BONFIRE zeigt nur die aktuelle Fassung des Kontakts; frühere Fassungen, etwa eine alte Adresse, liefert auf dem Host:

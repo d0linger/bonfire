@@ -56,6 +56,8 @@ test("the register result is read from its CSV or its ZIP", () => {
   assert.deepEqual(readRegisterResult(zip), [bea]);
   // 172 characters without padding are 129 bytes: the whole file is refused.
   assert.throws(() => readRegisterResult(strToU8(csv.replace(key, "A".repeat(172)))), /invalid line/);
+  // An answered line whose date cannot be read is not dropped silently.
+  assert.throws(() => readRegisterResult(strToU8(csv.replace("01.01.1980", "1.01.1980"))), /invalid line/);
   assert.throws(() => readRegisterResult(strToU8("LAUFNR;NACHNAME\r\n1;x\r\n")), /BMF\+SA/);
   assert.throws(() => readRegisterResult(strToU8("no lookup")), /not a result file/);
 });

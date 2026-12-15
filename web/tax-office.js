@@ -34,6 +34,8 @@ export function donorTotals(lines) {
 /** @param {string} day */
 export const excelDay = (day) => {
   const [y, m, d] = day.split("-").map(Number);
+  // Excel counts from 1900; Date.UTC would read a two-digit year as 19xx.
+  if (y < 1900) throw Error("A donor's date of birth lies before 1900. Correct it before building the sheet.");
   const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
   return day < "1900-03-01" ? days - 1 : days;
 };
@@ -115,8 +117,13 @@ export function registerLookup(lines, sender) {
 /** @param {Uint8Array} bytes @returns {{ Kontakt: string, VBPK: string, Geburtsdatum: string, Vorname: string, Nachname: string }[]} */
 export function readRegisterResult(bytes) {
   let text;
+  // A result for 10,000 donors is a few MB; far larger files are not one.
+  if (bytes.length > 64 << 20) throw Error("This is not a result file of the register lookup.");
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    const files = unzipSync(bytes, { filter: (file) => /_VERSCHL_BPK\.csv$/i.test(file.name) });
+    let taken = false;
+    const files = unzipSync(bytes, {
+      filter: (file) => !taken && /_VERSCHL_BPK\.csv$/i.test(file.name) && file.originalSize <= 64 << 20 && (taken = true),
+    });
     const [name] = Object.keys(files);
     if (!name) throw Error("The ZIP file holds no file of encrypted identifiers.");
     text = strFromU8(files[name]);
@@ -133,10 +140,11 @@ export function readRegisterResult(bytes) {
   const keys = lines.slice(start + 1).filter((line) => line.trim()).map((line) => {
     const values = line.split(";").map(unquote);
     return { Kontakt: values[0], VBPK: values[column] || "", Geburtsdatum: isoDay(values[born]), Vorname: values[given] || "", Nachname: values[family] || "" };
-  }).filter((key) => key.Kontakt && key.Geburtsdatum && key.VBPK);
-  // As the server takes them: 128 bytes in canonical base64. One bad line
-  // would refuse its whole batch, so the file is refused here, before any.
-  if (keys.some((key) => !validIdentifier(key.VBPK))) throw Error("The file holds an invalid line. Read the result file of the register lookup as it was returned.");
+  }).filter((key) => key.VBPK);
+  // As the server takes them: a contact, a date of birth and 128 bytes in
+  // canonical base64. One bad line would refuse its whole batch, so the file
+  // is refused here, before any. Lines the register did not answer are left out.
+  if (keys.some((key) => !key.Kontakt || !key.Geburtsdatum || !validIdentifier(key.VBPK))) throw Error("The file holds an invalid line. Read the result file of the register lookup as it was returned.");
   return keys;
 }
 function validIdentifier(v) {

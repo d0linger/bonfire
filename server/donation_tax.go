@@ -182,10 +182,13 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// own year, or the one the bookkeeper gave it for a payment booked later.
 	// A donation without an identifier waits for the register lookup and is
 	// counted.
-	byKey, missing := map[string]int64{}, map[string]bool{}
+	// The donations without an identifier are kept too: a merge may have
+	// moved one from the contact an earlier run reported it for.
+	byKey, missing, waitingGifts := map[string]int64{}, map[string]bool{}, []string{}
 	for _, line := range snapshot.Spenden {
 		if line.Person.VBPK == "" {
 			missing[line.Kontakt] = true
+			waitingGifts = append(waitingGifts, line.Vorgang)
 			continue
 		}
 		byKey[line.Person.VBPK] += line.BetragCent
@@ -213,6 +216,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	for _, x := range snapshot.Ausgeschlossen {
 		if x.Grund == incompleteDonor && x.Kontakt != "" && !keyed[x.Kontakt] {
 			missing[x.Kontakt] = true
+			waitingGifts = append(waitingGifts, x.Vorgang)
 		}
 	}
 	// Only a total the tax office holds now can be lost: a donor whose
@@ -228,10 +232,10 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l
 			WHERE r.period=$1 AND r.id<>$2::uuid AND EXISTS(SELECT FROM donation_transmissions t WHERE t.report=r.id)
 			AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt')
-			AND coalesce(l->'Person'->>'VBPK','')<>'' AND l->>'Kontakt'=ANY($3)
+			AND coalesce(l->'Person'->>'VBPK','')<>'' AND (l->>'Kontakt'=ANY($3) OR l->>'Vorgang'=ANY($5))
 			AND EXISTS(SELECT FROM donation_refs f WHERE f.period=$1 AND f.refnr=ANY($4)
 				AND f.donor=encode(sha256(convert_to(l->'Person'->>'VBPK','UTF8')),'hex')))`,
-			q.Period, q.Report, slices.Collect(maps.Keys(missing)), accepted).Scan(&waiting)
+			q.Period, q.Report, slices.Collect(maps.Keys(missing)), accepted, waitingGifts).Scan(&waiting)
 		if err != nil {
 			return nil, err
 		}
@@ -373,7 +377,7 @@ type taxProtocol struct {
 func namesMatch(column, param string) string {
 	norm := func(x string) string {
 		// A no-break space, which a name may hold, reads as a space too.
-		return "lower(btrim(regexp_replace(coalesce(" + x + ",''),'[;[:space:]\u00a0]+',' ','g')))"
+		return "lower(btrim(regexp_replace(coalesce(" + x + ",''),'[;[:space:]\u00a0\ufeff]+',' ','g')))"
 	}
 	return norm(column) + "=" + norm(param)
 }
@@ -463,6 +467,10 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 		if !inFile[e.RefNr] {
 			return nil, fail("This is not a protocol of FinanzOnline for donation data.")
 		}
+	}
+	// A fully accepted file names nothing rejected.
+	if protocol.Spec.Info == "OK" && len(protocol.Errors) > 0 {
+		return nil, fail("This protocol reports every record accepted but names rejected ones. Read the complete protocol of FinanzOnline.")
 	}
 	// A partly accepted file names what was rejected.
 	if protocol.Spec.Info == "TWOK" && len(protocol.Errors) == 0 {

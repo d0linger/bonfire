@@ -22,6 +22,12 @@ type contactUse struct {
 // each booking through the usual save, so a closed period, a closed fiscal
 // year or an issued original refuses it there, and that booking stays with
 // the archived duplicate.
+
+// inClosedPeriod: a booking e of workspace ev dated in an accounting period
+// that is closed, which protectedPeriod keeps as it is.
+const inClosedPeriod = `EXISTS(SELECT FROM period_closures p WHERE p.reopened_at IS NULL AND (p.fiscal_year IS NULL OR p.fiscal_year=ev.fiscal_year)
+	AND CASE WHEN e.data->>'Date' ~ '^\d{4}-\d{2}-\d{2}$' THEN (e.data->>'Date')::date END BETWEEN p.starts AND p.ends)`
+
 func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	_, role, err := a.auth(ctx, r)
 	if err != nil {
@@ -47,7 +53,8 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 		return nil, problem{http.StatusNotFound, "This contact is no longer available."}
 	}
 	rows, err := tx.Query(ctx, `SELECT e.event::text,ev.name,coalesce(y.name,''),e.id,e.kind,e.revision,
-			ev.closed OR coalesce(y.closed,false),e.data
+			-- A booking in a closed accounting period stays as well, as protectedPeriod decides.
+			ev.closed OR coalesce(y.closed,false) OR `+inClosedPeriod+`,e.data
 		FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year
 		WHERE e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)
 			AND e.kind NOT IN ('original','attachment','attachment-file')
@@ -67,16 +74,17 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 		// Complete as the report reads it: names, and a valid date of birth.
 		complete := func(c string) string {
 			return "(SELECT coalesce(btrim(data->'Fields'->>'given'),'')<>'' AND coalesce(btrim(data->'Fields'->>'family'),'')<>''" +
-				" AND coalesce(btrim(data->'Fields'->>'birth'),'') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" +
-				" AND pg_input_is_valid(btrim(data->'Fields'->>'birth'),'date') FROM directory WHERE id=" + c + ")"
+				" AND coalesce(data->'Fields'->>'birth','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" +
+				" AND pg_input_is_valid(data->'Fields'->>'birth','date') FROM directory WHERE id=" + c + ")"
 		}
 		// Only donations that move and are reported count: a closed workspace
 		// or year keeps its own, and an anonymous one is never reported.
 		movable := "EXISTS(SELECT FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year" +
 			" WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
-			" AND NOT (ev.closed OR coalesce(y.closed,false)) AND coalesce(e.data->>'Status','')<>'Anonym'"
+			" AND NOT (ev.closed OR coalesce(y.closed,false) OR " + inClosedPeriod + ")" +
+			" AND coalesce(e.data->>'Status','')<>'Anonym'"
 		// A date of birth after one of them leaves it out as well.
-		later := movable + " AND e.data->>'Date'<(SELECT btrim(data->'Fields'->>'birth') FROM directory WHERE id=$2))"
+		later := movable + " AND e.data->>'Date'<(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$2))"
 		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND "+movable+") AND (NOT coalesce("+complete("$2")+",false) OR "+later+")", contact, keep).Scan(&lacking); err != nil {
 			return nil, err
 		}
