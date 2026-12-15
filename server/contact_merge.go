@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -125,6 +126,8 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	var in struct {
 		From, To, Reason string
 		Seen             []seenUse
+		// Begin records the merge before the browser moves any booking.
+		Begin bool
 	}
 	if err := read(r, &in); err != nil {
 		return nil, err
@@ -164,6 +167,34 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	if open != 2 {
 		return nil, problem{http.StatusConflict, "This contact is no longer available."}
 	}
+	// A merge that began keeps its contact while that one is in use: some
+	// bookings name it already.
+	var begun, begunLabel string
+	var recorded []seenUse
+	err = tx.QueryRow(ctx, `SELECT m.kept,coalesce(k.data->>'Label',''),m.bookings FROM contact_merges m
+		JOIN directory k ON k.id=m.kept AND NOT coalesce((k.data->>'Retired')::boolean,false) WHERE m.duplicate=$1 FOR UPDATE OF m`, in.From).Scan(&begun, &begunLabel, &recorded)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if begun != "" && begun != in.To {
+		return nil, problem{http.StatusConflict, "Finish the merge into " + begunLabel + " that began, then merge again if needed."}
+	}
+	// The bookings this merge saw, in every attempt of it.
+	moving := map[[2]string]bool{}
+	for _, u := range append(recorded, in.Seen...) {
+		moving[[2]string{u.Event, u.ID}] = true
+	}
+	pairs := make([]seenUse, 0, len(moving))
+	for pair := range moving {
+		pairs = append(pairs, seenUse{Event: pair[0], ID: pair[1]})
+	}
+	if in.Begin {
+		if _, err = tx.Exec(ctx, `INSERT INTO contact_merges(duplicate,kept,bookings) VALUES($1,$2,$3)
+			ON CONFLICT (duplicate) DO UPDATE SET kept=EXCLUDED.kept,bookings=EXCLUDED.bookings`, in.From, in.To, pairs); err != nil {
+			return nil, err
+		}
+		return map[string]any{"begun": true}, tx.Commit(ctx)
+	}
 	seen := map[[2]string]int64{}
 	for _, u := range in.Seen {
 		seen[[2]string{u.Event, u.ID}] = u.Revision
@@ -182,13 +213,15 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 			return nil, problem{http.StatusConflict, "A booking of this contact changed meanwhile. Refresh and merge again."}
 		}
 	}
-	// Donations this merge moved are reported only while the contact kept
-	// holds the donor's details; a change of them meanwhile stops it here.
+	// Donations this merge moved, the bookings it saw that name the contact
+	// kept now, are reported only while that contact holds the donor's
+	// details and was born before each of them; a change meanwhile stops it.
 	var lost bool
-	if err = tx.QueryRow(ctx, `SELECT NOT `+donorDetailsComplete("$1")+` AND EXISTS(SELECT FROM entries e
-		WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND e.data->>'Note'=$2
-		AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0)`,
-		in.To, in.Reason).Scan(&lost); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries e JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text) ON m."Event"=e.event::text AND m."ID"=e.id::text
+		WHERE e.kind='donation' AND e.data->>'Contact'=$1
+		AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0
+		AND (NOT `+donorDetailsComplete("$1")+` OR e.data->>'Date'<(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1)))`,
+		in.To, pairs).Scan(&lost); err != nil {
 		return nil, err
 	}
 	if lost {
@@ -208,6 +241,9 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", name, "Kontakt zusammengeführt", in.From); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM contact_merges WHERE duplicate=$1", in.From); err != nil {
 		return nil, err
 	}
 	return map[string]any{"moved": moved, "kept": len(left)}, tx.Commit(ctx)

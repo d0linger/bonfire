@@ -57,6 +57,9 @@ try {
   await dialog.waitFor({ state: "detached" });
   await row.getByRole("button", { name: "Merge" }).click();
   assert.equal(await dialog.getByLabel("Contact to keep").inputValue(), keep);
+  // After a reload too: the server holds the merge that began.
+  await page.reload();
+  await row.getByRole("button", { name: "Merge" }).click();
   await dialog.getByLabel("Contact to keep").selectOption(third);
   await dialog.getByLabel("Reason").fill("Entered twice");
   await dialog.getByRole("button", { name: "Merge contact" }).click();

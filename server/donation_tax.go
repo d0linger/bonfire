@@ -205,7 +205,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// person entered as two contacts would be reported twice. The tax office
 	// takes one total per donor: such contacts are merged first.
 	if twice := sameDonorTwice(snapshot.Spenden); twice {
-		return nil, fail("Two contacts hold the same donor, by name and date of birth, with different identifiers. Merge them on the Contacts page, then start a correction run.")
+		return nil, fail("Two contacts with the same name and date of birth carry different identifiers. If they are one person, merge them on the Contacts page and start a correction run; if they are two, report this year with the federation sheet (Excel).")
 	}
 	// A year reported through the federation's sheet, or another way, stays
 	// with it: the tax office holds those records under the federation's
@@ -405,9 +405,14 @@ type taxProtocol struct {
 		Info          string `xml:"Info"`
 	} `xml:"MessageSpec"`
 	Errors []struct {
-		RefNr string `xml:"RefNr"`
+		RefNr string   `xml:"RefNr"`
+		Codes []string `xml:"Error>Code"`
 	} `xml:"SonderausgabenError"`
 }
+
+// alreadyHeld: FinanzOnline's code for a first transmission of data it holds
+// already, as from another upload of the same records.
+const alreadyHeld = "ERR-U-008"
 
 // taxPeriodAllowed: FinanzOnline takes the donations of a past calendar
 // year from 2017 on, the year in which the reporting began.
@@ -525,6 +530,14 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	for _, e := range protocol.Errors {
 		if !inFile[e.RefNr] {
 			return nil, fail("This is not a protocol of FinanzOnline for donation data.")
+		}
+	}
+	// Records rejected as held already came with another upload of them: the
+	// file to record is the one FinanzOnline accepted, and its protocol tells
+	// what the tax office holds. This one is not read, so that stays possible.
+	for _, e := range protocol.Errors {
+		if slices.Contains(e.Codes, alreadyHeld) {
+			return nil, fail("FinanzOnline holds records of this file from another upload already. Record the transmission with the file it accepted, then read that file's protocol.")
 		}
 	}
 	// A fully accepted file names nothing rejected.

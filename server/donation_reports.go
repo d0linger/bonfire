@@ -271,7 +271,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	// A closed cashbook still records what happened to a file it released:
 	// its transmission and the tax office's confirmation change no data.
 	if d.Closed && q.Action != "Datei" && q.Action != "FinanzOnline" && q.Action != "Übermittelt" && q.Action != "Bestätigt" {
-		return nil, problem{409, "This workspace is closed."}
+		return nil, problem{409, "This cashbook is closed. Review the donations in an open general cashbook, or reopen this one."}
 	}
 	var raw []byte
 	var digest, status string
@@ -383,6 +383,20 @@ func checkTransmittedFile(ctx context.Context, tx pgx.Tx, q donationCommand, sta
 		if read {
 			return fail("FinanzOnline's protocol of this run has been read already; its transmission stays as recorded.")
 		}
+	}
+	// A year goes to the tax office one way: through the federation's sheet
+	// or with files from here, whose references only files from here change.
+	var other bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r WHERE r.period=$1 AND r.id<>$2
+		AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt')
+		AND (`+sentFileOf("r.id")+` IS NULL)=($3<>''))`, q.Period, q.Report, q.MessageRef).Scan(&other); err != nil {
+		return err
+	}
+	if other && q.MessageRef != "" {
+		return fail("This year was reported with the federation sheet. Correct it with the federation sheet (Excel) too.")
+	}
+	if other {
+		return fail("This year was reported to FinanzOnline with a file from here. Record the transmission with the file uploaded.")
 	}
 	if q.MessageRef == "" {
 		return nil

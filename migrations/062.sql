@@ -112,6 +112,17 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
         'Zweiter Faktor und Recoverycodes zurückgesetzt','Startpasswort geändert','Zugriff zugewiesen','Zugriff entzogen',
         'Zugriffsende erreicht'))
 $$;
+-- A contact merge under way: the contact kept and the bookings the browser
+-- saw, until the server ends the merge. It keeps that destination across a
+-- reload, and the end of the merge knows which donations it moved.
+CREATE TABLE contact_merges (
+    duplicate text PRIMARY KEY,
+    kept text NOT NULL,
+    bookings jsonb NOT NULL DEFAULT '[]',
+    started_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON contact_merges
+ FOR EACH ROW EXECUTE FUNCTION capture_audit_change('duplicate');
 CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON donation_refs
  FOR EACH ROW EXECUTE FUNCTION capture_audit_change('period','refnr');
 CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON donation_transmissions

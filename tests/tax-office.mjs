@@ -25,11 +25,13 @@ const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " +
 const project = process.env.COMPOSE_PROJECT_NAME;
 assert.match(project || "", /^bonfire-/, "COMPOSE_PROJECT_NAME names the disposable stack");
 const transmitted = execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-At", "-U", "bonfire", "-d", "bonfire",
-  "-c", "SELECT DISTINCT r.period FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report"], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
+  "-c", "SELECT DISTINCT r.period FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.status='Übermittelt'"], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
 const open = [];
 for (let y = 2017; y < new Date().getFullYear(); y++) if (!transmitted.includes(String(y))) open.push(String(y));
-assert.ok(open.length, "Every past reporting year holds a transmission already: run this suite on a fresh database.");
-const period = open[randomInt(open.length)];
+assert.ok(open.length >= 2, "Every past reporting year holds a transmission already: run this suite on a fresh database.");
+const period = open.splice(randomInt(open.length), 1)[0];
+// A second year, which goes through the federation's sheet.
+const federal = open[randomInt(open.length)];
 const donor = { "X-Bonfire-Event": ledger.ID, "X-Bonfire-Donor": "true" };
 const ordinary = { "X-Bonfire-Event": ledger.ID };
 const command = (Action, data = {}, status = 200, headers = donor) => call("donation-reports", { Action, Period: period, ...data }, status, headers);
@@ -123,11 +125,11 @@ assert.equal(byKey(records(again.datei), bert).ref, refs[bert]);
 await run.step("Übermittelt", { MessageRef: "0".repeat(32) }, 422);
 await run.step("Übermittelt", { MessageRef: again.MessageRefId });
 // FinanzOnline's protocol names the file uploaded; its rejections are sent again.
-const protocol = (ref, info, refs = [], mode = "P") =>
+const protocol = (ref, info, refs = [], mode = "P", code = "1") =>
   '<?xml version="1.0" encoding="UTF-8"?><SonderausgabenResponse xmlns="https://finanzonline.bmf.gv.at/fon/ws/uebermittlungSonderausgaben">' +
   "<MessageSpec><MessageRefId>" + ref + "</MessageRefId><EinbringungsTimestamp>2026-02-01T10:00:00</EinbringungsTimestamp><Art>UEB_SA</Art>" +
   "<Uebermittlung>" + mode + "</Uebermittlung><Info>" + info + "</Info></MessageSpec>" +
-  refs.map((r) => "<SonderausgabenError><RefNr>" + r + "</RefNr><Error><Code>1</Code><Text>Invented</Text></Error></SonderausgabenError>").join("") +
+  refs.map((r) => "<SonderausgabenError><RefNr>" + r + "</RefNr><Error><Code>" + code + "</Code><Text>Invented</Text></Error></SonderausgabenError>").join("") +
   "</SonderausgabenResponse>";
 // The first file was uploaded, not the one named: its protocol is refused
 // until the transmission names it, which it can while no protocol of the
@@ -147,6 +149,9 @@ assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TW
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "OK", [refs[anna]]) }, 422), /names rejected/);
 // Only FinanzOnline's answer is read, not another document with its fields.
 await command("Protokoll", { File: protocol(first.MessageRefId, "OK").replaceAll("SonderausgabenResponse", "Invented") }, 422);
+// Records rejected as held already came with another upload: the protocol is
+// not read, so the transmission can still name the file accepted.
+assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]], "P", "ERR-U-008") }, 422), /another upload/);
 // A protocol is read in the workspace whose run built the file.
 assert.match(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }, 422, { ...donor, "X-Bonfire-Event": event.ID }), /No file built here/);
 assert.deepEqual(await command("Protokoll", { File: protocol(first.MessageRefId, "TWOK", [refs[anna]]) }), { Info: "TWOK", Abgewiesen: 1 });
@@ -326,10 +331,23 @@ await send(other.ID, op("donation", gifts[0].target, { Label: "Gift " + tag, Amo
 const reused = await review();
 const reusedFile = await command("FinanzOnline", { Report: reused.report });
 assert.ok(!records(reusedFile.datei).some((r) => r.ref === refs[anna] && r.type === "S"));
+// A year reported with files from here is not recorded as sent through the
+// federation's sheet as well.
+assert.match(await reused.step("Übermittelt", {}, 422), /with a file from here/);
 // A year reported with the federation sheet stays with it: a file from here
-// would report every donor a second time.
-await reused.step("Übermittelt");
-await reused.step("Korrektur");
-const later = await review();
-assert.match(await command("FinanzOnline", { Report: later.report }, 422), /federation sheet/);
+// would report every donor a second time, and no transmission with one is
+// recorded.
+const viaSheet = async () => {
+  const report = randomUUID(), now = await command("Vorschau", { Period: federal });
+  const step = (Action, extra = {}, status = 200) => command(Action, { Period: federal, Report: report, Request: randomUUID(), Reason: "Invented review note", Digest: now.sha256, ...extra }, status);
+  await step("Geprüft");
+  await step("Exportiert");
+  return step;
+};
+const sheetRun = await viaSheet();
+await sheetRun("Übermittelt");
+await sheetRun("Korrektur");
+const afterSheet = await viaSheet();
+assert.match(await afterSheet("FinanzOnline", {}, 422), /federation sheet/);
+assert.match(await afterSheet("Übermittelt", { MessageRef: "0".repeat(32) }, 422), /federation sheet/);
 console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");

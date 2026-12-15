@@ -1680,9 +1680,6 @@ function openContactMerge(b) {
       const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
-      // Some bookings name the contact chosen first already: the merge ends there.
-      const target = others.find((r) => r.ID === mergeTargets.get(duplicate.ID));
-      if (target && target.ID !== keep.ID) throw Error("Finish the merge into " + verbatim(target.Data.Label) + " that began, then merge again if needed.");
       // A save of an earlier attempt whose answer was lost is checked first,
       // so the bookings listed next are the ones still to move.
       for (const [event, operation] of mergeAttempts) {
@@ -1697,7 +1694,13 @@ function openContactMerge(b) {
       if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
       let moved = 0, kept = 0;
-      if (bookings.some((u) => !u.Closed)) mergeTargets.set(duplicate.ID, keep.ID);
+      const seen = bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+      // The server records the merge first: it keeps its contact across a
+      // reload, and refuses another one while some bookings name the first.
+      if (bookings.some((u) => !u.Closed)) {
+        await api("contacts/merge", { From: duplicate.ID, To: keep.ID, Reason: reason, Seen: seen, Begin: true });
+        mergeTargets.set(duplicate.ID, keep.ID);
+      }
       for (const use of bookings) {
         if (use.Closed) {
           kept++;
@@ -1724,7 +1727,7 @@ function openContactMerge(b) {
         From: duplicate.ID,
         To: keep.ID,
         Reason: reason,
-        Seen: bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision })),
+        Seen: seen,
       });
       mergeTargets.delete(duplicate.ID);
       await sync();
