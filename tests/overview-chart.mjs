@@ -129,6 +129,14 @@ try {
 
   const phone = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
   await check(phone.page, "390 dark");
+  // Without a pointer that hovers, a tap shows a month's figures and a
+  // second tap hides them again.
+  assert.equal(await phone.page.evaluate(() => matchMedia("(hover: hover)").matches), false);
+  const tapped = phone.page.locator(".trend-months > li").nth(5);
+  await tapped.tap();
+  await tapped.locator(".trend-tip").waitFor();
+  await tapped.tap();
+  await tapped.locator(".trend-tip").waitFor({ state: "hidden" });
   await checkQuiet(phone.page, "390 dark, no cashbook bookings");
   await phone.context.close();
   assert.deepEqual(errors, []);

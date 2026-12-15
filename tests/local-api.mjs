@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { disposableURL, testPassword } from "./test-password.mjs";
 import assert from "node:assert/strict";
 const pass =
@@ -19,6 +20,20 @@ async function api(path, token, body, status = 200) {
 }
 
 export { api, admin, auth, basic };
+
+// The Compose project of the disposable stack BONFIRE_URL points at, for a
+// test that also writes into its database: the project's app must publish
+// that very port, so no other stack's database is written.
+export function disposableProject() {
+  const project = process.env.COMPOSE_PROJECT_NAME;
+  assert.match(project || "", /^bonfire-/, "Set COMPOSE_PROJECT_NAME to the disposable stack's Compose project.");
+  const published = execFileSync("docker", ["ps", "--filter", "label=com.docker.compose.project=" + project,
+    "--filter", "label=com.docker.compose.service=app", "--format", "{{.Ports}}"], { encoding: "utf8" });
+  const url = new URL(base);
+  assert.ok(published.split(/[\s,]+/).some((p) => p.startsWith(url.hostname + ":" + url.port + "->")),
+    "COMPOSE_PROJECT_NAME (" + project + ") does not serve BONFIRE_URL (" + base + ").");
+  return project;
+}
 
 export async function onlineClient(authorization = admin) {
   const login = await fetch(base + "/api/login", { method: "POST", headers: { Authorization: authorization } });

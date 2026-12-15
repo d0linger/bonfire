@@ -5,16 +5,15 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { onlineClient, unusedYears } from "./local-api.mjs";
+import { disposableProject, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
 // The legacy cashbook below is written into the database of the disposable
-// stack, which COMPOSE_PROJECT_NAME names (docs/testing.md); checked before
-// any fixture is made.
-const project = process.env.COMPOSE_PROJECT_NAME;
-assert.match(project || "", /^bonfire-/, "Set COMPOSE_PROJECT_NAME to the disposable stack's Compose project.");
+// stack, which COMPOSE_PROJECT_NAME names (docs/testing.md); checked against
+// BONFIRE_URL before any fixture is made.
+const project = disposableProject();
 const found = await unusedYears(call, 7000, 8000, 3);
 const made = [];
 for (const [i, y] of found.entries()) {

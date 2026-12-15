@@ -356,6 +356,21 @@ export function openBills(rows) {
 }
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
+// The email address an issued original may be sent to: the contact's, only
+// while it still carries the name and postal address the original records.
+// An original that does not record both, or a contact renamed or moved
+// since, gets none.
+/**
+ * @param {{ archivedRecipient?: string, address?: string | null }} item
+ * @param {{ Data: Record<string, any> } | undefined} contact
+ * @returns {{ address: string, unrecorded: boolean, changed: boolean }}
+ */
+export function mailRecipient(item, contact) {
+  const unrecorded = !item.archivedRecipient || item.address == null;
+  const changed = !!contact && (unrecorded || sameWords(contact.Data.Label) !== sameWords(item.archivedRecipient) ||
+    sameWords(contact.Data.Address) !== sameWords(item.address));
+  return { address: changed ? "" : String(contact?.Data.Fields?.email || "").trim(), unrecorded, changed };
+}
 // Bookings that look like the one about to be saved: the same kind and
 // amount within three days, with the same description or the same contact.
 // Entering a pile of receipts makes the same one twice easy to type.

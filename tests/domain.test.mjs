@@ -460,3 +460,19 @@ test("renewals pair each receivable with one sponsor, the same text first", () =
   const tent = { Contact: "acme", Label: "Tent" };
   assert.deepEqual([...renewedSponsors([acme, tent], [claim("t", "Tent", "acme")])], [tent]);
 });
+
+test("an issued original suggests an email only while its recorded recipient matches", async () => {
+  const { mailRecipient } = await import("../web/domain.js");
+  const contact = { Data: { Label: "Muster GmbH", Address: "Übungsplatz 3\n1111 Probeort", Fields: { email: "office@example.invalid" } } };
+  const issued = { archivedRecipient: "Muster  GmbH", address: "Übungsplatz 3 1111 Probeort" };
+  assert.equal(mailRecipient(issued, contact).address, "office@example.invalid");
+  // A name without a postal address is not enough: another contact of that
+  // name would get the document.
+  assert.deepEqual(mailRecipient({ archivedRecipient: "Muster GmbH", address: null }, contact), { address: "", unrecorded: true, changed: true });
+  assert.deepEqual(mailRecipient({ archivedRecipient: "", address: "Übungsplatz 3" }, contact), { address: "", unrecorded: true, changed: true });
+  assert.equal(mailRecipient({ ...issued, address: "Elsewhere 1" }, contact).address, "");
+  assert.equal(mailRecipient({ ...issued, archivedRecipient: "Other GmbH" }, contact).address, "");
+  // Recorded without an address, and still without one, it matches.
+  const bare = { Data: { Label: "Muster GmbH", Fields: { email: "office@example.invalid" } } };
+  assert.equal(mailRecipient({ archivedRecipient: "Muster GmbH", address: "" }, bare).address, "office@example.invalid");
+});

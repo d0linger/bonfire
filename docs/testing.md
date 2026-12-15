@@ -2,7 +2,7 @@
 
 Run tests with synthetic fixtures, PostgreSQL, Docker Compose, PowerShell 7.4 or newer, Node.js 26 (as `.nvmrc` names it) and the Go version from go.mod. On Linux, Make provides the entry points below. On Windows, run the corresponding commands from the Makefile directly.
 
-The Compose acceptance commands create a disposable database and set `BONFIRE_DISPOSABLE_TEST=1` for their child processes. To run individual authenticated tests, set that flag and point `BONFIRE_URL` at the disposable stack's random loopback port. Tests that also write into the stack's database, such as `tests/assembly-report.mjs` and `tests/tax-office.mjs`, need `COMPOSE_PROJECT_NAME` set to the stack's Compose project as well. Port 8137 is reserved for the working installation.
+The Compose acceptance commands create a disposable database and set `BONFIRE_DISPOSABLE_TEST=1` for their child processes. To run individual authenticated tests, set that flag and point `BONFIRE_URL` at the disposable stack's random loopback port. Tests that also write into the stack's database, such as `tests/assembly-report.mjs` and `tests/tax-office.mjs`, need `COMPOSE_PROJECT_NAME` set to the stack's Compose project as well; they stop before any fixture unless that project's app publishes the port `BONFIRE_URL` names. Port 8137 is reserved for the working installation.
 
 | Command | Scope |
 | --- | --- |

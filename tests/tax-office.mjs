@@ -10,7 +10,7 @@ import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { chromium } from "./english-browser.mjs";
-import { onlineClient, unusedYears } from "./local-api.mjs";
+import { disposableProject, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const call = await onlineClient();
@@ -22,8 +22,7 @@ const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " +
 // A past year, as the tax office takes, that no earlier run transmitted: a
 // run stopped after its transmission would make the next file a correction.
 // Only the database knows every cashbook's transmissions.
-const project = process.env.COMPOSE_PROJECT_NAME;
-assert.match(project || "", /^bonfire-/, "COMPOSE_PROJECT_NAME names the disposable stack");
+const project = disposableProject();
 const transmitted = execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-At", "-U", "bonfire", "-d", "bonfire",
   "-c", "SELECT DISTINCT r.period FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.status='Übermittelt'"], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
 const open = [];

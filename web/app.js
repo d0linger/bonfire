@@ -51,7 +51,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel, openBills, renewedSponsors, sameWords, yearFigures } from "./domain.js";
+import { byName, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, yearFigures } from "./domain.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -5263,12 +5263,8 @@ function mailOriginal(item) {
   const subject = byID.get(item.subject);
   const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
   const contact = byID.get(bill?.Data.Contact || subject?.Data.Contact);
-  // The address belongs to the recipient the document names: a document
-  // that does not record one, a contact renamed or moved since, or another
-  // one of the same name linked to the booking now, gets none suggested.
-  const renamed = !!contact && (sameWords(contact.Data.Label) !== sameWords(item.archivedRecipient) ||
-    item.address != null && sameWords(contact.Data.Address || "") !== sameWords(item.address));
-  const address = renamed ? "" : String(contact?.Data.Fields?.email || "").trim();
+  // The address belongs to the recipient the document names (mailRecipient).
+  const { address, unrecorded, changed: renamed } = mailRecipient(item, contact);
   const sender = rows().find((r) => r.Kind === "organization")?.Data.Label || "";
   const lang = interfaceLanguage();
   const title = translatedIn(lang, item.name) + " " + translatedIn(lang, "No.") + " " + item.number;
@@ -5280,7 +5276,7 @@ function mailOriginal(item) {
   link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
   link.click();
   confirmDone(address ? "The PDF is saved; attach it to the email that opened."
-    : renamed && !item.archivedRecipient ? "The PDF is saved. This document does not record its recipient: enter the recipient in the email that opened."
+    : renamed && unrecorded ? "The PDF is saved. This document does not record its recipient: enter the recipient in the email that opened."
     : renamed ? "The PDF is saved. The contact's name or address changed since this document was issued: enter the recipient in the email that opened."
     : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
 }
