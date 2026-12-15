@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -14,14 +15,35 @@ import (
 // Unicode White_Space characters recognized by strings.TrimSpace.
 const trimWhitespace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
-type donationCommand struct{ Action, Period, Report, Request, Digest, Reason string }
-type donationPerson struct{ Vorname, Nachname, Geburtsdatum string }
-type donationLine struct {
-	Vorgang, Datum       string
-	Revision, BetragCent int64
-	Person               donationPerson
+type donationCommand struct {
+	Action, Period, Report, Request, Digest, Reason string
+	// Keys: the identifiers a register lookup returned, for the action "vbPK".
+	Keys []donorKey
+	// File: FinanzOnline's protocol, for the action "Protokoll".
+	File string
+	// MessageRef: for the action "Übermittelt", the file uploaded to
+	// FinanzOnline; empty when the run went another way.
+	MessageRef string
 }
-type excludedDonation struct{ Vorgang, Grund string }
+
+// The person a donation names. Postal code and town are optional on the
+// federation's sheet; the identifier (vbPK) is what the tax office matches.
+type donationPerson struct{ Vorname, Nachname, Geburtsdatum, PLZ, Ort, VBPK string }
+
+// A booking's ID is unique only within its workspace, so a line names the
+// workspace by ID as well as by name.
+type donationLine struct {
+	Vorgang, Datum, Kontakt, Arbeitsbereich, ArbeitsbereichID string
+	Revision, BetragCent                                      int64
+	Person                                                    donationPerson
+}
+
+// An exclusion for incomplete donor details names its contact, so the file
+// for the tax office can hold back a donor reported before.
+type excludedDonation struct {
+	Vorgang, Grund, ArbeitsbereichID string
+	Kontakt                          string `json:",omitempty"`
+}
 type donationSnapshot struct {
 	Format, Veranstaltung, Meldezeitraum string
 	Spenden                              []donationLine
@@ -29,12 +51,53 @@ type donationSnapshot struct {
 	SummeCent                            int64
 }
 
+// The donations a review run holds: those of its workspace, and in a general
+// cashbook those of every workspace, since the tax office takes one yearly
+// total per donor from the organization.
 func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte, string, error) {
-	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/1", event, period, []donationLine{}, []excludedDonation{}, 0}
+	return donationSnapshotBytes(ctx, tx, event, period, false)
+}
+
+// A review run approved before format 2 held its own workspace's donations
+// with name and date of birth alone; its export is checked against the same.
+type legacyPerson struct{ Vorname, Nachname, Geburtsdatum string }
+type legacyLine struct {
+	Vorgang, Datum       string
+	Revision, BetragCent int64
+	Person               legacyPerson
+}
+
+// legacyExclusion: format 1 names no contact, so a run rebuilt from the same
+// data keeps its digest.
+type legacyExclusion struct{ Vorgang, Grund string }
+type legacySnapshot struct {
+	Format, Veranstaltung, Meldezeitraum string
+	Spenden                              []legacyLine
+	Ausgeschlossen                       []legacyExclusion
+	SummeCent                            int64
+}
+
+// incompleteDonor is the reason a donation is left out for its donor's details.
+const incompleteDonor = "Personendaten unvollständig oder ungültig"
+
+// lockDonationPeriod serializes the steps of review runs of a reporting period
+// with the removal or move of a donation reported in it. It comes after the
+// accounting and event locks and before any contact lock (see lockContacts):
+// a removal takes no contact lock, and a FinanzOnline build takes its
+// contacts after it.
+func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('donation-period:'||$1,0))", period)
+	return err
+}
+
+func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string, legacy bool) ([]byte, string, error) {
+	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
- coalesce(e.data->>'Status',''),coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
- coalesce(c.data->'Fields'->>'birth','') FROM entries e LEFT JOIN directory c ON c.id=e.data->>'Contact'
- WHERE e.event=$1 AND e.kind='donation' AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id`, event, period, trimWhitespace)
+ coalesce(e.data->>'Status',''),coalesce(e.data->>'Contact',''),w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
+ coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
+ FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=e.data->>'Contact'
+ WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
+ AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
 	if err != nil {
 		return nil, "", err
 	}
@@ -43,7 +106,8 @@ func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte
 		var line donationLine
 		var status string
 		p := &line.Person
-		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &p.Vorname, &p.Nachname, &p.Geburtsdatum); err != nil {
+		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich, &line.ArbeitsbereichID,
+			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK); err != nil {
 			return nil, "", err
 		}
 		reason := ""
@@ -51,12 +115,16 @@ func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte
 		case status == "Anonym":
 			reason = "Anonym"
 		case strings.TrimSpace(p.Vorname) == "" || strings.TrimSpace(p.Nachname) == "" || !date(p.Geburtsdatum) || p.Geburtsdatum > line.Datum:
-			reason = "Personendaten unvollständig oder ungültig"
+			reason = incompleteDonor
 		case line.BetragCent <= 0:
 			reason = "Betrag prüfen"
 		}
 		if reason != "" {
-			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, excludedDonation{line.Vorgang, reason})
+			x := excludedDonation{Vorgang: line.Vorgang, Grund: reason, ArbeitsbereichID: line.ArbeitsbereichID}
+			if reason == incompleteDonor {
+				x.Kontakt = line.Kontakt
+			}
+			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, x)
 			continue
 		}
 		snapshot.Spenden = append(snapshot.Spenden, line)
@@ -65,11 +133,28 @@ func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte
 	if err = rows.Err(); err != nil {
 		return nil, "", err
 	}
-	raw, err := json.MarshalIndent(snapshot, "", "  ")
+	var shown any = snapshot
+	if legacy {
+		shown = legacyOf(snapshot)
+	}
+	raw, err := json.MarshalIndent(shown, "", "  ")
 	if err != nil {
 		return nil, "", err
 	}
 	return raw, hex.EncodeToString(hash(string(raw))), nil
+}
+
+// legacyOf renders a snapshot as format 1 held it, to compare with a run of
+// that format.
+func legacyOf(snapshot donationSnapshot) legacySnapshot {
+	old := legacySnapshot{"BONFIRE-Spendenpruefung/1", snapshot.Veranstaltung, snapshot.Meldezeitraum, []legacyLine{}, []legacyExclusion{}, snapshot.SummeCent}
+	for _, x := range snapshot.Ausgeschlossen {
+		old.Ausgeschlossen = append(old.Ausgeschlossen, legacyExclusion{x.Vorgang, x.Grund})
+	}
+	for _, l := range snapshot.Spenden {
+		old.Spenden = append(old.Spenden, legacyLine{l.Vorgang, l.Datum, l.Revision, l.BetragCent, legacyPerson{l.Person.Vorname, l.Person.Nachname, l.Person.Geburtsdatum}})
+	}
+	return old
 }
 
 func donationStepAllowed(from, to string) bool {
@@ -77,7 +162,8 @@ func donationStepAllowed(from, to string) bool {
 	case "Exportiert":
 		return from == "Geprüft"
 	case "Übermittelt":
-		return from == "Exportiert"
+		// Recorded again, it names the file really uploaded.
+		return from == "Exportiert" || from == "Übermittelt"
 	case "Bestätigt":
 		return from == "Übermittelt"
 	case "Korrektur":
@@ -103,6 +189,12 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if !d.Donor || !keepsBooks(d.Role) {
 		return nil, problem{403, "An approved reporting profile is required."}
 	}
+	if q.Action == "vbPK" {
+		return importDonorKeys(ctx, tx, d, q.Keys)
+	}
+	if q.Action == "Protokoll" {
+		return readTaxProtocol(ctx, tx, d, q.File)
+	}
 	q.Period = strings.TrimSpace(q.Period)
 	q.Reason = strings.TrimSpace(q.Reason)
 	if len(q.Period) > 100 {
@@ -121,8 +213,17 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, fail("Enter a reporting period.")
 	}
 	if q.Action == "Verlauf" {
-		rows, err := tx.Query(ctx, `SELECT r.id::text,r.previous::text,r.digest,s.status,s.actor,s.evidence,s.at::text FROM donation_reports r
+		rows, err := tx.Query(ctx, `SELECT r.id::text,r.previous::text,r.digest,s.status,s.actor,s.evidence,s.at::text,coalesce(s.message_ref,'') AS file FROM donation_reports r
   JOIN donation_report_steps s ON s.report=r.id WHERE r.event=$1 AND r.period=$2 ORDER BY s.seq`, d.Event, q.Period)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowToMap)
+	}
+	if q.Action == "Dateien" {
+		// The files built for FinanzOnline, for recording which one was uploaded.
+		rows, err := tx.Query(ctx, `SELECT t.message_ref AS ref,t.report::text AS report,t.created_at::text AS at,t.protocol_at IS NOT NULL AS read
+  FROM donation_transmissions t JOIN donation_reports r ON r.id=t.report WHERE r.event=$1 AND r.period=$2 ORDER BY t.created_at`, d.Event, q.Period)
 		if err != nil {
 			return nil, err
 		}
@@ -141,13 +242,22 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if !idPattern.MatchString(q.Report) {
 		return nil, fail("Select a review run.")
 	}
-	if q.Action != "Datei" {
+	// A general cashbook's run reads donations of workspaces this request
+	// holds no lock on: their removal waits for the same lock of the period.
+	if err = lockDonationPeriod(ctx, tx, q.Period); err != nil {
+		return nil, err
+	}
+	if q.Action != "Datei" && q.Action != "FinanzOnline" {
 		if !idPattern.MatchString(q.Request) || len(q.Reason) < 5 || len(q.Reason) > 500 {
 			return nil, fail("Enter a reason or provide external evidence.")
 		}
 		var same bool
+		if q.Action != "Übermittelt" {
+			q.MessageRef = ""
+		}
 		err = tx.QueryRow(ctx, `SELECT r.id=$2 AND r.event=$3 AND r.period=$4 AND s.status=$5 AND s.actor=$6 AND s.evidence=$7 AND (s.status<>'Geprüft' OR r.digest=$8)
-      FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.request_id=$1`, q.Request, q.Report, d.Event, q.Period, q.Action, d.User, q.Reason, q.Digest).Scan(&same)
+      AND coalesce(s.message_ref,'')=$9
+      FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.request_id=$1`, q.Request, q.Report, d.Event, q.Period, q.Action, d.User, q.Reason, q.Digest, q.MessageRef).Scan(&same)
 		if err == nil {
 			if !same {
 				return nil, fail("This decision ID has already been used.")
@@ -158,8 +268,10 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, err
 		}
 	}
-	if d.Closed && q.Action != "Datei" {
-		return nil, problem{409, "This workspace is closed."}
+	// A closed cashbook still records what happened to a file it released:
+	// its transmission and the tax office's confirmation change no data.
+	if d.Closed && q.Action != "Datei" && q.Action != "FinanzOnline" && q.Action != "Übermittelt" && q.Action != "Bestätigt" {
+		return nil, problem{409, "This cashbook is closed. Review the donations in an open general cashbook, or reopen this one."}
 	}
 	var raw []byte
 	var digest, status string
@@ -192,6 +304,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
+	if q.Action == "FinanzOnline" {
+		return taxOfficeFile(ctx, tx, d, q, raw, status)
+	}
 	if q.Action == "Datei" {
 		var released bool
 		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM donation_report_steps WHERE report=$1 AND status='Exportiert')", q.Report).Scan(&released); err != nil {
@@ -209,7 +324,11 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, fail("Invalid status transition. Reload the history.")
 	}
 	if q.Action == "Exportiert" {
-		_, current, err := donationBytes(ctx, tx, d.Event, q.Period)
+		var stored struct{ Format string }
+		if err = json.Unmarshal(raw, &stored); err != nil {
+			return nil, err
+		}
+		_, current, err := donationSnapshotBytes(ctx, tx, d.Event, q.Period, stored.Format == "BONFIRE-Spendenpruefung/1")
 		if err != nil {
 			return nil, err
 		}
@@ -217,7 +336,29 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 			return nil, fail("The data has changed. Start a correction run.")
 		}
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence) VALUES($1,$2,$3,$4,$5)", q.Request, q.Report, q.Action, d.User, q.Reason)
+	if q.Action == "Übermittelt" {
+		if err = checkTransmittedFile(ctx, tx, q, status); err != nil {
+			return nil, err
+		}
+	}
+	// A run transmitted with a file is confirmed or corrected once that
+	// file's protocol has been read. Until then the transmission can still be
+	// recorded with the file really uploaded; afterwards it could not, and no
+	// protocol would ever settle what the tax office holds.
+	if q.Action == "Bestätigt" || q.Action == "Korrektur" {
+		var unread bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_transmissions t WHERE t.message_ref=`+sentFileOf("$1::uuid")+` AND t.protocol_at IS NULL)`,
+			q.Report).Scan(&unread); err != nil {
+			return nil, err
+		}
+		if unread {
+			return nil, fail("Read FinanzOnline's protocol of the file uploaded first, or record the transmission with the file really uploaded.")
+		}
+	}
+	// Stamped after the period's lock, so the times of steps and files
+	// follow the order in which they really happened.
+	_, err = tx.Exec(ctx, "INSERT INTO donation_report_steps(request_id,report,status,actor,evidence,at,message_ref) VALUES($1,$2,$3,$4,$5,clock_timestamp(),NULLIF($6,''))",
+		q.Request, q.Report, q.Action, d.User, q.Reason, q.MessageRef)
 	if err != nil {
 		return nil, err
 	}
@@ -225,4 +366,57 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, err
 	}
 	return q.Action, tx.Commit(ctx)
+}
+
+// checkTransmittedFile: a transmission recorded with a file names one built
+// for this run, from an approved state that no other run of the year
+// transmitted after it was built; a file built before that holds an older
+// baseline and could report donors twice. A transmission is recorded again,
+// to name the file really uploaded, only while no protocol of the run has
+// been read.
+func checkTransmittedFile(ctx context.Context, tx pgx.Tx, q donationCommand, status string) error {
+	if status == "Übermittelt" {
+		var read bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM donation_transmissions WHERE report=$1 AND protocol_at IS NOT NULL)", q.Report).Scan(&read); err != nil {
+			return err
+		}
+		if read {
+			return fail("FinanzOnline's protocol of this run has been read already; its transmission stays as recorded.")
+		}
+	}
+	// A year goes to the tax office one way: through the federation's sheet
+	// or with files from here, whose references only files from here change.
+	var other bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r WHERE r.period=$1 AND r.id<>$2
+		AND EXISTS(SELECT FROM donation_report_steps s WHERE s.report=r.id AND s.status='Übermittelt')
+		AND (`+sentFileOf("r.id")+` IS NULL)=($3<>''))`, q.Period, q.Report, q.MessageRef).Scan(&other); err != nil {
+		return err
+	}
+	if other && q.MessageRef != "" {
+		return fail("This year was reported with the federation sheet. Correct it with the federation sheet (Excel) too.")
+	}
+	if other {
+		return fail("This year was reported to FinanzOnline with a file from here. Record the transmission with the file uploaded.")
+	}
+	if q.MessageRef == "" {
+		return nil
+	}
+	var built time.Time
+	err := tx.QueryRow(ctx, "SELECT created_at FROM donation_transmissions WHERE message_ref=$1 AND report=$2", q.MessageRef, q.Report).Scan(&built)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fail("Select a file built for this review run.")
+	}
+	if err != nil {
+		return err
+	}
+	var stale bool
+	// Only runs that sent a file of their own change what the tax office holds.
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
+		WHERE o.period=$1 AND o.id<>$2 AND s.status='Übermittelt' AND s.message_ref IS NOT NULL AND s.at>$3)`, q.Period, q.Report, built).Scan(&stale); err != nil {
+		return err
+	}
+	if stale {
+		return fail("Another review run of this year was transmitted after this file was built. Build the file for FinanzOnline again before transmitting it.")
+	}
+	return nil
 }

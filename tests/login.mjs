@@ -97,12 +97,16 @@ try {
   const tab = await page.context().newPage();
   await tab.goto(base);
   await tab.getByRole("heading", { name: "Financial overview" }).waitFor();
+  // An entry the other tab kept for a reload is not left for the next person.
+  await tab.evaluate(() => sessionStorage.setItem("bonfire-record-draft", JSON.stringify({ values: [["Label", "Invented entry"]] })));
   let unanswered = 0;
   await page.context().route("**/api/logout", () => void unanswered++);
   await click("Sign out");
   await page.waitForFunction(() => !document.querySelector("nav, main, article"));
   // The other tab follows at once and shows the sign-in.
   await tab.locator("#login").waitFor({ timeout: 5000 });
+  // Gone at once, while this tab's sign-out still waits for the server.
+  assert.equal(await tab.evaluate(() => sessionStorage.getItem("bonfire-record-draft")), null);
   await page.locator("#login").waitFor({ timeout: 20000 });
   await page.reload();
   // The sign-in shows at once; the sign-out is tried again alongside, once

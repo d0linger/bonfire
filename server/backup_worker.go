@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -74,10 +75,20 @@ type backupState struct {
 type backupWorker struct {
 	storageDir string
 	// alert, when the operator set one, hears of each failed job.
-	alert   *backupAlert
-	service context.Context
-	jobs    sync.WaitGroup
-	db      *pgx.ConnConfig
+	alert *backupAlert
+	beat  *backupHeartbeat
+	// premigrated: this start has its backup before the migration, so a
+	// retried migration does not take another.
+	premigrated bool
+	// premigrationJob: the backup a migration waits for. A wait that ran out
+	// takes it up again instead of starting another.
+	premigrationJob string
+	// migrating: a start's backup and migration are under way; scheduled
+	// jobs wait, so they cannot take the slot between the two.
+	migrating bool
+	service   context.Context
+	jobs      sync.WaitGroup
+	db        *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
 	toolTLS        []string
@@ -464,10 +475,12 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	if b.service.Err() != nil {
 		return "", errors.New("Backup service is stopping")
 	}
-	if b.state.PendingSchedule != nil {
+	// The backup before a migration runs even so: an older schema may not
+	// take the receipt, which is written once the migration is done.
+	if b.state.PendingSchedule != nil && (actor != "service/system" || schedule != "") {
 		return "", errors.New("A backup schedule change is awaiting audit confirmation.")
 	}
-	if schedule != "" && !b.health(schedule, backupNow()).Due {
+	if schedule != "" && (b.migrating || !b.health(schedule, backupNow()).Due) {
 		return "", nil
 	}
 	if b.active {
@@ -550,6 +563,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
 	var archiveDigest string
+	archived := false
 	var receipt *backupReceipt
 	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor}
 	do := func() error {
@@ -575,6 +589,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 			if err != nil {
 				return err
 			}
+			archived = true
 			return b.prune(ctx, q.Target, days)
 		case "probe", "promote", "restore":
 			db, m, fingerprint, e := b.stage(ctx, q.Target, q.Name)
@@ -610,6 +625,11 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	if err != nil {
 		result.Outcome = "failed"
 		result.Message = safeBackupError(err)
+		// The archive is written; only older ones stay. The failure is still
+		// reported, but a migration waiting for this backup goes ahead.
+		if archived {
+			result.Message = backupWrittenPruneFailed
+		}
 		if errors.Is(err, errRestoreUnconfirmed) {
 			result.Message = "The database was switched, but the connection could not be verified. The recovery journal was retained."
 		} else if errors.Is(err, errRestoredPending) {
@@ -680,6 +700,14 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	}
 	if err = b.audit(actor, q.Action+" "+result.Outcome, q.Target); err != nil {
 		log.Print("Could not record backup audit event")
+	}
+	if q.Action == "backup" && result.Outcome != "failed" && b.beat != nil {
+		beat := b.beat
+		b.jobs.Go(func() {
+			if err := beat.ping(); err != nil {
+				log.Printf("Backup heartbeat not delivered: %v", err)
+			}
+		})
 	}
 	if result.Outcome == "failed" && b.alert != nil {
 		title, message := backupAlertText(q.Action, q.Target, at)
@@ -792,6 +820,20 @@ func migrationLogError(err error) string {
 // overlaps it.
 func (b *backupWorker) migrateOnce() error {
 	b.mu.Lock()
+	b.migrating = true
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.migrating = false
+		b.mu.Unlock()
+	}()
+	// An update that changes the schema of an existing database is preceded
+	// by a backup of it, as the operator guide asks; one that changes
+	// nothing, or a first start, needs none.
+	if err := b.backupBeforeMigration(); err != nil {
+		return err
+	}
+	b.mu.Lock()
 	if b.active {
 		b.mu.Unlock()
 		return errors.New("a backup job is running")
@@ -813,6 +855,124 @@ func (b *backupWorker) migrateOnce() error {
 	b.ready = err == nil
 	b.mu.Unlock()
 	return err
+}
+
+// migrationsPending says whether the database already holds books at an
+// older schema than this build's, and which schema the migration reaches. A
+// new, empty database has nothing to save.
+func (b *backupWorker) migrationsPending(ctx context.Context) (bool, int, error) {
+	files, err := migrations.ReadDir(".")
+	if err != nil {
+		return false, 0, err
+	}
+	c, err := b.connect(ctx, b.db.Database)
+	if err != nil {
+		return false, 0, err
+	}
+	defer c.Close(ctx)
+	// A table that does not exist cannot be named even in a branch never
+	// taken, so the first start of a new database is asked about first.
+	var exists bool
+	var version int
+	if err = c.QueryRow(ctx, "SELECT to_regclass('migrations') IS NOT NULL").Scan(&exists); err == nil && exists {
+		err = c.QueryRow(ctx, "SELECT coalesce(max(version),0) FROM migrations").Scan(&version)
+	}
+	if err != nil {
+		return false, 0, errors.New("The schema version could not be read from the database.")
+	}
+	// The backup format reads the installation's lineage, which schema 18
+	// added, and a restore test takes schema 21 or newer: an older database
+	// is migrated without a backup before it, as before this backup existed.
+	if version > 0 && version < 21 {
+		log.Print("The database predates the backup format; it is migrated without a backup before it.")
+		return false, 0, nil
+	}
+	return version > 0 && version < len(files), len(files), nil
+}
+
+// externalBackupFor: the operator states with BONFIRE_EXTERNAL_BACKUP_SCHEMA
+// that a backup made and checked outside the worker covers the migration to
+// this schema, for a database whose dump exceeds what an archive holds. The
+// statement names the schema reached, so it covers that one update and no
+// later one.
+func externalBackupFor(get func(string) string, target int) bool {
+	// Read as a number, as the start check reads it: 062 names schema 62.
+	named, err := strconv.Atoi(strings.TrimSpace(get("BONFIRE_EXTERNAL_BACKUP_SCHEMA")))
+	return target > 0 && err == nil && named == target
+}
+
+const backupWrittenPruneFailed = "The backup was written, but older backups could not be removed."
+
+// backupBeforeMigration runs a local backup and waits for its result. A
+// failed backup stops the migration: the worker retries both, and the
+// failure alert reaches the operator like any other failed backup.
+func (b *backupWorker) backupBeforeMigration() error {
+	if b.premigrated {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(b.service, time.Minute)
+	pending, target, err := b.migrationsPending(ctx)
+	cancel()
+	if err != nil || !pending {
+		return err
+	}
+	if raw := strings.TrimSpace(os.Getenv("BONFIRE_EXTERNAL_BACKUP_SCHEMA")); raw != "" && !externalBackupFor(os.Getenv, target) {
+		log.Printf("BONFIRE_EXTERNAL_BACKUP_SCHEMA names another schema than %d, the one this update migrates to; the worker backs up the database itself.", target)
+	}
+	if externalBackupFor(os.Getenv, target) {
+		log.Printf("BONFIRE_EXTERNAL_BACKUP_SCHEMA confirms a backup made outside the worker; the database is migrated to schema %d without one of its own.", target)
+		b.premigrated = true
+		return nil
+	}
+	job := b.premigrationJob
+	if job == "" {
+		if job, err = b.startIfDue(backupCommand{Action: "backup", Target: "local"}, "service/system", ""); err != nil {
+			return fmt.Errorf("The backup before the migration did not start: %w", err)
+		}
+		b.premigrationJob = job
+		log.Printf("Backing up the database before its migration to schema %d.", target)
+	}
+	return b.awaitPremigration(job)
+}
+
+// awaitPremigration waits for the backup before the migration to record its
+// outcome. The job ends on its own, within its time limit; the migration
+// waits for as long as it runs, and only a stop of the service ends the wait.
+func (b *backupWorker) awaitPremigration(job string) error {
+	started, report := time.Now(), 10*time.Minute
+	for {
+		b.mu.Lock()
+		var outcome, message string
+		for _, r := range b.state.Recent {
+			if r.Job == job {
+				outcome, message = r.Outcome, r.Message
+				break
+			}
+		}
+		// A job records its outcome as it ends, under the same lock; a job
+		// started since does not hold this one back.
+		done := outcome != ""
+		b.mu.Unlock()
+		if done {
+			b.premigrationJob = ""
+			// A warning means the archive was written but its record was not;
+			// a failure to remove older archives leaves the new one written.
+			if outcome == "failed" && message != backupWrittenPruneFailed {
+				return errors.New("The backup before the migration did not succeed; the migration waits.")
+			}
+			b.premigrated = true
+			return nil
+		}
+		select {
+		case <-b.service.Done():
+			return errors.New("The service stopped before the backup before the migration ended; the migration waits.")
+		case <-time.After(time.Second):
+		}
+		if waited := time.Since(started); waited >= report {
+			log.Printf("The migration still waits for the backup before it, after %s.", waited.Round(time.Minute))
+			report += 10 * time.Minute
+		}
+	}
 }
 
 // Read under mu. A long-running local job must not repeatedly jump ahead of
@@ -1009,6 +1169,7 @@ func runBackupWorker() error {
 	b := &backupWorker{db: cfg, service: service, toolTLS: toolTLS}
 	// checkSettings has refused a wrong alert setting already.
 	b.alert, _ = backupAlertFrom(os.Getenv)
+	b.beat, _ = backupHeartbeatFrom(os.Getenv)
 	b.key, err = os.ReadFile(backupKeyPath)
 	if os.IsNotExist(err) {
 		data := make([]byte, 32)

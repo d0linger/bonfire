@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"image"
 	"image/png"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -229,5 +230,28 @@ func TestSignInNameHasNoColon(t *testing.T) {
 	}
 	if !validLoginName("kassa:2027") {
 		t.Error("an existing account with a colon in its name can no longer be named")
+	}
+}
+
+// A contact may hold 35 additional fields besides the date of birth and the
+// identifier the server keeps, whichever of the two it carries.
+func TestContactFieldLimitLeavesOutDonorData(t *testing.T) {
+	contact := func(extra int, kept ...string) op {
+		fields := map[string]string{}
+		for i := range extra {
+			fields["f"+strconv.Itoa(i)] = "x"
+		}
+		for _, k := range kept {
+			fields[k] = "1990-01-01"
+		}
+		return op{ID: uuid(), Seq: 1, Target: uuid(), Kind: "contact", Data: data{Label: "Kontakt", Date: "2026-07-01", Fields: fields}}
+	}
+	for _, kept := range [][]string{nil, {"birth"}, {"vbpk"}, {"birth", "vbpk"}} {
+		if err := validate(contact(35, kept...), false); err != nil {
+			t.Errorf("35 fields with %v refused: %v", kept, err)
+		}
+		if validate(contact(36, kept...), false) == nil {
+			t.Errorf("36 fields with %v accepted", kept)
+		}
 	}
 }

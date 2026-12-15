@@ -112,6 +112,9 @@ try {
   await desk.page.locator("#record [name=Date]").fill(R + "-06-01");
   // A sign-in that ends before the save keeps the entry, its contact too.
   await desk.page.request.post(origin + "/api/logout");
+  // The same takings on the same day ask once before they are saved again.
+  await desk.page.locator("#record").getByRole("button", { name: "Save", exact: true }).click();
+  await dialog(desk.page).getByRole("alert").getByText("This looks like a booking already recorded", { exact: false }).waitFor();
   await desk.page.locator("#record").getByRole("button", { name: "Save", exact: true }).click();
   await desk.page.locator("#login [name=user]").fill("leitung");
   await desk.page.locator("#login [name=pass]").fill(testPassword());

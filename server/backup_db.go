@@ -81,6 +81,10 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	if schema >= 58 {
 		tables = append(tables, "session_policy")
 	}
+	if schema >= 62 {
+		// The contacts carry the identifiers a file is checked against.
+		tables = append(tables, "directory", "donation_reports", "donation_report_steps", "donation_refs", "donation_transmissions")
+	}
 	for _, table := range append(tables, "originals") {
 		rows, err := tx.Query(ctx, "SELECT sha256(convert_to(to_jsonb(r)::text,'UTF8')) FROM "+pgx.Identifier{table}.Sanitize()+" r ORDER BY 1")
 		if err != nil {
@@ -187,7 +191,8 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 		return "", "", err
 	}
 	fingerprint := sha256.New()
-	if err = sealBackup(input, io.MultiWriter(out, fingerprint), b.key, m); err == nil {
+	// Sealing ends with the job's time limit, as the dump before it does.
+	if err = sealBackup(contextReader{ctx, input}, io.MultiWriter(out, fingerprint), b.key, m); err == nil {
 		err = out.Sync()
 	}
 	cerr := out.Close()
@@ -931,4 +936,17 @@ func clientCertDir() string {
 		return filepath.Join(home, ".postgresql")
 	}
 	return ""
+}
+
+// contextReader stops reading once its context ends.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }

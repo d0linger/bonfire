@@ -15,6 +15,7 @@ export default defineConfig([
   { files: ["web/admin-audit.js"], languageOptions: { globals: { __BONFIRE_RELEASE__: "readonly" } } },
   { files: ["web/render-original.js"], languageOptions: { globals: { ...globals.node, __BONFIRE_RENDER_BUILD__: "readonly" } } },
   { files: ["web/sw.js"], languageOptions: { globals: { ...globals.serviceworker, CACHE: "readonly", FILES: "readonly" } } },
+  { files: ["web/share-sw.js"], languageOptions: { globals: globals.serviceworker } },
   // Playwright tests run page.evaluate callbacks inside the browser.
   { files: ["tests/*.mjs"], languageOptions: { globals: globals.browser } },
   { files: ["tests/*.mjs", "ops/*.mjs", "build.mjs"], languageOptions: { globals: globals.node } },
@@ -23,7 +24,7 @@ export default defineConfig([
   // is lowered whenever a function there is split. None may grow.
   { files: ["web/*.js"], rules: { "max-lines-per-function": ["error", functionLines(120)] } },
   ...Object.entries({
-    "app.js": 1144,
+    "app.js": 1118,
     "admin-backup.js": 435,
     "letter.js": 364,
     "export.js": 360,

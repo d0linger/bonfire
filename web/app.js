@@ -51,7 +51,8 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel } from "./domain.js";
+import { byName, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, yearFigures } from "./domain.js";
+import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
@@ -82,6 +83,8 @@ import {
   poolCount,
   availableNumbers,
   journalMatches,
+  documentedBookings,
+  likelyDuplicates,
   countID,
   bookingDate,
   today,
@@ -211,7 +214,7 @@ let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
-  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog");
+  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report");
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
@@ -250,10 +253,18 @@ function openReasonEditor(trigger, title, subject, saveReason) {
     });
   });
 }
+// duplicateConfirmed: the booking whose duplicate warning was answered by
+// saving again, kept while its entry is suspended by an ended sign-in, so
+// the resumed entry does not ask twice.
+let duplicateConfirmed = "";
 function closeEditor() {
+  if (!suspendedRecord) {
+    dropDraft();
+    duplicateConfirmed = "";
+  }
   if (!entryDialog.open) return;
   entryDialog.close();
-  entryDialog.classList.remove("detail-drawer");
+  entryDialog.classList.remove("detail-drawer", "print-report");
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
@@ -305,6 +316,90 @@ function recordChanged() {
   const form = entryDialog.querySelector("#record");
   return !!form && !!recordBaseline && JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]);
 }
+// A booking typed in this tab outlives a reload or a crashed tab: its values
+// stay in the tab's session storage, which ends with the tab, until it is
+// saved or discarded, and the next start in this tab offers to resume it.
+const draftKey = "bonfire-record-draft";
+function storeDraft(draft) {
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, baseline: draft.baseline ? [...draft.baseline] : null, values: [...draft.values] }));
+  } catch {
+    // A large file can fill the storage: the attempt is then kept without
+    // it, which still lets the server say whether the save arrived.
+    // Only a supporting document's file, which the resend checks by its
+    // digest, is left out; a save that holds another file is not kept.
+    if (draft.attempt && draft.attempt.Ops.every((o) => !o.Data?.File || o.Data.Fields?.sha256)) {
+      const attempt = { ...draft.attempt, Trimmed: true, Ops: draft.attempt.Ops.map((o) => (o.Data?.File ? { ...o, Data: { ...o.Data, File: "" } } : o)) };
+      try {
+        sessionStorage.setItem(draftKey, JSON.stringify({ ...draft, attempt, baseline: draft.baseline ? [...draft.baseline] : null, values: [...draft.values] }));
+        return;
+      } catch {
+        // Not even that fits: handled below.
+      }
+    }
+    // A full or blocked storage keeps the draft in this page only, and an
+    // older stored one is not offered later in its place.
+    dropDraft();
+  }
+}
+function dropDraft() {
+  try {
+    sessionStorage.removeItem(draftKey);
+  } catch {
+    /* Nothing was stored. */
+  }
+}
+function storedDraft() {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(draftKey) || "null");
+    return d && Array.isArray(d.values) ? { ...d, baseline: d.baseline ? new Map(d.baseline) : null, values: new Map(d.values) } : null;
+  } catch {
+    return null;
+  }
+}
+// The entry open in the dialog, as a session end or a reload keeps it. An
+// attempt whose save is unconfirmed goes along, so resuming checks the server
+// before anything is saved again.
+function recordDraft(form, withAttempt) {
+  return {
+    user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
+    page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
+    values: recordValues(form), copiedContact: carriedContact(form), attempt: withAttempt ? recordAttempt : null,
+    // The chosen invoice's supplier, which a form without a contact field
+    // carries unseen, and the values it filled in, which another invoice replaces.
+    billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
+    // The shared receipt the document holds, which comes back with it.
+    sharedReceipt: entryDialog.dataset.sharedReceipt || "",
+    walletAction: entryTrigger?.dataset.walletAction,
+    file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
+    // A reduced or converted photo belongs to the attempt that carried it.
+    photoReduced,
+  };
+}
+// Kept on every change, and after a save that did not close the dialog.
+function keepDraft() {
+  const form = entryDialog.querySelector("#record");
+  if (offlineEnabled || !form || !onlineUser || !s || suspendedRecord) return;
+  const uncertain = unconfirmedWrites.has(s.event.ID);
+  if (!uncertain && !recordChanged()) return dropDraft();
+  storeDraft(recordDraft(form, uncertain));
+}
+entryDialog.addEventListener("input", keepDraft);
+// A shared receipt waits while another entry is open, such as a resumed
+// draft, and is taken once that closes.
+entryDialog.addEventListener("close", () => {
+  // A shared receipt leaves the device once its document is saved or
+  // discarded; until then a reload brings it back.
+  const shared = entryDialog.dataset.sharedReceipt;
+  delete entryDialog.dataset.sharedReceipt;
+  // A draft set aside as the session ended keeps it for its resumption.
+  const kept = !!shared && suspendedRecord?.sharedReceipt === shared;
+  if (shared && !kept) releaseTabReceipt(shared);
+  const done = shared && !kept && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
+  // Removed before the next one is looked for, so it is not opened again.
+  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(offerSharedReceipt);
+  else void done;
+});
 entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   if (busy) return;
@@ -347,6 +442,10 @@ if (!offlineEnabled && navigator.serviceWorker)
     .getRegistration()
     .then((registration) => registration?.update())
     .catch(() => {});
+// Receipts shared from a phone's share sheet arrive through a worker scoped
+// to /share/ alone, which caches no file of the app.
+if (!offlineEnabled && navigator.serviceWorker)
+  navigator.serviceWorker.register("/share-sw.js", { scope: "/share/" }).catch(() => {});
 // The release this page's script was built from, and the one the server runs.
 // They differ when an old copy of the page was served, as by a caching proxy
 // after an update: the page then offers a reload. Local builds name none.
@@ -399,21 +498,16 @@ async function api(path, body, token = auth, signal = undefined) {
     if (!offlineEnabled && response.status === 401 && logged) {
       const form = entryDialog.querySelector("#record");
       if (form && onlineUser && s && !suspendedRecord) {
-        suspendedRecord = {
-          user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
-          page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
-          values: recordValues(form), copiedContact: carriedContact(form), attempt: unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length ? recordAttempt : null,
-          walletAction: entryTrigger?.dataset.walletAction,
-          file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
-          // A reduced or converted photo belongs to the attempt that carried it.
-          photoReduced,
-        };
+        suspendedRecord = recordDraft(form, unconfirmedWrites.has(s.event.ID) || !body?.Ops?.length);
+        storeDraft(suspendedRecord);
       }
       endedSignIns++;
       // Last year's figures were checked for this sign-in only.
       previousStatement = null;
       previousAsked++;
       unconfirmedWrites.clear();
+      mergeAttempts.clear();
+      mergeTargets.clear();
       clearWalletBatches();
       closeEditor();
       setDraftsAside();
@@ -559,8 +653,18 @@ const signOutCookie = signOutCookieName + "=1";
 // Every browser with Web Locks, which signing in needs, has the channel too.
 const signOutNews = typeof BroadcastChannel === "function" ? new BroadcastChannel(signOutKey) : null;
 signOutNews?.addEventListener("message", (e) => {
-  if (e.data === "signed-out") location.reload();
+  if (e.data === "signed-out") signedOutElsewhere();
 });
+// A sign-out in another tab leaves no booking of the account in this one
+// either: its draft goes before the reload, which may find the sign-out
+// already finished. A tab whose own sign-in failed keeps its entry.
+function signedOutElsewhere() {
+  if (!entryKeptOnSignOut()) {
+    suspendedRecord = null;
+    dropDraft();
+  }
+  location.reload();
+}
 function signOutCookieKept() {
   try {
     return document.cookie.split("; ").includes(signOutCookie);
@@ -589,6 +693,7 @@ function keepSignOut() {
   }
 }
 function forgetSignOut() {
+  keepEntryOnSignOut(false);
   try {
     localStorage.removeItem(signOutKey);
   } catch { /* Nothing was kept there. */ }
@@ -639,7 +744,9 @@ function signInTurn(send, signedIn) {
       // api() marks an answer it could not read; a refusal carries its status.
       if (unsure || error?.answered || (stop.signal.aborted && error?.status === undefined)) {
         keepSignOut();
-        await endSession();
+        // A sign-in that failed on the way keeps the entry for this account.
+        keepEntryOnSignOut(true);
+        await endSession(true);
       }
       throw error;
     } finally {
@@ -647,17 +754,41 @@ function signInTurn(send, signedIn) {
     }
   });
 }
+// A sign-in that failed on the way keeps this tab's entry until its sign-out
+// is confirmed, also when that sign-out is retried later.
+const keptEntryKey = "bonfire-sign-out-keeps-entry";
+function keepEntryOnSignOut(keep) {
+  try {
+    if (keep) sessionStorage.setItem(keptEntryKey, "1");
+    else sessionStorage.removeItem(keptEntryKey);
+  } catch { /* Then a retried sign-out drops the entry. */ }
+}
+function entryKeptOnSignOut() {
+  try {
+    return sessionStorage.getItem(keptEntryKey) !== null;
+  } catch {
+    return false;
+  }
+}
 function finishSignOut(requested = false) {
   if (!requested && !signOutPending()) return Promise.resolve(true);
   return sessionTurn(async () => {
     // A sign-in or a sign-out in another tab may have had the turn before.
     if (!requested && !signOutPending()) return true;
-    return endSession();
+    if (requested) keepEntryOnSignOut(false);
+    return endSession(entryKeptOnSignOut());
   }).catch(() => false);
 }
 // endSession asks the server to end the session, within a turn the caller
 // holds; true once the server has confirmed it.
-async function endSession() {
+async function endSession(keepEntry = false) {
+  // A sign-out leaves no booking of this account in the tab for the next person.
+  if (!keepEntry) {
+    suspendedRecord = null;
+    dropDraft();
+    duplicateConfirmed = "";
+    dropSharedReceipt();
+  }
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
   try {
@@ -682,7 +813,7 @@ async function endSession() {
 // A sign-out in another tab ends the session for every tab, also while this
 // one is still loading it: the start sees the mark and shows the sign-in.
 window.addEventListener("storage", (e) => {
-  if (e.key === signOutKey && e.newValue !== null) location.reload();
+  if (e.key === signOutKey && e.newValue !== null) signedOutElsewhere();
 });
 window.addEventListener("online", () => void finishSignOut());
 import { donationReport } from "./donors.js";
@@ -690,6 +821,11 @@ const bearer = () =>
   offlineEnabled ? "Bearer " + s.device + "." + s.token : "";
 let donorAccess = false;
 const unconfirmedWrites = new Set();
+// A merge's save per workspace whose answer was lost, checked before the merge runs again.
+const mergeAttempts = new Map();
+// A merge under way keeps its destination until the server has ended it: the
+// bookings moved already name that contact. Duplicate's ID to the one kept.
+const mergeTargets = new Map();
 // Template drafts belong to an account's work in one workspace. While another
 // workspace is open they wait here; they are gone when the page is closed.
 const keptDrafts = new Map();
@@ -737,7 +873,13 @@ async function workspaceRequest(id, body) {
     throw Error(
       "Refresh the server records and check the last entry before saving again.",
     );
-  if (body.Ops?.length && entryDialog.dataset.recordWorkspace === id) recordAttempt = body;
+  if (body.Ops?.length && entryDialog.dataset.recordWorkspace === id) {
+    recordAttempt = body;
+    // Kept before it goes out, so a reload while it is on its way checks
+    // the server on resume instead of saving it a second time.
+    const form = entryDialog.querySelector("#record");
+    if (form && !offlineEnabled && onlineUser && s && !suspendedRecord) storeDraft(recordDraft(form, true));
+  }
   try {
     const result = await api("online?event=" + encodeURIComponent(id), body);
     unconfirmedWrites.delete(id);
@@ -752,7 +894,11 @@ async function workspaceRequest(id, body) {
         { cause: err },
       );
     }
-    if (recordAttempt === body) recordAttempt = null;
+    if (recordAttempt === body) {
+      recordAttempt = null;
+      // Refused for good: a reload resumes the entry, not the refused save.
+      keepDraft();
+    }
     throw err;
   }
 }
@@ -779,7 +925,8 @@ const fileName = (parts, ext) =>
     .slice(0, 150) +
   "." +
   ext;
-async function reprint(row, format) {
+// With mail, an issued original from the list, the mail program opens after.
+async function reprint(row, format, mail) {
   if (!row.Data[format])
     throw Error("This original requires a receipt profile.");
   if (!s.recovery)
@@ -803,6 +950,7 @@ async function reprint(row, format) {
     ),
     documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()),
   );
+  if (mail) mailOriginal(mail);
 }
 // An answer for a sign-in that has ended in the meantime.
 const signInEnded = () => Object.assign(Error("Sign in again."), { status: 401, signedOut: true });
@@ -1224,7 +1372,14 @@ const filterTitles = {
   account: "Account",
   bar: "Bar",
   event: "Event",
+  document: "Supporting document",
 };
+// The bookings a duplicate is looked for in before saving.
+const duplicateKinds = new Set(["income", "expense", "bill", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
+const documentChoices = [
+  ["missing", "Without a document"],
+  ["present", "With a document"],
+];
 // The event a booking of the general cashbook is assigned to, if any.
 const assignmentOf = (r) => (!offlineEnabled && s?.event.General ? s.assignments?.[r.ID] : undefined);
 function eventMark(r) {
@@ -1254,7 +1409,9 @@ function activeFilters() {
           ? financialLabel(value)
           : key === "from" || key === "until"
             ? dat(value)
-            : key === "event"
+            : key === "document"
+              ? documentChoices.find(([v]) => v === value)?.[1] || value
+              : key === "event"
               ? value === "none"
                 ? "No event"
                 : verbatim(events.find((e) => e.ID === value)?.Name || "Unknown event")
@@ -1457,9 +1614,614 @@ function entryActions(r, editable) {
         esc(r.ID) +
         '">' +
         (r.Data.Retired ? "Restore" : "Archive") +
-        "</button>"
+        "</button>" +
+        (r.Kind === "contact" && !r.Data.Retired && !offlineEnabled
+          ? '<button type="button" class="secondary" data-merge-contact="' + esc(r.ID) + '" aria-haspopup="dialog">Merge</button>'
+          : "")
       : "")
   );
+}
+// Archives or restores a contact or a price, with the reason given.
+function changeLifecycle(b) {
+  const row = rows().find((r) => r.ID === b.dataset.lifecycle);
+  openReasonEditor(
+    b,
+    row.Data.Retired ? "Restore entry" : "Archive entry",
+    describedText(row),
+    async (reason) => {
+      if (reason.length < 3) throw Error("Enter a reason.");
+      await queue(
+        row.Kind,
+        {
+          ...row.Data,
+          Retired: !row.Data.Retired,
+          Fields: {
+            ...row.Data.Fields,
+            lifecycle: row.Data.Retired
+              ? "Wiederhergestellt"
+              : "Archiviert",
+            lifecycleReason: reason,
+          },
+        },
+        row.ID,
+        row.Revision,
+      );
+    },
+  );
+}
+// Merges a duplicate contact into the one kept: every booking that names it
+// and can still be changed is saved again with the kept contact, workspace by
+// workspace, through the usual save, and the duplicate is archived with the
+// reason. A booking of a closed period or fiscal year, or one an issued
+// original stands on, keeps the archived duplicate, as its records say.
+function openContactMerge(b) {
+  const duplicate = rows().find((r) => r.ID === b.dataset.mergeContact && r.Kind === "contact");
+  if (!duplicate) throw Error("This entry is no longer available.");
+  const others = rows()
+    .filter((r) => r.Kind === "contact" && !r.Data.Retired && r.ID !== duplicate.ID)
+    .sort((x, y) => byName(x.Data.Label, y.Data.Label));
+  if (!others.length) throw Error("There is no other contact to keep.");
+  const begun = others.find((r) => r.ID === mergeTargets.get(duplicate.ID));
+  openEditor(
+    b,
+    "Merge contact",
+    "<p>" + esc("Bookings of " + verbatim(duplicate.Data.Label) + " move to the contact you keep; then it is archived.") + "</p>" +
+      form(
+        "contact-merge",
+        // Nothing is chosen ahead, and same-name contacts show what tells them apart.
+        select("keep", "Contact to keep", [["", "Select a contact"], ...others.map((r) => [r.ID, verbatim([r.Data.Label, r.Data.Address, r.Data.Fields?.distinct].filter(Boolean).join(" · "))])], begun?.ID || "", true) +
+          field("reason", "Reason", "text", true),
+        "Merge contact",
+        button("cancel", "Cancel", true),
+      ),
+  );
+  entryDialog.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const values = new FormData(event.target);
+      const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
+      if (!keep) throw Error("Select a contact.");
+      if (reason.length < 3) throw Error("Enter a reason.");
+      // The reason goes into each booking moved, which keeps it as its note.
+      if ([...reason].length > 500) throw Error("Keep the reason to 500 characters.");
+      // A save of an earlier attempt whose answer was lost is checked first,
+      // so the bookings listed next are the ones still to move.
+      for (const [event, operation] of mergeAttempts) {
+        const receipt = await api("online?event=" + encodeURIComponent(event), { CheckOperation: operation });
+        if (typeof receipt.applied !== "boolean") throw Error("The server could not verify this entry.");
+        unconfirmedWrites.delete(event);
+        mergeAttempts.delete(event);
+      }
+      const { bookings, keepLacksDonorDetails } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID) + "&keep=" + encodeURIComponent(keep.ID));
+      // A donation reported for the duplicate needs the donor's details on the
+      // contact kept; the server checks them, dates of birth included.
+      if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
+        throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
+      let moved = 0, kept = 0;
+      const seen = bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+      // The server records the merge first: it keeps its contact across a
+      // reload, and refuses another one while some bookings name the first.
+      if (bookings.some((u) => !u.Closed)) {
+        await api("contacts/merge", { From: duplicate.ID, To: keep.ID, Reason: reason, Seen: seen, Begin: true });
+        mergeTargets.set(duplicate.ID, keep.ID);
+      }
+      for (const use of bookings) {
+        if (use.Closed) {
+          kept++;
+          continue;
+        }
+        const op = { LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: 1, Kind: use.Kind, Target: use.ID, Base: use.Revision, Data: { ...use.Data, Contact: keep.ID, Note: reason } };
+        try {
+          await workspaceRequest(use.Event, { Ops: [op], Prints: [], ReceiptOnly: true });
+          moved++;
+        } catch (error) {
+          if (unconfirmedWrites.has(use.Event)) mergeAttempts.set(use.Event, op.ID);
+          // A booking the server keeps as it is stays with the archived
+          // duplicate; one changed meanwhile stops the merge before archiving.
+          if (error.status !== 409 && error.status !== 422) throw error;
+          if (/conflicts with the current records|revision has changed/.test(error.message))
+            throw Error("A booking of this contact changed meanwhile. Refresh and merge again.", { cause: error });
+          kept++;
+        }
+      }
+      // The server ends the merge: it refuses if a booking of the duplicate
+      // was added or changed meanwhile, keeps the identifier the tax office
+      // knows and archives the duplicate with a link to the contact kept.
+      await api("contacts/merge", {
+        From: duplicate.ID,
+        To: keep.ID,
+        Reason: reason,
+        Seen: seen,
+      });
+      mergeTargets.delete(duplicate.ID);
+      await sync();
+      show();
+      closeEditor();
+      confirmDone(
+        "Merged. " + moved + " bookings now name " + verbatim(keep.Data.Label) + "; " + kept + " that can no longer be changed keep the archived contact.",
+      );
+    });
+  });
+}
+// The report for the general assembly: the fiscal year and the two before it,
+// each from its own cashbook, events and account balances as the server
+// holds them. Event results include the cashbook bookings assigned to them,
+// so they stand beside the cashbook's figures, not added to them.
+const eventResult = (e) => (e.ReceiptsCents ?? 0) - (e.PaidCents ?? 0) - (e.OutstandingCents ?? 0);
+async function openAssemblyReport(trigger) {
+  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
+  const at = ordered.findIndex((y) => y.ID === selectedYear);
+  if (at < 0) throw Error("Select a fiscal year.");
+  const shown = ordered.slice(at, at + 3);
+  const session = s;
+  const figures = await Promise.all(shown.map(async (year) => {
+    // overview=1 carries each event's result.
+    const spaces = await api("events?overview=1&year=" + encodeURIComponent(year.ID));
+    // Every general cashbook of the year, an older one assigned to it too,
+    // read as the server holds it now, like the balances beside it.
+    const ledgers = spaces.filter((e) => e.General);
+    const ledgerRows = (await Promise.all(ledgers.map(async (ledger) =>
+      visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }))))).flat();
+    const balances = await api("year-balances?year=" + encodeURIComponent(year.ID));
+    // Documented accounts hold the money of the cashbook total beside them:
+    // like the accounts page, the report counts it once, as that total.
+    const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space));
+    // A total is known only when every account has its figure.
+    const total = (key) => (accounts.length && accounts.every((b) => b[key] != null) ? accounts.reduce((n, b) => n + b[key], 0) : null);
+    return { year, ...yearFigures(ledgerRows), events: spaces.filter((e) => !e.General), accounts, opening: total("Opening"), actual: total("Actual") };
+  }));
+  // Answers that arrive after the session ended or changed are not shown.
+  if (s !== session || !s) return;
+  const money = (v) => (v == null ? "—" : eur(v));
+  const head = (first) => "<thead><tr><th scope=\"col\">" + first + "</th>" + figures.map((f) => '<th scope="col" class="num">' + own(f.year.Name) + "</th>").join("") + "</tr></thead>";
+  const line = (label, pick) => "<tr><th scope=\"row\">" + label + "</th>" + figures.map((f) => '<td class="num">' + money(pick(f)) + "</td>").join("") + "</tr>";
+  const byCategory = (key) => {
+    const names = [...new Set(figures.flatMap((f) => [...f[key].keys()]))].sort((a, b) => byName(a, b));
+    return names.map((name) => line(name ? own(name) : "Without category", (f) => f[key].get(name) ?? 0)).join("");
+  };
+  const events = figures[0].events;
+  const report =
+    '<div class="assembly-report">' +
+    (figures[0].year.Closed ? "" : '<p class="st warn">Provisional: this fiscal year is not closed yet.</p>') +
+    '<div class="list"><table>' + head("Cashbook") + "<tbody>" +
+    line("Opening balance", (f) => f.opening) + line("Income", (f) => f.receipts) + line("Expenses", (f) => f.paid) +
+    line("Net result", (f) => f.net) + line("Closing balance", (f) => f.actual) +
+    // As the event list counts it: unreimbursed expenses lower the result.
+    line("Result of the events", (f) => f.events.reduce((n, e) => n + eventResult(e), 0)) +
+    "</tbody></table></div>" +
+    "<h3>Income by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("income") + "</tbody></table></div>" +
+    "<h3>Expenses by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("expenses") + "</tbody></table></div>" +
+    (events.length
+      ? "<h3>Events</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Event</th><th scope=\"col\" class=\"num\">Receipts</th><th scope=\"col\" class=\"num\">Costs</th><th scope=\"col\" class=\"num\">Unreimbursed expenses</th><th scope=\"col\" class=\"num\">Result</th></tr></thead><tbody>" +
+        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.OutstandingCents ?? 0) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : eventResult(e)) + "</td></tr>").join("") +
+        "</tbody></table></div><p class=\"muted\">Event results include the cashbook bookings assigned to them.</p>"
+      : "") +
+    (figures[0].accounts.length
+      ? "<h3>Balances per account</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Account</th><th scope=\"col\" class=\"num\">Opening balance</th><th scope=\"col\" class=\"num\">Closing balance</th></tr></thead><tbody>" +
+        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + own(b.Name) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
+        "</tbody></table></div>"
+      : "") +
+    '<div class="actions"><button type="button" data-print-report>Print</button>' + button("cancel", "Close", true) + "</div></div>";
+  openEditor(trigger, "Report for the general assembly · " + verbatim(figures[0].year.Name), report);
+  entryDialog.classList.add("wide-dialog", "print-report");
+  entryDialog.querySelector("[data-print-report]").addEventListener("click", () => window.print());
+}
+// The report's button sits outside the main click handler's list.
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.("[data-assembly-report]");
+  if (b) action(() => openAssemblyReport(b));
+});
+// The general cashbook's plan for the fiscal year beside what has been
+// booked, per category: for accounts that keep the books, on the overview.
+let budgetShown = null, budgetActual = null, budgetRequest = 0;
+// The year's actual figures from every general cashbook assigned to it, an
+// older one too: the one open as shown, the others as the server holds them.
+// None for a year without a general cashbook.
+async function yearActuals(yearID, open) {
+  const ledgers = (await api("events?year=" + encodeURIComponent(yearID))).filter((e) => e.General);
+  if (!ledgers.length) return null;
+  const lists = await Promise.all(ledgers.map(async (ledger) => ledger.ID === open?.ID ? open.rows
+    : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }))));
+  return yearFigures(lists.flat());
+}
+async function fillBudget() {
+  const host = article.querySelector("#budget");
+  if (!host || !keepsBooks(s.role) || offlineEnabled) return;
+  // Only the latest request's answer is shown; an earlier one may arrive later.
+  const year = selectedYear, event = s.event.ID, session = s, mine = ++budgetRequest;
+  let plan, actual;
+  try {
+    [plan, actual] = await Promise.all([api("years/budget?year=" + encodeURIComponent(year)), yearActuals(year, { ID: event, rows: rows() })]);
+  } catch {
+    return;
+  }
+  const target = article.querySelector("#budget");
+  // An answer from before a new sign-in is not this account's.
+  if (!target || mine !== budgetRequest || s !== session || !keepsBooks(s.role) || selectedYear !== year || s?.event.ID !== event) return;
+  budgetShown = plan;
+  budgetActual = actual || yearFigures(rows());
+  target.outerHTML = budgetPanel(plan, budgetActual);
+}
+function budgetPanel(plan, actual) {
+  const writable = !s.closed && !s.yearClosed;
+  const edit = writable ? '<button type="button" class="secondary" data-budget-edit aria-haspopup="dialog">' + (plan.Revision ? "Edit plan" : "Plan the year") + "</button>" : "";
+  const planned = Object.keys(plan.Income).length + Object.keys(plan.Expenses).length;
+  if (!planned)
+    return '<section id="budget"><h2>Plan and actual</h2><p class="muted">No plan for this fiscal year yet. A plan per category shows here beside the bookings.</p>' + edit + "</section>";
+  const side = (title, planKey, actualKey, outflow) => {
+    const names = [...new Set([...Object.keys(plan[planKey]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
+    return (
+      "<h3>" + title + '</h3><div class="list"><table class="budget"><thead><tr><th scope="col">Category</th><th scope="col" class="num">Plan</th><th scope="col" class="num">Actual</th><th scope="col" class="num">' +
+      (outflow ? "Left" : "Still expected") + '</th><th scope="col" aria-label="Share of plan"></th></tr></thead><tbody>' +
+      names
+        .map((name) => {
+          const p = (Object.hasOwn(plan[planKey], name) && plan[planKey][name]) || 0, a = actual[actualKey].get(name) || 0;
+          const over = outflow && a > p;
+          const share = p ? Math.min(100, Math.round((Math.max(a, 0) / p) * 100)) : a > 0 ? 100 : 0;
+          return (
+            "<tr" + (over ? ' class="over-plan"' : "") + '><th scope="row">' + (name ? own(name) : "Without category") + '</th><td class="num">' + (p ? eur(p) : "—") +
+            '</td><td class="num">' + eur(a) + '</td><td class="num">' + eur(p - a) + (over ? ' <span class="st warn">Over plan</span>' : "") +
+            '</td><td><svg class="budget-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="budget-track" x="0" y="0" width="100" height="8"></rect><rect class="budget-used" x="0" y="0" width="' + share + '" height="8"></rect></svg></td></tr>'
+          );
+        })
+        .join("") +
+      "</tbody></table></div>"
+    );
+  };
+  return '<section id="budget"><h2>Plan and actual</h2>' + side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true) + edit + "</section>";
+}
+// The plan's editor: one line per category on each side, with room for new
+// ones, optionally filled with last year's actual figures.
+function openBudgetEditor(trigger) {
+  const plan = budgetShown;
+  if (!plan) throw Error("Refresh the workspace.");
+  const actual = budgetActual || yearFigures(rows());
+  const lines = (key, actualKey) => {
+    const names = [...new Set([...Object.keys(plan[key]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
+    // The three added rows stay empty, also beside a category without a name.
+    return [...names, "", "", ""]
+      .map((name, i) => [name, i < names.length])
+      .map(([name, saved], i) =>
+        '<div class="budget-line"><input name="' + key + "-name-" + i + '" aria-label="Category" placeholder="Category" value="' + esc(name) + '"><input name="' + key + "-amount-" + i +
+        '" inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (saved && Object.hasOwn(plan[key], name) && plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
+      .join("");
+  };
+  openEditor(
+    trigger,
+    "Plan for " + verbatim(fiscalYear()?.Name || ""),
+    '<form id="budget-plan"><h3>Income</h3>' + lines("Income", "income") + "<h3>Expenses</h3>" + lines("Expenses", "expenses") +
+      '<div class="actions"><button type="submit">Save plan</button><button type="button" class="secondary" data-budget-fill>Fill in last year\'s actual figures</button>' + button("cancel", "Cancel", true) + "</div></form>",
+  );
+  const f = entryDialog.querySelector("#budget-plan");
+  // The revision this editor saves over; a conflict moves it on, once the
+  // user has seen that the plan changed.
+  let base = plan.Revision;
+  f.querySelector("[data-budget-fill]").addEventListener("click", () => action(() => fillBudgetFromLastYear(f)));
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const read = (key) => {
+        // A category is a key of its own, also one named like an object property.
+        const out = Object.create(null);
+        for (const input of f.querySelectorAll('[name^="' + key + '-name-"]')) {
+          const amount = f.elements[input.name.replace("-name-", "-amount-")].value.trim();
+          if (!amount) continue;
+          const value = cents(amount);
+          if (!Number.isSafeInteger(value) || value < 0) throw Error("Enter each planned amount as a category of up to 100 characters and a valid amount.");
+          out[input.value.trim()] = (out[input.value.trim()] || 0) + value;
+        }
+        return out;
+      };
+      try {
+        await api("years/budget", { Year: plan.Year, Revision: base, Income: read("Income"), Expenses: read("Expenses") });
+      } catch (error) {
+        // Changed elsewhere: the amounts typed stay, and a second save
+        // replaces the plan as it is now with them.
+        if (error.status === 409) {
+          budgetShown = await api("years/budget?year=" + encodeURIComponent(plan.Year));
+          base = budgetShown.Revision;
+          throw Error("The plan was changed in the meantime. Your amounts are kept: Save plan replaces the current plan with them, Cancel keeps the current one.", { cause: error });
+        }
+        throw error;
+      }
+      closeEditor();
+      show();
+      confirmDone("The plan is saved.");
+    });
+  });
+}
+// Last year's actual figures per category, as amounts of the plan.
+async function fillBudgetFromLastYear(f) {
+  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
+  const last = ordered[ordered.findIndex((y) => y.ID === selectedYear) + 1];
+  if (!last) throw Error("There is no fiscal year before this one.");
+  const figures = await yearActuals(last.ID);
+  if (!figures) throw Error("There is no fiscal year before this one.");
+  for (const [key, actualKey] of [["Income", "income"], ["Expenses", "expenses"]]) {
+    const inputs = [...f.querySelectorAll('[name^="' + key + '-name-"]')];
+    for (const [name, value] of figures[actualKey]) {
+      if (value <= 0) continue;
+      let input = inputs.find((i) => i.value.trim() === name) || inputs.find((i) => !i.value.trim() && !f.elements[i.name.replace("-name-", "-amount-")].value);
+      if (!input) {
+        const last = inputs.at(-1).closest(".budget-line"), copy = last.cloneNode(true), n = inputs.length;
+        copy.querySelectorAll("input").forEach((i) => ((i.name = i.name.replace(/-\d+$/, "-" + n)), (i.value = "")));
+        last.after(copy);
+        input = copy.querySelector("input");
+        inputs.push(input);
+      }
+      input.value = name;
+      f.elements[input.name.replace("-name-", "-amount-")].value = amountInput(value);
+    }
+  }
+}
+// The plan's buttons sit outside the main click handler's list.
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.("[data-budget-edit]");
+  if (b) action(async () => openBudgetEditor(b));
+});
+// An incoming invoice: its number, category and the day it is due.
+const billFields = () =>
+  field("Category", "Category") + field("Reference", "Invoice number") + field("field_due", "Due date", "date");
+// The open incoming invoices an expense can pay; one it already pays stays listed.
+function billChoice() {
+  const open = openBills(rows());
+  const chosen = edit?.Data.Fields?.bill;
+  if (!open.length && !chosen) return "";
+  return select("field_bill", "Pays incoming invoice (optional)", [
+    ["", "None"],
+    ...open.map(({ bill, open: left }) => [bill.ID, verbatim(bill.Data.Label) + " · open " + eur(left)]),
+    ...(chosen && !open.some(({ bill }) => bill.ID === chosen) ? [[chosen, verbatim(rows().find((r) => r.ID === chosen)?.Data.Label || chosen)]] : []),
+  ]);
+}
+// Choosing an incoming invoice fills in what is still open, its text,
+// supplier and category, as far as nothing has been typed there yet.
+function fillFromBill(form) {
+  const found = openBills(rows()).find(({ bill }) => bill.ID === form.elements.field_bill.value);
+  // A field the previously chosen invoice filled takes the new one's value;
+  // one the user typed stays.
+  const filled = JSON.parse(form.dataset.billFilled || "{}"), now = {};
+  // An event's payment form has no contact field: the supplier goes with the
+  // save as a copied contact, the way a copied booking keeps its contact.
+  const hiddenContact = !form.elements.namedItem("Contact");
+  // It is kept apart from a copied booking's contact, which comes back when
+  // the invoice is cleared.
+  delete form.dataset.billContact;
+  if (hiddenContact && found?.bill.Data.Contact) form.dataset.billContact = found.bill.Data.Contact;
+  if (!found) {
+    // No invoice: what the last one filled in goes, what the user typed stays.
+    for (const [name, value] of Object.entries(filled)) {
+      const input = form.elements.namedItem(name);
+      if (input?.value === value) input.value = "";
+    }
+    form.dataset.billFilled = "{}";
+    return;
+  }
+  const { bill, open } = found, set = (name, value) => {
+    const input = form.elements.namedItem(name);
+    if (!input || input.value && input.value !== filled[name]) return;
+    input.value = value || "";
+    if (value) now[name] = value;
+  };
+  set("Label", bill.Data.Label);
+  set("amount", amountInput(open));
+  set("Contact", bill.Data.Contact);
+  set("Category", bill.Data.Category);
+  form.dataset.billFilled = JSON.stringify(now);
+}
+// The payment of an incoming invoice starts from it: an expense that names it.
+function openBillPayment(trigger) {
+  if (!openBills(rows()).some(({ bill }) => bill.ID === trigger.dataset.payBill)) throw Error("This entry is no longer available.");
+  // The overview records only opening balances: the payment is entered in the journal.
+  if (!editableKinds().includes("expense")) {
+    rememberBookingList();
+    // An event enters its expenses among its payments.
+    page = s.event.General ? "Journal" : "Zahlungen";
+    filter = "";
+    journalFilters = {};
+    edit = null;
+    show();
+  }
+  kind = "expense";
+  openRecord(article.querySelector('[data-act="focusEntry"]') || trigger);
+  const form = entryDialog.querySelector("#record");
+  if (!form?.elements.field_bill) return;
+  form.elements.field_bill.value = trigger.dataset.payBill;
+  fillFromBill(form);
+  recordBaseline = recordValues(form);
+  (form.elements.Date || form.elements.amount)?.focus();
+}
+// The Pay button of the overview's incoming invoices.
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.("[data-pay-bill]");
+  if (b) action(async () => openBillPayment(b));
+});
+// A receipt shared from the phone waits in the share worker's cache. Once a
+// workspace is open, it becomes a new supporting document in the cashbook's
+// journal, where the booking it belongs to is chosen; a Read account is told
+// it cannot record one.
+const sharedReceiptLife = 15 * 60 * 1000;
+// A receipt opened in a document is held for its account for a day.
+const heldReceiptLife = 24 * 60 * 60 * 1000;
+// Set while a shared receipt waits for the general cashbook to be opened.
+let receiptAwaitsCashbook = false;
+// offerSharedReceipt looks for a shared receipt now, or after the action
+// under way, behind whatever already waits for it: a click dropped while busy
+// would leave the receipt until the next start.
+function offerSharedReceipt() {
+  if (!busy) return void action(takeSharedReceipt);
+  const waiting = afterBusy;
+  if (waiting === takeSharedReceipt) return;
+  afterBusy = waiting ? async () => (await waiting(), await takeSharedReceipt()) : takeSharedReceipt;
+}
+async function takeSharedReceipt() {
+  // The notes need only a signed-in account; a receipt waits for a cashbook.
+  if (offlineEnabled || !("caches" in window) || !onlineUser || entryDialog.open) return;
+  // The storage may be what failed: the note in the address is shown without it.
+  const cache = await caches.open("share-pending").catch(() => null);
+  // The server's or the worker's answer when the share could not be kept.
+  if (new URLSearchParams(location.search).get("share") === "lost") {
+    history.replaceState(null, "", location.pathname + location.hash);
+    notice.textContent = "The shared receipt could not be kept on this device. Share it again.";
+  }
+  if (!cache) return;
+  const failed = await cache.match("/share/failed");
+  if (failed) {
+    await cache.delete("/share/failed");
+    if (Date.now() - Number(failed.headers.get("X-Shared-At")) < sharedReceiptLife)
+      notice.textContent = {
+        several: "Several files were shared at once, and none was kept. Share one receipt at a time.",
+        large: "The shared file is too large: a document takes 4 MiB at most. Share a smaller file.",
+      }[failed.headers.get("X-Reason")] || "The shared receipt could not be kept on this device. Share it again.";
+  }
+  // Each receipt has a key of its own, so removing this one never removes a
+  // newer share; a worker of an earlier version kept one at /share/pending.
+  // One opened already is held for its account under /share/open/, which a
+  // later share leaves: it opens again after a reload, unless the draft set
+  // aside for its document holds it.
+  const user = onlineUser.user;
+  const held = new Set([suspendedRecord?.sharedReceipt, entryDialog.dataset.sharedReceipt].filter(Boolean));
+  const entries = [];
+  for (const request of await cache.keys()) {
+    const key = new URL(request.url).pathname, response = await cache.match(request);
+    if (!response) continue;
+    if (key.startsWith("/share/open/")) {
+      // Another account's, or one left for a day, goes.
+      if (response.headers.get("X-Taken-By") !== user || !(Date.now() - Number(response.headers.get("X-Taken-At")) < heldReceiptLife)) {
+        await cache.delete(request);
+        continue;
+      }
+      // Another tab's stays with that tab.
+      if (!held.has(key) && tabReceipts().includes(key)) entries.push({ key, response, opened: true });
+    } else if (key.startsWith("/share/pending")) entries.push({ key, response, opened: false });
+  }
+  // A new share first, the newest of them; then one opened before.
+  const newest = entries.sort((a, b) => Number(a.opened) - Number(b.opened) ||
+    Number(b.response.headers.get("X-Shared-At")) - Number(a.response.headers.get("X-Shared-At")))[0];
+  if (!newest) return;
+  const shared = newest.response, key = newest.key;
+  const file = new File([await shared.blob()], decodeURIComponent(shared.headers.get("X-File-Name") || "receipt"), { type: shared.headers.get("Content-Type") || "" });
+  const stamp = shared.headers.get("X-Shared-At");
+  const drop = () => cache.delete(key);
+  const role = s?.role ?? onlineUser.role;
+  if (!keepsBooks(role) || !(newest.opened || Date.now() - Number(stamp) < sharedReceiptLife)) {
+    await drop();
+    if (!keepsBooks(role)) notice.textContent = "A receipt was shared with BONFIRE, but this account cannot record supporting documents.";
+    return;
+  }
+  if (!s?.event.General) {
+    // A booking opened meanwhile keeps the editor; the receipt waits on.
+    if (entryDialog.open) return;
+    // The year's one general cashbook; without one the page stays as it is.
+    const ledger = defaultLedger(allSpaces.filter((e) => (selectedYear === legacyGroup ? !e.Year : e.Year === selectedYear)));
+    if (!ledger) {
+      notice.textContent = "Open the general cashbook to record the shared receipt.";
+      receiptAwaitsCashbook = true;
+      return;
+    }
+    // Leaving the event ends its unlocked reporting data, as any other way out.
+    donorAccess = false;
+    await selectFiscalWorkspace(selectedYear, ledger.ID);
+  }
+  // A closed cashbook takes no new document: the receipt goes, with a word,
+  // instead of returning at every sign-in.
+  if (!writableWorkspace()) {
+    await drop();
+    notice.textContent = "A receipt was shared with BONFIRE, but this fiscal year's cashbook is closed. Select an open year and share it again.";
+    return;
+  }
+  // Held for this account from now on, where a later share leaves it.
+  let holding = key;
+  if (!newest.opened) {
+    const claimed = "/share/open/" + crypto.randomUUID();
+    try {
+      await cache.put(claimed, new Response(file, { headers: {
+        "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name),
+        "X-Shared-At": String(stamp), "X-Taken-At": String(Date.now()), "X-Taken-By": user,
+      } }));
+      // Another tab took it first: that tab holds it.
+      if (!(await drop())) {
+        await cache.delete(claimed);
+        return;
+      }
+      holding = claimed;
+      claimTabReceipt(claimed);
+    } catch {
+      // Without room for a held copy it stays where the share put it, for a
+      // later try; an entry opened with it now could not bring it back.
+      await cache.delete(claimed).catch(() => {});
+      notice.textContent = "The shared receipt could not be taken over on this device: its storage is full. Free some space, then reload the page.";
+      return;
+    }
+  }
+  // A booking opened while this waited keeps the dialog; the receipt waits on.
+  if (entryDialog.open || !s || !onlineUser) return;
+  page = "Journal";
+  show();
+  kind = "attachment";
+  openRecord(article.querySelector('[data-act="focusEntry"]'));
+  const input = entryDialog.querySelector('#record [name="file"]');
+  if (!input) return;
+  putFile(input, file);
+  // Kept until this document is saved or discarded, so a reload brings it back.
+  entryDialog.dataset.sharedReceipt = holding;
+  confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
+}
+// A file chosen for an input, as if picked by hand.
+function putFile(input, file) {
+  const files = new DataTransfer();
+  files.items.add(file);
+  input.files = files.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+// The shared receipt this tab holds, by its key: the tab's storage outlasts
+// a reload, and another tab never opens it.
+const tabReceiptKey = "bonfire-shared-receipt";
+// Every receipt the tab holds, as one may wait in a draft while another is open.
+function tabReceipts() {
+  try {
+    const stored = sessionStorage.getItem(tabReceiptKey) || "[]";
+    // A single key, as a page of an earlier version stored it.
+    const keys = stored.startsWith("/share/") ? [stored] : JSON.parse(stored);
+    return Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function storeTabReceipts(keys) {
+  try {
+    if (keys.length) sessionStorage.setItem(tabReceiptKey, JSON.stringify(keys));
+    else sessionStorage.removeItem(tabReceiptKey);
+  } catch {
+    /* Without storage the receipt stays with this page. */
+  }
+}
+const claimTabReceipt = (key) => storeTabReceipts([...tabReceipts().filter((held) => held !== key), key]);
+const releaseTabReceipt = (key) => storeTabReceipts(tabReceipts().filter((held) => held !== key));
+// The shared receipt held under a key for this account, or null once it is
+// gone or its day has passed.
+async function heldReceipt(key) {
+  try {
+    if (!("caches" in window)) return null;
+    const cache = await caches.open("share-pending");
+    const response = await cache.match(key);
+    if (!response) return null;
+    if (response.headers.get("X-Taken-By") !== onlineUser?.user || !(Date.now() - Number(response.headers.get("X-Taken-At")) < heldReceiptLife)) {
+      await cache.delete(key);
+      releaseTabReceipt(key);
+      return null;
+    }
+    return new File([await response.blob()], decodeURIComponent(response.headers.get("X-File-Name") || "receipt"), { type: response.headers.get("Content-Type") || "" });
+  } catch {
+    return null;
+  }
+}
+// dropSharedReceipt: a sign-out leaves no shared receipt for the next account.
+function dropSharedReceipt() {
+  receiptAwaitsCashbook = false;
+  storeTabReceipts([]);
+  if ("caches" in window) caches.delete("share-pending").catch(() => {});
 }
 let conflictFiles;
 function incidentPanel() {
@@ -1902,6 +2664,7 @@ function formFields(k, countPhase = "") {
   if (
     k === "sponsorship" ||
     k === "donation" ||
+    k === "bill" ||
     (!eventBooking &&
       ["payment", "outlay", "income", "expense"].includes(k))
   ) {
@@ -1939,7 +2702,10 @@ function formFields(k, countPhase = "") {
       label("Approved invoice text", '<textarea name="field_legal" rows="3"></textarea>') +
       label("Closing line of letters", '<textarea name="field_purpose" rows="2"></textarea>') +
       label("Approved donation text", '<textarea name="field_donationLegal" rows="3"></textarea>') +
-      field("field_cardProvider", "Usual card provider");
+      field("field_cardProvider", "Usual card provider") +
+      // For donation data sent to the tax office.
+      field("field_vkz", "Administrative code for the register lookup (VKZ, optional)") +
+      field("field_taxNumber", "Tax number for FinanzOnline (9 digits, optional)");
   if (k === "contact")
     f +=
       field("field_salutation", "Letter salutation (optional)") +
@@ -2042,9 +2808,10 @@ function formFields(k, countPhase = "") {
       field("field_street", "Street and house number") +
       field("field_zip", "Postal code") +
       field("field_town", "Town or city") +
-      field("Category", "Person / company");
+      field("Category", "Person / company") +
+      field("field_email", "Email address (optional)", "email");
   }
-  if (monetary.has(k) && !["price", "cashback", "skim", "return"].includes(k)) {
+  if (monetary.has(k) && !["price", "cashback", "skim", "return", "bill"].includes(k)) {
     const sourceLabel = walletTopUp
       ? "Taken from (source)"
       : "Account / source";
@@ -2081,6 +2848,9 @@ function formFields(k, countPhase = "") {
           "text",
           true,
         );
+  if (k === "bill") f += billFields();
+  // An expense can pay an incoming invoice; choosing one fills in what is open.
+  if (k === "expense" && !offlineEnabled) f += billChoice();
   if (
     [
       "income",
@@ -2216,7 +2986,7 @@ function formFields(k, countPhase = "") {
     f +=
       '</div>' + denominationFields() + '<div class="form">';
   }
-  if (edit && ownOpenBooking(edit))
+  if (edit && ownOpenBooking(edit) && journalKinds.has(edit.Kind))
     f += field("Note", "Reason for correction (optional for a booking of your own)");
   else if (edit) f += field("Note", "Reason for correction", "text", true);
   else if (k === "contact") f += field("Note", "Note");
@@ -2279,6 +3049,7 @@ function journalFilterFields() {
         .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]),
     ]),
     ...(eventChoices().length ? [["event", "Event", eventChoices()]] : []),
+    ["document", "Supporting document", documentChoices],
   ]) {
     fields += label(
       title,
@@ -2321,7 +3092,7 @@ function rememberBookingList() {
 function ownOpenBooking(row) {
   return (
     !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
-    journalKinds.has(row.Kind) && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
+    (journalKinds.has(row.Kind) || row.Kind === "bill") && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
     !isImportedBooking(row) && !assignmentOf(row) &&
     !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
   );
@@ -2330,7 +3101,7 @@ function ownOpenBooking(row) {
 // the booking as its wallet, account, target, reference, sale or allocation.
 function refersTo(r, id) {
   const d = r.Data || {};
-  if ([d.Bar, d.Wallet, d.Account, d.To, d.Reference, d.Subject, d.Fields?.sale].includes(id)) return true;
+  if ([d.Bar, d.Wallet, d.Account, d.To, d.Reference, d.Subject, d.Fields?.sale, d.Fields?.bill].includes(id)) return true;
   const allocations = d.Allocations;
   return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
 }
@@ -2460,10 +3231,11 @@ function walletSettlementSummary(entries) {
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
+  const documented = isBookingList() && journalFilters.document ? documentedBookings(rows()) : undefined;
   const set = rows().filter(
     (r) =>
       kinds.includes(r.Kind) &&
-      (!isBookingList() || journalMatches(r, journalFilters)) &&
+      (!isBookingList() || journalMatches(r, journalFilters, documented)) &&
       (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
       (!filter ||
         (
@@ -2577,6 +3349,8 @@ function records() {
       );
     }
   }
+  // Last year's sponsors are filled in once the server has answered.
+  if (page === "Sponsoring" && keepsBooks(s.role) && !s.closed && !s.event.General) detail += '<section id="renewals" hidden></section>';
   if (page === "Perioden") {
     detail =
       form(
@@ -2614,6 +3388,8 @@ function records() {
         )
         .join("");
   }
+  if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
+    detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
@@ -3154,16 +3930,21 @@ const amountInput = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(
 async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
   page = destination;
+  offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
+  offerSharedReceipt();
+}
+// Offers an entry left open by an ended session or a reload of this tab.
+function offerResume(text) {
   const draft = suspendedRecord;
-  if (!draft) return;
+  if (!draft || !onlineUser) return;
   if (draft.user !== onlineUser.user || draft.role !== onlineUser.role ||
       !allSpaces.some(space => space.ID === draft.workspace && !space.Closed)) {
     suspendedRecord = null;
+    dropDraft();
     return;
   }
   openEditor(null, "Resume your unsaved entry?",
-    "<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>" +
-    '<div class="actions">' + button("resumeRecord", "Resume entry") + button("cancel", "Discard draft", true) + "</div>");
+    text + '<div class="actions">' + button("resumeRecord", "Resume entry") + button("cancel", "Discard draft", true) + "</div>");
 }
 
 async function resumeRecord() {
@@ -3196,6 +3977,19 @@ async function resumeRecord() {
   else restoreValues(form, draft.values);
   // A copied booking's contact went along unseen, and goes along again.
   if (!compare) carryContact(form, draft.copiedContact);
+  // So does the supplier of the invoice chosen, with what it filled in.
+  // Only while that invoice is still open and chosen again.
+  const billKept = !!draft.values.get("field_bill") && form.elements.field_bill?.value === draft.values.get("field_bill");
+  if (!compare && billKept && draft.billFilled) form.dataset.billFilled = draft.billFilled;
+  if (!compare && billKept && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
+  const billGone = !compare && !!draft.values.get("field_bill") && !billKept;
+  // A shared receipt the document held comes back with it.
+  const receipt = draft.sharedReceipt ? await heldReceipt(draft.sharedReceipt) : null;
+  const fileInput = form.querySelector('[name="file"]');
+  if (receipt && fileInput) {
+    putFile(fileInput, receipt);
+    entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
+  }
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -3210,7 +4004,8 @@ async function resumeRecord() {
     await checkRecordSave();
   } else if (!compare) {
     entryDialog.querySelector(".entry-status").textContent =
-      "Draft restored. Review it before saving." + (draft.file ? " Select the attachment again." : "");
+      "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "") +
+      (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
   }
 }
 
@@ -3258,6 +4053,7 @@ async function checkRecordSave(retry = false) {
         unconfirmedWrites.delete(event);
         recordAttempt = null;
         lockRecordForm(entryDialog.querySelector("#record"), false);
+        keepDraft();
       }
       throw error;
     }
@@ -3265,6 +4061,15 @@ async function checkRecordSave(retry = false) {
     const receipt = await api(path, { CheckOperation: body.Ops[0].ID });
     if (receipt.applied !== true) {
       if (receipt.applied !== false) throw Error("The server could not verify this entry.");
+      if (body.Trimmed) {
+        // The file did not fit the tab's storage, and the first request may
+        // still arrive: with its file chosen again, the entry goes out under
+        // the same reference, so both are one save.
+        lockRecordForm(entryDialog.querySelector("#record"), false);
+        entryDialog.querySelector(".entry-error").textContent =
+          "The server has not confirmed this entry yet. Choose its file again and save: it is sent under the same reference.";
+        return;
+      }
       const alert = entryDialog.querySelector(".entry-error");
       lockRecordForm(entryDialog.querySelector("#record"), true);
       alert.innerHTML = "The server has no confirmation for this submission. Retry the original entry once using the same reference." +
@@ -3476,11 +4281,14 @@ function donationPanel() {
   );
   if (!review) return panel("Donation reporting data", content);
   const data = review.preview.daten;
-  const booking = (id) => rows().find((r) => r.ID === id);
+  // A booking's ID is unique only within its workspace: one of another
+  // workspace is named by that workspace and corrected there.
+  const booking = (id, space) => (space === s.event.ID ? rows().find((r) => r.ID === id) : undefined);
   // The review is a snapshot; a donation corrected since then says so.
-  const named = (id, day, amount) => {
-    const r = booking(id);
-    if (!r) return esc(id);
+  const named = (id, space, day, amount) => {
+    const r = booking(id, space);
+    const where = space === s.event.ID ? "" : allSpaces.find((e) => e.ID === space)?.Name;
+    if (!r) return esc((where ? verbatim(where) + " · " : "") + id);
     const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
     return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
   };
@@ -3495,18 +4303,18 @@ function donationPanel() {
     (data.Spenden.length
       ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th></tr></thead><tbody>' +
         data.Spenden.map(
-          ({ Vorgang, Datum, BetragCent, Person }) =>
-            "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
+          ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person }) =>
+            "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
             own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td></tr>",
         ).join("") +
         "</tbody></table></div>"
       : "") +
     (data.Ausgeschlossen.length
       ? '<div class="list"><table><caption>Excluded donations</caption><thead><tr><th>Date</th><th>Donation</th><th>Reason</th><th aria-label="Actions"></th></tr></thead><tbody>' +
-        data.Ausgeschlossen.map(({ Vorgang, Grund }) => {
-          const r = booking(Vorgang);
+        data.Ausgeschlossen.map(({ Vorgang, Grund, ArbeitsbereichID }) => {
+          const r = booking(Vorgang, ArbeitsbereichID);
           return (
-            "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
+            "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang, ArbeitsbereichID) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
             (r && editableKinds().includes(r.Kind)
               ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
               : "") +
@@ -3524,7 +4332,8 @@ function donationPanel() {
           (h) =>
             "<li>" +
             esc(
-              h.at + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence),
+              h.at + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence) +
+                (h.file ? " · " + verbatim(h.file) : ""),
             ) +
             "</li>",
         )
@@ -3538,15 +4347,33 @@ function donationPanel() {
   };
   const options =
     latest && latest.status !== "Korrektur" ? next[latest.status] : ["Geprüft"];
-  if (!s.closed)
+  // A transmission names the file uploaded to FinanzOnline, the newest of the
+  // run first; recorded again, it can name another one, until a protocol of
+  // the run is read.
+  const ofRun = latest ? (donorReview.files || []).filter((f) => f.report === latest.id) : [];
+  const runFiles = ofRun.filter((f) => !f.read).reverse();
+  if (latest?.status === "Übermittelt" && runFiles.length && !ofRun.some((f) => f.read)) options.unshift("Übermittelt");
+  // A transmission or confirmation still records what happened to a file
+  // the cashbook released before it closed.
+  const shown = s.closed ? options.filter((v) => v === "Übermittelt" || v === "Bestätigt") : options;
+  if (shown.length)
     content += popupForm(
       "donorDecision",
       "Add review note",
       select(
         "step",
         "Decision",
-        options.map((v) => [v, financialLabel(v)]),
-      ) + field("reason", "Review note or external evidence", "text", true),
+        shown.map((v) => [v, financialLabel(v)]),
+      ) +
+        (shown.includes("Übermittelt")
+          ? // Chosen each time: the newest file is not always the one uploaded.
+            select("file", "File uploaded to FinanzOnline", [
+              ["", "Select the file uploaded"],
+              ...runFiles.map((f) => [f.ref, f.at + " · " + f.ref]),
+              ["none", "None: the federation's sheet or another way"],
+            ], latest?.status === "Übermittelt" ? latest.file || "none" : "")
+          : "") +
+        field("reason", "Review note or external evidence", "text", true),
       "Record decision",
     );
   const released = review.history.filter((h) => h.status === "Exportiert");
@@ -3560,8 +4387,133 @@ function donationPanel() {
       ),
       "Download verified file",
     );
-  return panel("Donation reporting data", content);
+  return panel("Donation reporting data", content + taxOfficeTools(review, released));
 }
+// The files for the tax office, in the general cashbook's review, which holds
+// the donations of every workspace: the register lookup for donors without an
+// identifier and the reading of its result, and from an approved export the
+// federation's sheet or the file for FinanzOnline.
+function taxOfficeTools(review, released) {
+  const data = review.preview.daten;
+  if (!s.event.General || data.Format !== "BONFIRE-Spendenpruefung/2") return "";
+  // Counted as the files total them: by identifier first, by contact without one.
+  const donors = new Set(data.Spenden.map((l) => (l.Person.VBPK ? "vbpk:" + l.Person.VBPK : l.Kontakt))).size;
+  const without = new Set(data.Spenden.filter((l) => !l.Person.VBPK).map((l) => l.Kontakt)).size;
+  const profile = rows().find((r) => r.Kind === "organization")?.Data.Fields || {};
+  // A run whose latest step is the approval comes first, the newest of them
+  // chosen: only such a run gives a file for FinanzOnline. The others stay
+  // for the federation's sheet.
+  const latest = new Map(review.history.map((h) => [h.id, h.status]));
+  const current = (h) => latest.get(h.id) === "Exportiert";
+  const choices = [...released].reverse().sort((a, b) => current(b) - current(a));
+  return (
+    '<h3>Tax office</h3><p>' + esc(donors + " donors") + " · " + esc(without + " without identifier") + "</p>" +
+    (without && !s.closed
+      ? form("registerLookup",
+          field("contact", "Contact person and phone for the register", "text", true) +
+          field("email", "Email for notices from the register", "email", true) +
+          field("vkz", "Administrative code of the brigade (VKZ)", "text", true, profile.vkz || ""),
+          "Download register lookup file")
+      : "") +
+    (s.closed ? "" : form("registerResult", label("Result of the register lookup (CSV or ZIP)", '<input type="file" name="file" accept=".csv,.zip" required>'), "Read identifiers")) +
+    (released.length
+      ? form("taxFile",
+          select("report", "Approved export", choices.map((h) => [h.id, h.at + " · " + h.id])) +
+          select("format", "File", [["sheet", "Federation sheet (Excel)"], ["xml", "File for FinanzOnline (XML)"]]),
+          "Download file for the tax office")
+      : "") +
+    // A protocol may arrive after the cashbook was closed; it is read even so.
+    (released.length
+      ? form("taxProtocol", label("Protocol of FinanzOnline (XML)", '<input type="file" name="file" accept=".xml" required>'), "Read protocol")
+      : "")
+  );
+}
+// The tax office forms run here, before the page's own form handling.
+async function taxOfficeAction(form) {
+  if (donorReview?.device !== s.device || !s.donorAccess) throw Error("Reload review status.");
+  const { period, preview } = donorReview, values = Object.fromEntries(new FormData(form));
+  if (form.id === "registerLookup") {
+    const file = registerLookup(preview.daten.Spenden, { ...values, period });
+    download(new Blob([file.text], { type: "text/csv;charset=utf-8" }), file.name);
+    confirmDone("Register lookup file for " + file.count + " donors downloaded. Upload it to the register's batch service.");
+    return;
+  }
+  if (form.id === "registerResult") {
+    const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
+    // The server takes at most 10,000 at once; a batch stored stays stored.
+    let stored = 0, changed = 0, failed = true, stale = false, error = null;
+    try {
+      for (let at = 0; at < keys.length; at += 10000) {
+        const part = await donorRequest({ Action: "vbPK", Keys: keys.slice(at, at + 10000) });
+        stored += part.stored;
+        changed += part.changed;
+      }
+      failed = false;
+    } catch (err) {
+      // A batch stored before this one stays stored: the error says so.
+      if (stored) err.message += " Before that, " + stored + " contacts received an identifier: read the same result again for the rest.";
+      error = err;
+      throw err;
+    } finally {
+      // The contacts that received one have a new revision, also when a later
+      // batch failed or its answer was lost; the lookup then asks only for
+      // those still without one. The batch's own error stays what is shown.
+      if (stored || failed) await sync().catch(() => (stale = true));
+      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: period }).catch(() => donorReview.preview);
+      show();
+      // Only while still signed in: a sign-in that ended has nothing to refresh.
+      if (error && stale && s) error.refresh = true;
+    }
+    confirmDone(keys.length + " identifiers read; " + stored + " contacts received one." +
+      (changed ? " " + changed + " contacts whose name or date of birth changed since the lookup received none: look them up again." : ""));
+    // Shown after the redraw and the confirmation, which would clear it.
+    // With a way to try again: a contact edited before then would meet a
+    // revision conflict.
+    if (stale) {
+      notice.textContent = "The identifiers were stored, but the contacts on this page could not be refreshed. Refresh the server records before editing a contact.";
+      notice.insertAdjacentHTML("beforeend", " " + button("sync", "Refresh entries", true));
+    }
+    return;
+  }
+  if (form.id === "taxProtocol") {
+    const result = await donorRequest({ Action: "Protokoll", File: await values.file.text() });
+    // With a protocol read, the run's transmission is settled.
+    donorReview.files = await donorRequest({ Action: "Dateien", Period: period }).catch(() => donorReview.files);
+    show();
+    confirmDone(result.Info === "NOK"
+      ? "FinanzOnline rejected the file. The next file compares the current totals with those it last accepted."
+      : result.Abgewiesen
+        ? "Protocol read: " + result.Abgewiesen + " records were rejected. The next file compares the current totals with those last accepted." +
+          (result.AndereReferenz ? " " + result.AndereReferenz + " of them FinanzOnline holds under another reference: where two contacts are one person, merge them and start a correction run." : "")
+        : "Protocol read: FinanzOnline accepted every record.");
+    return;
+  }
+  if (values.format === "sheet") {
+    const file = await donorRequest({ Action: "Datei", Period: period, Report: values.report });
+    const saved = JSON.parse(file.datei);
+    // An export approved before donors were named by contact cannot be totalled per donor.
+    if (saved.Format !== "BONFIRE-Spendenpruefung/2") throw Error("This export was approved before the files for the tax office existed. Approve a new review run.");
+    download(new Blob([federationSheet(saved.Spenden)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+      "Spenden-" + period + ".xlsx");
+    return;
+  }
+  const file = await donorRequest({ Action: "FinanzOnline", Period: period, Report: values.report });
+  download(new Blob([file.datei], { type: "application/xml" }), "Spenden-" + period + "-" + file.MessageRefId + ".xml");
+  // The new file can be named when the transmission is recorded.
+  donorReview.files = await donorRequest({ Action: "Dateien", Period: period }).catch(() => donorReview.files);
+  show();
+  // An approved export keeps the data it was approved with.
+  confirmDone("File for FinanzOnline built: " + file.E + " new, " + file.A + " changed, " + file.S + " cancelled; " + file.OhneKennzeichen + " donors still without identifier." +
+    (file.OhneKennzeichen ? " Identifiers read in later go into a new review run, once its export is approved." : "") +
+    (file.GleicherSpender ? " Two contacts with the same name and date of birth carry different identifiers: if they are one person, FinanzOnline rejects one record; merge the contacts and start a correction run." : ""));
+}
+article.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (!["registerLookup", "registerResult", "taxFile", "taxProtocol"].includes(form.id)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  action(() => taxOfficeAction(form));
+});
 function exchange() {
   const periods = rows().filter((r) => r.Kind === "period");
   return (
@@ -4289,12 +5241,44 @@ function originalButtons(item) {
   return (
     file("PDF", "PDF") +
     file("DOCX", "Word") +
+    // Saves the PDF like the PDF button, then opens the mail program.
+    (allowed
+      ? '<button type="button" class="secondary" data-file="' + key + '" data-format="PDF" data-mail="">Prepare email</button>'
+      : "") +
     (allowed && writableWorkspace() && item.replacedBy === null && !laterRound(item) && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
       : "")
   );
+}
+// An issued original as the records hold it now: read again, they may hold
+// its details only then.
+const issuedOriginal = (id) => issuedOriginals(rows()).find((entry) => entry.row.ID === id);
+// Opens the mail program with an issued original's recipient, subject and a
+// short text filled in, once its PDF is saved; the cashier attaches the file
+// and sends it. Nothing leaves the server for this.
+function mailOriginal(item) {
+  const byID = new Map(rows().map((r) => [r.ID, r]));
+  const subject = byID.get(item.subject);
+  const bill = subject?.Kind === "payment" ? byID.get(subject.Data.Reference) : subject;
+  const contact = byID.get(bill?.Data.Contact || subject?.Data.Contact);
+  // The address belongs to the recipient the document names (mailRecipient).
+  const { address, unrecorded, changed: renamed } = mailRecipient(item, contact);
+  const sender = rows().find((r) => r.Kind === "organization")?.Data.Label || "";
+  const lang = interfaceLanguage();
+  const title = translatedIn(lang, item.name) + " " + translatedIn(lang, "No.") + " " + item.number;
+  const body = translatedIn(lang, "Good day,") + "\n\n" +
+    translatedIn(lang, "Please find attached " + translatedIn(lang, item.name) + " no. " + item.number + " of " + dat(item.date) + ".") +
+    "\n\n" + translatedIn(lang, "Kind regards") + (sender ? "\n" + sender : "");
+  const link = document.createElement("a");
+  // Mail programs read the address with its "@" as typed.
+  link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
+  link.click();
+  confirmDone(address ? "The PDF is saved; attach it to the email that opened."
+    : renamed && unrecorded ? "The PDF is saved. This document does not record its recipient: enter the recipient in the email that opened."
+    : renamed ? "The PDF is saved. The contact's name or address changed since this document was issued: enter the recipient in the email that opened."
+    : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
 }
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
@@ -6009,6 +6993,12 @@ async function selectFiscalWorkspace(yearID, eventID) {
   } catch {
     // The current workspace also works when browser storage is disabled.
   }
+  // A receipt that waited for a general cashbook to open takes this one:
+  // after the action under way, or at once.
+  if (receiptAwaitsCashbook && s?.event.General && !offlineEnabled) {
+    receiptAwaitsCashbook = false;
+    offerSharedReceipt();
+  }
 }
 function onlineAdmin() {
   return (
@@ -6629,6 +7619,59 @@ async function fillEventResults() {
 // Last year's event beside the event's statement on the closing page: asked
 // for once each time the page is opened, and kept for the sign-in that asked,
 // since another account may not be allowed to see it.
+// Last year's sponsorship receivables, for the Sponsoring page of an event
+// that has a last year's event. Asked once per visit of the page and kept
+// for its redraws, per sign-in.
+let renewals = null;
+async function fillRenewals() {
+  const host = article.querySelector("#renewals");
+  // Asked again on the next visit, so receivables added meanwhile show.
+  if (!host) return void (renewals = null);
+  const event = s.event.ID, who = onlineUser;
+  if (renewals?.event !== event || renewals.who !== who) {
+    // A request answers only for the state it started; another may have replaced it.
+    const mine = { event, who, out: null };
+    renewals = mine;
+    try {
+      mine.out = await api("events/renewals?event=" + encodeURIComponent(event));
+    } catch {
+      if (renewals === mine) renewals = null;
+      return;
+    }
+  }
+  const out = renewals?.out;
+  const target = article.querySelector("#renewals");
+  if (!out?.sponsors?.length || !target || s?.event.ID !== event) return;
+  target.outerHTML = renewalPanel(out);
+}
+function renewalPanel(out) {
+  const current = rows().filter((r) => r.Kind === "sponsorship" && !r.Data.Retired);
+  const done = renewedSponsors(out.sponsors, current);
+  const renewed = (sponsor) => done.has(sponsor);
+  const open = out.sponsors.filter((sponsor) => !renewed(sponsor)).length;
+  return (
+    '<section id="renewals"><h2>Last year\'s sponsors</h2><p class="muted">' +
+    esc("From " + verbatim(out.event) + ": " + open + " of " + out.sponsors.length + " not renewed yet.") +
+    '</p><div class="list"><table><thead><tr><th scope="col">Sponsor</th><th scope="col">Receivable</th><th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    out.sponsors
+      .map(
+        (sponsor, i) =>
+          "<tr><td>" +
+          (sponsor.ContactLabel ? own(sponsor.ContactLabel) : "—") +
+          "</td><td>" +
+          own(sponsor.Label) +
+          '</td><td class="num">' +
+          eur(sponsor.Amount) +
+          "</td><td>" +
+          (renewed(sponsor)
+            ? '<span class="st">Renewed</span>'
+            : '<button type="button" class="secondary" data-repeat-booking="renewal:' + i + '" aria-haspopup="dialog">Create receivable</button>') +
+          "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table></div></section>"
+  );
+}
 let previousStatement = null, previousAsked = 0;
 async function fillPreviousEvent() {
   if (page !== "Perioden" || !s || s.event.General || offlineEnabled) {
@@ -6948,6 +7991,8 @@ function show() {
       ?.insertAdjacentHTML("beforeend", closingControls());
   fillEventResults();
   fillPreviousEvent();
+  void fillRenewals();
+  void fillBudget();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
@@ -7058,6 +8103,13 @@ function fillRecord(f, from = edit) {
   if (from.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
     f.querySelector("details.record-extra")?.setAttribute("open", "");
   if (f.querySelector("#count-total")) updateCount(f);
+}
+// A new sponsorship receivable as last year's was: sponsor, text, amount and
+// type. Its key is "renewal:" and its place in last year's list.
+function renewalSource(key) {
+  const sponsor = key.startsWith("renewal:") && renewals?.out?.sponsors?.[Number(key.slice(8))];
+  if (!sponsor) throw Error("This entry is no longer available.");
+  return { Kind: "sponsorship", Data: { Label: sponsor.Label, Amount: sponsor.Amount, Contact: sponsor.Contact, Fields: sponsor.ClaimType ? { claimType: sponsor.ClaimType } : {} } };
 }
 // A booking used as a new one: its text, amount, method, category, contact,
 // account and positions, under the date the new form suggests, without its
@@ -7186,7 +8238,11 @@ async function action(fn, waitIfBusy = false) {
       }
       alert.scrollIntoView({ block: "nearest" });
       focusFieldInError(message, e.field);
-    } else notice.textContent = message;
+    } else {
+      notice.textContent = message;
+      // Records stored before the failure that this page could not read again.
+      if (e.refresh) notice.insertAdjacentHTML("beforeend", " " + button("sync", "Refresh entries", true));
+    }
   } finally {
     article.setAttribute("aria-busy", "false");
     busy = false;
@@ -7399,11 +8455,13 @@ async function submit(f) {
     const period = vals.period.trim();
     const preview = await donorRequest({ Action: "Vorschau", Period: period });
     const history = await donorRequest({ Action: "Verlauf", Period: period });
+    const files = await donorRequest({ Action: "Dateien", Period: period });
     donorReview = {
       device: s.device,
       period,
       preview,
       history,
+      files,
       report: crypto.randomUUID(),
     };
   }
@@ -7412,27 +8470,42 @@ async function submit(f) {
       throw Error("Reload review status.");
     const { period, preview, report, history } = donorReview;
     if (id === "donorDecision") {
+      if (vals.step === "Übermittelt" && !vals.file) throw Error("Select the file uploaded to FinanzOnline, or None.");
+      const file = vals.step === "Übermittelt" && vals.file !== "none" ? vals.file : "";
       const key = JSON.stringify([
         period,
         report,
         history.at(-1)?.id,
         vals.step,
         vals.reason,
+        file,
       ]);
       if (donorReview.pending?.key !== key)
         donorReview.pending = { key, id: crypto.randomUUID() };
-      await donorRequest({
-        Action: vals.step,
-        Period: period,
-        Report: vals.step === "Geprüft" ? report : history.at(-1)?.id,
-        Digest: preview.sha256,
-        Reason: vals.reason,
-        Request: donorReview.pending.id,
-      });
-      donorReview.history = await donorRequest({
-        Action: "Verlauf",
-        Period: period,
-      });
+      // A decision the server recorded is not sent again when only the
+      // refresh after it failed: the same form retries the refresh.
+      if (donorReview.recorded !== key) {
+        await donorRequest({
+          Action: vals.step,
+          Period: period,
+          Report: vals.step === "Geprüft" ? report : history.at(-1)?.id,
+          Digest: preview.sha256,
+          Reason: vals.reason,
+          Request: donorReview.pending.id,
+          MessageRef: file,
+        });
+        donorReview.recorded = key;
+      }
+      // Both lists are taken together: the history names the decision, so
+      // one taken alone would let a retry send it again.
+      const [newHistory, newFiles] = await Promise.all([
+        donorRequest({ Action: "Verlauf", Period: period }),
+        donorRequest({ Action: "Dateien", Period: period }),
+      ]);
+      donorReview.pending = null;
+      donorReview.history = newHistory;
+      donorReview.files = newFiles;
+      // Recorded and shown: the next decision is a new one.
       donorReview.report = crypto.randomUUID();
     } else {
       const file = await donorRequest({
@@ -7947,7 +9020,11 @@ async function submit(f) {
       ].filter(Boolean);
       if (address.length) d.Address = address.join("\n");
     }
-    if (edit?.Data.Contact && !("Contact" in vals))
+    // An invoice chosen in a form without a contact field brings its supplier,
+    // none when it has none: the earlier invoice's goes with it.
+    const billChanged = !!vals.field_bill && vals.field_bill !== (edit?.Data.Fields?.bill || "");
+    if (!("Contact" in vals) && (f.dataset.billContact || billChanged)) d.Contact = f.dataset.billContact || undefined;
+    else if (edit?.Data.Contact && !("Contact" in vals))
       d.Contact = edit.Data.Contact;
     else if (!edit && !("Contact" in vals) && f.dataset.copiedContact) d.Contact = f.dataset.copiedContact;
     if (kind === "supply") {
@@ -7981,6 +9058,20 @@ async function submit(f) {
         "A contact with this name exists. Select it or enter a distinguishing detail for the new person or company.",
       );
     if (monetary.has(kind) && kind !== "supply") d.Amount = cents(vals.amount);
+    // A booking like one already recorded asks once: saving the same values
+    // again records it all the same.
+    if (!edit && duplicateKinds.has(kind)) {
+      const twin = likelyDuplicates(rows(), { Kind: kind, Data: d })[0];
+      const key = JSON.stringify([kind, d.Amount, d.Date, d.Label, d.Contact || ""]);
+      if (twin && f.dataset.duplicateAsked === key) duplicateConfirmed = key;
+      if (twin && f.dataset.duplicateAsked !== key && duplicateConfirmed !== key) {
+        f.dataset.duplicateAsked = key;
+        throw Error(
+          "This looks like a booking already recorded: “" + verbatim(twin.Data.Label) + "” on " + dat(twin.Data.Date) +
+            " with the same amount. Check it, or save again to record this one too.",
+        );
+      }
+    }
     if (kind === "organization") {
       if (vals.logo?.size) {
         if (vals.logo.type !== "image/png" || vals.logo.size > 300000)
@@ -8017,6 +9108,18 @@ async function submit(f) {
         throw Error("The file name is too long (255 characters at most).");
       d.File = await b64(file);
       d.Filename = file.name;
+      // An unconfirmed save kept without its file goes out again as it was
+      // sent, with that file: a late first request is then the same save.
+      const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
+      if (sent) {
+        if (sent.Data.Fields.sha256 !== d.Fields.sha256)
+          throw Error("Choose the file this entry was sent with. To record another one, discard this entry first.");
+        const original = { ...recordAttempt };
+        delete original.Trimmed;
+        recordAttempt = { ...original, Ops: original.Ops.map((o) => (o === sent ? { ...o, Data: { ...o.Data, File: d.File } } : o)) };
+        await checkRecordSave(true);
+        return false;
+      }
     }
     if (d.positions) {
       d.Lines = positions(d.positions);
@@ -8332,8 +9435,10 @@ document.addEventListener("submit", (e) => {
       }
     } finally {
       if (saveButton?.isConnected) {
+        keepDraft();
         saveButton.textContent = label;
-        lockRecordForm(e.target, unconfirmedWrites.has(entryDialog.dataset.recordWorkspace));
+        // An unconfirmed save stays locked, except one waiting for its file.
+        lockRecordForm(e.target, unconfirmedWrites.has(entryDialog.dataset.recordWorkspace) && !recordAttempt?.Trimmed);
         const status = entryDialog.querySelector(".entry-status");
         if (status && sourceText(status) === "Saving…") status.textContent = "";
       }
@@ -8476,6 +9581,9 @@ document.addEventListener("change", (e) => {
     kind = e.target.value;
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
+    // A shared receipt belongs to a supporting document: another type leaves
+    // it held, and it opens again once this entry is closed.
+    if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));
     if (current.elements.field_countMode) updateCountOptions(current);
@@ -8496,12 +9604,19 @@ document.addEventListener("change", (e) => {
       restored.add(input.name);
     }
     suggestDefaults(current, restored);
+    // The invoice still chosen keeps its supplier and what it filled in.
+    if (restored.has("field_bill") && current.elements.field_bill.value === previous.elements.field_bill?.value) {
+      if (previous.dataset.billContact && !current.elements.namedItem("Contact")) current.dataset.billContact = previous.dataset.billContact;
+      if (previous.dataset.billFilled) current.dataset.billFilled = previous.dataset.billFilled;
+    }
     bindLineEditor(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());
     if (kind === "opening") prepareOpening(current);
     e.target.focus();
     entryDialog.querySelector(".entry-error").replaceChildren();
+    // The stored draft follows the new type.
+    keepDraft();
   }
 });
 document.addEventListener("click", (e) => {
@@ -9013,7 +10128,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.repeatBooking) {
-      const source = rows().find((r) => r.ID === b.dataset.repeatBooking);
+      const source = rows().find((r) => r.ID === b.dataset.repeatBooking) || renewalSource(b.dataset.repeatBooking);
       // Focus goes back to the booking in the list, as the details close.
       if (source) openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(source.ID) + '"]') || b, null, source);
       return;
@@ -9028,34 +10143,8 @@ document.addEventListener("click", (e) => {
       openRecord(b, row);
       return;
     }
-    if (b.dataset.lifecycle) {
-      const row = rows().find((r) => r.ID === b.dataset.lifecycle);
-      openReasonEditor(
-        b,
-        row.Data.Retired ? "Restore entry" : "Archive entry",
-        describedText(row),
-        async (reason) => {
-          if (reason.length < 3) throw Error("Enter a reason.");
-          await queue(
-            row.Kind,
-            {
-              ...row.Data,
-              Retired: !row.Data.Retired,
-              Fields: {
-                ...row.Data.Fields,
-                lifecycle: row.Data.Retired
-                  ? "Wiederhergestellt"
-                  : "Archiviert",
-                lifecycleReason: reason,
-              },
-            },
-            row.ID,
-            row.Revision,
-          );
-        },
-      );
-      return;
-    }
+    if (b.dataset.lifecycle) return changeLifecycle(b);
+    if (b.dataset.mergeContact) return openContactMerge(b);
     if ("assignBookings" in b.dataset) {
       if (!mayAssign()) throw Error("Write access is required.");
       const eventID = s.event.ID,
@@ -9214,7 +10303,7 @@ document.addEventListener("click", (e) => {
         reread = true;
       }
       try {
-        await reprint(rows().find((r) => r.ID === b.dataset.file), ext);
+        await reprint(rows().find((r) => r.ID === b.dataset.file), ext, b.dataset.mail !== undefined && issuedOriginal(b.dataset.file));
       } finally {
         if (reread) {
           // The list and the preview now show what the records read from the server say.
@@ -9744,12 +10833,21 @@ if (!saved) {
   try {
     // A pending sign-out never resumes the session, so the sign-in shows at
     // once and the sign-out is finished alongside.
-    if (signOutPending()) void finishSignOut();
-    else {
+    if (signOutPending()) {
+      // A sign-in that failed on the way kept this tab's entry: the next
+      // sign-in offers it again.
+      if (!offlineEnabled && !suspendedRecord && entryKeptOnSignOut()) suspendedRecord = storedDraft();
+      void finishSignOut();
+    } else {
+      // An entry this tab had open before a reload is offered again.
+      if (!offlineEnabled && !suspendedRecord) suspendedRecord = storedDraft();
       const identity = await api("workplace");
       // Another tab may have signed out while this one waited for the answer.
-      if (!signOutPending()) await onlineStart(identity);
-      else void finishSignOut();
+      if (!signOutPending()) {
+        await onlineStart(identity);
+        offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
+        offerSharedReceipt();
+      } else void finishSignOut();
     }
   } catch {
     /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
@@ -9853,6 +10951,29 @@ document.addEventListener("click", (event) => {
   place.scrollIntoView({ block: "start" });
 });
 
+// On a touch screen, where nothing hovers, a tap on a month of the overview
+// chart shows its figures and a second tap, or a tap elsewhere, hides them.
+document.addEventListener("click", (event) => {
+  const month = event.target.closest?.(".trend-months > li");
+  for (const open of document.querySelectorAll(".trend-months > li.active")) if (open !== month) open.classList.remove("active");
+  month?.classList.toggle("active");
+  // A click shows the figures again after Escape hid them.
+  if (month?.classList.contains("active")) month.classList.remove("tip-dismissed");
+});
+// Escape hides the figures shown, also those under the pointer, until the
+// pointer leaves that month.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  for (const shown of document.querySelectorAll(".trend-months > li.active, .trend-months > li:hover")) {
+    shown.classList.remove("active");
+    shown.classList.add("tip-dismissed");
+  }
+});
+document.addEventListener("pointerover", (event) => {
+  const month = event.target.closest?.(".trend-months > li");
+  for (const dismissed of document.querySelectorAll(".trend-months > li.tip-dismissed")) if (dismissed !== month) dismissed.classList.remove("tip-dismissed");
+});
+
 document.querySelector("#menu-toggle").addEventListener("click", () => {
   const open = document.body.classList.toggle("menu-open");
   document
@@ -9883,6 +11004,11 @@ function markPriceApproval(form) {
   if (!approving && marked) marked.replaceWith(...marked.childNodes);
 }
 document.addEventListener("change", (e) => {
+  if (e.target.name === "field_bill" && e.target.form?.id === "record") {
+    fillFromBill(e.target.form);
+    // The draft keeps what the invoice filled in, not only its choice.
+    keepDraft();
+  }
   if (e.target.name === "Status" && e.target.form?.id === "record") markPriceApproval(e.target.form);
 });
 // A new event's end date follows its start date until the end is chosen.

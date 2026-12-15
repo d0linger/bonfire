@@ -2,7 +2,7 @@
 
 Run tests with synthetic fixtures, PostgreSQL, Docker Compose, PowerShell 7.4 or newer, Node.js 26 (as `.nvmrc` names it) and the Go version from go.mod. On Linux, Make provides the entry points below. On Windows, run the corresponding commands from the Makefile directly.
 
-The Compose acceptance commands create a disposable database and set `BONFIRE_DISPOSABLE_TEST=1` for their child processes. To run individual authenticated tests, set that flag and point `BONFIRE_URL` at the disposable stack's random loopback port. Port 8137 is reserved for the working installation.
+The Compose acceptance commands create a disposable database and set `BONFIRE_DISPOSABLE_TEST=1` for their child processes. To run individual authenticated tests, set that flag and point `BONFIRE_URL` at the disposable stack's random loopback port. Tests that also write into the stack's database, such as `tests/assembly-report.mjs` and `tests/tax-office.mjs`, need `COMPOSE_PROJECT_NAME` set to the stack's Compose project as well; they stop before any fixture unless that project's app publishes the port `BONFIRE_URL` names. Port 8137 is reserved for the working installation.
 
 | Command | Scope |
 | --- | --- |
@@ -47,7 +47,7 @@ The interface is written in English and shown in German by default. `web/i18n.js
 
 `tests/i18n.test.mjs` derives every interface text and server message from the sources with `ops/i18n-catalogue.mjs` and fails when one has no German wording. Add the wording to `web/i18n-de.json`, or list a string that is never shown in `ops/i18n-internal.json`. `tests/language.mjs` checks the German default, switching in place, the stored choice and the phone layout, and that no name frame stays in a text or an attribute of the page. The other browser suites import their browsers from `tests/english-browser.mjs`, which pins them to the English source wording.
 
-To find wording that only appears at run time, set `BONFIRE_TEXT_AUDIT` to a file path before a browser run and then run `node ops/i18n-catalogue.mjs --untranslated <file>`. The list also contains names and other data from the test fixtures.
+To find wording that only appears at run time, set `BONFIRE_TEXT_AUDIT` to a file path before a browser run and then run `node ops/i18n-catalogue.mjs --untranslated <file>`. Collection runs in the browsers `tests/english-browser.mjs` opens, which nearly every browser suite uses; `tests/language.mjs` opens its own to check the German default and contributes nothing. `ops/accept-online.ps1` sets the variable for its suites and writes the list to `screen-texts-without-german.txt` in its `test-results` folder. The list also contains names and other data from the test fixtures, so it is read, not enforced.
 
 ## Cashbook and event settlement review
 

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fiscalRange } from "../web/fiscal-picker.js";
 import {
+  documentedBookings,
   visible,
   cents,
   bookingDate,
@@ -12,6 +13,9 @@ import {
   summary,
   monthCount, monthlySummary,
   journalMatches,
+  openBills,
+  renewedSponsors,
+  yearFigures,
 } from "../web/domain.js";
 import { overview, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
@@ -327,7 +331,7 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   const tiles = summary(rows);
   assert.equal(months.reduce((n, m) => n + m.receipts, 0), tiles.receipts);
   assert.equal(months.reduce((n, m) => n + m.paid, 0), tiles.paid);
-  assert.deepEqual(months.find((m) => m.month === "2027-01"), { month: "2027-01", receipts: 2000, paid: 0 });
+  assert.deepEqual(months.find((m) => m.month === "2027-01"), { month: "2027-01", receipts: 2000, paid: 0, count: 2 });
   // A range of many years lists each of its months, booked or not.
   const long = monthlySummary([], "2015-01-01", "2026-12-31").map((m) => m.month);
   assert.deepEqual([long.length, long[0], long.at(-1)], [144, "2015-01", "2026-12"]);
@@ -348,16 +352,25 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   const fair = { ID: "f", Name: "Fair", General: false, Starts: "2027-05-01", ReceiptsCents: 9000, PaidCents: 2000, OutstandingCents: 500 };
   const html = overview(ledger, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
   const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
-  const table = [...html.matchAll(/<tr><th scope="row">.*?<\/th><td>(.*?)<\/td><td>(.*?)<\/td><\/tr>/g)];
+  const cell = '<td class="num">(.*?)<\\/td>';
+  const table = [...html.matchAll(new RegExp('<tr><th scope="row">.*?<\\/th>' + cell.repeat(5) + "<\\/tr>", "g"))];
   assert.equal(table.length, 13);
   assert.equal(table.reduce((n, m) => n + money(m[1]), 0), tiles.receipts);
   assert.equal(table.reduce((n, m) => n + money(m[2]), 0), tiles.paid);
+  // Net and bookings, which the chart shows on hover, are in the table too.
+  assert.ok(table.every((m) => money(m[3]) === money(m[1]) - money(m[2])));
+  assert.ok(table.reduce((n, m) => n + Number(m[4]), 0) > 0);
+  // The last month's net so far is the year's net.
+  assert.equal(money(table.at(-1)[5]), tiles.receipts - tiles.paid);
   // Each event's result as the event list counts it; the cashbook is no event.
   assert.match(html, /<span class="trend-name">.*Fair.*<\/span>.*€\s65,00/);
   assert.doesNotMatch(html, /trend-name">[^<]*Cashbook/);
   // An event's own overview and an empty cashbook draw no chart.
   assert.doesNotMatch(overview(fair, rows, 0, 0, true, true, "Admin", "", true), /class="trend"/);
   assert.doesNotMatch(overview(ledger, [rows[0]], 0, 0, true, false, "Admin", "", true), /class="trend"/);
+  // Bookings that net to zero are still bookings: their month is drawn.
+  const even = [r("income", 500, "2026-10-04"), r("refund", 500, "2026-10-05")];
+  assert.match(overview(ledger, even, 0, 0, true, false, "Admin", "", true), /class="trend"/);
   // A cashbook without bookings of its own still lists the events' results.
   // With none to list, their place stays, hidden, for the results loaded later.
   const quiet = overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
@@ -408,4 +421,58 @@ test("the overdue invoices count every payment, also one after the chosen report
   const unknown = overview(ledger, [open[0], open[1], unnamed], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
   assert.match(unknown, /The invoice names no amount/);
   assert.match(unknown, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
+});
+test("an incoming invoice counts in no total until an expense pays it", () => {
+  const bill = (id, amount, due) => ({ ID: id, Kind: "bill", Data: { Date: "2042-02-01", Label: id, Amount: amount, Fields: { due } } });
+  const pay = (bill, amount, extra = {}) => ({ ID: "pay-" + bill + amount, Kind: "expense", Data: { Date: "2042-02-10", Label: "Pay", Amount: amount, Fields: { bill }, ...extra } });
+  const rows = [bill("late", 48000, "2042-03-31"), bill("soon", 12000, "2042-02-15"), bill("done", 5000, "2042-02-20"),
+    pay("late", 30000), pay("done", 5000), pay("late", 9999, { Retired: true })];
+  assert.deepEqual(openBills(rows).map((b) => [b.bill.ID, b.paid, b.open]), [["soon", 0, 12000], ["late", 30000, 18000]]);
+  const figures = summary(rows.filter((r) => r.Kind === "bill"));
+  assert.equal(figures.receipts + figures.paid + figures.costs, 0);
+  assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
+});
+
+test("a receipt whose file has not arrived documents no booking yet", () => {
+  const rows = [
+    { ID: "a1", Kind: "attachment", Data: { Reference: "b1", FileAvailable: true } },
+    { ID: "a2", Kind: "attachment", Data: { Reference: "b2", FileAvailable: false } },
+    { ID: "o1", Kind: "original", Data: { Reference: "b3", PDF: "x" } },
+  ];
+  assert.deepEqual([...documentedBookings(rows)].sort(), ["b1", "b3"]);
+});
+
+test("renewals pair each receivable with one sponsor, the same text first", () => {
+  const claim = (ID, Label, Contact = "") => ({ ID, Data: { Label, Contact } });
+  // Last year Acme had the banner; the programme had no contact. This year
+  // Acme has both: the programme still renews the contactless one.
+  const acme = { Contact: "acme", Label: "Banner" }, programme = { Contact: "", Label: "Programme" };
+  const pairs = renewedSponsors([programme, acme], [claim("p", "Programme", "acme"), claim("b", "Banner", "acme")]);
+  assert.deepEqual([...pairs].map((x) => x.Label).sort(), ["Banner", "Programme"]);
+  // Row order does not leave a renewal open: the first pairing is taken back.
+  const two = renewedSponsors([programme, acme], [claim("b", "Banner", "acme"), claim("p", "Programme", "acme")]);
+  assert.equal(two.size, 2);
+  // An archived sponsor merged into none renews only with a receivable without a contact.
+  const archived = { Contact: "", Label: "Banner", Archived: true };
+  assert.equal(renewedSponsors([archived], [claim("x", "Banner", "other")]).size, 0);
+  assert.equal(renewedSponsors([archived], [claim("y", "Banner")]).size, 1);
+  // A sponsor with several receivables renews each by its text.
+  const tent = { Contact: "acme", Label: "Tent" };
+  assert.deepEqual([...renewedSponsors([acme, tent], [claim("t", "Tent", "acme")])], [tent]);
+});
+
+test("an issued original suggests an email only while its recorded recipient matches", async () => {
+  const { mailRecipient } = await import("../web/domain.js");
+  const contact = { Data: { Label: "Muster GmbH", Address: "Übungsplatz 3\n1111 Probeort", Fields: { email: "office@example.invalid" } } };
+  const issued = { archivedRecipient: "Muster  GmbH", address: "Übungsplatz 3 1111 Probeort" };
+  assert.equal(mailRecipient(issued, contact).address, "office@example.invalid");
+  // A name without a postal address is not enough: another contact of that
+  // name would get the document.
+  assert.deepEqual(mailRecipient({ archivedRecipient: "Muster GmbH", address: null }, contact), { address: "", unrecorded: true, changed: true });
+  assert.deepEqual(mailRecipient({ archivedRecipient: "", address: "Übungsplatz 3" }, contact), { address: "", unrecorded: true, changed: true });
+  assert.equal(mailRecipient({ ...issued, address: "Elsewhere 1" }, contact).address, "");
+  assert.equal(mailRecipient({ ...issued, archivedRecipient: "Other GmbH" }, contact).address, "");
+  // Recorded without an address, and still without one, it matches.
+  const bare = { Data: { Label: "Muster GmbH", Fields: { email: "office@example.invalid" } } };
+  assert.equal(mailRecipient({ archivedRecipient: "Muster GmbH", address: "" }, bare).address, "office@example.invalid");
 });

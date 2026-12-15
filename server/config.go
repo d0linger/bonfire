@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // checkSettings reads the installation's settings once, at start: a wrong
@@ -22,6 +24,11 @@ func checkSettings(get func(string) string, worker bool) error {
 		}
 	}
 	if worker {
+		if raw := strings.TrimSpace(get("BONFIRE_EXTERNAL_BACKUP_SCHEMA")); raw != "" {
+			if n, err := strconv.Atoi(raw); err != nil || n < 1 {
+				problems = append(problems, errors.New("BONFIRE_EXTERNAL_BACKUP_SCHEMA must be the number of the schema the update migrates to"))
+			}
+		}
 		for _, name := range []string{"BONFIRE_S3_USE_SSL", "BONFIRE_BACKUP_OPERATOR_ONLY"} {
 			if value := get(name); value != "" && value != "true" && value != "false" {
 				problems = append(problems, fmt.Errorf("%s must be true or false", name))
@@ -35,6 +42,9 @@ func checkSettings(get func(string) string, worker bool) error {
 			}
 		}
 		if _, err := backupAlertFrom(get); err != nil {
+			problems = append(problems, err)
+		}
+		if _, err := backupHeartbeatFrom(get); err != nil {
 			problems = append(problems, err)
 		}
 		if set > 0 && set < 4 {
