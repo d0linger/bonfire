@@ -146,10 +146,16 @@ assert.deepEqual(ofRef(bert), { type: "A", ref: refs[bert], amount: "40.00", vbp
 assert.deepEqual(ofRef(dora), { type: "S", ref: refs[dora], amount: undefined, vbpk: undefined });
 assert.equal(byKey(second, cara)?.type, "E");
 assert.equal(byKey(second, cara)?.amount, "12.34");
-// A merge gives the contact kept the duplicate's identifier, never over its own.
-const twin = randomUUID();
+// A merge gives the contact kept the identifier the tax office knows. The
+// bookings it could not move are those the browser saw, unchanged.
+const merge = async (from, to, status = 200) => {
+  const seen = (await call("contacts/usage?contact=" + from)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+  return call("contacts/merge", { From: from, To: to, Reason: "Invented merge", Seen: seen }, status, {});
+};
+const twin = randomUUID(), fourth = randomUUID(), otherDora = randomUUID();
 await send(ledger.ID, op("contact", twin, { ...person("Dora", "1960-07-08"), Fields: { ...person("Dora", "1960-07-08").Fields, distinct: "Entered twice" } }));
-assert.deepEqual(await call("contacts/identifier", { From: bert, To: dora }, 200, {}), { moved: false });
+await send(ledger.ID, op("contact", fourth, { ...person("Cara", "1990-05-06"), Fields: { ...person("Cara", "1990-05-06").Fields, distinct: "Looked up again" } }));
+assert.equal((await command("vbPK", { Keys: [{ Kontakt: fourth, VBPK: key(), Geburtsdatum: "1990-05-06", Vorname: "Cara", Nachname: "Invented " + tag }] })).stored, 1);
 // A merge may not move donations to a contact without the donor's details;
 // the server tells, as the browser may not see dates of birth.
 const bare = randomUUID();
@@ -162,20 +168,31 @@ const late = randomUUID();
 const lateBirth = "9999-12-31";
 await send(ledger.ID, op("contact", late, { ...person("Anna", lateBirth), Fields: { ...person("Anna", lateBirth).Fields, distinct: "Born later" } }));
 assert.equal((await call("contacts/usage?contact=" + anna + "&keep=" + late)).keepLacksDonorDetails, true);
-// Another person, by the date of birth, never takes it.
-const stranger = randomUUID();
-await send(ledger.ID, op("contact", stranger, person("Stranger", "1985-11-12")));
-assert.deepEqual(await call("contacts/identifier", { From: bert, To: stranger }, 200, {}), { moved: false });
-assert.deepEqual(await call("contacts/identifier", { From: dora, To: twin }, 200, {}), { moved: true });
+// A booking the browser did not see stops the merge.
+assert.match(await call("contacts/merge", { From: cara, To: fourth, Reason: "Invented merge", Seen: [] }, 409, {}), /changed meanwhile/);
+// The duplicate's identifier was reported, the kept one's never was: the kept contact takes it.
+assert.equal((await merge(cara, fourth)).moved, true);
+// The duplicate is archived with a link to the contact kept; a booking may not name it again.
+const archived = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === cara);
+assert.equal(archived.Data.Retired, true);
+assert.equal(archived.Data.Fields.mergedInto, fourth);
+await call("online?event=" + ledger.ID, { Ops: [op("donation", randomUUID(), { Label: "Invented gift", Amount: 500, Contact: cara })] }, 409, { ...donor, "X-Bonfire-Event": ledger.ID });
+// A contact kept without an identifier takes the duplicate's.
+assert.equal((await merge(dora, twin)).moved, true);
 // A duplicate looked up on its own got another encrypted value: it takes the kept one's.
 const third = randomUUID();
 await send(ledger.ID, op("contact", third, { ...person("Dora", "1960-07-08"), Fields: { ...person("Dora", "1960-07-08").Fields, distinct: "Entered a third time" } }));
 assert.equal((await command("vbPK", { Keys: [{ Kontakt: third, VBPK: key(), Geburtsdatum: "1960-07-08", Vorname: "Dora", Nachname: "Invented " + tag }] })).stored, 1);
-assert.deepEqual(await call("contacts/identifier", { From: third, To: twin }, 200, {}), { moved: false });
+assert.equal((await merge(third, twin)).moved, false);
+// Another person, by the date of birth, never takes it.
+await send(ledger.ID, op("contact", otherDora, { ...person("Dora", "1985-11-12"), Fields: { ...person("Dora", "1985-11-12").Fields, distinct: "Born elsewhere" } }));
+assert.equal((await merge(twin, otherDora)).moved, false);
 // Read with donor access, which alone sees the identifiers.
 const contactsNow = (await call("online?event=" + ledger.ID, {}, 200, { ...donor, "X-Bonfire-Event": ledger.ID })).entries;
 assert.equal(contactsNow.find((r) => r.ID === third).Data.Fields.vbpk, keys[dora]);
 assert.equal(contactsNow.find((r) => r.ID === twin).Data.Fields.vbpk, keys[dora]);
+assert.equal(contactsNow.find((r) => r.ID === fourth).Data.Fields.vbpk, keys[cara]);
+assert.equal(contactsNow.find((r) => r.ID === otherDora).Data.Fields.vbpk, undefined);
 // The approved export also gives the federation's sheet its data.
 const released = JSON.parse((await command("Datei", { Report: run.report })).datei);
 assert.equal(released.Spenden.find((l) => l.Kontakt === anna).Person.Geburtsdatum, "1970-01-02");

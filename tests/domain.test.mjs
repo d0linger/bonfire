@@ -14,6 +14,7 @@ import {
   monthCount, monthlySummary,
   journalMatches,
   openBills,
+  renewedSponsors,
   yearFigures,
 } from "../web/domain.js";
 import { overview, walletTable } from "../web/workplace.js";
@@ -436,4 +437,23 @@ test("a receipt whose file has not arrived documents no booking yet", () => {
     { ID: "o1", Kind: "original", Data: { Reference: "b3", PDF: "x" } },
   ];
   assert.deepEqual([...documentedBookings(rows)].sort(), ["b1", "b3"]);
+});
+
+test("renewals pair each receivable with one sponsor, the same text first", () => {
+  const claim = (ID, Label, Contact = "") => ({ ID, Data: { Label, Contact } });
+  // Last year Acme had the banner; the programme had no contact. This year
+  // Acme has both: the programme still renews the contactless one.
+  const acme = { Contact: "acme", Label: "Banner" }, programme = { Contact: "", Label: "Programme" };
+  const pairs = renewedSponsors([programme, acme], [claim("p", "Programme", "acme"), claim("b", "Banner", "acme")]);
+  assert.deepEqual([...pairs].map((x) => x.Label).sort(), ["Banner", "Programme"]);
+  // Row order does not leave a renewal open: the first pairing is taken back.
+  const two = renewedSponsors([programme, acme], [claim("b", "Banner", "acme"), claim("p", "Programme", "acme")]);
+  assert.equal(two.size, 2);
+  // An archived sponsor merged into none renews only with a receivable without a contact.
+  const archived = { Contact: "", Label: "Banner", Archived: true };
+  assert.equal(renewedSponsors([archived], [claim("x", "Banner", "other")]).size, 0);
+  assert.equal(renewedSponsors([archived], [claim("y", "Banner")]).size, 1);
+  // A sponsor with several receivables renews each by its text.
+  const tent = { Contact: "acme", Label: "Tent" };
+  assert.deepEqual([...renewedSponsors([acme, tent], [claim("t", "Tent", "acme")])], [tent]);
 });

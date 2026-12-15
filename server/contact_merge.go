@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -21,7 +24,7 @@ type contactUse struct {
 // keep the books, who see every workspace, may ask. The merge itself edits
 // each booking through the usual save, so a closed period, a closed fiscal
 // year or an issued original refuses it there, and that booking stays with
-// the archived duplicate.
+// the archived duplicate; mergeContact then ends it.
 
 // inClosedPeriod: a booking e of workspace ev dated in an accounting period
 // that is closed, which protectedPeriod keeps as it is.
@@ -71,16 +74,6 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 	// server tells, without naming them.
 	lacking := false
 	if keep := r.URL.Query().Get("keep"); idPattern.MatchString(keep) {
-		// Complete as the report reads it: names, and a valid date of birth.
-		// A name of no-break spaces only is blank to the report as well.
-		named := func(field string) string {
-			return "regexp_replace(coalesce(data->'Fields'->>'" + field + "',''),'^[[:space:]\u00a0\u2000-\u200a\u3000]+','')<>''"
-		}
-		complete := func(c string) string {
-			return "(SELECT " + named("given") + " AND " + named("family") +
-				" AND coalesce(data->'Fields'->>'birth','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" +
-				" AND pg_input_is_valid(data->'Fields'->>'birth','date') FROM directory WHERE id=" + c + ")"
-		}
 		// Only donations that move and are reported count: a closed workspace
 		// or year keeps its own, and an anonymous one is never reported.
 		movable := "EXISTS(SELECT FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year" +
@@ -91,26 +84,54 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 			" AND e.data->>'Date'>=coalesce((SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1),'')"
 		// A date of birth after one of them leaves it out as well.
 		later := movable + " AND e.data->>'Date'<(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$2))"
-		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND "+movable+") AND (NOT coalesce("+complete("$2")+",false) OR "+later+")", contact, keep).Scan(&lacking); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT "+donorDetailsComplete("$1")+" AND "+movable+") AND (NOT "+donorDetailsComplete("$2")+" OR "+later+")", contact, keep).Scan(&lacking); err != nil {
 			return nil, err
 		}
 	}
 	return map[string]any{"bookings": uses, "keepLacksDonorDetails": lacking}, nil
 }
 
-// keepIdentifier gives the contact kept in a merge the duplicate's tax
-// identifier when it has none, so the donor keeps the reference number the tax
-// office knows. Only a duplicate of the same person moves it: both must hold
-// the date of birth the identifier was looked up for. Neither contact shows
-// the identifier here, and it is never sent; only accounts that keep the
-// books merge contacts.
-func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct{ From, To string }
+// lockContacts takes the per-contact locks a contact save takes, in one
+// order, so paths that change several contacts never wait on each other in
+// a circle.
+func lockContacts(ctx context.Context, tx pgx.Tx, ids ...string) error {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// seenUse is a booking of the duplicate as the browser saw it before moving.
+type seenUse struct {
+	Event, ID string
+	Revision  int64
+}
+
+// mergeContact ends a merge in one transaction once the browser has saved
+// the duplicate's bookings with the contact kept. Every booking that still
+// names the duplicate must be one the browser saw at that revision, kept
+// because it can no longer change; a booking added or changed meanwhile
+// stops the merge, which is then run again. The donor keeps the identifier
+// the tax office knows, and the duplicate is archived with a link to the
+// contact kept. Only accounts that keep the books merge contacts.
+func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		From, To, Reason string
+		Seen             []seenUse
+	}
 	if err := read(r, &in); err != nil {
 		return nil, err
 	}
+	in.Reason = strings.TrimSpace(in.Reason)
 	if !idPattern.MatchString(in.From) || !idPattern.MatchString(in.To) || in.From == in.To {
 		return nil, fail("Select a contact.")
+	}
+	if len(in.Reason) < 3 {
+		return nil, fail("Enter a reason.")
 	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
@@ -127,42 +148,121 @@ func (a *app) keepIdentifier(ctx context.Context, w http.ResponseWriter, r *http
 	if err = setAuditActor(ctx, tx, name); err != nil {
 		return nil, err
 	}
-	// Both contacts stay as read until this request ends, so a save between
-	// the two statements cannot rename one and get an identifier back; and
-	// an identifier only goes to a contact with the same name and birth.
-	if _, err = tx.Exec(ctx, "SELECT 1 FROM directory WHERE id IN ($1,$2) ORDER BY id FOR UPDATE", in.From, in.To); err != nil {
+	if err = lockContacts(ctx, tx, in.From, in.To); err != nil {
 		return nil, err
 	}
-	samePerson := namesMatch("k.data->'Fields'->>'given'", "d.data->'Fields'->>'given'") + " AND " +
-		namesMatch("k.data->'Fields'->>'family'", "d.data->'Fields'->>'family'")
-	tag, err := tx.Exec(ctx, `UPDATE directory k SET revision=k.revision+1,
-		data=jsonb_set(k.data,'{Fields}',coalesce(k.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',d.data->'Fields'->>'vbpk'))
-		FROM directory d WHERE k.id=$2 AND d.id=$1 AND coalesce(k.data->'Fields'->>'vbpk','')='' AND coalesce(d.data->'Fields'->>'vbpk','')<>''
-		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth' AND `+samePerson, in.From, in.To)
+	// Both rows stay as read until the end: a booking save that names the
+	// duplicate waits, and then finds it archived.
+	var open int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT id FROM directory WHERE id IN ($1,$2)
+		AND NOT coalesce((data->>'Retired')::boolean,false) ORDER BY id FOR UPDATE) c`, in.From, in.To).Scan(&open); err != nil {
+		return nil, err
+	}
+	if open != 2 {
+		return nil, problem{http.StatusConflict, "This contact is no longer available."}
+	}
+	seen := map[[2]string]int64{}
+	for _, u := range in.Seen {
+		seen[[2]string{u.Event, u.ID}] = u.Revision
+	}
+	rows, err := tx.Query(ctx, `SELECT event::text,id,revision FROM entries WHERE data->>'Contact'=$1
+		AND NOT coalesce((data->>'Retired')::boolean,false) AND kind NOT IN ('original','attachment','attachment-file')`, in.From)
 	if err != nil {
 		return nil, err
+	}
+	left, err := pgx.CollectRows(rows, pgx.RowToStructByPos[seenUse])
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range left {
+		if revision, ok := seen[[2]string{u.Event, u.ID}]; !ok || revision != u.Revision {
+			return nil, problem{http.StatusConflict, "A booking of this contact changed meanwhile. Refresh and merge again."}
+		}
+	}
+	// Donations this merge moved are reported only while the contact kept
+	// holds the donor's details; a change of them meanwhile stops it here.
+	var lost bool
+	if err = tx.QueryRow(ctx, `SELECT NOT `+donorDetailsComplete("$1")+` AND EXISTS(SELECT FROM entries e
+		WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND e.data->>'Note'=$2
+		AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0)`,
+		in.To, in.Reason).Scan(&lost); err != nil {
+		return nil, err
+	}
+	if lost {
+		return nil, problem{http.StatusConflict, "The donor details of the contact you keep changed during the merge. Enter its given name, family name and date of birth, then merge again."}
+	}
+	moved, err := keepReportedIdentifier(ctx, tx, name, in.From, in.To)
+	if err != nil {
+		return nil, err
+	}
+	var label string
+	if err = tx.QueryRow(ctx, "SELECT coalesce(data->>'Label','') FROM directory WHERE id=$1", in.To).Scan(&label); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE directory SET revision=revision+1,data=jsonb_set(data||'{"Retired":true}'::jsonb,'{Fields}',
+		coalesce(data->'Fields','{}'::jsonb)||jsonb_build_object('lifecycle','Archiviert','lifecycleReason',$2::text,'mergedInto',$3::text))
+		WHERE id=$1`, in.From, "Zusammengeführt mit "+label+": "+in.Reason, in.To); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", name, "Kontakt zusammengeführt", in.From); err != nil {
+		return nil, err
+	}
+	return map[string]any{"moved": moved, "kept": len(left)}, tx.Commit(ctx)
+}
+
+// donorDetailsComplete: the contact c holds the names and a valid date of
+// birth, as the donation report reads them. A name of no-break spaces only
+// is blank to the report as well.
+func donorDetailsComplete(c string) string {
+	named := func(field string) string {
+		return "regexp_replace(coalesce(data->'Fields'->>'" + field + "',''),'^[[:space:]\u00a0\u2000-\u200a\u3000]+','')<>''"
+	}
+	return "coalesce((SELECT " + named("given") + " AND " + named("family") +
+		" AND coalesce(data->'Fields'->>'birth','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" +
+		" AND pg_input_is_valid(data->'Fields'->>'birth','date') FROM directory WHERE id=" + c + "),false)"
+}
+
+// reportedKey: an identifier the tax office already holds a reference for.
+const reportedKey = "EXISTS(SELECT FROM donation_refs f WHERE f.donor=encode(sha256(convert_to(%s,'UTF8')),'hex'))"
+
+// keepReportedIdentifier gives both contacts of one person the identifier
+// the tax office knows, so the donor keeps the reference number it holds. The
+// register answers each lookup with another encrypted value, so two lookups
+// of one person differ: the contact kept takes the duplicate's when only
+// that one was reported or it has none, otherwise the duplicate takes the
+// kept one's. Only a duplicate of the same person moves it: both must hold
+// the names and the date of birth the identifier was looked up for.
+func keepReportedIdentifier(ctx context.Context, tx pgx.Tx, user, from, to string) (bool, error) {
+	samePerson := namesMatch("k.data->'Fields'->>'given'", "d.data->'Fields'->>'given'") + " AND " +
+		namesMatch("k.data->'Fields'->>'family'", "d.data->'Fields'->>'family'") +
+		" AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth'"
+	dupKey, keptKey := "d.data->'Fields'->>'vbpk'", "k.data->'Fields'->>'vbpk'"
+	takeDuplicates := "coalesce(" + dupKey + ",'')<>'' AND coalesce(" + keptKey + ",'')<>" + dupKey +
+		" AND (coalesce(" + keptKey + ",'')='' OR " + fmt.Sprintf(reportedKey, dupKey) + " AND NOT " + fmt.Sprintf(reportedKey, keptKey) + ")"
+	tag, err := tx.Exec(ctx, `UPDATE directory k SET revision=k.revision+1,
+		data=jsonb_set(k.data,'{Fields}',coalesce(k.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',d.data->'Fields'->>'vbpk'))
+		FROM directory d WHERE k.id=$2 AND d.id=$1 AND `+takeDuplicates+` AND `+samePerson, from, to)
+	if err != nil {
+		return false, err
 	}
 	moved := tag.RowsAffected() == 1
 	if moved {
-		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", name, "Spender-Kennzeichen übernommen", in.To); err != nil {
-			return nil, err
+		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", user, "Spender-Kennzeichen übernommen", to); err != nil {
+			return false, err
 		}
 	}
-	// The register answers each lookup with another encrypted value, so two
-	// lookups of one person differ. The duplicate keeps bookings that can no
-	// longer change; it takes the kept contact's identifier, so the year's
-	// files total both under one donor.
+	// The duplicate keeps bookings that can no longer change: with the kept
+	// contact's identifier the year's files total both under one donor.
 	tag, err = tx.Exec(ctx, `UPDATE directory d SET revision=d.revision+1,
 		data=jsonb_set(d.data,'{Fields}',coalesce(d.data->'Fields','{}'::jsonb)||jsonb_build_object('vbpk',k.data->'Fields'->>'vbpk'))
-		FROM directory k WHERE d.id=$1 AND k.id=$2 AND coalesce(k.data->'Fields'->>'vbpk','')<>'' AND coalesce(d.data->'Fields'->>'vbpk','')<>k.data->'Fields'->>'vbpk'
-		AND coalesce(k.data->'Fields'->>'birth','')<>'' AND k.data->'Fields'->>'birth'=d.data->'Fields'->>'birth' AND `+samePerson, in.From, in.To)
+		FROM directory k WHERE d.id=$1 AND k.id=$2 AND coalesce(`+keptKey+`,'')<>'' AND coalesce(`+dupKey+`,'')<>`+keptKey+` AND `+samePerson, from, to)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	if tag.RowsAffected() == 1 {
-		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", name, "Spender-Kennzeichen übernommen", in.From); err != nil {
-			return nil, err
+		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", user, "Spender-Kennzeichen übernommen", from); err != nil {
+			return false, err
 		}
 	}
-	return map[string]bool{"moved": moved}, tx.Commit(ctx)
+	return moved, nil
 }

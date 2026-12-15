@@ -124,6 +124,8 @@ func previousEventOf(ctx context.Context, tx pgx.Tx, current, role, user string)
 type renewal struct {
 	Contact, ContactLabel, Label, ClaimType string
 	Amount                                  int64
+	// Archived: its contact is archived and was merged into none.
+	Archived bool
 }
 
 // sponsorRenewals lists last year's sponsorship receivables of an event for
@@ -162,11 +164,14 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	if err = tx.QueryRow(ctx, "SELECT name FROM events WHERE id=$1", previous).Scan(&name); err != nil {
 		return nil, err
 	}
-	// An archived contact cannot be chosen again: its renewal goes by its text.
-	rows, err := tx.Query(ctx, `SELECT coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN e.data->>'Contact' END,''),
-			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.data->>'Label' END,''),
-			coalesce(e.data->>'Label',''),coalesce(e.data->'Fields'->>'claimType',''),coalesce((e.data->>'Amount')::bigint,0)
+	// An archived contact cannot be chosen again. One merged into another
+	// contact renews as that contact; any other renews by its text alone.
+	rows, err := tx.Query(ctx, `SELECT coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.id WHEN m.id IS NOT NULL THEN m.id END,''),
+			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.data->>'Label' WHEN m.id IS NOT NULL THEN m.data->>'Label' END,''),
+			coalesce(e.data->>'Label',''),coalesce(e.data->'Fields'->>'claimType',''),coalesce((e.data->>'Amount')::bigint,0),
+			coalesce((c.data->>'Retired')::boolean,false) AND m.id IS NULL
 		FROM entries e LEFT JOIN directory c ON c.id=e.data->>'Contact'
+		LEFT JOIN directory m ON m.id=c.data->'Fields'->>'mergedInto' AND NOT coalesce((m.data->>'Retired')::boolean,false)
 		WHERE e.event=$1 AND e.kind='sponsorship' AND NOT coalesce((e.data->>'Retired')::boolean,false)
 		ORDER BY lower(coalesce(c.data->>'Label',e.data->>'Label')),e.id`, previous)
 	if err != nil {

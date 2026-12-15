@@ -373,8 +373,8 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		o.Data.Fields["uploadDevice"] = d.ID
 	}
 	var rev int64
-	var kind string
-	err = tx.QueryRow(ctx, "SELECT revision,kind FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&rev, &kind)
+	var kind, named string
+	err = tx.QueryRow(ctx, "SELECT revision,kind,coalesce(data->>'Contact','') FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&rev, &kind, &named)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}
@@ -392,6 +392,22 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "", problem{409, "The booking revision has changed. Refresh and compare the current booking with your correction."}
 		}
 		return "Konflikt", nil
+	}
+	if o.Data.Contact != "" && o.Data.Contact != named {
+		// A booking may not newly name an archived contact. The row lock
+		// waits for a merge that is archiving it, which in turn finds this
+		// booking if it was saved first.
+		var archived bool
+		err := tx.QueryRow(ctx, "SELECT coalesce((data->>'Retired')::boolean,false) FROM directory WHERE id=$1 FOR SHARE", o.Data.Contact).Scan(&archived)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		if archived {
+			if d.Online {
+				return "", problem{409, "This contact has been archived. Select another contact."}
+			}
+			return "Konflikt", nil
+		}
 	}
 	if rev > 0 && strings.HasPrefix(o.Target, "import:") {
 		if err := preserveImport(ctx, tx, d.Event, &o); err != nil {

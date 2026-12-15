@@ -626,3 +626,37 @@ export function bookingDate(scope, kind, phase, day = today()) {
   if (kind === "actual" || (kind === "count" && phase === "Ende")) return scope.Ends;
   return day >= scope.Starts && day <= scope.Ends ? day : "";
 }
+// renewedSponsors pairs last year's sponsors with this year's receivables,
+// each receivable renewing at most one. A sponsor renews with a receivable of
+// its contact and the same text, or, as the only one of its contact last
+// year, with any receivable of that contact. One without a contact renews by
+// its text; one whose contact was archived without a merge, only with a
+// receivable without a contact. The pairing takes back an earlier choice when
+// that lets one more sponsor count as renewed, trying the same text first.
+export function renewedSponsors(sponsors, current) {
+  const several = (sponsor) => sponsors.filter((x) => x.Contact === sponsor.Contact).length > 1;
+  const sameText = (sponsor, r) => sameWords(r.Data.Label) === sameWords(sponsor.Label);
+  const candidates = sponsors.map((sponsor) => {
+    const fits = current.filter((r) =>
+      sponsor.Contact
+        ? r.Data.Contact === sponsor.Contact && (!several(sponsor) || sameText(sponsor, r))
+        : (!sponsor.Archived || !r.Data.Contact) && sameText(sponsor, r));
+    return [...fits.filter((r) => sameText(sponsor, r)), ...fits.filter((r) => !sameText(sponsor, r))];
+  });
+  const holder = new Map();
+  const assign = (i, visited) => {
+    for (const r of candidates[i]) {
+      if (visited.has(r.ID)) continue;
+      visited.add(r.ID);
+      if (!holder.has(r.ID) || assign(holder.get(r.ID), visited)) {
+        holder.set(r.ID, i);
+        return true;
+      }
+    }
+    return false;
+  };
+  // Sponsors with a contact first, so a receivable of theirs goes to them.
+  const order = sponsors.map((_, i) => i).sort((a, b) => Number(!sponsors[a].Contact) - Number(!sponsors[b].Contact));
+  for (const i of order) assign(i, new Set());
+  return new Set([...holder.values()].map((i) => sponsors[i]));
+}

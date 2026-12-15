@@ -51,7 +51,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel, openBills, sameWords, yearFigures } from "./domain.js";
+import { byName, denominationNeeds, financialLabel, openBills, renewedSponsors, yearFigures } from "./domain.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -489,6 +489,7 @@ async function api(path, body, token = auth, signal = undefined) {
       previousStatement = null;
       previousAsked++;
       unconfirmedWrites.clear();
+      mergeAttempts.clear();
       clearWalletBatches();
       closeEditor();
       setDraftsAside();
@@ -792,6 +793,8 @@ const bearer = () =>
   offlineEnabled ? "Bearer " + s.device + "." + s.token : "";
 let donorAccess = false;
 const unconfirmedWrites = new Set();
+// A merge's save per workspace whose answer was lost, checked before the merge runs again.
+const mergeAttempts = new Map();
 // Template drafts belong to an account's work in one workspace. While another
 // workspace is open they wait here; they are gone when the page is closed.
 const keptDrafts = new Map();
@@ -1644,6 +1647,14 @@ function openContactMerge(b) {
       const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
+      // A save of an earlier attempt whose answer was lost is checked first,
+      // so the bookings listed next are the ones still to move.
+      for (const [event, operation] of mergeAttempts) {
+        const receipt = await api("online?event=" + encodeURIComponent(event), { CheckOperation: operation });
+        if (typeof receipt.applied !== "boolean") throw Error("The server could not verify this entry.");
+        unconfirmedWrites.delete(event);
+        mergeAttempts.delete(event);
+      }
       const { bookings, keepLacksDonorDetails } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID) + "&keep=" + encodeURIComponent(keep.ID));
       // A donation reported for the duplicate needs the donor's details on the
       // contact kept; the server checks them, dates of birth included.
@@ -1660,24 +1671,25 @@ function openContactMerge(b) {
           await workspaceRequest(use.Event, { Ops: [op], Prints: [], ReceiptOnly: true });
           moved++;
         } catch (error) {
+          if (unconfirmedWrites.has(use.Event)) mergeAttempts.set(use.Event, op.ID);
           // A booking the server keeps as it is stays with the archived
           // duplicate; one changed meanwhile stops the merge before archiving.
           if (error.status !== 409 && error.status !== 422) throw error;
-          if (/conflicts with the current records/.test(error.message))
+          if (/conflicts with the current records|revision has changed/.test(error.message))
             throw Error("A booking of this contact changed meanwhile. Refresh and merge again.", { cause: error });
           kept++;
         }
       }
-      // The donor keeps the tax identifier the duplicate had.
-      await api("contacts/identifier", { From: duplicate.ID, To: keep.ID });
-      // That may give the duplicate a new revision: archive the current one.
+      // The server ends the merge: it refuses if a booking of the duplicate
+      // was added or changed meanwhile, keeps the identifier the tax office
+      // knows and archives the duplicate with a link to the contact kept.
+      await api("contacts/merge", {
+        From: duplicate.ID,
+        To: keep.ID,
+        Reason: reason,
+        Seen: bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision })),
+      });
       await sync();
-      const current = rows().find((r) => r.ID === duplicate.ID) || duplicate;
-      await queue("contact", {
-        ...current.Data,
-        Retired: true,
-        Fields: { ...current.Data.Fields, lifecycle: "Archiviert", lifecycleReason: "Zusammengeführt mit " + keep.Data.Label + ": " + reason },
-      }, duplicate.ID, current.Revision);
       show();
       closeEditor();
       confirmDone(
@@ -7359,11 +7371,13 @@ async function fillEventResults() {
 // for once each time the page is opened, and kept for the sign-in that asked,
 // since another account may not be allowed to see it.
 // Last year's sponsorship receivables, for the Sponsoring page of an event
-// that has a last year's event. Asked once per visit and kept per sign-in.
+// that has a last year's event. Asked once per visit of the page and kept
+// for its redraws, per sign-in.
 let renewals = null;
 async function fillRenewals() {
   const host = article.querySelector("#renewals");
-  if (!host) return;
+  // Asked again on the next visit, so receivables added meanwhile show.
+  if (!host) return void (renewals = null);
   const event = s.event.ID, who = onlineUser;
   if (renewals?.event !== event || renewals.who !== who) {
     // A request answers only for the state it started; another may have replaced it.
@@ -7383,17 +7397,7 @@ async function fillRenewals() {
 }
 function renewalPanel(out) {
   const current = rows().filter((r) => r.Kind === "sponsorship" && !r.Data.Retired);
-  // A sponsor with one receivable last year has renewed with any new one; one
-  // with several renews each by its text.
-  // Each new receivable renews one of last year's, those with a contact first.
-  const several = (sponsor) => sponsor.Contact && out.sponsors.filter((x) => x.Contact === sponsor.Contact).length > 1;
-  const matches = (sponsor, r) =>
-    (!sponsor.Contact || r.Data.Contact === sponsor.Contact) && (sponsor.Contact && !several(sponsor) || sameWords(r.Data.Label) === sameWords(sponsor.Label));
-  const claimed = new Set(), done = new Set();
-  for (const sponsor of [...out.sponsors].sort((a, b) => Number(!a.Contact) - Number(!b.Contact))) {
-    const r = current.find((c) => !claimed.has(c.ID) && matches(sponsor, c));
-    if (r) claimed.add(r.ID), done.add(sponsor);
-  }
+  const done = renewedSponsors(out.sponsors, current);
   const renewed = (sponsor) => done.has(sponsor);
   const open = out.sponsors.filter((sponsor) => !renewed(sponsor)).length;
   return (
