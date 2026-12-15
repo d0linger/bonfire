@@ -1684,7 +1684,9 @@ async function openAssemblyReport(trigger) {
     const own = s.event.General && ledger?.ID === s.event.ID;
     const ledgerRows = !ledger ? [] : own ? rows() : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }));
     const balances = await api("year-balances?year=" + encodeURIComponent(year.ID));
-    const accounts = balances.filter((b) => b.General || b.Ledger || !b.Space);
+    // Documented accounts hold the money of the cashbook total beside them:
+    // like the accounts page, the report counts it once, as that total.
+    const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space));
     const total = (key) => (accounts.some((b) => b[key] != null) ? accounts.reduce((n, b) => n + (b[key] ?? 0), 0) : null);
     return { year, ...yearFigures(ledgerRows), events: spaces.filter((e) => !e.General), accounts, opening: total("Opening"), actual: total("Actual") };
   }));
@@ -1814,7 +1816,17 @@ function openBudgetEditor(trigger) {
         }
         return out;
       };
-      await api("years/budget", { Year: plan.Year, Revision: plan.Revision, Income: read("Income"), Expenses: read("Expenses") });
+      try {
+        await api("years/budget", { Year: plan.Year, Revision: plan.Revision, Income: read("Income"), Expenses: read("Expenses") });
+      } catch (error) {
+        // Changed elsewhere: the plan is read again, so opening it anew saves.
+        if (error.status === 409) {
+          budgetShown = await api("years/budget?year=" + encodeURIComponent(plan.Year));
+          closeEditor();
+          show();
+        }
+        throw error;
+      }
       closeEditor();
       show();
       confirmDone("The plan is saved.");
@@ -1891,7 +1903,8 @@ function openBillPayment(trigger) {
   // The overview records only opening balances: the payment is entered in the journal.
   if (!editableKinds().includes("expense")) {
     rememberBookingList();
-    page = "Journal";
+    // An event enters its expenses among its payments.
+    page = s.event.General ? "Journal" : "Zahlungen";
     filter = "";
     journalFilters = {};
     edit = null;
@@ -4112,7 +4125,8 @@ function donationPanel() {
 function taxOfficeTools(review, released) {
   const data = review.preview.daten;
   if (!s.event.General || data.Format !== "BONFIRE-Spendenpruefung/2") return "";
-  const donors = new Set(data.Spenden.map((l) => l.Kontakt)).size;
+  // Counted as the files total them: by identifier first, by contact without one.
+  const donors = new Set(data.Spenden.map((l) => (l.Person.VBPK ? "vbpk:" + l.Person.VBPK : l.Kontakt))).size;
   const without = new Set(data.Spenden.filter((l) => !l.Person.VBPK).map((l) => l.Kontakt)).size;
   const profile = rows().find((r) => r.Kind === "organization")?.Data.Fields || {};
   return (

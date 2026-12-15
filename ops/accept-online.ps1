@@ -43,6 +43,8 @@ try {
   $report = Join-Path $dir.FullName 'screen-texts-without-german.txt'
   Set-Content -LiteralPath $report -Value $untranslated -Encoding utf8
   Write-Output ("NOTE " + $untranslated.Count + " shown texts have no dictionary entry, most of them test data: " + $report)
+  # The list goes into the log too, so a CI run keeps it.
+  $untranslated | ForEach-Object { Write-Output ("  " + $_) }
   $env:BONFIRE_TEXT_AUDIT = $null
   Remove-Item -LiteralPath $textAudit
   $keyFile = Join-Path $dir.FullName 'uebung.key'

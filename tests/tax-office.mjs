@@ -247,4 +247,13 @@ const relooked = await command("FinanzOnline", { Report: pending.report });
 const relookedRecords = records(relooked.datei);
 assert.deepEqual(relookedRecords.filter((r) => r.ref === refs[bert]).map((r) => r.type), ["S"]);
 assert.equal(byKey(relookedRecords, bert)?.type, "E");
+// A reported donor whose date of birth is cleared leaves the snapshot for
+// incomplete details; the file still waits instead of cancelling her.
+const annaNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === anna);
+const annaFields = { ...person("Anna", "").Fields };
+delete annaFields.birth;
+await send(ledger.ID, op("contact", anna, { Label: person("Anna", "").Label, Fields: annaFields, Note: "Invented correction" }, annaNow.Revision));
+await pending.step("Korrektur");
+const cleared = await review();
+assert.match(await command("FinanzOnline", { Report: cleared.report }, 422), /has no identifier now/);
 console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");

@@ -195,6 +195,25 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	// by this file: its new lookup comes first. Merged contacts that shared
 	// one identifier are each checked, in every transmitted run of the year,
 	// since a rejected cancellation leaves a donor the last run left out.
+	// A donation left out for incomplete donor details, such as a cleared
+	// date of birth, names its contact too.
+	if lastTransmitted != "" && len(snapshot.Ausgeschlossen) > 0 {
+		left := make([]string, 0, len(snapshot.Ausgeschlossen))
+		for _, x := range snapshot.Ausgeschlossen {
+			left = append(left, x.Vorgang)
+		}
+		rows, err := tx.Query(ctx, `SELECT DISTINCT data->>'Contact' FROM entries WHERE kind='donation' AND id=ANY($1) AND coalesce(data->>'Contact','')<>''`, left)
+		if err != nil {
+			return nil, err
+		}
+		contacts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range contacts {
+			missing[c] = true
+		}
+	}
 	if len(missing) > 0 && lastTransmitted != "" {
 		var waiting bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l
@@ -376,6 +395,17 @@ func readTaxProtocol(ctx context.Context, tx pgx.Tx, d device, text string) (any
 	}
 	if !transmitted {
 		return nil, fail("Record the transmission of this review run first, then read its protocol.")
+	}
+	// A file built before another run of the year was transmitted holds an
+	// older baseline: what it reports cannot be taken as the tax office's.
+	var stale bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_report_steps s JOIN donation_reports o ON o.id=s.report
+		JOIN donation_transmissions t ON t.message_ref=$1 JOIN donation_reports r ON r.id=t.report
+		WHERE o.period=r.period AND o.id<>r.id AND s.status='Übermittelt' AND s.at>t.created_at)`, protocol.Spec.MessageRefID).Scan(&stale); err != nil {
+		return nil, err
+	}
+	if stale {
+		return nil, fail("This file was built before another review run of this year was transmitted, so its records rest on an older state. Build the file again, transmit that one and read its protocol.")
 	}
 	before, after := map[string]int64{}, map[string]int64{}
 	if err = json.Unmarshal(base, &before); err != nil {

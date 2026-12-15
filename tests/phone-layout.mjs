@@ -38,7 +38,8 @@ await call("online?event=" + later.ledger.ID, {
 });
 
 const pages = [
-  ["overview of the cashbook", "Übersicht", later.ledger.ID, ".trend"],
+  // The event results come from their own request: their row marks the page complete.
+  ["overview of the cashbook", "Übersicht", later.ledger.ID, ".trend-events li, .trend-events tr"],
   ["cashbook journal", "Journal", later.ledger.ID, "table"],
   // The journal before it has no figure tiles.
   ["event overview", "Übersicht", copied, "main .kpis"],
