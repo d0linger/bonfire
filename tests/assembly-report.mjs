@@ -10,6 +10,11 @@ import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
+// The legacy cashbook below is written into the database of the disposable
+// stack, which COMPOSE_PROJECT_NAME names (docs/testing.md); checked before
+// any fixture is made.
+const project = process.env.COMPOSE_PROJECT_NAME;
+assert.match(project || "", /^bonfire-/, "Set COMPOSE_PROJECT_NAME to the disposable stack's Compose project.");
 const found = await unusedYears(call, 7000, 8000, 3);
 const made = [];
 for (const [i, y] of found.entries()) {
@@ -33,8 +38,6 @@ const [first, , last] = made;
 const middle = made[1], middleYear = middle.Starts.slice(0, 4), lastYear = last.Starts.slice(0, 4);
 // An online installation creates no cashbook outside a fiscal year: one comes
 // from older data, as the database holds it.
-const project = process.env.COMPOSE_PROJECT_NAME;
-assert.match(project || "", /^bonfire-/);
 const older = { ID: randomUUID() };
 execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
   "-U", "bonfire", "-d", "bonfire", "-v", "id=" + older.ID, "-v", "name=Older cashbook " + tag, "-v", "day=" + middleYear + "-04-01"],

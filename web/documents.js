@@ -143,10 +143,18 @@ function archivedDetails(note, profile) {
   return {
     amount: Number.isSafeInteger(amount) ? amount : null,
     recipient: String(context["recipient.display_name"] || donor || note.tables?.address?.[0] || ""),
-    // The postal address it was issued to, where the original kept one.
-    address: context["recipient.address"] ?? context["donor.address"] ?? null,
+    // The postal address it was issued to, where the original kept one: in
+    // its fields, or as the lines below the name of a letter's address block,
+    // where a letter without one says so.
+    address: context["recipient.address"] ?? context["donor.address"] ?? addressBlock(note.tables?.address),
   };
 }
+
+const addressBlock = (lines) => {
+  if (!Array.isArray(lines) || !lines.length) return null;
+  const below = lines.slice(1).map(String);
+  return below.length === 1 && below[0] === "Adresse offen" ? "" : below.join("\n");
+};
 
 // Every issued original with what a person looks for: number, date, document,
 // recipient and amount, newest number first. A corrected original names the

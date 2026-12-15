@@ -31,12 +31,13 @@ await call("online?event=" + ledger.ID, {
 // with the save unseen, also after a reload of the tab.
 const event = await call("events", { Year: year.ID, Name: "Bills fete " + tag, Starts: year.Starts, Ends: year.Ends });
 const ladders = randomUUID();
-const painter = randomUUID(), paint = randomUUID(), ropes = randomUUID();
+const painter = randomUUID(), paint = randomUUID(), ropes = randomUUID(), tarps = randomUUID();
 await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "contact", Target: painter, Base: 0, Data: { Date: clamp(day(0)), Label: "Painter " + tag } }] });
 await call("online?event=" + event.ID, {
   Ops: [
     { ID: randomUUID(), Kind: "bill", Target: ladders, Base: 0, Data: { Date: clamp(day(-3)), Label: "Ladders " + tag, Amount: 9000, Contact: supplier, Category: "Equipment", Fields: { due: day(10) } } },
     { ID: randomUUID(), Kind: "bill", Target: ropes, Base: 0, Data: { Date: clamp(day(-3)), Label: "Ropes " + tag, Amount: 4000, Contact: supplier, Fields: { due: day(30) } } },
+    { ID: randomUUID(), Kind: "bill", Target: tarps, Base: 0, Data: { Date: clamp(day(-3)), Label: "Tarps " + tag, Amount: 9000, Fields: { due: day(40) } } },
     { ID: randomUUID(), Kind: "expense", Target: paint, Base: 0, Data: { Date: clamp(day(-3)), Label: "Paint " + tag, Amount: 1500, Contact: painter, Method: "Bar" } },
   ],
 });
@@ -84,6 +85,20 @@ try {
   assert.equal(await form.locator("[name=field_bill]").inputValue(), ladders);
   await form.locator("button:not([type=button]):not([data-next])").click();
   await form.waitFor({ state: "detached" });
+  // Corrected to pay an invoice without a supplier, the payment drops the
+  // earlier invoice's supplier.
+  const ladderPayment = (await call("online?event=" + event.ID, {})).entries.find((r) => r.Kind === "expense" && r.Data.Fields?.bill === ladders);
+  // The payment of the invoice with a supplier carried it, unseen.
+  assert.equal(ladderPayment?.Data.Contact, supplier);
+  await page.goto(origin + "/#Zahlungen/" + year.ID + "/" + event.ID);
+  await page.locator('[data-edit="' + ladderPayment.ID + '"]').first().click();
+  await form.waitFor();
+  await form.locator("[name=field_bill]").selectOption(tarps);
+  await form.locator("[name=Note]").fill("Paid the tarps, not the ladders");
+  await form.locator("button:not([type=button]):not([data-next])").click();
+  await form.waitFor({ state: "detached" });
+  const corrected = (await call("online?event=" + event.ID, {})).entries.find((r) => r.ID === ladderPayment.ID);
+  assert.deepEqual([corrected.Data.Fields.bill, corrected.Data.Contact ?? ""], [tarps, ""]);
   // A copied expense keeps its own contact once an invoice chosen for it is
   // cleared again.
   await page.goto(origin + "/#Zahlungen/" + year.ID + "/" + event.ID);
@@ -110,8 +125,9 @@ try {
   await page.getByRole("button", { name: "Resume entry" }).click();
   await form.waitFor();
   await page.getByText("The invoice this entry paid is no longer open: check the entry before saving.", { exact: false }).waitFor();
-  // No invoice of this cashbook is open any more, so none is offered.
-  assert.equal(await form.locator("[name=field_bill]").count(), 0);
+  // The paid invoice is no longer chosen.
+  const billField = form.locator("[name=field_bill]");
+  assert.equal(await billField.count() ? await billField.inputValue() : "", "");
   assert.equal(await form.evaluate((f) => f.dataset.billContact || ""), "");
   assert.deepEqual(errors, []);
 } finally {
@@ -133,8 +149,6 @@ assert.match(await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(),
   Data: { ...paidBill.Data, Amount: 100, Note: "Invented correction" } }] }, 409), /paid beyond the new amount/);
 assert.equal(payment.Data.Contact, supplier);
 assert.equal(payment.Data.Category, "Equipment");
-const eventPayment = (await call("online?event=" + event.ID, {})).entries.find((r) => r.Kind === "expense" && r.Data.Fields?.bill === ladders);
-assert.equal(eventPayment?.Data.Contact, supplier);
 const repeated = (await call("online?event=" + event.ID, {})).entries.find((r) => r.Kind === "expense" && r.ID !== paint && !r.Data.Fields?.bill);
 assert.equal(repeated?.Data.Contact, painter);
 console.log("PASS an incoming invoice waits for its payment and shows when it is due");

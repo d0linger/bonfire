@@ -39,7 +39,8 @@ await call("online?event=" + later.ledger.ID, {
 
 const pages = [
   // The event results come from their own request: their row marks the page complete.
-  ["overview of the cashbook", "Übersicht", later.ledger.ID, ".trend-events li, .trend-events tr"],
+  // The plan beside it is filled by requests of its own.
+  ["overview of the cashbook", "Übersicht", later.ledger.ID, ".trend-events li, .trend-events tr && #budget:not([hidden])"],
   ["cashbook journal", "Journal", later.ledger.ID, ".entry-list.journal table"],
   // The journal before it has no figure tiles.
   ["event overview", "Übersicht", copied, "main .kpis"],
@@ -103,7 +104,7 @@ try {
       // No request is under way and the page's own marker is drawn. Each
       // marker belongs to its page and workspace alone, and the page before
       // it in the list never shows it, so the old page cannot pass for it.
-      await page.waitForFunction((marker) => !document.querySelector('article[aria-busy="true"]') && !!document.querySelector(marker), ready);
+      await page.waitForFunction((marker) => !document.querySelector('article[aria-busy="true"]') && marker.split(" && ").every((m) => document.querySelector(m)), ready);
       // Two frames: the layout of what was just drawn has settled.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + ": the page is wider than the screen.");

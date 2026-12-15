@@ -149,6 +149,7 @@
   "The service stopped before the backup before the migration ended; the migration waits.": "Der Dienst wurde beendet, bevor die Sicherung vor der Migration fertig war; die Migration wartet.",
   "The shared file is too large: a document takes 4 MiB at most. Share a smaller file.": "Die geteilte Datei ist zu groß: Ein Beleg fasst höchstens 4 MiB. Teilen Sie eine kleinere Datei.",
   "The shared receipt could not be kept on this device. Share it again.": "Der geteilte Beleg konnte auf diesem Gerät nicht gespeichert werden. Teilen Sie ihn noch einmal.",
+  "The shared receipt could not be taken over on this device: its storage is full. Free some space, then reload the page.": "Der geteilte Beleg konnte auf diesem Gerät nicht übernommen werden, weil sein Speicher voll ist. Geben Sie Speicher frei und laden Sie die Seite dann neu.",
   "The shared receipt is in a new supporting document: choose the booking it belongs to and save.": "Der geteilte Beleg liegt in einem neuen Beleg-Eintrag: die zugehörige Buchung wählen und speichern.",
   "The tax number in the organization profile must have 9 digits, or stay empty.": "Die Steuernummer im Organisationsprofil muss 9 Ziffern haben oder leer bleiben.",
   "The tax office already has these totals; there is nothing to transmit.": "Das Finanzamt hat diese Summen bereits; es gibt nichts zu übermitteln.",

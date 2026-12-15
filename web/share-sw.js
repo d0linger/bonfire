@@ -25,8 +25,13 @@ self.addEventListener("fetch", (event) => {
       if (files.length !== 1 || files[0].size === 0) throw new TypeError();
       const [file] = files;
       // A document takes 4 MiB; a photo is reduced to that, from a size a
-      // phone's camera takes.
-      if (file.size > (file.type.startsWith("image/") ? 40 << 20 : 4 << 20)) {
+      // phone's camera takes. A photo is told by its first bytes, as the app
+      // tells it, whatever type the share gave it.
+      const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+      const begins = (bytes) => bytes.every((b, i) => head[i] === b);
+      const photo = !begins([0x25, 0x50, 0x44, 0x46]) &&
+        (begins([0xff, 0xd8, 0xff]) || begins([0x89, 0x50, 0x4e, 0x47]) || file.type.startsWith("image/"));
+      if (file.size > (photo ? 40 << 20 : 4 << 20)) {
         reason = "large";
         throw new RangeError();
       }

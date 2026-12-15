@@ -48,18 +48,21 @@ try {
   assert.deepEqual(scopes, ["/share/"]);
   assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), false);
   // The share sheet sends the files as a form, as a phone does.
-  const share = (names, size = 0) => Promise.all([
+  const share = (names, size = 0, photo = false) => Promise.all([
     page.waitForEvent("load"),
-    page.evaluate(([names, size]) => {
+    page.evaluate(([names, size, photo]) => {
       const form = Object.assign(document.createElement("form"), { method: "post", action: "/share/receipt", enctype: "multipart/form-data" });
       const input = Object.assign(document.createElement("input"), { type: "file", name: "file", multiple: true });
       const files = new DataTransfer();
-      for (const name of names) files.items.add(new File(["%PDF-1.4\n%invented receipt\n", new Uint8Array(size)], name, { type: "application/pdf" }));
+      for (const name of names)
+        files.items.add(photo
+          ? new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), new Uint8Array(size)], name, { type: "application/octet-stream" })
+          : new File(["%PDF-1.4\n%invented receipt\n", new Uint8Array(size)], name, { type: "application/pdf" }));
       input.files = files.files;
       form.append(input);
       document.body.append(form);
       form.submit();
-    }, [names, size]),
+    }, [names, size, photo]),
   ]);
   // Several files at once are refused as a whole, with a note.
   await share(["first-receipt.pdf", "second-receipt.pdf"]);
@@ -67,6 +70,14 @@ try {
   // A document over the attachment limit is refused when it is shared.
   await share(["large-receipt.pdf"], 5 << 20);
   await page.getByText("The shared file is too large: a document takes 4 MiB at most. Share a smaller file.").waitFor();
+  // A photo of that size, told by its first bytes whatever its type, is
+  // taken: the app reduces it.
+  await share(["camera-photo.jpg"], 5 << 20, true);
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "camera-photo.jpg");
+  await page.keyboard.press("Escape");
+  const discardPhoto = page.getByRole("button", { name: "Discard entry" });
+  if (await discardPhoto.isVisible().catch(() => false)) await discardPhoto.click();
+  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
   // Receipts kept on the device: waiting for the app, or held by a document.
   const pending = () => page.evaluate(async () => (await (await caches.open("share-pending")).keys()).filter((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)).length);
   assert.equal(await pending(), 0);
@@ -162,7 +173,8 @@ try {
   assert.deepEqual(resent.postDataJSON().Ops, sent.Ops);
   await form.waitFor({ state: "detached" });
   assert.deepEqual(await call("online?event=" + ledger.ID, { CheckOperation: sent.Ops[0].ID }), { applied: true });
-  assert.equal(await pending(), 0);
+  // The receipt goes once the save is done, which the form need not wait for.
+  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
   // A share the server answered, before the worker was ready, asks to share again.
   await page.goto(origin + "/?share=lost#Journal");
   await page.getByText("The shared receipt could not be kept on this device. Share it again.").waitFor();

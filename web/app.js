@@ -2148,7 +2148,11 @@ async function takeSharedReceipt() {
       holding = claimed;
       claimTabReceipt(claimed);
     } catch {
-      // Without room for it, it stays where the share put it.
+      // Without room for a held copy it stays where the share put it, for a
+      // later try; an entry opened with it now could not bring it back.
+      await cache.delete(claimed).catch(() => {});
+      notice.textContent = "The shared receipt could not be taken over on this device: its storage is full. Free some space, then reload the page.";
+      return;
     }
   }
   // A booking opened while this waited keeps the dialog; the receipt waits on.
@@ -9017,8 +9021,10 @@ async function submit(f) {
       ].filter(Boolean);
       if (address.length) d.Address = address.join("\n");
     }
-    // An invoice chosen in a form without a contact field brings its supplier.
-    if (!("Contact" in vals) && f.dataset.billContact) d.Contact = f.dataset.billContact;
+    // An invoice chosen in a form without a contact field brings its supplier,
+    // none when it has none: the earlier invoice's goes with it.
+    const billChanged = !!vals.field_bill && vals.field_bill !== (edit?.Data.Fields?.bill || "");
+    if (!("Contact" in vals) && (f.dataset.billContact || billChanged)) d.Contact = f.dataset.billContact || undefined;
     else if (edit?.Data.Contact && !("Contact" in vals))
       d.Contact = edit.Data.Contact;
     else if (!edit && !("Contact" in vals) && f.dataset.copiedContact) d.Contact = f.dataset.copiedContact;
@@ -10952,6 +10958,8 @@ document.addEventListener("click", (event) => {
   const month = event.target.closest?.(".trend-months > li");
   for (const open of document.querySelectorAll(".trend-months > li.active")) if (open !== month) open.classList.remove("active");
   month?.classList.toggle("active");
+  // A click shows the figures again after Escape hid them.
+  if (month?.classList.contains("active")) month.classList.remove("tip-dismissed");
 });
 // Escape hides the figures shown, also those under the pointer, until the
 // pointer leaves that month.

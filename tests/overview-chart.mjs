@@ -105,6 +105,10 @@ try {
   await month.locator(".trend-tip").waitFor();
   await desk.page.keyboard.press("Escape");
   await month.locator(".trend-tip").waitFor({ state: "hidden" });
+  // A click shows them again, the pointer still on the month.
+  await month.click();
+  await month.locator(".trend-tip").waitFor();
+  await month.click();
   await desk.page.locator(".trend-months > li").nth(2).hover();
   await month.hover();
   await month.locator(".trend-tip").waitFor();
