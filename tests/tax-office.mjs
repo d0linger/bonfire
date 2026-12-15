@@ -235,7 +235,9 @@ await send(ledger.ID, op("expense", randomUUID(), { Label: "Held expense " + tag
 const heldSeen = (await call("contacts/usage?contact=" + held)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
 await call("contacts/merge", { From: held, To: holder, Reason: "Invented merge", Seen: heldSeen, Begin: true }, 200, {});
 assert.match(await send(ledger.ID, { ...op("contact", holder, { Label: "Holder " + tag, Retired: true, Fields: { lifecycle: "Archiviert", lifecycleReason: "Invented archive" } }), Base: 1 })
-  .then(() => "accepted", (error) => error.message), /merge into this contact began/);
+  .then(() => "accepted", (error) => error.message), /merge with this contact began/);
+assert.match(await send(ledger.ID, { ...op("contact", held, { Label: "Held " + tag, Retired: true, Fields: { lifecycle: "Archiviert", lifecycleReason: "Invented archive" } }), Base: 1 })
+  .then(() => "accepted", (error) => error.message), /merge with this contact began/);
 assert.match(await call("contacts/merge", { From: holder, To: bare, Reason: "Invented merge", Seen: [] }, 409, {}), /Finish the merge of Held/);
 // A merge of a merge: the duplicates merged before take the identifier
 // the contact kept gives the one merged now.

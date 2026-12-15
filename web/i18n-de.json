@@ -4,7 +4,7 @@
   "A donor's date of birth lies before 1900. Correct it before building the sheet.": "Das Geburtsdatum eines Spenders liegt vor 1900. Vor dem Erstellen der Tabelle korrigieren.",
   "A donor's identifier changed after this review run was approved. Start a correction run and approve its export.": "Das Kennzeichen eines Spenders hat sich nach der Freigabe dieses Prüflaufs geändert. Einen Korrekturlauf starten und seinen Export freigeben.",
   "A donor's yearly total exceeds what the file can carry.": "Eine Jahressumme übersteigt, was die Datei fassen kann.",
-  "A merge into this contact began. Finish it before archiving the contact.": "Eine Zusammenführung mit diesem Kontakt hat begonnen. Schließen Sie sie ab, bevor Sie den Kontakt archivieren.",
+  "A merge with this contact began. Finish it before archiving the contact.": "Eine Zusammenführung mit diesem Kontakt hat begonnen. Schließen Sie sie ab, bevor Sie den Kontakt archivieren.",
   "A receipt was shared with BONFIRE, but this account cannot record supporting documents.": "Ein Beleg wurde mit BONFIRE geteilt, aber dieses Konto kann keine Belege erfassen.",
   "A receipt was shared with BONFIRE, but this fiscal year's cashbook is closed. Select an open year and share it again.": "Ein Beleg wurde mit BONFIRE geteilt, aber das Kassenbuch dieses Geschäftsjahres ist abgeschlossen. Ein offenes Jahr wählen und den Beleg erneut teilen.",
   "Access period ended": "Zugriffsende erreicht",
