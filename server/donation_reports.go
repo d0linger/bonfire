@@ -29,17 +29,20 @@ type donationCommand struct {
 // The person a donation names. Postal code and town are optional on the
 // federation's sheet; the identifier (vbPK) is what the tax office matches.
 type donationPerson struct{ Vorname, Nachname, Geburtsdatum, PLZ, Ort, VBPK string }
+
+// A booking's ID is unique only within its workspace, so a line names the
+// workspace by ID as well as by name.
 type donationLine struct {
-	Vorgang, Datum, Kontakt, Arbeitsbereich string
-	Revision, BetragCent                    int64
-	Person                                  donationPerson
+	Vorgang, Datum, Kontakt, Arbeitsbereich, ArbeitsbereichID string
+	Revision, BetragCent                                      int64
+	Person                                                    donationPerson
 }
 
 // An exclusion for incomplete donor details names its contact, so the file
 // for the tax office can hold back a donor reported before.
 type excludedDonation struct {
-	Vorgang, Grund string
-	Kontakt        string `json:",omitempty"`
+	Vorgang, Grund, ArbeitsbereichID string
+	Kontakt                          string `json:",omitempty"`
 }
 type donationSnapshot struct {
 	Format, Veranstaltung, Meldezeitraum string
@@ -90,7 +93,7 @@ func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
 func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string, legacy bool) ([]byte, string, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
- coalesce(e.data->>'Status',''),coalesce(e.data->>'Contact',''),w.name,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
+ coalesce(e.data->>'Status',''),coalesce(e.data->>'Contact',''),w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
  coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
  FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=e.data->>'Contact'
  WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
@@ -103,7 +106,7 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 		var line donationLine
 		var status string
 		p := &line.Person
-		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich,
+		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich, &line.ArbeitsbereichID,
 			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK); err != nil {
 			return nil, "", err
 		}
@@ -117,7 +120,7 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 			reason = "Betrag prüfen"
 		}
 		if reason != "" {
-			x := excludedDonation{Vorgang: line.Vorgang, Grund: reason}
+			x := excludedDonation{Vorgang: line.Vorgang, Grund: reason, ArbeitsbereichID: line.ArbeitsbereichID}
 			if reason == incompleteDonor {
 				x.Kontakt = line.Kontakt
 			}

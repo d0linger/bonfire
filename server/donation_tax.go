@@ -196,7 +196,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	for _, line := range snapshot.Spenden {
 		if line.Person.VBPK == "" {
 			missing[line.Kontakt] = true
-			waitingGifts = append(waitingGifts, line.Vorgang)
+			waitingGifts = append(waitingGifts, line.ArbeitsbereichID+"/"+line.Vorgang)
 			continue
 		}
 		byKey[line.Person.VBPK] += line.BetragCent
@@ -230,7 +230,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	for _, x := range snapshot.Ausgeschlossen {
 		if x.Grund == incompleteDonor && x.Kontakt != "" && !keyed[x.Kontakt] {
 			missing[x.Kontakt] = true
-			waitingGifts = append(waitingGifts, x.Vorgang)
+			waitingGifts = append(waitingGifts, x.ArbeitsbereichID+"/"+x.Vorgang)
 		}
 	}
 	// Only a total the tax office holds now can be lost: a donor whose
@@ -245,7 +245,7 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		var waiting bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM donation_reports r, jsonb_array_elements(convert_from(r.payload,'UTF8')::jsonb->'Spenden') l
 			WHERE r.period=$1 AND r.id<>$2::uuid AND `+sentFileOf("r.id")+` IS NOT NULL
-			AND coalesce(l->'Person'->>'VBPK','')<>'' AND (l->>'Kontakt'=ANY($3) OR l->>'Vorgang'=ANY($5))
+			AND coalesce(l->'Person'->>'VBPK','')<>'' AND (l->>'Kontakt'=ANY($3) OR l->>'ArbeitsbereichID'||'/'||(l->>'Vorgang')=ANY($5))
 			AND EXISTS(SELECT FROM donation_refs f WHERE f.period=$1 AND f.refnr=ANY($4)
 				AND f.donor=encode(sha256(convert_to(l->'Person'->>'VBPK','UTF8')),'hex')))`,
 			q.Period, q.Report, slices.Collect(maps.Keys(missing)), accepted, waitingGifts).Scan(&waiting)

@@ -48,7 +48,7 @@ assert.deepEqual(
 assert.equal(snapshot.daten.Ausgeschlossen.length, 2);
 assert.deepEqual(
   snapshot.daten.Ausgeschlossen.find((x) => x.Vorgang === anonymous.Target),
-  { Vorgang: anonymous.Target, Grund: "Anonym" },
+  { Vorgang: anonymous.Target, Grund: "Anonym", ArbeitsbereichID: event.ID },
 );
 const report = randomUUID();
 const decide = (Action, extra = {}, status = 200) =>

@@ -313,4 +313,14 @@ assert.match(await command("FinanzOnline", { Report: cleared.report }, 422), /ha
 await send(ledger.ID, op("contact", anna, { ...person("Anna", "1970-01-02"), Note: "Invented correction" }, annaNow.Revision + 1));
 assert.equal((await command("vbPK", { Keys: [line(anna)] })).stored, 1);
 await cleared.step("Korrektur");
+// A booking's ID is unique only within its workspace: a new donation in
+// another workspace under the ID of Anna's reported gift, from a donor still
+// without an identifier, is not taken for hers and holds the file back.
+const other = await call("events", { Year: fiscal.ID, Name: "Tax office other " + far, Starts: day, Ends: day });
+const fay = randomUUID();
+await send(ledger.ID, op("contact", fay, person("Fay", "1975-09-10")));
+await send(other.ID, op("donation", gifts[0].target, { Label: "Gift " + tag, Amount: 900, Contact: fay, Method: "Bar", Fields: { reporting: period } }));
+const reused = await review();
+const reusedFile = await command("FinanzOnline", { Report: reused.report });
+assert.ok(!records(reusedFile.datei).some((r) => r.ref === refs[anna] && r.type === "S"));
 console.log("PASS donation data for the tax office: identifiers, references and E/A/S records");
