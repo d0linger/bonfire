@@ -57,9 +57,17 @@ func importDonorKeys(ctx context.Context, tx pgx.Tx, d device, keys []donorKey) 
 		return nil, fail("The file names no identifier.")
 	}
 	stored, changed := 0, 0
-	// Contacts are locked in one order, so two imports cannot wait on each other.
+	// The contacts are locked as a batch of saves and a merge lock them,
+	// before any row, so none of them waits on another in a circle.
 	keys = slices.Clone(keys)
 	slices.SortStableFunc(keys, func(a, b donorKey) int { return strings.Compare(a.Kontakt, b.Kontakt) })
+	contacts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		contacts = append(contacts, k.Kontakt)
+	}
+	if err := lockContacts(ctx, tx, contacts...); err != nil {
+		return nil, err
+	}
 	for _, k := range keys {
 		if !key.MatchString(k.Kontakt) || !validVBPK(k.VBPK) || !date(k.Geburtsdatum) {
 			return nil, fail("The file holds an invalid line. Read the result file of the register lookup as it was returned.")
@@ -257,7 +265,11 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 		}
 	}
 	// The contacts stay as checked until the file is recorded: a save, an
-	// import or a merge of one of them waits, all locking in id order.
+	// import or a merge of one of them waits. Their locks come first, in the
+	// order every such path takes them.
+	if err = lockContacts(ctx, tx, contacts...); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, contacts); err != nil {
 		return nil, err
 	}

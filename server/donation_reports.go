@@ -78,8 +78,10 @@ type legacySnapshot struct {
 const incompleteDonor = "Personendaten unvollständig oder ungültig"
 
 // lockDonationPeriod serializes the steps of review runs of a reporting period
-// with the removal or move of a donation reported in it. Both take it after
-// their other locks, so their order stays the same.
+// with the removal or move of a donation reported in it. It comes after the
+// accounting and event locks and before any contact lock (see lockContacts):
+// a removal takes no contact lock, and a FinanzOnline build takes its
+// contacts after it.
 func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('donation-period:'||$1,0))", period)
 	return err

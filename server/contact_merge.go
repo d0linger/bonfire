@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -91,18 +90,22 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 	return map[string]any{"bookings": uses, "keepLacksDonorDetails": lacking}, nil
 }
 
-// lockContacts takes the per-contact locks a contact save takes, in one
-// order, so paths that change several contacts never wait on each other in
-// a circle.
+// lockContacts takes the per-contact locks a contact save takes, in the
+// order a batch of saves takes them (lockBatchResources), before any row of
+// the directory is locked: paths that change several contacts then never
+// wait on each other in a circle.
+//
+// The locks of the contact and donor paths, in the one order they are taken:
+// the accounting lock (751025), event rows, a donation period
+// (lockDonationPeriod), contacts (here, in hash order), directory rows,
+// 'donation-refs', and a run's 'donation-protocol:'. A path may skip any of
+// them, never take one after a later one: a batch save takes contacts and
+// directory rows only, a merge and an identifier import the same, a
+// FinanzOnline build the period, contacts, rows and references.
 func lockContacts(ctx context.Context, tx pgx.Tx, ids ...string) error {
-	ids = slices.Clone(ids)
-	slices.Sort(ids)
-	for _, id := range slices.Compact(ids) {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", id); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(id) FROM (SELECT DISTINCT hashtextextended(value,0) AS id
+		FROM unnest($1::text[]) AS input(value) ORDER BY id) AS resources`, ids)
+	return err
 }
 
 // seenUse is a booking of the duplicate as the browser saw it before moving.
