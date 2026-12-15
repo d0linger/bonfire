@@ -15,6 +15,7 @@ func projectData(v *data, kind string, d device) {
 	}
 	if kind == "contact" {
 		delete(v.Fields, "birth")
+		delete(v.Fields, "vbpk")
 	}
 	if kind != "original" {
 		return

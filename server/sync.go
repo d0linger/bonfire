@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -65,8 +66,8 @@ type request struct {
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
 var idPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-var kinds = strings.Fields("income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question")
-var money = strings.Fields("income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price supply skim return opening actual")
+var kinds = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question")
+var money = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price supply skim return opening actual")
 var denoms = map[string]int64{"20000": 20000, "10000": 10000, "5000": 5000, "2000": 2000, "1000": 1000, "500": 500, "200": 200, "100": 100, "50": 50, "20": 20, "10": 10, "5": 5, "2": 2, "1": 1}
 
 func checkCashAmount(v data) error {
@@ -145,7 +146,17 @@ func validate(o op, accounts bool) error {
 	if len(v.Allocations) > 100 || len(v.Allocations) > 0 && o.Kind != "reimbursement" {
 		return fail("Invalid reimbursement allocation.")
 	}
-	if len(v.Fields) > 35 {
+	// The date of birth and the identifier the server keeps on a contact do
+	// not count: an account without donor access neither sees nor sends them.
+	extra := len(v.Fields)
+	if o.Kind == "contact" {
+		for _, kept := range []string{"birth", "vbpk"} {
+			if _, ok := v.Fields[kept]; ok {
+				extra--
+			}
+		}
+	}
+	if extra > 35 {
 		return fail("Too many additional fields.")
 	}
 	for k, value := range v.Fields {
@@ -166,6 +177,14 @@ func validate(o op, accounts bool) error {
 	}
 	if slices.Contains([]string{"supply", "skim", "return", "cashback"}, o.Kind) && v.Wallet == "" {
 		return failField("Wallet", "wallet_missing", "Select a wallet.")
+	}
+	// An incoming invoice to pay: an amount owed, due by a date, which an
+	// expense that names it in its field "bill" pays.
+	if o.Kind == "bill" && (v.Amount == nil || *v.Amount <= 0 || v.Fields["due"] != "" && !date(v.Fields["due"])) {
+		return fail("Enter the invoice amount and, if it has one, a valid due date.")
+	}
+	if v.Fields["bill"] != "" && o.Kind != "expense" {
+		return fail("Only an expense pays an incoming invoice.")
 	}
 	if o.Kind == "sponsorship" && !slices.Contains([]string{"", "Offen", "Zugesagt", "Zurückgezogen"}, v.Fields["pledge"]) {
 		return fail("Invalid pledge status.")
@@ -304,20 +323,40 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !ok {
 			return "Konflikt", nil
 		}
+		// The date of birth is changed only with donor access; the tax
+		// identifier only by reading a register lookup's result, so a change
+		// keeps the stored one whatever it sends, as a copy of the contact's
+		// fields does.
+		if !d.Donor && o.Data.Fields["birth"] != "" {
+			return "", problem{403, "Access to reporting data is required."}
+		}
+		delete(o.Data.Fields, "vbpk")
+		var birth, vbpk *string
+		var sameName, sameBirth bool
+		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',
+			`+namesMatch("data->'Fields'->>'given'", "$2")+` AND `+namesMatch("data->'Fields'->>'family'", "$3")+`,coalesce(data->'Fields'->>'birth','')=$4
+			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &sameName, &sameBirth)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		kept := map[string]*string{"vbpk": vbpk}
 		if !d.Donor {
-			if o.Data.Fields["birth"] != "" {
-				return "", problem{403, "Access to reporting data is required."}
-			}
-			var kept *string
-			err := tx.QueryRow(ctx, "SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1", o.Target).Scan(&kept)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return "", err
-			}
-			if kept != nil {
+			kept["birth"] = birth
+		}
+		// The identifier belongs to the person the register found: a new
+		// name or date of birth needs a new lookup.
+		if !sameName || d.Donor && !sameBirth {
+			kept["vbpk"] = nil
+		}
+		// The kept values go into the contact only, never into the record of
+		// the operation that shares this map.
+		o.Data.Fields = maps.Clone(o.Data.Fields)
+		for name, value := range kept {
+			if value != nil {
 				if o.Data.Fields == nil {
 					o.Data.Fields = map[string]string{}
 				}
-				o.Data.Fields["birth"] = *kept
+				o.Data.Fields[name] = *value
 			}
 		}
 		tag, err := tx.Exec(ctx, "INSERT INTO directory(id,revision,data,device) SELECT $1,1,$2,$3 WHERE $4::bigint=0 OR EXISTS(SELECT 1 FROM directory WHERE id=$1) ON CONFLICT(id) DO UPDATE SET revision=directory.revision+1,data=excluded.data WHERE directory.revision=$4", o.Target, o.Data, d.ID, o.Base)
@@ -343,8 +382,8 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		o.Data.Fields["uploadDevice"] = d.ID
 	}
 	var rev int64
-	var kind string
-	err = tx.QueryRow(ctx, "SELECT revision,kind FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&rev, &kind)
+	var kind, named string
+	err = tx.QueryRow(ctx, "SELECT revision,kind,coalesce(data->>'Contact','') FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&rev, &kind, &named)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}
@@ -362,6 +401,22 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "", problem{409, "The booking revision has changed. Refresh and compare the current booking with your correction."}
 		}
 		return "Konflikt", nil
+	}
+	if o.Data.Contact != "" && o.Data.Contact != named {
+		// A booking may not newly name an archived contact. The row lock
+		// waits for a merge that is archiving it, which in turn finds this
+		// booking if it was saved first.
+		var archived bool
+		err := tx.QueryRow(ctx, "SELECT coalesce((data->>'Retired')::boolean,false) FROM directory WHERE id=$1 FOR SHARE", o.Data.Contact).Scan(&archived)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+		if archived {
+			if d.Online {
+				return "", problem{409, "This contact has been archived. Select another contact."}
+			}
+			return "Konflikt", nil
+		}
 	}
 	if rev > 0 && strings.HasPrefix(o.Target, "import:") {
 		if err := preserveImport(ctx, tx, d.Event, &o); err != nil {
@@ -572,6 +627,12 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	}
 	if d.Online && o.Kind == "original" && (o.Data.PDF != "" || o.Data.DOCX != "") {
 		return fail("Original files are generated by the server. Reload the application.")
+	}
+	if o.Kind == "contact" {
+		// A tax identifier comes only from a register lookup's result: one a
+		// device sends is dropped before the operation is stored, a conflict
+		// included.
+		delete(o.Data.Fields, "vbpk")
 	}
 	outcome := "Konflikt"
 	if d.IncidentState != "returning" {

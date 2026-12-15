@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -783,6 +784,11 @@ func main() {
 	mux.HandleFunc("GET /api/events", route(a.events))
 	mux.HandleFunc("POST /api/search", route(a.search))
 	mux.HandleFunc("GET /api/events/previous", route(a.previousEvent))
+	mux.HandleFunc("GET /api/events/renewals", route(a.sponsorRenewals))
+	mux.HandleFunc("GET /api/contacts/usage", route(a.contactUsage))
+	mux.HandleFunc("POST /api/contacts/merge", route(a.mergeContact))
+	mux.HandleFunc("GET /api/years/budget", route(a.budget))
+	mux.HandleFunc("POST /api/years/budget", route(a.saveBudget))
 	mux.HandleFunc("GET /api/years", route(a.years))
 	mux.HandleFunc("POST /api/years", route(a.years))
 	mux.HandleFunc("POST /api/years/edit", route(a.editYear))
@@ -817,6 +823,11 @@ func main() {
 		log.Fatalf("Web files: %v", err)
 	}
 	mux.Handle("GET /", web)
+	// A receipt shared before the share worker was ready opens the app
+	// without it, which then asks to share it again.
+	mux.HandleFunc("POST /share/receipt", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/?share=lost#Journal", http.StatusSeeOther)
+	})
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: observe(frontDoor(protected))}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

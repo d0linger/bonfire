@@ -55,6 +55,7 @@ import {
   counted,
   cashAfterCount,
   pooledRevenue,
+  openBills,
 } from "./domain.js";
 
 const shapes = {
@@ -406,6 +407,30 @@ export const bookings = (rows) =>
     .sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || ""));
 // Sponsorship invoices issued more than 30 days ago and still open, each with
 // the way to its payment reminder.
+// Incoming invoices still to pay, the earliest due first, each with the way
+// to its payment; one past its due date says so.
+function billsPanel(rows, day) {
+  const bills = openBills(rows);
+  if (!bills.length) return "";
+  const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
+  return (
+    '<section class="overdue" aria-labelledby="bills-title"><div class="panel-head"><h2 id="bills-title">Incoming invoices to pay</h2></div><ul class="overdue-list">' +
+    bills
+      .map(({ bill, open }) => {
+        const due = bill.Data.Fields?.due || "";
+        return (
+          '<li><span class="overdue-who">' + esc(verbatim(contact(bill.Data.Contact) || bill.Data.Label || "")) + '</span><span class="overdue-what">' +
+          esc([bill.Data.Label, due ? "Due " + dat(due) : "No due date"].join(" · ")) +
+          (due && due < day ? ' <span class="st warn">Overdue</span>' : "") +
+          "</span><strong>" + esc(eur(open)) + '</strong><button type="button" class="secondary" data-pay-bill="' + esc(bill.ID) + '" aria-haspopup="dialog"' +
+          // Each Pay names its invoice and what is open, for a list of buttons read out.
+          ' aria-label="' + esc("Pay · " + verbatim([contact(bill.Data.Contact), bill.Data.Label].filter(Boolean).join(" · ")) + " · " + eur(open)) + '">Pay</button></li>'
+        );
+      })
+      .join("") +
+    "</ul></section>"
+  );
+}
 function overduePanel(rows, day) {
   const claims = overdueClaims(rows, day);
   if (!claims.length) return "";
@@ -477,9 +502,11 @@ function eventsAlone(events) {
   return '<section class="trend trend-alone" aria-labelledby="trend-events"' + (list ? "" : " hidden") + '><div class="trend-results">' + list + "</div></section>";
 }
 // Without events, as for a reporting period, the panel has no event results.
+// The year's plan beside the actual figures, filled in once the server has answered.
+const budgetSlot = '<section id="budget" hidden></section>';
 function trendPanel(rows, from, to, events) {
   const months = monthCount(from, to) > trendMonths ? [] : monthlySummary(rows, from, to);
-  if (months.length > trendMonths || !months.some((m) => m.receipts || m.paid)) return eventsAlone(events);
+  if (months.length > trendMonths || !months.some((m) => m.count)) return eventsAlone(events);
   // Refunds can leave a month's income below zero: its bar then hangs below
   // a zero line, which is drawn only when a month needs it.
   // Reduced, not spread: a range of many years has more months than a call takes arguments.
@@ -491,6 +518,22 @@ function trendPanel(rows, from, to, events) {
     return '<rect class="' + kind + '" x="' + x + '" y="' + (value < 0 ? zero : zero - height) + '" width="8" height="' + height + '"></rect>';
   };
   const axis = low ? '<rect class="trend-axis" x="0" y="' + (zero - 0.5) + '" width="20" height="1"></rect>' : "";
+  // Each month's figures show beside its bars on hover or a tap: income,
+  // expenses, their difference, the bookings counted and the difference
+  // since the chart's first month. Months in the right half open their
+  // figures to the left, so they stay inside the panel.
+  let sofar = 0;
+  const tip = (m, i) => {
+    sofar += m.receipts - m.paid;
+    const row = (label, cents, sign = false) =>
+      "<div><dt>" + label + "</dt><dd" + (sign && cents < 0 ? ' class="negative"' : "") + ">" + esc(eur(cents)) + "</dd></div>";
+    return (
+      '<div class="trend-tip' + (i >= months.length / 2 ? " trend-tip-end" : "") + '"><strong>' + monthName(m.month) +
+      (m.month ? " " + m.month.slice(0, 4) : "") + "</strong><dl>" +
+      row("Income", m.receipts) + row("Expenses", m.paid) + row("Net", m.receipts - m.paid, true) +
+      "<div><dt>Bookings</dt><dd>" + m.count + "</dd></div>" + row("Net so far", sofar, true) + "</dl></div>"
+    );
+  };
   return (
     '<section class="trend" aria-labelledby="trend-title">' +
     '<div class="panel-head"><h2 id="trend-title">Income and expenses per month</h2></div>' +
@@ -498,24 +541,29 @@ function trendPanel(rows, from, to, events) {
     '<ol class="trend-months" aria-hidden="true">' +
     months
       .map(
-        (m) =>
+        (m, i) =>
           '<li><svg viewBox="0 0 20 100" preserveAspectRatio="none" focusable="false">' +
           bar(m.receipts, 1, "trend-in") +
           bar(m.paid, 11, "trend-out") +
           axis +
-          "</svg>" + monthName(m.month) + "</li>",
+          "</svg>" + monthName(m.month) + tip(m, i) + "</li>",
       )
       .join("") +
     "</ol>" +
-    '<table class="visually-hidden"><caption>Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col">Income</th><th scope="col">Expenses</th></tr></thead><tbody>' +
-    months
-      .map(
-        (m) =>
-          '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + "</th><td>" +
-          esc(eur(m.receipts)) + "</td><td>" + esc(eur(m.paid)) + "</td></tr>",
-      )
-      .join("") +
-    "</tbody></table>" +
+    // The same figures as a table, for the keyboard and screen readers.
+    '<details class="trend-table"><summary>Figures per month</summary><div class="trend-table-scroll" tabindex="0" role="region" aria-label="Figures per month"><table><caption class="visually-hidden">Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col" class="num">Income</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Net</th><th scope="col" class="num">Bookings</th><th scope="col" class="num">Net so far</th></tr></thead><tbody>' +
+    (() => {
+      let total = 0;
+      return months
+        .map((m) => {
+          total += m.receipts - m.paid;
+          return '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + '</th><td class="num">' +
+            esc(eur(m.receipts)) + '</td><td class="num">' + esc(eur(m.paid)) + '</td><td class="num">' + esc(eur(m.receipts - m.paid)) +
+            '</td><td class="num">' + m.count + '</td><td class="num">' + esc(eur(total)) + "</td></tr>";
+        })
+        .join("");
+    })() +
+    "</tbody></table></div></details>" +
     (events ? '<div class="trend-results">' + trendEvents(events) + "</div>" : "") +
     "</section>"
   );
@@ -984,10 +1032,10 @@ export function overview(
     ) +
     "</div>" +
     lead +
-    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) : "") +
+    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.
     (!eventMode && e.General && !sheet
-      ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events)
+      ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events) + (period ? "" : budgetSlot)
       : "") +
     (sheet
       ? ""

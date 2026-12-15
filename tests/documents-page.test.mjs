@@ -196,6 +196,10 @@ test("the list shows what the archived original says, not the booking as it stan
   assert.deepEqual([by(2102).recipient, by(2102).amount], ["Erika Probe", 5000]);
   assert.deepEqual([by(2103).recipient, by(2103).amount], ["Muster GmbH alt", 4000]);
   assert.deepEqual([by(2104).recipient, by(2104).amount], ["Muster GmbH", 5000]);
+  // The booking's contact is shown, but no email address is taken from it.
+  assert.deepEqual([by(2100).archivedRecipient, by(2104).archivedRecipient], ["Muster GmbH alt", ""]);
+  // A confirmation keeps its address as the lines below the name.
+  assert.equal(by(2103).address, "Übungsplatz 3");
   assert.deepEqual([by(2105).profile, by(2105).recipient, by(2105).amount], [2, "", 700]);
 });
 

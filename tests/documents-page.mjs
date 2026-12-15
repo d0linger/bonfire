@@ -209,7 +209,7 @@ try {
   assert.ok(issued.name.endsWith("-" + number + ".pdf"));
   await settled();
   await actions.getByText("Original no. " + number + " was issued on").waitFor();
-  assert.deepEqual(await buttons(), ["PDF", "Word", "Correct"]);
+  assert.deepEqual(await buttons(), ["PDF", "Word", "Prepare email", "Correct"]);
   // The keyboard continues at the archived original, and the preview shows that document.
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), "PDF");
   await previewed("Sponsorship invoice · No. " + number + " · Archived original");
@@ -228,6 +228,22 @@ try {
   // The list hands out the archived file, not a new rendering.
   const reprint = await saved(originals.first().getByRole("button", { name: "PDF" }));
   assert.equal(reprint.bytes.toString("base64"), archived.Data.PDF);
+  // Prepare email saves the same file and opens a mail with the number in its subject.
+  await page.evaluate(() => {
+    window.mailOpened = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.href.startsWith("mailto:")) window.mailOpened.push(this.href);
+      else click.call(this);
+    };
+  });
+  const mailed = await saved(originals.first().getByRole("button", { name: "Prepare email" }));
+  assert.equal(mailed.bytes.toString("base64"), archived.Data.PDF);
+  const [mail] = await page.evaluate(() => window.mailOpened);
+  assert.ok(mail?.startsWith("mailto:?subject="), mail);
+  const subject = new URL(mail).searchParams.get("subject") || "";
+  assert.ok(subject.includes(String(number)), mail);
+  await page.locator("#confirmation").filter({ hasText: "enter the recipient" }).waitFor();
   // When the print entry is not confirmed, the next click reads the server and hands the file out.
   const unprinted = (route) => (route.request().postDataJSON()?.Prints?.length ? route.abort() : route.continue());
   await page.route("**/api/online?*", unprinted);
@@ -836,6 +852,42 @@ try {
   await page.locator('nav [data-page="Dokumente"]').click();
   await form.waitFor();
   assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Reports"]);
+  // Prepare email suggests the contact's address only while the contact
+  // still carries the name the original was issued to.
+  const mailTo = async () => {
+    await page.evaluate(() => {
+      window.mailOpened = [];
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.href.startsWith("mailto:")) window.mailOpened.push(this.href);
+        else click.call(this);
+      };
+    });
+    await pick("invoice");
+    await choose("sponsorship", claim.Target);
+    const invoice = originals.filter({ has: page.locator("td.num", { hasText: new RegExp("^" + number + "$") }) });
+    await saved(invoice.getByRole("button", { name: "Prepare email" }));
+    return (await page.evaluate(() => window.mailOpened))[0] || "";
+  };
+  const renameSponsor = async (data) => {
+    const current = (await post(path, {})).entries.find((r) => r.ID === sponsor.Target);
+    await post(path, { Ops: [{ ID: randomUUID(), Kind: "contact", Target: sponsor.Target, Base: current.Revision, Data: { ...current.Data, ...data, Note: "Invented correction" } }] });
+  };
+  const sponsorMail = "accounts-" + tag + "@example.invalid";
+  await renameSponsor({ Fields: { email: sponsorMail } });
+  await open(page);
+  const addressed = await mailTo();
+  assert.ok(addressed.startsWith("mailto:" + sponsorMail + "?"), addressed);
+  await renameSponsor({ Label: "Andere Firma " + tag });
+  await open(page);
+  const unaddressed = await mailTo();
+  assert.ok(unaddressed.startsWith("mailto:?subject="), unaddressed);
+  await page.locator("#confirmation").filter({ hasText: "name or address changed since this document was issued" }).waitFor();
+  await open(page);
+  // The original name again, but another postal address: another recipient.
+  await renameSponsor({ Label: sponsor.Data.Label, Address: "Invented Lane 9\n9999 Elsewhere" });
+  await open(page);
+  assert.ok((await mailTo()).startsWith("mailto:?subject="));
   await open(page);
   // Both pages read in the dark scheme as well.
   await page.emulateMedia({ colorScheme: "dark" });

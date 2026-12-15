@@ -51,7 +51,7 @@ type eventEntryChange struct {
 	Revision                                            int64
 }
 
-var portableKinds = strings.Fields("income expense refund deposit deposit-return donation presale transfer outlay sponsorship bar wallet shift account price")
+var portableKinds = strings.Fields("bill income expense refund deposit deposit-return donation presale transfer outlay sponsorship bar wallet shift account price")
 var removableKinds = append(slices.Clone(portableKinds), strings.Fields("payment reimbursement opening actual plan count reserve supply skim return period")...)
 
 func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current row, moving bool) error {
@@ -59,6 +59,15 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 	if !slices.Contains(removableKinds, current.Kind) || moving && !slices.Contains(portableKinds, current.Kind) ||
 		strings.HasPrefix(current.ID, "import:") || current.ID == "settlement:"+v.Wallet || current.ID == pooledSettlement || v.Fields["previous"] != "" {
 		return problem{409, "This entry belongs to a dedicated workflow. Use that workflow to preserve the history of documents, transfers and settlements."}
+	}
+	if current.Kind == "donation" {
+		if err := lockDonationPeriod(ctx, tx, donationPeriod(v)); err != nil {
+			return err
+		}
+	}
+	// An invoice stays in its workspace, so the expense paying it stays too.
+	if moving && v.Fields["bill"] != "" {
+		return problem{409, "This expense pays an incoming invoice of this workspace. Remove the invoice from it first."}
 	}
 	if current.Kind == "price" && v.Status == "Freigegeben" {
 		return problem{409, "An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first."}
@@ -77,14 +86,14 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		WHEN EXISTS(SELECT FROM operations WHERE event=$1 AND outcome='Konflikt') THEN 'Resolve open conflicts for this event first.'
 		WHEN EXISTS(SELECT FROM devices WHERE event=$1 AND NOT online_actor AND NOT sealed) THEN 'Complete entry on all prepared devices first.'
 		WHEN EXISTS(SELECT FROM originals WHERE event=$1 AND (subject=$2 OR snapshot->>'subject'=$2))
-		  OR EXISTS(SELECT FROM entries WHERE event=$1 AND id<>$2 AND ($2 IN (data->>'Bar',data->>'Wallet',data->>'Account',data->>'To',data->>'Reference',data->'Fields'->>'sale') OR data->'Allocations' ? $2))
+		  OR EXISTS(SELECT FROM entries WHERE event=$1 AND id<>$2 AND ($2 IN (data->>'Bar',data->>'Wallet',data->>'Account',data->>'To',data->>'Reference',data->'Fields'->>'sale',data->'Fields'->>'bill') OR data->'Allocations' ? $2))
 		  THEN 'Other entries or original documents reference this entry. Review the linked records first.'
 		WHEN EXISTS(SELECT FROM fire_account_links WHERE event=$1 AND local_id=$2) THEN 'This account is linked to a fire brigade account.'
 		WHEN $6 AND EXISTS(SELECT FROM event_catalog_wallets WHERE event=$1 AND local_id=$2) THEN 'Add this physical wallet from the catalogue in the destination event.'
         WHEN $3<>'' AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement:' || $3) THEN 'This wallet has already been settled.'
 		WHEN ($3<>'' OR $4='count') AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement-total') THEN 'The wallets have been settled together.'
 		WHEN $4='period' AND EXISTS(SELECT FROM period_closures WHERE period_id=$2) THEN 'A closing record already exists for this period.'
-		WHEN $4='donation' AND EXISTS(SELECT FROM donation_reports WHERE event=$1 AND period=$5) THEN 'A donation review already exists for this reporting period.'
+		WHEN $4='donation' AND EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2') AND r.period=$5) THEN 'A donation review already exists for this reporting period.'
 		ELSE '' END`, source.Event, current.ID, v.Wallet, current.Kind, donationPeriod(v), moving).Scan(&blocker)
 	if err != nil {
 		return err
@@ -233,7 +242,9 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 			EXISTS(SELECT FROM event_bookings WHERE ledger=$3 AND entry=$4)`, current.Device, source.User, q.Event, current.ID).Scan(&own, &assigned); err != nil {
 			return nil, err
 		}
-		if !slices.Contains(journalKinds, current.Kind) || !own {
+		// An incoming invoice entered by mistake goes the same way; one an
+		// expense pays is kept by the check of what refers to it below.
+		if !slices.Contains(journalKinds, current.Kind) && current.Kind != "bill" || !own {
 			return nil, problem{409, "Only your own bookings can be deleted from the cashbook. Correct other bookings with a reason."}
 		}
 		if assigned {
@@ -290,7 +301,9 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		}
 		if replacement.Kind == "donation" {
 			var reported bool
-			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM donation_reports WHERE event=$1 AND period=$2)", dest.Event, donationPeriod(current.Data)).Scan(&reported); err != nil {
+			// A general cashbook's review holds the donations of every workspace,
+			// from its format 2 on.
+			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2') AND r.period=$2)", dest.Event, donationPeriod(current.Data)).Scan(&reported); err != nil {
 				return nil, err
 			}
 			if reported {

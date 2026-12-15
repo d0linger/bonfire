@@ -99,11 +99,27 @@ async function checkQuiet(page, where) {
 try {
   const desk = await open({ viewport: { width: 1360, height: 900 }, colorScheme: "light" });
   await check(desk.page, "1360 light");
+  // A month's figures show under the pointer, and Escape hides them there.
+  const month = desk.page.locator(".trend-months > li").nth(5);
+  await month.hover();
+  await month.locator(".trend-tip").waitFor();
+  await desk.page.keyboard.press("Escape");
+  await month.locator(".trend-tip").waitFor({ state: "hidden" });
+  // A click shows them again, the pointer still on the month.
+  await month.click();
+  await month.locator(".trend-tip").waitFor();
+  await month.click();
+  await desk.page.locator(".trend-months > li").nth(2).hover();
+  await month.hover();
+  await month.locator(".trend-tip").waitFor();
   // A reporting period narrows the chart to its months and leaves out the events.
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
   await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);
   assert.equal(await desk.page.locator(".trend-events").count(), 0);
-  assert.match(await desk.page.locator(".trend table tbody").innerText(), /50,00[\s\S]*25,00/);
+  // The table sits in a closed details box: its text, not its rendering.
+  const cells = (await desk.page.locator(".trend table tbody tr").first().locator("td").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
+  assert.equal(cells[0], "€ 50,00");
+  assert.equal(cells[1], "€ 25,00");
   // A booking in the event since shows once the chart is drawn again.
   await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");
@@ -113,6 +129,14 @@ try {
 
   const phone = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
   await check(phone.page, "390 dark");
+  // Without a pointer that hovers, a tap shows a month's figures and a
+  // second tap hides them again.
+  assert.equal(await phone.page.evaluate(() => matchMedia("(hover: hover)").matches), false);
+  const tapped = phone.page.locator(".trend-months > li").nth(5);
+  await tapped.tap();
+  await tapped.locator(".trend-tip").waitFor();
+  await tapped.tap();
+  await tapped.locator(".trend-tip").waitFor({ state: "hidden" });
   await checkQuiet(phone.page, "390 dark, no cashbook bookings");
   await phone.context.close();
   assert.deepEqual(errors, []);

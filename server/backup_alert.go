@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,7 @@ func backupAlertFrom(get func(string) string) (*backupAlert, error) {
 		return nil, nil
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+	if err != nil || !plainHTTPS(u) {
 		return nil, errors.New("BONFIRE_BACKUP_ALERT_URL must be an https address without a user name or password")
 	}
 	switch format {
@@ -164,4 +165,62 @@ func (a *backupAlert) send(title, message string) error {
 		return fmt.Errorf("the alert service answered %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// backupHeartbeat calls the address in BONFIRE_BACKUP_HEARTBEAT_URL after
+// every successful backup. A dead-man check such as healthchecks.io or an
+// Uptime Kuma push monitor then alerts when the calls stop, which also
+// catches a worker that is stopped or never runs its schedule. The call
+// carries nothing but the request itself: no archive name, no figures.
+type backupHeartbeat struct {
+	url    string
+	client *http.Client
+}
+
+// backupHeartbeatFrom reads the setting; nil, nil means it is off.
+func backupHeartbeatFrom(get func(string) string) (*backupHeartbeat, error) {
+	raw := strings.TrimSpace(get("BONFIRE_BACKUP_HEARTBEAT_URL"))
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !plainHTTPS(u) {
+		return nil, errors.New("BONFIRE_BACKUP_HEARTBEAT_URL must be an https address without a user name or password")
+	}
+	return &backupHeartbeat{
+		url: u.String(),
+		client: &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
+}
+
+// ping makes the call; the error never contains the address.
+func (h *backupHeartbeat) ping() error {
+	resp, err := h.client.Get(h.url) // #nosec G107 G704 -- the operator sets the address in BONFIRE_BACKUP_HEARTBEAT_URL; requests never carry it from users.
+	if err != nil {
+		return errors.New("the heartbeat service is unreachable")
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("the heartbeat service answered %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// plainHTTPS: an https address with a host, a port the network takes if one
+// is named, and no user name, password or fragment.
+func plainHTTPS(u *url.URL) bool {
+	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		return err == nil && n >= 1 && n <= 65535
+	}
+	return true
 }

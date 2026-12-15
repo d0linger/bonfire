@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $project = 'bonfire-online-' + [guid]::NewGuid().ToString('N')
 $original = @{}
-foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD','BONFIRE_URL','BONFIRE_HTTP_PORT','BONFIRE_WEBAUTHN_ORIGIN','BONFIRE_OFFLINE_ENABLED','BONFIRE_YEAR_FIXTURE_ID','BONFIRE_BACKUP_RESTORE_TEST') {
+foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD','BONFIRE_URL','BONFIRE_HTTP_PORT','BONFIRE_WEBAUTHN_ORIGIN','BONFIRE_OFFLINE_ENABLED','BONFIRE_YEAR_FIXTURE_ID','BONFIRE_BACKUP_RESTORE_TEST','BONFIRE_TEXT_AUDIT') {
   $original[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
 }
 Push-Location (Join-Path $PSScriptRoot '..')
@@ -25,11 +25,28 @@ try {
   Write-Output "PASS independent login limits under counter pressure and removal of expired windows"
   $env:BONFIRE_YEAR_FIXTURE_ID = (docker compose exec -T db psql -X -qAt -v ON_ERROR_STOP=1 -U bonfire -d bonfire -c "INSERT INTO events(id,name,starts,ends) VALUES(gen_random_uuid(),'Fiktiver Altbestand','2026-03-01','2026-03-02') RETURNING id").Trim()
   if ($LASTEXITCODE -or !$env:BONFIRE_YEAR_FIXTURE_ID) { throw 'Failed to prepare the synthetic legacy records.' }
-  foreach ($suite in 'years','online-api','duplicate-reference','attachments','prices','wallet-settlement','wallet-catalog','wallet-catalog-ui','wallet-receipts','receipt-photo','backup-warning','field-errors','booking-detail','journal-view','journal-window','language','donation-reports','year-workplace','record-recovery','event-cleanup','event-assignment','login','admin-navigation','quick-navigation','history-navigation','global-search','overview-chart','repeat-booking','payment-reminder','previous-event','admin-users','account-security','admin-audit','admin-appearance','action-spacing','documents','import-review','bank-import','word-layout','profile-exports','documents-page') {
+  # Every text the suites bring on screen is collected and checked against
+  # the German dictionary. The page does not mark user data, so the list also
+  # holds the suites' own labels and amounts; it is a report to read, written
+  # beside the test results. tests/i18n.test.mjs is the check that fails on an
+  # interface text without a German wording.
+  $textAudit = Join-Path ([IO.Path]::GetTempPath()) ($project + '-texts.jsonl')
+  $env:BONFIRE_TEXT_AUDIT = $textAudit
+  foreach ($suite in 'years','online-api','duplicate-reference','attachments','prices','wallet-settlement','wallet-catalog','wallet-catalog-ui','wallet-receipts','receipt-photo','backup-warning','field-errors','booking-detail','journal-view','journal-window','language','donation-reports','year-workplace','record-recovery','event-cleanup','event-assignment','login','admin-navigation','quick-navigation','history-navigation','global-search','overview-chart','repeat-booking','payment-reminder','previous-event','admin-users','account-security','admin-audit','admin-appearance','action-spacing','documents','import-review','bank-import','word-layout','profile-exports','documents-page','phone-layout','sponsor-renewals','contact-merge','assembly-report','annual-plan','incoming-invoices','share-receipt','tax-office') {
     node "tests/$suite.mjs"
     if ($LASTEXITCODE) { throw "Test failed in tests/$suite.mjs" }
   }
+  if (!(Test-Path -LiteralPath $textAudit)) { throw 'The suites collected no screen texts.' }
+  $untranslated = @(node ops/i18n-catalogue.mjs --untranslated $textAudit | Where-Object { $_ })
+  if ($LASTEXITCODE) { throw 'The screen texts could not be checked.' }
   $dir = New-Item -ItemType Directory -Path (Join-Path 'test-results' $project) -Force
+  $report = Join-Path $dir.FullName 'screen-texts-without-german.txt'
+  Set-Content -LiteralPath $report -Value $untranslated -Encoding utf8
+  Write-Output ("NOTE " + $untranslated.Count + " shown texts have no dictionary entry, most of them test data: " + $report)
+  # The list goes into the log too, so a CI run keeps it.
+  $untranslated | ForEach-Object { Write-Output ("  " + $_) }
+  $env:BONFIRE_TEXT_AUDIT = $null
+  Remove-Item -LiteralPath $textAudit
   $keyFile = Join-Path $dir.FullName 'uebung.key'
   node ops/crypt.mjs keygen $keyFile
   if ($LASTEXITCODE) { throw 'Failed to generate the test key.' }

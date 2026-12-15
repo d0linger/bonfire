@@ -83,7 +83,9 @@ for (const script of ["app.js", "export.js", "word-renderer.js", "../render-orig
   const kept = (await readFile(new URL(script, dist), "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   assert.ok(kept && notices.includes(kept.trim()), `The third-party notices lack those kept in ${script}`);
 }
-for (const script of scripts.filter((file) => file !== "sw.js")) {
+// The workers themselves are not part of the page: sw.js caches it, and
+// share-sw.js only takes shared receipts under /share/.
+for (const script of scripts.filter((file) => file !== "sw.js" && file !== "share-sw.js")) {
   assert.ok(shell.includes("/" + script.replaceAll("\\", "/")), `Uncached script ${script}`);
 }
 globalThis.location = new URL("https://bonfire.example.test");

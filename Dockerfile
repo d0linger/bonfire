@@ -48,7 +48,9 @@ USER 65532:65532
 # period matches the 15 minutes one migration attempt may take; the first
 # successful probe ends it. The start interval, here and for the app, needs
 # Docker Engine 25.0 or newer to build.
-HEALTHCHECK --interval=5s --timeout=5s --start-period=15m --start-interval=2s --retries=12 \
+# The start covers a backup before a migration (up to two hours) and the
+# migration itself (up to 15 minutes); readiness is seen within seconds.
+HEALTHCHECK --interval=5s --timeout=5s --start-period=140m --start-interval=2s --retries=12 \
     CMD ["/app/bonfire", "operator-backup", "ready"]
 ENTRYPOINT ["/app/bonfire", "backup-worker"]
 

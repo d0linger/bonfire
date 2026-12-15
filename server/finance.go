@@ -402,6 +402,44 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			return false, fail("The counts changed. Review the settlement again.")
 		}
 	}
+	if o.Kind == "bill" {
+		// A bill may not shrink below what its expenses have paid of it.
+		var paid int64
+		if err := tx.QueryRow(ctx, `SELECT coalesce(sum((data->>'Amount')::bigint),0)::bigint FROM entries
+			WHERE event=$1 AND kind='expense' AND data->'Fields'->>'bill'=$2 AND NOT coalesce((data->>'Retired')::boolean,false)`, d.Event, o.Target).Scan(&paid); err != nil {
+			return false, err
+		}
+		if paid > *v.Amount {
+			if !d.Online {
+				return false, nil
+			}
+			return false, problem{409, "This invoice has been paid beyond the new amount. Correct its payments first."}
+		}
+	}
+	if bill := v.Fields["bill"]; bill != "" {
+		// An expense pays an open incoming invoice of its own workspace, at most what is still open.
+		var amount, paid int64
+		err := tx.QueryRow(ctx, `SELECT (b.data->>'Amount')::bigint,coalesce((SELECT sum((x.data->>'Amount')::bigint) FROM entries x
+				WHERE x.event=b.event AND x.kind='expense' AND x.id<>$3 AND x.data->'Fields'->>'bill'=b.id
+				AND NOT coalesce((x.data->>'Retired')::boolean,false)),0)::bigint
+			FROM entries b WHERE b.event=$1 AND b.id=$2 AND b.kind='bill' AND NOT coalesce((b.data->>'Retired')::boolean,false)`, d.Event, bill, o.Target).Scan(&amount, &paid)
+		// A device's queued payment becomes a conflict, so its outbox moves on.
+		if errors.Is(err, pgx.ErrNoRows) {
+			if !d.Online {
+				return false, nil
+			}
+			return false, fail("The incoming invoice is no longer available.")
+		}
+		if err != nil {
+			return false, err
+		}
+		if paid+*v.Amount > amount {
+			if !d.Online {
+				return false, nil
+			}
+			return false, fail("The payment is larger than what is still open on the incoming invoice.")
+		}
+	}
 	if o.Kind == "sponsorship" || o.Kind == "outlay" {
 		var already int64
 		child := "payment"

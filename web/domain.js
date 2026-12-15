@@ -8,6 +8,7 @@ export const types = {
   // One booking of each: "Einnahme" beside "Ausgabe" in German.
   income: "Income received",
   expense: "Expense",
+  bill: "Incoming invoice",
   refund: "Customer refund",
   deposit: "Deposit received",
   "deposit-return": "Deposit returned",
@@ -68,6 +69,7 @@ export const groups = {
   Journal: [
     "income",
     "expense",
+    "bill",
     "refund",
     "deposit",
     "deposit-return",
@@ -110,7 +112,7 @@ export const denom = [
   20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1,
 ];
 export const monetary = new Set(
-  "income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback presale opening actual supply skim return sponsorship payment donation price".split(
+  "income expense bill refund deposit deposit-return transfer outlay reimbursement card fee payout cashback presale opening actual supply skim return sponsorship payment donation price".split(
     " ",
   ),
 );
@@ -222,7 +224,7 @@ export function monthCount(from = "", to = "") {
 // Income and expenses per month, counted as the overview's tiles count them,
 // so the months add up to the tiles: each month from `from` to `to`
 // (YYYY-MM-DD), and any other month a counted booking falls in.
-/** @param {Row[]} rows @param {string} [from] @param {string} [to] @returns {{ month: string, receipts: number, paid: number }[]} */
+/** @param {Row[]} rows @param {string} [from] @param {string} [to] @returns {{ month: string, receipts: number, paid: number, count: number }[]} */
 export function monthlySummary(rows, from = "", to = "") {
   const counted = rows.filter((r) => tileKinds.includes(r.Kind));
   const months = new Set(counted.map((r) => (r.Data.Date || "").slice(0, 7)));
@@ -232,8 +234,9 @@ export function monthlySummary(rows, from = "", to = "") {
   if (first !== null && last !== null)
     for (let n = first; n <= last; n++) months.add(String(Math.floor(n / 12)).padStart(4, "0") + "-" + String((n % 12) + 1).padStart(2, "0"));
   return [...months].sort().map((month) => {
-    const { receipts, paid } = summary(counted.filter((r) => (r.Data.Date || "").slice(0, 7) === month));
-    return { month, receipts, paid };
+    const booked = counted.filter((r) => (r.Data.Date || "").slice(0, 7) === month);
+    const { receipts, paid } = summary(booked);
+    return { month, receipts, paid, count: booked.length };
   });
 }
 // Cashbook bookings assigned to an event, as rows of the event. Their kind
@@ -317,9 +320,92 @@ export function availableNumbers(s) {
     return 0;
   return s.limit - s.nextNumber + 1;
 }
-export function journalMatches(row, filters) {
+// A cashbook's year as the general assembly reads it: what came in and went
+// out, as the income and expense tiles count it, and both by category. A
+// refund lowers the income of its category; a booking without one is "".
+// Categories count without surrounding spaces, as the year's plan keeps them.
+/** @param {Row[]} rows */
+export function yearFigures(rows) {
+  const income = new Map(), expenses = new Map();
+  const add = (map, r, sign) => {
+    const name = (r.Data.Category || "").trim();
+    map.set(name, (map.get(name) || 0) + sign * (r.Data.Amount ?? 0));
+  };
+  const counted = rows.filter((r) => !r.Data.Retired);
+  for (const r of counted) {
+    if (["income", "donation", "payment", "presale", "card"].includes(r.Kind)) add(income, r, 1);
+    else if (r.Kind === "refund") add(income, r, -1);
+    else if (["expense", "reimbursement", "fee"].includes(r.Kind)) add(expenses, r, 1);
+  }
+  const { receipts, paid } = summary(counted);
+  return { receipts, paid, net: receipts - paid, income, expenses };
+}
+// Incoming invoices not yet paid in full, the earliest due first: what each
+// asks for, what expenses naming it have paid and what is still open.
+/** @param {Row[]} rows */
+export function openBills(rows) {
+  const paid = new Map();
+  for (const r of rows)
+    if (r.Kind === "expense" && !r.Data.Retired && r.Data.Fields?.bill)
+      paid.set(r.Data.Fields.bill, (paid.get(r.Data.Fields.bill) || 0) + (r.Data.Amount ?? 0));
+  return rows
+    .filter((r) => r.Kind === "bill" && !r.Data.Retired)
+    .map((bill) => ({ bill, paid: paid.get(bill.ID) || 0, open: (bill.Data.Amount ?? 0) - (paid.get(bill.ID) || 0) }))
+    .filter((b) => b.open > 0)
+    .sort((a, b) => (a.bill.Data.Fields?.due || a.bill.Data.Date || "").localeCompare(b.bill.Data.Fields?.due || b.bill.Data.Date || ""));
+}
+// A text as it is compared: lower case, with single spaces.
+export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
+// The email address an issued original may be sent to: the contact's, only
+// while it still carries the name and postal address the original records.
+// An original that does not record both, or a contact renamed or moved
+// since, gets none.
+/**
+ * @param {{ archivedRecipient?: string, address?: string | null }} item
+ * @param {{ Data: Record<string, any> } | undefined} contact
+ * @returns {{ address: string, unrecorded: boolean, changed: boolean }}
+ */
+export function mailRecipient(item, contact) {
+  const unrecorded = !item.archivedRecipient || item.address == null;
+  const changed = !!contact && (unrecorded || sameWords(contact.Data.Label) !== sameWords(item.archivedRecipient) ||
+    sameWords(contact.Data.Address) !== sameWords(item.address));
+  return { address: changed ? "" : String(contact?.Data.Fields?.email || "").trim(), unrecorded, changed };
+}
+// Bookings that look like the one about to be saved: the same kind and
+// amount within three days, with the same description or the same contact.
+// Entering a pile of receipts makes the same one twice easy to type.
+/** @param {Row[]} rows @param {{ Kind: string, Data: Record<string, any> }} candidate @returns {Row[]} */
+export function likelyDuplicates(rows, candidate, days = 3) {
+  const words = sameWords;
+  const day = (d) => Date.parse(String(d) + "T00:00:00Z");
+  const { Data: c } = candidate;
+  if (c.Amount == null || !Number.isFinite(day(c.Date))) return [];
+  return rows.filter(
+    (r) =>
+      r.Kind === candidate.Kind &&
+      !r.Data.Retired &&
+      r.Data.Amount === c.Amount &&
+      Math.abs(day(r.Data.Date) - day(c.Date)) <= days * 86400000 &&
+      ((words(c.Label) !== "" && words(r.Data.Label) === words(c.Label)) || (!!c.Contact && r.Data.Contact === c.Contact)),
+  );
+}
+// The bookings a receipt or an issued original's PDF is linked to.
+/** @param {Row[]} entries @returns {Set<string>} */
+export function documentedBookings(entries) {
+  return new Set(
+    entries
+      // A receipt whose file has not arrived yet documents nothing so far.
+      .filter((r) => (r.Kind === "attachment" && Boolean(r.Data.File || r.Data.FileAvailable)) || (r.Kind === "original" && r.Data.PDF))
+      .map((r) => r.Data.Reference)
+      .filter(Boolean),
+  );
+}
+/** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document */
+export function journalMatches(row, filters, documented = new Set()) {
   const data = row.Data;
   return (
+    // Only money bookings carry a supporting document; the documents themselves never match.
+    (!filters.document || (monetary.has(row.Kind) && (filters.document === "missing") !== documented.has(row.ID))) &&
     (!filters.from || data.Date >= filters.from) &&
     (!filters.until || data.Date <= filters.until) &&
     (!filters.kind || row.Kind === filters.kind) &&
@@ -554,4 +640,40 @@ export function bookingDate(scope, kind, phase, day = today()) {
   if (kind === "opening" || (kind === "count" && phase === "Anfang")) return scope.Starts;
   if (kind === "actual" || (kind === "count" && phase === "Ende")) return scope.Ends;
   return day >= scope.Starts && day <= scope.Ends ? day : "";
+}
+// renewedSponsors pairs last year's sponsors with this year's receivables,
+// each receivable renewing at most one. A sponsor renews with a receivable of
+// its contact and the same text, or, as the only one of its contact last
+// year, with any receivable of that contact. One without a contact renews by
+// its text; one whose contact was archived without a merge, only with a
+// receivable without a contact. The pairing takes back an earlier choice when
+// that lets one more sponsor count as renewed, trying the same text first.
+export function renewedSponsors(sponsors, current) {
+  const perContact = new Map();
+  for (const x of sponsors) perContact.set(x.Contact, (perContact.get(x.Contact) || 0) + 1);
+  const several = (sponsor) => perContact.get(sponsor.Contact) > 1;
+  const sameText = (sponsor, r) => sameWords(r.Data.Label) === sameWords(sponsor.Label);
+  const candidates = sponsors.map((sponsor) => {
+    const fits = current.filter((r) =>
+      sponsor.Contact
+        ? r.Data.Contact === sponsor.Contact && (!several(sponsor) || sameText(sponsor, r))
+        : (!sponsor.Archived || !r.Data.Contact) && sameText(sponsor, r));
+    return [...fits.filter((r) => sameText(sponsor, r)), ...fits.filter((r) => !sameText(sponsor, r))];
+  });
+  const holder = new Map();
+  const assign = (i, visited) => {
+    for (const r of candidates[i]) {
+      if (visited.has(r.ID)) continue;
+      visited.add(r.ID);
+      if (!holder.has(r.ID) || assign(holder.get(r.ID), visited)) {
+        holder.set(r.ID, i);
+        return true;
+      }
+    }
+    return false;
+  };
+  // Sponsors with a contact first, so a receivable of theirs goes to them.
+  const order = sponsors.map((_, i) => i).sort((a, b) => Number(!sponsors[a].Contact) - Number(!sponsors[b].Contact));
+  for (const i of order) assign(i, new Set());
+  return new Set([...holder.values()].map((i) => sponsors[i]));
 }

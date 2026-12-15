@@ -44,7 +44,7 @@ type searchHit struct {
 // The bookings of the journal, as web/app.js lists them online, with
 // receivables and outlays; without attachments and paper records.
 var searchKinds = []string{"income", "expense", "refund", "deposit", "deposit-return", "transfer", "payment", "donation",
-	"reimbursement", "card", "fee", "payout", "presale", "supply", "skim", "return", "cashback", "outlay", "sponsorship"}
+	"reimbursement", "card", "fee", "payout", "presale", "supply", "skim", "return", "cashback", "outlay", "sponsorship", "bill"}
 
 // At most this many hits of each kind; a longer list asks for a closer search.
 const searchLimit = 30
