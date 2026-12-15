@@ -69,7 +69,10 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 				" AND coalesce(btrim(data->'Fields'->>'birth'),'')<>'' FROM directory WHERE id=" + c + ")"
 		}
 		// A date of birth after one of the donations leaves it out as well.
-		later := "EXISTS(SELECT FROM entries e WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
+		// Only donations that move count: a closed workspace or year keeps its own.
+		later := "EXISTS(SELECT FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year" +
+			" WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
+			" AND NOT (ev.closed OR coalesce(y.closed,false))" +
 			" AND e.data->>'Date'<(SELECT btrim(data->'Fields'->>'birth') FROM directory WHERE id=$2))"
 		if err = tx.QueryRow(ctx, "SELECT coalesce("+complete("$1")+",false) AND (NOT coalesce("+complete("$2")+",false) OR "+later+")", contact, keep).Scan(&lacking); err != nil {
 			return nil, err

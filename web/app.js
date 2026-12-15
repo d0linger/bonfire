@@ -4156,6 +4156,12 @@ function taxOfficeTools(review, released) {
   const donors = new Set(data.Spenden.map((l) => (l.Person.VBPK ? "vbpk:" + l.Person.VBPK : l.Kontakt))).size;
   const without = new Set(data.Spenden.filter((l) => !l.Person.VBPK).map((l) => l.Kontakt)).size;
   const profile = rows().find((r) => r.Kind === "organization")?.Data.Fields || {};
+  // A run whose latest step is the approval comes first, the newest of them
+  // chosen: only such a run gives a file for FinanzOnline. The others stay
+  // for the federation's sheet.
+  const latest = new Map(review.history.map((h) => [h.id, h.status]));
+  const current = (h) => latest.get(h.id) === "Exportiert";
+  const choices = [...released].reverse().sort((a, b) => current(b) - current(a));
   return (
     '<h3>Tax office</h3><p>' + esc(donors + " donors") + " · " + esc(without + " without identifier") + "</p>" +
     (without && !s.closed
@@ -4168,7 +4174,7 @@ function taxOfficeTools(review, released) {
     (s.closed ? "" : form("registerResult", label("Result of the register lookup (CSV or ZIP)", '<input type="file" name="file" accept=".csv,.zip" required>'), "Read identifiers")) +
     (released.length
       ? form("taxFile",
-          select("report", "Approved export", released.map((h) => [h.id, h.at + " · " + h.id])) +
+          select("report", "Approved export", choices.map((h) => [h.id, h.at + " · " + h.id])) +
           select("format", "File", [["sheet", "Federation sheet (Excel)"], ["xml", "File for FinanzOnline (XML)"]]),
           "Download file for the tax office")
       : "") +

@@ -79,9 +79,12 @@ type backupWorker struct {
 	// premigrated: this start has its backup before the migration, so a
 	// retried migration does not take another.
 	premigrated bool
-	service     context.Context
-	jobs        sync.WaitGroup
-	db          *pgx.ConnConfig
+	// premigrationJob: the backup a migration waits for. A wait that ran out
+	// takes it up again instead of starting another.
+	premigrationJob string
+	service         context.Context
+	jobs            sync.WaitGroup
+	db              *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
 	toolTLS        []string
@@ -889,11 +892,14 @@ func (b *backupWorker) backupBeforeMigration() error {
 	if err != nil || !pending {
 		return err
 	}
-	job, err := b.startIfDue(backupCommand{Action: "backup", Target: "local"}, "service/system", "")
-	if err != nil {
-		return fmt.Errorf("The backup before the migration did not start: %w", err)
+	job := b.premigrationJob
+	if job == "" {
+		if job, err = b.startIfDue(backupCommand{Action: "backup", Target: "local"}, "service/system", ""); err != nil {
+			return fmt.Errorf("The backup before the migration did not start: %w", err)
+		}
+		b.premigrationJob = job
+		log.Print("Backing up the database before its migration.")
 	}
-	log.Print("Backing up the database before its migration.")
 	for {
 		b.mu.Lock()
 		var outcome, message string
@@ -908,6 +914,7 @@ func (b *backupWorker) backupBeforeMigration() error {
 		done := outcome != ""
 		b.mu.Unlock()
 		if done {
+			b.premigrationJob = ""
 			// A warning means the archive was written but its record was not;
 			// a failure to remove older archives leaves the new one written.
 			if outcome == "failed" && message != backupWrittenPruneFailed {
