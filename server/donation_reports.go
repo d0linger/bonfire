@@ -88,7 +88,7 @@ type excludedDetail struct {
 	Kassenbuch, Abgeschlossen, OhneKontakt                        bool
 }
 
-func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte) ([]excludedDetail, error) {
+func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte, revisions map[[2]string]int64) ([]excludedDetail, error) {
 	var snapshot struct{ Ausgeschlossen []excludedDonation }
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		return nil, err
@@ -110,6 +110,9 @@ func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte) ([]excludedDeta
 		if err != nil {
 			return nil, err
 		}
+		// The token of an assignment is the revision the snapshot saw: one
+		// corrected since then is refused when the donor is assigned.
+		v.Revision = revisions[[2]string{x.ArbeitsbereichID, x.Vorgang}]
 		out = append(out, v)
 	}
 	return out, nil
@@ -176,7 +179,10 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 		return err
 	}
 	var elsewhere bool
-	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE kind='donor-link' AND id=$1 AND event<>$2)", o.Target, d.Event).Scan(&elsewhere); err != nil {
+	// One made for an earlier revision of the donation no longer counts and
+	// does not hold it.
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE kind='donor-link' AND id=$1 AND event<>$2 AND data->'Fields'->>'revision'=$3)",
+		o.Target, d.Event, strconv.FormatInt(revision, 10)).Scan(&elsewhere); err != nil {
 		return err
 	}
 	if elsewhere {
@@ -199,6 +205,13 @@ func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
 }
 
 func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string, legacy bool) ([]byte, string, error) {
+	return donationSnapshotRead(ctx, tx, event, period, legacy, nil)
+}
+
+// donationSnapshotRead builds the snapshot; with revisions given, it also
+// notes the revision each excluded donation had in it, keyed by workspace and
+// donation, so what is shown beside the snapshot names the same state.
+func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, revisions map[[2]string]int64) ([]byte, string, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
  coalesce(e.data->>'Status',''),`+donationContact+`,w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
@@ -231,6 +244,9 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 			x := excludedDonation{Vorgang: line.Vorgang, Grund: reason, ArbeitsbereichID: line.ArbeitsbereichID}
 			if reason == incompleteDonor {
 				x.Kontakt = line.Kontakt
+			}
+			if revisions != nil {
+				revisions[[2]string{line.ArbeitsbereichID, line.Vorgang}] = line.Revision
 			}
 			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, x)
 			continue
@@ -338,14 +354,15 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return pgx.CollectRows(rows, pgx.RowToMap)
 	}
 	if q.Action == "Vorschau" {
-		raw, digest, err := donationBytes(ctx, tx, d.Event, q.Period)
+		revisions := map[[2]string]int64{}
+		raw, digest, err := donationSnapshotRead(ctx, tx, d.Event, q.Period, false, revisions)
 		if err != nil {
 			return nil, err
 		}
 		if err = audit(ctx, tx, d.Event, d.User, "Spendenprüfliste eingesehen", d.ID); err != nil {
 			return nil, err
 		}
-		details, err := excludedDetails(ctx, tx, raw)
+		details, err := excludedDetails(ctx, tx, raw, revisions)
 		if err != nil {
 			return nil, err
 		}

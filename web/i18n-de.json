@@ -2799,5 +2799,9 @@
   "Correct the donation in its own workspace, which is open.": "Bitte die Spende in ihrem eigenen Arbeitsbereich korrigieren, der noch offen ist.",
   "Select a contact from the directory.": "Bitte einen Kontakt aus dem Verzeichnis wählen.",
   "This donation's donor is assigned in another fiscal year's general cashbook. Change it there.": "Der Spender dieser Spende ist im Allgemeinen Kassenbuch eines anderen Geschäftsjahres zugeordnet. Bitte dort ändern.",
-  "The donation has changed since the review was loaded. Load the review again.": "Die Spende wurde seit dem Laden der Prüfliste geändert. Bitte die Prüfliste neu laden."
+  "The donation has changed since the review was loaded. Load the review again.": "Die Spende wurde seit dem Laden der Prüfliste geändert. Bitte die Prüfliste neu laden.",
+  "Select the wallet that received the cash.": "Bitte die Geldtasche wählen, in die das Bargeld kam.",
+  "Record a wallet for this event first, or choose Bank transfer to follow.": "Bitte zuerst eine Geldtasche für diese Veranstaltung anlegen oder „Überweisung folgt“ wählen.",
+  "Check the due date.": "Bitte das Fälligkeitsdatum prüfen.",
+  "Select a wallet": "Geldtasche wählen"
 }

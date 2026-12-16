@@ -1974,9 +1974,12 @@ function settlementFields() {
   const options = [["", "Open"], ["transfer", "Bank transfer to follow"]];
   if (!edit || stored === "cash") options.push(["cash", edit ? "Received in cash" : "Received in cash now"]);
   const wallets = edit ? [] : choices(["wallet"]).filter(([id]) => id);
+  // An event's cash goes into one of its wallets unless accounts are kept;
+  // the general cashbook keeps one cash total.
+  const loose = s.event.General || s.event.Accounts;
   return (
     select("field_settlement", "Payment", options) +
-    (wallets.length ? select("payWallet", "Wallet for the cash (when received in cash)", [["", "None"], ...wallets]) : "")
+    (wallets.length ? select("payWallet", "Wallet for the cash (when received in cash)", [...(loose ? [["", "None"]] : [["", "Select a wallet"]]), ...wallets]) : "")
   );
 }
 // An incoming invoice: its number, category and the day it is due.
@@ -4325,7 +4328,8 @@ function openDonorLink(b) {
       // The entry is dated in the open fiscal year, where it is recorded.
       const year = fiscalYear(), day = today();
       const date = year && day > year.Ends ? year.Ends : year && day < year.Starts ? year.Starts : day;
-      const label = [...("Donor of " + (info.Bezeichnung || id))].slice(0, 200).join("");
+      // The label names no donation: a reader without donor access sees it.
+      const label = "Donor assignment";
       const target = current?.ID || (await countID("donor-link", space, id));
       await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space, revision: b.dataset.donorRevision, text: info.Bezeichnung } },
         target, current?.Revision || 0);
@@ -9411,6 +9415,8 @@ async function submit(f) {
         throw Error("Record the cash of an existing sponsorship with Record payment.");
       if (!edit && settlement === "cash") {
         if (s.event.Accounts && !d.Account) throw Error("Select an account.");
+        if (!s.event.General && !s.event.Accounts && !wallet)
+          throw Error(choices(["wallet"]).some(([id]) => id) ? "Select the wallet that received the cash." : "Record a wallet for this event first, or choose Bank transfer to follow.");
         if (d.Fields.pledge === "Zurückgezogen") throw Error("A withdrawn pledge receives no payment.");
         if (d.Fields.pledge === "Offen") d.Fields.pledge = "Zugesagt";
         target = crypto.randomUUID();

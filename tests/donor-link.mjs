@@ -71,6 +71,12 @@ assert.equal(preview.daten.Ausgeschlossen.length, 2);
 assert.notEqual(preview.sha256, digest);
 const closed = (await call("online?event=" + fair.ID, {})).entries.find((r) => r.ID === named);
 assert.equal(closed.Data.Contact, company);
+// Without donor access the assignment shows only that it exists.
+const plain = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.Kind === "donor-link");
+assert.deepEqual([plain.Data.Contact, plain.Data.Reference, plain.Data.Fields, plain.Data.Note].map((v) => v || undefined), [undefined, undefined, undefined, undefined]);
+// A merge leaves an assignment with the contact it names, as a closed booking.
+const usage = await call("contacts/usage?contact=" + person);
+assert.ok(usage.bookings.every((b) => b.Kind !== "donor-link" && b.kind !== "donor-link"), JSON.stringify(usage.bookings));
 // Another fiscal year's general cashbook cannot assign the same donation again.
 const [Z] = await unusedYears(call, 1900, 1980);
 const nextYear = await call("years", { Name: "Donor link practice " + Z, Starts: Z + "-01-01", Ends: Z + "-12-31" });

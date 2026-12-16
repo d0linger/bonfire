@@ -550,10 +550,11 @@ function trendPanel(rows, from, to, events) {
   const axis = low ? '<rect class="trend-axis" x="0" y="' + (zero - 0.5) + '" width="20" height="1"></rect>' : "";
   // One month's figures stand in a line under the bars: income, expenses,
   // their difference, the bookings counted and the difference since the
-  // chart's first month. It shows the current month, or else the last one
-  // with bookings, and the month under the pointer or tapped last.
+  // chart's first month. It shows the current month once it has bookings,
+  // else the last one with bookings, and the month under the pointer or
+  // tapped last.
   const now = new Date(), current = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
-  let shown = months.findIndex((m) => m.month === current);
+  let shown = months.findIndex((m) => m.month === current && m.count);
   if (shown < 0) shown = months.findLastIndex((m) => m.count);
   let sofar = 0;
   const detail = (m, i) => {

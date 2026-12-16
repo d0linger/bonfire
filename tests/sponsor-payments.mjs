@@ -30,6 +30,8 @@ const part = op("payment", { Label: "Part payment", Amount: 2500, Method: "Über
 const open = op("sponsorship", { Label: "Open banner", Amount: 5000, Contact: sponsor.Target, Fields: {} });
 const withdrawn = op("sponsorship", { Label: "Withdrawn banner", Amount: 5000, Contact: sponsor.Target, Fields: { settlement: "transfer", pledge: "Zurückgezogen" } });
 await call(path, { Ops: [sponsor, patron, wallet, later, earlier, part, open, withdrawn] });
+// A due date is a date, as the list sorts and shows it.
+assert.match(await call(path, { Ops: [op("sponsorship", { Label: "Odd due", Amount: 100, Fields: { due: "soon" } })] }, 422), /due date/);
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -92,6 +94,10 @@ try {
   await record.locator("[name=Date]").fill(Y + "-06-01");
   await record.locator("[name=Contact]").selectOption(sponsor.Target);
   await record.locator("[name=field_settlement]").selectOption("cash");
+  // An event without accounts takes its cash into a wallet: none is not offered.
+  assert.deepEqual(await record.locator("[name=payWallet] option").evaluateAll((o) => o.map((x) => x.value)), ["", wallet.Target]);
+  await record.locator("button:not([type=button]):not([data-next])").click();
+  await page.locator("dialog[open]").getByText("Select the wallet that received the cash.").waitFor();
   await record.locator("[name=payWallet]").selectOption(wallet.Target);
   await record.locator("button:not([type=button]):not([data-next])").click();
   await record.waitFor({ state: "detached" });

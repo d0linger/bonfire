@@ -61,7 +61,7 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 			ev.closed OR coalesce(y.closed,false) OR `+inClosedPeriod+`,e.data
 		FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year
 		WHERE e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)
-			AND e.kind NOT IN ('original','attachment','attachment-file')
+			AND e.kind NOT IN ('original','attachment','attachment-file','donor-link')
 		ORDER BY y.starts NULLS FIRST,ev.starts,ev.name,e.event,e.id`, contact)
 	if err != nil {
 		return nil, err
@@ -260,7 +260,7 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 		seen[[2]string{u.Event, u.ID}] = u.Revision
 	}
 	rows, err := tx.Query(ctx, `SELECT event::text,id,revision FROM entries WHERE data->>'Contact'=$1
-		AND NOT coalesce((data->>'Retired')::boolean,false) AND kind NOT IN ('original','attachment','attachment-file')`, in.From)
+		AND NOT coalesce((data->>'Retired')::boolean,false) AND kind NOT IN ('original','attachment','attachment-file','donor-link')`, in.From)
 	if err != nil {
 		return nil, err
 	}

@@ -178,6 +178,10 @@ func validate(o op, accounts bool) error {
 	if slices.Contains([]string{"supply", "skim", "return", "cashback"}, o.Kind) && v.Wallet == "" {
 		return failField("Wallet", "wallet_missing", "Select a wallet.")
 	}
+	// A receivable's due date is a date, as lists sort and show it.
+	if o.Kind == "sponsorship" && v.Fields["due"] != "" && !date(v.Fields["due"]) {
+		return failField("field_due", "due_invalid", "Check the due date.")
+	}
 	// An incoming invoice to pay: an amount owed, due by a date, which an
 	// expense that names it in its field "bill" pays.
 	if o.Kind == "bill" && (v.Amount == nil || *v.Amount <= 0 || v.Fields["due"] != "" && !date(v.Fields["due"])) {
