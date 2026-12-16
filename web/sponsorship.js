@@ -45,6 +45,15 @@ export function sponsorshipStatus(rows) {
   }));
 }
 
+// Sponsorships whose money is to come by bank transfer and is still open,
+// the earliest due first: each waits until its arrival is confirmed.
+export function expectedTransfers(rows) {
+  return sponsorshipStatus(rows)
+    .filter((c) => c.claim.Data.Fields?.settlement === "transfer" && !c.claim.Data.Retired && c.outstanding > 0 && c.pledge !== "Zurückgezogen")
+    .sort((a, b) =>
+      (a.claim.Data.Fields?.due || a.claim.Data.Date || "").localeCompare(b.claim.Data.Fields?.due || b.claim.Data.Date || "") ||
+      (a.claim.Data.Date || "").localeCompare(b.claim.Data.Date || ""));
+}
 // The claims a payment reminder can be written for: an invoice issued, money
 // still open and a pledge not withdrawn, with the invoice in force and the
 // latest reminder.

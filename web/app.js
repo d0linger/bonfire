@@ -1010,7 +1010,9 @@ function canWrite() {
         : "This workspace is read-only.",
     );
 }
-async function queue(k, d, target = crypto.randomUUID(), base = 0) {
+// Further new entries, such as the payment of a claim received in cash, go
+// in the same request after it.
+async function queue(k, d, target = crypto.randomUUID(), base = 0, further = []) {
   canWrite();
   const next = structuredClone(s);
   const append = (Kind, Target, Base, Data) =>
@@ -1035,6 +1037,7 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0) {
       Fields: { sha256: d.Fields.sha256, size: d.Fields.size, revision },
     });
   } else append(k, target, base, d);
+  for (const [Kind, Data] of further) append(Kind, crypto.randomUUID(), 0, Data);
   await commit(next);
 }
 // New entries go to the server together, in as few requests as its limit allows.
@@ -1961,6 +1964,21 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-budget-edit]");
   if (b) action(async () => openBudgetEditor(b));
 });
+// How a sponsorship's money comes. Cash received now is saved with the claim,
+// as its payment; a transfer to follow waits on the overview until its
+// arrival is confirmed. Only a new claim takes its cash this way: an existing
+// one records a payment of its own.
+function settlementFields() {
+  if (offlineEnabled) return "";
+  const stored = edit?.Data.Fields?.settlement || "";
+  const options = [["", "Open"], ["transfer", "Bank transfer to follow"]];
+  if (!edit || stored === "cash") options.push(["cash", edit ? "Received in cash" : "Received in cash now"]);
+  const wallets = edit ? [] : choices(["wallet"]).filter(([id]) => id);
+  return (
+    select("field_settlement", "Payment", options) +
+    (wallets.length ? select("payWallet", "Wallet for the cash (when received in cash)", [["", "None"], ...wallets]) : "")
+  );
+}
 // An incoming invoice: its number, category and the day it is due.
 const billFields = () =>
   field("Category", "Category") + field("Reference", "Invoice number") + field("field_due", "Due date", "date");
@@ -2772,6 +2790,7 @@ function formFields(k, countPhase = "") {
         "Pledge",
         ["Offen", "Zugesagt", "Zurückgezogen"].map((v) => [v, financialLabel(v)]),
       ) +
+      settlementFields() +
       field("field_due", "Due date", "date") +
       // A claim in the cashbook may name the event the thanks or the invoice
       // refers to; inside an event that is the event itself.
@@ -3178,6 +3197,16 @@ function openClaimPayment(trigger) {
     claim = list.find((r) => r.ID === trigger.dataset.payClaim && r.Kind === "sponsorship");
   if (!claim) throw Error("This entry is no longer available.");
   closeEditor();
+  // The overview records only opening balances: an expected transfer is
+  // confirmed among the bookings, where its payment is entered.
+  if (!editableKinds().includes("payment")) {
+    rememberBookingList();
+    page = s.event.General ? "Journal" : "Zahlungen";
+    filter = "";
+    journalFilters = {};
+    edit = null;
+    show();
+  }
   kind = "payment";
   openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(claim.ID) + '"]') || article.querySelector('[data-act="focusEntry"]'));
   const fields = entryDialog.querySelector("#record")?.elements;
@@ -3186,6 +3215,8 @@ function openClaimPayment(trigger) {
   if (fields.Label && !fields.Label.value) fields.Label.value = claim.Data.Label || "";
   if (fields.Contact && claim.Data.Contact) fields.Contact.value = claim.Data.Contact;
   if (fields.amount) fields.amount.value = amountInput(claim.Data.Amount - paidOn(list, claim.ID));
+  // A transfer is confirmed as one: the money came through the bank.
+  if (trigger.dataset.transfer === "true" && fields.Method) fields.Method.value = "Überweisung";
   recordBaseline = recordValues(entryDialog.querySelector("#record"));
   (fields.Date || fields.amount)?.focus();
 }
@@ -4258,6 +4289,55 @@ function addYearCarryChoice(manual) {
   });
 }
 let donorReview;
+// The assignment of a donor to a donation of a closed fiscal year: an entry of
+// the open general cashbook that the review reads beside the donation, whose
+// own booking stays as it was closed.
+const donorLinkKey = (space, id) => "donor-link:" + space + ":" + id;
+function openDonorLink(b) {
+  const space = b.dataset.donorSpace, id = b.dataset.donorLink;
+  const info = (donorReview?.preview.details || []).find((x) => x.Vorgang === id && x.ArbeitsbereichID === space);
+  if (!info) throw Error("Reload review status.");
+  const target = donorLinkKey(space, id), current = rows().find((r) => r.Kind === "donor-link" && r.ID === target);
+  openEditor(
+    b,
+    current ? "Change donor" : "Assign donor",
+    "<p>" + esc(info.Datum ? dat(info.Datum) + " · " : "") + esc(verbatim(info.Bezeichnung || "—")) + "</p>" +
+      "<p>" + esc("The donation stays as its fiscal year was closed. The reporting data name the donor assigned here.") + "</p>" +
+      form(
+        "donor-link",
+        refs("Contact", "Donor from the contact directory", ["contact"], true, true) + field("reason", "Reason", "text", true),
+        current ? "Change donor" : "Assign donor",
+        button("cancel", "Cancel", true),
+      ),
+  );
+  const picked = entryDialog.querySelector("[name=Contact]");
+  if (current && picked) picked.value = current.Data.Contact;
+  entryDialog.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const values = new FormData(event.target);
+      const contact = String(values.get("Contact") || ""), reason = String(values.get("reason")).trim();
+      if (!contact) throw Error("Select a contact.");
+      if (reason.length < 3) throw Error("Enter a reason.");
+      if ([...reason].length > 500) throw Error("Keep the reason to 500 characters.");
+      // The entry is dated in the open fiscal year, where it is recorded.
+      const year = fiscalYear(), day = today();
+      const date = year && day > year.Ends ? year.Ends : year && day < year.Starts ? year.Starts : day;
+      const label = [...("Donor of " + (info.Bezeichnung || id))].slice(0, 200).join("");
+      await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space } }, target, current?.Revision || 0);
+      closeEditor();
+      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period });
+      show();
+    });
+  });
+}
+// A time the database wrote, such as "2026-03-01 09:30:12.5+00", as a date and
+// a time of day in the browser's zone; one it cannot read stays as written.
+const when = (text) => {
+  const time = new Date(String(text || "").replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"));
+  return Number.isNaN(time.getTime()) ? String(text || "") : time.toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" });
+};
 const donorRequest = (body) => api("donation-reports", body, bearer());
 function donationPanel() {
   if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess)
@@ -4284,22 +4364,30 @@ function donationPanel() {
   // A booking's ID is unique only within its workspace: one of another
   // workspace is named by that workspace and corrected there.
   const booking = (id, space) => (space === s.event.ID ? rows().find((r) => r.ID === id) : undefined);
+  // A donation of another workspace is named by its text and workspace, as
+  // the server describes it beside the snapshot; the general cashbook by its
+  // fiscal year.
+  const detail = (id, space) => (review.preview.details || []).find((x) => x.Vorgang === id && x.ArbeitsbereichID === space);
+  const spaceName = (space) => {
+    const found = allSpaces.find((e) => e.ID === space), info = (review.preview.details || []).find((x) => x.ArbeitsbereichID === space);
+    if (found?.General || info?.Kassenbuch)
+      return "General cashbook" + (info?.Geschaeftsjahr ? " · " + verbatim(info.Geschaeftsjahr) : "");
+    return verbatim(found?.Name || "");
+  };
   // The review is a snapshot; a donation corrected since then says so.
   const named = (id, space, day, amount) => {
     const r = booking(id, space);
-    const where = space === s.event.ID ? "" : allSpaces.find((e) => e.ID === space)?.Name;
-    if (!r) return esc((where ? verbatim(where) + " · " : "") + id);
+    const where = space === s.event.ID ? "" : spaceName(space);
+    const other = r ? null : detail(id, space);
+    if (other) return esc([where, verbatim(other.Bezeichnung || "—")].filter(Boolean).join(" · "));
+    if (!r) return esc((where ? where + " · " : "") + id);
     const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
     return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
   };
   content +=
     "<p>" +
-    data.Spenden.length +
-    " reportable donations · " +
-    eur(data.SummeCent) +
-    " · " +
-    data.Ausgeschlossen.length +
-    " excluded</p>" +
+    esc(data.Spenden.length + " reportable donations · " + eur(data.SummeCent) + " · " + data.Ausgeschlossen.length + " excluded") +
+    "</p>" +
     (data.Spenden.length
       ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th></tr></thead><tbody>' +
         data.Spenden.map(
@@ -4311,13 +4399,24 @@ function donationPanel() {
       : "") +
     (data.Ausgeschlossen.length
       ? '<div class="list"><table><caption>Excluded donations</caption><thead><tr><th>Date</th><th>Donation</th><th>Reason</th><th aria-label="Actions"></th></tr></thead><tbody>' +
-        data.Ausgeschlossen.map(({ Vorgang, Grund, ArbeitsbereichID }) => {
-          const r = booking(Vorgang, ArbeitsbereichID);
+        data.Ausgeschlossen.map(({ Vorgang, Grund, ArbeitsbereichID, Kontakt }) => {
+          const r = booking(Vorgang, ArbeitsbereichID), other = r ? null : detail(Vorgang, ArbeitsbereichID);
+          // What the donor's details lack, where the reason is the donor.
+          const lacking = Grund !== "Personendaten unvollständig oder ungültig"
+            ? ""
+            : (r ? !r.Data.Contact : other?.OhneKontakt ?? !Kontakt)
+              ? "No contact is linked to the donation"
+              : "The contact lacks first name, last name or a date of birth before the donation";
+          const elsewhere = other ? (other.Abgeschlossen ? "Correct it in its fiscal year, which is closed" : "Correct it in its own workspace") : "";
           return (
-            "<tr><td>" + dat(r?.Data.Date) + "</td><td>" + named(Vorgang, ArbeitsbereichID) + "</td><td>" + esc(financialLabel(Grund)) + "</td><td>" +
+            "<tr><td>" + dat(r?.Data.Date || other?.Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID) + "</td><td>" + esc(financialLabel(Grund)) +
+            (lacking ? "<br><small>" + esc(lacking) + "</small>" : "") + (elsewhere ? "<br><small>" + esc(elsewhere) + "</small>" : "") + "</td><td>" +
             (r && editableKinds().includes(r.Kind)
               ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
-              : "") +
+              : other?.Abgeschlossen && s.event.General && !s.event.Closed && keepsBooks(s.role)
+                ? '<div class="entry-actions"><button class="secondary" data-donor-link="' + esc(Vorgang) + '" data-donor-space="' + esc(ArbeitsbereichID) + '">' +
+                  (rows().some((x) => x.Kind === "donor-link" && x.ID === donorLinkKey(ArbeitsbereichID, Vorgang)) ? "Change donor" : "Assign donor") + "</button></div>"
+                : "") +
             "</td></tr>"
           );
         }).join("") +
@@ -4332,7 +4431,7 @@ function donationPanel() {
           (h) =>
             "<li>" +
             esc(
-              h.at + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence) +
+              when(h.at) + " · " + verbatim(h.actor) + " · " + financialLabel(h.status) + " · " + verbatim(h.evidence) +
                 (h.file ? " · " + verbatim(h.file) : ""),
             ) +
             "</li>",
@@ -4369,7 +4468,7 @@ function donationPanel() {
           ? // Chosen each time: the newest file is not always the one uploaded.
             select("file", "File uploaded to FinanzOnline", [
               ["", "Select the file uploaded"],
-              ...runFiles.map((f) => [f.ref, f.at + " · " + f.ref]),
+              ...runFiles.map((f) => [f.ref, when(f.at) + " · " + f.ref.slice(0, 8)]),
               ["none", "None: the federation's sheet or another way"],
             ], latest?.status === "Übermittelt" ? latest.file || "none" : "")
           : "") +
@@ -4383,7 +4482,7 @@ function donationPanel() {
       select(
         "report",
         "Saved export",
-        released.map((h) => [h.id, h.at + " · " + h.id]),
+        released.map((h) => [h.id, when(h.at) + " · " + h.id.slice(0, 8)]),
       ),
       "Download verified file",
     );
@@ -4418,7 +4517,7 @@ function taxOfficeTools(review, released) {
     (s.closed ? "" : form("registerResult", label("Result of the register lookup (CSV or ZIP)", '<input type="file" name="file" accept=".csv,.zip" required>'), "Read identifiers")) +
     (released.length
       ? form("taxFile",
-          select("report", "Approved export", choices.map((h) => [h.id, h.at + " · " + h.id])) +
+          select("report", "Approved export", choices.map((h) => [h.id, when(h.at) + " · " + h.id.slice(0, 8)])) +
           select("format", "File", [["sheet", "Federation sheet (Excel)"], ["xml", "File for FinanzOnline (XML)"]]),
           "Download file for the tax office")
       : "") +
@@ -4966,8 +5065,14 @@ function documentFields(kind) {
       chosen = options.some(([id]) => id === values.sponsorship)
         ? values.sponsorship
         : options[0][0];
-    const cash = cashPayments(list, chosen),
-      paidIn =
+    const cash = cashPayments(list, chosen);
+    // A sponsorship received in cash opens on its receipt, a newly chosen one
+    // on the way its money comes; a method chosen here stays for that claim.
+    if (values.methodFor !== chosen) {
+      values.methodFor = chosen;
+      values.method = byID.get(chosen)?.Data.Fields?.settlement === "cash" && cash.length ? "cash" : "transfer";
+    }
+    const paidIn =
         values.method === "cash"
           ? cash.find((r) => r.ID === values.cashPayment) || cash[0]
           : byID.get(chosen);
@@ -9284,6 +9389,32 @@ async function submit(f) {
       !d.Allocations
     )
       throw Error("Select the associated transaction.");
+    // A new claim received in cash is saved together with its payment.
+    const settled = [];
+    if (kind === "sponsorship") {
+      const wallet = d.payWallet || "";
+      delete d.payWallet;
+      const settlement = d.Fields?.settlement || "";
+      if (edit && settlement === "cash" && edit.Data.Fields?.settlement !== "cash")
+        throw Error("Record the cash of an existing sponsorship with Record payment.");
+      if (!edit && settlement === "cash") {
+        if (s.event.Accounts && !d.Account) throw Error("Select an account.");
+        if (d.Fields.pledge === "Zurückgezogen") throw Error("A withdrawn pledge receives no payment.");
+        if (d.Fields.pledge === "Offen") d.Fields.pledge = "Zugesagt";
+        target = crypto.randomUUID();
+        settled.push(["payment", {
+          Date: d.Date,
+          Label: d.Label,
+          Amount: d.Amount,
+          Method: "Bar",
+          Reference: target,
+          ...(d.Contact ? { Contact: d.Contact } : {}),
+          ...(wallet ? { Wallet: wallet } : {}),
+          ...(d.Account ? { Account: d.Account } : {}),
+          Fields: {},
+        }]);
+      }
+    }
     let corrected = d;
     if (isImportedBooking(edit)) {
       const fields = { ...edit.Data.Fields };
@@ -9294,7 +9425,7 @@ async function submit(f) {
       delete corrected.PostingOrder;
       delete corrected.BalanceOrder;
     }
-    await queue(kind, corrected, target, edit?.Revision || 0);
+    await queue(kind, corrected, target, edit?.Revision || 0, settled);
     // Opening balances, counts and the like have their own days.
     if (!edit && nextKinds.has(kind)) rememberBooking(vals);
     edit = null;
@@ -10144,7 +10275,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.lifecycle) return changeLifecycle(b);
-    if (b.dataset.mergeContact) return openContactMerge(b);
+    if (b.dataset.mergeContact || b.dataset.donorLink) return (b.dataset.donorLink ? openDonorLink : openContactMerge)(b);
     if ("assignBookings" in b.dataset) {
       if (!mayAssign()) throw Error("Write access is required.");
       const eventID = s.event.ID,

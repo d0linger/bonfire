@@ -77,6 +77,92 @@ type legacySnapshot struct {
 	SummeCent                            int64
 }
 
+// excludedDetail says where a donation left out of a review stands and what
+// it lacks, for one the reviewing workspace does not hold itself. It goes
+// beside the snapshot, never into it: an approval binds to the snapshot's
+// digest, which stays the same.
+type excludedDetail struct {
+	Vorgang, ArbeitsbereichID, Datum, Bezeichnung, Geschaeftsjahr string
+	Kassenbuch, Abgeschlossen, OhneKontakt                        bool
+}
+
+func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte) ([]excludedDetail, error) {
+	var snapshot struct{ Ausgeschlossen []excludedDonation }
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		return nil, err
+	}
+	out := []excludedDetail{}
+	for _, x := range snapshot.Ausgeschlossen {
+		if !idPattern.MatchString(x.ArbeitsbereichID) {
+			continue
+		}
+		v := excludedDetail{Vorgang: x.Vorgang, ArbeitsbereichID: x.ArbeitsbereichID}
+		err := tx.QueryRow(ctx, `SELECT coalesce(e.data->>'Date',''),coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed,
+ btrim(`+donationContact+`)=''
+ FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year
+ WHERE e.event=$1::uuid AND e.id=$2 AND e.kind='donation'`, x.ArbeitsbereichID, x.Vorgang).
+			Scan(&v.Datum, &v.Bezeichnung, &v.Geschaeftsjahr, &v.Kassenbuch, &v.Abgeschlossen, &v.OhneKontakt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// donorLinkKey names the one assignment of a donor to a donation kept in a
+// closed workspace.
+func donorLinkKey(workspace, donation string) string {
+	return "donor-link:" + workspace + ":" + donation
+}
+
+// donationContact is the contact a donation names for its report: the donor
+// assigned to it from an open general cashbook, where its own workspace is
+// closed, or else its own. It reads a donation e of the workspace w.
+const donationContact = `coalesce(nullif(btrim((SELECT l.data->>'Contact' FROM entries l JOIN events g ON g.id=l.event AND g.general_ledger
+ WHERE l.kind='donor-link' AND l.id='donor-link:'||w.id::text||':'||e.id ORDER BY g.starts DESC,l.event LIMIT 1)),''),e.data->>'Contact','')`
+
+// checkDonorLink admits the assignment of a donor to a donation of a closed
+// workspace: in an open general cashbook, with donor access, to a donation and
+// a contact that exist, with a reason. The donation itself stays as it was
+// closed; the review reads the assignment beside it.
+func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
+	if !d.Donor {
+		return problem{403, "Unlock the reporting data to assign a donor."}
+	}
+	space := o.Data.Fields["workspace"]
+	if !idPattern.MatchString(space) || o.Data.Reference == "" || o.Target != donorLinkKey(space, o.Data.Reference) ||
+		o.Data.Contact == "" || len(strings.TrimSpace(o.Data.Note)) < 3 {
+		return fail("Select the donation and the donor, and give a reason.")
+	}
+	var general, closed bool
+	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed FROM entries e JOIN events w ON w.id=e.event
+ WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation'`, d.Event, space, o.Data.Reference).Scan(&general, &closed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem{409, "This donation is no longer available."}
+	}
+	if err != nil {
+		return err
+	}
+	if !general {
+		return fail("Assign donors in an open general cashbook.")
+	}
+	if !closed {
+		return fail("Correct the donation in its own workspace, which is open.")
+	}
+	var known bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Data.Contact).Scan(&known); err != nil {
+		return err
+	}
+	if !known {
+		return fail("Select a contact from the directory.")
+	}
+	return nil
+}
+
 // incompleteDonor is the reason a donation is left out for its donor's details.
 const incompleteDonor = "Personendaten unvollständig oder ungültig"
 
@@ -93,9 +179,9 @@ func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
 func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string, legacy bool) ([]byte, string, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
- coalesce(e.data->>'Status',''),coalesce(e.data->>'Contact',''),w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
+ coalesce(e.data->>'Status',''),`+donationContact+`,w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
  coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
- FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=e.data->>'Contact'
+ FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=`+donationContact+`
  WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
  AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
 	if err != nil {
@@ -237,7 +323,11 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		if err = audit(ctx, tx, d.Event, d.User, "Spendenprüfliste eingesehen", d.ID); err != nil {
 			return nil, err
 		}
-		return map[string]any{"daten": json.RawMessage(raw), "sha256": digest}, tx.Commit(ctx)
+		details, err := excludedDetails(ctx, tx, raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"daten": json.RawMessage(raw), "sha256": digest, "details": details}, tx.Commit(ctx)
 	}
 	if !idPattern.MatchString(q.Report) {
 		return nil, fail("Select a review run.")

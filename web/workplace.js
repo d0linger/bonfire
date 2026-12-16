@@ -39,7 +39,7 @@ import {
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
-import { overdueClaims } from "./sponsorship.js";
+import { expectedTransfers, overdueClaims } from "./sponsorship.js";
 import {
   byName,
   financialLabel,
@@ -425,6 +425,31 @@ function billsPanel(rows, day) {
           "</span><strong>" + esc(eur(open)) + '</strong><button type="button" class="secondary" data-pay-bill="' + esc(bill.ID) + '" aria-haspopup="dialog"' +
           // Each Pay names its invoice and what is open, for a list of buttons read out.
           ' aria-label="' + esc("Pay · " + verbatim([contact(bill.Data.Contact), bill.Data.Label].filter(Boolean).join(" · ")) + " · " + eur(open)) + '">Pay</button></li>'
+        );
+      })
+      .join("") +
+    "</ul></section>"
+  );
+}
+// Sponsorships whose money comes by bank transfer, still open: each waits
+// here until its arrival is confirmed with a payment, the earliest due first;
+// one past its due date says so.
+function transfersPanel(rows, day) {
+  const claims = expectedTransfers(rows);
+  if (!claims.length) return "";
+  const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
+  return (
+    '<section class="overdue" aria-labelledby="transfers-title"><div class="panel-head"><h2 id="transfers-title">Expected bank transfers</h2></div><ul class="overdue-list transfer-list">' +
+    claims
+      .map((c) => {
+        const due = c.claim.Data.Fields?.due || "";
+        const who = verbatim([contact(c.claim.Data.Contact), c.claim.Data.Label].filter(Boolean).join(" · "));
+        return (
+          '<li><span class="overdue-who">' + esc(verbatim(contact(c.claim.Data.Contact) || c.claim.Data.Label || "")) + '</span><span class="overdue-what">' +
+          esc([c.claim.Data.Label, due ? "Due " + dat(due) : "No due date", ...(c.paid ? ["Received " + eur(c.paid)] : [])].join(" · ")) +
+          (due && due < day ? ' <span class="st warn">Overdue</span>' : "") +
+          "</span><strong>" + esc(eur(c.outstanding)) + '</strong><button type="button" class="secondary" data-pay-claim="' + esc(c.claim.ID) +
+          '" data-transfer="true" aria-haspopup="dialog" aria-label="' + esc("Confirm transfer received · " + who + " · " + eur(c.outstanding)) + '">Confirm transfer received</button></li>'
         );
       })
       .join("") +
@@ -1032,7 +1057,7 @@ export function overview(
     ) +
     "</div>" +
     lead +
-    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
+    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + transfersPanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.
     (!eventMode && e.General && !sheet
       ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events) + (period ? "" : budgetSlot)
