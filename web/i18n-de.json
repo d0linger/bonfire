@@ -2806,5 +2806,6 @@
   "Select a wallet": "Geldtasche wählen",
   "A donation or its donor changed after this review run was approved. Start a correction run and approve its export.": "Eine Spende oder ihr Spender hat sich nach der Freigabe dieses Prüflaufs geändert. Einen Korrekturlauf starten und seinen Export freigeben.",
   "A donor assignment is labelled Donor assignment.": "Eine Spenderzuordnung trägt die Bezeichnung „Spenderzuordnung“.",
-  "The donor is assigned. Load the review again to see it.": "Der Spender ist zugeordnet. Bitte die Prüfliste neu laden, um die Zuordnung zu sehen."
+  "The donor is assigned. Load the review again to see it.": "Der Spender ist zugeordnet. Bitte die Prüfliste neu laden, um die Zuordnung zu sehen.",
+  "The donors changed while the file was being built. Build it again.": "Die Spender haben sich geändert, während die Datei erstellt wurde. Die Datei erneut erstellen."
 }

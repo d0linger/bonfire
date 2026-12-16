@@ -127,6 +127,21 @@ func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte, revisions map[[
 	return append([]excludedDetail{}, out...), nil
 }
 
+// holdWorkspaceState keeps workspaces closed or open while a transaction
+// relies on it: donor assignments count only while their donation's
+// workspace is closed. Closing and reopening take the lock alone; an
+// assignment's save and a file for the tax office share it, so they never
+// wait on each other, only on a closing or reopening under way.
+func holdWorkspaceState(ctx context.Context, tx pgx.Tx, spaces []string, shared bool) error {
+	take := "pg_advisory_xact_lock"
+	if shared {
+		take = "pg_advisory_xact_lock_shared"
+	}
+	_, err := tx.Exec(ctx, `SELECT `+take+`(id) FROM (SELECT DISTINCT hashtextextended('workspace-closed:'||value,0) AS id
+		FROM unnest($1::text[]) AS input(value) ORDER BY id) AS resources`, spaces)
+	return err
+}
+
 // donorLinkKey names the one assignment of a donor to a donation kept in a
 // closed workspace; hashed, so a long donation ID still gives a valid key.
 func donorLinkKey(workspace, donation string) string {
@@ -162,10 +177,13 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	}
 	// The donation's workspace stays closed until the assignment is saved: a
 	// reopening, which would suspend it, waits.
+	if err := holdWorkspaceState(ctx, tx, []string{space}, true); err != nil {
+		return err
+	}
 	var general, closed bool
 	var revision int64
 	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
- WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation' FOR SHARE OF w`, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
+ WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation'`, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem{409, "This donation is no longer available."}
 	}
@@ -387,13 +405,16 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, fail("Select a review run.")
 	}
 	// A run's file reads donor assignments, which hold only while their
-	// donation's workspace is closed: those workspaces stay closed until the
-	// file is recorded. Event rows come before the period's lock.
+	// donation's workspace is closed: those workspaces are neither closed nor
+	// reopened until the file is recorded (holdWorkspaceState).
 	if q.Action == "FinanzOnline" {
-		if _, err = tx.Exec(ctx, `SELECT FROM events WHERE id IN (SELECT (l->>'ArbeitsbereichID')::uuid FROM donation_reports r,
+		var spaces []string
+		if err = tx.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT l->>'ArbeitsbereichID'),'{}') FROM donation_reports r,
 			jsonb_array_elements(coalesce(convert_from(r.payload,'UTF8')::jsonb->'Spenden','[]')||coalesce(convert_from(r.payload,'UTF8')::jsonb->'Ausgeschlossen','[]')) l
-			WHERE r.id=$1::uuid AND r.event=$2 AND l->>'ArbeitsbereichID' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-			ORDER BY id FOR SHARE`, q.Report, d.Event); err != nil {
+			WHERE r.id=$1::uuid AND r.event=$2`, q.Report, d.Event).Scan(&spaces); err != nil {
+			return nil, err
+		}
+		if err = holdWorkspaceState(ctx, tx, spaces, true); err != nil {
 			return nil, err
 		}
 	}

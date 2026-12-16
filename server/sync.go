@@ -1053,6 +1053,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
+		if err = holdWorkspaceState(ctx, tx, []string{d.Event}, false); err != nil {
+			return nil, err
+		}
 		_, err = tx.Exec(ctx, "UPDATE events SET closed=true WHERE id=$1", d.Event)
 		if err != nil {
 			return nil, err

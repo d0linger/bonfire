@@ -317,12 +317,51 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	for _, x := range snapshot.Ausgeschlossen {
 		links = append(links, donorLinkKey(x.ArbeitsbereichID, x.Vorgang))
 	}
+	// The donors the comparison reads now, and every contact their merges
+	// pass, are held like the run's own: a save of one waits for the file.
+	// Their locks come before the assignments', so a donor met only now is
+	// locked and the snapshot read again, until no new one appears.
+	isHeld := map[string]bool{}
+	for _, c := range held {
+		isHeld[c] = true
+	}
+	for round := 0; ; round++ {
+		_, named, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
+		if err != nil {
+			return nil, err
+		}
+		fresh := []string{}
+		for _, c := range named {
+			if !isHeld[c] {
+				fresh, isHeld[c] = append(fresh, c), true
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		if round == 3 {
+			return nil, problem{409, "The donors changed while the file was being built. Build it again."}
+		}
+		if err = lockContacts(ctx, tx, fresh...); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, fresh); err != nil {
+			return nil, err
+		}
+	}
 	if err = lockDonorLinks(ctx, tx, links); err != nil {
 		return nil, err
 	}
-	changed, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
+	changed, named, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
 	if err != nil {
 		return nil, err
+	}
+	// An assignment changed before its lock was granted may name a donor not
+	// held: the file is built again rather than from an unheld contact.
+	for _, c := range named {
+		if !isHeld[c] {
+			return nil, problem{409, "The donors changed while the file was being built. Build it again."}
+		}
 	}
 	if changed {
 		return nil, fail("A donation or its donor changed after this review run was approved. Start a correction run and approve its export.")
@@ -659,14 +698,14 @@ func organizationTaxNumber(ctx context.Context, tx pgx.Tx) (string, error) {
 // the identifier and amount a line was reported with.
 // A donor merged into another counts as the contact kept. A donation that
 // left the period has changed; one added since is a matter of the next run.
-func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, approved donationSnapshot) (bool, error) {
+func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, approved donationSnapshot) (bool, []string, error) {
 	raw, _, err := donationSnapshotBytes(ctx, tx, event, period, false)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	var current donationSnapshot
 	if err = json.Unmarshal(raw, &current); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	type state struct {
 		Grund, Kontakt, VBPK string
@@ -698,22 +737,27 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 			UNION ALL SELECT c.start,d.data->'Fields'->>'mergedInto',c.depth+1,c.seen||(d.data->'Fields'->>'mergedInto')
 			FROM chain c JOIN directory d ON d.id=c.id
 			WHERE coalesce(d.data->'Fields'->>'mergedInto','')<>'' AND NOT (d.data->'Fields'->>'mergedInto')=ANY(c.seen))
-		SELECT DISTINCT ON (start) start,id FROM chain ORDER BY start,depth DESC`, contacts)
+		SELECT start,id,depth FROM chain`, contacts)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	kept := map[string]string{}
+	// Every contact the comparison reads: the donors and their successors.
+	kept, deepest, named := map[string]string{}, map[string]int{}, map[string]bool{}
 	for rows.Next() {
 		var start, id string
-		if err = rows.Scan(&start, &id); err != nil {
+		var depth int
+		if err = rows.Scan(&start, &id, &depth); err != nil {
 			rows.Close()
-			return false, err
+			return false, nil, err
 		}
-		kept[start] = id
+		named[id] = true
+		if d, ok := deepest[start]; !ok || depth > d {
+			deepest[start], kept[start] = depth, id
+		}
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	person := func(c string) string {
 		if k, ok := kept[c]; ok {
@@ -727,8 +771,8 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 		// its removal, changed too. A merge keeps the person, not the
 		// identifier the run reported.
 		if !ok || now.Grund != was.Grund || now.Cent != was.Cent || person(now.Kontakt) != person(was.Kontakt) || was.VBPK != "" && now.VBPK != was.VBPK {
-			return true, nil
+			return true, slices.Collect(maps.Keys(named)), nil
 		}
 	}
-	return false, nil
+	return false, slices.Collect(maps.Keys(named)), nil
 }

@@ -111,9 +111,12 @@ try {
     lost();
   });
   const save = record.locator("button:not([type=button]):not([data-next])");
-  await save.click();
-  await answered;
-  await page.unroute("**/api/online?event=*");
+  try {
+    await save.click();
+    await Promise.race([answered, new Promise((_, fail) => setTimeout(() => fail(Error("The save sent no request.")), 15000))]);
+  } finally {
+    await page.unroute("**/api/online?event=*");
+  }
   await page.locator("dialog[open] .entry-error").filter({ hasText: "The server did not confirm this operation." }).waitFor();
   assert.equal(await save.isDisabled(), true);
   await page.locator("dialog[open]").getByRole("button", { name: "Refresh entries" }).click();
