@@ -477,6 +477,25 @@ await send(ledger.ID, op("donor-link", linkKey, { Label: "Donor assignment", Con
   Fields: { workspace: closing.ID, revision: "1" } }));
 assert.match(await command("FinanzOnline", { Report: approved.report }, 422), /assigned to another donor/);
 await approved.step("Korrektur");
+// A run approved with the assigned donor: reopening the workspace suspends
+// the assignment, and the donation falls back to the booking's donor.
+const assigned = await review();
+await call("manage", { Action: "reopen", Reason: "Invented correction" }, 200, { "X-Bonfire-Event": closing.ID });
+assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /assigned to another donor/);
+await assigned.step("Korrektur");
+// A donation left out for want of a donor that gains one after the approval
+// may be reportable now: the run's file is held back as well.
+const unnamed = await call("events", { Year: fiscal.ID, Name: "Tax office bare " + far, Starts: day, Ends: day });
+const bareGift = randomUUID();
+await send(unnamed.ID, op("donation", bareGift, { Label: "Gift " + tag, Amount: 800, Method: "Bar", Fields: { reporting: period } }),
+  op("opening", randomUUID(), { Label: "Opening", Amount: 0 }), op("actual", randomUUID(), { Label: "Observed balance", Amount: 800 }));
+await call("online?event=" + unnamed.ID, { Action: "Abschluss" });
+const omitting = await review();
+const bareKey = "donor-link:" + createHash("sha256").update(unnamed.ID + "|" + bareGift).digest("hex").slice(0, 32);
+await send(ledger.ID, op("donor-link", bareKey, { Label: "Donor assignment", Contact: jana2, Reference: bareGift, Note: "Invented assignment",
+  Fields: { workspace: unnamed.ID, revision: "1" } }));
+assert.match(await command("FinanzOnline", { Report: omitting.report }, 422), /assigned to another donor/);
+await omitting.step("Korrektur");
 // A year reported with the federation sheet stays with it: a file from here
 // would report every donor a second time, and no transmission with one is
 // recorded.

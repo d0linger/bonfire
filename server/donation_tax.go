@@ -294,18 +294,41 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if replaced {
 		return nil, fail("A donor's identifier changed after this review run was approved. Start a correction run and approve its export.")
 	}
-	// A donation of a closed workspace may have been given another donor
-	// since the approval, by an assignment in the general cashbook: the run's
-	// donor is then no longer the donation's.
-	type attributed struct{ ArbeitsbereichID, Vorgang, Kontakt string }
-	lines := make([]attributed, 0, len(snapshot.Spenden))
+	// The donor of every donation the run holds is still the one it was
+	// approved with: an assignment in the general cashbook made, changed or,
+	// by reopening its workspace, suspended since then, or a correction of
+	// the booking, gives a donation another donor, and an excluded donation
+	// that gained one may be reportable now. A donor merged into another
+	// stays the same person. The assignments stay as read until the file is
+	// recorded: their locks come after the contacts', in the order a batch of
+	// saves takes them (lockBatchResources).
+	type attributed struct {
+		ArbeitsbereichID, Vorgang, Kontakt string
+		Ausgeschlossen                     bool
+	}
+	lines := make([]attributed, 0, len(snapshot.Spenden)+len(snapshot.Ausgeschlossen))
+	links := []string{}
 	for _, line := range snapshot.Spenden {
-		lines = append(lines, attributed{line.ArbeitsbereichID, line.Vorgang, line.Kontakt})
+		lines = append(lines, attributed{line.ArbeitsbereichID, line.Vorgang, line.Kontakt, false})
+		links = append(links, donorLinkKey(line.ArbeitsbereichID, line.Vorgang))
+	}
+	for _, x := range snapshot.Ausgeschlossen {
+		// An anonymous donation is never reported, whoever gave it.
+		if x.Grund != "Anonym" {
+			lines = append(lines, attributed{x.ArbeitsbereichID, x.Vorgang, x.Kontakt, true})
+			links = append(links, donorLinkKey(x.ArbeitsbereichID, x.Vorgang))
+		}
+	}
+	if err = lockDonorLinks(ctx, tx, links); err != nil {
+		return nil, err
 	}
 	var reassigned bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM jsonb_to_recordset($1::jsonb) x("ArbeitsbereichID" text,"Vorgang" text,"Kontakt" text)
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM jsonb_to_recordset($1::jsonb) x("ArbeitsbereichID" text,"Vorgang" text,"Kontakt" text,"Ausgeschlossen" boolean)
 		JOIN entries e ON e.event::text=x."ArbeitsbereichID" AND e.id=x."Vorgang" AND e.kind='donation'
-		JOIN events w ON w.id=e.event WHERE w.closed AND btrim(`+donationContact+`)<>x."Kontakt")`, lines).Scan(&reassigned); err != nil {
+		JOIN events w ON w.id=e.event
+		CROSS JOIN LATERAL (SELECT btrim(`+donationContact+`) AS now) c
+		WHERE c.now<>CASE WHEN x."Ausgeschlossen" AND x."Kontakt"='' THEN btrim(coalesce(e.data->>'Contact','')) ELSE x."Kontakt" END
+			AND NOT EXISTS(SELECT FROM contact_merges m WHERE m.duplicate=x."Kontakt" AND m.kept=c.now))`, lines).Scan(&reassigned); err != nil {
 		return nil, err
 	}
 	if reassigned {

@@ -75,6 +75,8 @@ assert.equal(closed.Data.Contact, company);
 // Without donor access the assignment shows only that it exists.
 const plain = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.Kind === "donor-link");
 assert.deepEqual([plain.Data.Contact, plain.Data.Reference, plain.Data.Fields, plain.Data.Note].map((v) => v || undefined), [undefined, undefined, undefined, undefined]);
+// Its label is the fixed one, whatever label was sent.
+assert.equal(plain.Data.Label, "Donor assignment");
 // Nor does it make its contact visible to an account granted the cashbook alone.
 const reader = "donor-link-reader-" + tag, readerPassword = randomUUID();
 await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });

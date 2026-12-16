@@ -20,7 +20,7 @@ func projectData(v *data, kind string, d device) {
 	// Who gave a donation is reporting data: without donor access an
 	// assignment shows only that it exists.
 	if kind == "donor-link" {
-		*v = data{Label: v.Label, Date: v.Date}
+		*v = data{Label: "Donor assignment", Date: v.Date}
 	}
 	if kind != "original" {
 		return
