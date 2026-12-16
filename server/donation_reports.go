@@ -114,16 +114,17 @@ func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte) ([]excludedDeta
 }
 
 // donorLinkKey names the one assignment of a donor to a donation kept in a
-// closed workspace.
+// closed workspace; hashed, so a long donation ID still gives a valid key.
 func donorLinkKey(workspace, donation string) string {
-	return "donor-link:" + workspace + ":" + donation
+	return countKey("donor-link", workspace, donation)
 }
 
-// donationContact is the contact a donation names for its report: the donor
-// assigned to it from an open general cashbook, where its own workspace is
-// closed, or else its own. It reads a donation e of the workspace w.
+// donationContact is the contact a donation names for its report: while its
+// own workspace is closed, the donor assigned to it from a general cashbook,
+// or else its own. A workspace reopened is corrected in its own bookings. It
+// reads a donation e of the workspace w.
 const donationContact = `coalesce(nullif(btrim((SELECT l.data->>'Contact' FROM entries l JOIN events g ON g.id=l.event AND g.general_ledger
- WHERE l.kind='donor-link' AND l.id='donor-link:'||w.id::text||':'||e.id ORDER BY g.starts DESC,l.event LIMIT 1)),''),e.data->>'Contact','')`
+ WHERE w.closed AND l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text ORDER BY l.event LIMIT 1)),''),e.data->>'Contact','')`
 
 // checkDonorLink admits the assignment of a donor to a donation of a closed
 // workspace: in an open general cashbook, with donor access, to a donation and
@@ -159,6 +160,18 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	}
 	if !known {
 		return fail("Select a contact from the directory.")
+	}
+	// A donation has one assignment, changed in the cashbook that holds it.
+	// The lock orders two first assignments from different cashbooks.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", o.Target); err != nil {
+		return err
+	}
+	var elsewhere bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE kind='donor-link' AND id=$1 AND event<>$2)", o.Target, d.Event).Scan(&elsewhere); err != nil {
+		return err
+	}
+	if elsewhere {
+		return problem{409, "This donation's donor is assigned in another fiscal year's general cashbook. Change it there."}
 	}
 	return nil
 }

@@ -3,7 +3,7 @@
 // to it from the open general cashbook makes it reportable, while the closed
 // donation itself stays as it was. Every name, date and amount is invented.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
@@ -50,15 +50,17 @@ const digest = preview.sha256;
 // The closed donation itself cannot be changed.
 await send(fair.ID, [op("donation", named, { Label: "Gift by Erna " + tag, Amount: 3000, Method: "Bar", Contact: person, Note: "Donor corrected", Fields: { reporting: period } }, 1)], 403);
 // The assignment needs donor access, the general cashbook, a closed donation and a reason.
+// The key is hashed as the page and the server hash it, so a long donation ID fits.
+const key = (space, id) => "donor-link:" + createHash("sha256").update(space + "|" + id).digest("hex").slice(0, 32);
 const link = (id, space, Contact, Base = 0, Note = "Donor named on the slip") =>
-  op("donor-link", "donor-link:" + space + ":" + id, { Label: "Donor of " + id, Contact, Reference: id, Note, Fields: { workspace: space } }, Base);
+  op("donor-link", key(space, id), { Label: "Donor of " + id, Contact, Reference: id, Note, Fields: { workspace: space } }, Base);
 await send(ledger.ID, [link(named, fair.ID, person)], 403, { "X-Bonfire-Event": ledger.ID });
 await send(other.ID, [link(named, fair.ID, person)], 422);
 await send(ledger.ID, [link(elsewhere, other.ID, person)], 422);
 await send(ledger.ID, [link(named, fair.ID, person, 0, "")], 422);
 // A contact the directory does not hold is refused by the booking check itself.
 await send(ledger.ID, [link(named, fair.ID, randomUUID())], 409);
-await send(ledger.ID, [{ ...link(named, fair.ID, person), Target: "donor-link:" + fair.ID + ":" + bare }], 422);
+await send(ledger.ID, [{ ...link(named, fair.ID, person), Target: key(fair.ID, bare) }], 422);
 // Assigned, the donation is reportable for that donor; its booking is unchanged.
 await send(ledger.ID, [link(named, fair.ID, person)]);
 preview = await review();
@@ -67,6 +69,11 @@ assert.equal(preview.daten.Ausgeschlossen.length, 2);
 assert.notEqual(preview.sha256, digest);
 const closed = (await call("online?event=" + fair.ID, {})).entries.find((r) => r.ID === named);
 assert.equal(closed.Data.Contact, company);
+// Another fiscal year's general cashbook cannot assign the same donation again.
+const [Z] = await unusedYears(call, 1900, 1980);
+const nextYear = await call("years", { Name: "Donor link practice " + Z, Starts: Z + "-01-01", Ends: Z + "-12-31" });
+const nextLedger = (await call("events?year=" + nextYear.ID)).find((e) => e.General);
+assert.match(await send(nextLedger.ID, [{ ...link(named, fair.ID, company), Data: { ...link(named, fair.ID, company).Data, Date: Z + "-05-04" } }], 409), /another fiscal year/);
 
 // In the page, the excluded donation of the closed fair offers the assignment.
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
@@ -98,6 +105,8 @@ try {
   await dialog.locator("button:not([type=button])").click();
   await dialog.waitFor({ state: "detached" });
   await page.locator("table").filter({ hasText: "Reportable donations" }).locator("tr").filter({ hasText: "Erna" }).nth(1).waitFor();
+  // Reportable now, both assigned donations can still have their donor changed here.
+  assert.equal(await page.locator("table").filter({ hasText: "Reportable donations" }).getByRole("button", { name: "Change donor" }).count(), 2);
   await context.close();
   preview = await review();
   assert.deepEqual(preview.daten.Spenden.map((l) => l.Vorgang).sort(), [bare, named].sort());

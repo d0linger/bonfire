@@ -4292,12 +4292,13 @@ let donorReview;
 // The assignment of a donor to a donation of a closed fiscal year: an entry of
 // the open general cashbook that the review reads beside the donation, whose
 // own booking stays as it was closed.
-const donorLinkKey = (space, id) => "donor-link:" + space + ":" + id;
+const donorLinkOf = (space, id) =>
+  rows().find((r) => r.Kind === "donor-link" && r.Data.Reference === id && r.Data.Fields?.workspace === space);
 function openDonorLink(b) {
   const space = b.dataset.donorSpace, id = b.dataset.donorLink;
-  const info = (donorReview?.preview.details || []).find((x) => x.Vorgang === id && x.ArbeitsbereichID === space);
-  if (!info) throw Error("Reload review status.");
-  const target = donorLinkKey(space, id), current = rows().find((r) => r.Kind === "donor-link" && r.ID === target);
+  if (!donorReview) throw Error("Reload review status.");
+  const info = { Datum: b.dataset.donorDate || "", Bezeichnung: b.dataset.donorText || "" };
+  const current = donorLinkOf(space, id);
   openEditor(
     b,
     current ? "Change donor" : "Assign donor",
@@ -4325,7 +4326,9 @@ function openDonorLink(b) {
       const year = fiscalYear(), day = today();
       const date = year && day > year.Ends ? year.Ends : year && day < year.Starts ? year.Starts : day;
       const label = [...("Donor of " + (info.Bezeichnung || id))].slice(0, 200).join("");
-      await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space } }, target, current?.Revision || 0);
+      const target = current?.ID || (await countID("donor-link", space, id));
+      await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space, text: info.Bezeichnung } },
+        target, current?.Revision || 0);
       closeEditor();
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period });
       show();
@@ -4384,16 +4387,24 @@ function donationPanel() {
     const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
     return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
   };
+  // A donor assigned here can be changed here, also once the donation is reportable.
+  const assignButton = (id, space, day, text) =>
+    '<div class="entry-actions"><button class="secondary" data-donor-link="' + esc(id) + '" data-donor-space="' + esc(space) + '" data-donor-date="' + esc(day || "") +
+    '" data-donor-text="' + esc(text || "") + '">' + (donorLinkOf(space, id) ? "Change donor" : "Assign donor") + "</button></div>";
+  const changeable = (id, space) => s.event.General && !s.event.Closed && keepsBooks(s.role) && !!donorLinkOf(space, id);
+  const assigned = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => changeable(Vorgang, ArbeitsbereichID));
   content +=
     "<p>" +
     esc(data.Spenden.length + " reportable donations · " + eur(data.SummeCent) + " · " + data.Ausgeschlossen.length + " excluded") +
     "</p>" +
     (data.Spenden.length
-      ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th></tr></thead><tbody>' +
+      ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th>' + (assigned ? '<th aria-label="Actions"></th>' : "") + "</tr></thead><tbody>" +
         data.Spenden.map(
           ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person }) =>
             "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
-            own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td></tr>",
+            own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td>" +
+            (assigned ? "<td>" + (changeable(Vorgang, ArbeitsbereichID) ? assignButton(Vorgang, ArbeitsbereichID, Datum, donorLinkOf(ArbeitsbereichID, Vorgang).Data.Fields?.text) : "") + "</td>" : "") +
+            "</tr>",
         ).join("") +
         "</tbody></table></div>"
       : "") +
@@ -4414,8 +4425,7 @@ function donationPanel() {
             (r && editableKinds().includes(r.Kind)
               ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
               : other?.Abgeschlossen && s.event.General && !s.event.Closed && keepsBooks(s.role)
-                ? '<div class="entry-actions"><button class="secondary" data-donor-link="' + esc(Vorgang) + '" data-donor-space="' + esc(ArbeitsbereichID) + '">' +
-                  (rows().some((x) => x.Kind === "donor-link" && x.ID === donorLinkKey(ArbeitsbereichID, Vorgang)) ? "Change donor" : "Assign donor") + "</button></div>"
+                ? assignButton(Vorgang, ArbeitsbereichID, other.Datum, other.Bezeichnung)
                 : "") +
             "</td></tr>"
           );
@@ -10164,7 +10174,7 @@ document.addEventListener("click", (e) => {
         chosenDocument().doc = b.dataset.doc;
         // An overdue invoice opens its reminder, or the sponsorship's transfer
         // invoice to be corrected, whatever method was chosen there before.
-        if (b.dataset.sponsorship) Object.assign(chosenDocument().values, { sponsorship: b.dataset.sponsorship, method: "transfer" });
+        if (b.dataset.sponsorship) Object.assign(chosenDocument().values, { sponsorship: b.dataset.sponsorship, method: "transfer", methodFor: b.dataset.sponsorship });
       }
       // Choosing the page already open starts it again from the top.
       const again = sidebar && target === page;
@@ -10242,7 +10252,7 @@ document.addEventListener("click", (e) => {
         doc: "invoice",
         confirming: false,
         paperChosen: false,
-        values: { sponsorship: b.dataset.claimInvoice, method: "transfer" },
+        values: { sponsorship: b.dataset.claimInvoice, method: "transfer", methodFor: b.dataset.claimInvoice },
       });
       show();
       article.querySelector('#documents [name="doc"]:checked').focus();

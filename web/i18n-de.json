@@ -2797,5 +2797,6 @@
   "This donation is no longer available.": "Diese Spende ist nicht mehr vorhanden.",
   "Assign donors in an open general cashbook.": "Spender bitte in einem offenen Allgemeinen Kassenbuch zuordnen.",
   "Correct the donation in its own workspace, which is open.": "Bitte die Spende in ihrem eigenen Arbeitsbereich korrigieren, der noch offen ist.",
-  "Select a contact from the directory.": "Bitte einen Kontakt aus dem Verzeichnis wählen."
+  "Select a contact from the directory.": "Bitte einen Kontakt aus dem Verzeichnis wählen.",
+  "This donation's donor is assigned in another fiscal year's general cashbook. Change it there.": "Der Spender dieser Spende ist im Allgemeinen Kassenbuch eines anderen Geschäftsjahres zugeordnet. Bitte dort ändern."
 }
