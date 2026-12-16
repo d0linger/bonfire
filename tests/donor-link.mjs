@@ -54,11 +54,13 @@ await send(fair.ID, [op("donation", named, { Label: "Gift by Erna " + tag, Amoun
 // The key is hashed as the page and the server hash it, so a long donation ID fits.
 const key = (space, id) => "donor-link:" + createHash("sha256").update(space + "|" + id).digest("hex").slice(0, 32);
 const link = (id, space, Contact, Base = 0, Note = "Donor named on the slip") =>
-  op("donor-link", key(space, id), { Label: "Donor of " + id, Contact, Reference: id, Note, Fields: { workspace: space, revision: "1" } }, Base);
+  op("donor-link", key(space, id), { Label: "Donor assignment", Contact, Reference: id, Note, Fields: { workspace: space, revision: "1" } }, Base);
 await send(ledger.ID, [link(named, fair.ID, person)], 403, { "X-Bonfire-Event": ledger.ID });
 await send(other.ID, [link(named, fair.ID, person)], 422);
 await send(ledger.ID, [link(elsewhere, other.ID, person)], 422);
 await send(ledger.ID, [link(named, fair.ID, person, 0, "")], 422);
+// Its label names nothing: it is read without donor access.
+await send(ledger.ID, [{ ...link(named, fair.ID, person), Data: { ...link(named, fair.ID, person).Data, Label: "Donor of " + named } }], 422);
 // A contact the directory does not hold is refused by the booking check itself.
 await send(ledger.ID, [link(named, fair.ID, randomUUID())], 409);
 await send(ledger.ID, [{ ...link(named, fair.ID, person), Target: key(fair.ID, bare) }], 422);
@@ -75,7 +77,7 @@ assert.equal(closed.Data.Contact, company);
 // Without donor access the assignment shows only that it exists.
 const plain = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.Kind === "donor-link");
 assert.deepEqual([plain.Data.Contact, plain.Data.Reference, plain.Data.Fields, plain.Data.Note].map((v) => v || undefined), [undefined, undefined, undefined, undefined]);
-// Its label is the fixed one, whatever label was sent.
+// Its label is the fixed one.
 assert.equal(plain.Data.Label, "Donor assignment");
 // Nor does it make its contact visible to an account granted the cashbook alone.
 const reader = "donor-link-reader-" + tag, readerPassword = randomUUID();

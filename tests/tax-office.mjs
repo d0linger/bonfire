@@ -475,13 +475,13 @@ const approved = await review();
 const linkKey = "donor-link:" + createHash("sha256").update(closing.ID + "|" + lateGift).digest("hex").slice(0, 32);
 await send(ledger.ID, op("donor-link", linkKey, { Label: "Donor assignment", Contact: jana2, Reference: lateGift, Note: "Invented reassignment",
   Fields: { workspace: closing.ID, revision: "1" } }));
-assert.match(await command("FinanzOnline", { Report: approved.report }, 422), /assigned to another donor/);
+assert.match(await command("FinanzOnline", { Report: approved.report }, 422), /or its donor changed/);
 await approved.step("Korrektur");
 // A run approved with the assigned donor: reopening the workspace suspends
 // the assignment, and the donation falls back to the booking's donor.
 const assigned = await review();
 await call("manage", { Action: "reopen", Reason: "Invented correction" }, 200, { "X-Bonfire-Event": closing.ID });
-assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /assigned to another donor/);
+assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /or its donor changed/);
 await assigned.step("Korrektur");
 // A donation left out for want of a donor that gains one after the approval
 // may be reportable now: the run's file is held back as well.
@@ -494,8 +494,20 @@ const omitting = await review();
 const bareKey = "donor-link:" + createHash("sha256").update(unnamed.ID + "|" + bareGift).digest("hex").slice(0, 32);
 await send(ledger.ID, op("donor-link", bareKey, { Label: "Donor assignment", Contact: jana2, Reference: bareGift, Note: "Invented assignment",
   Fields: { workspace: unnamed.ID, revision: "1" } }));
-assert.match(await command("FinanzOnline", { Report: omitting.report }, 422), /assigned to another donor/);
+assert.match(await command("FinanzOnline", { Report: omitting.report }, 422), /or its donor changed/);
 await omitting.step("Korrektur");
+// So does a booking corrected in its open workspace: a donation left out for
+// want of a donor that names one now.
+const plainGift = randomUUID();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 600, Method: "Bar", Fields: { reporting: period } }));
+const unchanged = await review();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 600, Contact: jana1, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }, 1));
+assert.match(await command("FinanzOnline", { Report: unchanged.report }, 422), /or its donor changed/);
+await unchanged.step("Korrektur");
+// A run approved as the bookings stand builds its file.
+const settled = await review();
+assert.ok((await command("FinanzOnline", { Report: settled.report })).datei);
+await settled.step("Korrektur");
 // A year reported with the federation sheet stays with it: a file from here
 // would report every donor a second time, and no transmission with one is
 // recorded.

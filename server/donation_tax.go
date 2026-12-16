@@ -294,45 +294,31 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if replaced {
 		return nil, fail("A donor's identifier changed after this review run was approved. Start a correction run and approve its export.")
 	}
-	// The donor of every donation the run holds is still the one it was
-	// approved with: an assignment in the general cashbook made, changed or,
-	// by reopening its workspace, suspended since then, or a correction of
-	// the booking, gives a donation another donor, and an excluded donation
-	// that gained one may be reportable now. A donor merged into another
-	// stays the same person. The assignments stay as read until the file is
+	// Every donation the run holds is still as it was approved: reported or
+	// left out for the same reason, by the same donor. An assignment in the
+	// general cashbook made, changed or suspended by a reopening since, a
+	// correction of the booking or of a donor's details would otherwise send
+	// a file that no longer matches the bookings. The run is compared with a
+	// snapshot built now by the same rules; a donor merged into another stays
+	// the same person. The assignments stay as read until the file is
 	// recorded: their locks come after the contacts', in the order a batch of
 	// saves takes them (lockBatchResources).
-	type attributed struct {
-		ArbeitsbereichID, Vorgang, Kontakt string
-		Ausgeschlossen                     bool
-	}
-	lines := make([]attributed, 0, len(snapshot.Spenden)+len(snapshot.Ausgeschlossen))
 	links := []string{}
 	for _, line := range snapshot.Spenden {
-		lines = append(lines, attributed{line.ArbeitsbereichID, line.Vorgang, line.Kontakt, false})
 		links = append(links, donorLinkKey(line.ArbeitsbereichID, line.Vorgang))
 	}
 	for _, x := range snapshot.Ausgeschlossen {
-		// An anonymous donation is never reported, whoever gave it.
-		if x.Grund != "Anonym" {
-			lines = append(lines, attributed{x.ArbeitsbereichID, x.Vorgang, x.Kontakt, true})
-			links = append(links, donorLinkKey(x.ArbeitsbereichID, x.Vorgang))
-		}
+		links = append(links, donorLinkKey(x.ArbeitsbereichID, x.Vorgang))
 	}
 	if err = lockDonorLinks(ctx, tx, links); err != nil {
 		return nil, err
 	}
-	var reassigned bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM jsonb_to_recordset($1::jsonb) x("ArbeitsbereichID" text,"Vorgang" text,"Kontakt" text,"Ausgeschlossen" boolean)
-		JOIN entries e ON e.event::text=x."ArbeitsbereichID" AND e.id=x."Vorgang" AND e.kind='donation'
-		JOIN events w ON w.id=e.event
-		CROSS JOIN LATERAL (SELECT btrim(`+donationContact+`) AS now) c
-		WHERE c.now<>CASE WHEN x."Ausgeschlossen" AND x."Kontakt"='' THEN btrim(coalesce(e.data->>'Contact','')) ELSE x."Kontakt" END
-			AND NOT EXISTS(SELECT FROM contact_merges m WHERE m.duplicate=x."Kontakt" AND m.kept=c.now))`, lines).Scan(&reassigned); err != nil {
+	changed, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
+	if err != nil {
 		return nil, err
 	}
-	if reassigned {
-		return nil, fail("A donation was assigned to another donor after this review run was approved. Start a correction run and approve its export.")
+	if changed {
+		return nil, fail("A donation or its donor changed after this review run was approved. Start a correction run and approve its export.")
 	}
 	if len(byKey) == 0 && len(sent) == 0 {
 		return nil, fail("No donor of this review run has an identifier. Read the result of the register lookup, then start a correction run and approve its export.")
@@ -658,4 +644,75 @@ func organizationTaxNumber(ctx context.Context, tx pgx.Tx) (string, error) {
 		return "", fail("The tax number in the organization profile must have 9 digits, or stay empty.")
 	}
 	return strings.TrimSpace(*number), nil
+}
+
+// donationsChanged tells whether a donation the approved snapshot holds is
+// reported or left out otherwise now, or by another donor: an exclusion's
+// reason, and the donor a line or an exclusion for incomplete details names.
+// A donor merged into another counts as the contact kept. A donation added
+// since is a matter of the next run, one removed cannot be while a run holds it.
+func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, approved donationSnapshot) (bool, error) {
+	raw, _, err := donationSnapshotBytes(ctx, tx, event, period, false)
+	if err != nil {
+		return false, err
+	}
+	var current donationSnapshot
+	if err = json.Unmarshal(raw, &current); err != nil {
+		return false, err
+	}
+	type state struct{ Grund, Kontakt string }
+	index := func(s donationSnapshot) map[[2]string]state {
+		out := map[[2]string]state{}
+		for _, line := range s.Spenden {
+			out[[2]string{line.ArbeitsbereichID, line.Vorgang}] = state{"", line.Kontakt}
+		}
+		for _, x := range s.Ausgeschlossen {
+			out[[2]string{x.ArbeitsbereichID, x.Vorgang}] = state{x.Grund, x.Kontakt}
+		}
+		return out
+	}
+	before, after := index(approved), index(current)
+	contacts := []string{}
+	for _, m := range []map[[2]string]state{before, after} {
+		for _, v := range m {
+			if v.Kontakt != "" {
+				contacts = append(contacts, v.Kontakt)
+			}
+		}
+	}
+	// Each contact's last successor through the merges, at most 32 deep.
+	rows, err := tx.Query(ctx, `WITH RECURSIVE chain(start,id,depth) AS (
+			SELECT DISTINCT x,x,0 FROM unnest($1::text[]) x
+			UNION ALL SELECT c.start,d.data->'Fields'->>'mergedInto',c.depth+1 FROM chain c JOIN directory d ON d.id=c.id
+			WHERE coalesce(d.data->'Fields'->>'mergedInto','')<>'' AND c.depth<32)
+		SELECT DISTINCT ON (start) start,id FROM chain ORDER BY start,depth DESC`, contacts)
+	if err != nil {
+		return false, err
+	}
+	kept := map[string]string{}
+	for rows.Next() {
+		var start, id string
+		if err = rows.Scan(&start, &id); err != nil {
+			rows.Close()
+			return false, err
+		}
+		kept[start] = id
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return false, err
+	}
+	person := func(c string) string {
+		if k, ok := kept[c]; ok {
+			return k
+		}
+		return c
+	}
+	for key, was := range before {
+		now, ok := after[key]
+		if ok && (now.Grund != was.Grund || person(now.Kontakt) != person(was.Kontakt)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

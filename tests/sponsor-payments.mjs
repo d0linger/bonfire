@@ -99,7 +99,24 @@ try {
   await record.locator("button:not([type=button]):not([data-next])").click();
   await page.locator("dialog[open]").getByText("Select the wallet that received the cash.").waitFor();
   await record.locator("[name=payWallet]").selectOption(wallet.Target);
-  await record.locator("button:not([type=button]):not([data-next])").click();
+  // The server saves the claim and its cash, but the answer is lost: the
+  // form saves nothing more until the entries are read again, which show the
+  // one claim with its one cash payment.
+  let lost;
+  const answered = new Promise((done) => (lost = done));
+  await page.route("**/api/online?event=*", async (route) => {
+    if (route.request().method() !== "POST" || !route.request().postData()?.includes('"ReceiptOnly":true')) return route.continue();
+    await route.fetch();
+    await route.fulfill({ status: 502, contentType: "text/plain", body: "Bad gateway" });
+    lost();
+  });
+  const save = record.locator("button:not([type=button]):not([data-next])");
+  await save.click();
+  await answered;
+  await page.unroute("**/api/online?event=*");
+  await page.locator("dialog[open] .entry-error").filter({ hasText: "The server did not confirm this operation." }).waitFor();
+  assert.equal(await save.isDisabled(), true);
+  await page.locator("dialog[open]").getByRole("button", { name: "Refresh entries" }).click();
   await record.waitFor({ state: "detached" });
   const now = await entries();
   const claim = now.find((r) => r.Kind === "sponsorship" && r.Data.Label === "Cash banner " + tag);

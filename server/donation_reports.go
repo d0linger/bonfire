@@ -148,6 +148,10 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 		o.Data.Contact == "" || len(strings.TrimSpace(o.Data.Note)) < 3 {
 		return fail("Select the donation and the donor, and give a reason.")
 	}
+	// The label is read without donor access: it names no donation or donor.
+	if o.Data.Label != "Donor assignment" {
+		return fail("A donor assignment is labelled Donor assignment.")
+	}
 	var general, closed bool
 	var revision int64
 	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
