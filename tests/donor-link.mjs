@@ -87,6 +87,15 @@ const seen = await asReader("online?event=" + ledger.ID, {});
 assert.equal(seen.entries.some((r) => r.ID === person), false);
 assert.equal(seen.entries.some((r) => r.Kind === "donor-link"), true);
 assert.equal((await asReader("search", { Query: "Erna Invented " + tag })).hits.length, 0);
+// The workspace list names an assignment by its label and date alone.
+const listed = (await asReader("workplace?event=" + ledger.ID)).entries.filter((r) => r.Kind === "donor-link");
+assert.ok(listed.length > 0 && listed.every((r) => Object.keys(r.Data).sort().join() === "Date,Label"), JSON.stringify(listed));
+// Which contact one was merged into is set by a merge alone: a save that
+// names one keeps none.
+const unmerged = randomUUID();
+await send(ledger.ID, [op("contact", unmerged, { Label: "Plain contact " + tag, Fields: { mergedInto: person } })]);
+const stored = (await call("online?event=" + ledger.ID, {}, 200, donor(ledger.ID))).entries.find((r) => r.ID === unmerged);
+assert.equal(stored?.Data.Fields?.mergedInto, undefined, JSON.stringify(stored));
 // A merge leaves an assignment with the contact it names, as a closed booking.
 const usage = await call("contacts/usage?contact=" + person);
 assert.ok(usage.bookings.every((b) => b.Kind !== "donor-link" && b.kind !== "donor-link"), JSON.stringify(usage.bookings));

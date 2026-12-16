@@ -334,16 +334,18 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !d.Donor && o.Data.Fields["birth"] != "" {
 			return "", problem{403, "Access to reporting data is required."}
 		}
+		// Which contact one was merged into is the merge's alone (contact_merge.go).
 		delete(o.Data.Fields, "vbpk")
-		var birth, vbpk *string
+		delete(o.Data.Fields, "mergedInto")
+		var birth, vbpk, merged *string
 		var sameName, sameBirth bool
-		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',
+		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',data->'Fields'->>'mergedInto',
 			`+namesMatch("data->'Fields'->>'given'", "$2")+` AND `+namesMatch("data->'Fields'->>'family'", "$3")+`,coalesce(data->'Fields'->>'birth','')=$4
-			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &sameName, &sameBirth)
+			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &merged, &sameName, &sameBirth)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
-		kept := map[string]*string{"vbpk": vbpk}
+		kept := map[string]*string{"vbpk": vbpk, "mergedInto": merged}
 		if !d.Donor {
 			kept["birth"] = birth
 		}

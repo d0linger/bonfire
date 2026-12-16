@@ -739,7 +739,9 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 		// A donation that left the period, by its date, its reporting year or
 		// its removal, changed too. A merge keeps the person, not the
 		// identifier the run reported.
-		if !ok || now.Grund != was.Grund || now.Cent != was.Cent || person(now.Kontakt) != person(was.Kontakt) || was.VBPK != "" && now.VBPK != was.VBPK {
+		// The identifier counts on its own: one gained since makes a donation
+		// reportable that the run did not report.
+		if !ok || now.Grund != was.Grund || now.Cent != was.Cent || person(now.Kontakt) != person(was.Kontakt) || now.VBPK != was.VBPK {
 			return true, slices.Collect(maps.Keys(named)), nil
 		}
 	}

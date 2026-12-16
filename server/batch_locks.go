@@ -15,6 +15,10 @@ func lockBatchResources(ctx context.Context, tx pgx.Tx, ops []op) error {
 		if o.Kind == "contact" || strings.HasPrefix(o.Target, "import:") {
 			targets = append(targets, o.Target)
 		}
+		// The donor an assignment names is read under its lock too.
+		if o.Kind == "donor-link" && o.Data.Contact != "" {
+			targets = append(targets, o.Data.Contact)
+		}
 		if o.Kind == "contact" && o.Base == 0 && len(strings.TrimSpace(o.Data.Fields["distinct"])) < 3 {
 			names = append(names, o.Data.Label)
 		}

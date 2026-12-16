@@ -4352,12 +4352,22 @@ const when = (text) => {
   return Number.isNaN(time.getTime()) ? String(text || "") : time.toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" });
 };
 const donorRequest = (body) => api("donation-reports", body, bearer());
-// A loaded donation review read again, such as after a donor assignment whose
-// answer was lost; one that cannot be read stays as it was.
-const reloadDonorReview = async () => {
+// After the server records were read again for a save whose answer was lost.
+// A loaded donation review is read again too, as a donor assignment may be
+// the save; one that cannot be read is closed, so its old data is not used.
+async function settleUncertainSave() {
+  let reviewRead = true;
   if (donorReview?.period)
-    donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => donorReview.preview);
-};
+    donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => {
+      reviewRead = false;
+      donorReview = null;
+    });
+  show();
+  closeEditor();
+  notice.textContent = reviewRead
+    ? "Server records loaded. Check whether your last transaction is present."
+    : "Server records loaded. Check whether your last transaction is present. The donation review could not be read again: load it again.";
+}
 function donationPanel() {
   if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess)
     return panel(
@@ -10934,14 +10944,7 @@ document.addEventListener("click", (e) => {
           return;
         }
         await sync();
-        if (uncertain) {
-          await reloadDonorReview();
-          show();
-          closeEditor();
-          notice.textContent =
-            "Server records loaded. Check whether your last transaction is present.";
-          return;
-        }
+        if (uncertain) return settleUncertainSave();
         break;
       }
       case "close":
