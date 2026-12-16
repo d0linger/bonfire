@@ -95,7 +95,8 @@ func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte, revisions map[[
 	}
 	out := []excludedDetail{}
 	for _, x := range snapshot.Ausgeschlossen {
-		if !idPattern.MatchString(x.ArbeitsbereichID) {
+		// An anonymous donation is named by its identifier and reason alone.
+		if !idPattern.MatchString(x.ArbeitsbereichID) || x.Grund == "Anonym" {
 			continue
 		}
 		v := excludedDetail{Vorgang: x.Vorgang, ArbeitsbereichID: x.ArbeitsbereichID}

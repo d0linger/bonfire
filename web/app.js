@@ -10258,7 +10258,8 @@ document.addEventListener("click", (e) => {
         doc: "invoice",
         confirming: false,
         paperChosen: false,
-        values: { sponsorship: b.dataset.claimInvoice, method: "transfer", methodFor: b.dataset.claimInvoice },
+        // A sponsorship received in cash opens on its receipt.
+        values: { sponsorship: b.dataset.claimInvoice, method: "transfer" },
       });
       show();
       article.querySelector('#documents [name="doc"]:checked').focus();

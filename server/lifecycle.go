@@ -10,9 +10,10 @@ import (
 
 // Admin and Write see and edit every contact. Otherwise a contact's originating
 // workspace may edit it, and a reference from another workspace makes it
-// visible there without transferring edit authority.
+// visible there without transferring edit authority. A donor assignment is
+// reporting data and makes its contact visible nowhere.
 const contactOrigin = "EXISTS(SELECT 1 FROM devices d WHERE d.id=c.device AND d.event=$1)"
-const contactVisible = "($2 IN ('Admin','Write') OR " + contactOrigin + " OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$1 AND j.data->>'Contact'=c.id))"
+const contactVisible = "($2 IN ('Admin','Write') OR " + contactOrigin + " OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$1 AND j.data->>'Contact'=c.id AND j.kind<>'donor-link'))"
 
 func authorizeContactWrite(ctx context.Context, tx pgx.Tx, d device, id string) error {
 	if keepsBooks(d.Role) {

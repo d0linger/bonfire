@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { onlineClient, unusedYears } from "./local-api.mjs";
+import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
@@ -22,8 +22,9 @@ const op = (Kind, Target, Data, Base = 0) => ({ ID: randomUUID(), Kind, Target, 
 const send = (where, Ops, status = 200, headers = donor(where)) => call("online?event=" + where, { Ops }, status, headers);
 const review = async () => call("donation-reports", { Action: "Vorschau", Period: period }, 200, donor(ledger.ID));
 
+// The contacts come from the fair, so the cashbook sees them through no booking of its own.
 const person = randomUUID(), company = randomUUID();
-await send(ledger.ID, [
+await send(fair.ID, [
   op("contact", person, { Label: "Erna Invented " + tag, Fields: { given: "Erna", family: "Invented " + tag, birth: "1880-02-03" } }),
   op("contact", company, { Label: "Invented company " + tag }),
 ]);
@@ -74,6 +75,14 @@ assert.equal(closed.Data.Contact, company);
 // Without donor access the assignment shows only that it exists.
 const plain = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.Kind === "donor-link");
 assert.deepEqual([plain.Data.Contact, plain.Data.Reference, plain.Data.Fields, plain.Data.Note].map((v) => v || undefined), [undefined, undefined, undefined, undefined]);
+// Nor does it make its contact visible to an account granted the cashbook alone.
+const reader = "donor-link-reader-" + tag, readerPassword = randomUUID();
+await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", Event: ledger.ID });
+const asReader = await onlineClient(basic(reader, readerPassword));
+const seen = await asReader("online?event=" + ledger.ID, {});
+assert.equal(seen.entries.some((r) => r.ID === person), false);
+assert.equal(seen.entries.some((r) => r.Kind === "donor-link"), true);
+assert.equal((await asReader("search", { Query: "Erna Invented " + tag })).hits.length, 0);
 // A merge leaves an assignment with the contact it names, as a closed booking.
 const usage = await call("contacts/usage?contact=" + person);
 assert.ok(usage.bookings.every((b) => b.Kind !== "donor-link" && b.kind !== "donor-link"), JSON.stringify(usage.bookings));
