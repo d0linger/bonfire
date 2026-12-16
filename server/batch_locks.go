@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -18,14 +19,8 @@ func lockBatchResources(ctx context.Context, tx pgx.Tx, ops []op) error {
 			names = append(names, o.Data.Label)
 		}
 	}
-	links := []string{}
-	for _, o := range ops {
-		if o.Kind == "donor-link" {
-			links = append(links, o.Target)
-		}
-	}
 	if len(targets)+len(names) == 0 {
-		return lockDonorLinks(ctx, tx, links)
+		return nil
 	}
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(id)
 		FROM (
@@ -35,19 +30,57 @@ func lockBatchResources(ctx context.Context, tx pgx.Tx, ops []op) error {
 			FROM unnest($2::text[]) AS input(value)
 			ORDER BY id
 		) AS resources`, targets, names)
-	if err != nil {
-		return err
-	}
-	return lockDonorLinks(ctx, tx, links)
+	return err
 }
 
-// lockDonorLinks takes the locks of donor assignments after the contacts',
-// in one order, as a batch of saves and a FinanzOnline build take them.
-func lockDonorLinks(ctx context.Context, tx pgx.Tx, keys []string) error {
-	if len(keys) == 0 {
+// donationPeriodSQL is donationPeriod for a stored entry e.
+const donationPeriodSQL = `coalesce(nullif(btrim(e.data->'Fields'->>'reporting'),''),split_part(e.data->>'Date','-',1))`
+
+// lockBatchPeriods takes, after the event rows and before any contact lock,
+// the reporting-period lock (lockDonationPeriod) of every donation a request
+// may change: a donation it saves, in its new and its stored period, the
+// donation a donor assignment names, one a resolved conflict saves, and every
+// donation of the workspace it closes, whose assignments start to count. A
+// file for the tax office holds its period's lock until it is recorded, so
+// the donations it compares stay as read.
+func lockBatchPeriods(ctx context.Context, tx pgx.Tx, event string, ops []op, closing bool, resolve string) error {
+	periods := []string{}
+	type place struct{ Event, ID string }
+	places := []place{}
+	note := func(o op) {
+		switch o.Kind {
+		case "donation":
+			periods = append(periods, donationPeriod(o.Data))
+			places = append(places, place{event, o.Target})
+		case "donor-link":
+			places = append(places, place{o.Data.Fields["workspace"], o.Data.Reference})
+		}
+	}
+	for _, o := range ops {
+		note(o)
+	}
+	if resolve != "" {
+		var o op
+		err := tx.QueryRow(ctx, "SELECT target,kind,data FROM operations WHERE id::text=$1 AND event=$2", resolve, event).Scan(&o.Target, &o.Kind, &o.Data)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		note(o)
+	}
+	if len(periods)+len(places) == 0 && !closing {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(id) FROM (SELECT DISTINCT hashtextextended(value,0) AS id
-		FROM unnest($1::text[]) AS input(value) ORDER BY id) AS resources`, keys)
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(id) FROM (SELECT DISTINCT hashtextextended('donation-period:'||p,0) AS id FROM (
+			SELECT unnest($1::text[]) AS p
+			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e JOIN jsonb_to_recordset($2::jsonb) x("Event" text,"ID" text)
+				ON e.event::text=x."Event" AND e.id=x."ID" WHERE e.kind='donation'
+			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e WHERE $3 AND e.event=$4::uuid AND e.kind='donation') AS periods
+		ORDER BY id) AS resources`, periods, places, closing, event)
 	return err
+}
+
+// lockWorkspacePeriods takes the period lock of every donation of a
+// workspace, as a closing does in lockBatchPeriods.
+func lockWorkspacePeriods(ctx context.Context, tx pgx.Tx, event string) error {
+	return lockBatchPeriods(ctx, tx, event, nil, true, "")
 }

@@ -277,16 +277,31 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 			contacts, vbpks = append(contacts, line.Kontakt), append(vbpks, line.Person.VBPK)
 		}
 	}
-	// The contacts stay as checked until the file is recorded: a save, an
-	// import or a merge of one of them waits. Their locks come first, in the
-	// order every such path takes them. A donor left out for incomplete
-	// details is held too, so completing them waits for the file.
+	// Every donation the run holds is still as it was approved: reported or
+	// left out for the same reason, by the same donor, with the same amount
+	// and identifier. The run is compared with a snapshot built now by the
+	// same rules (donationsChanged).
+	//
+	// The donations stay as read until the file is recorded: every write that
+	// changes one of the period, an assignment of its donor, a closing or a
+	// reopening, takes the period's lock this request holds (lockBatchPeriods).
+	// Their donors' details may still change, so every contact the comparison
+	// reads is held: the run's donors, a donor left out for incomplete details,
+	// the current donors and each contact their merges pass. They are locked in
+	// one statement, in the order every contact path takes them, and the
+	// snapshot is read again; a donor that appears only then asks to build the
+	// file again.
 	held := slices.Clone(contacts)
 	for _, x := range snapshot.Ausgeschlossen {
 		if x.Kontakt != "" {
 			held = append(held, x.Kontakt)
 		}
 	}
+	_, named, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
+	if err != nil {
+		return nil, err
+	}
+	held = append(held, named...)
 	if err = lockContacts(ctx, tx, held...); err != nil {
 		return nil, err
 	}
@@ -301,63 +316,14 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if replaced {
 		return nil, fail("A donor's identifier changed after this review run was approved. Start a correction run and approve its export.")
 	}
-	// Every donation the run holds is still as it was approved: reported or
-	// left out for the same reason, by the same donor. An assignment in the
-	// general cashbook made, changed or suspended by a reopening since, a
-	// correction of the booking or of a donor's details would otherwise send
-	// a file that no longer matches the bookings. The run is compared with a
-	// snapshot built now by the same rules; a donor merged into another stays
-	// the same person. The assignments stay as read until the file is
-	// recorded: their locks come after the contacts', in the order a batch of
-	// saves takes them (lockBatchResources).
-	links := []string{}
-	for _, line := range snapshot.Spenden {
-		links = append(links, donorLinkKey(line.ArbeitsbereichID, line.Vorgang))
-	}
-	for _, x := range snapshot.Ausgeschlossen {
-		links = append(links, donorLinkKey(x.ArbeitsbereichID, x.Vorgang))
-	}
-	// The donors the comparison reads now, and every contact their merges
-	// pass, are held like the run's own: a save of one waits for the file.
-	// Their locks come before the assignments', so a donor met only now is
-	// locked and the snapshot read again, until no new one appears.
-	isHeld := map[string]bool{}
-	for _, c := range held {
-		isHeld[c] = true
-	}
-	for round := 0; ; round++ {
-		_, named, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
-		if err != nil {
-			return nil, err
-		}
-		fresh := []string{}
-		for _, c := range named {
-			if !isHeld[c] {
-				fresh, isHeld[c] = append(fresh, c), true
-			}
-		}
-		if len(fresh) == 0 {
-			break
-		}
-		if round == 3 {
-			return nil, problem{409, "The donors changed while the file was being built. Build it again."}
-		}
-		if err = lockContacts(ctx, tx, fresh...); err != nil {
-			return nil, err
-		}
-		if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, fresh); err != nil {
-			return nil, err
-		}
-	}
-	if err = lockDonorLinks(ctx, tx, links); err != nil {
-		return nil, err
-	}
 	changed, named, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
 	if err != nil {
 		return nil, err
 	}
-	// An assignment changed before its lock was granted may name a donor not
-	// held: the file is built again rather than from an unheld contact.
+	isHeld := map[string]bool{}
+	for _, c := range held {
+		isHeld[c] = true
+	}
 	for _, c := range named {
 		if !isHeld[c] {
 			return nil, problem{409, "The donors changed while the file was being built. Build it again."}

@@ -593,7 +593,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			}
 			q.Action, q.Target = "Arbeitsbereich wieder geöffnet", d.Event
 		}
-		if err = holdWorkspaceState(ctx, tx, []string{d.Event}, false); err != nil {
+		// Its donations' assignments stop counting: their periods' files wait.
+		if err = lockWorkspacePeriods(ctx, tx, d.Event); err != nil {
 			return nil, err
 		}
 		_, err = tx.Exec(ctx, "UPDATE events SET closed=false WHERE id=$1", d.Event)

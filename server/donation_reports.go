@@ -127,21 +127,6 @@ func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte, revisions map[[
 	return append([]excludedDetail{}, out...), nil
 }
 
-// holdWorkspaceState keeps workspaces closed or open while a transaction
-// relies on it: donor assignments count only while their donation's
-// workspace is closed. Closing and reopening take the lock alone; an
-// assignment's save and a file for the tax office share it, so they never
-// wait on each other, only on a closing or reopening under way.
-func holdWorkspaceState(ctx context.Context, tx pgx.Tx, spaces []string, shared bool) error {
-	take := "pg_advisory_xact_lock"
-	if shared {
-		take = "pg_advisory_xact_lock_shared"
-	}
-	_, err := tx.Exec(ctx, `SELECT `+take+`(id) FROM (SELECT DISTINCT hashtextextended('workspace-closed:'||value,0) AS id
-		FROM unnest($1::text[]) AS input(value) ORDER BY id) AS resources`, spaces)
-	return err
-}
-
 // donorLinkKey names the one assignment of a donor to a donation kept in a
 // closed workspace; hashed, so a long donation ID still gives a valid key.
 func donorLinkKey(workspace, donation string) string {
@@ -175,11 +160,9 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	if o.Data.Label != "Donor assignment" {
 		return fail("A donor assignment is labelled Donor assignment.")
 	}
-	// The donation's workspace stays closed until the assignment is saved: a
-	// reopening, which would suspend it, waits.
-	if err := holdWorkspaceState(ctx, tx, []string{space}, true); err != nil {
-		return err
-	}
+	// The donation's period is locked for the whole request (lockBatchPeriods):
+	// a closing or reopening of its workspace, which would change whether the
+	// assignment counts, waits until it is saved.
 	var general, closed bool
 	var revision int64
 	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
@@ -404,22 +387,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if !idPattern.MatchString(q.Report) {
 		return nil, fail("Select a review run.")
 	}
-	// A run's file reads donor assignments, which hold only while their
-	// donation's workspace is closed: those workspaces are neither closed nor
-	// reopened until the file is recorded (holdWorkspaceState).
-	if q.Action == "FinanzOnline" {
-		var spaces []string
-		if err = tx.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT l->>'ArbeitsbereichID'),'{}') FROM donation_reports r,
-			jsonb_array_elements(coalesce(convert_from(r.payload,'UTF8')::jsonb->'Spenden','[]')||coalesce(convert_from(r.payload,'UTF8')::jsonb->'Ausgeschlossen','[]')) l
-			WHERE r.id=$1::uuid AND r.event=$2`, q.Report, d.Event).Scan(&spaces); err != nil {
-			return nil, err
-		}
-		if err = holdWorkspaceState(ctx, tx, spaces, true); err != nil {
-			return nil, err
-		}
-	}
 	// A general cashbook's run reads donations of workspaces this request
-	// holds no lock on: their removal waits for the same lock of the period.
+	// holds no lock on: every write that changes one of them waits for the
+	// same lock of the period (lockBatchPeriods, entryChangeAllowed).
 	if err = lockDonationPeriod(ctx, tx, q.Period); err != nil {
 		return nil, err
 	}

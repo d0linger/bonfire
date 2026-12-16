@@ -777,6 +777,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if d.IncidentState == "returning" && (q.Resolve != "" || q.Action != "" && q.Action != "Ende") {
 		return nil, problem{403, "A returning device may only reconcile its data and confirm the end of entry."}
 	}
+	if err = lockBatchPeriods(ctx, tx, d.Event, q.Ops, q.Action == "Abschluss", q.Resolve); err != nil {
+		return nil, err
+	}
 	if err = lockBatchResources(ctx, tx, q.Ops); err != nil {
 		return nil, err
 	}
@@ -1051,9 +1054,6 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode,note) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4,NULLIF($5,'') FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts, q.ClosingNote)
 		if err != nil {
-			return nil, err
-		}
-		if err = holdWorkspaceState(ctx, tx, []string{d.Event}, false); err != nil {
 			return nil, err
 		}
 		_, err = tx.Exec(ctx, "UPDATE events SET closed=true WHERE id=$1", d.Event)
