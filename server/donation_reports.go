@@ -123,9 +123,8 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	if o.Data.Label != "Donor assignment" {
 		return fail("A donor assignment is labelled Donor assignment.")
 	}
-	// The donation's period is locked for the whole request (lockBatchPeriods):
-	// a closing or reopening of its workspace, which would change whether the
-	// assignment counts, waits until it is saved.
+	// The donation's period was locked before (lockBatchPeriods): a closing,
+	// reopening or correction of it waits until the assignment is saved.
 	var general, closed bool
 	var revision int64
 	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
@@ -135,6 +134,17 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	}
 	if err != nil {
 		return err
+	}
+	// A change that moved the donation to another period while this request
+	// waited leaves that period unlocked: it is taken now without waiting, or
+	// the assignment is refused while a file for the tax office holds it.
+	var held bool
+	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('donation-period:'||`+donationPeriodSQL+`,0))
+		FROM entries e WHERE e.event=$1::uuid AND e.id=$2 AND e.kind='donation'`, space, o.Data.Reference, trimWhitespace).Scan(&held); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && !held {
+		return problem{409, "The donation's reporting period is being filed now. Assign the donor again in a moment."}
 	}
 	if !general {
 		return fail("Assign donors in an open general cashbook.")

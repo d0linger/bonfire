@@ -2808,5 +2808,6 @@
   "A donor assignment is labelled Donor assignment.": "Eine Spenderzuordnung trägt die Bezeichnung „Spenderzuordnung“.",
   "The donor is assigned. Load the review again to see it.": "Der Spender ist zugeordnet. Bitte die Prüfliste neu laden, um die Zuordnung zu sehen.",
   "The donors changed while the file was being built. Build it again.": "Die Spender haben sich geändert, während die Datei erstellt wurde. Die Datei erneut erstellen.",
-  "Server records loaded. Check whether your last transaction is present. The donation review could not be read again: load it again.": "Servereinträge geladen. Prüfen, ob die letzte Buchung vorhanden ist. Die Spendenprüfung konnte nicht neu gelesen werden: bitte erneut laden."
+  "Server records loaded. Check whether your last transaction is present. The donation review could not be read again: load it again.": "Servereinträge geladen. Prüfen, ob die letzte Buchung vorhanden ist. Die Spendenprüfung konnte nicht neu gelesen werden: bitte erneut laden.",
+  "The donation's reporting period is being filed now. Assign the donor again in a moment.": "Für den Meldezeitraum dieser Spende wird gerade die Datei erstellt. Den Spender gleich noch einmal zuordnen."
 }

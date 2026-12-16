@@ -56,3 +56,16 @@ BEGIN
     RETURN '"***REDACTED***"';
 END
 $$;
+
+-- Which contact one was merged into is set by a completed merge alone, which
+-- the server records in the audit log (since merges end on the server). A
+-- value an ordinary contact save stored before the server kept the field is
+-- removed, so a file for the tax office follows completed merges only.
+DO $$
+BEGIN
+    PERFORM set_config('bonfire.actor','service/operator',true);
+    UPDATE directory d SET revision=revision+1,data=jsonb_set(data,'{Fields}',(data->'Fields')-'mergedInto')
+    WHERE d.data->'Fields' ? 'mergedInto'
+      AND NOT EXISTS(SELECT FROM audit a WHERE a.action='Kontakt zusammengeführt' AND a.subject=d.id);
+END
+$$;
