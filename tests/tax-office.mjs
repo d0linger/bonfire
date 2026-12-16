@@ -6,7 +6,7 @@
 // Every name, date and amount here is invented.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { chromium } from "./english-browser.mjs";
@@ -463,6 +463,20 @@ assert.ok(!records(reusedFile.datei).some((r) => r.ref === refs[anna] && r.type 
 // A year reported with files from here is not recorded as sent through the
 // federation's sheet as well.
 assert.match(await reused.step("Übermittelt", {}, 422), /with a file from here/);
+// A donation of a closed workspace given another donor after the approval
+// holds the run's file back: its donor is no longer the donation's.
+const closing = await call("events", { Year: fiscal.ID, Name: "Tax office closed " + far, Starts: day, Ends: day });
+const lateGift = randomUUID();
+await send(closing.ID, op("donation", lateGift, { Label: "Gift " + tag, Amount: 1500, Contact: jana1, Method: "Bar", Fields: { reporting: period } }));
+await send(closing.ID, op("opening", randomUUID(), { Label: "Opening", Amount: 0 }), op("actual", randomUUID(), { Label: "Observed balance", Amount: 1500 }));
+await call("online?event=" + closing.ID, { Action: "Abschluss" });
+await reused.step("Korrektur");
+const approved = await review();
+const linkKey = "donor-link:" + createHash("sha256").update(closing.ID + "|" + lateGift).digest("hex").slice(0, 32);
+await send(ledger.ID, op("donor-link", linkKey, { Label: "Donor assignment", Contact: jana2, Reference: lateGift, Note: "Invented reassignment",
+  Fields: { workspace: closing.ID, revision: "1" } }));
+assert.match(await command("FinanzOnline", { Report: approved.report }, 422), /assigned to another donor/);
+await approved.step("Korrektur");
 // A year reported with the federation sheet stays with it: a file from here
 // would report every donor a second time, and no transmission with one is
 // recorded.

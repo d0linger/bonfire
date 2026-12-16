@@ -294,6 +294,23 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if replaced {
 		return nil, fail("A donor's identifier changed after this review run was approved. Start a correction run and approve its export.")
 	}
+	// A donation of a closed workspace may have been given another donor
+	// since the approval, by an assignment in the general cashbook: the run's
+	// donor is then no longer the donation's.
+	type attributed struct{ ArbeitsbereichID, Vorgang, Kontakt string }
+	lines := make([]attributed, 0, len(snapshot.Spenden))
+	for _, line := range snapshot.Spenden {
+		lines = append(lines, attributed{line.ArbeitsbereichID, line.Vorgang, line.Kontakt})
+	}
+	var reassigned bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM jsonb_to_recordset($1::jsonb) x("ArbeitsbereichID" text,"Vorgang" text,"Kontakt" text)
+		JOIN entries e ON e.event::text=x."ArbeitsbereichID" AND e.id=x."Vorgang" AND e.kind='donation'
+		JOIN events w ON w.id=e.event WHERE w.closed AND btrim(`+donationContact+`)<>x."Kontakt")`, lines).Scan(&reassigned); err != nil {
+		return nil, err
+	}
+	if reassigned {
+		return nil, fail("A donation was assigned to another donor after this review run was approved. Start a correction run and approve its export.")
+	}
 	if len(byKey) == 0 && len(sent) == 0 {
 		return nil, fail("No donor of this review run has an identifier. Read the result of the register lookup, then start a correction run and approve its export.")
 	}
