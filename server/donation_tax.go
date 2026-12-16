@@ -691,11 +691,13 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 			}
 		}
 	}
-	// Each contact's last successor through the merges, at most 32 deep.
-	rows, err := tx.Query(ctx, `WITH RECURSIVE chain(start,id,depth) AS (
-			SELECT DISTINCT x,x,0 FROM unnest($1::text[]) x
-			UNION ALL SELECT c.start,d.data->'Fields'->>'mergedInto',c.depth+1 FROM chain c JOIN directory d ON d.id=c.id
-			WHERE coalesce(d.data->'Fields'->>'mergedInto','')<>'' AND c.depth<32)
+	// Each contact's last successor through the merges; a chain that comes
+	// back to a contact it passed ends there.
+	rows, err := tx.Query(ctx, `WITH RECURSIVE chain(start,id,depth,seen) AS (
+			SELECT DISTINCT x,x,0,ARRAY[x] FROM unnest($1::text[]) x
+			UNION ALL SELECT c.start,d.data->'Fields'->>'mergedInto',c.depth+1,c.seen||(d.data->'Fields'->>'mergedInto')
+			FROM chain c JOIN directory d ON d.id=c.id
+			WHERE coalesce(d.data->'Fields'->>'mergedInto','')<>'' AND NOT (d.data->'Fields'->>'mergedInto')=ANY(c.seen))
 		SELECT DISTINCT ON (start) start,id FROM chain ORDER BY start,depth DESC`, contacts)
 	if err != nil {
 		return false, err

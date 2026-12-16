@@ -93,30 +93,38 @@ func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte, revisions map[[
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		return nil, err
 	}
-	out := []excludedDetail{}
+	// One query for all of them. A donation corrected since the snapshot is
+	// left out here: what is shown and the revision an assignment is made for
+	// describe the one state the snapshot saw, and loading the review again
+	// shows the correction.
+	type wanted struct {
+		ArbeitsbereichID, Vorgang string
+		Revision                  int64
+	}
+	pairs := []wanted{}
 	for _, x := range snapshot.Ausgeschlossen {
 		// An anonymous donation is named by its identifier and reason alone.
-		if !idPattern.MatchString(x.ArbeitsbereichID) || x.Grund == "Anonym" {
-			continue
+		if idPattern.MatchString(x.ArbeitsbereichID) && x.Grund != "Anonym" {
+			pairs = append(pairs, wanted{x.ArbeitsbereichID, x.Vorgang, revisions[[2]string{x.ArbeitsbereichID, x.Vorgang}]})
 		}
-		v := excludedDetail{Vorgang: x.Vorgang, ArbeitsbereichID: x.ArbeitsbereichID}
-		err := tx.QueryRow(ctx, `SELECT coalesce(e.data->>'Date',''),coalesce(e.data->>'Label',''),coalesce(y.name,''),e.revision,w.general_ledger,w.closed,
- btrim(`+donationContact+`)=''
- FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year
- WHERE e.event=$1::uuid AND e.id=$2 AND e.kind='donation'`, x.ArbeitsbereichID, x.Vorgang).
-			Scan(&v.Datum, &v.Bezeichnung, &v.Geschaeftsjahr, &v.Revision, &v.Kassenbuch, &v.Abgeschlossen, &v.OhneKontakt)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		// The token of an assignment is the revision the snapshot saw: one
-		// corrected since then is refused when the donor is assigned.
-		v.Revision = revisions[[2]string{x.ArbeitsbereichID, x.Vorgang}]
-		out = append(out, v)
 	}
-	return out, nil
+	rows, err := tx.Query(ctx, `SELECT x."Vorgang",x."ArbeitsbereichID",coalesce(e.data->>'Date',''),coalesce(e.data->>'Label',''),coalesce(y.name,''),
+ e.revision,w.general_ledger,w.closed,btrim(`+donationContact+`)=''
+ FROM jsonb_to_recordset($1::jsonb) x("ArbeitsbereichID" text,"Vorgang" text,"Revision" bigint)
+ JOIN entries e ON e.event::text=x."ArbeitsbereichID" AND e.id=x."Vorgang" AND e.kind='donation' AND e.revision=x."Revision"
+ JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year ORDER BY e.data->>'Date',e.id`, pairs)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (excludedDetail, error) {
+		var v excludedDetail
+		err := row.Scan(&v.Vorgang, &v.ArbeitsbereichID, &v.Datum, &v.Bezeichnung, &v.Geschaeftsjahr, &v.Revision, &v.Kassenbuch, &v.Abgeschlossen, &v.OhneKontakt)
+		return v, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append([]excludedDetail{}, out...), nil
 }
 
 // donorLinkKey names the one assignment of a donor to a donation kept in a
@@ -152,10 +160,12 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	if o.Data.Label != "Donor assignment" {
 		return fail("A donor assignment is labelled Donor assignment.")
 	}
+	// The donation's workspace stays closed until the assignment is saved: a
+	// reopening, which would suspend it, waits.
 	var general, closed bool
 	var revision int64
 	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
- WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation'`, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
+ WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation' FOR SHARE OF w`, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem{409, "This donation is no longer available."}
 	}

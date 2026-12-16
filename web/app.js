@@ -4339,6 +4339,8 @@ function openDonorLink(b) {
       let stale = false;
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => ((stale = true), donorReview.preview));
       show();
+      // Keyboard users go on from the donation they assigned.
+      article.querySelector('[data-donor-link="' + CSS.escape(id) + '"][data-donor-space="' + CSS.escape(space) + '"]')?.focus();
       if (stale) throw Error("The donor is assigned. Load the review again to see it.");
     });
   });
