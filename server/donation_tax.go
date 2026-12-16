@@ -279,11 +279,18 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	}
 	// The contacts stay as checked until the file is recorded: a save, an
 	// import or a merge of one of them waits. Their locks come first, in the
-	// order every such path takes them.
-	if err = lockContacts(ctx, tx, contacts...); err != nil {
+	// order every such path takes them. A donor left out for incomplete
+	// details is held too, so completing them waits for the file.
+	held := slices.Clone(contacts)
+	for _, x := range snapshot.Ausgeschlossen {
+		if x.Kontakt != "" {
+			held = append(held, x.Kontakt)
+		}
+	}
+	if err = lockContacts(ctx, tx, held...); err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, contacts); err != nil {
+	if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, held); err != nil {
 		return nil, err
 	}
 	var replaced bool
@@ -648,7 +655,8 @@ func organizationTaxNumber(ctx context.Context, tx pgx.Tx) (string, error) {
 
 // donationsChanged tells whether a donation the approved snapshot holds is
 // reported or left out otherwise now, or by another donor: an exclusion's
-// reason, and the donor a line or an exclusion for incomplete details names.
+// reason, the donor a line or an exclusion for incomplete details names, and
+// the identifier a line was reported with.
 // A donor merged into another counts as the contact kept. A donation added
 // since is a matter of the next run, one removed cannot be while a run holds it.
 func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, approved donationSnapshot) (bool, error) {
@@ -660,14 +668,14 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 	if err = json.Unmarshal(raw, &current); err != nil {
 		return false, err
 	}
-	type state struct{ Grund, Kontakt string }
+	type state struct{ Grund, Kontakt, VBPK string }
 	index := func(s donationSnapshot) map[[2]string]state {
 		out := map[[2]string]state{}
 		for _, line := range s.Spenden {
-			out[[2]string{line.ArbeitsbereichID, line.Vorgang}] = state{"", line.Kontakt}
+			out[[2]string{line.ArbeitsbereichID, line.Vorgang}] = state{"", line.Kontakt, line.Person.VBPK}
 		}
 		for _, x := range s.Ausgeschlossen {
-			out[[2]string{x.ArbeitsbereichID, x.Vorgang}] = state{x.Grund, x.Kontakt}
+			out[[2]string{x.ArbeitsbereichID, x.Vorgang}] = state{x.Grund, x.Kontakt, ""}
 		}
 		return out
 	}
@@ -710,7 +718,8 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 	}
 	for key, was := range before {
 		now, ok := after[key]
-		if ok && (now.Grund != was.Grund || person(now.Kontakt) != person(was.Kontakt)) {
+		// A merge keeps the person, not the identifier the run reported.
+		if ok && (now.Grund != was.Grund || person(now.Kontakt) != person(was.Kontakt) || was.VBPK != "" && now.VBPK != was.VBPK) {
 			return true, nil
 		}
 	}

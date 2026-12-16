@@ -376,6 +376,17 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if !idPattern.MatchString(q.Report) {
 		return nil, fail("Select a review run.")
 	}
+	// A run's file reads donor assignments, which hold only while their
+	// donation's workspace is closed: those workspaces stay closed until the
+	// file is recorded. Event rows come before the period's lock.
+	if q.Action == "FinanzOnline" {
+		if _, err = tx.Exec(ctx, `SELECT FROM events WHERE id IN (SELECT (l->>'ArbeitsbereichID')::uuid FROM donation_reports r,
+			jsonb_array_elements(coalesce(convert_from(r.payload,'UTF8')::jsonb->'Spenden','[]')||coalesce(convert_from(r.payload,'UTF8')::jsonb->'Ausgeschlossen','[]')) l
+			WHERE r.id=$1::uuid AND r.event=$2 AND l->>'ArbeitsbereichID' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+			ORDER BY id FOR SHARE`, q.Report, d.Event); err != nil {
+			return nil, err
+		}
+	}
 	// A general cashbook's run reads donations of workspaces this request
 	// holds no lock on: their removal waits for the same lock of the period.
 	if err = lockDonationPeriod(ctx, tx, q.Period); err != nil {
