@@ -508,6 +508,16 @@ await unchanged.step("Korrektur");
 const settled = await review();
 assert.ok((await command("FinanzOnline", { Report: settled.report })).datei);
 await settled.step("Korrektur");
+// A reported donation whose amount changed since the approval holds the file
+// back, and so does one moved to another reporting year.
+const amounts = await review();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 700, Contact: jana1, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }, 2));
+assert.match(await command("FinanzOnline", { Report: amounts.report }, 422), /or its donor changed/);
+await amounts.step("Korrektur");
+const moved = await review();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 700, Contact: jana1, Method: "Bar", Note: "Invented correction", Fields: { reporting: federal } }, 3));
+assert.match(await command("FinanzOnline", { Report: moved.report }, 422), /or its donor changed/);
+await moved.step("Korrektur");
 // A year reported with the federation sheet stays with it: a file from here
 // would report every donor a second time, and no transmission with one is
 // recorded.

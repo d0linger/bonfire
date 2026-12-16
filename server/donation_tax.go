@@ -656,9 +656,9 @@ func organizationTaxNumber(ctx context.Context, tx pgx.Tx) (string, error) {
 // donationsChanged tells whether a donation the approved snapshot holds is
 // reported or left out otherwise now, or by another donor: an exclusion's
 // reason, the donor a line or an exclusion for incomplete details names, and
-// the identifier a line was reported with.
-// A donor merged into another counts as the contact kept. A donation added
-// since is a matter of the next run, one removed cannot be while a run holds it.
+// the identifier and amount a line was reported with.
+// A donor merged into another counts as the contact kept. A donation that
+// left the period has changed; one added since is a matter of the next run.
 func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, approved donationSnapshot) (bool, error) {
 	raw, _, err := donationSnapshotBytes(ctx, tx, event, period, false)
 	if err != nil {
@@ -668,14 +668,17 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 	if err = json.Unmarshal(raw, &current); err != nil {
 		return false, err
 	}
-	type state struct{ Grund, Kontakt, VBPK string }
+	type state struct {
+		Grund, Kontakt, VBPK string
+		Cent                 int64
+	}
 	index := func(s donationSnapshot) map[[2]string]state {
 		out := map[[2]string]state{}
 		for _, line := range s.Spenden {
-			out[[2]string{line.ArbeitsbereichID, line.Vorgang}] = state{"", line.Kontakt, line.Person.VBPK}
+			out[[2]string{line.ArbeitsbereichID, line.Vorgang}] = state{"", line.Kontakt, line.Person.VBPK, line.BetragCent}
 		}
 		for _, x := range s.Ausgeschlossen {
-			out[[2]string{x.ArbeitsbereichID, x.Vorgang}] = state{x.Grund, x.Kontakt, ""}
+			out[[2]string{x.ArbeitsbereichID, x.Vorgang}] = state{x.Grund, x.Kontakt, "", 0}
 		}
 		return out
 	}
@@ -718,8 +721,10 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 	}
 	for key, was := range before {
 		now, ok := after[key]
-		// A merge keeps the person, not the identifier the run reported.
-		if ok && (now.Grund != was.Grund || person(now.Kontakt) != person(was.Kontakt) || was.VBPK != "" && now.VBPK != was.VBPK) {
+		// A donation that left the period, by its date, its reporting year or
+		// its removal, changed too. A merge keeps the person, not the
+		// identifier the run reported.
+		if !ok || now.Grund != was.Grund || now.Cent != was.Cent || person(now.Kontakt) != person(was.Kontakt) || was.VBPK != "" && now.VBPK != was.VBPK {
 			return true, nil
 		}
 	}

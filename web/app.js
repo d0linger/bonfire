@@ -4334,8 +4334,12 @@ function openDonorLink(b) {
       await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space, revision: b.dataset.donorRevision, text: info.Bezeichnung } },
         target, current?.Revision || 0);
       closeEditor();
-      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period });
+      // The assignment is saved; a review that cannot be read again now stays
+      // as it was and says so, so the donor is not assigned twice.
+      let stale = false;
+      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => ((stale = true), donorReview.preview));
       show();
+      if (stale) throw Error("The donor is assigned. Load the review again to see it.");
     });
   });
 }
