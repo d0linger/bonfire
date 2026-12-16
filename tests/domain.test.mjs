@@ -16,6 +16,7 @@ import {
   openBills,
   renewedSponsors,
   yearFigures,
+  eur,
 } from "../web/domain.js";
 import { overview, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
@@ -447,6 +448,55 @@ test("an incoming invoice counts in no total until an expense pays it", () => {
   const figures = summary(rows.filter((r) => r.Kind === "bill"));
   assert.equal(figures.receipts + figures.paid + figures.costs, 0);
   assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
+});
+
+test("the overview's next steps count what waits and lead to it", () => {
+  const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2043-01-01", Ends: "2043-12-31" };
+  const row = (ID, Kind, Date, Data = {}) => ({ ID, Kind, Data: { Date, Label: ID, ...Data } });
+  const rows = [
+    row("late", "bill", "2043-02-01", { Amount: 48000, Fields: { due: "2043-03-01" } }),
+    row("soon", "bill", "2043-02-01", { Amount: 12000, Fields: { due: "2043-04-15" } }),
+    row("banner", "sponsorship", "2043-03-01", { Amount: 50000, Fields: { settlement: "transfer", due: "2043-03-20" } }),
+    row("fuel", "expense", "2043-03-05", { Amount: 4500 }),
+    row("hose", "expense", "2043-03-06", { Amount: 9900 }),
+    row("slip", "attachment", "2043-03-06", { Reference: "hose", FileAvailable: true }),
+    row("dues", "income", "2043-03-07", { Amount: 20000 }),
+  ];
+  const fair = { ID: "f", Name: "Fair", General: false }, ball = { ID: "b", Name: "Ball", General: false, Closed: true };
+  const shown = (extra = {}, e = ledger, list = rows, role = "Admin", period = "") =>
+    overview(e, list, 0, 0, true, false, role, period, true, false, { remindDay: "2043-03-31", events: [ledger, fair, ball], ...extra });
+  const filters = (html) => [...html.matchAll(/data-page="Journal" data-filters="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"')));
+  const html = shown();
+  // Income and expenses each have a tile of their own beside the balance and the result.
+  assert.deepEqual([...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span><strong>(.*?)<\/strong>/g)].map((m) => [m[1], m[2]]).slice(1, 3),
+    [["Income", eur(20000)], ["Expenses", eur(14400)]]);
+  assert.match(html, /<div class="kpis four">/);
+  // Each list of open cases has a step with its number, sum and late ones, leading to the list.
+  assert.match(html, /<section id="bills" class="overdue"/);
+  assert.ok(html.includes('<a class="task" href="#bills">') && html.includes("2 open · " + eur(60000) + " · 1 overdue"));
+  assert.match(html, /<section id="transfers" class="overdue"/);
+  assert.ok(html.includes('<a class="task" href="#transfers">') && html.includes("1 open · " + eur(50000) + " · 1 overdue"));
+  assert.doesNotMatch(html, /href="#overdue"/);
+  // The expense with a receipt is not counted; the step opens the cashbook on the others.
+  assert.ok(html.includes("<strong>Expenses without a document</strong><small>1 booking · " + eur(4500) + "</small>"));
+  assert.deepEqual(filters(html).filter((f) => f.kind), [{ kind: "expense", document: "missing" }]);
+  assert.equal(rows.filter((r) => journalMatches(r, { kind: "expense", document: "missing" }, documentedBookings(rows))).length, 1);
+  // Without the right to issue originals no case is listed, and a closed cashbook asks for no receipts.
+  assert.doesNotMatch(shown({ remindDay: "" }), /class="task" href="#|Expenses without a document/);
+  assert.doesNotMatch(shown({}, { ...ledger, Closed: true }), /Expenses without a document/);
+  // The events still open are named; none open, or none at all, says so.
+  assert.match(html, /<strong>Events<\/strong><small>1 open · .Fair.<\/small>/);
+  assert.match(shown({ events: [ledger, ball] }), /<strong>Events<\/strong><small>All events closed<\/small>/);
+  assert.match(shown({ events: [ledger] }), /<strong>Events<\/strong><small>Open events in this fiscal year<\/small>/);
+  // A month with bookings leads to them, in the line under the bars and in
+  // the table; a month without bookings leads nowhere.
+  const march = { from: "2043-03-01", until: "2043-03-31" };
+  assert.deepEqual(filters(html).filter((f) => f.from), [march, march]);
+  assert.match(html, /<button type="button" class="text-button" tabindex="-1" data-page="Journal" data-filters="[^"]*">Show bookings<\/button><\/div>/);
+  assert.match(html, /<tr><th scope="row"><button type="button" class="text-button" data-page="Journal" data-filters="[^"]*"><span>Mar<\/span> 2043 <span class="visually-hidden">Show bookings<\/span><\/button><\/th>/);
+  // With a reporting period the month is cut to the period's days.
+  const within = [...rows, row("week", "period", "2043-03-04", { To: "2043-03-06" })];
+  assert.deepEqual(filters(shown({}, ledger, within, "Admin", "week")).filter((f) => f.from), [{ from: "2043-03-04", until: "2043-03-06" }, { from: "2043-03-04", until: "2043-03-06" }]);
 });
 
 test("a receipt whose file has not arrived documents no booking yet", () => {

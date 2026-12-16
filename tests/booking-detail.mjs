@@ -62,9 +62,11 @@ try {
     await page.locator("#filter [name=filter]").fill(caption);
     await btn(page.locator("#filter"), "Filter").click();
     const row = page.locator('[data-booking-detail="' + id + '"]');
-    // On a phone the booking text, the filter and its chip are 44 pixels tall.
+    // A booking with a receipt carries a paperclip, named for screen readers.
+    assert.equal(await page.locator(".journal tbody tr").filter({ has: row }).locator(".doc-mark").innerText(), "With a document");
+    // On a phone the booking text, the filter, its chip and a preset are 44 pixels tall.
     if (width === 390)
-      for (const target of [row, page.locator(".filter-box summary"), page.locator(".chips .chip").first()])
+      for (const target of [row, page.locator(".filter-box summary"), page.locator(".chips .chip").first(), page.locator(".presets .preset").first()])
         assert.ok((await target.boundingBox()).height >= 44, await target.innerText());
     await row.click();
     const dialog = page.getByRole("dialog", {name:"Booking details"});

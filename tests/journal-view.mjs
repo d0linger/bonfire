@@ -146,6 +146,31 @@ try {
   assert.equal(await count(), "3 entries");
   assert.equal(await page.locator(".chips").count(), 0);
 
+  // The kind of a booking reads as a mark: money that came in and counts,
+  // money that went out, and what is listed without entering the totals.
+  const mark = (row) => page.getByRole("row").filter({ hasText: row.Data.Label }).locator("td .st").getAttribute("class");
+  assert.deepEqual([await mark(receipt), await mark(purchase), await mark(claim)], ["st ok", "st", "st plain"]);
+  // A preset sets its filters with one click, shows as pressed and keeps the
+  // focus; the chips name what it set.
+  const preset = (name) => page.locator(".presets").getByRole("button", { name, exact: true });
+  const bare = preset("Expenses without a document");
+  await bare.click();
+  assert.equal(await bare.getAttribute("aria-pressed"), "true");
+  assert.ok(await bare.evaluate((el) => el === document.activeElement));
+  assert.equal(await count(), "1 entry");
+  await page.getByRole("button", { name: "Remove filter – Transaction type: Expense", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Remove filter – Supporting document: Without a document", exact: true }).waitFor();
+  // A preset of the same filter replaces it, also the part it does not set itself.
+  await preset("Sponsorships").click();
+  assert.equal(await count(), "1 entry");
+  assert.equal(await page.locator(".chips .chip").count(), 1);
+  assert.equal(await bare.getAttribute("aria-pressed"), "false");
+  await audit("cashbook with a preset");
+  // A second click removes what the preset set.
+  await preset("Sponsorships").click();
+  assert.equal(await count(), "3 entries");
+  assert.equal(await page.locator(".chips").count(), 0);
+
   // Details open beside the journal. Entry forms keep their own dialog.
   const editor = page.locator("#entry-dialog");
   await page.locator('[data-booking-detail="' + receipt.Target + '"]').click();

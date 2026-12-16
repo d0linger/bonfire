@@ -76,7 +76,7 @@ async function check(page, where) {
   // The Income tile, by its own label: the result tile's note also says "Income".
   const tile = page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Income$/ }) });
   const income = await tile.locator("strong").innerText();
-  const expenses = await tile.locator("small").innerText();
+  const expenses = await page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Expenses$/ }) }).locator("strong").innerText();
   assert.equal(cells.reduce((n, c) => n + money(c[0]), 0), money(income), where + ": income");
   assert.equal(cells.reduce((n, c) => n + money(c[1]), 0), money(expenses), where + ": expenses");
   assert.equal(cells.reduce((n, c) => n + money(c[0]), 0), 15000, where);
@@ -122,6 +122,8 @@ try {
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   assert.match(await line.innerText(), /Jun|Juni/);
   assert.match(await line.innerText(), /Bookings|Buchungen/);
+  // June has no bookings, so its line leads nowhere.
+  assert.equal(await line.locator("button").count(), 0);
   await month.click();
   await desk.page.locator(".trend-months > li").nth(2).hover();
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "2");
@@ -140,6 +142,13 @@ try {
   await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");
   await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();
+  // A month with bookings leads to them: March, clicked and so kept in the
+  // line, opens the cashbook on its days, which the chips name.
+  await desk.page.locator(".trend-months > li").nth(2).click();
+  await desk.page.locator(".trend-detail:not([hidden]) button").click();
+  await desk.page.locator(".journal tbody tr").first().waitFor();
+  assert.equal(await desk.page.locator(".journal tbody tr").count(), 2);
+  assert.deepEqual(await desk.page.locator(".chips .chip").allInnerTexts(), ["From: 01/03/" + chartYear, "To: 31/03/" + chartYear]);
   await checkQuiet(desk.page, "1360 light, no cashbook bookings");
   await desk.context.close();
 

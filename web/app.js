@@ -1377,6 +1377,81 @@ const filterTitles = {
   event: "Event",
   document: "Supporting document",
 };
+// The filters a button names for the booking list, as its data-filters or
+// data-preset attribute writes them: only the known ones, as text.
+function namedFilters(written) {
+  if (!written) return null;
+  let named;
+  try {
+    named = JSON.parse(written);
+  } catch {
+    return null;
+  }
+  if (!named || typeof named !== "object" || Array.isArray(named)) return null;
+  const known = Object.entries(named).filter(([key, value]) => Object.hasOwn(filterTitles, key) && typeof value === "string" && value);
+  return known.length ? Object.fromEntries(known) : null;
+}
+// Filters one click sets, above the booking list: each a set of the journal's
+// own filters, offered where the list has such bookings to show.
+function filterPresets() {
+  const kinds = recordKinds(page, !offlineEnabled), day = today(), { Starts, Ends } = fiscalYear() || s.event;
+  const month = day.slice(0, 7), last = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate();
+  return [
+    ...(Starts <= day && day <= Ends ? [["This month", { from: month + "-01", until: month + "-" + String(last).padStart(2, "0") }]] : []),
+    ...(kinds.includes("expense") ? [["Expenses without a document", { kind: "expense", document: "missing" }]] : []),
+    ...(kinds.includes("bill") ? [["Incoming invoices", { kind: "bill" }]] : []),
+    ...(kinds.includes("donation") ? [["Donations", { kind: "donation" }]] : []),
+    ...(kinds.includes("sponsorship") ? [["Sponsorships", { kind: "sponsorship" }]] : []),
+  ];
+}
+const presetOn = (preset) => Object.entries(preset).every(([key, value]) => journalFilters[key] === value);
+function presetBar() {
+  const presets = filterPresets();
+  if (!presets.length) return "";
+  return (
+    '<div class="presets" role="group" aria-label="Quick filters">' +
+    presets
+      .map(
+        ([title, preset]) =>
+          '<button type="button" class="preset" aria-pressed="' + presetOn(preset) + '" data-preset="' + esc(JSON.stringify(preset)) + '">' + title + "</button>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+// What a booking list opens with: the filters the button names, from the top
+// of the list, else the search, filters and place it was left with.
+function bookingListStart(b, again) {
+  if (!isBookingList()) return null;
+  const named = namedFilters(b.dataset.filters);
+  if (named) return { journalFilters: named, scroll: 0 };
+  return !again && bookingReturn?.scope === bookingScope() ? bookingReturn : null;
+}
+// A chip removes its filter or all of them; a preset sets its filters, or
+// removes them when they are set.
+function changeFilters(b) {
+  const key = b.dataset.clearFilter, preset = namedFilters(b.dataset.preset);
+  if (key === "*") {
+    filter = "";
+    journalFilters = {};
+  } else if (key === "filter") filter = "";
+  else if (key) journalFilters = { ...journalFilters, [key]: "" };
+  else if (preset) {
+    const next = { ...journalFilters };
+    if (presetOn(preset)) for (const name of Object.keys(preset)) delete next[name];
+    else {
+      // A preset replaces the one it shares a filter with, and all of that one.
+      for (const [, other] of filterPresets())
+        if (presetOn(other) && Object.keys(other).some((name) => Object.hasOwn(preset, name))) for (const name of Object.keys(other)) delete next[name];
+      Object.assign(next, preset);
+    }
+    journalFilters = next;
+  } else return;
+  lastBookingRow = "";
+  show();
+  if (key) article.querySelector("#filter [name=filter]")?.focus();
+  else [...article.querySelectorAll(".presets [data-preset]")].find((button) => button.dataset.preset === b.dataset.preset)?.focus();
+}
 // The bookings a duplicate is looked for in before saving.
 const duplicateKinds = new Set(["income", "expense", "bill", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
 const documentChoices = [
@@ -1489,6 +1564,8 @@ function journalTable(list, editable = []) {
     return effect.receipts !== 0 || effect.paid !== 0;
   };
   const outside = list.some((r) => r.Data.Amount && !inTotals(r));
+  // A booking with a receipt or an issued original carries a paperclip.
+  const documented = documentedBookings(rows());
   const order = new Map(list.map((r, i) => [r, i]));
   const sorted = [...list].sort(
     (a, b) =>
@@ -1535,10 +1612,17 @@ function journalTable(list, editable = []) {
         return (
           "<tr><td>" +
           dat(r.Data.Date) +
-          "</td><td>" +
+          // The kind reads as a mark: green for money that came in and
+          // counts, plain for what is listed without entering the totals.
+          '</td><td><span class="st' +
+          (!counted ? " plain" : out ? "" : " ok") +
+          '">' +
           entryType(r) +
-          "</td><td>" +
+          "</span></td><td>" +
           entryDescription(r) +
+          (documented.has(r.ID)
+            ? ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>'
+            : "") +
           "</td><td>" +
           esc(r.Data.Method ? financialLabel(r.Data.Method) : "") +
           "</td>" +
@@ -3546,7 +3630,8 @@ function records() {
         (moreFilters ? " (" + moreFilters + ")" : "") +
         '</summary><div class="form">' +
         journalFilterFields() +
-        "</div></details>"
+        "</div></details>" +
+        presetBar()
       : "") +
     "</form>" +
     (isBookingList()
@@ -9834,18 +9919,7 @@ document.addEventListener("click", (e) => {
     if (hit) openSearchHit(hit);
     return;
   }
-  if (b.dataset.clearFilter) {
-    const key = b.dataset.clearFilter;
-    if (key === "*") {
-      filter = "";
-      journalFilters = {};
-    } else if (key === "filter") filter = "";
-    else journalFilters = { ...journalFilters, [key]: "" };
-    lastBookingRow = "";
-    show();
-    article.querySelector("#filter [name=filter]")?.focus();
-    return;
-  }
+  if (b.dataset.clearFilter || b.dataset.preset) return changeFilters(b);
   if (b.dataset.act === "journalSort") {
     journalSort = journalSort === "desc" ? "asc" : "desc";
     redrawJournal(article);
@@ -10208,7 +10282,9 @@ document.addEventListener("click", (e) => {
       const again = sidebar && target === page;
       rememberBookingList();
       page = target;
-      const prior = !again && isBookingList() && bookingReturn?.scope === bookingScope() ? bookingReturn : null;
+      // A step of the overview or a month of its chart names the filters the
+      // booking list opens with, in place of those it was left with.
+      const prior = bookingListStart(b, again);
       filter = prior?.filter || "";
       journalFilters = prior?.journalFilters || {};
       edit = null;

@@ -408,6 +408,12 @@ summary {
   background: var(--warnbg);
   color: var(--warn);
 }
+/* A booking listed without entering the totals. */
+.st.plain {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--muted);
+}
 .unknown {
   color: var(--muted);
   font-style: italic;
@@ -978,6 +984,20 @@ details > summary + section {
   gap: 14px;
   margin-bottom: 16px;
 }
+/* Four figures stand two by two until the work area is wide enough for a row. */
+@media (min-width: 761px) {
+  .kpis.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1200px) {
+  .kpis.four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .kpis.four .kpi strong {
+    font-size: clamp(20px, 1.9vw, 28px);
+  }
+}
 .kpi {
   display: grid;
   align-content: start;
@@ -1056,6 +1076,15 @@ details > summary + section {
   background: transparent;
   color: var(--ink);
   text-align: left;
+}
+/* A step that leads to a list on the same page is a link. */
+a.task {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  font-size: var(--text-md);
+  line-height: 1.25;
+  text-decoration: none;
 }
 .task strong {
   font-weight: 500;
@@ -1241,6 +1270,42 @@ tbody tr:last-child > * {
 .chip .ui-icon {
   width: 13px;
   height: 13px;
+}
+/* Filters one click sets, in a row of their own under the search. */
+.presets {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preset {
+  min-height: 32px;
+  padding: 3px 12px;
+  border-color: var(--line-strong);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.preset:hover {
+  background: var(--soft);
+  border-color: var(--ink);
+}
+.preset[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+/* The paperclip of a booking with a document. */
+.doc-mark {
+  display: inline-flex;
+  vertical-align: middle;
+  color: var(--muted);
+}
+.doc-mark .ui-icon {
+  width: 14px;
+  height: 14px;
 }
 .sums-caption {
   margin: 0 0 3px;
@@ -2933,6 +2998,23 @@ body.auth-screen .auth-card {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+.trend-detail .text-button {
+  margin-left: auto;
+  padding: 0 4px;
+  font-size: inherit;
+}
+.trend-table th .text-button {
+  padding: 0;
+  font: inherit;
+}
+/* With a mouse the way to a month's bookings is as low as its line; a finger
+   keeps the 44 pixels every text button has. */
+@media (min-width: 601px) and (pointer: fine) {
+  .trend-detail .text-button,
+  .trend-table th .text-button {
+    min-height: 0;
+  }
+}
 /* The chart's figures as a table, closed by default. */
 details.trend-table {
   border: 0;
@@ -3872,7 +3954,8 @@ details.trend-table {
   .kpi .opening-action,
   .text-button,
   .sort,
-  .chip {
+  .chip,
+  .preset {
     min-height: 44px;
   }
   .booking-description,
