@@ -228,9 +228,15 @@ export const sectionOf = (p) =>
             ? "Dokumente"
             : p;
 export const titleOf = (p) =>
-  ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
+  ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Backup: "Backup", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
     "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security"}[p] ||
     modules.find(([k]) => k === sectionOf(p))?.[1] || p);
+// The icon the navigation shows for a page, for the mark beside the page's
+// name in the top bar; the building where the navigation has none.
+export const pageIcon = (p) =>
+  consolePages.find(([key]) => key === p)?.[1] ||
+  modules.find(([key]) => key === sectionOf(p))?.[2] ||
+  (p === "Konto und Sicherheit" ? "Settings2" : "Landmark");
 export const route = (p, t, css = "secondary", ico = "") =>
   '<button type="button" class="' +
   css +

@@ -18,7 +18,7 @@ import {
   yearFigures,
   eur,
 } from "../web/domain.js";
-import { overview, trendEvents, walletTable } from "../web/workplace.js";
+import { overview, pageIcon, titleOf, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -541,4 +541,17 @@ test("an issued original suggests an email only while its recorded recipient mat
   // Recorded without an address, and still without one, it matches.
   const bare = { Data: { Label: "Muster GmbH", Fields: { email: "office@example.invalid" } } };
   assert.equal(mailRecipient({ archivedRecipient: "Muster GmbH", address: "" }, bare).address, "office@example.invalid");
+});
+
+test("the top bar's mark is the icon the navigation shows for the page", () => {
+  // A page of the navigation, a tab of a section, an administration page with
+  // its own entry, one without, and the pages the navigation does not list.
+  assert.deepEqual(
+    ["Übersicht", "Journal", "Zahlungen", "Vorlagen", "Benutzer", "Geschäftsjahre", "Konto und Sicherheit", "Anmeldung"].map(pageIcon),
+    ["LayoutDashboard", "BookOpen", "CalendarDays", "Files", "Users", "Settings2", "Settings2", "Landmark"],
+  );
+  // Every administration page with an entry of its own is named beside the
+  // mark, not by its section a second time.
+  for (const page of ["Wallet list", "Feuerwehrkonten", "Backup", "Benutzer", "Audit-Log", "Systemstatus", "Erscheinungsbild"])
+    assert.notEqual(titleOf(page), "Administration", page);
 });

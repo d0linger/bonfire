@@ -21,6 +21,15 @@ const settled = (page) => page.waitForFunction(() => !document.querySelector('ar
 const heading = (page, name) => page.locator("article h1", { hasText: name }).first().waitFor();
 const hash = (page) => page.evaluate(() => decodeURIComponent(location.hash));
 const tab = (page, name) => navEntry(page.locator("#tabbar"), name);
+// The mark beside the page's name in the top bar is the icon the navigation
+// shows for the current page, never a picture.
+const markIsPageIcon = async (page) => {
+  assert.equal(await page.locator("#station img").count(), 0);
+  assert.equal(
+    await page.locator("#station svg").innerHTML(),
+    await page.locator('nav [data-page][aria-current="page"] svg').first().innerHTML(),
+  );
+};
 async function signIn(page) {
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
@@ -42,10 +51,14 @@ try {
   await page.locator("#sidebar").waitFor({ state: "hidden" });
   await settled(page);
   assert.match(await hash(page), new RegExp("^#Übersicht/" + year.ID + "/"));
+  await markIsPageIcon(page);
+  const overviewMark = await page.locator("#station svg").innerHTML();
 
   await tab(page, "Cashbook").click();
   await heading(page, "Cashbook");
   assert.match(await hash(page), new RegExp("^#Journal/" + year.ID + "/"));
+  await markIsPageIcon(page);
+  assert.notEqual(await page.locator("#station svg").innerHTML(), overviewMark);
 
   // Back closes the open dialog and stays on the cashbook.
   await tab(page, "Record").click();
@@ -92,6 +105,7 @@ try {
   await page.goForward();
   await settled(page);
   await heading(page, "Contacts");
+  await markIsPageIcon(page);
 
   // A reload opens the event workspace and page it was on.
   await tab(page, "Events").click();

@@ -21,6 +21,7 @@ import {
   flowAmount,
   panelHeading,
   titleOf,
+  pageIcon,
   sectionOf,
   modules,
   consolePages,
@@ -7635,13 +7636,9 @@ function shell() {
       : saved
         ? "Unlock"
         : "Sign-in");
-  const mark = document.querySelector("#station");
-  mark.innerHTML =
-    org?.File || org?.Logo
-      ? '<img alt="" src="data:image/png;base64,' +
-        esc(org.File || org.Logo) +
-        '">'
-      : icon("Landmark");
+  // The mark beside the page's name is the page's icon from the navigation;
+  // the organization's logo belongs to its documents.
+  document.querySelector("#station").innerHTML = icon(active ? pageIcon(current) : "Landmark");
   const picker = document.querySelector("#workspace-picker");
   picker.innerHTML =
     logged && !s && events.length
