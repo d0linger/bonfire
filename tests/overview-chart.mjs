@@ -39,6 +39,10 @@ await call("online?event=" + ledger.ID, {
 await call("online?event=" + fair.ID, {
   Ops: [op("income", day("06-20"), { Amount: 4000, Method: "Bar" }), op("expense", day("06-20"), { Amount: 1000, Method: "Bar" })],
 });
+// A second event whose result has a longer amount: its bar starts where the
+// fair's does.
+const dinner = await call("events", { Year: year.ID, Name: "Chart dinner " + randomUUID().slice(0, 6), Starts: day("09-12"), Ends: day("09-12") });
+await call("online?event=" + dinner.ID, { Ops: [op("income", day("09-12"), { Amount: 1234567, Method: "Bar" })] });
 // A second fiscal year whose cashbook has no bookings of its own: its
 // overview lists the event results alone, loaded after the page.
 let quietYear = 0;
@@ -78,6 +82,17 @@ async function check(page, where) {
   assert.equal(cells.reduce((n, c) => n + money(c[0]), 0), 15000, where);
   const event = chart.locator(".trend-events li").filter({ hasText: fair.Name });
   assert.match(await event.innerText(), where.startsWith("390") ? /50,00/ : /30,00/);
+  // Every event's bar starts on the same zero line, whatever its amount.
+  const bars = await chart.locator(".trend-events svg").evaluateAll((list) => list.map((svg) => {
+    const box = svg.getBoundingClientRect();
+    return [Math.round(box.left), Math.round(box.width)];
+  }));
+  assert.ok(bars.length > 1, where + ": two event results at least");
+  assert.ok(bars.every(([left, width]) => left === bars[0][0] && width === bars[0][1]), where + ": event bars of different start or width " + JSON.stringify(bars));
+  // The line under the bars shows one month, the one marked in the chart.
+  const selected = await chart.locator(".trend-months > li.selected").getAttribute("data-month");
+  assert.equal(await chart.locator(".trend-detail:not([hidden])").count(), 1, where);
+  assert.equal(await chart.locator(".trend-detail:not([hidden])").getAttribute("data-month"), selected, where);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + " is wider than the screen.");
   assert.ok(await chart.evaluate((c) => c.scrollWidth <= c.clientWidth + 1), where + ": the chart overflows its panel.");
   const report = await new AxeBuilder({ page }).include(".trend").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -99,19 +114,20 @@ async function checkQuiet(page, where) {
 try {
   const desk = await open({ viewport: { width: 1360, height: 900 }, colorScheme: "light" });
   await check(desk.page, "1360 light");
-  // A month's figures show under the pointer, and Escape hides them there.
+  // The line under the bars follows the pointer, and returns to the month
+  // clicked last when the pointer leaves the chart; nothing floats over it.
+  const line = desk.page.locator(".trend-detail:not([hidden])");
   const month = desk.page.locator(".trend-months > li").nth(5);
   await month.hover();
-  await month.locator(".trend-tip").waitFor();
-  await desk.page.keyboard.press("Escape");
-  await month.locator(".trend-tip").waitFor({ state: "hidden" });
-  // A click shows them again, the pointer still on the month.
-  await month.click();
-  await month.locator(".trend-tip").waitFor();
+  await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
+  assert.match(await line.innerText(), /Jun|Juni/);
+  assert.match(await line.innerText(), /Bookings|Buchungen/);
   await month.click();
   await desk.page.locator(".trend-months > li").nth(2).hover();
-  await month.hover();
-  await month.locator(".trend-tip").waitFor();
+  await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "2");
+  await desk.page.locator(".trend-legend").hover();
+  await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
+  assert.equal(await desk.page.locator(".trend-months > li.selected").getAttribute("data-month"), "5");
   // A reporting period narrows the chart to its months and leaves out the events.
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
   await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);
@@ -129,14 +145,14 @@ try {
 
   const phone = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
   await check(phone.page, "390 dark");
-  // Without a pointer that hovers, a tap shows a month's figures and a
-  // second tap hides them again.
+  // Without a pointer that hovers, a tap shows a month's figures in the line
+  // under the bars, and they stay there.
   assert.equal(await phone.page.evaluate(() => matchMedia("(hover: hover)").matches), false);
   const tapped = phone.page.locator(".trend-months > li").nth(5);
   await tapped.tap();
-  await tapped.locator(".trend-tip").waitFor();
+  await phone.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   await tapped.tap();
-  await tapped.locator(".trend-tip").waitFor({ state: "hidden" });
+  assert.equal(await phone.page.locator(".trend-detail:not([hidden])").getAttribute("data-month"), "5");
   await checkQuiet(phone.page, "390 dark, no cashbook bookings");
   await phone.context.close();
   assert.deepEqual(errors, []);

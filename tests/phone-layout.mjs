@@ -57,7 +57,7 @@ function overlaps() {
   const lines = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
-    if (!node.textContent.trim() || !el.checkVisibility?.() || el.closest(".visually-hidden, [hidden], .trend-tip")) continue;
+    if (!node.textContent.trim() || !el.checkVisibility?.() || el.closest(".visually-hidden, [hidden]")) continue;
     // A text cut off with an ellipsis, or scrolled out of its box, is drawn
     // only inside that box.
     let clip = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };

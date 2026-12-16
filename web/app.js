@@ -5066,11 +5066,13 @@ function documentFields(kind) {
         ? values.sponsorship
         : options[0][0];
     const cash = cashPayments(list, chosen);
-    // A sponsorship received in cash opens on its receipt, a newly chosen one
-    // on the way its money comes; a method chosen here stays for that claim.
+    // A sponsorship that says how its money comes opens on that: on its
+    // receipt when received in cash, on the transfer invoice when a transfer
+    // follows. One that says nothing keeps the way chosen here.
     if (values.methodFor !== chosen) {
       values.methodFor = chosen;
-      values.method = byID.get(chosen)?.Data.Fields?.settlement === "cash" && cash.length ? "cash" : "transfer";
+      const settlement = byID.get(chosen)?.Data.Fields?.settlement;
+      if (settlement === "cash" || settlement === "transfer") values.method = settlement;
     }
     const paidIn =
         values.method === "cash"
@@ -11082,27 +11084,27 @@ document.addEventListener("click", (event) => {
   place.scrollIntoView({ block: "start" });
 });
 
-// On a touch screen, where nothing hovers, a tap on a month of the overview
-// chart shows its figures and a second tap, or a tap elsewhere, hides them.
+// The overview chart's line under the bars shows the month under the pointer;
+// a click or a tap keeps a month there, and leaving the chart returns to it.
+function showMonth(chart, index) {
+  for (const month of chart.querySelectorAll(":scope > li")) month.classList.toggle("selected", month.dataset.month === String(index));
+  for (const line of chart.parentElement.querySelectorAll(".trend-detail")) line.hidden = line.dataset.month !== String(index);
+}
 document.addEventListener("click", (event) => {
   const month = event.target.closest?.(".trend-months > li");
-  for (const open of document.querySelectorAll(".trend-months > li.active")) if (open !== month) open.classList.remove("active");
-  month?.classList.toggle("active");
-  // A click shows the figures again after Escape hid them.
-  if (month?.classList.contains("active")) month.classList.remove("tip-dismissed");
-});
-// Escape hides the figures shown, also those under the pointer, until the
-// pointer leaves that month.
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  for (const shown of document.querySelectorAll(".trend-months > li.active, .trend-months > li:hover")) {
-    shown.classList.remove("active");
-    shown.classList.add("tip-dismissed");
-  }
+  if (!month) return;
+  month.parentElement.dataset.pinned = month.dataset.month;
+  month.parentElement.classList.add("pinned");
+  showMonth(month.parentElement, month.dataset.month);
 });
 document.addEventListener("pointerover", (event) => {
+  if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
   const month = event.target.closest?.(".trend-months > li");
-  for (const dismissed of document.querySelectorAll(".trend-months > li.tip-dismissed")) if (dismissed !== month) dismissed.classList.remove("tip-dismissed");
+  if (month) showMonth(month.parentElement, month.dataset.month);
+});
+document.addEventListener("pointerout", (event) => {
+  const chart = event.target.closest?.(".trend-months");
+  if (chart && !chart.contains(event.relatedTarget)) showMonth(chart, chart.dataset.pinned);
 });
 
 document.querySelector("#menu-toggle").addEventListener("click", () => {
