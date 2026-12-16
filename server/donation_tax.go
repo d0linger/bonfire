@@ -688,12 +688,15 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 		return out
 	}
 	before, after := index(approved), index(current)
+	// Only the donations the run holds are compared, so only their donors,
+	// then and now, are read: one added since does not concern this file.
 	contacts := []string{}
-	for _, m := range []map[[2]string]state{before, after} {
-		for _, v := range m {
-			if v.Kontakt != "" {
-				contacts = append(contacts, v.Kontakt)
-			}
+	for key, was := range before {
+		if was.Kontakt != "" {
+			contacts = append(contacts, was.Kontakt)
+		}
+		if now := after[key]; now.Kontakt != "" {
+			contacts = append(contacts, now.Kontakt)
 		}
 	}
 	// Each contact's last successor through the merges; a chain that comes

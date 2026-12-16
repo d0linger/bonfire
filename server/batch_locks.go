@@ -33,9 +33,6 @@ func lockBatchResources(ctx context.Context, tx pgx.Tx, ops []op) error {
 	return err
 }
 
-// donationPeriodSQL is donationPeriod for a stored entry e.
-const donationPeriodSQL = `coalesce(nullif(btrim(e.data->'Fields'->>'reporting'),''),split_part(e.data->>'Date','-',1))`
-
 // lockBatchPeriods takes, after the event rows and before any contact lock,
 // the reporting-period lock (lockDonationPeriod) of every donation a request
 // may change: a donation it saves, in its new and its stored period, the
@@ -74,8 +71,8 @@ func lockBatchPeriods(ctx context.Context, tx pgx.Tx, event string, ops []op, cl
 			SELECT unnest($1::text[]) AS p
 			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e JOIN jsonb_to_recordset($2::jsonb) x("Event" text,"ID" text)
 				ON e.event::text=x."Event" AND e.id=x."ID" WHERE e.kind='donation'
-			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e WHERE $3 AND e.event=$4::uuid AND e.kind='donation') AS periods
-		ORDER BY id) AS resources`, periods, places, closing, event)
+			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e WHERE $4 AND e.event=$5::uuid AND e.kind='donation') AS periods
+		ORDER BY id) AS resources`, periods, places, trimWhitespace, closing, event)
 	return err
 }
 

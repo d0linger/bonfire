@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,45 +88,6 @@ type excludedDetail struct {
 	Vorgang, ArbeitsbereichID, Datum, Bezeichnung, Geschaeftsjahr string
 	Revision                                                      int64
 	Kassenbuch, Abgeschlossen, OhneKontakt                        bool
-}
-
-func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte, revisions map[[2]string]int64) ([]excludedDetail, error) {
-	var snapshot struct{ Ausgeschlossen []excludedDonation }
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		return nil, err
-	}
-	// One query for all of them. A donation corrected since the snapshot is
-	// left out here: what is shown and the revision an assignment is made for
-	// describe the one state the snapshot saw, and loading the review again
-	// shows the correction.
-	type wanted struct {
-		ArbeitsbereichID, Vorgang string
-		Revision                  int64
-	}
-	pairs := []wanted{}
-	for _, x := range snapshot.Ausgeschlossen {
-		// An anonymous donation is named by its identifier and reason alone.
-		if idPattern.MatchString(x.ArbeitsbereichID) && x.Grund != "Anonym" {
-			pairs = append(pairs, wanted{x.ArbeitsbereichID, x.Vorgang, revisions[[2]string{x.ArbeitsbereichID, x.Vorgang}]})
-		}
-	}
-	rows, err := tx.Query(ctx, `SELECT x."Vorgang",x."ArbeitsbereichID",coalesce(e.data->>'Date',''),coalesce(e.data->>'Label',''),coalesce(y.name,''),
- e.revision,w.general_ledger,w.closed,btrim(`+donationContact+`)=''
- FROM jsonb_to_recordset($1::jsonb) x("ArbeitsbereichID" text,"Vorgang" text,"Revision" bigint)
- JOIN entries e ON e.event::text=x."ArbeitsbereichID" AND e.id=x."Vorgang" AND e.kind='donation' AND e.revision=x."Revision"
- JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year ORDER BY e.data->>'Date',e.id`, pairs)
-	if err != nil {
-		return nil, err
-	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (excludedDetail, error) {
-		var v excludedDetail
-		err := row.Scan(&v.Vorgang, &v.ArbeitsbereichID, &v.Datum, &v.Bezeichnung, &v.Geschaeftsjahr, &v.Revision, &v.Kassenbuch, &v.Abgeschlossen, &v.OhneKontakt)
-		return v, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return append([]excludedDetail{}, out...), nil
 }
 
 // donorLinkKey names the one assignment of a donor to a donation kept in a
@@ -224,17 +187,23 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 	return donationSnapshotRead(ctx, tx, event, period, legacy, nil)
 }
 
-// donationSnapshotRead builds the snapshot; with revisions given, it also
-// notes the revision each excluded donation had in it, keyed by workspace and
-// donation, so what is shown beside the snapshot names the same state.
-func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, revisions map[[2]string]int64) ([]byte, string, error) {
+// donationPeriodSQL is donationPeriod for a stored donation e, with $3 the
+// characters trimmed (trimWhitespace).
+const donationPeriodSQL = `coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))`
+
+// donationSnapshotRead builds the snapshot; with details given, it also
+// lists where each excluded donation stands, read in the same query, so what
+// is shown beside the snapshot describes the state the snapshot saw. An
+// anonymous donation is named by its identifier and reason alone.
+func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, details *[]excludedDetail) ([]byte, string, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
  coalesce(e.data->>'Status',''),`+donationContact+`,w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
- coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
- FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=`+donationContact+`
+ coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk',''),
+ coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed
+ FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year LEFT JOIN directory c ON c.id=`+donationContact+`
  WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
- AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
+ AND `+donationPeriodSQL+`=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
 	if err != nil {
 		return nil, "", err
 	}
@@ -242,9 +211,10 @@ func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, 
 	for rows.Next() {
 		var line donationLine
 		var status string
+		var detail excludedDetail
 		p := &line.Person
 		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich, &line.ArbeitsbereichID,
-			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK); err != nil {
+			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK, &detail.Bezeichnung, &detail.Geschaeftsjahr, &detail.Kassenbuch, &detail.Abgeschlossen); err != nil {
 			return nil, "", err
 		}
 		reason := ""
@@ -261,8 +231,10 @@ func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, 
 			if reason == incompleteDonor {
 				x.Kontakt = line.Kontakt
 			}
-			if revisions != nil {
-				revisions[[2]string{line.ArbeitsbereichID, line.Vorgang}] = line.Revision
+			if details != nil && reason != "Anonym" {
+				detail.Vorgang, detail.ArbeitsbereichID, detail.Datum, detail.Revision = line.Vorgang, line.ArbeitsbereichID, line.Datum, line.Revision
+				detail.OhneKontakt = strings.TrimSpace(line.Kontakt) == ""
+				*details = append(*details, detail)
 			}
 			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, x)
 			continue
@@ -272,6 +244,11 @@ func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, 
 	}
 	if err = rows.Err(); err != nil {
 		return nil, "", err
+	}
+	if details != nil {
+		slices.SortFunc(*details, func(a, b excludedDetail) int {
+			return cmp.Or(cmp.Compare(a.Datum, b.Datum), cmp.Compare(a.Vorgang, b.Vorgang), cmp.Compare(a.ArbeitsbereichID, b.ArbeitsbereichID))
+		})
 	}
 	var shown any = snapshot
 	if legacy {
@@ -370,16 +347,12 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return pgx.CollectRows(rows, pgx.RowToMap)
 	}
 	if q.Action == "Vorschau" {
-		revisions := map[[2]string]int64{}
-		raw, digest, err := donationSnapshotRead(ctx, tx, d.Event, q.Period, false, revisions)
+		details := []excludedDetail{}
+		raw, digest, err := donationSnapshotRead(ctx, tx, d.Event, q.Period, false, &details)
 		if err != nil {
 			return nil, err
 		}
 		if err = audit(ctx, tx, d.Event, d.User, "Spendenprüfliste eingesehen", d.ID); err != nil {
-			return nil, err
-		}
-		details, err := excludedDetails(ctx, tx, raw, revisions)
-		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"daten": json.RawMessage(raw), "sha256": digest, "details": details}, tx.Commit(ctx)

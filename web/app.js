@@ -4352,6 +4352,12 @@ const when = (text) => {
   return Number.isNaN(time.getTime()) ? String(text || "") : time.toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" });
 };
 const donorRequest = (body) => api("donation-reports", body, bearer());
+// A loaded donation review read again, such as after a donor assignment whose
+// answer was lost; one that cannot be read stays as it was.
+const reloadDonorReview = async () => {
+  if (donorReview?.period)
+    donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => donorReview.preview);
+};
 function donationPanel() {
   if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess)
     return panel(
@@ -8350,11 +8356,9 @@ async function action(fn, waitIfBusy = false) {
     if (entryDialog.open) {
       const alert = entryDialog.querySelector(".entry-error");
       alert.textContent = message;
-      if (
-        entryDialog.querySelector("#record") &&
-        s &&
-        unconfirmedWrites.has(s.event.ID)
-      )
+      // Any entry dialog whose save went unconfirmed offers to read the
+      // server records again, which also lifts the guard against a resend.
+      if (entryDialog.open && s && unconfirmedWrites.has(s.event.ID))
         alert.insertAdjacentHTML(
           "beforeend",
           button("sync", "Refresh entries", true),
@@ -10931,6 +10935,7 @@ document.addEventListener("click", (e) => {
         }
         await sync();
         if (uncertain) {
+          await reloadDonorReview();
           show();
           closeEditor();
           notice.textContent =

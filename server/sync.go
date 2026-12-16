@@ -777,7 +777,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if d.IncidentState == "returning" && (q.Resolve != "" || q.Action != "" && q.Action != "Ende") {
 		return nil, problem{403, "A returning device may only reconcile its data and confirm the end of entry."}
 	}
-	if err = lockBatchPeriods(ctx, tx, d.Event, q.Ops, q.Action == "Abschluss", q.Resolve); err != nil {
+	if err = lockBatchPeriods(ctx, tx, d.Event, q.Ops, q.Action == "Abschluss" || q.Action == closeYear, q.Resolve); err != nil {
 		return nil, err
 	}
 	if err = lockBatchResources(ctx, tx, q.Ops); err != nil {
@@ -864,6 +864,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			}
 			if err = validate(o, d.Accounts); err != nil {
 				return nil, err
+			}
+			// The one who takes an assignment of a donor over needs the access
+			// it was made with.
+			if o.Kind == "donor-link" && !d.Donor {
+				return nil, problem{403, "Unlock the reporting data to assign a donor."}
 			}
 			outcome, err := inspect(ctx, tx, origin, o)
 			if err != nil {
