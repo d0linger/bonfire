@@ -58,14 +58,20 @@ END
 $$;
 
 -- Which contact one was merged into is set by a completed merge alone, which
--- the server records in the audit log (since merges end on the server). A
--- value an ordinary contact save stored before the server kept the field is
--- removed, so a file for the tax office follows completed merges only.
+-- the server records in the audit log (since merges end on the server), and
+-- writes in the same transaction. A link is kept only while it is still the
+-- one that merge wrote: the contact has a recorded merge and no contact save
+-- reached it after its last one, such as a restore that could have replaced
+-- the link before the server kept the field. Any other is removed, so a file
+-- for the tax office follows completed merges only; a donation whose donor it
+-- no longer joins asks for a correction run.
 DO $$
 BEGIN
     PERFORM set_config('bonfire.actor','service/operator',true);
     UPDATE directory d SET revision=revision+1,data=jsonb_set(data,'{Fields}',(data->'Fields')-'mergedInto')
     WHERE d.data->'Fields' ? 'mergedInto'
-      AND NOT EXISTS(SELECT FROM audit a WHERE a.action='Kontakt zusammengeführt' AND a.subject=d.id);
+      AND NOT EXISTS(SELECT FROM (SELECT max(a.at) AS merged FROM audit a WHERE a.action='Kontakt zusammengeführt' AND a.subject=d.id) m
+          WHERE m.merged IS NOT NULL
+            AND NOT EXISTS(SELECT FROM operations o WHERE o.kind='contact' AND o.target=d.id AND o.recorded_at>=m.merged));
 END
 $$;
