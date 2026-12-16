@@ -4327,7 +4327,7 @@ function openDonorLink(b) {
       const date = year && day > year.Ends ? year.Ends : year && day < year.Starts ? year.Starts : day;
       const label = [...("Donor of " + (info.Bezeichnung || id))].slice(0, 200).join("");
       const target = current?.ID || (await countID("donor-link", space, id));
-      await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space, text: info.Bezeichnung } },
+      await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space, revision: b.dataset.donorRevision, text: info.Bezeichnung } },
         target, current?.Revision || 0);
       closeEditor();
       donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period });
@@ -4388,9 +4388,9 @@ function donationPanel() {
     return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
   };
   // A donor assigned here can be changed here, also once the donation is reportable.
-  const assignButton = (id, space, day, text) =>
-    '<div class="entry-actions"><button class="secondary" data-donor-link="' + esc(id) + '" data-donor-space="' + esc(space) + '" data-donor-date="' + esc(day || "") +
-    '" data-donor-text="' + esc(text || "") + '">' + (donorLinkOf(space, id) ? "Change donor" : "Assign donor") + "</button></div>";
+  const assignButton = (id, space, revision, day, text) =>
+    '<div class="entry-actions"><button class="secondary" data-donor-link="' + esc(id) + '" data-donor-space="' + esc(space) + '" data-donor-revision="' + esc(String(revision)) +
+    '" data-donor-date="' + esc(day || "") + '" data-donor-text="' + esc(text || "") + '">' + (donorLinkOf(space, id) ? "Change donor" : "Assign donor") + "</button></div>";
   const changeable = (id, space) => s.event.General && !s.event.Closed && keepsBooks(s.role) && !!donorLinkOf(space, id);
   const assigned = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => changeable(Vorgang, ArbeitsbereichID));
   content +=
@@ -4400,10 +4400,10 @@ function donationPanel() {
     (data.Spenden.length
       ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th>' + (assigned ? '<th aria-label="Actions"></th>' : "") + "</tr></thead><tbody>" +
         data.Spenden.map(
-          ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person }) =>
+          ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person, Revision }) =>
             "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
             own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td>" +
-            (assigned ? "<td>" + (changeable(Vorgang, ArbeitsbereichID) ? assignButton(Vorgang, ArbeitsbereichID, Datum, donorLinkOf(ArbeitsbereichID, Vorgang).Data.Fields?.text) : "") + "</td>" : "") +
+            (assigned ? "<td>" + (changeable(Vorgang, ArbeitsbereichID) ? assignButton(Vorgang, ArbeitsbereichID, Revision, Datum, donorLinkOf(ArbeitsbereichID, Vorgang).Data.Fields?.text) : "") + "</td>" : "") +
             "</tr>",
         ).join("") +
         "</tbody></table></div>"
@@ -4425,7 +4425,7 @@ function donationPanel() {
             (r && editableKinds().includes(r.Kind)
               ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
               : other?.Abgeschlossen && s.event.General && !s.event.Closed && keepsBooks(s.role)
-                ? assignButton(Vorgang, ArbeitsbereichID, other.Datum, other.Bezeichnung)
+                ? assignButton(Vorgang, ArbeitsbereichID, other.Revision, other.Datum, other.Bezeichnung)
                 : "") +
             "</td></tr>"
           );

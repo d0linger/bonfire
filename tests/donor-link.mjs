@@ -53,7 +53,7 @@ await send(fair.ID, [op("donation", named, { Label: "Gift by Erna " + tag, Amoun
 // The key is hashed as the page and the server hash it, so a long donation ID fits.
 const key = (space, id) => "donor-link:" + createHash("sha256").update(space + "|" + id).digest("hex").slice(0, 32);
 const link = (id, space, Contact, Base = 0, Note = "Donor named on the slip") =>
-  op("donor-link", key(space, id), { Label: "Donor of " + id, Contact, Reference: id, Note, Fields: { workspace: space } }, Base);
+  op("donor-link", key(space, id), { Label: "Donor of " + id, Contact, Reference: id, Note, Fields: { workspace: space, revision: "1" } }, Base);
 await send(ledger.ID, [link(named, fair.ID, person)], 403, { "X-Bonfire-Event": ledger.ID });
 await send(other.ID, [link(named, fair.ID, person)], 422);
 await send(ledger.ID, [link(elsewhere, other.ID, person)], 422);
@@ -61,6 +61,8 @@ await send(ledger.ID, [link(named, fair.ID, person, 0, "")], 422);
 // A contact the directory does not hold is refused by the booking check itself.
 await send(ledger.ID, [link(named, fair.ID, randomUUID())], 409);
 await send(ledger.ID, [{ ...link(named, fair.ID, person), Target: key(fair.ID, bare) }], 422);
+// An assignment names the revision of the donation it was made for.
+await send(ledger.ID, [{ ...link(named, fair.ID, person), Data: { ...link(named, fair.ID, person).Data, Fields: { workspace: fair.ID, revision: "2" } } }], 409);
 // Assigned, the donation is reportable for that donor; its booking is unchanged.
 await send(ledger.ID, [link(named, fair.ID, person)]);
 preview = await review();

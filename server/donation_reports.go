@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,6 +84,7 @@ type legacySnapshot struct {
 // digest, which stays the same.
 type excludedDetail struct {
 	Vorgang, ArbeitsbereichID, Datum, Bezeichnung, Geschaeftsjahr string
+	Revision                                                      int64
 	Kassenbuch, Abgeschlossen, OhneKontakt                        bool
 }
 
@@ -97,11 +99,11 @@ func excludedDetails(ctx context.Context, tx pgx.Tx, raw []byte) ([]excludedDeta
 			continue
 		}
 		v := excludedDetail{Vorgang: x.Vorgang, ArbeitsbereichID: x.ArbeitsbereichID}
-		err := tx.QueryRow(ctx, `SELECT coalesce(e.data->>'Date',''),coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed,
+		err := tx.QueryRow(ctx, `SELECT coalesce(e.data->>'Date',''),coalesce(e.data->>'Label',''),coalesce(y.name,''),e.revision,w.general_ledger,w.closed,
  btrim(`+donationContact+`)=''
  FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year
  WHERE e.event=$1::uuid AND e.id=$2 AND e.kind='donation'`, x.ArbeitsbereichID, x.Vorgang).
-			Scan(&v.Datum, &v.Bezeichnung, &v.Geschaeftsjahr, &v.Kassenbuch, &v.Abgeschlossen, &v.OhneKontakt)
+			Scan(&v.Datum, &v.Bezeichnung, &v.Geschaeftsjahr, &v.Revision, &v.Kassenbuch, &v.Abgeschlossen, &v.OhneKontakt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -121,10 +123,13 @@ func donorLinkKey(workspace, donation string) string {
 
 // donationContact is the contact a donation names for its report: while its
 // own workspace is closed, the donor assigned to it from a general cashbook,
-// or else its own. A workspace reopened is corrected in its own bookings. It
-// reads a donation e of the workspace w.
+// or else its own. The assignment holds for the revision of the donation it
+// was made for: a workspace reopened is corrected in its own bookings, and
+// that correction stands when it is closed again. It reads a donation e of
+// the workspace w.
 const donationContact = `coalesce(nullif(btrim((SELECT l.data->>'Contact' FROM entries l JOIN events g ON g.id=l.event AND g.general_ledger
- WHERE w.closed AND l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text ORDER BY l.event LIMIT 1)),''),e.data->>'Contact','')`
+ WHERE w.closed AND l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
+ AND l.data->'Fields'->>'revision'=e.revision::text ORDER BY l.event LIMIT 1)),''),e.data->>'Contact','')`
 
 // checkDonorLink admits the assignment of a donor to a donation of a closed
 // workspace: in an open general cashbook, with donor access, to a donation and
@@ -140,8 +145,9 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 		return fail("Select the donation and the donor, and give a reason.")
 	}
 	var general, closed bool
-	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed FROM entries e JOIN events w ON w.id=e.event
- WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation'`, d.Event, space, o.Data.Reference).Scan(&general, &closed)
+	var revision int64
+	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
+ WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation'`, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem{409, "This donation is no longer available."}
 	}
@@ -153,6 +159,9 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	}
 	if !closed {
 		return fail("Correct the donation in its own workspace, which is open.")
+	}
+	if o.Data.Fields["revision"] != strconv.FormatInt(revision, 10) {
+		return problem{409, "The donation has changed since the review was loaded. Load the review again."}
 	}
 	var known bool
 	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Data.Contact).Scan(&known); err != nil {
