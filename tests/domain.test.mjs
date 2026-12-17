@@ -13,11 +13,13 @@ import {
   summary,
   monthCount, monthlySummary,
   journalMatches,
+  offeredPresets,
   openBills,
   renewedSponsors,
   yearFigures,
+  eur,
 } from "../web/domain.js";
-import { overview, trendEvents, walletTable } from "../web/workplace.js";
+import { overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -449,6 +451,55 @@ test("an incoming invoice counts in no total until an expense pays it", () => {
   assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
 });
 
+test("the overview's next steps count what waits and lead to it", () => {
+  const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2043-01-01", Ends: "2043-12-31" };
+  const row = (ID, Kind, Date, Data = {}) => ({ ID, Kind, Data: { Date, Label: ID, ...Data } });
+  const rows = [
+    row("late", "bill", "2043-02-01", { Amount: 48000, Fields: { due: "2043-03-01" } }),
+    row("soon", "bill", "2043-02-01", { Amount: 12000, Fields: { due: "2043-04-15" } }),
+    row("banner", "sponsorship", "2043-03-01", { Amount: 50000, Fields: { settlement: "transfer", due: "2043-03-20" } }),
+    row("fuel", "expense", "2043-03-05", { Amount: 4500 }),
+    row("hose", "expense", "2043-03-06", { Amount: 9900 }),
+    row("slip", "attachment", "2043-03-06", { Reference: "hose", FileAvailable: true }),
+    row("dues", "income", "2043-03-07", { Amount: 20000 }),
+  ];
+  const fair = { ID: "f", Name: "Fair", General: false }, ball = { ID: "b", Name: "Ball", General: false, Closed: true };
+  const shown = (extra = {}, e = ledger, list = rows, role = "Admin", period = "") =>
+    overview(e, list, 0, 0, true, false, role, period, true, false, { remindDay: "2043-03-31", events: [ledger, fair, ball], ...extra });
+  const filters = (html) => [...html.matchAll(/data-page="Journal" data-filters="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"')));
+  const html = shown();
+  // Income and expenses each have a tile of their own beside the balance and the result.
+  assert.deepEqual([...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span><strong>(.*?)<\/strong>/g)].map((m) => [m[1], m[2]]).slice(1, 3),
+    [["Income", eur(20000)], ["Expenses", eur(14400)]]);
+  assert.match(html, /<div class="kpis four">/);
+  // Each list of open cases has a step with its number, sum and late ones, leading to the list.
+  assert.match(html, /<section id="bills" class="overdue"/);
+  assert.ok(html.includes('<a class="task" href="#bills">') && html.includes("2 open · " + eur(60000) + " · 1 overdue"));
+  assert.match(html, /<section id="transfers" class="overdue"/);
+  assert.ok(html.includes('<a class="task" href="#transfers">') && html.includes("1 open · " + eur(50000) + " · 1 overdue"));
+  assert.doesNotMatch(html, /href="#overdue"/);
+  // The expense with a receipt is not counted; the step opens the cashbook on the others.
+  assert.ok(html.includes("<strong>Expenses without a document</strong><small>1 booking · " + eur(4500) + "</small>"));
+  assert.deepEqual(filters(html).filter((f) => f.kind), [{ kind: "expense", document: "missing" }]);
+  assert.equal(rows.filter((r) => journalMatches(r, { kind: "expense", document: "missing" }, documentedBookings(rows))).length, 1);
+  // Without the right to issue originals no case is listed, and a closed cashbook asks for no receipts.
+  assert.doesNotMatch(shown({ remindDay: "" }), /class="task" href="#|Expenses without a document/);
+  assert.doesNotMatch(shown({}, { ...ledger, Closed: true }), /Expenses without a document/);
+  // The events still open are named; none open, or none at all, says so.
+  assert.match(html, /<strong>Events<\/strong><small>1 open · .Fair.<\/small>/);
+  assert.match(shown({ events: [ledger, ball] }), /<strong>Events<\/strong><small>All events closed<\/small>/);
+  assert.match(shown({ events: [ledger] }), /<strong>Events<\/strong><small>Open events in this fiscal year<\/small>/);
+  // A month with bookings leads to them, in the line under the bars and in
+  // the table; a month without bookings leads nowhere.
+  const march = { from: "2043-03-01", until: "2043-03-31" };
+  assert.deepEqual(filters(html).filter((f) => f.from), [march, march]);
+  assert.match(html, /<button type="button" class="text-button" tabindex="-1" data-page="Journal" data-filters="[^"]*">Show bookings<\/button><\/div>/);
+  assert.match(html, /<tr><th scope="row"><button type="button" class="text-button" data-page="Journal" data-filters="[^"]*"><span>Mar<\/span> 2043 <span class="visually-hidden">Show bookings<\/span><\/button><\/th>/);
+  // With a reporting period the month is cut to the period's days.
+  const within = [...rows, row("week", "period", "2043-03-04", { To: "2043-03-06" })];
+  assert.deepEqual(filters(shown({}, ledger, within, "Admin", "week")).filter((f) => f.from), [{ from: "2043-03-04", until: "2043-03-06" }, { from: "2043-03-04", until: "2043-03-06" }]);
+});
+
 test("a receipt whose file has not arrived documents no booking yet", () => {
   const rows = [
     { ID: "a1", Kind: "attachment", Data: { Reference: "b1", FileAvailable: true } },
@@ -491,4 +542,57 @@ test("an issued original suggests an email only while its recorded recipient mat
   // Recorded without an address, and still without one, it matches.
   const bare = { Data: { Label: "Muster GmbH", Fields: { email: "office@example.invalid" } } };
   assert.equal(mailRecipient({ archivedRecipient: "Muster GmbH", address: "" }, bare).address, "office@example.invalid");
+});
+
+test("the top bar's mark is the icon the navigation shows for the page", () => {
+  // A page of the navigation, a tab of a section, an administration page with
+  // its own entry, one without, and the pages the navigation does not list.
+  assert.deepEqual(
+    ["Übersicht", "Journal", "Zahlungen", "Vorlagen", "Benutzer", "Geschäftsjahre", "Konto und Sicherheit", "Anmeldung"].map(pageIcon),
+    ["LayoutDashboard", "BookOpen", "CalendarDays", "Files", "Users", "Settings2", "Settings2", "Landmark"],
+  );
+  // Every administration page with an entry of its own is named beside the
+  // mark, not by its section a second time.
+  for (const page of ["Wallet list", "Feuerwehrkonten", "Backup", "Benutzer", "Audit-Log", "Systemstatus", "Erscheinungsbild"])
+    assert.notEqual(titleOf(page), "Administration", page);
+});
+
+test("a quick filter is offered while the list has an entry for it, or while it is set", () => {
+  const row = (ID, Kind, Data = {}) => ({ ID, Kind, Data: { Date: "2031-04-10", Amount: 1000, ...Data } });
+  const presets = [
+    ["This month", { from: "2031-04-01", until: "2031-04-30" }],
+    ["Expenses without a document", { kind: "expense", document: "missing" }],
+    ["Incoming invoices", { kind: "bill" }],
+    ["Donations", { kind: "donation" }],
+  ];
+  // The kinds the online cashbook lists: bookings, and receipts and papers as entries of their own.
+  const kinds = recordKinds("Journal", true);
+  assert.ok(["income", "expense", "bill", "donation", "attachment", "paper"].every((kind) => kinds.includes(kind)));
+  const offered = (rows, filters = {}, held = kinds) => offeredPresets(presets, rows, held, filters).map(([name]) => name);
+  // The test is the list's own: with no other filter in force, a filter is offered exactly when the list it opens is not empty.
+  const listed = (rows, filters) => rows.filter((r) => kinds.includes(r.Kind) && journalMatches(r, filters, documentedBookings(rows))).length;
+  // An income-only list of another month has nothing for any of them.
+  assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })]), []);
+  // A booking of the month; the expense has its receipt, so none is without a document.
+  const receipt = row("r", "attachment", { Reference: "b", File: "x" });
+  assert.deepEqual(offered([row("a", "income"), row("b", "expense", { Date: "2031-02-01" }), receipt]), ["This month"]);
+  // A receipt of the month is an entry the cashbook lists under these dates,
+  // as it does when they are set in the filter box; it is no expense without
+  // a document, since only money bookings carry one.
+  const receiptOnly = [row("b", "expense", { Date: "2031-02-01" }), receipt];
+  assert.deepEqual(offered(receiptOnly), ["This month"]);
+  assert.deepEqual(presets.map(([, preset]) => listed(receiptOnly, preset)), [1, 0, 0, 0]);
+  // The same receipt in another month brings none.
+  assert.deepEqual(offered([row("b", "expense", { Date: "2031-02-01" }), row("r", "attachment", { Reference: "b", File: "x", Date: "2031-02-02" })]), []);
+  // An expense without one, an invoice and a donation each bring their filter.
+  const mixed = [row("b", "expense", { Date: "2031-02-01" }), row("c", "bill", { Date: "2031-02-02" }), row("d", "donation", { Date: "2031-02-03" })];
+  assert.deepEqual(offered(mixed), ["Expenses without a document", "Incoming invoices", "Donations"]);
+  // A kind the list does not hold brings none.
+  assert.deepEqual(offered(mixed, {}, ["income", "expense"]), ["Expenses without a document"]);
+  // Other filters in force hide none: the choice reads the whole list and
+  // stays as it is while the list is narrowed.
+  assert.deepEqual(offered(mixed, { category: "Fest", from: "2031-05-01" }), ["Expenses without a document", "Incoming invoices", "Donations"]);
+  // One that is set stays, with or without an entry, so that it can be taken back.
+  assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "bill" }), ["Incoming invoices"]);
+  assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "expense" }), []);
 });

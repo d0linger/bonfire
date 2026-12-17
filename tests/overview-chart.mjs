@@ -76,7 +76,7 @@ async function check(page, where) {
   // The Income tile, by its own label: the result tile's note also says "Income".
   const tile = page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Income$/ }) });
   const income = await tile.locator("strong").innerText();
-  const expenses = await tile.locator("small").innerText();
+  const expenses = await page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Expenses$/ }) }).locator("strong").innerText();
   assert.equal(cells.reduce((n, c) => n + money(c[0]), 0), money(income), where + ": income");
   assert.equal(cells.reduce((n, c) => n + money(c[1]), 0), money(expenses), where + ": expenses");
   assert.equal(cells.reduce((n, c) => n + money(c[0]), 0), 15000, where);
@@ -122,24 +122,42 @@ try {
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   assert.match(await line.innerText(), /Jun|Juni/);
   assert.match(await line.innerText(), /Bookings|Buchungen/);
+  // June has no bookings, so its line leads nowhere.
+  assert.equal(await line.locator("button").count(), 0);
   await month.click();
   await desk.page.locator(".trend-months > li").nth(2).hover();
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "2");
   await desk.page.locator(".trend-legend").hover();
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   assert.equal(await desk.page.locator(".trend-months > li.selected").getAttribute("data-month"), "5");
+  // The Events step counts the open events and names them while they are few.
+  const eventsStep = desk.page.locator('.task[data-page="Veranstaltungsliste"] small');
+  assert.match(await eventsStep.innerText(), /^2 open · /);
+  const late = await call("events", { Year: year.ID, Name: "Chart late " + randomUUID().slice(0, 6), Starts: day("10-03"), Ends: day("10-03") });
   // A reporting period narrows the chart to its months and leaves out the events.
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
   await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);
   assert.equal(await desk.page.locator(".trend-events").count(), 0);
+  // The step still learns of the event recorded since: the page asks for the
+  // events each time it is drawn, with or without the chart's event results.
+  await eventsStep.filter({ hasText: "3 open" }).filter({ hasText: late.Name }).waitFor();
   // The table sits in a closed details box: its text, not its rendering.
   const cells = (await desk.page.locator(".trend table tbody tr").first().locator("td").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
   assert.equal(cells[0], "€ 50,00");
   assert.equal(cells[1], "€ 25,00");
-  // A booking in the event since shows once the chart is drawn again.
+  // A booking in the event since shows once the chart is drawn again, and the
+  // step keeps what the same answer says.
   await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");
   await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();
+  await eventsStep.filter({ hasText: "3 open" }).filter({ hasText: late.Name }).waitFor();
+  // A month with bookings leads to them: March, clicked and so kept in the
+  // line, opens the cashbook on its days, which the chips name.
+  await desk.page.locator(".trend-months > li").nth(2).click();
+  await desk.page.locator(".trend-detail:not([hidden]) button").click();
+  await desk.page.locator(".journal tbody tr").first().waitFor();
+  assert.equal(await desk.page.locator(".journal tbody tr").count(), 2);
+  assert.deepEqual(await desk.page.locator(".chips .chip").allInnerTexts(), ["From: 01/03/" + chartYear, "To: 31/03/" + chartYear]);
   await checkQuiet(desk.page, "1360 light, no cashbook bookings");
   await desk.context.close();
 

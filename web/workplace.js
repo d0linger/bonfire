@@ -36,6 +36,7 @@ import {
   ArrowLeftRight,
   Image,
   Search,
+  Paperclip,
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
@@ -56,6 +57,8 @@ import {
   cashAfterCount,
   pooledRevenue,
   openBills,
+  documentedBookings,
+  journalMatches,
 } from "./domain.js";
 
 const shapes = {
@@ -96,6 +99,7 @@ const shapes = {
   ArrowLeftRight,
   Image,
   Search,
+  Paperclip,
 };
 export function icon(name) {
   return (
@@ -224,9 +228,15 @@ export const sectionOf = (p) =>
             ? "Dokumente"
             : p;
 export const titleOf = (p) =>
-  ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
+  ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Backup: "Backup", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
     "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security"}[p] ||
     modules.find(([k]) => k === sectionOf(p))?.[1] || p);
+// The icon the navigation shows for a page, for the mark beside the page's
+// name in the top bar; the building where the navigation has none.
+export const pageIcon = (p) =>
+  consolePages.find(([key]) => key === p)?.[1] ||
+  modules.find(([key]) => key === sectionOf(p))?.[2] ||
+  (p === "Konto und Sicherheit" ? "Settings2" : "Landmark");
 export const route = (p, t, css = "secondary", ico = "") =>
   '<button type="button" class="' +
   css +
@@ -414,7 +424,7 @@ function billsPanel(rows, day) {
   if (!bills.length) return "";
   const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
   return (
-    '<section class="overdue" aria-labelledby="bills-title"><div class="panel-head"><h2 id="bills-title">Incoming invoices to pay</h2></div><ul class="overdue-list">' +
+    '<section id="bills" class="overdue" aria-labelledby="bills-title"><div class="panel-head"><h2 id="bills-title">Incoming invoices to pay</h2></div><ul class="overdue-list">' +
     bills
       .map(({ bill, open }) => {
         const due = bill.Data.Fields?.due || "";
@@ -439,7 +449,7 @@ function transfersPanel(rows, day) {
   if (!claims.length) return "";
   const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
   return (
-    '<section class="overdue" aria-labelledby="transfers-title"><div class="panel-head"><h2 id="transfers-title">Expected bank transfers</h2></div><ul class="overdue-list transfer-list">' +
+    '<section id="transfers" class="overdue" aria-labelledby="transfers-title"><div class="panel-head"><h2 id="transfers-title">Expected bank transfers</h2></div><ul class="overdue-list transfer-list">' +
     claims
       .map((c) => {
         const due = c.claim.Data.Fields?.due || "";
@@ -461,7 +471,7 @@ function overduePanel(rows, day) {
   if (!claims.length) return "";
   const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
   return (
-    '<section class="overdue" aria-labelledby="overdue-title"><div class="panel-head"><h2 id="overdue-title">Open invoices older than 30 days</h2></div>' +
+    '<section id="overdue" class="overdue" aria-labelledby="overdue-title"><div class="panel-head"><h2 id="overdue-title">Open invoices older than 30 days</h2></div>' +
     '<ul class="overdue-list">' +
     claims
       .map(
@@ -556,6 +566,20 @@ function trendPanel(rows, from, to, events) {
   const now = new Date(), current = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
   let shown = months.findIndex((m) => m.month === current && m.count);
   if (shown < 0) shown = months.findLastIndex((m) => m.count);
+  // A month with bookings leads to them: the cashbook opens on its days, cut
+  // to the range the chart covers. The line under the bars is not read out,
+  // so its button is left out of the tab order; the table carries the same.
+  const bookingsOf = (m, inside, attrs = "") => {
+    if (!m.month || !m.count) return "";
+    const last = new Date(Date.UTC(Number(m.month.slice(0, 4)), Number(m.month.slice(5, 7)), 0)).getUTCDate();
+    let start = m.month + "-01", end = m.month + "-" + String(last).padStart(2, "0");
+    if (from > start && from <= end) start = from;
+    if (to < end && to >= start) end = to;
+    return (
+      '<button type="button" class="text-button"' + attrs + ' data-page="Journal" data-filters="' +
+      esc(JSON.stringify({ from: start, until: end })) + '">' + inside + "</button>"
+    );
+  };
   let sofar = 0;
   const detail = (m, i) => {
     sofar += m.receipts - m.paid;
@@ -565,7 +589,8 @@ function trendPanel(rows, from, to, events) {
       '<div class="trend-detail" data-month="' + i + '"' + (i === shown ? "" : " hidden") + "><strong>" + monthName(m.month) +
       (m.month ? " " + m.month.slice(0, 4) : "") + "</strong><dl>" +
       row("Income", m.receipts) + row("Expenses", m.paid) + row("Net", m.receipts - m.paid, true) +
-      "<div><dt>Bookings</dt><dd>" + m.count + "</dd></div>" + row("Net so far", sofar, true) + "</dl></div>"
+      "<div><dt>Bookings</dt><dd>" + m.count + "</dd></div>" + row("Net so far", sofar, true) + "</dl>" +
+      bookingsOf(m, "Show bookings", ' tabindex="-1"') + "</div>"
     );
   };
   return (
@@ -592,7 +617,8 @@ function trendPanel(rows, from, to, events) {
       return months
         .map((m) => {
           total += m.receipts - m.paid;
-          return '<tr><th scope="row">' + monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "") + '</th><td class="num">' +
+          const name = monthName(m.month) + (m.month ? " " + m.month.slice(0, 4) : "");
+          return '<tr><th scope="row">' + (bookingsOf(m, name + ' <span class="visually-hidden">Show bookings</span>') || name) + '</th><td class="num">' +
             esc(eur(m.receipts)) + '</td><td class="num">' + esc(eur(m.paid)) + '</td><td class="num">' + esc(eur(m.receipts - m.paid)) +
             '</td><td class="num">' + m.count + '</td><td class="num">' + esc(eur(total)) + "</td></tr>";
         })
@@ -922,6 +948,60 @@ function eventCounts(rows, device, pending, conflicts, online) {
     "</div></section>"
   );
 }
+const taskBody = (ico, t, n) =>
+  icon(ico) + "<span><strong>" + t + "</strong><small>" + esc(n) + "</small></span>" + icon("ChevronRight");
+// A step of the overview: the page it opens, and the filters a booking list opens with.
+const task = (p, ico, t, n, filters) =>
+  '<button type="button" class="task" data-page="' +
+  p +
+  '"' +
+  (filters ? ' data-filters="' + esc(JSON.stringify(filters)) + '"' : "") +
+  ">" +
+  taskBody(ico, t, n) +
+  "</button>";
+// What waits in a workspace, each with its number and sum: the overview's
+// lists name every case, a step says how many there are and leads to them.
+// They read the whole workspace, like those lists.
+function waitingWork(rows, day, e, online) {
+  const waiting = (id, ico, t, list, cents, due) => {
+    if (!list.length) return "";
+    const late = due ? list.filter((item) => due(item) && due(item) < day).length : 0;
+    return (
+      '<a class="task" href="#' + id + '">' +
+      taskBody(ico, t, [list.length + " open", eur(list.reduce((n, item) => n + cents(item), 0)), ...(late ? [late + " overdue"] : [])].join(" · ")) +
+      "</a>"
+    );
+  };
+  let work =
+    waiting("overdue", "FileText", "Open invoices older than 30 days", overdueClaims(rows, day), (c) => c.outstanding) +
+    waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due) +
+    waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due);
+  // Expenses without a receipt or an issued original, counted as the booking
+  // list counts them under the same two filters.
+  const bookingPage = online && !e.General ? "Zahlungen" : "Journal";
+  if (e.Closed || !recordKinds(bookingPage, online).includes("expense")) return work;
+  const bare = { kind: "expense", document: "missing" }, documented = documentedBookings(rows);
+  const missing = rows.filter((r) => journalMatches(r, bare, documented));
+  if (missing.length)
+    work += task(
+      bookingPage,
+      "Paperclip",
+      "Expenses without a document",
+      (missing.length === 1 ? "1 booking" : missing.length + " bookings") + " · " + eur(missing.reduce((n, r) => n + (r.Data.Amount ?? 0), 0)),
+      bare,
+    );
+  return work;
+}
+// The note of the overview's Events step, which the page fills in again when
+// it has asked for the current events.
+export const eventsStepNote = '.task[data-page="Veranstaltungsliste"] small';
+// The events of the fiscal year still open, by name while they are few.
+export function openEventsNote(events) {
+  if (!events.some((item) => !item.General)) return "Open events in this fiscal year";
+  const open = events.filter((item) => !item.General && !item.Closed);
+  if (!open.length) return "All events closed";
+  return [open.length + " open", ...(open.length > 3 ? [] : open.map((item) => verbatim(item.Name)))].join(" · ");
+}
 export function overview(
   e,
   rows,
@@ -1005,21 +1085,10 @@ export function overview(
     t +
     "</span><strong>" +
     esc(v) +
-    "</strong><small>" +
-    n +
-    "</small></div>";
-  const task = (p, ico, t, n) =>
-    '<button type="button" class="task" data-page="' +
-    p +
-    '">' +
-    icon(ico) +
-    "<span><strong>" +
-    t +
-    "</strong><small>" +
-    esc(n) +
-    "</small></span>" +
-    icon("ChevronRight") +
-    "</button>";
+    "</strong>" +
+    (n ? "<small>" + n + "</small>" : "") +
+    "</div>";
+  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online) : "";
   return (
     '<div class="page-head"><div><h1>' +
     (eventMode ? named(e) : "Financial overview") +
@@ -1052,9 +1121,10 @@ export function overview(
         (sheet ? "" : eventCounts(rows, device, pending, conflicts, online))
       : "") +
     scope +
-    '<div class="kpis">' +
+    '<div class="kpis' + (sheet ? "" : " four") + '">' +
     (sheet ? "" : kpi("Book balance", balance, openingText, "featured")) +
-    kpi("Income", eur(money.receipts), "Expenses " + eur(money.paid), "") +
+    kpi("Income", eur(money.receipts), "", "") +
+    kpi("Expenses", eur(money.paid), "", "") +
     // A result is judged once income is booked or the workspace is closed:
     // costs before the first takings are no shortfall yet.
     kpi(
@@ -1099,6 +1169,7 @@ export function overview(
           : "") +
         task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts")
       : "") +
+    work +
     task(
       "Perioden",
       "ClipboardCheck",
@@ -1116,7 +1187,7 @@ export function overview(
           "Veranstaltungsliste",
           "CalendarDays",
           "Events",
-          "Open events in this fiscal year",
+          openEventsNote(events),
         )
       : task(
           device ? "Gerät & Sync" : e.Closed ? "Perioden" : "Einrichtung",
