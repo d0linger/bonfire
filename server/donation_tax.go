@@ -223,11 +223,11 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if err := assignmentRests(ctx, tx, d.Event, q.Period); err != nil {
 		return nil, err
 	}
-	sent, last, err := transmittedTotals(ctx, tx, q.Period, q.Report)
+	sent, _, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
 		return nil, err
 	}
-	if err = reportedWithoutDonor(ctx, tx, last, snapshot); err != nil {
+	if err = reportedWithoutDonor(ctx, tx, q.Period, q.Report, sent, snapshot); err != nil {
 		return nil, err
 	}
 	// A contact reported with an identifier whose identifier is gone now,
@@ -440,29 +440,61 @@ func assignmentRests(ctx context.Context, tx pgx.Tx, event, period string) error
 	return fail("A donor assignment rests while the workspace of its donation is open. Close it again, or name the donor in its booking, then start a correction run. Workspace: " + workspace)
 }
 
-// reportedWithoutDonor refuses a file in which a donation the last file
-// transmitted for the year has no donor now, its booking naming none, for
-// example after a correction of its workspace ended its assignment. The file
-// would lower or cancel that donor's total by an omission nobody chose: the
-// donor is assigned again, or the donation marked anonymous to withdraw it.
-func reportedWithoutDonor(ctx context.Context, tx pgx.Tx, last string, now donationSnapshot) error {
-	if last == "" {
+// reportedWithoutDonor refuses a file in which a donation has no donor now,
+// its booking naming none (for example after a correction of its workspace
+// ended its assignment), while the tax office holds the total a file from
+// here reported it in. The file would lower or cancel that total by an
+// omission nobody chose: the donor is assigned again, or the donation marked
+// anonymous to withdraw it. A donation counts as reported when any file
+// transmitted for the year carried it under an identifier whose reference
+// the tax office still holds (sent, after its protocols).
+func reportedWithoutDonor(ctx context.Context, tx pgx.Tx, period, report string, sent map[string]int64, now donationSnapshot) error {
+	bare := map[[2]string]bool{}
+	for _, x := range now.Ausgeschlossen {
+		if x.Grund == incompleteDonor && x.Kontakt == "" {
+			bare[[2]string{x.ArbeitsbereichID, x.Vorgang}] = true
+		}
+	}
+	if len(bare) == 0 || len(sent) == 0 {
 		return nil
 	}
-	var payload []byte
-	if err := tx.QueryRow(ctx, "SELECT payload FROM donation_reports WHERE id=$1", last).Scan(&payload); err != nil {
+	rows, err := tx.Query(ctx, `SELECT payload FROM donation_reports r WHERE r.period=$1 AND r.id<>$2 AND `+sentFileOf("r.id")+` IS NOT NULL`, period, report)
+	if err != nil {
 		return err
 	}
-	var sent donationSnapshot
-	if err := json.Unmarshal(payload, &sent); err != nil {
+	var hit []donationLine
+	for rows.Next() {
+		var payload []byte
+		var run donationSnapshot
+		if err = rows.Scan(&payload); err != nil {
+			rows.Close()
+			return err
+		}
+		if err = json.Unmarshal(payload, &run); err != nil {
+			rows.Close()
+			return err
+		}
+		for _, line := range run.Spenden {
+			if line.Person.VBPK != "" && bare[[2]string{line.ArbeitsbereichID, line.Vorgang}] {
+				hit = append(hit, line)
+			}
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
 		return err
 	}
-	reported := map[[2]string]donationLine{}
-	for _, line := range sent.Spenden {
-		reported[[2]string{line.ArbeitsbereichID, line.Vorgang}] = line
-	}
-	for _, x := range now.Ausgeschlossen {
-		if line, ok := reported[[2]string{x.ArbeitsbereichID, x.Vorgang}]; ok && x.Grund == incompleteDonor && x.Kontakt == "" {
+	for _, line := range hit {
+		digest := sha256.Sum256([]byte(line.Person.VBPK))
+		var ref string
+		err = tx.QueryRow(ctx, "SELECT refnr FROM donation_refs WHERE period=$1 AND donor=$2", period, hex.EncodeToString(digest[:])).Scan(&ref)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, held := sent[ref]; held {
 			return fail("A donation reported before has no donor now. Assign its donor again, or mark it anonymous to withdraw it, then start a correction run. Donation: " + line.Datum + ", " + line.Arbeitsbereich)
 		}
 	}
