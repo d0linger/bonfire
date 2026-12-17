@@ -494,7 +494,8 @@ func reportedWithoutDonor(ctx context.Context, tx pgx.Tx, period, report string,
 		if err != nil {
 			return err
 		}
-		if _, held := sent[ref]; held {
+		// Only a total the tax office holds now can be lowered, as above.
+		if sent[ref] != 0 {
 			return fail("A donation reported before has no donor now. Assign its donor again, or mark it anonymous to withdraw it, then start a correction run. Donation: " + line.Datum + ", " + line.Arbeitsbereich)
 		}
 	}
