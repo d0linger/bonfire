@@ -220,27 +220,14 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if elsewhere {
 		return nil, fail("This year was reported with the federation sheet. Correct it with the federation sheet (Excel) too.")
 	}
-	// A donor assigned to a donation of a closed workspace is suspended while
-	// that workspace is open again: the review reads the booking alone then,
-	// a passing state that could lower or cancel what was reported. The file
-	// waits until the workspace is closed again or its booking corrected (a
-	// new revision ends the assignment). Reopening takes this period's lock
-	// (lockWorkspacePeriods), held here until the file is recorded.
-	var suspended string
-	err := tx.QueryRow(ctx, `SELECT w.name FROM entries e JOIN events w ON w.id=e.event AND NOT w.closed
-		JOIN entries l ON l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
-			AND l.data->'Fields'->>'revision'=e.revision::text
-		JOIN events g ON g.id=l.event AND g.general_ledger
-		WHERE e.kind='donation' AND `+strings.ReplaceAll(donationPeriodSQL, "$3", "$2")+`=$1 ORDER BY w.name LIMIT 1`,
-		q.Period, trimWhitespace).Scan(&suspended)
-	if err == nil {
-		return nil, fail("A donor assigned to a donation of " + suspended + " is suspended while that workspace is open. Close it again, or name the donor in its booking, then start a correction run.")
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if err := assignmentRests(ctx, tx, d.Event, q.Period); err != nil {
 		return nil, err
 	}
-	sent, _, err := transmittedTotals(ctx, tx, q.Period, q.Report)
+	sent, last, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
+		return nil, err
+	}
+	if err = reportedWithoutDonor(ctx, tx, last, snapshot); err != nil {
 		return nil, err
 	}
 	// A contact reported with an identifier whose identifier is gone now,
@@ -427,6 +414,61 @@ func sentFileOf(run string) string {
 // rejections taken back, so a correction waits until that protocol has been
 // read. A run that went through the federation's sheet names no file and
 // changes nothing here.
+// assignmentRests refuses a step that fixes what a review run of the cashbook
+// event holds for a period (a general cashbook's holds every workspace's)
+// while a donor assigned to one of those donations rests: its workspace is open
+// again, and the assignment still names the donation as it stands. The review
+// reads the booking alone then, a passing state that could lower or cancel
+// what was reported. A booking corrected there (a new revision) ends the
+// assignment. Reopening takes this period's lock (lockWorkspacePeriods), which
+// every caller holds until it commits.
+func assignmentRests(ctx context.Context, tx pgx.Tx, event, period string) error {
+	var workspace string
+	err := tx.QueryRow(ctx, `SELECT w.name FROM entries e JOIN events w ON w.id=e.event AND NOT w.closed
+		JOIN entries l ON l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
+			AND l.data->'Fields'->>'revision'=e.revision::text
+		JOIN events g ON g.id=l.event AND g.general_ledger
+		WHERE e.kind='donation' AND `+strings.ReplaceAll(donationPeriodSQL, "$3", "$2")+`=$1
+		AND (e.event=$3 OR (SELECT general_ledger FROM events WHERE id=$3)) ORDER BY w.name LIMIT 1`,
+		period, trimWhitespace, event).Scan(&workspace)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fail("A donor assignment rests while the workspace of its donation is open. Close it again, or name the donor in its booking, then start a correction run. Workspace: " + workspace)
+}
+
+// reportedWithoutDonor refuses a file in which a donation the last file
+// transmitted for the year has no donor now, its booking naming none, for
+// example after a correction of its workspace ended its assignment. The file
+// would lower or cancel that donor's total by an omission nobody chose: the
+// donor is assigned again, or the donation marked anonymous to withdraw it.
+func reportedWithoutDonor(ctx context.Context, tx pgx.Tx, last string, now donationSnapshot) error {
+	if last == "" {
+		return nil
+	}
+	var payload []byte
+	if err := tx.QueryRow(ctx, "SELECT payload FROM donation_reports WHERE id=$1", last).Scan(&payload); err != nil {
+		return err
+	}
+	var sent donationSnapshot
+	if err := json.Unmarshal(payload, &sent); err != nil {
+		return err
+	}
+	reported := map[[2]string]donationLine{}
+	for _, line := range sent.Spenden {
+		reported[[2]string{line.ArbeitsbereichID, line.Vorgang}] = line
+	}
+	for _, x := range now.Ausgeschlossen {
+		if line, ok := reported[[2]string{x.ArbeitsbereichID, x.Vorgang}]; ok && x.Grund == incompleteDonor && x.Kontakt == "" {
+			return fail("A donation reported before has no donor now. Assign its donor again, or mark it anonymous to withdraw it, then start a correction run. Donation: " + line.Datum + ", " + line.Arbeitsbereich)
+		}
+	}
+	return nil
+}
+
 func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (map[string]int64, string, error) {
 	sent := map[string]int64{}
 	var last *string

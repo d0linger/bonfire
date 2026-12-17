@@ -481,13 +481,14 @@ await approved.step("Korrektur");
 // the assignment, and the donation falls back to the booking's donor.
 const assigned = await review();
 await call("manage", { Action: "reopen", Reason: "Invented correction" }, 200, { "X-Bonfire-Event": closing.ID });
-assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /is suspended while that workspace is open/);
+assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /assignment rests while the workspace/);
 await assigned.step("Korrektur");
-// A run approved while the workspace is open reads the booking alone, a
-// passing state: its file waits as well, so it cannot lower what was reported.
-const whileOpen = await review();
-assert.match(await command("FinanzOnline", { Report: whileOpen.report }, 422), /is suspended while that workspace is open/);
-await whileOpen.step("Korrektur");
+// While the workspace is open the review reads the booking alone, a passing
+// state: no run is approved on it, so neither a file nor the federation's
+// sheet can lower what was reported.
+const whileOpen = await command("Vorschau");
+assert.match(await command("Geprüft", { Report: randomUUID(), Request: randomUUID(), Reason: "Invented review note", Digest: whileOpen.sha256 }, 422),
+  /assignment rests while the workspace/);
 // A booking corrected in the open workspace ends the assignment: the next run
 // reads the booking's donor, and the file no longer waits for the workspace.
 await send(closing.ID, { ...op("donation", lateGift, { Label: "Gift " + tag, Amount: 1500, Contact: jana2, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }), Base: 1 });
@@ -512,6 +513,15 @@ const unchanged = await review();
 await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 600, Contact: jana1, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }, 1));
 assert.match(await command("FinanzOnline", { Report: unchanged.report }, 422), /or its donor changed/);
 await unchanged.step("Korrektur");
+// A donation the last file transmitted whose booking names no donor now
+// holds the file back: the file would lower that donor's total by an
+// omission nobody chose.
+const bertGift = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === gifts[2].target);
+await send(ledger.ID, { ...donation({ ...gifts[2], Amount: bertGift.Data.Amount, Contact: "" }, { Note: "Invented correction" }), Base: bertGift.Revision });
+const noDonor = await review();
+assert.match(await command("FinanzOnline", { Report: noDonor.report }, 422), /reported before has no donor now/);
+await noDonor.step("Korrektur");
+await send(ledger.ID, { ...donation({ ...gifts[2], Amount: bertGift.Data.Amount }, { Note: "Invented correction" }), Base: bertGift.Revision + 1 });
 // A run approved as the bookings stand builds its file.
 const settled = await review();
 assert.ok((await command("FinanzOnline", { Report: settled.report })).datei);

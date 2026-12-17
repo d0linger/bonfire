@@ -412,6 +412,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		if digest != q.Digest {
 			return nil, fail("The review data has changed. Check the preview again.")
 		}
+		if err = assignmentRests(ctx, tx, d.Event, q.Period); err != nil {
+			return nil, err
+		}
 		var previous *string
 		var lastStatus string
 		err = tx.QueryRow(ctx, `SELECT r.id::text,s.status FROM donation_reports r JOIN donation_report_steps s ON s.report=r.id WHERE r.event=$1 AND r.period=$2 ORDER BY s.seq DESC LIMIT 1`, d.Event, q.Period).Scan(&previous, &lastStatus)
@@ -463,6 +466,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 		if current != digest {
 			return nil, fail("The data has changed. Start a correction run.")
+		}
+		if err = assignmentRests(ctx, tx, d.Event, q.Period); err != nil {
+			return nil, err
 		}
 	}
 	if q.Action == "Übermittelt" {
