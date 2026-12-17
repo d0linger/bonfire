@@ -701,12 +701,14 @@ func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, appr
 	}
 	// Each contact's last successor through the merges the server recorded
 	// (contact_merge_links), never through a link a contact carries: a merge
-	// from before those were recorded counts as another donor. A chain that
-	// comes back to a contact it passed ends there.
+	// from before those were recorded counts as another donor. A link counts
+	// only while its duplicate is still archived; restored, it is a donor of
+	// its own again. A chain that comes back to a contact it passed ends there.
 	rows, err := tx.Query(ctx, `WITH RECURSIVE chain(start,id,depth,seen) AS (
 			SELECT DISTINCT x,x,0,ARRAY[x] FROM unnest($1::text[]) x
 			UNION ALL SELECT c.start,l.kept,c.depth+1,c.seen||l.kept
 			FROM chain c JOIN contact_merge_links l ON l.duplicate=c.id
+			JOIN directory d ON d.id=l.duplicate AND coalesce((d.data->>'Retired')::boolean,false)
 			WHERE NOT l.kept=ANY(c.seen))
 		SELECT start,id,depth FROM chain`, contacts)
 	if err != nil {

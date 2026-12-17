@@ -88,5 +88,12 @@ func lifecycle(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error) {
 			return false, fail("A merge with this contact began. Finish it before archiving the contact.")
 		}
 	}
+	// A restored duplicate is a contact of its own again: the merge that
+	// joined it to the contact kept no longer speaks for its donations.
+	if o.Kind == "contact" && archived {
+		if _, err = tx.Exec(ctx, "DELETE FROM contact_merge_links WHERE duplicate=$1", o.Target); err != nil {
+			return false, err
+		}
+	}
 	return true, nil
 }

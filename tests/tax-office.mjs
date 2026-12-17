@@ -527,6 +527,18 @@ const kimNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) =>
 assert.equal(kimNow.Data.Contact, kimKept);
 assert.ok((await command("FinanzOnline", { Report: beforeMerge.report })).datei);
 await beforeMerge.step("Korrektur");
+// Restored, the duplicate is a donor of its own again: a donation moved back
+// to it after the approval holds the run's file back.
+const onKept = await review();
+const asDonor = { ...donor, "X-Bonfire-Event": ledger.ID };
+const kimRow = (await call("online?event=" + ledger.ID, {}, 200, asDonor)).entries.find((r) => r.ID === kim);
+const restored = kima("First entry");
+await send(ledger.ID, op("contact", kim, { ...restored, Fields: { ...restored.Fields, lifecycle: "Wiederhergestellt", lifecycleReason: "Invented restore" } }, kimRow.Revision));
+assert.notEqual((await call("online?event=" + ledger.ID, {}, 200, asDonor)).entries.find((r) => r.ID === kim).Data.Retired, true);
+await send(ledger.ID, { ...op("donation", kimGift, { ...kimDonation(kim), Note: "Invented correction" }), Base: 2 });
+assert.equal((await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === kimGift).Data.Contact, kim);
+assert.match(await command("FinanzOnline", { Report: onKept.report }, 422), /or its donor changed/);
+await onKept.step("Korrektur");
 // A reported donation whose amount changed since the approval holds the file
 // back, and so does one moved to another reporting year.
 const amounts = await review();
