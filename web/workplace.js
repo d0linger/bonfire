@@ -39,7 +39,7 @@ import {
 } from "lucide";
 import { closure } from "./context.js";
 import { verbatim } from "./i18n.js";
-import { overdueClaims } from "./sponsorship.js";
+import { expectedTransfers, overdueClaims } from "./sponsorship.js";
 import {
   byName,
   financialLabel,
@@ -431,6 +431,31 @@ function billsPanel(rows, day) {
     "</ul></section>"
   );
 }
+// Sponsorships whose money comes by bank transfer, still open: each waits
+// here until its arrival is confirmed with a payment, the earliest due first;
+// one past its due date says so.
+function transfersPanel(rows, day) {
+  const claims = expectedTransfers(rows);
+  if (!claims.length) return "";
+  const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
+  return (
+    '<section class="overdue" aria-labelledby="transfers-title"><div class="panel-head"><h2 id="transfers-title">Expected bank transfers</h2></div><ul class="overdue-list transfer-list">' +
+    claims
+      .map((c) => {
+        const due = c.claim.Data.Fields?.due || "";
+        const who = verbatim([contact(c.claim.Data.Contact), c.claim.Data.Label].filter(Boolean).join(" · "));
+        return (
+          '<li><span class="overdue-who">' + esc(verbatim(contact(c.claim.Data.Contact) || c.claim.Data.Label || "")) + '</span><span class="overdue-what">' +
+          esc([c.claim.Data.Label, due ? "Due " + dat(due) : "No due date", ...(c.paid ? ["Received " + eur(c.paid)] : [])].join(" · ")) +
+          (due && due < day ? ' <span class="st warn">Overdue</span>' : "") +
+          "</span><strong>" + esc(eur(c.outstanding)) + '</strong><button type="button" class="secondary" data-pay-claim="' + esc(c.claim.ID) +
+          '" data-transfer="true" aria-haspopup="dialog" aria-label="' + esc("Confirm transfer received · " + who + " · " + eur(c.outstanding)) + '">Confirm transfer received</button></li>'
+        );
+      })
+      .join("") +
+    "</ul></section>"
+  );
+}
 function overduePanel(rows, day) {
   const claims = overdueClaims(rows, day);
   if (!claims.length) return "";
@@ -475,13 +500,18 @@ export function trendEvents(events) {
     .sort((a, b) => (a.Starts || "").localeCompare(b.Starts || "") || a.Name.localeCompare(b.Name))
     .map((e) => ({ e, result: e.ReceiptsCents - e.PaidCents - (e.OutstandingCents ?? 0) }));
   const widest = Math.max(1, ...results.map((r) => Math.abs(r.result)));
+  // The zero line sits in the middle only where results fall on both sides:
+  // with none below zero it is the left edge, with none above the right one,
+  // so the bars use the whole width.
+  const losses = results.some((r) => r.result < 0), gains = results.some((r) => r.result > 0);
+  const zero = losses && gains ? 100 : losses ? 200 : 0, room = losses && gains ? 100 : 200;
   const result = ({ e, result }) => {
-    const width = Math.round((Math.abs(result) / widest) * 100);
+    const width = Math.round((Math.abs(result) / widest) * room);
     return (
       '<li><span class="trend-name">' + esc(verbatim(e.Name)) + "</span>" +
       '<svg viewBox="0 0 200 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">' +
-      '<rect class="trend-axis" x="99.5" y="0" width="1" height="10"></rect>' +
-      '<rect class="' + (result < 0 ? "trend-out" : "trend-in") + '" x="' + (result < 0 ? 100 - width : 100) + '" y="1" width="' + width + '" height="8"></rect>' +
+      '<rect class="trend-axis" x="' + Math.min(199, Math.max(0, zero - 0.5)) + '" y="0" width="1" height="10"></rect>' +
+      '<rect class="' + (result < 0 ? "trend-out" : "trend-in") + '" x="' + (result < 0 ? zero - width : zero) + '" y="1" width="' + width + '" height="8"></rect>' +
       "</svg><strong" + (result < 0 ? ' class="negative"' : "") + ">" + esc(eur(result)) + "</strong></li>"
     );
   };
@@ -518,17 +548,21 @@ function trendPanel(rows, from, to, events) {
     return '<rect class="' + kind + '" x="' + x + '" y="' + (value < 0 ? zero : zero - height) + '" width="8" height="' + height + '"></rect>';
   };
   const axis = low ? '<rect class="trend-axis" x="0" y="' + (zero - 0.5) + '" width="20" height="1"></rect>' : "";
-  // Each month's figures show beside its bars on hover or a tap: income,
-  // expenses, their difference, the bookings counted and the difference
-  // since the chart's first month. Months in the right half open their
-  // figures to the left, so they stay inside the panel.
+  // One month's figures stand in a line under the bars: income, expenses,
+  // their difference, the bookings counted and the difference since the
+  // chart's first month. It shows the current month once it has bookings,
+  // else the last one with bookings, and the month under the pointer or
+  // tapped last.
+  const now = new Date(), current = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+  let shown = months.findIndex((m) => m.month === current && m.count);
+  if (shown < 0) shown = months.findLastIndex((m) => m.count);
   let sofar = 0;
-  const tip = (m, i) => {
+  const detail = (m, i) => {
     sofar += m.receipts - m.paid;
     const row = (label, cents, sign = false) =>
       "<div><dt>" + label + "</dt><dd" + (sign && cents < 0 ? ' class="negative"' : "") + ">" + esc(eur(cents)) + "</dd></div>";
     return (
-      '<div class="trend-tip' + (i >= months.length / 2 ? " trend-tip-end" : "") + '"><strong>' + monthName(m.month) +
+      '<div class="trend-detail" data-month="' + i + '"' + (i === shown ? "" : " hidden") + "><strong>" + monthName(m.month) +
       (m.month ? " " + m.month.slice(0, 4) : "") + "</strong><dl>" +
       row("Income", m.receipts) + row("Expenses", m.paid) + row("Net", m.receipts - m.paid, true) +
       "<div><dt>Bookings</dt><dd>" + m.count + "</dd></div>" + row("Net so far", sofar, true) + "</dl></div>"
@@ -538,18 +572,19 @@ function trendPanel(rows, from, to, events) {
     '<section class="trend" aria-labelledby="trend-title">' +
     '<div class="panel-head"><h2 id="trend-title">Income and expenses per month</h2></div>' +
     '<ul class="trend-legend" aria-hidden="true"><li class="trend-in">Income</li><li class="trend-out">Expenses</li></ul>' +
-    '<ol class="trend-months" aria-hidden="true">' +
+    '<ol class="trend-months" aria-hidden="true" data-pinned="' + shown + '">' +
     months
       .map(
         (m, i) =>
-          '<li><svg viewBox="0 0 20 100" preserveAspectRatio="none" focusable="false">' +
+          '<li data-month="' + i + '"' + (i === shown ? ' class="selected"' : "") + '><svg viewBox="0 0 20 100" preserveAspectRatio="none" focusable="false">' +
           bar(m.receipts, 1, "trend-in") +
           bar(m.paid, 11, "trend-out") +
           axis +
-          "</svg>" + monthName(m.month) + tip(m, i) + "</li>",
+          "</svg>" + monthName(m.month) + "</li>",
       )
       .join("") +
     "</ol>" +
+    '<div class="trend-details" aria-hidden="true">' + months.map(detail).join("") + "</div>" +
     // The same figures as a table, for the keyboard and screen readers.
     '<details class="trend-table"><summary>Figures per month</summary><div class="trend-table-scroll" tabindex="0" role="region" aria-label="Figures per month"><table><caption class="visually-hidden">Income and expenses per month</caption><thead><tr><th scope="col">Month</th><th scope="col" class="num">Income</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Net</th><th scope="col" class="num">Bookings</th><th scope="col" class="num">Net so far</th></tr></thead><tbody>' +
     (() => {
@@ -1032,7 +1067,7 @@ export function overview(
     ) +
     "</div>" +
     lead +
-    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
+    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + transfersPanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.
     (!eventMode && e.General && !sheet
       ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events) + (period ? "" : budgetSlot)

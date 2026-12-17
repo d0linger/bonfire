@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +80,106 @@ type legacySnapshot struct {
 	SummeCent                            int64
 }
 
+// excludedDetail says where a donation left out of a review stands and what
+// it lacks, for one the reviewing workspace does not hold itself. It goes
+// beside the snapshot, never into it: an approval binds to the snapshot's
+// digest, which stays the same.
+type excludedDetail struct {
+	Vorgang, ArbeitsbereichID, Datum, Bezeichnung, Geschaeftsjahr string
+	Revision                                                      int64
+	Kassenbuch, Abgeschlossen, OhneKontakt                        bool
+}
+
+// donorLinkKey names the one assignment of a donor to a donation kept in a
+// closed workspace; hashed, so a long donation ID still gives a valid key.
+func donorLinkKey(workspace, donation string) string {
+	return countKey("donor-link", workspace, donation)
+}
+
+// donationContact is the contact a donation names for its report: while its
+// own workspace is closed, the donor assigned to it from a general cashbook,
+// or else its own. The assignment holds for the revision of the donation it
+// was made for: a workspace reopened is corrected in its own bookings, and
+// that correction stands when it is closed again. It reads a donation e of
+// the workspace w.
+const donationContact = `coalesce(nullif(btrim((SELECT l.data->>'Contact' FROM entries l JOIN events g ON g.id=l.event AND g.general_ledger
+ WHERE w.closed AND l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
+ AND l.data->'Fields'->>'revision'=e.revision::text ORDER BY l.event LIMIT 1)),''),e.data->>'Contact','')`
+
+// checkDonorLink admits the assignment of a donor to a donation of a closed
+// workspace: in an open general cashbook, with donor access, to a donation and
+// a contact that exist, with a reason. The donation itself stays as it was
+// closed; the review reads the assignment beside it.
+func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
+	if !d.Donor {
+		return problem{403, "Unlock the reporting data to assign a donor."}
+	}
+	space := o.Data.Fields["workspace"]
+	if !idPattern.MatchString(space) || o.Data.Reference == "" || o.Target != donorLinkKey(space, o.Data.Reference) ||
+		o.Data.Contact == "" || len(strings.TrimSpace(o.Data.Note)) < 3 {
+		return fail("Select the donation and the donor, and give a reason.")
+	}
+	// The label is read without donor access: it names no donation or donor.
+	if o.Data.Label != "Donor assignment" {
+		return fail("A donor assignment is labelled Donor assignment.")
+	}
+	// The donation's period was locked before (lockBatchPeriods): a closing,
+	// reopening or correction of it waits until the assignment is saved.
+	var general, closed bool
+	var revision int64
+	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
+ WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation'`, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem{409, "This donation is no longer available."}
+	}
+	if err != nil {
+		return err
+	}
+	// A change that moved the donation to another period while this request
+	// waited leaves that period unlocked: it is taken now without waiting, or
+	// the assignment is refused while a file for the tax office holds it.
+	var held bool
+	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('donation-period:'||`+donationPeriodSQL+`,0))
+		FROM entries e WHERE e.event=$1::uuid AND e.id=$2 AND e.kind='donation'`, space, o.Data.Reference, trimWhitespace).Scan(&held); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && !held {
+		return problem{409, "The donation's reporting period is being filed now. Assign the donor again in a moment."}
+	}
+	if !general {
+		return fail("Assign donors in an open general cashbook.")
+	}
+	if !closed {
+		return fail("Correct the donation in its own workspace, which is open.")
+	}
+	if o.Data.Fields["revision"] != strconv.FormatInt(revision, 10) {
+		return problem{409, "The donation has changed since the review was loaded. Load the review again."}
+	}
+	var known bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Data.Contact).Scan(&known); err != nil {
+		return err
+	}
+	if !known {
+		return fail("Select a contact from the directory.")
+	}
+	// A donation has one assignment, changed in the cashbook that holds it.
+	// The lock orders two first assignments from different cashbooks.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", o.Target); err != nil {
+		return err
+	}
+	var elsewhere bool
+	// One made for an earlier revision of the donation no longer counts and
+	// does not hold it.
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE kind='donor-link' AND id=$1 AND event<>$2 AND data->'Fields'->>'revision'=$3)",
+		o.Target, d.Event, strconv.FormatInt(revision, 10)).Scan(&elsewhere); err != nil {
+		return err
+	}
+	if elsewhere {
+		return problem{409, "This donation's donor is assigned in another fiscal year's general cashbook. Change it there."}
+	}
+	return nil
+}
+
 // incompleteDonor is the reason a donation is left out for its donor's details.
 const incompleteDonor = "Personendaten unvollständig oder ungültig"
 
@@ -91,13 +194,26 @@ func lockDonationPeriod(ctx context.Context, tx pgx.Tx, period string) error {
 }
 
 func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string, legacy bool) ([]byte, string, error) {
+	return donationSnapshotRead(ctx, tx, event, period, legacy, nil)
+}
+
+// donationPeriodSQL is donationPeriod for a stored donation e, with $3 the
+// characters trimmed (trimWhitespace).
+const donationPeriodSQL = `coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))`
+
+// donationSnapshotRead builds the snapshot; with details given, it also
+// lists where each excluded donation stands, read in the same query, so what
+// is shown beside the snapshot describes the state the snapshot saw. An
+// anonymous donation is named by its identifier and reason alone.
+func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, details *[]excludedDetail) ([]byte, string, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
- coalesce(e.data->>'Status',''),coalesce(e.data->>'Contact',''),w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
- coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk','')
- FROM entries e JOIN events w ON w.id=e.event LEFT JOIN directory c ON c.id=e.data->>'Contact'
+ coalesce(e.data->>'Status',''),`+donationContact+`,w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
+ coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk',''),
+ coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed
+ FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year LEFT JOIN directory c ON c.id=`+donationContact+`
  WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
- AND coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
+ AND `+donationPeriodSQL+`=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
 	if err != nil {
 		return nil, "", err
 	}
@@ -105,9 +221,10 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 	for rows.Next() {
 		var line donationLine
 		var status string
+		var detail excludedDetail
 		p := &line.Person
 		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich, &line.ArbeitsbereichID,
-			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK); err != nil {
+			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK, &detail.Bezeichnung, &detail.Geschaeftsjahr, &detail.Kassenbuch, &detail.Abgeschlossen); err != nil {
 			return nil, "", err
 		}
 		reason := ""
@@ -124,6 +241,11 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 			if reason == incompleteDonor {
 				x.Kontakt = line.Kontakt
 			}
+			if details != nil && reason != "Anonym" {
+				detail.Vorgang, detail.ArbeitsbereichID, detail.Datum, detail.Revision = line.Vorgang, line.ArbeitsbereichID, line.Datum, line.Revision
+				detail.OhneKontakt = strings.TrimSpace(line.Kontakt) == ""
+				*details = append(*details, detail)
+			}
 			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, x)
 			continue
 		}
@@ -132,6 +254,11 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 	}
 	if err = rows.Err(); err != nil {
 		return nil, "", err
+	}
+	if details != nil {
+		slices.SortFunc(*details, func(a, b excludedDetail) int {
+			return cmp.Or(cmp.Compare(a.Datum, b.Datum), cmp.Compare(a.Vorgang, b.Vorgang), cmp.Compare(a.ArbeitsbereichID, b.ArbeitsbereichID))
+		})
 	}
 	var shown any = snapshot
 	if legacy {
@@ -230,20 +357,22 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return pgx.CollectRows(rows, pgx.RowToMap)
 	}
 	if q.Action == "Vorschau" {
-		raw, digest, err := donationBytes(ctx, tx, d.Event, q.Period)
+		details := []excludedDetail{}
+		raw, digest, err := donationSnapshotRead(ctx, tx, d.Event, q.Period, false, &details)
 		if err != nil {
 			return nil, err
 		}
 		if err = audit(ctx, tx, d.Event, d.User, "Spendenprüfliste eingesehen", d.ID); err != nil {
 			return nil, err
 		}
-		return map[string]any{"daten": json.RawMessage(raw), "sha256": digest}, tx.Commit(ctx)
+		return map[string]any{"daten": json.RawMessage(raw), "sha256": digest, "details": details}, tx.Commit(ctx)
 	}
 	if !idPattern.MatchString(q.Report) {
 		return nil, fail("Select a review run.")
 	}
 	// A general cashbook's run reads donations of workspaces this request
-	// holds no lock on: their removal waits for the same lock of the period.
+	// holds no lock on: every write that changes one of them waits for the
+	// same lock of the period (lockBatchPeriods, entryChangeAllowed).
 	if err = lockDonationPeriod(ctx, tx, q.Period); err != nil {
 		return nil, err
 	}
@@ -282,6 +411,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 		if digest != q.Digest {
 			return nil, fail("The review data has changed. Check the preview again.")
+		}
+		if err = assignmentRests(ctx, tx, d.Event, q.Period); err != nil {
+			return nil, err
 		}
 		var previous *string
 		var lastStatus string
@@ -334,6 +466,9 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		}
 		if current != digest {
 			return nil, fail("The data has changed. Start a correction run.")
+		}
+		if err = assignmentRests(ctx, tx, d.Event, q.Period); err != nil {
+			return nil, err
 		}
 	}
 	if q.Action == "Übermittelt" {

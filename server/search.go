@@ -112,7 +112,7 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 		-- contacts are kept, else the most recent event.
 		LEFT JOIN LATERAL (SELECT o.* FROM open o
 			WHERE EXISTS(SELECT 1 FROM devices d WHERE d.id=c.device AND d.event=o.id)
-			OR EXISTS(SELECT 1 FROM entries j WHERE j.event=o.id AND j.data->>'Contact'=c.id)
+			OR EXISTS(SELECT 1 FROM entries j WHERE j.event=o.id AND j.data->>'Contact'=c.id AND j.kind<>'donor-link')
 			ORDER BY o.general_ledger DESC,o.starts DESC,o.id LIMIT 1) v ON true
 		WHERE NOT $5 AND strpos(lower(concat_ws(' ',c.data->>'Label',c.data->>'Address')),lower($3))>0
 		AND ($1 IN ('Admin','Write') OR v.id IS NOT NULL)

@@ -42,6 +42,7 @@ export const types = {
   template: "Template version",
   original: "Original document",
   dispatch: "Document dispatch record",
+  "donor-link": "Donor assignment",
 };
 // Persisted method and count values are shared with older installations.
 const financialLabels = {
@@ -104,6 +105,7 @@ export const groups = {
     "sponsorship",
     "payment",
     "donation",
+    "donor-link",
     "price",
   ],
   Perioden: ["period", "account", "opening", "actual", "source-question"],

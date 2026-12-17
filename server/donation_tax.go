@@ -220,8 +220,14 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if elsewhere {
 		return nil, fail("This year was reported with the federation sheet. Correct it with the federation sheet (Excel) too.")
 	}
+	if err := assignmentRests(ctx, tx, d.Event, q.Period); err != nil {
+		return nil, err
+	}
 	sent, _, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
+		return nil, err
+	}
+	if err = reportedWithoutDonor(ctx, tx, q.Period, q.Report, sent, snapshot); err != nil {
 		return nil, err
 	}
 	// A contact reported with an identifier whose identifier is gone now,
@@ -277,13 +283,35 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 			contacts, vbpks = append(contacts, line.Kontakt), append(vbpks, line.Person.VBPK)
 		}
 	}
-	// The contacts stay as checked until the file is recorded: a save, an
-	// import or a merge of one of them waits. Their locks come first, in the
-	// order every such path takes them.
-	if err = lockContacts(ctx, tx, contacts...); err != nil {
+	// Every donation the run holds is still as it was approved: reported or
+	// left out for the same reason, by the same donor, with the same amount
+	// and identifier. The run is compared with a snapshot built now by the
+	// same rules (donationsChanged).
+	//
+	// The donations stay as read until the file is recorded: every write that
+	// changes one of the period, an assignment of its donor, a closing or a
+	// reopening, takes the period's lock this request holds (lockBatchPeriods).
+	// Their donors' details may still change, so every contact the comparison
+	// reads is held: the run's donors, a donor left out for incomplete details,
+	// the current donors and each contact their merges pass. They are locked in
+	// one statement, in the order every contact path takes them, and the
+	// snapshot is read again; a donor that appears only then asks to build the
+	// file again.
+	held := slices.Clone(contacts)
+	for _, x := range snapshot.Ausgeschlossen {
+		if x.Kontakt != "" {
+			held = append(held, x.Kontakt)
+		}
+	}
+	_, named, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
+	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, contacts); err != nil {
+	held = append(held, named...)
+	if err = lockContacts(ctx, tx, held...); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, `SELECT FROM directory WHERE id=ANY($1) ORDER BY id FOR SHARE`, held); err != nil {
 		return nil, err
 	}
 	var replaced bool
@@ -293,6 +321,22 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	}
 	if replaced {
 		return nil, fail("A donor's identifier changed after this review run was approved. Start a correction run and approve its export.")
+	}
+	changed, named, err := donationsChanged(ctx, tx, d.Event, q.Period, snapshot)
+	if err != nil {
+		return nil, err
+	}
+	isHeld := map[string]bool{}
+	for _, c := range held {
+		isHeld[c] = true
+	}
+	for _, c := range named {
+		if !isHeld[c] {
+			return nil, problem{409, "The donors changed while the file was being built. Build it again."}
+		}
+	}
+	if changed {
+		return nil, fail("A donation or its donor changed after this review run was approved. Start a correction run and approve its export.")
 	}
 	if len(byKey) == 0 && len(sent) == 0 {
 		return nil, fail("No donor of this review run has an identifier. Read the result of the register lookup, then start a correction run and approve its export.")
@@ -370,6 +414,94 @@ func sentFileOf(run string) string {
 // rejections taken back, so a correction waits until that protocol has been
 // read. A run that went through the federation's sheet names no file and
 // changes nothing here.
+// assignmentRests refuses a step that fixes what a review run of the cashbook
+// event holds for a period (a general cashbook's holds every workspace's)
+// while a donor assigned to one of those donations rests: its workspace is open
+// again, and the assignment still names the donation as it stands. The review
+// reads the booking alone then, a passing state that could lower or cancel
+// what was reported. A booking corrected there (a new revision) ends the
+// assignment. Reopening takes this period's lock (lockWorkspacePeriods), which
+// every caller holds until it commits.
+func assignmentRests(ctx context.Context, tx pgx.Tx, event, period string) error {
+	var workspace string
+	err := tx.QueryRow(ctx, `SELECT w.name FROM entries e JOIN events w ON w.id=e.event AND NOT w.closed
+		JOIN entries l ON l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
+			AND l.data->'Fields'->>'revision'=e.revision::text
+		JOIN events g ON g.id=l.event AND g.general_ledger
+		WHERE e.kind='donation' AND `+strings.ReplaceAll(donationPeriodSQL, "$3", "$2")+`=$1
+		AND (e.event=$3 OR (SELECT general_ledger FROM events WHERE id=$3)) ORDER BY w.name LIMIT 1`,
+		period, trimWhitespace, event).Scan(&workspace)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fail("A donor assignment rests while the workspace of its donation is open. Close it again, or name the donor in its booking, then start a correction run. Workspace: " + workspace)
+}
+
+// reportedWithoutDonor refuses a file in which a donation has no donor now,
+// its booking naming none (for example after a correction of its workspace
+// ended its assignment), while the tax office holds the total a file from
+// here reported it in. The file would lower or cancel that total by an
+// omission nobody chose: the donor is assigned again, or the donation marked
+// anonymous to withdraw it. A donation counts as reported when any file
+// transmitted for the year carried it under an identifier whose reference
+// the tax office still holds (sent, after its protocols).
+func reportedWithoutDonor(ctx context.Context, tx pgx.Tx, period, report string, sent map[string]int64, now donationSnapshot) error {
+	bare := map[[2]string]bool{}
+	for _, x := range now.Ausgeschlossen {
+		if x.Grund == incompleteDonor && x.Kontakt == "" {
+			bare[[2]string{x.ArbeitsbereichID, x.Vorgang}] = true
+		}
+	}
+	if len(bare) == 0 || len(sent) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT payload FROM donation_reports r WHERE r.period=$1 AND r.id<>$2 AND `+sentFileOf("r.id")+` IS NOT NULL`, period, report)
+	if err != nil {
+		return err
+	}
+	var hit []donationLine
+	for rows.Next() {
+		var payload []byte
+		var run donationSnapshot
+		if err = rows.Scan(&payload); err != nil {
+			rows.Close()
+			return err
+		}
+		if err = json.Unmarshal(payload, &run); err != nil {
+			rows.Close()
+			return err
+		}
+		for _, line := range run.Spenden {
+			if line.Person.VBPK != "" && bare[[2]string{line.ArbeitsbereichID, line.Vorgang}] {
+				hit = append(hit, line)
+			}
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, line := range hit {
+		digest := sha256.Sum256([]byte(line.Person.VBPK))
+		var ref string
+		err = tx.QueryRow(ctx, "SELECT refnr FROM donation_refs WHERE period=$1 AND donor=$2", period, hex.EncodeToString(digest[:])).Scan(&ref)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		// Only a total the tax office holds now can be lowered, as above.
+		if sent[ref] != 0 {
+			return fail("A donation reported before has no donor now. Assign its donor again, or mark it anonymous to withdraw it, then start a correction run. Donation: " + line.Datum + ", " + line.Arbeitsbereich)
+		}
+	}
+	return nil
+}
+
 func transmittedTotals(ctx context.Context, tx pgx.Tx, period, report string) (map[string]int64, string, error) {
 	sent := map[string]int64{}
 	var last *string
@@ -618,4 +750,98 @@ func organizationTaxNumber(ctx context.Context, tx pgx.Tx) (string, error) {
 		return "", fail("The tax number in the organization profile must have 9 digits, or stay empty.")
 	}
 	return strings.TrimSpace(*number), nil
+}
+
+// donationsChanged tells whether a donation the approved snapshot holds is
+// reported or left out otherwise now, or by another donor: an exclusion's
+// reason, the donor a line or an exclusion for incomplete details names, and
+// the identifier and amount a line was reported with.
+// A donor merged into another counts as the contact kept. A donation that
+// left the period has changed; one added since is a matter of the next run.
+func donationsChanged(ctx context.Context, tx pgx.Tx, event, period string, approved donationSnapshot) (bool, []string, error) {
+	raw, _, err := donationSnapshotBytes(ctx, tx, event, period, false)
+	if err != nil {
+		return false, nil, err
+	}
+	var current donationSnapshot
+	if err = json.Unmarshal(raw, &current); err != nil {
+		return false, nil, err
+	}
+	type state struct {
+		Grund, Kontakt, VBPK string
+		Cent                 int64
+	}
+	index := func(s donationSnapshot) map[[2]string]state {
+		out := map[[2]string]state{}
+		for _, line := range s.Spenden {
+			out[[2]string{line.ArbeitsbereichID, line.Vorgang}] = state{"", line.Kontakt, line.Person.VBPK, line.BetragCent}
+		}
+		for _, x := range s.Ausgeschlossen {
+			out[[2]string{x.ArbeitsbereichID, x.Vorgang}] = state{x.Grund, x.Kontakt, "", 0}
+		}
+		return out
+	}
+	before, after := index(approved), index(current)
+	// Only the donations the run holds are compared, so only their donors,
+	// then and now, are read: one added since does not concern this file.
+	contacts := []string{}
+	for key, was := range before {
+		if was.Kontakt != "" {
+			contacts = append(contacts, was.Kontakt)
+		}
+		if now := after[key]; now.Kontakt != "" {
+			contacts = append(contacts, now.Kontakt)
+		}
+	}
+	// Each contact's last successor through the merges the server recorded
+	// (contact_merge_links), never through a link a contact carries: a merge
+	// from before those were recorded counts as another donor. A link counts
+	// only while its duplicate is still archived; restored, it is a donor of
+	// its own again. A chain that comes back to a contact it passed ends there.
+	rows, err := tx.Query(ctx, `WITH RECURSIVE chain(start,id,depth,seen) AS (
+			SELECT DISTINCT x,x,0,ARRAY[x] FROM unnest($1::text[]) x
+			UNION ALL SELECT c.start,l.kept,c.depth+1,c.seen||l.kept
+			FROM chain c JOIN contact_merge_links l ON l.duplicate=c.id
+			JOIN directory d ON d.id=l.duplicate AND coalesce((d.data->>'Retired')::boolean,false)
+			WHERE NOT l.kept=ANY(c.seen))
+		SELECT start,id,depth FROM chain`, contacts)
+	if err != nil {
+		return false, nil, err
+	}
+	// Every contact the comparison reads: the donors and their successors.
+	kept, deepest, named := map[string]string{}, map[string]int{}, map[string]bool{}
+	for rows.Next() {
+		var start, id string
+		var depth int
+		if err = rows.Scan(&start, &id, &depth); err != nil {
+			rows.Close()
+			return false, nil, err
+		}
+		named[id] = true
+		if d, ok := deepest[start]; !ok || depth > d {
+			deepest[start], kept[start] = depth, id
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return false, nil, err
+	}
+	person := func(c string) string {
+		if k, ok := kept[c]; ok {
+			return k
+		}
+		return c
+	}
+	for key, was := range before {
+		now, ok := after[key]
+		// A donation that left the period, by its date, its reporting year or
+		// its removal, changed too. A merge keeps the person, not the
+		// identifier the run reported.
+		// The identifier counts on its own: one gained since makes a donation
+		// reportable that the run did not report.
+		if !ok || now.Grund != was.Grund || now.Cent != was.Cent || person(now.Kontakt) != person(was.Kontakt) || now.VBPK != was.VBPK {
+			return true, slices.Collect(maps.Keys(named)), nil
+		}
+	}
+	return false, slices.Collect(maps.Keys(named)), nil
 }

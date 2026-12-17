@@ -50,6 +50,8 @@ assert.deepEqual(
   snapshot.daten.Ausgeschlossen.find((x) => x.Vorgang === anonymous.Target),
   { Vorgang: anonymous.Target, Grund: "Anonym", ArbeitsbereichID: event.ID },
 );
+// Beside the snapshot, an anonymous donation shows no date or text either.
+assert.equal(snapshot.details.some((d) => d.Vorgang === anonymous.Target), false);
 const report = randomUUID();
 const decide = (Action, extra = {}, status = 200) =>
   command(
