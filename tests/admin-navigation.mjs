@@ -122,6 +122,11 @@ try {
     await group.getByRole("link", { name, exact: true }).click();
     await view.getByRole("heading", { name, exact: true, level: 1 }).waitFor();
     assert.equal(await page.locator("#workspace-picker select").count(), 0);
+    // The top bar's mark is the icon of this page's entry.
+    assert.equal(
+      await page.locator("#station svg").innerHTML(),
+      await group.getByRole("link", { name, exact: true }).locator("svg").innerHTML(),
+    );
     if (name === "Backup") {
       await view
         .getByRole("button", { name: "Restore", exact: true })

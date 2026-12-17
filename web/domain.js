@@ -417,6 +417,20 @@ export function journalMatches(row, filters, documented = new Set()) {
     (!filters.bar || data.Bar === filters.bar)
   );
 }
+// Whether the filters in force hold all a quick filter sets.
+/** @param {Record<string, string>} preset @param {Record<string, string>} filters */
+export const presetSet = (preset, filters) => Object.entries(preset).every(([key, value]) => filters[key] === value);
+// The quick filters a booking list offers: each for which the list holds an
+// entry, and any that is set, so that it can be taken back. The test is the
+// list's own, the kinds it holds, receipts and papers among them, and
+// journalMatches, on all its rows: the choice does not change with the other
+// filters in force. Those narrow the list further, as they do for a filter
+// set in the filter box, and the chips name and remove them.
+/** @param {[string, Record<string, string>][]} presets @param {Row[]} rows @param {string[]} kinds the kinds the list holds @param {Record<string, string>} filters the filters in force */
+export function offeredPresets(presets, rows, kinds, filters) {
+  const documented = documentedBookings(rows), listed = rows.filter((r) => kinds.includes(r.Kind));
+  return presets.filter(([, preset]) => presetSet(preset, filters) || listed.some((r) => journalMatches(r, preset, documented)));
+}
 function cashAdjustment({ Kind, Data: v }, includes, pooled = false) {
   if (v.Amount == null || (v.Method && v.Method !== "Bar")) return 0;
   if (["supply", "skim", "transfer", "cashback"].includes(Kind)) {
