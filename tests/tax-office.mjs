@@ -508,6 +508,17 @@ await unchanged.step("Korrektur");
 const settled = await review();
 assert.ok((await command("FinanzOnline", { Report: settled.report })).datei);
 await settled.step("Korrektur");
+// A donor merged after the approval is still the same person: the merge the
+// server recorded joins the two, so the run's file is built.
+const [kim, kimKept] = [randomUUID(), randomUUID()];
+const kima = (distinct) => ({ ...person("Kim", "1972-03-04"), Fields: { ...person("Kim", "1972-03-04").Fields, distinct } });
+await send(ledger.ID, op("contact", kim, kima("First entry")), op("contact", kimKept, kima("Second entry")));
+assert.equal((await command("vbPK", { Keys: [{ Kontakt: kim, VBPK: key(), Geburtsdatum: "1972-03-04", Vorname: "Kim", Nachname: "Invented " + tag }] })).stored, 1);
+await send(ledger.ID, op("donation", randomUUID(), { Label: "Gift " + tag, Amount: 900, Contact: kim, Method: "Bar", Fields: { reporting: period } }));
+const beforeMerge = await review();
+assert.equal((await merge(kim, kimKept)).moved, true);
+assert.ok((await command("FinanzOnline", { Report: beforeMerge.report })).datei);
+await beforeMerge.step("Korrektur");
 // A reported donation whose amount changed since the approval holds the file
 // back, and so does one moved to another reporting year.
 const amounts = await review();

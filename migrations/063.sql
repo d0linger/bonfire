@@ -57,14 +57,25 @@ BEGIN
 END
 $$;
 
--- Which contact one was merged into is set by a completed merge alone, which
--- the server records in the audit log (since merges end on the server), and
--- writes in the same transaction. A link is kept only while it is still the
--- one that merge wrote: the contact has a recorded merge and no contact save
--- reached it after its last one, such as a restore that could have replaced
--- the link before the server kept the field. Any other is removed, so a file
--- for the tax office follows completed merges only; a donation whose donor it
--- no longer joins asks for a correction run.
+-- Each completed merge from now on: the duplicate and the contact kept,
+-- written by the server in the merge's own transaction. A file for the tax
+-- office follows these alone to tell whether an approved donation's donor is
+-- still the same person. Merges from before are not listed, as nothing proves
+-- which contact they kept: an approved donation whose donor such a merge
+-- replaced asks for a correction run instead of a file.
+CREATE TABLE contact_merge_links (
+    duplicate text PRIMARY KEY,
+    kept text NOT NULL,
+    merged_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON contact_merge_links
+ FOR EACH ROW EXECUTE FUNCTION capture_audit_change('duplicate');
+
+-- Which contact one was merged into is shown on the archived duplicate. A
+-- link there is kept only while it is still the one a completed merge wrote:
+-- the contact has a recorded merge and no contact save reached it after its
+-- last one, such as a restore that could have replaced the link before the
+-- server kept the field. Any other is removed.
 DO $$
 BEGIN
     PERFORM set_config('bonfire.actor','service/operator',true);

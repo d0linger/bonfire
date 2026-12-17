@@ -308,6 +308,12 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", name, "Kontakt zusammengeführt", in.From); err != nil {
 		return nil, err
 	}
+	// The link a file for the tax office follows: written here alone, in the
+	// merge's transaction, so it always names the contact the merge kept.
+	if _, err = tx.Exec(ctx, `INSERT INTO contact_merge_links(duplicate,kept) VALUES($1,$2)
+		ON CONFLICT (duplicate) DO UPDATE SET kept=excluded.kept,merged_at=now()`, in.From, in.To); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, "DELETE FROM contact_merges WHERE duplicate=$1", in.From); err != nil {
 		return nil, err
 	}
