@@ -48,6 +48,7 @@ import {
   outgoing,
   trendEvents,
   openEventsNote,
+  eventsStepNote,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit, fitPhoto } from "./photo.js";
@@ -86,6 +87,8 @@ import {
   availableNumbers,
   journalMatches,
   documentedBookings,
+  offeredPresets,
+  presetSet,
   likelyDuplicates,
   countID,
   bookingDate,
@@ -1394,19 +1397,25 @@ function namedFilters(written) {
   return known.length ? Object.fromEntries(known) : null;
 }
 // Filters one click sets, above the booking list: each a set of the journal's
-// own filters, offered where the list has such bookings to show.
+// own filters. One is offered while the list has a booking for it, so that it
+// never leads to an empty list, and while it is set, so that it can be taken
+// back.
 function filterPresets() {
-  const kinds = recordKinds(page, !offlineEnabled), day = today(), { Starts, Ends } = fiscalYear() || s.event;
-  const month = day.slice(0, 7), last = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate();
-  return [
-    ...(Starts <= day && day <= Ends ? [["This month", { from: month + "-01", until: month + "-" + String(last).padStart(2, "0") }]] : []),
-    ...(kinds.includes("expense") ? [["Expenses without a document", { kind: "expense", document: "missing" }]] : []),
-    ...(kinds.includes("bill") ? [["Incoming invoices", { kind: "bill" }]] : []),
-    ...(kinds.includes("donation") ? [["Donations", { kind: "donation" }]] : []),
-    ...(kinds.includes("sponsorship") ? [["Sponsorships", { kind: "sponsorship" }]] : []),
-  ];
+  const day = today(), month = day.slice(0, 7), last = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate();
+  return offeredPresets(
+    [
+      ["This month", { from: month + "-01", until: month + "-" + String(last).padStart(2, "0") }],
+      ["Expenses without a document", { kind: "expense", document: "missing" }],
+      ["Incoming invoices", { kind: "bill" }],
+      ["Donations", { kind: "donation" }],
+      ["Sponsorships", { kind: "sponsorship" }],
+    ],
+    rows(),
+    recordKinds(page, !offlineEnabled),
+    journalFilters,
+  );
 }
-const presetOn = (preset) => Object.entries(preset).every(([key, value]) => journalFilters[key] === value);
+const presetOn = (preset) => presetSet(preset, journalFilters);
 function presetBar() {
   const presets = filterPresets();
   if (!presets.length) return "";
@@ -1452,7 +1461,8 @@ function changeFilters(b) {
   lastBookingRow = "";
   show();
   if (key) article.querySelector("#filter [name=filter]")?.focus();
-  else [...article.querySelectorAll(".presets [data-preset]")].find((button) => button.dataset.preset === b.dataset.preset)?.focus();
+  // A preset taken back is gone when no booking is left for it; the search takes the focus then.
+  else ([...article.querySelectorAll(".presets [data-preset]")].find((button) => button.dataset.preset === b.dataset.preset) || article.querySelector("#filter [name=filter]"))?.focus();
 }
 // The bookings a duplicate is looked for in before saving.
 const duplicateKinds = new Set(["income", "expense", "bill", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
@@ -7815,36 +7825,39 @@ function requestedPlace() {
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
   return { page: requested, year, space };
 }
-// The cashbook chart's event results need each event's figures, which only
-// the events list for the overview carries. The chart shows what is known and
-// asks for the current figures each time it is drawn, as a booking in an
-// event changes them; it then fills in the results alone, so focus and
-// scrolling stay where they are. Only the latest answer is used.
+// Two parts of an overview say what the fiscal year's events are: the
+// cashbook chart's event results, which need each event's figures, and the
+// Events step, which names the open events. Only the events list for the
+// overview carries both. The page shows what is known and asks for the
+// current list each time it is drawn, as a booking in an event or an event
+// recorded or closed elsewhere changes it; it then fills in those parts
+// alone, so focus and scrolling stay where they are. Either part may be
+// missing: an event's overview and a reporting period have no event results.
+// Only the latest answer is used.
 let eventFiguresAsked = 0;
 async function fillEventResults() {
-  const host = article.querySelector(".trend-results");
+  const host = article.querySelector(".trend-results"), note = article.querySelector(eventsStepNote);
   const year = selectedYear;
-  if (!host || !year) return;
+  if ((!host && !note) || !year) return;
   const asked = ++eventFiguresAsked;
-  host.setAttribute("aria-busy", "true");
+  host?.setAttribute("aria-busy", "true");
   try {
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
-    // An answer for a chart no longer shown changes nothing: the events may
+    // An answer for a page no longer shown changes nothing: the events may
     // have changed meanwhile, as when one was deleted.
-    if (asked !== eventFiguresAsked || year !== selectedYear || !host.isConnected) return;
+    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || note).isConnected) return;
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
-    host.innerHTML = trendEvents(spaces);
-    // The Events step names the open events of the same answer.
-    const note = article.querySelector('.task[data-page="Veranstaltungsliste"] small');
     if (note) note.textContent = openEventsNote(spaces);
+    if (!host) return;
+    host.innerHTML = trendEvents(spaces);
     // Results without a monthly chart stand alone, hidden while there are none.
     const alone = host.closest(".trend-alone");
     if (alone instanceof HTMLElement) alone.hidden = !host.innerHTML;
   } catch {
-    // The chart stands without the event results; the events page lists them.
+    // The page stands with the events it knew; the events page lists them.
   } finally {
-    host.removeAttribute("aria-busy");
+    host?.removeAttribute("aria-busy");
   }
 }
 // Last year's event beside the event's statement on the closing page: asked

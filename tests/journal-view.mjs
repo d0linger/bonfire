@@ -150,6 +150,10 @@ try {
   // money that went out, and what is listed without entering the totals.
   const mark = (row) => page.getByRole("row").filter({ hasText: row.Data.Label }).locator("td .st").getAttribute("class");
   assert.deepEqual([await mark(receipt), await mark(purchase), await mark(claim)], ["st ok", "st", "st plain"]);
+  // A quick filter is offered while the list has a booking for it: here an
+  // expense without a document and a sponsorship; no booking of this month,
+  // no incoming invoice and no donation.
+  assert.deepEqual(await page.locator(".presets .preset").allInnerTexts(), ["Expenses without a document", "Sponsorships"]);
   // A preset sets its filters with one click, shows as pressed and keeps the
   // focus; the chips name what it set.
   const preset = (name) => page.locator(".presets").getByRole("button", { name, exact: true });
@@ -170,6 +174,18 @@ try {
   await preset("Sponsorships").click();
   assert.equal(await count(), "3 entries");
   assert.equal(await page.locator(".chips").count(), 0);
+  // A filter set in the filter box shows its quick filter as pressed, so that
+  // one click takes it back. With no such booking it is gone again, and the
+  // search takes the focus.
+  await page.locator(".filter-box summary").click();
+  await page.locator("#filter [name=kind]").selectOption("bill");
+  await filterButton.click();
+  await page.getByText("No entries.", { exact: true }).waitFor();
+  assert.equal(await preset("Incoming invoices").getAttribute("aria-pressed"), "true");
+  await preset("Incoming invoices").click();
+  assert.equal(await count(), "3 entries");
+  assert.equal(await preset("Incoming invoices").count(), 0);
+  assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
 
   // Details open beside the journal. Entry forms keep their own dialog.
   const editor = page.locator("#entry-dialog");

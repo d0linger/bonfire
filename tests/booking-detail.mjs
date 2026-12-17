@@ -19,6 +19,8 @@ const op = (Kind, Target, Data) => ({ ID: randomUUID(), Kind, Target, Base: 0, D
 const contributor = op("contact", randomUUID(), {Label: "Contributor " + randomUUID(), Fields: {birth: "1985-06-09"}});
 const imported = op("income", id, {Label: caption, Contact: contributor.Target, Amount: 1500, Reference: "source:" + hash, Note: "Checked the source", Fields: {sheet: "Practice", cell: "C7", original: "15.00"}});
 const other = op("income", randomUUID(), {Amount: 1500});
+// An expense without a document: the list offers a quick filter for it.
+const bare = op("expense", randomUUID(), {Amount: 700});
 const document = new jsPDF();
 document.text("Synthetic booking evidence", 10, 15);
 const pdf = Buffer.from(document.output("arraybuffer"));
@@ -29,7 +31,7 @@ const one = receipt("First receipt", id), two = receipt("Second receipt", id), u
 const path = "online?event=" + ledger.ID;
 await call(path, {Ops: [
   op("import-source", "source:" + hash, {Reference: hash, Filename: "synthetic.xlsx", Status: "D1", File: source.toString("base64")}),
-  contributor, imported, other, one, two, unrelated,
+  contributor, imported, other, bare, one, two, unrelated,
 ]}, 200, {"X-Bonfire-Donor":"true"});
 const reader = "reader-" + randomUUID(), password = randomUUID();
 await createUser(admin, {Name: reader, Password: password, Role:"Read", Event:ledger.ID});
@@ -64,6 +66,8 @@ try {
     const row = page.locator('[data-booking-detail="' + id + '"]');
     // A booking with a receipt carries a paperclip, named for screen readers.
     assert.equal(await page.locator(".journal tbody tr").filter({ has: row }).locator(".doc-mark").innerText(), "With a document");
+    // The quick filter for the expense without a document stays offered under the search.
+    assert.deepEqual(await page.locator(".presets .preset").allInnerTexts(), ["Expenses without a document"]);
     // On a phone the booking text, the filter, its chip and a preset are 44 pixels tall.
     if (width === 390)
       for (const target of [row, page.locator(".filter-box summary"), page.locator(".chips .chip").first(), page.locator(".presets .preset").first()])

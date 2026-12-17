@@ -130,20 +130,23 @@ try {
   await desk.page.locator(".trend-legend").hover();
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   assert.equal(await desk.page.locator(".trend-months > li.selected").getAttribute("data-month"), "5");
+  // The Events step counts the open events and names them while they are few.
+  const eventsStep = desk.page.locator('.task[data-page="Veranstaltungsliste"] small');
+  assert.match(await eventsStep.innerText(), /^2 open · /);
+  const late = await call("events", { Year: year.ID, Name: "Chart late " + randomUUID().slice(0, 6), Starts: day("10-03"), Ends: day("10-03") });
   // A reporting period narrows the chart to its months and leaves out the events.
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
   await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);
   assert.equal(await desk.page.locator(".trend-events").count(), 0);
+  // The step still learns of the event recorded since: the page asks for the
+  // events each time it is drawn, with or without the chart's event results.
+  await eventsStep.filter({ hasText: "3 open" }).filter({ hasText: late.Name }).waitFor();
   // The table sits in a closed details box: its text, not its rendering.
   const cells = (await desk.page.locator(".trend table tbody tr").first().locator("td").allTextContents()).map((t) => t.replace(/\s+/g, " ").trim());
   assert.equal(cells[0], "€ 50,00");
   assert.equal(cells[1], "€ 25,00");
-  // The Events step counts the open events and names them while they are few.
-  const eventsStep = desk.page.locator('.task[data-page="Veranstaltungsliste"] small');
-  assert.match(await eventsStep.innerText(), /^2 open · /);
-  // A booking in the event since shows once the chart is drawn again, and so
-  // does an event recorded since, in the step as in the chart's answer.
-  const late = await call("events", { Year: year.ID, Name: "Chart late " + randomUUID().slice(0, 6), Starts: day("10-03"), Ends: day("10-03") });
+  // A booking in the event since shows once the chart is drawn again, and the
+  // step keeps what the same answer says.
   await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");
   await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();

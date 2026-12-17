@@ -417,6 +417,17 @@ export function journalMatches(row, filters, documented = new Set()) {
     (!filters.bar || data.Bar === filters.bar)
   );
 }
+// Whether the filters in force hold all a quick filter sets.
+/** @param {Record<string, string>} preset @param {Record<string, string>} filters */
+export const presetSet = (preset, filters) => Object.entries(preset).every(([key, value]) => filters[key] === value);
+// The quick filters a booking list offers: each with a booking to show among
+// the kinds the list holds, whatever else is filtered, and any that is set,
+// so that it can be taken back.
+/** @param {[string, Record<string, string>][]} presets @param {Row[]} rows @param {string[]} kinds the kinds the list holds @param {Record<string, string>} filters the filters in force */
+export function offeredPresets(presets, rows, kinds, filters) {
+  const documented = documentedBookings(rows), listed = rows.filter((r) => kinds.includes(r.Kind));
+  return presets.filter(([, preset]) => presetSet(preset, filters) || listed.some((r) => journalMatches(r, preset, documented)));
+}
 function cashAdjustment({ Kind, Data: v }, includes, pooled = false) {
   if (v.Amount == null || (v.Method && v.Method !== "Bar")) return 0;
   if (["supply", "skim", "transfer", "cashback"].includes(Kind)) {

@@ -992,6 +992,9 @@ function waitingWork(rows, day, e, online) {
     );
   return work;
 }
+// The note of the overview's Events step, which the page fills in again when
+// it has asked for the current events.
+export const eventsStepNote = '.task[data-page="Veranstaltungsliste"] small';
 // The events of the fiscal year still open, by name while they are few.
 export function openEventsNote(events) {
   if (!events.some((item) => !item.General)) return "Open events in this fiscal year";

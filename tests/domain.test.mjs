@@ -13,6 +13,7 @@ import {
   summary,
   monthCount, monthlySummary,
   journalMatches,
+  offeredPresets,
   openBills,
   renewedSponsors,
   yearFigures,
@@ -554,4 +555,33 @@ test("the top bar's mark is the icon the navigation shows for the page", () => {
   // mark, not by its section a second time.
   for (const page of ["Wallet list", "Feuerwehrkonten", "Backup", "Benutzer", "Audit-Log", "Systemstatus", "Erscheinungsbild"])
     assert.notEqual(titleOf(page), "Administration", page);
+});
+
+test("a quick filter is offered while the list has a booking for it, or while it is set", () => {
+  const row = (ID, Kind, Data = {}) => ({ ID, Kind, Data: { Date: "2031-04-10", Amount: 1000, ...Data } });
+  const presets = [
+    ["This month", { from: "2031-04-01", until: "2031-04-30" }],
+    ["Expenses without a document", { kind: "expense", document: "missing" }],
+    ["Incoming invoices", { kind: "bill" }],
+    ["Donations", { kind: "donation" }],
+  ];
+  const kinds = ["income", "expense", "bill", "donation"];
+  const offered = (rows, filters = {}, held = kinds) => offeredPresets(presets, rows, held, filters).map(([name]) => name);
+  // An income-only list of another month has nothing for any of them.
+  assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })]), []);
+  // A booking of the month; the expense has its receipt, so none is without a document.
+  const receipt = row("r", "attachment", { Reference: "b", File: "x" });
+  assert.deepEqual(offered([row("a", "income"), row("b", "expense", { Date: "2031-02-01" }), receipt]), ["This month"]);
+  // The receipt itself is no booking of the month.
+  assert.deepEqual(offered([row("b", "expense", { Date: "2031-02-01" }), receipt]), []);
+  // An expense without one, an invoice and a donation each bring their filter.
+  const mixed = [row("b", "expense", { Date: "2031-02-01" }), row("c", "bill", { Date: "2031-02-02" }), row("d", "donation", { Date: "2031-02-03" })];
+  assert.deepEqual(offered(mixed), ["Expenses without a document", "Incoming invoices", "Donations"]);
+  // A kind the list does not hold brings none.
+  assert.deepEqual(offered(mixed, {}, ["income", "expense"]), ["Expenses without a document"]);
+  // Other filters in force hide none: the choice reads the whole list.
+  assert.deepEqual(offered(mixed, { category: "Fest", from: "2031-05-01" }), ["Expenses without a document", "Incoming invoices", "Donations"]);
+  // One that is set stays, with or without a booking, so that it can be taken back.
+  assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "bill" }), ["Incoming invoices"]);
+  assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "expense" }), []);
 });
