@@ -220,6 +220,25 @@ func taxOfficeFile(ctx context.Context, tx pgx.Tx, d device, q donationCommand, 
 	if elsewhere {
 		return nil, fail("This year was reported with the federation sheet. Correct it with the federation sheet (Excel) too.")
 	}
+	// A donor assigned to a donation of a closed workspace is suspended while
+	// that workspace is open again: the review reads the booking alone then,
+	// a passing state that could lower or cancel what was reported. The file
+	// waits until the workspace is closed again or its booking corrected (a
+	// new revision ends the assignment). Reopening takes this period's lock
+	// (lockWorkspacePeriods), held here until the file is recorded.
+	var suspended string
+	err := tx.QueryRow(ctx, `SELECT w.name FROM entries e JOIN events w ON w.id=e.event AND NOT w.closed
+		JOIN entries l ON l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
+			AND l.data->'Fields'->>'revision'=e.revision::text
+		JOIN events g ON g.id=l.event AND g.general_ledger
+		WHERE e.kind='donation' AND `+strings.ReplaceAll(donationPeriodSQL, "$3", "$2")+`=$1 ORDER BY w.name LIMIT 1`,
+		q.Period, trimWhitespace).Scan(&suspended)
+	if err == nil {
+		return nil, fail("A donor assigned to a donation of " + suspended + " is suspended while that workspace is open. Close it again, or name the donor in its booking, then start a correction run.")
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
 	sent, _, err := transmittedTotals(ctx, tx, q.Period, q.Report)
 	if err != nil {
 		return nil, err

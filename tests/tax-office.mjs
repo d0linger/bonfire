@@ -481,8 +481,16 @@ await approved.step("Korrektur");
 // the assignment, and the donation falls back to the booking's donor.
 const assigned = await review();
 await call("manage", { Action: "reopen", Reason: "Invented correction" }, 200, { "X-Bonfire-Event": closing.ID });
-assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /or its donor changed/);
+assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /is suspended while that workspace is open/);
 await assigned.step("Korrektur");
+// A run approved while the workspace is open reads the booking alone, a
+// passing state: its file waits as well, so it cannot lower what was reported.
+const whileOpen = await review();
+assert.match(await command("FinanzOnline", { Report: whileOpen.report }, 422), /is suspended while that workspace is open/);
+await whileOpen.step("Korrektur");
+// A booking corrected in the open workspace ends the assignment: the next run
+// reads the booking's donor, and the file no longer waits for the workspace.
+await send(closing.ID, { ...op("donation", lateGift, { Label: "Gift " + tag, Amount: 1500, Contact: jana2, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }), Base: 1 });
 // A donation left out for want of a donor that gains one after the approval
 // may be reportable now: the run's file is held back as well.
 const unnamed = await call("events", { Year: fiscal.ID, Name: "Tax office bare " + far, Starts: day, Ends: day });
