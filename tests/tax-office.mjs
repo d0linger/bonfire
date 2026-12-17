@@ -514,9 +514,17 @@ const [kim, kimKept] = [randomUUID(), randomUUID()];
 const kima = (distinct) => ({ ...person("Kim", "1972-03-04"), Fields: { ...person("Kim", "1972-03-04").Fields, distinct } });
 await send(ledger.ID, op("contact", kim, kima("First entry")), op("contact", kimKept, kima("Second entry")));
 assert.equal((await command("vbPK", { Keys: [{ Kontakt: kim, VBPK: key(), Geburtsdatum: "1972-03-04", Vorname: "Kim", Nachname: "Invented " + tag }] })).stored, 1);
-await send(ledger.ID, op("donation", randomUUID(), { Label: "Gift " + tag, Amount: 900, Contact: kim, Method: "Bar", Fields: { reporting: period } }));
+const kimGift = randomUUID();
+const kimDonation = (Contact) => ({ Label: "Gift " + tag, Amount: 900, Contact, Method: "Bar", Fields: { reporting: period } });
+await send(ledger.ID, op("donation", kimGift, kimDonation(kim)));
 const beforeMerge = await review();
-assert.equal((await merge(kim, kimKept)).moved, true);
+// The merge moves the donation to the contact kept, as the page does.
+const kimSeen = (await call("contacts/usage?contact=" + kim)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+assert.deepEqual(await call("contacts/merge", { From: kim, To: kimKept, Reason: "Invented merge", Seen: kimSeen, Begin: true }, 200, {}), { begun: true });
+await send(ledger.ID, { ...op("donation", kimGift, { ...kimDonation(kimKept), Note: "Invented merge" }), Base: 1 });
+assert.equal((await call("contacts/merge", { From: kim, To: kimKept, Reason: "Invented merge", Seen: [] }, 200, {})).moved, true);
+const kimNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === kimGift);
+assert.equal(kimNow.Data.Contact, kimKept);
 assert.ok((await command("FinanzOnline", { Report: beforeMerge.report })).datei);
 await beforeMerge.step("Korrektur");
 // A reported donation whose amount changed since the approval holds the file

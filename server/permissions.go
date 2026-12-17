@@ -197,7 +197,7 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT INSERT ON fire_account_links TO bonfire_runtime;
  GRANT INSERT,UPDATE ON wallet_catalog TO bonfire_runtime;
  GRANT INSERT,UPDATE,DELETE ON contact_merges TO bonfire_runtime;
- GRANT INSERT,UPDATE(kept,merged_at) ON contact_merge_links TO bonfire_runtime;
+ GRANT INSERT,UPDATE(kept,merged_at),DELETE ON contact_merge_links TO bonfire_runtime;
  GRANT INSERT ON event_catalog_wallets TO bonfire_runtime;
  GRANT INSERT ON wallet_batch_receipts,wallet_receipt_revisions,event_booking_revisions,event_result_revisions TO bonfire_runtime;
  REVOKE INSERT, UPDATE ON event_records FROM bonfire_runtime;
