@@ -66,7 +66,7 @@ type request struct {
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
 var idPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-var kinds = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question")
+var kinds = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question donor-link")
 var money = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price supply skim return opening actual")
 var denoms = map[string]int64{"20000": 20000, "10000": 10000, "5000": 5000, "2000": 2000, "1000": 1000, "500": 500, "200": 200, "100": 100, "50": 50, "20": 20, "10": 10, "5": 5, "2": 2, "1": 1}
 
@@ -177,6 +177,10 @@ func validate(o op, accounts bool) error {
 	}
 	if slices.Contains([]string{"supply", "skim", "return", "cashback"}, o.Kind) && v.Wallet == "" {
 		return failField("Wallet", "wallet_missing", "Select a wallet.")
+	}
+	// A receivable's due date is a date, as lists sort and show it.
+	if o.Kind == "sponsorship" && v.Fields["due"] != "" && !date(v.Fields["due"]) {
+		return failField("field_due", "due_invalid", "Check the due date.")
 	}
 	// An incoming invoice to pay: an amount owed, due by a date, which an
 	// expense that names it in its field "bill" pays.
@@ -330,16 +334,18 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !d.Donor && o.Data.Fields["birth"] != "" {
 			return "", problem{403, "Access to reporting data is required."}
 		}
+		// Which contact one was merged into is the merge's alone (contact_merge.go).
 		delete(o.Data.Fields, "vbpk")
-		var birth, vbpk *string
+		delete(o.Data.Fields, "mergedInto")
+		var birth, vbpk, merged *string
 		var sameName, sameBirth bool
-		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',
+		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',data->'Fields'->>'mergedInto',
 			`+namesMatch("data->'Fields'->>'given'", "$2")+` AND `+namesMatch("data->'Fields'->>'family'", "$3")+`,coalesce(data->'Fields'->>'birth','')=$4
-			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &sameName, &sameBirth)
+			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &merged, &sameName, &sameBirth)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
-		kept := map[string]*string{"vbpk": vbpk}
+		kept := map[string]*string{"vbpk": vbpk, "mergedInto": merged}
 		if !d.Donor {
 			kept["birth"] = birth
 		}
@@ -546,6 +552,11 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		}
 		if paid+*o.Data.Amount > limit {
 			return "Konflikt", nil
+		}
+	}
+	if o.Kind == "donor-link" {
+		if err := checkDonorLink(ctx, tx, d, o); err != nil {
+			return "", err
 		}
 	}
 	if o.Kind == "handover" {
@@ -768,6 +779,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if d.IncidentState == "returning" && (q.Resolve != "" || q.Action != "" && q.Action != "Ende") {
 		return nil, problem{403, "A returning device may only reconcile its data and confirm the end of entry."}
 	}
+	if err = lockBatchPeriods(ctx, tx, d.Event, q.Ops, q.Action == "Abschluss" || q.Action == closeYear, q.Resolve); err != nil {
+		return nil, err
+	}
 	if err = lockBatchResources(ctx, tx, q.Ops); err != nil {
 		return nil, err
 	}
@@ -852,6 +866,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			}
 			if err = validate(o, d.Accounts); err != nil {
 				return nil, err
+			}
+			// The one who takes an assignment of a donor over needs the access
+			// it was made with.
+			if o.Kind == "donor-link" && !d.Donor {
+				return nil, problem{403, "Unlock the reporting data to assign a donor."}
 			}
 			outcome, err := inspect(ctx, tx, origin, o)
 			if err != nil {

@@ -2868,20 +2868,70 @@ body.auth-screen .auth-card {
   margin-bottom: 4px;
   border-bottom: 1px solid var(--line-strong);
 }
-/* A month's figures, shown beside its bars while the pointer is on the
-   month or after a tap; the table for screen readers carries the same.
-   Only a pointer that can hover opens them on hover, so a second tap on a
-   phone closes them. */
+/* The month shown in the line under the bars stands out; while the pointer
+   is on the chart, or after a tap, the other months step back. */
+.trend-months li {
+  cursor: pointer;
+}
+.trend-months li.selected svg {
+  background: color-mix(in srgb, var(--line-strong) 25%, transparent);
+}
+.trend-months li.selected > span {
+  color: var(--ink);
+  font-weight: 600;
+}
+.trend-months rect {
+  transition: opacity 120ms ease;
+}
 @media (hover: hover) {
-  .trend-months li:hover svg {
-    background: color-mix(in srgb, var(--line-strong) 25%, transparent);
+  .trend-months:hover li:not(.selected) rect.trend-in,
+  .trend-months:hover li:not(.selected) rect.trend-out {
+    opacity: 0.45;
   }
-  /* The figures belong to their month: the pointer on them keeps it open,
-     also where they reach over the next month. */
-  .trend-months li:hover .trend-tip {
-    display: block;
-    pointer-events: auto;
+}
+.trend-months.pinned li:not(.selected) rect.trend-in,
+.trend-months.pinned li:not(.selected) rect.trend-out {
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: reduce) {
+  .trend-months rect {
+    transition: none;
   }
+}
+/* One month's figures, in a line of their own under the bars. */
+.trend-details {
+  min-height: 2.6rem;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+.trend-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 20px;
+}
+.trend-detail[hidden] {
+  display: none;
+}
+.trend-detail dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+}
+.trend-detail dl div {
+  display: flex;
+  gap: 6px;
+}
+.trend-detail dt {
+  color: var(--muted);
+}
+.trend-detail dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 /* The chart's figures as a table, closed by default. */
 details.trend-table {
@@ -2893,71 +2943,21 @@ details.trend-table {
 .trend-table-scroll {
   overflow-x: auto;
 }
-.trend-months li {
-  position: relative;
-  cursor: default;
-}
-.trend-months li.active svg {
-  background: color-mix(in srgb, var(--line-strong) 25%, transparent);
-}
-.trend-tip {
-  display: none;
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 5;
-  width: max-content;
-  min-width: 11rem;
-  max-width: 15rem;
-  padding: 8px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-menu);
-  color: var(--ink);
-  font-size: var(--text-sm);
-  line-height: 1.4;
-  pointer-events: none;
-}
-.trend-tip-end {
-  right: 0;
-  left: auto;
-}
-.trend-months li.active .trend-tip {
-  display: block;
-}
-.trend-months li.tip-dismissed .trend-tip {
-  display: none;
-}
-.trend-tip dl {
-  display: grid;
-  gap: 2px;
-  margin: 4px 0 0;
-}
-.trend-tip dl div {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-}
-.trend-tip dt {
-  color: var(--muted);
-}
-.trend-tip dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
+/* All results share one set of columns, so every bar starts on the same
+   zero line, whatever the width of its amount. */
 .trend-events {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto;
+  gap: 8px 12px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .trend-events li {
   display: grid;
-  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr) auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 12px;
   font-size: var(--text-md);
 }
 .trend-name {
@@ -2975,8 +2975,10 @@ details.trend-table {
   text-align: right;
 }
 @media (max-width: 600px) {
-  .trend-events li {
+  .trend-events {
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .trend-events li {
     row-gap: 4px;
   }
   .trend-events svg {

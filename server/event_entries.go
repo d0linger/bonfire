@@ -143,7 +143,8 @@ func donationPeriod(v data) string {
 	if period := strings.TrimSpace(v.Fields["reporting"]); period != "" {
 		return period
 	}
-	return strings.SplitN(v.Date, "-", 2)[0]
+	// As donationPeriodSQL reads a stored donation.
+	return v.Date[:min(4, len(v.Date))]
 }
 
 func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {

@@ -17,7 +17,7 @@ import {
   renewedSponsors,
   yearFigures,
 } from "../web/domain.js";
-import { overview, walletTable } from "../web/workplace.js";
+import { overview, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -389,7 +389,23 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   assert.deepEqual(march, [0, 75]);
   assert.deepEqual(april, [75, 25]);
   assert.match(signed, /<rect class="trend-axis" x="0" y="74.5" width="20" height="1">/);
-  assert.doesNotMatch(html, /trend-axis" x="0"/);
+  // The month chart's zero line shows only where a month needs it.
+  assert.doesNotMatch(html, /trend-axis" x="0" y="[\d.]+" width="20"/);
+});
+
+test("event result bars share one zero line, at the left while no result is a loss", () => {
+  const event = (Name, receipts, paid) => ({ ID: Name, Name, Starts: "2027-05-01", ReceiptsCents: receipts, PaidCents: paid, OutstandingCents: 0 });
+  const gains = trendEvents([event("Fair", 5000, 0), event("Dinner", 20000, 0)]);
+  assert.equal([...gains.matchAll(/<rect class="trend-axis" x="0" y="0" width="1" height="10">/g)].length, 2);
+  assert.match(gains, /<rect class="trend-in" x="0" y="1" width="200" height="8">/);
+  assert.match(gains, /<rect class="trend-in" x="0" y="1" width="50" height="8">/);
+  const mixed = trendEvents([event("Fair", 5000, 0), event("Dinner", 0, 10000)]);
+  assert.equal([...mixed.matchAll(/<rect class="trend-axis" x="99.5" y="0" width="1" height="10">/g)].length, 2);
+  assert.match(mixed, /<rect class="trend-out" x="0" y="1" width="100" height="8">/);
+  assert.match(mixed, /<rect class="trend-in" x="100" y="1" width="50" height="8">/);
+  const losses = trendEvents([event("Fair", 0, 5000)]);
+  assert.match(losses, /<rect class="trend-axis" x="199" y="0" width="1" height="10">/);
+  assert.match(losses, /<rect class="trend-out" x="0" y="1" width="200" height="8">/);
 });
 
 test("the overdue invoices count every payment, also one after the chosen reporting period", () => {

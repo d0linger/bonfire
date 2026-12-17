@@ -17,6 +17,11 @@ func projectData(v *data, kind string, d device) {
 		delete(v.Fields, "birth")
 		delete(v.Fields, "vbpk")
 	}
+	// Who gave a donation is reporting data: without donor access an
+	// assignment shows only that it exists.
+	if kind == "donor-link" {
+		*v = data{Label: "Donor assignment", Date: v.Date}
+	}
 	if kind != "original" {
 		return
 	}

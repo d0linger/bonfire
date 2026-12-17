@@ -6,7 +6,7 @@
 // Every name, date and amount here is invented.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { chromium } from "./english-browser.mjs";
@@ -463,6 +463,110 @@ assert.ok(!records(reusedFile.datei).some((r) => r.ref === refs[anna] && r.type 
 // A year reported with files from here is not recorded as sent through the
 // federation's sheet as well.
 assert.match(await reused.step("Übermittelt", {}, 422), /with a file from here/);
+// A donation of a closed workspace given another donor after the approval
+// holds the run's file back: its donor is no longer the donation's.
+const closing = await call("events", { Year: fiscal.ID, Name: "Tax office closed " + far, Starts: day, Ends: day });
+const lateGift = randomUUID();
+await send(closing.ID, op("donation", lateGift, { Label: "Gift " + tag, Amount: 1500, Contact: jana1, Method: "Bar", Fields: { reporting: period } }));
+await send(closing.ID, op("opening", randomUUID(), { Label: "Opening", Amount: 0 }), op("actual", randomUUID(), { Label: "Observed balance", Amount: 1500 }));
+await call("online?event=" + closing.ID, { Action: "Abschluss" });
+await reused.step("Korrektur");
+const approved = await review();
+const linkKey = "donor-link:" + createHash("sha256").update(closing.ID + "|" + lateGift).digest("hex").slice(0, 32);
+await send(ledger.ID, op("donor-link", linkKey, { Label: "Donor assignment", Contact: jana2, Reference: lateGift, Note: "Invented reassignment",
+  Fields: { workspace: closing.ID, revision: "1" } }));
+assert.match(await command("FinanzOnline", { Report: approved.report }, 422), /or its donor changed/);
+await approved.step("Korrektur");
+// A run approved with the assigned donor: reopening the workspace suspends
+// the assignment, and the donation falls back to the booking's donor.
+const assigned = await review();
+await call("manage", { Action: "reopen", Reason: "Invented correction" }, 200, { "X-Bonfire-Event": closing.ID });
+assert.match(await command("FinanzOnline", { Report: assigned.report }, 422), /assignment rests while the workspace/);
+await assigned.step("Korrektur");
+// While the workspace is open the review reads the booking alone, a passing
+// state: no run is approved on it, so neither a file nor the federation's
+// sheet can lower what was reported.
+const whileOpen = await command("Vorschau");
+assert.match(await command("Geprüft", { Report: randomUUID(), Request: randomUUID(), Reason: "Invented review note", Digest: whileOpen.sha256 }, 422),
+  /assignment rests while the workspace/);
+// A booking corrected in the open workspace ends the assignment: the next run
+// reads the booking's donor, and the file no longer waits for the workspace.
+await send(closing.ID, { ...op("donation", lateGift, { Label: "Gift " + tag, Amount: 1500, Contact: jana2, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }), Base: 1 });
+// A donation left out for want of a donor that gains one after the approval
+// may be reportable now: the run's file is held back as well.
+const unnamed = await call("events", { Year: fiscal.ID, Name: "Tax office bare " + far, Starts: day, Ends: day });
+const bareGift = randomUUID();
+await send(unnamed.ID, op("donation", bareGift, { Label: "Gift " + tag, Amount: 800, Method: "Bar", Fields: { reporting: period } }),
+  op("opening", randomUUID(), { Label: "Opening", Amount: 0 }), op("actual", randomUUID(), { Label: "Observed balance", Amount: 800 }));
+await call("online?event=" + unnamed.ID, { Action: "Abschluss" });
+const omitting = await review();
+const bareKey = "donor-link:" + createHash("sha256").update(unnamed.ID + "|" + bareGift).digest("hex").slice(0, 32);
+await send(ledger.ID, op("donor-link", bareKey, { Label: "Donor assignment", Contact: jana2, Reference: bareGift, Note: "Invented assignment",
+  Fields: { workspace: unnamed.ID, revision: "1" } }));
+assert.match(await command("FinanzOnline", { Report: omitting.report }, 422), /or its donor changed/);
+await omitting.step("Korrektur");
+// So does a booking corrected in its open workspace: a donation left out for
+// want of a donor that names one now.
+const plainGift = randomUUID();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 600, Method: "Bar", Fields: { reporting: period } }));
+const unchanged = await review();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 600, Contact: jana1, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }, 1));
+assert.match(await command("FinanzOnline", { Report: unchanged.report }, 422), /or its donor changed/);
+await unchanged.step("Korrektur");
+// A donation the last file transmitted whose booking names no donor now
+// holds the file back: the file would lower that donor's total by an
+// omission nobody chose.
+const bertGift = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === gifts[2].target);
+await send(ledger.ID, { ...donation({ ...gifts[2], Amount: bertGift.Data.Amount, Contact: "" }, { Note: "Invented correction" }), Base: bertGift.Revision });
+const noDonor = await review();
+assert.match(await command("FinanzOnline", { Report: noDonor.report }, 422), /reported before has no donor now/);
+await noDonor.step("Korrektur");
+await send(ledger.ID, { ...donation({ ...gifts[2], Amount: bertGift.Data.Amount }, { Note: "Invented correction" }), Base: bertGift.Revision + 1 });
+// A run approved as the bookings stand builds its file.
+const settled = await review();
+assert.ok((await command("FinanzOnline", { Report: settled.report })).datei);
+await settled.step("Korrektur");
+// A donor merged after the approval is still the same person: the merge the
+// server recorded joins the two, so the run's file is built.
+const [kim, kimKept] = [randomUUID(), randomUUID()];
+const kima = (distinct) => ({ ...person("Kim", "1972-03-04"), Fields: { ...person("Kim", "1972-03-04").Fields, distinct } });
+await send(ledger.ID, op("contact", kim, kima("First entry")), op("contact", kimKept, kima("Second entry")));
+assert.equal((await command("vbPK", { Keys: [{ Kontakt: kim, VBPK: key(), Geburtsdatum: "1972-03-04", Vorname: "Kim", Nachname: "Invented " + tag }] })).stored, 1);
+const kimGift = randomUUID();
+const kimDonation = (Contact) => ({ Label: "Gift " + tag, Amount: 900, Contact, Method: "Bar", Fields: { reporting: period } });
+await send(ledger.ID, op("donation", kimGift, kimDonation(kim)));
+const beforeMerge = await review();
+// The merge moves the donation to the contact kept, as the page does.
+const kimSeen = (await call("contacts/usage?contact=" + kim)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
+assert.deepEqual(await call("contacts/merge", { From: kim, To: kimKept, Reason: "Invented merge", Seen: kimSeen, Begin: true }, 200, {}), { begun: true });
+await send(ledger.ID, { ...op("donation", kimGift, { ...kimDonation(kimKept), Note: "Invented merge" }), Base: 1 });
+assert.equal((await call("contacts/merge", { From: kim, To: kimKept, Reason: "Invented merge", Seen: [] }, 200, {})).moved, true);
+const kimNow = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === kimGift);
+assert.equal(kimNow.Data.Contact, kimKept);
+assert.ok((await command("FinanzOnline", { Report: beforeMerge.report })).datei);
+await beforeMerge.step("Korrektur");
+// Restored, the duplicate is a donor of its own again: a donation moved back
+// to it after the approval holds the run's file back.
+const onKept = await review();
+const asDonor = { ...donor, "X-Bonfire-Event": ledger.ID };
+const kimRow = (await call("online?event=" + ledger.ID, {}, 200, asDonor)).entries.find((r) => r.ID === kim);
+const restored = kima("First entry");
+await send(ledger.ID, op("contact", kim, { ...restored, Fields: { ...restored.Fields, lifecycle: "Wiederhergestellt", lifecycleReason: "Invented restore" } }, kimRow.Revision));
+assert.notEqual((await call("online?event=" + ledger.ID, {}, 200, asDonor)).entries.find((r) => r.ID === kim).Data.Retired, true);
+await send(ledger.ID, { ...op("donation", kimGift, { ...kimDonation(kim), Note: "Invented correction" }), Base: 2 });
+assert.equal((await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === kimGift).Data.Contact, kim);
+assert.match(await command("FinanzOnline", { Report: onKept.report }, 422), /or its donor changed/);
+await onKept.step("Korrektur");
+// A reported donation whose amount changed since the approval holds the file
+// back, and so does one moved to another reporting year.
+const amounts = await review();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 700, Contact: jana1, Method: "Bar", Note: "Invented correction", Fields: { reporting: period } }, 2));
+assert.match(await command("FinanzOnline", { Report: amounts.report }, 422), /or its donor changed/);
+await amounts.step("Korrektur");
+const moved = await review();
+await send(ledger.ID, op("donation", plainGift, { Label: "Gift " + tag, Amount: 700, Contact: jana1, Method: "Bar", Note: "Invented correction", Fields: { reporting: federal } }, 3));
+assert.match(await command("FinanzOnline", { Report: moved.report }, 422), /or its donor changed/);
+await moved.step("Korrektur");
 // A year reported with the federation sheet stays with it: a file from here
 // would report every donor a second time, and no transmission with one is
 // recorded.

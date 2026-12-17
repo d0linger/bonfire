@@ -61,7 +61,7 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 			ev.closed OR coalesce(y.closed,false) OR `+inClosedPeriod+`,e.data
 		FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year
 		WHERE e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)
-			AND e.kind NOT IN ('original','attachment','attachment-file')
+			AND e.kind NOT IN ('original','attachment','attachment-file','donor-link')
 		ORDER BY y.starts NULLS FIRST,ev.starts,ev.name,e.event,e.id`, contact)
 	if err != nil {
 		return nil, err
@@ -260,7 +260,7 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 		seen[[2]string{u.Event, u.ID}] = u.Revision
 	}
 	rows, err := tx.Query(ctx, `SELECT event::text,id,revision FROM entries WHERE data->>'Contact'=$1
-		AND NOT coalesce((data->>'Retired')::boolean,false) AND kind NOT IN ('original','attachment','attachment-file')`, in.From)
+		AND NOT coalesce((data->>'Retired')::boolean,false) AND kind NOT IN ('original','attachment','attachment-file','donor-link')`, in.From)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +306,17 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", name, "Kontakt zusammengeführt", in.From); err != nil {
+		return nil, err
+	}
+	// The link a file for the tax office follows: written here alone, in the
+	// merge's transaction, so it always names the contact the merge kept. The
+	// contact kept is in use, so a link of its own from an earlier merge, which
+	// a restore left behind, ends here: the links never turn back on themselves.
+	if _, err = tx.Exec(ctx, "DELETE FROM contact_merge_links WHERE duplicate=$1", in.To); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO contact_merge_links(duplicate,kept) VALUES($1,$2)
+		ON CONFLICT (duplicate) DO UPDATE SET kept=excluded.kept,merged_at=now()`, in.From, in.To); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "DELETE FROM contact_merges WHERE duplicate=$1", in.From); err != nil {
