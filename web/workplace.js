@@ -993,7 +993,7 @@ function waitingWork(rows, day, e, online) {
   return work;
 }
 // The events of the fiscal year still open, by name while they are few.
-function openEventsNote(events) {
+export function openEventsNote(events) {
   if (!events.some((item) => !item.General)) return "Open events in this fiscal year";
   const open = events.filter((item) => !item.General && !item.Closed);
   if (!open.length) return "All events closed";

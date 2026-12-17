@@ -47,6 +47,7 @@ import {
   appNamed,
   outgoing,
   trendEvents,
+  openEventsNote,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit, fitPhoto } from "./photo.js";
@@ -7834,6 +7835,9 @@ async function fillEventResults() {
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
     host.innerHTML = trendEvents(spaces);
+    // The Events step names the open events of the same answer.
+    const note = article.querySelector('.task[data-page="Veranstaltungsliste"] small');
+    if (note) note.textContent = openEventsNote(spaces);
     // Results without a monthly chart stand alone, hidden while there are none.
     const alone = host.closest(".trend-alone");
     if (alone instanceof HTMLElement) alone.hidden = !host.innerHTML;
