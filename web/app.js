@@ -1397,9 +1397,8 @@ function namedFilters(written) {
   return known.length ? Object.fromEntries(known) : null;
 }
 // Filters one click sets, above the booking list: each a set of the journal's
-// own filters. One is offered while the list has a booking for it, so that it
-// never leads to an empty list, and while it is set, so that it can be taken
-// back.
+// own filters. One is offered while the list holds an entry for it, whatever
+// else is filtered, and while it is set, so that it can be taken back.
 function filterPresets() {
   const day = today(), month = day.slice(0, 7), last = new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate();
   return offeredPresets(
@@ -1461,7 +1460,7 @@ function changeFilters(b) {
   lastBookingRow = "";
   show();
   if (key) article.querySelector("#filter [name=filter]")?.focus();
-  // A preset taken back is gone when no booking is left for it; the search takes the focus then.
+  // A preset taken back is gone when the list has no entry for it; the search takes the focus then.
   else ([...article.querySelectorAll(".presets [data-preset]")].find((button) => button.dataset.preset === b.dataset.preset) || article.querySelector("#filter [name=filter]"))?.focus();
 }
 // The bookings a duplicate is looked for in before saving.

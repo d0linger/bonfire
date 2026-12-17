@@ -19,7 +19,7 @@ import {
   yearFigures,
   eur,
 } from "../web/domain.js";
-import { overview, pageIcon, titleOf, trendEvents, walletTable } from "../web/workplace.js";
+import { overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -557,7 +557,7 @@ test("the top bar's mark is the icon the navigation shows for the page", () => {
     assert.notEqual(titleOf(page), "Administration", page);
 });
 
-test("a quick filter is offered while the list has a booking for it, or while it is set", () => {
+test("a quick filter is offered while the list has an entry for it, or while it is set", () => {
   const row = (ID, Kind, Data = {}) => ({ ID, Kind, Data: { Date: "2031-04-10", Amount: 1000, ...Data } });
   const presets = [
     ["This month", { from: "2031-04-01", until: "2031-04-30" }],
@@ -565,23 +565,34 @@ test("a quick filter is offered while the list has a booking for it, or while it
     ["Incoming invoices", { kind: "bill" }],
     ["Donations", { kind: "donation" }],
   ];
-  const kinds = ["income", "expense", "bill", "donation"];
+  // The kinds the online cashbook lists: bookings, and receipts and papers as entries of their own.
+  const kinds = recordKinds("Journal", true);
+  assert.ok(["income", "expense", "bill", "donation", "attachment", "paper"].every((kind) => kinds.includes(kind)));
   const offered = (rows, filters = {}, held = kinds) => offeredPresets(presets, rows, held, filters).map(([name]) => name);
+  // The test is the list's own: with no other filter in force, a filter is offered exactly when the list it opens is not empty.
+  const listed = (rows, filters) => rows.filter((r) => kinds.includes(r.Kind) && journalMatches(r, filters, documentedBookings(rows))).length;
   // An income-only list of another month has nothing for any of them.
   assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })]), []);
   // A booking of the month; the expense has its receipt, so none is without a document.
   const receipt = row("r", "attachment", { Reference: "b", File: "x" });
   assert.deepEqual(offered([row("a", "income"), row("b", "expense", { Date: "2031-02-01" }), receipt]), ["This month"]);
-  // The receipt itself is no booking of the month.
-  assert.deepEqual(offered([row("b", "expense", { Date: "2031-02-01" }), receipt]), []);
+  // A receipt of the month is an entry the cashbook lists under these dates,
+  // as it does when they are set in the filter box; it is no expense without
+  // a document, since only money bookings carry one.
+  const receiptOnly = [row("b", "expense", { Date: "2031-02-01" }), receipt];
+  assert.deepEqual(offered(receiptOnly), ["This month"]);
+  assert.deepEqual(presets.map(([, preset]) => listed(receiptOnly, preset)), [1, 0, 0, 0]);
+  // The same receipt in another month brings none.
+  assert.deepEqual(offered([row("b", "expense", { Date: "2031-02-01" }), row("r", "attachment", { Reference: "b", File: "x", Date: "2031-02-02" })]), []);
   // An expense without one, an invoice and a donation each bring their filter.
   const mixed = [row("b", "expense", { Date: "2031-02-01" }), row("c", "bill", { Date: "2031-02-02" }), row("d", "donation", { Date: "2031-02-03" })];
   assert.deepEqual(offered(mixed), ["Expenses without a document", "Incoming invoices", "Donations"]);
   // A kind the list does not hold brings none.
   assert.deepEqual(offered(mixed, {}, ["income", "expense"]), ["Expenses without a document"]);
-  // Other filters in force hide none: the choice reads the whole list.
+  // Other filters in force hide none: the choice reads the whole list and
+  // stays as it is while the list is narrowed.
   assert.deepEqual(offered(mixed, { category: "Fest", from: "2031-05-01" }), ["Expenses without a document", "Incoming invoices", "Donations"]);
-  // One that is set stays, with or without a booking, so that it can be taken back.
+  // One that is set stays, with or without an entry, so that it can be taken back.
   assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "bill" }), ["Incoming invoices"]);
   assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "expense" }), []);
 });

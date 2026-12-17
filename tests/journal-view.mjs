@@ -150,7 +150,7 @@ try {
   // money that went out, and what is listed without entering the totals.
   const mark = (row) => page.getByRole("row").filter({ hasText: row.Data.Label }).locator("td .st").getAttribute("class");
   assert.deepEqual([await mark(receipt), await mark(purchase), await mark(claim)], ["st ok", "st", "st plain"]);
-  // A quick filter is offered while the list has a booking for it: here an
+  // A quick filter is offered while the list has an entry for it: here an
   // expense without a document and a sponsorship; no booking of this month,
   // no incoming invoice and no donation.
   assert.deepEqual(await page.locator(".presets .preset").allInnerTexts(), ["Expenses without a document", "Sponsorships"]);
