@@ -850,26 +850,38 @@ export function walletTable(rows, actions = "") {
   );
 }
 // One opening balance per account (or one in total) makes the book balance usable.
+// An event without one starts at zero: its change money is counted in the
+// wallets and is never revenue.
 export function openingState(e, rows) {
   const opening = rows.filter((r) => r.Kind === "opening");
   const duplicate =
     new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
       .size < opening.length;
+  const zero = !e.General && !opening.length;
   return {
     opening,
     duplicate,
-    start:
-      opening.length && !duplicate
+    zero,
+    start: zero
+      ? 0
+      : opening.length && !duplicate
         ? opening.reduce((n, r) => n + r.Data.Amount, 0)
         : null,
   };
+}
+// The change money the wallets were counted with at the start, if any.
+export function changeMoney(rows) {
+  const pool = poolCount(rows, "Anfang");
+  if (pool) return pool.Data.Amount ?? null;
+  const counts = rows.filter((r) => r.Kind === "count" && r.Data.Phase === "Anfang" && r.Data.Wallet && r.Data.Amount != null);
+  return counts.length ? counts.reduce((n, r) => n + r.Data.Amount, 0) : null;
 }
 const figure = (value) =>
   value == null ? '<span class="unknown">Pending</span>' : esc(eur(value));
 // The same figures as the overview, shown above the journal independent of its filters.
 export function balanceStrip(e, rows) {
   const money = summary(rows);
-  const report = closure(rows, e.Accounts, false)["report.closing"];
+  const report = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"];
   const { duplicate, start } = openingState(e, rows);
   const cell = (title, value, cl = "") =>
     "<div" + (cl ? ' class="' + cl + '"' : "") + "><dt>" + title + "</dt><dd>" + figure(value) + "</dd></div>";
@@ -1055,10 +1067,12 @@ export function overview(
     : "";
   const money = eventMode ? eventStatementSummary(rows) : summary(rows);
   const result = eventMode ? money.result : money.ear;
-  const reconciliation = closure(rows, e.Accounts, false)["report.closing"];
-  const { opening, duplicate: duplicateOpening, start } = openingState(e, rows);
+  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"];
+  const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows);
+  const float = eventMode || !e.General ? changeMoney(rows) : null;
   let openingText = "Opening balance recorded";
   if (duplicateOpening) openingText = "Multiple opening balances · Check the period";
+  else if (zero) openingText = "Starts at € 0.00 · change money is not revenue";
   else if (!opening.length) openingText = canAddOpening
     ? '<button type="button" class="opening-action" data-act="focusEntry" aria-haspopup="dialog">Opening balance missing</button>'
     : "Opening balance missing";
@@ -1148,6 +1162,7 @@ export function overview(
     head("Account balances") +
     accounts +
     line("Landmark", "Opening balance", eur(start)) +
+    (float != null ? line("Wallet", "Change money issued", eur(float)) : "") +
     line("Wallet", "Unreimbursed expenses", eur(money.outstanding)) +
     '<p class="panel-foot">' +
     esc(

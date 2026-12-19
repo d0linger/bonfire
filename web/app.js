@@ -8263,7 +8263,7 @@ function show() {
   } else if (checks) {
     const event = s.event;
     // The verdict speaks about the balances in the table above it, so it uses the same ones.
-    const balance = closure(rows(), event.Accounts, s.closed)["report.closing"];
+    const balance = closure(rows(), event.Accounts, s.closed, rows(), undefined, !event.General)["report.closing"];
     api("online?event=" + encodeURIComponent(event.ID), {ClosingPreview: true}).then(async issues => {
       if (!checks.isConnected) return;
       // The server checks the records as they are now and names the postings

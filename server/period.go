@@ -103,8 +103,22 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 	if len(byEvent) == 0 {
 		return "", fail("No workspace balances in this period.")
 	}
+	// An event starts at zero unless it recorded an opening balance; the
+	// general cashbook always needs its own.
+	general := map[string]bool{}
+	generalRows, err := tx.Query(ctx, "SELECT id::text FROM events WHERE general_ledger AND id IN ("+scope+")", start, end, year)
+	if err != nil {
+		return "", err
+	}
+	ids, err := pgx.CollectRows(generalRows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		general[id] = true
+	}
 	for event, eventRows := range byEvent {
-		if err = checkBalance(eventRows, accountMode); err != nil {
+		if err = checkBalance(eventRows, accountMode, !general[event]); err != nil {
 			return "", err
 		}
 		// A wallet settlement spans its opening and closing counts. Load prior

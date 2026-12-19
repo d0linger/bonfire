@@ -1198,23 +1198,27 @@ var cashKinds = map[string]bool{
 // eventBalance checks an event's cash before it closes. An event that only
 // collects bookings of the general cashbook has no wallet and no cash of its
 // own: there is nothing to open, count or observe, and it closes without.
+// An event starts at zero unless an opening balance was recorded: its change
+// money is counted in the wallets and never part of its revenue.
 func eventBalance(ctx context.Context, tx pgx.Tx, d device, entries []row) error {
-	for _, r := range entries {
-		if cashKinds[r.Kind] {
-			return checkBalance(entries, d.Accounts)
-		}
-	}
 	var general bool
 	if err := tx.QueryRow(ctx, "SELECT general_ledger FROM events WHERE id=$1", d.Event).Scan(&general); err != nil {
 		return err
 	}
 	if general {
-		return checkBalance(entries, d.Accounts)
+		return checkBalance(entries, d.Accounts, false)
+	}
+	for _, r := range entries {
+		if cashKinds[r.Kind] {
+			return checkBalance(entries, d.Accounts, true)
+		}
 	}
 	return nil
 }
 
-func checkBalance(entries []row, accounts bool) error {
+// checkBalance compares the book balance with the observed balances. With
+// zeroOpening a workspace without any opening balance starts at zero.
+func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	configured := map[string]bool{}
 	if accounts {
 		for _, r := range entries {
@@ -1270,7 +1274,7 @@ func checkBalance(entries []row, accounts bool) error {
 			}
 		}
 	}
-	if len(opened) == 0 || len(balances) != len(actual) {
+	if len(opened) == 0 && !zeroOpening || len(balances) != len(actual) {
 		return fail("An opening balance and complete observed balances are required.")
 	}
 	for k, n := range balances {

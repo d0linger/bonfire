@@ -2822,5 +2822,9 @@
   "Quick filters": "Schnellfilter",
   "This month": "Dieser Monat",
   "Incoming invoices": "Eingangsrechnungen",
-  "Sponsorships": "Sponsoringforderungen"
+  "Sponsorships": "Sponsoringforderungen",
+  "Starts at € 0.00 · change money is not revenue": "Beginnt bei € 0,00 · Wechselgeld ist kein Umsatz",
+  "Starts at € 0.00": "Beginnt bei € 0,00",
+  "change money is not revenue": "Wechselgeld ist kein Umsatz",
+  "Change money issued": "Wechselgeld ausgegeben"
 }

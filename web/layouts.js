@@ -218,7 +218,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     };
   }
   if (i === 9) {
-    const result = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To)["report.closing"];
+    const result = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To, opts.general === false)["report.closing"];
     const balances = result.account_lines || [{
       label: tr("Total balance"), theoretical_cents: result.book_balance_cents,
       actual_cents: result.actual_closing_cents, difference_cents: result.difference_cents,
@@ -279,7 +279,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     const opening = list.filter((r) => r.Kind === "opening").reduce((n, r) => n + (r.Data.Amount || 0), 0);
     const hasOpening = list.some((r) => r.Kind === "opening");
     // The end figure is the book balance the closing reconciliation states.
-    const end = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To)["report.closing"].book_balance_cents;
+    const end = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To, opts.general === false)["report.closing"].book_balance_cents;
     const register = {
       intro: [opts.workspaceName || s.event, period?.Data.Label, dates].filter(Boolean).join(" · "),
       blocks: [

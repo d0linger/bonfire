@@ -10,7 +10,9 @@ export function invoiceReference(bill, number) {
   );
 }
 
-export function closure(rows, accounts, closed, definitions = rows, periodEnd) {
+// zeroOpening: an event without a recorded opening balance starts at zero;
+// its change money lives in the wallets and is never revenue.
+export function closure(rows, accounts, closed, definitions = rows, periodEnd, zeroOpening = false) {
   const expected = new Map(),
     observed = new Map();
   const ambiguous = new Set(), openings = new Set(), lastPosting = new Map(), observedOn = new Map();
@@ -84,7 +86,7 @@ export function closure(rows, accounts, closed, definitions = rows, periodEnd) {
     accounts &&
     ids.size > 0 &&
     [...ids].every(k => configured.has(k));
-  const bookKnown = openings.size > 0 && (!accounts || complete);
+  const bookKnown = (openings.size > 0 || zeroOpening) && (!accounts || complete);
   const known =
     bookKnown &&
     ambiguous.size === 0 &&
@@ -276,7 +278,7 @@ export function exportContext(i, s, rows, opts) {
     "report.evidence_items": selected
       .filter((x) => x.Kind === "attachment")
       .map((x) => ({ id: x.ID, name: x.Data.Filename })),
-    ...closure(selected, s.event.Accounts, !!s.closed && !period, rows, period?.To),
+    ...closure(selected, s.event.Accounts, !!s.closed && !period, rows, period?.To, !s.event.General),
     render_mode: mode,
   });
   if (i === 2 && s.donorAccess)
