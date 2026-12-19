@@ -117,6 +117,9 @@ func TestEventStartsAtZero(t *testing.T) {
 	if checkBalance([]row{{Kind: "wallet", ID: "w"}}, false, true) == nil {
 		t.Fatal("an event closed without an observed balance")
 	}
+	if checkBalance([]row{{Kind: "count", Data: data{Amount: amount(500)}}}, true, true) == nil {
+		t.Fatal("an event with account assignment closed without an account to observe")
+	}
 }
 func TestDenominations(t *testing.T) {
 	o := op{ID: uuid(), Seq: 1, Target: countKey("count", "Tasche", "Ende"), Kind: "count", Data: data{Label: "Abend", Date: "2026-07-01", Wallet: "Tasche", Phase: "Ende", Amount: amount(5006), Pieces: map[string]int64{"5000": 1, "2": 3}}}

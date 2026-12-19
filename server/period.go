@@ -104,21 +104,25 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 		return "", fail("No workspace balances in this period.")
 	}
 	// An event starts at zero unless it recorded an opening balance; the
-	// general cashbook always needs its own.
-	general := map[string]bool{}
-	generalRows, err := tx.Query(ctx, "SELECT id::text FROM events WHERE general_ledger AND id IN ("+scope+")", start, end, year)
+	// general cashbook always needs its own. The period shows that start only
+	// when nothing of the event with an amount lies before it: an opening or a
+	// booking outside the period keeps the opening balance required.
+	started := map[string]bool{}
+	startRows, err := tx.Query(ctx, `SELECT id::text FROM events WHERE id IN (`+scope+`) AND (general_ledger OR EXISTS
+ (SELECT 1 FROM settlement_entries s WHERE s.event=events.id AND s.data->>'Amount' IS NOT NULL AND s.kind<>'wallet-link'
+  AND coalesce(nullif(s.data->>'Date','')::date,'-infinity'::date)<$1))`, start, end, year)
 	if err != nil {
 		return "", err
 	}
-	ids, err := pgx.CollectRows(generalRows, pgx.RowTo[string])
+	ids, err := pgx.CollectRows(startRows, pgx.RowTo[string])
 	if err != nil {
 		return "", err
 	}
 	for _, id := range ids {
-		general[id] = true
+		started[id] = true
 	}
 	for event, eventRows := range byEvent {
-		if err = checkBalance(eventRows, accountMode, !general[event]); err != nil {
+		if err = checkBalance(eventRows, accountMode, !started[event]); err != nil {
 			return "", err
 		}
 		// A wallet settlement spans its opening and closing counts. Load prior

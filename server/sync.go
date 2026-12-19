@@ -1300,8 +1300,12 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 			}
 		}
 	}
-	// Starting from zero, the workspace still needs its observed balance.
-	if _, ok := balances["Gesamt"]; zeroOpening && len(opened) == 0 && !accounts && !ok {
+	// Starting from zero, the workspace still needs its observed balance: in
+	// total, or with account assignment for the accounts it defines.
+	if zeroOpening && len(opened) == 0 && len(balances) == 0 {
+		if accounts {
+			return fail("An opening balance and complete observed balances are required.")
+		}
 		balances["Gesamt"] = 0
 	}
 	if len(opened) == 0 && !zeroOpening || len(balances) != len(actual) {

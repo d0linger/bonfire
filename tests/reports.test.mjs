@@ -600,3 +600,17 @@ test("wallets are listed as people count them", async () => {
   const directory = walletDirectory(names.map((Name, i) => ({ ID: "c-" + i, Name, Active: true })), false);
   assert.deepEqual(order(directory), ["kassa 1", "Kassa 2", "Kassa 10"]);
 });
+
+test("an event starts at zero only over its whole history", () => {
+  const row = (Kind, Amount, Date, BalanceOrder) => ({ ID: Kind + Date, Kind, Data: { Amount, Date, BalanceOrder } });
+  const counted = row("actual", 0, "2040-05-31", "2");
+  const zero = closure([counted], false, false, [counted], undefined, true)["report.closing"];
+  assert.equal(zero.book_balance_cents, 0);
+  assert.equal(zero.actual_status, "confirmed");
+  assert.equal(zero.difference_cents, 0);
+  // Over part of the history, as in a reporting period, the start is unknown.
+  assert.equal(closure([counted], false, false, [counted], "2040-05-31", false)["report.closing"].book_balance_cents, null);
+  // An opening balance is the start, also with the zero start allowed.
+  const opened = closure([row("opening", 100, "2040-05-01", "1"), row("actual", 100, "2040-05-31", "2")], false, false, undefined, undefined, true)["report.closing"];
+  assert.equal(opened.book_balance_cents, 100);
+});

@@ -162,11 +162,10 @@ try {
   await event.locator("[name=Ends]").fill("2046-08-21");
   await submit("event");
   const eventName = "Übung Sommerfest";
-  await enterOpening(
-    "Event · " + eventName + " · Fiscal year 2046",
-    "2046-08-20",
-    "0,00",
-  );
+  // An event starts at zero: its change money is counted in the wallets and
+  // asks for no opening balance.
+  await page.getByText("Starts at € 0.00 · change money is not revenue", { exact: true }).waitFor();
+  assert.equal(await opening.count(), 0);
   await go("Events");
   const eventRow = page
     .getByRole("listitem")

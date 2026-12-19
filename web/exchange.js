@@ -490,7 +490,7 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
         .map((format) => ({ id: r.ID, format }));
     return [];
   });
-  const closing = closure(rows, !!s.event?.Accounts, s.closed, scope.accountDefinitions, scope.period ? scope.ends : undefined, !!s.event && !s.event.General);
+  const closing = closure(rows, !!s.event?.Accounts, s.closed, scope.accountDefinitions, scope.period ? scope.ends : undefined, !!s.event && !s.event.General && !scope.period);
   const technicallyComplete =
     closing["report.export_set"].completeness_status === "complete" &&
     s.closed === true &&

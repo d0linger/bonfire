@@ -120,3 +120,46 @@ func TestReceiptSlipNumbers(t *testing.T) {
 		t.Fatal("a slip was printed for a booking that does not exist")
 	}
 }
+
+// A period close takes an event's start as zero only when the period holds
+// the event's whole history: an opening balance or a booking before the
+// period still requires the opening.
+func TestPeriodCloseNeedsEventHistory(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	for _, tc := range []struct {
+		year  string
+		early op
+	}{
+		{"2081", op{Kind: "opening", Data: data{Label: "Synthetic opening", Amount: amount(10000)}}},
+		{"2082", op{Kind: "income", Data: data{Label: "Synthetic early income", Amount: amount(10000), Method: "Bar"}}},
+	} {
+		year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic period year " + tc.year, Starts: tc.year + "-01-01", Ends: tc.year + "-12-31"}).(fiscalYear)
+		ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+		fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic period fair " + tc.year, Starts: tc.year + "-05-01", Ends: tc.year + "-05-31", Year: year.ID}).(event)
+		entry := func(kind, day string, cents int64) op {
+			return op{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: "Synthetic " + kind, Date: tc.year + day, Amount: amount(cents)}}
+		}
+		for _, space := range []string{ledger, fair.ID} {
+			f.event = space
+			f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
+		}
+		// Before the period the event held 100.00; the period itself shows
+		// only the observed balance of zero.
+		f.event = fair.ID
+		tc.early.ID, tc.early.Target, tc.early.Data.Date = uuid(), uuid(), tc.year+"-05-01"
+		f.atomic(a.syncEvent, "/api/online?event="+fair.ID, request{Ops: []op{tc.early}})
+		f.atomic(a.syncEvent, "/api/online?event="+fair.ID, request{Ops: []op{entry("actual", "-05-31", 0)}})
+		f.event = ledger
+		period := entry("period", "-05-15", 0)
+		period.Data.To = tc.year + "-05-31"
+		f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{entry("opening", "-05-15", 500), entry("actual", "-05-31", 500), period}})
+		_, err := f.request(t.Context(), a.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+		if err == nil || err.Error() != "An opening balance and complete observed balances are required." {
+			t.Errorf("%s: a period without the event's earlier %s closed: %v", tc.year, tc.early.Kind, err)
+		}
+		if got := f.value("SELECT count(*)::text FROM period_closures WHERE fiscal_year=$1", year.ID); got != "0" {
+			t.Errorf("%s: recorded %s period closures", tc.year, got)
+		}
+	}
+}

@@ -21,6 +21,8 @@ export function closure(rows, accounts, closed, definitions = rows, periodEnd, z
       (!periodEnd || !r.Data.Date || r.Data.Date <= periodEnd))
     .map(r => [r.ID, r.Data.Label]) : []);
   for (const id of configured.keys()) expected.set(id, 0);
+  // An event without an opening balance starts its total at zero.
+  if (zeroOpening && !accounts && !rows.some((r) => r.Kind === "opening")) expected.set("Gesamt", 0);
   let date = null;
   function recordDate(id, data) {
     const postings = lastPosting.get(id) || [];
@@ -278,7 +280,8 @@ export function exportContext(i, s, rows, opts) {
     "report.evidence_items": selected
       .filter((x) => x.Kind === "attachment")
       .map((x) => ({ id: x.ID, name: x.Data.Filename })),
-    ...closure(selected, s.event.Accounts, !!s.closed && !period, rows, period?.To, !s.event.General),
+    // A period shows the event's zero start only with its history: not at all.
+    ...closure(selected, s.event.Accounts, !!s.closed && !period, rows, period?.To, !s.event.General && !period),
     render_mode: mode,
   });
   if (i === 2 && s.donorAccess)

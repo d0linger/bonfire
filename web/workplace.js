@@ -852,12 +852,12 @@ export function walletTable(rows, actions = "") {
 // One opening balance per account (or one in total) makes the book balance usable.
 // An event without one starts at zero: its change money is counted in the
 // wallets and is never revenue.
-export function openingState(e, rows) {
+export function openingState(e, rows, whole = true) {
   const opening = rows.filter((r) => r.Kind === "opening");
   const duplicate =
     new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
       .size < opening.length;
-  const zero = !e.General && !opening.length;
+  const zero = whole && !e.General && !opening.length;
   return {
     opening,
     duplicate,
@@ -1076,8 +1076,9 @@ export function overview(
     : "";
   const money = eventMode ? eventStatementSummary(rows) : summary(rows);
   const result = eventMode ? money.result : money.ear;
-  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"];
-  const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows);
+  // A reporting period holds part of the event: its zero start is not shown.
+  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, !e.General && !period)["report.closing"];
+  const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows, !period);
   const float = eventMode || !e.General ? changeMoney(rows) : null;
   const openingText = openingNote(duplicateOpening, zero, opening.length, canAddOpening, reconciliation.book_balance_cents);
   const setupAction =
