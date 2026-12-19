@@ -166,3 +166,69 @@ func TestPeriodCloseNeedsEventHistory(t *testing.T) {
 		}
 	}
 }
+
+// A wallet goes with its counts in one request, or nothing goes: a stale
+// count keeps the wallet and the counts removed before it.
+func TestWalletRemovalAtomic(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic wallet year", Starts: "2084-01-01", Ends: "2084-12-31"}).(fiscalYear)
+	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic wallet fair", Starts: "2084-05-01", Ends: "2084-05-31", Year: year.ID}).(event)
+	f.event = fair.ID
+	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
+	count := func(phase string, cents int64) op {
+		return op{ID: uuid(), Target: countKey("count", "till", phase), Kind: "count", Data: data{Label: phase, Date: "2084-05-02", Amount: amount(cents), Wallet: "till", Phase: phase, Fields: map[string]string{"countMode": "amount", "countScope": "wallet"}}}
+	}
+	opening, closing := count("Anfang", 5000), count("Ende", 5000)
+	f.atomic(a.syncEvent, "/api/online?event="+fair.ID, request{Ops: []op{{ID: uuid(), Target: "till", Kind: "wallet", Data: data{Label: "Synthetic till", Date: "2084-05-02"}}, opening, closing}})
+	removal := func(stale int64) map[string]any {
+		return map[string]any{"Action": "remove", "Event": fair.ID, "Target": "till", "Revision": 1, "Request": uuid(), "Reason": "Wallet not used",
+			"With": []map[string]any{{"Target": opening.Target, "Revision": 1, "Request": uuid()}, {"Target": closing.Target, "Revision": stale, "Request": uuid()}}}
+	}
+	left := func() string {
+		return f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND (id='till' OR data->>'Wallet'='till')", fair.ID)
+	}
+	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", removal(2)); err == nil {
+		t.Fatal("a removal with a stale count went through")
+	}
+	if got := left(); got != "3" {
+		t.Fatalf("a refused removal left %s of the wallet's 3 entries", got)
+	}
+	f.atomic(a.changeEventEntry, "/api/events/entries", removal(1))
+	if got := left(); got != "0" {
+		t.Fatalf("the removal left %s of the wallet's entries", got)
+	}
+	// An entry is named only once in a request.
+	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": fair.ID, "Target": opening.Target, "Revision": 1, "Request": uuid(), "Reason": "Again", "With": []map[string]any{{"Target": opening.Target, "Revision": 1, "Request": uuid()}}}); err == nil {
+		t.Fatal("an entry named twice was accepted")
+	}
+}
+
+// In total mode a move between accounts before the period changes no total:
+// the event still starts at zero there.
+func TestPeriodZeroStartAfterTotalMove(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic total move year", Starts: "2085-01-01", Ends: "2085-12-31"}).(fiscalYear)
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic total move fair", Starts: "2085-05-01", Ends: "2085-05-31", Year: year.ID}).(event)
+	entry := func(kind, day string, cents int64) op {
+		return op{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: "Synthetic " + kind, Date: "2085" + day, Amount: amount(cents)}}
+	}
+	for _, space := range []string{ledger, fair.ID} {
+		f.event = space
+		f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
+	}
+	f.event = fair.ID
+	move := entry("transfer", "-05-01", 10000)
+	move.Data.Account, move.Data.To = "box", "safe"
+	f.atomic(a.syncEvent, "/api/online?event="+fair.ID, request{Ops: []op{
+		{ID: uuid(), Target: "box", Kind: "account", Data: data{Label: "Synthetic box", Date: "2085-05-01"}},
+		{ID: uuid(), Target: "safe", Kind: "account", Data: data{Label: "Synthetic safe", Date: "2085-05-01"}},
+		move, entry("actual", "-05-31", 0)}})
+	f.event = ledger
+	period := entry("period", "-05-15", 0)
+	period.Data.To = "2085-05-31"
+	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{entry("opening", "-05-15", 500), entry("actual", "-05-31", 500), period}})
+	f.atomic(a.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+}

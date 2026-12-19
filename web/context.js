@@ -10,6 +10,20 @@ export function invoiceReference(bill, number) {
   );
 }
 
+// The entries a balance counts: in total mode the moves between accounts and
+// wallets leave the total alone, as on the server (period.go).
+const totalKinds = new Set("actual opening income payment donation presale card deposit expense reimbursement fee deposit-return refund".split(" "));
+const moveKinds = new Set("transfer return skim supply payout cashback".split(" "));
+// Whether an event starts at zero for a report from start on: never for the
+// general cashbook, and for a period only when nothing the balance counts lies
+// before it, as the period close decides. Undated entries count as before.
+export function zeroStart(general, rows, start, accounts) {
+  if (general) return false;
+  if (!start) return true;
+  return !rows.some((r) => r.Data?.Amount != null && (totalKinds.has(r.Kind) || (accounts && moveKinds.has(r.Kind))) &&
+    (!r.Data.Date || r.Data.Date < start));
+}
+
 // zeroOpening: an event without a recorded opening balance starts at zero;
 // its change money lives in the wallets and is never revenue.
 export function closure(rows, accounts, closed, definitions = rows, periodEnd, zeroOpening = false) {
@@ -280,8 +294,8 @@ export function exportContext(i, s, rows, opts) {
     "report.evidence_items": selected
       .filter((x) => x.Kind === "attachment")
       .map((x) => ({ id: x.ID, name: x.Data.Filename })),
-    // A period shows the event's zero start only with its history: not at all.
-    ...closure(selected, s.event.Accounts, !!s.closed && !period, rows, period?.To, !s.event.General && !period),
+    // A period shows the event's zero start only where nothing lies before it.
+    ...closure(selected, s.event.Accounts, !!s.closed && !period, rows, period?.To, zeroStart(s.event.General, rows, period?.Date, s.event.Accounts)),
     render_mode: mode,
   });
   if (i === 2 && s.donorAccess)

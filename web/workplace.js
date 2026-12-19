@@ -38,7 +38,7 @@ import {
   Search,
   Paperclip,
 } from "lucide";
-import { closure } from "./context.js";
+import { closure, zeroStart } from "./context.js";
 import { verbatim } from "./i18n.js";
 import { expectedTransfers, overdueClaims } from "./sponsorship.js";
 import {
@@ -1076,9 +1076,9 @@ export function overview(
     : "";
   const money = eventMode ? eventStatementSummary(rows) : summary(rows);
   const result = eventMode ? money.result : money.ear;
-  // A reporting period holds part of the event: its zero start is not shown.
-  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, !e.General && !period)["report.closing"];
-  const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows, !period);
+  // A reporting period starts at zero only where nothing lies before it, as the period close decides.
+  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, zeroStart(e.General, workspaceRows, period?.Data.Date, e.Accounts))["report.closing"];
+  const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows, zeroStart(e.General, workspaceRows, period?.Data.Date, e.Accounts));
   const float = eventMode || !e.General ? changeMoney(rows) : null;
   const openingText = openingNote(duplicateOpening, zero, opening.length, canAddOpening, reconciliation.book_balance_cents);
   const setupAction =

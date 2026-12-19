@@ -18,7 +18,7 @@ import {
 } from "docx";
 import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, signedEur, summary } from "./domain.js";
 import { letterTables } from "./letter.js";
-import { closure } from "./context.js";
+import { closure, zeroStart } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
 import { documentDate, tr } from "./document-text.js";
 import { verbatim } from "./i18n.js";
@@ -218,7 +218,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     };
   }
   if (i === 9) {
-    const result = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To, opts.general === false && !period)["report.closing"];
+    const result = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To, zeroStart(opts.general !== false, rows, period?.Data.Date, !!opts.accounts))["report.closing"];
     const balances = result.account_lines || [{
       label: tr("Total balance"), theoretical_cents: result.book_balance_cents,
       actual_cents: result.actual_closing_cents, difference_cents: result.difference_cents,
@@ -279,7 +279,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     const opening = list.filter((r) => r.Kind === "opening").reduce((n, r) => n + (r.Data.Amount || 0), 0);
     const hasOpening = list.some((r) => r.Kind === "opening");
     // The end figure is the book balance the closing reconciliation states.
-    const end = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To, opts.general === false && !period)["report.closing"].book_balance_cents;
+    const end = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To, zeroStart(opts.general !== false, rows, period?.Data.Date, !!opts.accounts))["report.closing"].book_balance_cents;
     const register = {
       intro: [opts.workspaceName || s.event, period?.Data.Label, dates].filter(Boolean).join(" · "),
       blocks: [

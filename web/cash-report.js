@@ -14,7 +14,7 @@ const left = 15,
 const columns = [
   [12, "No.", "left"],
   [22, "Date", "left"],
-  [40, "Invoice", "left"],
+  [40, "Name", "left"],
   [56, "Subject", "left"],
   [25, "Expenses", "right"],
   [25, "Income", "right"],

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schemas from "../web/variants.json" with { type: "json" };
-import { closure, exportContext, invoiceReference } from "../web/context.js";
+import { closure, exportContext, invoiceReference, zeroStart } from "../web/context.js";
 import { denominationNeeds, eur, summary } from "../web/domain.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
 import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.js";
@@ -613,4 +613,16 @@ test("an event starts at zero only over its whole history", () => {
   // An opening balance is the start, also with the zero start allowed.
   const opened = closure([row("opening", 100, "2040-05-01", "1"), row("actual", 100, "2040-05-31", "2")], false, false, undefined, undefined, true)["report.closing"];
   assert.equal(opened.book_balance_cents, 100);
+});
+
+test("a period starts at zero only where nothing the balance counts lies before it", () => {
+  const row = (Kind, Date, Amount = 100) => ({ Kind, Data: { Date, Amount } });
+  const move = [row("transfer", "2026-05-01"), row("income", "2026-05-20")];
+  assert.equal(zeroStart(true, [], undefined, false), false, "the general cashbook needs its own opening");
+  assert.equal(zeroStart(false, move, undefined, false), true, "the whole event starts at zero");
+  assert.equal(zeroStart(false, move, "2026-05-15", false), true, "a move leaves the total alone");
+  assert.equal(zeroStart(false, move, "2026-05-15", true), false, "a move changes an account");
+  assert.equal(zeroStart(false, [row("income", "2026-05-01")], "2026-05-15", false), false);
+  assert.equal(zeroStart(false, [row("income", "")], "2026-05-15", false), false, "undated counts as before");
+  assert.equal(zeroStart(false, [{ Kind: "income", Data: { Date: "2026-05-01" } }], "2026-05-15", false), true, "no amount, no history");
 });

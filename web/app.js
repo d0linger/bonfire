@@ -4150,12 +4150,12 @@ function openWalletRemoval(trigger) {
       if (reason.length < 3) throw Error("Enter a reason.");
       const { own: mine, other } = walletDependents(rows(), wallet.ID);
       if (other.length) throw Error("Move or delete the bookings on this wallet first.");
-      // Its own entries go first, then the wallet; the server checks each.
-      for (const item of [...mine, wallet])
-        await api("events/entries", {
-          Event: s.event.ID, Target: item.ID, Revision: item.Revision,
-          Action: "remove", Destination: "", Reason: reason, Request: crypto.randomUUID(),
-        });
+      // The wallet and its own entries go in one request: all or nothing.
+      await api("events/entries", {
+        Event: s.event.ID, Target: wallet.ID, Revision: wallet.Revision,
+        Action: "remove", Destination: "", Reason: reason, Request: crypto.randomUUID(),
+        With: mine.map((item) => ({ Target: item.ID, Revision: item.Revision, Request: crypto.randomUUID() })),
+      });
       await sync();
       show();
       closeEditor();
