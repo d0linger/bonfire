@@ -1548,7 +1548,8 @@ const slipLimit = 1000;
 function slipActions(list, numberOf) {
   if (!canPrintSlips()) return "";
   slipChoice = list.filter(slippable).map((r) => r.ID);
-  const stale = staleSlips(numberOf);
+  // Changed slips are printed again in batches the server takes at once.
+  const stale = staleSlips(numberOf).slice(0, slipLimit);
   if (!slipChoice.length && !stale.length) return "";
   return '<div class="actions slip-actions">' +
     (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips">' + esc("Print receipt slips for the " + slipChoice.length + (slipChoice.length === 1 ? " entry shown" : " entries shown")) + "</button>" : "") +
@@ -1586,7 +1587,7 @@ async function printSlips(ids) {
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.('[data-act="printSlips"],[data-act="reprintSlips"],[data-print-slip]');
   if (!b) return;
-  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : b.dataset.act === "printSlips" ? slipChoice : staleSlips().map((r) => r.ID)));
+  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : b.dataset.act === "printSlips" ? slipChoice : staleSlips().slice(0, slipLimit).map((r) => r.ID)));
 });
 // Each booking's journal number: from 1 in date order over the workspace.
 // A booking entered or removed later moves the numbers after it.
@@ -4461,6 +4462,7 @@ async function resumeRecord() {
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
+  if (form.elements.withPieces) updateBookingPieces(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
   recordAttempt = draft.attempt;
   // Drafts of older pages hold true for a reduced photo.
@@ -9879,6 +9881,11 @@ async function submit(f) {
         if (value || Object.hasOwn(fields, name)) fields[name] = value;
       }
       corrected = { ...edit.Data, ...d, Reference: edit.Data.Reference, Fields: fields };
+      // An amount typed without denominations leaves the earlier count behind.
+      if (!d.Pieces && fields.countMode === "pieces" && pieceKinds.has(kind)) {
+        delete corrected.Pieces;
+        delete fields.countMode;
+      }
       delete corrected.PostingOrder;
       delete corrected.BalanceOrder;
     }

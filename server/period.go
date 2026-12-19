@@ -105,12 +105,12 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 	}
 	// An event starts at zero unless it recorded an opening balance; the
 	// general cashbook always needs its own. The period shows that start only
-	// when nothing of the event with an amount lies before it: an opening or a
-	// booking outside the period keeps the opening balance required.
+	// when nothing the balance counts lies before it: an opening, a booking or
+	// an observed balance outside the period keeps the opening required.
 	started := map[string]bool{}
 	startRows, err := tx.Query(ctx, `SELECT id::text FROM events WHERE id IN (`+scope+`) AND (general_ledger OR EXISTS
- (SELECT 1 FROM settlement_entries s WHERE s.event=events.id AND s.data->>'Amount' IS NOT NULL AND s.kind<>'wallet-link'
-  AND coalesce(nullif(s.data->>'Date','')::date,'-infinity'::date)<$1))`, start, end, year)
+ (SELECT 1 FROM settlement_entries s WHERE s.event=events.id AND s.data->>'Amount' IS NOT NULL AND s.kind=ANY($4)
+  AND coalesce(nullif(s.data->>'Date','')::date,'-infinity'::date)<$1))`, start, end, year, balanceKinds)
 	if err != nil {
 		return "", err
 	}
@@ -200,3 +200,6 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 	}
 	return true, tx.Commit(ctx)
 }
+
+// The kinds an observed balance is checked against.
+var balanceKinds = strings.Fields("actual opening income payment donation presale card deposit expense reimbursement fee deposit-return refund transfer return skim supply payout cashback")

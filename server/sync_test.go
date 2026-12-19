@@ -97,8 +97,8 @@ func TestBookingDenominations(t *testing.T) {
 		t.Fatal("denominations that miss the amount were accepted")
 	}
 	o.Data.Amount = amount(5250)
-	o.Kind = "transfer"
-	if validate(o, false) == nil {
+	o.Kind, o.Data.Account, o.Data.To = "transfer", "Kassa", "Konto"
+	if err := validate(o, false); err == nil || err.Error() != "Denominations belong to a cash count or a cash booking." {
 		t.Fatal("a transfer kept denominations")
 	}
 }

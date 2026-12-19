@@ -81,6 +81,10 @@ export function cashReport(report, opts = {}) {
     pdf.setFont("helvetica", "normal").setFontSize(10).text(report.subtitle, right, y + 12, { align: "right" });
     y = 47;
     y = balances(pdf, y, report.openingHeading, report.openings, report.opening);
+    if (y > bottom - 12) {
+      pdf.addPage();
+      y = 18;
+    }
     y = tableHead(pdf, y + 2);
     pdf.setFont("helvetica", "normal").setFontSize(9);
     for (const line of report.lines) {

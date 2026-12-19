@@ -14,8 +14,8 @@ import (
 func TestCashbookBookingMovesIntoEvent(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	const date = "2078-05-01"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic move year", Starts: date, Ends: "2078-06-01"}).(fiscalYear)
+	const date = "2083-05-01"
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic move year", Starts: date, Ends: "2083-06-01"}).(fiscalYear)
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic fair", Starts: date, Ends: date, Year: year.ID}).(event)
 	f.event = ledger
