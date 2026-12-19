@@ -1423,6 +1423,12 @@ tbody tr:last-child > * {
 .journal td:first-child {
   white-space: nowrap;
 }
+.journal .journal-no {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
 .journal .amount {
   font-size: var(--text-base);
   font-weight: 500;

@@ -2836,5 +2836,6 @@
   "Move or delete these bookings first:": "Diese Buchungen zuerst umbuchen oder löschen:",
   "Removed with it:": "Wird mit entfernt:",
   "Choose a wallet.": "Eine Geldtasche wählen.",
-  "Move or delete the bookings on this wallet first.": "Zuerst die Buchungen auf dieser Geldtasche umbuchen oder löschen."
+  "Move or delete the bookings on this wallet first.": "Zuerst die Buchungen auf dieser Geldtasche umbuchen oder löschen.",
+  "Journal number": "Belegnummer"
 }

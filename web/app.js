@@ -63,7 +63,7 @@ import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
-import { preview, csv, workbook, evidence } from "./exchange.js";
+import { preview, csv, workbook, evidence, journalNumbers } from "./exchange.js";
 import { clipBytes, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
@@ -1531,6 +1531,11 @@ function filterChips() {
   );
 }
 // The journal totals reuse summary(), the calculation behind the overview figures.
+// Each booking's journal number: from 1 in date order over the workspace.
+// A booking entered or removed later moves the numbers after it.
+function journalNumberOf(list = rows()) {
+  return new Map(journalNumbers(list).map(({ row, number }) => [row.ID, number]));
+}
 function journalTable(list, editable = []) {
   const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
   if (journalShown.key !== key) journalShown = { key, count: journalWindow };
@@ -1577,6 +1582,8 @@ function journalTable(list, editable = []) {
   const outside = list.some((r) => r.Data.Amount && !inTotals(r));
   // A booking with a receipt or an issued original carries a paperclip.
   const documented = documentedBookings(rows());
+  // The journal number by date, as the exports and the receipt slips state it.
+  const numberOf = journalNumberOf();
   const order = new Map(list.map((r, i) => [r, i]));
   const sorted = [...list].sort(
     (a, b) =>
@@ -1623,6 +1630,7 @@ function journalTable(list, editable = []) {
         return (
           "<tr><td>" +
           dat(r.Data.Date) +
+          (numberOf.has(r.ID) ? '<small class="journal-no">' + esc("No. " + numberOf.get(r.ID)) + "</small>" : "") +
           // The kind reads as a mark: green for money that came in and
           // counts, plain for what is listed without entering the totals.
           '</td><td><span class="st' +
@@ -3266,7 +3274,7 @@ function inspectBooking(trigger) {
   const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID)) +
     (removable
       ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking entered by mistake. Later bookings move up one journal number. The deletion and its reason are recorded in the audit trail.</p><form id="booking-delete">' +
         // The prefilled reason is stored as written, so it takes the interface language.
