@@ -2877,5 +2877,6 @@
   "Page": "Seite",
   "Cash audited and found in order:": "Kassa geprüft und für in Ordnung befunden:",
   "Cash auditor": "Kassenprüfer",
-  "The cashbook is kept without account assignment: the balance per account is stated at the end of the fiscal year.": "Das Kassenbuch wird ohne Kontozuordnung geführt: Der Stand je Konto wird zum Ende des Geschäftsjahres angegeben."
+  "The cashbook is kept without account assignment: the balance per account is stated at the end of the fiscal year.": "Das Kassenbuch wird ohne Kontozuordnung geführt: Der Stand je Konto wird zum Ende des Geschäftsjahres angegeben.",
+  "Print at most {} receipt slips at a time. Narrow the cashbook with a filter.": "Höchstens {} Kassabelege auf einmal drucken. Das Kassenbuch mit einem Filter eingrenzen."
 }

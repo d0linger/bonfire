@@ -43,10 +43,11 @@ try {
     await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
   };
   await journal();
-  // Each booking shows its number, by date.
+  // Each booking shows its number, by date. The numbers are the journal's,
+  // as in the reviewer's sheet: the opening balance holds number 1.
   const number = (entry) => page.locator('[data-booking-detail="' + entry.Target + '"]').locator("xpath=ancestor::tr").locator(".journal-no").innerText();
-  assert.equal(await number(collection), "No. 1");
-  assert.equal(await number(candles), "No. 2");
+  assert.equal(await number(collection), "No. 2");
+  assert.equal(await number(candles), "No. 3");
   // All slips of the entries shown, two to a page.
   const slips = await fetched(() => page.getByRole("button", { name: "Print receipt slips for the 2 entries shown" }).click());
   assert.equal(slips.name, "Receipt slips.pdf");
@@ -56,14 +57,14 @@ try {
   // A booking entered later on an earlier day moves both numbers on.
   await call(route, { Ops: [rec("income", "Synthetic late entry", { Date: y + "-05-01", Amount: 1500 })] });
   await journal();
-  assert.equal(await number(collection), "No. 2");
+  assert.equal(await number(collection), "No. 3");
   const reprint = page.getByRole("button", { name: "Reprint 2 changed receipt slips" });
   await reprint.waitFor();
   await fetched(() => reprint.click());
   await settled();
   assert.equal(await page.locator('[data-act="reprintSlips"]').count(), 0);
   const printed = (await call(route, {})).slips;
-  assert.deepEqual(printed[collection.Target][0], 2);
+  assert.deepEqual(printed[collection.Target][0], 3);
   // One slip from the booking's details.
   await page.locator('[data-booking-detail="' + candles.Target + '"]').click();
   const dialog = page.locator("dialog[open]");

@@ -1544,6 +1544,7 @@ function staleSlips(numberOf = journalNumberOf()) {
   });
 }
 let slipChoice = [];
+const slipLimit = 1000;
 function slipActions(list, numberOf) {
   if (!canPrintSlips()) return "";
   slipChoice = list.filter(slippable).map((r) => r.ID);
@@ -1554,16 +1555,19 @@ function slipActions(list, numberOf) {
     (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "") +
     "</div>";
 }
+// The slips are made from the bookings as shown; the server records them
+// only if every number and revision still holds, and the file is offered
+// only once it has, so a slip that counts as printed was printed as it is.
 async function printSlips(ids) {
   if (!ids.length) throw Error("Select the bookings to print.");
-  const printed = [];
-  for (let i = 0; i < ids.length; i += 1000) printed.push(...(await api("slips", { Event: s.event.ID, Entries: ids.slice(i, i + 1000) })));
-  const byID = new Map(rows().map((r) => [r.ID, r]));
-  const org = rows().find((r) => r.Kind === "organization")?.Data || {};
+  if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
+  const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), numberOf = journalNumberOf(all);
+  const chosen = ids.map((id) => byID.get(id)).sort((a, b) => numberOf.get(a.ID) - numberOf.get(b.ID));
+  const org = all.find((r) => r.Kind === "organization")?.Data || {};
   const { cashSlips } = await import("./cash-slip.js");
   const language = interfaceLanguage();
-  const blob = cashSlips(printed.map(({ Entry, Number: number }) => {
-    const r = byID.get(Entry), d = r.Data;
+  const blob = cashSlips(chosen.map((r) => {
+    const d = r.Data, number = numberOf.get(r.ID);
     const contact = d.Contact ? byID.get(d.Contact)?.Data.Label : "";
     return {
       number,
@@ -1574,6 +1578,7 @@ async function printSlips(ids) {
       date: d.Date,
     };
   }), { logo: org.File || "", organization: org.Label || "", language });
+  await api("slips", { Event: s.event.ID, Entries: chosen.map((r) => ({ ID: r.ID, Number: numberOf.get(r.ID), Revision: r.Revision })) });
   download(blob, translatedIn(language, "Receipt slips") + ".pdf");
   await sync();
   show();
@@ -2024,7 +2029,7 @@ async function reportBalances(all, asOf, money) {
   }
   // Kept as a total: the documented accounts state how the money is held,
   // at the start of the year and, once recorded, at its end.
-  const documented = fiscalYear() ? (await api("year-balances?year=" + encodeURIComponent(s.event.Year))).filter((b) => b.Documented) : [];
+  const documented = fiscalYear() ? (await api("year-balances?year=" + encodeURIComponent(s.event.Year))).filter((b) => b.Documented && b.Workspaces?.includes(s.event.ID)) : [];
   const yearEnd = asOf === s.event.Ends && documented.every((b) => b.Actual != null);
   const opened = documented.length && documented.every((b) => b.Opening != null) ? documented.reduce((n, b) => n + b.Opening, 0) : null;
   return {
@@ -9863,7 +9868,9 @@ async function submit(f) {
       const settlement = d.Fields?.settlement || "";
       if (edit && settlement === "cash" && edit.Data.Fields?.settlement !== "cash")
         throw Error("Record the cash of an existing sponsorship with Record payment.");
-      if (!edit && settlement === "cash") settled.push(cashSponsorshipPayment(d, wallet, (target = crypto.randomUUID())));
+      // A new claim's identity is chosen here: its invoice follows the save.
+      if (!edit) target ??= crypto.randomUUID();
+      if (!edit && settlement === "cash") settled.push(cashSponsorshipPayment(d, wallet, target));
     }
     let corrected = d;
     if (isImportedBooking(edit)) {
@@ -10259,6 +10266,8 @@ document.addEventListener("change", (e) => {
       restored.add(input.name);
     }
     suggestDefaults(current, restored);
+    // Denominations taken over keep counting the amount.
+    if (current.elements.withPieces) updateBookingPieces(current);
     // The invoice still chosen keeps its supplier and what it filled in.
     if (restored.has("field_bill") && current.elements.field_bill.value === previous.elements.field_bill?.value) {
       if (previous.dataset.billContact && !current.elements.namedItem("Contact")) current.dataset.billContact = previous.dataset.billContact;

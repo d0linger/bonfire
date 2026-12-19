@@ -34,6 +34,13 @@ function balances(pdf, y, heading, items, total) {
   y += 6;
   pdf.setFont("helvetica", "normal").setFontSize(10);
   for (const item of items) {
+    // A long list goes on on the next page, under its heading again.
+    if (y > bottom) {
+      pdf.addPage();
+      pdf.setFont("helvetica", "bold").setFontSize(11).text(heading, left, 20);
+      pdf.setFont("helvetica", "normal").setFontSize(10);
+      y = 26;
+    }
     pdf.text(cut(pdf, item.label, 120), left, y).text(item.amount, right, y, { align: "right" });
     y += 5.5;
   }

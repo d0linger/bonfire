@@ -12,13 +12,15 @@ import (
 // The server numbers the bookings itself, as the reviewer's sheet does, and
 // keeps the last print of each, so a shifted number shows the slip to print
 // again.
+// The client sends each slip as it printed it; the server records it only if
+// the number and the booking's revision still hold.
 type slipRequest struct {
 	Event   string
-	Entries []string
+	Entries []slipPrint
 }
 
 type slipPrint struct {
-	Entry    string
+	ID       string
 	Number   int64
 	Revision int64
 }
@@ -35,11 +37,13 @@ func (a *app) printSlips(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return nil, fail("Select the bookings to print.")
 	}
 	seen := map[string]bool{}
-	for _, id := range q.Entries {
-		if !key.MatchString(id) || seen[id] {
+	ids := make([]string, 0, len(q.Entries))
+	for _, e := range q.Entries {
+		if !key.MatchString(e.ID) || seen[e.ID] || e.Number <= 0 || e.Revision <= 0 {
 			return nil, fail("Select the bookings to print.")
 		}
-		seen[id] = true
+		seen[e.ID] = true
+		ids = append(ids, e.ID)
 	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
@@ -57,7 +61,7 @@ func (a *app) printSlips(ctx context.Context, w http.ResponseWriter, r *http.Req
 			coalesce((data->>'PostingOrder')::numeric,0),id) AS number
 		FROM settlement_entries WHERE event=$1 AND data->>'Amount' IS NOT NULL AND kind<>'wallet-link')
 		SELECT j.id,n.number,j.revision FROM entries j JOIN numbered n ON n.id=j.id
-		WHERE j.event=$1 AND j.id=ANY($2) AND j.kind=ANY($3) ORDER BY n.number`, q.Event, q.Entries, slipKinds)
+		WHERE j.event=$1 AND j.id=ANY($2) AND j.kind=ANY($3) ORDER BY n.number`, q.Event, ids, slipKinds)
 	if err != nil {
 		return nil, err
 	}
@@ -65,13 +69,19 @@ func (a *app) printSlips(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	if len(printed) != len(q.Entries) {
-		return nil, problem{409, "A booking has changed or is no slip's. Reload the cashbook."}
+	current := map[string]slipPrint{}
+	for _, p := range printed {
+		current[p.ID] = p
+	}
+	for _, e := range q.Entries {
+		if current[e.ID] != e {
+			return nil, problem{409, "A booking has changed or is no slip's. Reload the cashbook."}
+		}
 	}
 	for _, p := range printed {
 		if _, err = tx.Exec(ctx, `INSERT INTO slip_prints(id,event,entry,number,revision,printed_by) VALUES($1,$2,$3,$4,$5,$6)
 			ON CONFLICT(event,entry) DO UPDATE SET number=excluded.number,revision=excluded.revision,printed_by=excluded.printed_by,printed_at=now()`,
-			uuid(), q.Event, p.Entry, p.Number, p.Revision, d.User); err != nil {
+			uuid(), q.Event, p.ID, p.Number, p.Revision, d.User); err != nil {
 			return nil, err
 		}
 	}
