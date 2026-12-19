@@ -69,9 +69,12 @@ try {
   await page.locator('[data-booking-detail="' + candles.Target + '"]').click();
   const dialog = page.locator("dialog[open]");
   await fetched(() => dialog.getByRole("button", { name: "Print receipt slip again" }).click());
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
 
   // The status report and the cash audit report, up to a chosen day.
-  await page.goto(base + "/#Perioden/" + year.ID + "/" + ledger.ID);
+  await page.locator('nav [data-page="Perioden"]').click();
+  await settled();
   await page.getByRole("button", { name: "Status report", exact: true }).click();
   await dialog.getByLabel("Bookings up to").fill(y + "-05-11");
   const status = await fetched(() => dialog.getByRole("button", { name: "Download PDF" }).click());
