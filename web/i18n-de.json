@@ -2846,5 +2846,17 @@
   "An anonymous donation names no donor. Clear the donor's details or choose Named.": "Eine anonyme Spende nennt keinen Spender. Die Spenderangaben leeren oder „Namentlich“ wählen.",
   "Enter the donor's first name, last name and date of birth, or choose a contact for a company.": "Vorname, Nachname und Geburtsdatum des Spenders eingeben oder für eine Firma einen Kontakt wählen.",
   "The date of birth lies after the donation.": "Das Geburtsdatum liegt nach der Spende.",
-  "Donation of {}": "Spende vom {}"
+  "Donation of {}": "Spende vom {}",
+  "Signature": "Unterschrift",
+  "Receipt slips": "Kassabelege",
+  "Print receipt slip": "Kassabeleg drucken",
+  "Print receipt slip again": "Kassabeleg erneut drucken",
+  "Print receipt slips for the {} entries shown": "Kassabelege für die {} angezeigten Einträge drucken",
+  "Print receipt slips for the {} entry shown": "Kassabeleg für den {} angezeigten Eintrag drucken",
+  "Reprint {} changed receipt slips": "{} geänderte Kassabelege neu drucken",
+  "Reprint {} changed receipt slip": "{} geänderten Kassabeleg neu drucken",
+  "Select the bookings to print.": "Die zu druckenden Buchungen wählen.",
+  "A booking has changed or is no slip's. Reload the cashbook.": "Eine Buchung hat sich geändert oder bekommt keinen Kassabeleg. Das Kassenbuch neu laden.",
+  "Money into the till": "Kassa-Eingang",
+  "Money out of the till": "Kassa-Ausgang"
 }

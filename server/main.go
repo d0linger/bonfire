@@ -813,6 +813,7 @@ func main() {
 	mux.HandleFunc("GET /api/booking-evidence", a.bookingEvidence)
 	mux.HandleFunc("GET /api/attachment", a.bookingEvidence)
 	mux.HandleFunc("POST /api/events/entries", route(a.changeEventEntry))
+	mux.HandleFunc("POST /api/slips", route(a.printSlips))
 	a.registerCapture(mux)
 	mux.HandleFunc("POST /api/access", route(a.access))
 	mux.HandleFunc("GET /health", route(func(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {

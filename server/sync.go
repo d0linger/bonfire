@@ -1129,6 +1129,14 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	out := map[string]any{"closingNote": closingNote, "priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
+	// The receipt slips printed for the paper cashbook, with the number each states.
+	if d.Online && keepsBooks(d.Role) {
+		slips, err := slipState(ctx, tx, d.Event)
+		if err != nil {
+			return nil, err
+		}
+		out["slips"] = slips
+	}
 	// Documents of every workspace name the organization as last recorded.
 	if profile, found, err := installationProfile(ctx, tx); err != nil {
 		return nil, err

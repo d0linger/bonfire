@@ -4418,3 +4418,7 @@ nav .nav-search kbd {
     min-width: 0;
   }
 }
+/* Receipt slips for the paper cashbook, above the journal. */
+.slip-actions {
+  margin: 8px 0 0;
+}

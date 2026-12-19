@@ -1532,6 +1532,57 @@ function filterChips() {
   );
 }
 // The journal totals reuse summary(), the calculation behind the overview figures.
+// Receipt slips for the paper cashbook, for the bookings that moved money.
+const slipKinds = new Set("income expense refund deposit deposit-return payment donation reimbursement fee presale card".split(" "));
+const slippable = (r) => slipKinds.has(r.Kind) && r.Data.Amount != null;
+const canPrintSlips = () => !offlineEnabled && keepsBooks(s.role);
+// A printed slip whose number or booking has changed since is printed again.
+function staleSlips(numberOf = journalNumberOf()) {
+  return rows().filter((r) => {
+    const printed = s.slips?.[r.ID];
+    return printed && slippable(r) && (printed[0] !== numberOf.get(r.ID) || printed[1] !== r.Revision);
+  });
+}
+let slipChoice = [];
+function slipActions(list, numberOf) {
+  if (!canPrintSlips()) return "";
+  slipChoice = list.filter(slippable).map((r) => r.ID);
+  const stale = staleSlips(numberOf);
+  if (!slipChoice.length && !stale.length) return "";
+  return '<div class="actions slip-actions">' +
+    (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips">' + esc("Print receipt slips for the " + slipChoice.length + (slipChoice.length === 1 ? " entry shown" : " entries shown")) + "</button>" : "") +
+    (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "") +
+    "</div>";
+}
+async function printSlips(ids) {
+  if (!ids.length) throw Error("Select the bookings to print.");
+  const printed = [];
+  for (let i = 0; i < ids.length; i += 1000) printed.push(...(await api("slips", { Event: s.event.ID, Entries: ids.slice(i, i + 1000) })));
+  const byID = new Map(rows().map((r) => [r.ID, r]));
+  const org = rows().find((r) => r.Kind === "organization")?.Data || {};
+  const { cashSlips } = await import("./cash-slip.js");
+  const language = interfaceLanguage();
+  const blob = cashSlips(printed.map(({ Entry, Number: number }) => {
+    const r = byID.get(Entry), d = r.Data;
+    const contact = d.Contact ? byID.get(d.Contact)?.Data.Label : "";
+    return {
+      number,
+      incoming: !outgoing(r),
+      amount: eur(d.Amount),
+      text: d.Label,
+      detail: [translatedIn(language, types[r.Kind]), d.Category, contact, d.Method && translatedIn(language, financialLabel(d.Method))].filter(Boolean).join(" · "),
+      date: d.Date,
+    };
+  }), { logo: org.File || "", organization: org.Label || "", language });
+  download(blob, translatedIn(language, "Receipt slips") + ".pdf");
+  await sync();
+  show();
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.('[data-act="printSlips"],[data-act="reprintSlips"],[data-print-slip]');
+  if (!b) return;
+  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : b.dataset.act === "printSlips" ? slipChoice : staleSlips().map((r) => r.ID)));
+});
 // Each booking's journal number: from 1 in date order over the workspace.
 // A booking entered or removed later moves the numbers after it.
 function journalNumberOf(list = rows()) {
@@ -1602,6 +1653,7 @@ function journalTable(list, editable = []) {
   // The mark is explained above the table, where it is read before the rows.
   return (
     basis +
+    slipActions(list, numberOf) +
     (outside
       ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
       : "") +
@@ -3288,6 +3340,9 @@ function inspectBooking(trigger) {
     : "";
   const removable = deletableBooking(row);
   const destinations = moveDestinations(row);
+  const slip = canPrintSlips() && slippable(row)
+    ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '">' + (s.slips?.[row.ID] ? "Print receipt slip again" : "Print receipt slip") + "</button>"
+    : "";
   const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
@@ -3307,7 +3362,7 @@ function inspectBooking(trigger) {
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
     '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
-    '<div class="actions">' + pay + repeat + button("cancel", "Back to entries", true) + "</div>");
+    '<div class="actions">' + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();

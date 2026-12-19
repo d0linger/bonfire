@@ -79,3 +79,44 @@ func TestNewDonorBirthWithoutDonorAccess(t *testing.T) {
 		t.Fatalf("a stored date of birth changed without donor access: %v", err)
 	}
 }
+
+// A printed slip keeps the number it stated; a booking entered later on an
+// earlier day moves the number, and printing again records the new one.
+func TestReceiptSlipNumbers(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic slip year", Starts: "2080-01-01", Ends: "2080-12-31"}).(fiscalYear)
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	f.event = ledger
+	later := op{ID: uuid(), Target: uuid(), Kind: "income", Data: data{Label: "Synthetic collection", Date: "2080-05-10", Amount: amount(5250), Method: "Bar"}}
+	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{later}})
+	print := func() []slipPrint {
+		t.Helper()
+		v, err := f.request(t.Context(), a.printSlips, "/api/slips", slipRequest{Event: ledger, Entries: []string{later.Target}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.([]slipPrint)
+	}
+	if got := print(); len(got) != 1 || got[0].Number != 1 {
+		t.Fatalf("first slip: %v", got)
+	}
+	earlier := op{ID: uuid(), Target: uuid(), Kind: "expense", Data: data{Label: "Synthetic candles", Date: "2080-05-01", Amount: amount(800), Method: "Bar"}}
+	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{earlier}})
+	view, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+ledger, request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view.(map[string]any)["slips"].(map[string][2]int64)[later.Target]; got != [2]int64{1, 1} {
+		t.Fatalf("the printed slip's number was not kept: %v", got)
+	}
+	if got := print(); got[0].Number != 2 {
+		t.Fatalf("the reprinted slip does not state the moved number: %v", got)
+	}
+	if got := f.value("SELECT number::text FROM slip_prints WHERE event=$1 AND entry=$2", ledger, later.Target); got != "2" {
+		t.Fatal(got)
+	}
+	if _, err := f.request(t.Context(), a.printSlips, "/api/slips", slipRequest{Event: ledger, Entries: []string{"no-such-booking"}}); err == nil {
+		t.Fatal("a slip was printed for a booking that does not exist")
+	}
+}
