@@ -68,6 +68,8 @@ var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
 var idPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var kinds = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question donor-link")
 var money = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price supply skim return opening actual")
+// The bookings whose cash may be entered by denominations.
+var pieceKinds = strings.Fields("income expense donation payment refund deposit deposit-return presale")
 var denoms = map[string]int64{"20000": 20000, "10000": 10000, "5000": 5000, "2000": 2000, "1000": 1000, "500": 500, "200": 200, "100": 100, "50": 50, "20": 20, "10": 10, "5": 5, "2": 2, "1": 1}
 
 func checkCashAmount(v data) error {
@@ -232,6 +234,16 @@ func validate(o op, accounts bool) error {
 		mode := v.Fields["countMode"]
 		if !slices.Contains([]string{"", "amount", "pieces"}, mode) || (mode == "pieces") != (v.Pieces != nil) {
 			return fail("Check the top-up amount and denominations.")
+		}
+		if err := checkCashAmount(v); err != nil {
+			return err
+		}
+	}
+	// A cash booking may keep the notes and coins it was counted in; they
+	// must add up to its amount.
+	if v.Pieces != nil && !slices.Contains([]string{"count", "plan", "reserve", "supply"}, o.Kind) {
+		if !slices.Contains(pieceKinds, o.Kind) || v.Fields["countMode"] != "pieces" {
+			return fail("Denominations belong to a cash count or a cash booking.")
 		}
 		if err := checkCashAmount(v); err != nil {
 			return err

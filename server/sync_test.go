@@ -86,6 +86,22 @@ func TestZeroVersusUnknown(t *testing.T) {
 		t.Fatal("fehlende Zählung als Null gewertet")
 	}
 }
+func TestBookingDenominations(t *testing.T) {
+	o := op{ID: uuid(), Seq: 1, Target: "collection", Kind: "income", Data: data{Label: "Collection", Date: "2026-12-19", Amount: amount(5250), Method: "Bar",
+		Fields: map[string]string{"countMode": "pieces"}, Pieces: map[string]int64{"5000": 1, "200": 1, "50": 1}}}
+	if err := validate(o, false); err != nil {
+		t.Fatal(err)
+	}
+	o.Data.Amount = amount(5300)
+	if validate(o, false) == nil {
+		t.Fatal("denominations that miss the amount were accepted")
+	}
+	o.Data.Amount = amount(5250)
+	o.Kind = "transfer"
+	if validate(o, false) == nil {
+		t.Fatal("a transfer kept denominations")
+	}
+}
 func TestEventStartsAtZero(t *testing.T) {
 	v := []row{{Kind: "income", Data: data{Amount: amount(500), BalanceOrder: 1}}, {Kind: "actual", Data: data{Amount: amount(500), BalanceOrder: 2}}}
 	if checkBalance(v, false, false) == nil {

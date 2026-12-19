@@ -2837,5 +2837,8 @@
   "Removed with it:": "Wird mit entfernt:",
   "Choose a wallet.": "Eine Geldtasche wählen.",
   "Move or delete the bookings on this wallet first.": "Zuerst die Buchungen auf dieser Geldtasche umbuchen oder löschen.",
-  "Journal number": "Belegnummer"
+  "Journal number": "Belegnummer",
+  "Enter denominations": "Stückelung eingeben",
+  "Enter the denominations counted.": "Die gezählte Stückelung eingeben.",
+  "Denominations belong to a cash count or a cash booking.": "Eine Stückelung gehört zu einer Zählung oder einer Barbuchung."
 }

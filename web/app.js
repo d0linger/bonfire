@@ -2702,6 +2702,13 @@ function formFields(k, countPhase = "") {
       "Amount in EUR",
       '<input name="amount" inputmode="decimal" required placeholder="0,00">',
     );
+  // Cash counted at the table, such as a collection, is entered note by note
+  // and coin by coin when asked; the total is the booking's amount.
+  if (pieceKinds.has(k))
+    f +=
+      '<label><input type="checkbox" name="withPieces"> Enter denominations</label></div><div class="booking-pieces" hidden>' +
+      denominationFields() +
+      '</div><div class="form">';
   if (k === "period") f += field("To", "Period end", "date", true);
   // Who paid an income, with the names of earlier incomes to choose from, as
   // an expense names its issuer.
@@ -8467,7 +8474,10 @@ function fillRecord(f, from = edit) {
   // A price that settled a unit discrepancy shows how it was settled.
   if (from.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
     f.querySelector("details.record-extra")?.setAttribute("open", "");
-  if (f.querySelector("#count-total")) updateCount(f);
+  if (f.elements.withPieces) {
+    f.elements.withPieces.checked = !!from.Data.Pieces;
+    updateBookingPieces(f);
+  } else if (f.querySelector("#count-total")) updateCount(f);
 }
 // A new sponsorship receivable as last year's was: sponsor, text, amount and
 // type. Its key is "renewal:" and its place in last year's list.
@@ -9420,7 +9430,7 @@ async function submit(f) {
       throw Error(
         "A contact with this name exists. Select it or enter a distinguishing detail for the new person or company.",
       );
-    if (monetary.has(kind) && kind !== "supply") d.Amount = cents(vals.amount);
+    if (monetary.has(kind) && kind !== "supply") bookedAmount(kind, d, vals.amount);
     // A booking like one already recorded asks once: saving the same values
     // again records it all the same.
     if (!edit && duplicateKinds.has(kind)) {
@@ -9845,6 +9855,38 @@ function overlapsCountScope(entries, pooled, phase) {
       (r.Data.Phase === phase || (pooled ? phase : r.Data.Phase) === "Anfang"),
   );
 }
+// The bookings whose cash can be entered by denominations.
+const pieceKinds = new Set(["income", "expense", "donation", "payment", "refund", "deposit", "deposit-return", "presale"]);
+// With denominations the amount follows the count and is not typed.
+function updateBookingPieces(form) {
+  const on = !!form.elements.withPieces?.checked;
+  const box = form.querySelector(".booking-pieces");
+  if (!box) return;
+  box.hidden = !on;
+  for (const input of box.querySelectorAll(".pieces input")) input.disabled = !on;
+  form.elements.amount.readOnly = on;
+  if (on) {
+    updateCount(form);
+    form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
+  }
+}
+// A booking's amount as typed, or as counted by denominations: then it keeps
+// them; one entered as an amount has none.
+function bookedAmount(kind, d, typed) {
+  d.Amount = cents(typed);
+  if (!pieceKinds.has(kind)) return;
+  if (d.withPieces) {
+    d.Pieces = Object.fromEntries(denom.map((n) => [n, Number(d["coin" + n] || 0)]));
+    d.Amount = totalPieces(d.Pieces);
+    if (!d.Amount) throw Error("Enter the denominations counted.");
+    d.Fields = { ...d.Fields, countMode: "pieces" };
+  } else if (d.Fields?.countMode === "pieces") {
+    d.Fields = { ...d.Fields };
+    delete d.Fields.countMode;
+  }
+  for (const n of denom) delete d["coin" + n];
+  delete d.withPieces;
+}
 function updateCountOptions(form) {
   const e = form.elements;
   const pooled = e.field_countScope?.value === "all";
@@ -9867,6 +9909,7 @@ function updateChangeSource(form) {
   account.closest("label").hidden = account.disabled = !!form.elements.sourceWallet.value;
 }
 document.addEventListener("change", (e) => {
+  if (e.target.name === "withPieces") updateBookingPieces(e.target.form);
   if (e.target.name === "sourceWallet") updateChangeSource(e.target.form);
   if (e.target.form?.elements.field_countMode && e.target.matches('[name="Wallet"],[name="field_countMode"],[name="field_countScope"]'))
     updateCountOptions(e.target.form);
@@ -9891,7 +9934,10 @@ function updateCount(form) {
 document.addEventListener("input", (e) => {
   if (e.target.closest(".admin-console")) return;
   if (e.target.matches("#catalog-wallet .pieces input")) updateFloatInput(e.target.form);
-  if (e.target.matches("#record .pieces input")) updateCount(e.target.form);
+  if (e.target.matches("#record .pieces input")) {
+    updateCount(e.target.form);
+    if (e.target.form.elements.withPieces) updateBookingPieces(e.target.form);
+  }
   if (e.target.id === "original-search") {
     chosenDocument().search = e.target.value;
     searchOriginals();
