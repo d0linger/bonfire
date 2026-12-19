@@ -3915,6 +3915,62 @@ function walletButton(action, title) {
     "</button>"
   );
 }
+// The entries that belong to a wallet alone and go with it: its counts,
+// plans, reserves and change top-ups. Anything else naming it is a booking,
+// which is moved or removed on its own first.
+const walletOwnKinds = new Set(["count", "plan", "reserve", "supply"]);
+function walletDependents(list, id) {
+  const naming = list.filter((r) => r.ID !== id && [r.Data.Wallet, r.Data.Account, r.Data.To].includes(id));
+  return {
+    own: naming.filter((r) => walletOwnKinds.has(r.Kind)),
+    other: naming.filter((r) => !walletOwnKinds.has(r.Kind)),
+  };
+}
+function openWalletRemoval(trigger) {
+  const wallets = rows().filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label));
+  openEditor(trigger, "Remove wallet",
+    "<p>The wallet leaves this event together with its counts and change top-ups. Bookings on the wallet are moved or deleted first. The removal and its reason are recorded in the audit trail.</p>" +
+    form("wallet-remove",
+      select("Wallet", "Wallet", [["", "Choose an option"], ...wallets.map((w) => [w.ID, w.Data.Label, true])]) +
+      '<div class="wallet-remove-scope"></div>' +
+      field("Reason", "Reason", "text", true),
+      "Remove wallet", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form"), scope = f.querySelector(".wallet-remove-scope");
+  f.elements.Wallet.addEventListener("change", () => {
+    const id = f.elements.Wallet.value;
+    if (!id) return scope.replaceChildren();
+    const { own: mine, other } = walletDependents(rows(), id);
+    scope.innerHTML = other.length
+      ? '<p class="entry-error">Move or delete these bookings first:</p><ul>' +
+        other.map((r) => "<li>" + esc(types[r.Kind] || r.Kind) + " · " + own(r.Data.Label || "") + " · " + esc(dat(r.Data.Date)) + (r.Data.Amount == null ? "" : " · " + esc(eur(r.Data.Amount))) + "</li>").join("") + "</ul>"
+      : mine.length
+        ? "<p>Removed with it:</p><ul>" + mine.map((r) => "<li>" + esc(types[r.Kind] || r.Kind) + " · " + esc(dat(r.Data.Date)) + (r.Data.Amount == null ? "" : " · " + esc(eur(r.Data.Amount))) + "</li>").join("") + "</ul>"
+        : "";
+  });
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const values = Object.fromEntries(new FormData(f));
+      const reason = String(values.Reason || "").trim();
+      const wallet = rows().find((r) => r.ID === values.Wallet && r.Kind === "wallet");
+      if (!wallet) throw Error("Choose a wallet.");
+      if (reason.length < 3) throw Error("Enter a reason.");
+      const { own: mine, other } = walletDependents(rows(), wallet.ID);
+      if (other.length) throw Error("Move or delete the bookings on this wallet first.");
+      // Its own entries go first, then the wallet; the server checks each.
+      for (const item of [...mine, wallet])
+        await api("events/entries", {
+          Event: s.event.ID, Target: item.ID, Revision: item.Revision,
+          Action: "remove", Destination: "", Reason: reason, Request: crypto.randomUUID(),
+        });
+      await sync();
+      show();
+      closeEditor();
+      confirmDone(verbatim(wallet.Data.Label) + " was removed.");
+    });
+  });
+}
 function walletActions() {
   return (
     '<section class="wallet-menu" aria-label="Manage wallets"><div class="actions">' +
@@ -3924,6 +3980,9 @@ function walletActions() {
     walletButton("supply", "Add change") +
     walletButton("count:Ende", "Count closing balance") +
     (!offlineEnabled && !s.event.General ? '<button type="button" class="secondary" data-act="bulkWallets" aria-haspopup="dialog">Bulk wallet entry</button>' : "") +
+    (!offlineEnabled && !s.event.General && keepsBooks(s.role) && rows().some((r) => r.Kind === "wallet")
+      ? '<button type="button" class="secondary" data-act="removeWallet" aria-haspopup="dialog">Remove wallet</button>'
+      : "") +
     '</div><details class="wallet-more"' +
     (article.querySelector(".wallet-more[open]") ? " open" : "") +
     '><summary>More actions</summary><div class="wallet-actions">' +
@@ -10641,6 +10700,10 @@ document.addEventListener("click", (e) => {
     switch (b.dataset.act) {
       case "library":
         await libraryDialog(b);
+        return;
+      case "removeWallet":
+        canWrite();
+        openWalletRemoval(b);
         return;
       case "settleAll": {
         canWrite();

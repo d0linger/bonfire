@@ -2830,5 +2830,11 @@
   "The booking leaves the cashbook and is booked in the event. Later bookings move up one journal number. The move and its reason are recorded in the audit trail.": "Die Buchung verlässt das Kassenbuch und wird in der Veranstaltung gebucht. Spätere Buchungen rücken eine Belegnummer vor. Die Umbuchung und ihr Grund werden im Prüfprotokoll festgehalten.",
   "Move booking": "Buchung umbuchen",
   "The booking was moved to {}.": "Die Buchung wurde nach {} umgebucht.",
-  "Only bookings can be deleted from or moved out of the cashbook.": "Aus dem Kassenbuch können nur Buchungen gelöscht oder umgebucht werden."
+  "Only bookings can be deleted from or moved out of the cashbook.": "Aus dem Kassenbuch können nur Buchungen gelöscht oder umgebucht werden.",
+  "Remove wallet": "Geldtasche entfernen",
+  "The wallet leaves this event together with its counts and change top-ups. Bookings on the wallet are moved or deleted first. The removal and its reason are recorded in the audit trail.": "Die Geldtasche verlässt diese Veranstaltung samt ihren Zählungen und Wechselgeld-Ausgaben. Buchungen auf der Geldtasche werden vorher umgebucht oder gelöscht. Die Entfernung und ihr Grund werden im Prüfprotokoll festgehalten.",
+  "Move or delete these bookings first:": "Diese Buchungen zuerst umbuchen oder löschen:",
+  "Removed with it:": "Wird mit entfernt:",
+  "Choose a wallet.": "Eine Geldtasche wählen.",
+  "Move or delete the bookings on this wallet first.": "Zuerst die Buchungen auf dieser Geldtasche umbuchen oder löschen."
 }
