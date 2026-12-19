@@ -1565,7 +1565,7 @@ async function printSlips(ids) {
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), numberOf = journalNumberOf(all);
   const chosen = ids.map((id) => byID.get(id)).sort((a, b) => numberOf.get(a.ID) - numberOf.get(b.ID));
   const org = all.find((r) => r.Kind === "organization")?.Data || {};
-  const { cashSlips } = await import("./cash-slip.js");
+  const { cashSlips } = await import("./export.js");
   const language = interfaceLanguage();
   const blob = cashSlips(chosen.map((r) => {
     const d = r.Data, number = numberOf.get(r.ID);
@@ -2055,7 +2055,7 @@ async function cashReportFile(values, audit, org) {
   const { start, openings, closings, note } = await reportBalances(all, values.asOf, money);
   const end = start == null ? null : start + income - spent;
   const contact = (r) => byID.get(r.Data.Contact)?.Data.Label || r.Data.Fields?.payer || r.Data.Fields?.issuer || "";
-  const { cashReport } = await import("./cash-report.js");
+  const { cashReport } = await import("./export.js");
   const year = years.find((y) => y.ID === s.event.Year)?.Name || namedText(s.event);
   return cashReport({
     title: (audit ? t("Cash audit") : t("Status report")) + " " + year,
