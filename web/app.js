@@ -6072,8 +6072,36 @@ async function refreshForOriginal(profile) {
   await sync();
   return false;
 }
-async function openRecordDocument(trigger) {
-  const id = trigger.dataset.recordDocument;
+// A new claim received in cash is saved with its payment, as one request.
+function cashSponsorshipPayment(d, wallet, claim) {
+  if (s.event.Accounts && !d.Account) throw Error("Select an account.");
+  if (!s.event.General && !s.event.Accounts && !wallet)
+    throw Error(choices(["wallet"]).some(([id]) => id) ? "Select the wallet that received the cash." : "Record a wallet for this event first, or choose Bank transfer to follow.");
+  if (d.Fields.pledge === "Zurückgezogen") throw Error("A withdrawn pledge receives no payment.");
+  if (d.Fields.pledge === "Offen") d.Fields.pledge = "Zugesagt";
+  return ["payment", {
+    Date: d.Date,
+    Label: d.Label,
+    Amount: d.Amount,
+    Method: "Bar",
+    Reference: claim,
+    ...(d.Contact ? { Contact: d.Contact } : {}),
+    ...(wallet ? { Wallet: wallet } : {}),
+    ...(d.Account ? { Account: d.Account } : {}),
+    Fields: {},
+  }];
+}
+// The invoice a new sponsorship goes on to, once it is saved: paid in cash,
+// the invoice that confirms the payment; by transfer, the one that asks for it.
+let invoiceAfterSave = null;
+function sponsorshipInvoice(claim, paidInCash, d) {
+  if (!writableWorkspace()) return null;
+  const cash = paidInCash ? rows().find((r) => r.Kind === "payment" && r.Data.Reference === claim) : null;
+  if (cash) return { subject: cash.ID, profile: 1 };
+  return d.Fields?.settlement === "transfer" ? { subject: claim, profile: 0 } : null;
+}
+async function openRecordDocument(trigger, subject, profile) {
+  const id = subject || trigger.dataset.recordDocument;
   let row = rows().find((r) => r.ID === id);
   if (row.Kind === "donation" && !s.donorAccess) {
     donorAccess = true;
@@ -6085,7 +6113,7 @@ async function openRecordDocument(trigger) {
     }
     row = rows().find((r) => r.ID === id);
   }
-  const i = { sponsorship: 0, payment: 11, donation: 12 }[row.Kind];
+  const i = profile ?? { sponsorship: 0, payment: 11, donation: 12 }[row.Kind];
   const existing = currentOriginal(rows(), id, seriesForProfile(i))?.row;
   if (existing) {
     const key = esc(existing.ID);
@@ -9675,25 +9703,7 @@ async function submit(f) {
       const settlement = d.Fields?.settlement || "";
       if (edit && settlement === "cash" && edit.Data.Fields?.settlement !== "cash")
         throw Error("Record the cash of an existing sponsorship with Record payment.");
-      if (!edit && settlement === "cash") {
-        if (s.event.Accounts && !d.Account) throw Error("Select an account.");
-        if (!s.event.General && !s.event.Accounts && !wallet)
-          throw Error(choices(["wallet"]).some(([id]) => id) ? "Select the wallet that received the cash." : "Record a wallet for this event first, or choose Bank transfer to follow.");
-        if (d.Fields.pledge === "Zurückgezogen") throw Error("A withdrawn pledge receives no payment.");
-        if (d.Fields.pledge === "Offen") d.Fields.pledge = "Zugesagt";
-        target = crypto.randomUUID();
-        settled.push(["payment", {
-          Date: d.Date,
-          Label: d.Label,
-          Amount: d.Amount,
-          Method: "Bar",
-          Reference: target,
-          ...(d.Contact ? { Contact: d.Contact } : {}),
-          ...(wallet ? { Wallet: wallet } : {}),
-          ...(d.Account ? { Account: d.Account } : {}),
-          Fields: {},
-        }]);
-      }
+      if (!edit && settlement === "cash") settled.push(cashSponsorshipPayment(d, wallet, (target = crypto.randomUUID())));
     }
     let corrected = d;
     if (isImportedBooking(edit)) {
@@ -9706,6 +9716,7 @@ async function submit(f) {
       delete corrected.BalanceOrder;
     }
     await queue(kind, corrected, target, edit?.Revision || 0, settled, kind === "donation" ? donorContact(corrected) : []);
+    if (kind === "sponsorship" && !edit) invoiceAfterSave = sponsorshipInvoice(target, settled.length > 0, corrected);
     // Opening balances, counts and the like have their own days.
     if (!edit && nextKinds.has(kind)) rememberBooking(vals);
     edit = null;
@@ -9840,7 +9851,12 @@ document.addEventListener("submit", (e) => {
             ? "Saved. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived."
             : "Saved. The picture was stored as a JPEG of at most 2400 pixels; that picture is the one archived.",
         );
-      if (again && close !== false) {
+      const invoice = invoiceAfterSave;
+      invoiceAfterSave = null;
+      if (invoice && close !== false && rows().some((r) => r.ID === invoice.subject)) {
+        const trigger = article.querySelector('[data-record-document="' + CSS.escape(invoice.subject) + '"]') || article.querySelector('[data-act="focusEntry"]') || document.body;
+        await openRecordDocument(trigger, invoice.subject, invoice.profile);
+      } else if (again && close !== false) {
         const add = article.querySelector('[data-act="focusEntry"]');
         if (add) openRecord(add);
       }
