@@ -869,6 +869,15 @@ export function openingState(e, rows) {
         : null,
   };
 }
+// What the overview says about the opening balance.
+function openingNote(duplicate, zero, recorded, canAdd, book) {
+  if (duplicate) return "Multiple opening balances · Check the period";
+  if (zero) return "Starts at € 0.00 · change money is not revenue";
+  if (!recorded) return canAdd
+    ? '<button type="button" class="opening-action" data-act="focusEntry" aria-haspopup="dialog">Opening balance missing</button>'
+    : "Opening balance missing";
+  return book == null ? "Check account assignments" : "Opening balance recorded";
+}
 // The change money the wallets were counted with at the start, if any.
 export function changeMoney(rows) {
   const pool = poolCount(rows, "Anfang");
@@ -1070,13 +1079,7 @@ export function overview(
   const reconciliation = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"];
   const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows);
   const float = eventMode || !e.General ? changeMoney(rows) : null;
-  let openingText = "Opening balance recorded";
-  if (duplicateOpening) openingText = "Multiple opening balances · Check the period";
-  else if (zero) openingText = "Starts at € 0.00 · change money is not revenue";
-  else if (!opening.length) openingText = canAddOpening
-    ? '<button type="button" class="opening-action" data-act="focusEntry" aria-haspopup="dialog">Opening balance missing</button>'
-    : "Opening balance missing";
-  else if (reconciliation.book_balance_cents == null) openingText = "Check account assignments";
+  const openingText = openingNote(duplicateOpening, zero, opening.length, canAddOpening, reconciliation.book_balance_cents);
   const setupAction =
     role === "Read" ? "Prepare read-only profile" : "Prepare recording";
   const balance = eur(duplicateOpening ? null : reconciliation.book_balance_cents);
