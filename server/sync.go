@@ -343,8 +343,13 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		// The date of birth is changed only with donor access; the tax
 		// identifier only by reading a register lookup's result, so a change
 		// keeps the stored one whatever it sends, as a copy of the contact's
-		// fields does.
-		if !d.Donor && o.Data.Fields["birth"] != "" {
+		// fields does. A new donor's date of birth is entered with the
+		// donation, by anyone who keeps the books: that reads nothing stored.
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Target).Scan(&exists); err != nil {
+			return "", err
+		}
+		if !d.Donor && o.Data.Fields["birth"] != "" && (exists || o.Base != 0 || !keepsBooks(d.Role)) {
 			return "", problem{403, "Access to reporting data is required."}
 		}
 		// Which contact one was merged into is the merge's alone (contact_merge.go).
@@ -359,7 +364,7 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "", err
 		}
 		kept := map[string]*string{"vbpk": vbpk, "mergedInto": merged}
-		if !d.Donor {
+		if !d.Donor && exists {
 			kept["birth"] = birth
 		}
 		// The identifier belongs to the person the register found: a new
@@ -1286,6 +1291,10 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 				postings[v.To] = append(postings[v.To], v)
 			}
 		}
+	}
+	// Starting from zero, the workspace still needs its observed balance.
+	if _, ok := balances["Gesamt"]; zeroOpening && len(opened) == 0 && !accounts && !ok {
+		balances["Gesamt"] = 0
 	}
 	if len(opened) == 0 && !zeroOpening || len(balances) != len(actual) {
 		return fail("An opening balance and complete observed balances are required.")

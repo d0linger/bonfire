@@ -2840,5 +2840,11 @@
   "Journal number": "Belegnummer",
   "Enter denominations": "Stückelung eingeben",
   "Enter the denominations counted.": "Die gezählte Stückelung eingeben.",
-  "Denominations belong to a cash count or a cash booking.": "Eine Stückelung gehört zu einer Zählung oder einer Barbuchung."
+  "Denominations belong to a cash count or a cash booking.": "Eine Stückelung gehört zu einer Zählung oder einer Barbuchung.",
+  "Donor as a person": "Spender als Person",
+  "Leave empty for a company or a donor chosen above, and for an anonymous donation.": "Leer lassen bei einer Firma, bei einem oben gewählten Spender und bei einer anonymen Spende.",
+  "An anonymous donation names no donor. Clear the donor's details or choose Named.": "Eine anonyme Spende nennt keinen Spender. Die Spenderangaben leeren oder „Namentlich“ wählen.",
+  "Enter the donor's first name, last name and date of birth, or choose a contact for a company.": "Vorname, Nachname und Geburtsdatum des Spenders eingeben oder für eine Firma einen Kontakt wählen.",
+  "The date of birth lies after the donation.": "Das Geburtsdatum liegt nach der Spende.",
+  "Donation of {}": "Spende vom {}"
 }

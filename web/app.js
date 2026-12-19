@@ -1017,7 +1017,7 @@ function canWrite() {
 }
 // Further new entries, such as the payment of a claim received in cash, go
 // in the same request after it.
-async function queue(k, d, target = crypto.randomUUID(), base = 0, further = []) {
+async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [], before = []) {
   canWrite();
   const next = structuredClone(s);
   const append = (Kind, Target, Base, Data) =>
@@ -1030,6 +1030,7 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [])
       Base,
       Data,
     });
+  for (const [Kind, Data, Target] of before) append(Kind, Target, 0, Data);
   if (k === "attachment") {
     const { File, ...metadata } = d;
     append(k, target, base, metadata);
@@ -2809,7 +2810,7 @@ function formFields(k, countPhase = "") {
       ["contact"],
       eventBooking,
     );
-    if (simpleBooking) extra += contact;
+    if (simpleBooking && k !== "donation") extra += contact;
     else f += contact;
   } else if (eventBooking && edit?.Data.Contact) {
     const contact = rows().find(
@@ -3074,6 +3075,15 @@ function formFields(k, countPhase = "") {
       );
   else if (k === "donation")
     f +=
+      // A person gives name and date of birth, as the tax office needs them;
+      // a company or a known donor is chosen from the contact directory.
+      (!offlineEnabled && !edit?.Data.Contact
+        ? '<fieldset class="donor-person"><legend>Donor as a person</legend><p class="hint">Leave empty for a company or a donor chosen above, and for an anonymous donation.</p>' +
+          field("donorGiven", "First name") +
+          field("donorFamily", "Last name") +
+          field("donorBirth", "Date of birth", "date") +
+          "</fieldset>"
+        : "") +
       field("Reference", "Collector") +
       field(
         "field_reporting",
@@ -3082,7 +3092,7 @@ function formFields(k, countPhase = "") {
       select("Status", "Donation type", [
         [
           "Offen",
-          eventBooking && !edit?.Data.Contact
+          eventBooking && !edit?.Data.Contact && offlineEnabled
             ? "Donor details pending"
             : "Named",
         ],
@@ -9695,7 +9705,7 @@ async function submit(f) {
       delete corrected.PostingOrder;
       delete corrected.BalanceOrder;
     }
-    await queue(kind, corrected, target, edit?.Revision || 0, settled);
+    await queue(kind, corrected, target, edit?.Revision || 0, settled, kind === "donation" ? donorContact(corrected) : []);
     // Opening balances, counts and the like have their own days.
     if (!edit && nextKinds.has(kind)) rememberBooking(vals);
     edit = null;
@@ -9854,6 +9864,38 @@ function overlapsCountScope(entries, pooled, phase) {
       (r.Data.Fields?.countScope === "all") !== pooled &&
       (r.Data.Phase === phase || (pooled ? phase : r.Data.Phase) === "Anfang"),
   );
+}
+// A named donation needs its donor: a contact chosen, or a person's first
+// name, last name and date of birth. A person already in the directory with
+// the same name and date of birth is linked; otherwise a contact is created
+// with the donation. Without donor access the dates of birth of the
+// directory are not readable here, so a new contact is created.
+function donorContact(d) {
+  const given = String(d.donorGiven || "").trim(), family = String(d.donorFamily || "").trim(), birth = String(d.donorBirth || "").trim();
+  delete d.donorGiven;
+  delete d.donorFamily;
+  delete d.donorBirth;
+  if (offlineEnabled || d.Contact) return [];
+  if (d.Status === "Anonym") {
+    if (given || family || birth) throw Error("An anonymous donation names no donor. Clear the donor's details or choose Named.");
+    return [];
+  }
+  if (!given || !family || !birth) throw Error("Enter the donor's first name, last name and date of birth, or choose a contact for a company.");
+  if (birth > (d.Date || today())) throw Error("The date of birth lies after the donation.");
+  const same = (a, b) => String(a || "").trim().toLocaleLowerCase("de") === b.toLocaleLowerCase("de");
+  const known = s.donorAccess && rows().find((r) => r.Kind === "contact" && !r.Data.Retired &&
+    same(r.Data.Fields?.given, given) && same(r.Data.Fields?.family, family) && r.Data.Fields?.birth === birth);
+  if (known) {
+    d.Contact = known.ID;
+    return [];
+  }
+  d.Contact = crypto.randomUUID();
+  const label = given + " " + family, fields = { given, family, birth };
+  // A namesake in the directory is told apart by the donation, never by the
+  // date of birth, which not everyone may read.
+  if (rows().some((r) => r.Kind === "contact" && same(r.Data.Label, label)))
+    fields.distinct = translatedIn(interfaceLanguage(), "Donation of {}").replace("{}", dat(d.Date || today()));
+  return [["contact", { Label: label, Date: d.Date || today(), Fields: fields }, d.Contact]];
 }
 // The bookings whose cash can be entered by denominations.
 const pieceKinds = new Set(["income", "expense", "donation", "payment", "refund", "deposit", "deposit-return", "presale"]);
