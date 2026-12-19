@@ -3203,16 +3203,46 @@ function rememberBookingList() {
   if (offlineEnabled || !s || !isBookingList()) return;
   bookingReturn = {scope: bookingScope(), filter, journalFilters, row: lastBookingRow, scroll: window.scrollY};
 }
-// A booking of one's own in the open cashbook, entered by mistake, can go
-// again while nothing refers to it, and is corrected without a typed reason
-// under the same limit; the server checks the rest.
-function ownOpenBooking(row) {
+// A booking in the open cashbook can be deleted with a reason by anyone who
+// keeps the books, while nothing refers to it; the server checks the rest.
+function deletableBooking(row) {
   return (
-    !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) && row.Device === s.device &&
+    !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) &&
     (journalKinds.has(row.Kind) || row.Kind === "bill") && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
     !isImportedBooking(row) && !assignmentOf(row) &&
     !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
   );
+}
+// One of one's own is corrected without a typed reason under the same limit.
+function ownOpenBooking(row) {
+  return deletableBooking(row) && row.Device === s.device;
+}
+// The bookings a cashbook moves into an event, as the server carries them.
+const movableBookingKinds = new Set("income expense refund deposit deposit-return donation presale transfer".split(" "));
+// The open events of the cashbook's fiscal year a booking can move into.
+function moveDestinations(row) {
+  if (!deletableBooking(row) || !movableBookingKinds.has(row.Kind) || row.Data.Fields?.bill) return [];
+  return events.filter((e) => e.Year && e.Year === s.event.Year && e.ID !== s.event.ID && !e.General && !e.Closed);
+}
+// What a moved entry has to be assigned to again in its destination.
+function moveRequirements(kind, data, target) {
+  const moneyAccount = ["income", "expense", "refund", "deposit", "deposit-return", "donation", "presale", "transfer"].includes(kind);
+  return [
+    ["Bar", "Destination bar", ["bar"], data.Bar],
+    ["Wallet", "Destination wallet", ["wallet"], data.Wallet],
+    ["Account", "Destination account", ["wallet", "account"], data.Account || (target.Accounts && moneyAccount)],
+    ["To", "Destination counterparty account", ["wallet", "account"], kind === "transfer"],
+  ].filter(([, , , needed]) => needed);
+}
+function moveMappingFields(required, destinationRows) {
+  return required
+    .map(([key, title, kinds]) =>
+      select(key, title, [
+        ["", "Choose an option"],
+        ...destinationRows.filter((r) => kinds.includes(r.Kind)).map((r) => [r.ID, r.Label, true]),
+      ]),
+    )
+    .join("");
 }
 // As the server sees it: an original document or another entry that names
 // the booking as its wallet, account, target, reference, sale or allocation.
@@ -3231,16 +3261,24 @@ function inspectBooking(trigger) {
   const pay = open > 0 && editableKinds().includes("payment")
     ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
     : "";
-  const removable = ownOpenBooking(row);
+  const removable = deletableBooking(row);
+  const destinations = moveDestinations(row);
   const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach) +
     (removable
-      ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.</p><form id="booking-delete">' +
+      ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking entered by mistake. Later bookings move up one journal number. The deletion and its reason are recorded in the audit trail.</p><form id="booking-delete">' +
         // The prefilled reason is stored as written, so it takes the interface language.
         field("reason", "Reason", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
         '<div class="actions"><button class="secondary">Delete booking</button></div></form></section>'
+      : "") +
+    (destinations.length
+      ? '<section class="event-clear"><h3>Move to an event</h3><p>The booking leaves the cashbook and is booked in the event. Later bookings move up one journal number. The move and its reason are recorded in the audit trail.</p><form id="booking-move">' +
+        select("Destination", "Event", [["", "Choose an option"], ...destinations.map((e) => [e.ID, namedText(e)])]) +
+        '<div class="form move-mapping" hidden></div>' +
+        field("Reason", "Reason", "text", true) +
+        '<div class="actions"><button class="secondary" disabled>Move booking</button></div></form></section>'
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
     '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
@@ -3267,6 +3305,57 @@ function inspectBooking(trigger) {
       confirmDone("The booking was deleted.");
     });
   });
+  const mover = entryDialog.querySelector("#booking-move");
+  if (mover) {
+    const mapping = mover.querySelector(".move-mapping"), submit = mover.querySelector("button");
+    let serial = 0;
+    mover.elements.Destination.addEventListener("change", async () => {
+      const turn = ++serial, target = destinations.find((e) => e.ID === mover.elements.Destination.value);
+      submit.disabled = true;
+      mapping.replaceChildren();
+      mapping.hidden = true;
+      if (!target) return;
+      const required = moveRequirements(row.Kind, row.Data, target);
+      if (required.length) {
+        try {
+          const destinationRows = await api("events/entries?event=" + encodeURIComponent(target.ID));
+          if (!mover.isConnected || turn !== serial) return;
+          mapping.innerHTML = moveMappingFields(required, destinationRows);
+          mapping.hidden = false;
+          for (const input of mapping.querySelectorAll("select")) input.required = true;
+        } catch (err) {
+          const alert = entryDialog.querySelector(".entry-error");
+          if (alert && mover.isConnected && turn === serial) alert.textContent = err.message;
+          return;
+        }
+      }
+      submit.disabled = false;
+    });
+    mover.addEventListener("submit", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      action(async () => {
+        const values = Object.fromEntries(new FormData(mover));
+        const reason = String(values.Reason || "").trim();
+        if (reason.length < 3) throw Error("Enter a reason.");
+        if (!values.Destination) throw Error("Select an action or a destination.");
+        await api("events/entries", {
+          ...values,
+          Reason: reason,
+          Event: s.event.ID,
+          Target: row.ID,
+          Revision: row.Revision,
+          Action: "move",
+          Request: crypto.randomUUID(),
+        });
+        lastBookingRow = "";
+        await sync();
+        show();
+        closeEditor();
+        confirmDone("The booking was moved to " + namedText(destinations.find((e) => e.ID === values.Destination)) + ".");
+      });
+    });
+  }
   entryDialog.classList.add("detail-drawer");
   // The details open at their top with the focus on the close button, not in
   // the deletion's reason further down, so no phone keyboard covers them.
@@ -6865,46 +6954,12 @@ async function openEventCleanup(trigger, workspace, message = "") {
       }
       if (!destination) return;
       if (target) {
-        const moneyAccount = [
-          "income",
-          "expense",
-          "refund",
-          "deposit",
-          "deposit-return",
-          "donation",
-          "presale",
-          "transfer",
-        ].includes(item.Kind);
-        const required = [
-          ["Bar", "Destination bar", ["bar"], item.Bar],
-          ["Wallet", "Destination wallet", ["wallet"], item.Wallet],
-          [
-            "Account",
-            "Destination account",
-            ["wallet", "account"],
-            item.Account || (target.Accounts && moneyAccount),
-          ],
-          [
-            "To",
-            "Destination counterparty account",
-            ["wallet", "account"],
-            item.Kind === "transfer",
-          ],
-        ].filter(([, , , needed]) => needed);
+        const required = moveRequirements(item.Kind, item, target);
         if (required.length) {
           try {
             const rows = await inventory(destination);
             if (!editor.isConnected || serial !== selection) return;
-            mapping.innerHTML = required
-              .map(([key, title, kinds]) =>
-                select(key, title, [
-                  ["", "Choose an option"],
-                  ...rows
-                    .filter((r) => kinds.includes(r.Kind))
-                    .map((r) => [r.ID, r.Label, true]),
-                ]),
-              )
-              .join("");
+            mapping.innerHTML = moveMappingFields(required, rows);
             mapping.hidden = false;
             for (const input of mapping.querySelectorAll("select"))
               input.required = true;

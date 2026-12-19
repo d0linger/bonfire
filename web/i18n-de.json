@@ -2534,7 +2534,6 @@
   "Select again to delete the fiscal year.": "Zum Löschen des Geschäftsjahres noch einmal wählen.",
   "Fiscal year {} was deleted.": "Geschäftsjahr {} wurde gelöscht.",
   "Delete booking": "Buchung löschen",
-  "For a booking of your own entered by mistake. Later bookings move up one journal number. The deletion is recorded in the audit trail.": "Für eine eigene, irrtümlich erfasste Buchung. Spätere Buchungen rücken um eine Journalnummer auf. Die Löschung wird im Prüfprotokoll festgehalten.",
   "Entered by mistake": "Irrtümlich erfasst",
   "The booking was deleted.": "Die Buchung wurde gelöscht.",
   "Empty fiscal year deleted": "Leeres Geschäftsjahr gelöscht",
@@ -2546,7 +2545,6 @@
   "A closing record exists for this fiscal year.": "Für dieses Geschäftsjahr gibt es einen Abschluss.",
   "This fiscal year has account balances or passes them on to the next year.": "Dieses Geschäftsjahr hat Kontostände oder gibt sie an das Folgejahr weiter.",
   "Prepared devices still have open offline entry for this fiscal year.": "Vorbereitete Geräte haben für dieses Geschäftsjahr noch offene Offline-Erfassungen.",
-  "Only your own bookings can be deleted from the cashbook. Correct other bookings with a reason.": "Aus dem Kassenbuch können nur eigene Buchungen gelöscht werden. Andere Buchungen mit Begründung korrigieren.",
   "This booking is assigned to an event. Remove the assignment first.": "Diese Buchung ist einer Veranstaltung zugeordnet. Zuerst die Zuordnung entfernen.",
   "Your sign-in ends in less than a minute.": "Die Anmeldung endet in weniger als einer Minute.",
   "Your sign-in ends in {} minutes.": "Die Anmeldung endet in {} Minuten.",
@@ -2826,5 +2824,11 @@
   "Starts at € 0.00 · change money is not revenue": "Beginnt bei € 0,00 · Wechselgeld ist kein Umsatz",
   "Starts at € 0.00": "Beginnt bei € 0,00",
   "change money is not revenue": "Wechselgeld ist kein Umsatz",
-  "Change money issued": "Wechselgeld ausgegeben"
+  "Change money issued": "Wechselgeld ausgegeben",
+  "For a booking entered by mistake. Later bookings move up one journal number. The deletion and its reason are recorded in the audit trail.": "Für eine irrtümlich erfasste Buchung. Spätere Buchungen rücken eine Belegnummer vor. Die Löschung und ihr Grund werden im Prüfprotokoll festgehalten.",
+  "Move to an event": "In eine Veranstaltung umbuchen",
+  "The booking leaves the cashbook and is booked in the event. Later bookings move up one journal number. The move and its reason are recorded in the audit trail.": "Die Buchung verlässt das Kassenbuch und wird in der Veranstaltung gebucht. Spätere Buchungen rücken eine Belegnummer vor. Die Umbuchung und ihr Grund werden im Prüfprotokoll festgehalten.",
+  "Move booking": "Buchung umbuchen",
+  "The booking was moved to {}.": "Die Buchung wurde nach {} umgebucht.",
+  "Only bookings can be deleted from or moved out of the cashbook.": "Aus dem Kassenbuch können nur Buchungen gelöscht oder umgebucht werden."
 }

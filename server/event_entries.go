@@ -214,16 +214,15 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		return nil, err
 	}
 	year := spaces[0].Year
-	// In the open general cashbook a person removes a booking of their own
-	// entered by mistake; other bookings there are corrected with a reason.
-	ownBooking := false
+	// In the open general cashbook anyone who keeps the books removes a
+	// booking with a reason, or moves it into an event of the same year.
+	ledgerBooking := false
 	for _, e := range spaces {
-		if e.ID == q.Event && e.General && !e.Closed && !moving {
-			ownBooking = true
-			continue
-		}
-		if e.Closed || e.ID == q.Event && e.General {
+		if e.Closed {
 			return nil, problem{409, "Entries can only be removed from open events."}
+		}
+		if e.ID == q.Event && e.General {
+			ledgerBooking = true
 		}
 		if moving && (year == "" || e.Year != year) {
 			return nil, problem{409, "The destination must be in the same fiscal year."}
@@ -237,16 +236,15 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if err != nil {
 		return nil, err
 	}
-	if ownBooking {
-		var own, assigned bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM devices WHERE id=nullif($1,'')::uuid AND username=$2),
-			EXISTS(SELECT FROM event_bookings WHERE ledger=$3 AND entry=$4)`, current.Device, source.User, q.Event, current.ID).Scan(&own, &assigned); err != nil {
+	if ledgerBooking {
+		var assigned bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_bookings WHERE ledger=$1 AND entry=$2)", q.Event, current.ID).Scan(&assigned); err != nil {
 			return nil, err
 		}
 		// An incoming invoice entered by mistake goes the same way; one an
 		// expense pays is kept by the check of what refers to it below.
-		if !slices.Contains(journalKinds, current.Kind) && current.Kind != "bill" || !own {
-			return nil, problem{409, "Only your own bookings can be deleted from the cashbook. Correct other bookings with a reason."}
+		if !slices.Contains(journalKinds, current.Kind) && (moving || current.Kind != "bill") {
+			return nil, problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
 		}
 		if assigned {
 			return nil, problem{409, "This booking is assigned to an event. Remove the assignment first."}
