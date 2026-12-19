@@ -8,7 +8,7 @@ import { fireDirectory, balanceTable, balanceLines, allBalancesForm } from "./fi
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
-import { canOpenConsole, keepsBooks } from "./workplace.js";
+import { canOpenConsole, keepsBooks, openingState } from "./workplace.js";
 import { mountBackup } from "./admin-backup.js";
 import { mountAppearance } from "./admin-appearance.js";
 import { mountUsers, mountPasswordChange } from "./admin-users.js";
@@ -118,7 +118,7 @@ import {
 } from "./documents.js";
 import { sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
-import { interfaceLanguage, translatedIn } from "./document-text.js";
+import { documentDate, interfaceLanguage, translatedIn } from "./document-text.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
 const article = document.querySelector("article"),
@@ -1970,7 +1970,111 @@ async function openAssemblyReport(trigger) {
 article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-assembly-report]");
   if (b) action(() => openAssemblyReport(b));
+  const report = event.target.closest?.("[data-cash-report]");
+  if (report) openCashReport(report, report.dataset.cashReport === "audit");
 });
+// The status report and the cash audit report of the general cashbook, up
+// to a chosen day of the fiscal year.
+function openCashReport(trigger, audit) {
+  const org = rows().find((r) => r.Kind === "organization")?.Data || {};
+  // Today, or the year's last day when today lies outside it.
+  const now = today(), day = now >= (s.event.Starts || "") && now <= (s.event.Ends || now) ? now : s.event.Ends || now;
+  openEditor(trigger, audit ? "Report for the cash audit" : "Status report",
+    form("cash-report",
+      field("asOf", "Bookings up to", "date", true, day) +
+      (audit
+        ? field("auditorA", "First cash auditor") + field("auditorB", "Second cash auditor") +
+          field("place", "Place of the audit", "text", false, org.Fields?.place || "")
+        : ""),
+      "Download PDF", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form");
+  f.elements.asOf.min = s.event.Starts || "";
+  f.elements.asOf.max = s.event.Ends || "";
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const values = Object.fromEntries(new FormData(f));
+      if (!values.asOf || (s.event.Starts && values.asOf < s.event.Starts) || (s.event.Ends && values.asOf > s.event.Ends))
+        throw Error("Choose a day of the fiscal year.");
+      const blob = await cashReportFile(values, audit, org);
+      download(blob, translatedIn(interfaceLanguage(), audit ? "Cash audit" : "Status report") + " " + values.asOf + ".pdf");
+      closeEditor();
+    });
+  });
+}
+// Money in and out of the cashbook, as the closing counts it: deposits and
+// their returns too, so the totals lead from the opening to the book balance.
+const reportIn = new Set(["income", "donation", "payment", "presale", "card", "deposit"]);
+const reportOut = new Set(["expense", "fee", "reimbursement", "refund", "deposit-return"]);
+async function reportBalances(all, asOf, money) {
+  const { start } = openingState(s.event, all);
+  if (s.event.Accounts) {
+    // With account assignment the cashbook holds each account's balance.
+    const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
+    const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
+    const until = all.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= asOf));
+    const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
+    return {
+      start,
+      openings: all.filter((r) => r.Kind === "opening" && !r.Data.Retired).map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
+      closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(l.theoretical_cents) })),
+      note: "",
+    };
+  }
+  // Kept as a total: the documented accounts state how the money is held,
+  // at the start of the year and, once recorded, at its end.
+  const documented = fiscalYear() ? (await api("year-balances?year=" + encodeURIComponent(s.event.Year))).filter((b) => b.Documented) : [];
+  const yearEnd = asOf === s.event.Ends && documented.every((b) => b.Actual != null);
+  const opened = documented.length && documented.every((b) => b.Opening != null) ? documented.reduce((n, b) => n + b.Opening, 0) : null;
+  return {
+    start: start ?? opened,
+    openings: documented.map((b) => ({ label: b.Name, amount: money(b.Opening) })),
+    closings: yearEnd ? documented.map((b) => ({ label: b.Name, amount: money(b.Actual) })) : [],
+    note: documented.length && !yearEnd
+      ? "The cashbook is kept without account assignment: the balance per account is stated at the end of the fiscal year."
+      : "",
+  };
+}
+async function cashReportFile(values, audit, org) {
+  const language = interfaceLanguage(), t = (text) => translatedIn(language, text);
+  const all = rows(), numberOf = journalNumberOf(all), byID = new Map(all.map((r) => [r.ID, r]));
+  const money = (v) => (v == null ? "—" : eur(v));
+  const booked = all.filter((r) => !r.Data.Retired && r.Data.Date && r.Data.Date <= values.asOf && r.Data.Amount != null &&
+    (reportIn.has(r.Kind) || reportOut.has(r.Kind)))
+    .sort((a, b) => (numberOf.get(a.ID) || 0) - (numberOf.get(b.ID) || 0));
+  const income = booked.filter((r) => reportIn.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
+  const spent = booked.filter((r) => reportOut.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
+  const { start, openings, closings, note } = await reportBalances(all, values.asOf, money);
+  const end = start == null ? null : start + income - spent;
+  const contact = (r) => byID.get(r.Data.Contact)?.Data.Label || r.Data.Fields?.payer || r.Data.Fields?.issuer || "";
+  const { cashReport } = await import("./cash-report.js");
+  const year = years.find((y) => y.ID === s.event.Year)?.Name || namedText(s.event);
+  return cashReport({
+    title: (audit ? t("Cash audit") : t("Status report")) + " " + year,
+    subtitle: t("Bookings up to") + " " + documentDate(values.asOf, language),
+    organization: org.Label || "",
+    logo: org.File || "",
+    openingHeading: t("Opening balance on") + " " + documentDate(s.event.Starts, language),
+    openings,
+    opening: { label: t("Opening balance"), amount: money(start) },
+    lines: booked.map((r) => ({
+      number: numberOf.get(r.ID) || "",
+      date: r.Data.Date,
+      party: contact(r),
+      text: [r.Data.Label, r.Data.Category].filter(Boolean).join(" · "),
+      out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
+      in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
+    })),
+    totals: { out: eur(spent), in: eur(income) },
+    result: { label: t(income - spent < 0 ? "Loss" : "Profit"), amount: eur(income - spent) },
+    closingHeading: t("Balance on") + " " + documentDate(values.asOf, language),
+    closings,
+    closing: { label: t("Book balance"), amount: money(end) },
+    note: note && t(note),
+    audit: audit ? { names: [values.auditorA || "", values.auditorB || ""], place: values.place || "", date: today() } : null,
+  }, { language });
+}
 // The general cashbook's plan for the fiscal year beside what has been
 // booked, per category: for accounts that keep the books, on the overview.
 let budgetShown = null, budgetActual = null, budgetRequest = 0;
@@ -3687,7 +3791,8 @@ function records() {
         .join("");
   }
   if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
-    detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>');
+    detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
+      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button></div>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
