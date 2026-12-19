@@ -69,7 +69,12 @@ try {
   await page.locator('[data-booking-detail="' + candles.Target + '"]').click();
   const dialog = page.locator("dialog[open]");
   await fetched(() => dialog.getByRole("button", { name: "Print receipt slip again" }).click());
-  await page.keyboard.press("Escape");
+  // The print syncs and draws the details again; close them once it has.
+  await settled();
+  for (let tries = 0; await page.locator("dialog[open]").count() && tries < 10; tries++) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+  }
   await page.waitForFunction(() => !document.querySelector("dialog[open]"));
 
   // The status report and the cash audit report, up to a chosen day.
