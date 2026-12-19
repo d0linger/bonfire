@@ -2014,16 +2014,17 @@ function openCashReport(trigger, audit) {
 const reportIn = new Set(["income", "donation", "payment", "presale", "card", "deposit"]);
 const reportOut = new Set(["expense", "fee", "reimbursement", "refund", "deposit-return"]);
 async function reportBalances(all, asOf, money) {
-  const { start } = openingState(s.event, all);
+  // What the report's day knows: an opening balance of a later period is not yet.
+  const until = all.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= asOf));
+  const { start } = openingState(s.event, until);
   if (s.event.Accounts) {
     // With account assignment the cashbook holds each account's balance.
     const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
     const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
-    const until = all.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= asOf));
     const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
     return {
       start,
-      openings: all.filter((r) => r.Kind === "opening" && !r.Data.Retired).map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
+      openings: until.filter((r) => r.Kind === "opening").map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
       closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(l.theoretical_cents) })),
       note: "",
     };

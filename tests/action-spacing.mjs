@@ -346,7 +346,7 @@ try {
           assert.equal(await dialog.locator("[name=Contact]").count(), type === "donation" ? 1 : 0);
           if (type === "donation") {
             await dialog.getByLabel("First name").fill("Erika");
-            await dialog.getByLabel("Last name").fill("Festspenderin");
+            await dialog.getByLabel("Last name").fill("Festspenderin " + randomUUID().slice(0, 8));
             await dialog.getByLabel("Date of birth").fill("1970-01-01");
           }
           if (type === "payment") {
