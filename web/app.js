@@ -6275,10 +6275,9 @@ async function exportDocument(vals, workspace = "") {
       await reprint(old, "PDF");
       return;
     }
-    if (
-      rows().find((r) => r.ID === vals.subject)?.Device !== s.device ||
-      availableNumbers(s) === 0
-    )
+    // Online anyone who keeps the books issues it, from their own numbers; an
+    // offline device prints before it syncs, so only for its own bookings.
+    if ((offlineEnabled && rows().find((r) => r.ID === vals.subject)?.Device !== s.device) || availableNumbers(s) === 0)
       throw Error("Issuing permission or reserved numbers are missing.");
     if (!offlineEnabled) {
       const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};

@@ -47,10 +47,16 @@ func predecessor(ctx context.Context, tx pgx.Tx, d device, v data) (*int64, bool
 		}
 		next = v.Reference + ":reminder:" + strconv.Itoa(n+1)
 	}
+	// Online anyone who keeps the books corrects an original; an offline
+	// device only its own, as it issues only for its own bookings.
+	issuer := d.ID
+	if d.Online {
+		issuer = ""
+	}
 	var matches bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM originals o WHERE o.event=$1 AND o.number=$2 AND o.device=$3 AND coalesce(o.snapshot->>'subject',o.subject)=$4 AND o.snapshot->>'profile'=($5::jsonb->>'profile')
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM originals o WHERE o.event=$1 AND o.number=$2 AND ($3='' OR o.device::text=$3) AND coalesce(o.snapshot->>'subject',o.subject)=$4 AND o.snapshot->>'profile'=($5::jsonb->>'profile')
  AND ($6='' OR o.subject=$6 OR starts_with(o.subject,$6||':after:')) AND NOT EXISTS(SELECT 1 FROM originals c WHERE c.previous_number=o.number))
- AND ($7='' OR NOT EXISTS(SELECT 1 FROM originals h WHERE h.event=$1 AND h.subject=$7))`, d.Event, number, d.ID, v.Reference, v.Note, round, next).Scan(&matches)
+ AND ($7='' OR NOT EXISTS(SELECT 1 FROM originals h WHERE h.event=$1 AND h.subject=$7))`, d.Event, number, issuer, v.Reference, v.Note, round, next).Scan(&matches)
 	return &number, matches, err
 }
 func digestHex(bytes []byte) string { return fmt.Sprintf("%x", hash(string(bytes))) }
