@@ -4596,9 +4596,9 @@ async function resumeRecord() {
   // Only while that invoice is still open and chosen again.
   const billKept = !!draft.values.get("field_bill") && form.elements.field_bill?.value === draft.values.get("field_bill");
   if (!compare && billKept && draft.billFilled) form.dataset.billFilled = draft.billFilled;
-  // A payment's receivable, chosen again, keeps track of what it filled in.
-  const claimKept = !!draft.values.get("Reference") && form.elements.Reference?.value === draft.values.get("Reference");
-  if (!compare && claimKept && draft.claimFilled) form.dataset.claimFilled = draft.claimFilled;
+  // A payment keeps track of what its receivable filled in, even when that
+  // receivable can no longer be chosen, so the next one replaces it.
+  if (!compare && draft.claimFilled) form.dataset.claimFilled = draft.claimFilled;
   if (!compare && billKept && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
   const billGone = !compare && !!draft.values.get("field_bill") && !billKept;
   // A shared receipt the document held comes back with it.
@@ -10292,7 +10292,8 @@ function fillFromClaim(form) {
   const contact = claim?.Data.Contact && f.Contact && [...f.Contact.options].some((o) => o.value === claim.Data.Contact) ? claim.Data.Contact : "";
   set(f.Contact, contact);
   const open = claim ? claim.Data.Amount - paidOn(list, claim.ID) : 0;
-  set(f.amount, open > 0 ? amountInput(open) : "");
+  // Counted notes and coins decide the amount while they are entered.
+  if (!f.withPieces?.checked) set(f.amount, open > 0 ? amountInput(open) : "");
   form.dataset.claimFilled = JSON.stringify(now);
 }
 // A choice shows the fields of the way chosen; the others are hidden and
