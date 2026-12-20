@@ -188,6 +188,10 @@ try {
     if (section === "Spenden") {
       await dialog.getByLabel("Date", { exact: true }).fill(day);
       await dialog.getByLabel("Amount in EUR").fill("5,50");
+      // A donation names its donor by first and last name and date of birth.
+      await dialog.getByLabel("First name").fill("Erika");
+      await dialog.getByLabel("Last name").fill("Übung " + name.slice(-8));
+      await dialog.getByLabel("Date of birth").fill("1970-01-01");
     }
     await dialog
       .getByRole("button", { name: "Save", exact: true })
@@ -340,6 +344,11 @@ try {
         } else {
           // A donation may name its donor for the thank-you letter; a payment has none.
           assert.equal(await dialog.locator("[name=Contact]").count(), type === "donation" ? 1 : 0);
+          if (type === "donation") {
+            await dialog.getByLabel("First name").fill("Erika");
+            await dialog.getByLabel("Last name").fill("Festspenderin " + randomUUID().slice(0, 8));
+            await dialog.getByLabel("Date of birth").fill("1970-01-01");
+          }
           if (type === "payment") {
             await dialog
               .locator("[name=Reference]")

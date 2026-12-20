@@ -49,6 +49,86 @@ type eventEntryChange struct {
 	Event, Target, Request, Action, Destination, Reason string
 	Account, Wallet, Bar, To                            string
 	Revision                                            int64
+	// With lists entries removed with the target in the same transaction:
+	// a wallet's counts and change top-ups go with it or not at all.
+	// Left out when empty, so a request without them keeps its digest.
+	With []entryRemoval `json:",omitempty"`
+}
+
+// walletOwnKinds are the entries a wallet's removal takes with it; bookings
+// on the wallet are moved or deleted on their own first.
+var walletOwnKinds = []string{"count", "plan", "supply"}
+
+type entryRemoval struct {
+	Target, Request string
+	Revision        int64
+}
+
+// removeWith removes an entry that goes with the request's target, under the
+// same checks as the target itself, and advances the actor's sequence.
+func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bool, wallet string, item entryRemoval, reason string) error {
+	var current row
+	err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2", source.Event, item.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Revision != item.Revision {
+		return problem{409, "This entry has changed or been removed. Reopen the list."}
+	}
+	if err != nil {
+		return err
+	}
+	if ledgerBooking {
+		return problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
+	}
+	if current.Data.Wallet != wallet || !slices.Contains(walletOwnKinds, current.Kind) {
+		return problem{409, "Only the wallet's own entries are removed with it."}
+	}
+	if err = entryChangeAllowed(ctx, tx, *source, current, false); err != nil {
+		return err
+	}
+	action := "Eintrag entfernt"
+	if slices.Contains(journalKinds, current.Kind) {
+		action = "Buchung storniert"
+	}
+	if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", source.ID); err != nil {
+		return err
+	}
+	if slices.Contains(journalKinds, current.Kind) {
+		if _, err = tx.Exec(ctx, `INSERT INTO journal_history(event,target,operation,revision,direction,kind,data,actor)
+		SELECT event,id,$3,revision,-1,kind,data,$4 FROM entries WHERE event=$1 AND id=$2`, source.Event, item.Target, item.Request, source.User); err != nil {
+			return err
+		}
+	}
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, item.Request, source.Event, source.ID, source.Last+1, hash(string(raw)), item.Target, current.Revision, current.Kind, current.Data, action); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO entry_removals(event,target,operation) VALUES($1,$2,$3)", source.Event, item.Target, item.Request); err != nil {
+		return err
+	}
+	source.Last++
+	return auditDecision(ctx, tx, source.Event, source.User, action+" · "+auditWithheld, item.Request, reason)
+}
+
+// withValid tells whether the entries removed with the target are well formed:
+// only on a removal, each named once with its own request.
+func withValid(q eventEntryChange) bool {
+	if len(q.With) == 0 {
+		return true
+	}
+	if q.Action != "remove" || len(q.With) > 1000 {
+		return false
+	}
+	seen := map[string]bool{q.Target: true, "request:" + q.Request: true}
+	for _, item := range q.With {
+		if !key.MatchString(item.Target) || !idPattern.MatchString(item.Request) || item.Revision < 1 ||
+			seen[item.Target] || seen["request:"+item.Request] {
+			return false
+		}
+		seen[item.Target], seen["request:"+item.Request] = true, true
+	}
+	return true
 }
 
 var portableKinds = strings.Fields("bill income expense refund deposit deposit-return donation presale transfer outlay sponsorship bar wallet shift account price")
@@ -163,7 +243,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	moving := q.Action == "move"
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || !key.MatchString(q.Target) || q.Revision < 1 ||
 		len(q.Reason) < 3 || len(q.Reason) > 500 || (!moving && q.Action != "remove") ||
-		(moving && (!idPattern.MatchString(q.Destination) || q.Destination == q.Event)) || (!moving && q.Destination != "") {
+		(moving && (!idPattern.MatchString(q.Destination) || q.Destination == q.Event)) || (!moving && q.Destination != "") || !withValid(q) {
 		return nil, fail("Select the transaction and destination and enter a reason (3–500 characters).")
 	}
 	tx, err := a.db.Begin(ctx)
@@ -214,19 +294,35 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		return nil, err
 	}
 	year := spaces[0].Year
-	// In the open general cashbook a person removes a booking of their own
-	// entered by mistake; other bookings there are corrected with a reason.
-	ownBooking := false
+	// In the open general cashbook anyone who keeps the books removes a
+	// booking with a reason, or moves it into an event of the same year.
+	ledgerBooking := false
 	for _, e := range spaces {
-		if e.ID == q.Event && e.General && !e.Closed && !moving {
-			ownBooking = true
-			continue
-		}
-		if e.Closed || e.ID == q.Event && e.General {
+		if e.Closed {
 			return nil, problem{409, "Entries can only be removed from open events."}
+		}
+		if e.ID == q.Event && e.General {
+			ledgerBooking = true
 		}
 		if moving && (year == "" || e.Year != year) {
 			return nil, problem{409, "The destination must be in the same fiscal year."}
+		}
+	}
+	// What goes with the target is removed first, so the target's own check
+	// sees nothing left that refers to it.
+	if len(q.With) > 0 {
+		var kind string
+		err = tx.QueryRow(ctx, "SELECT kind FROM entries WHERE event=$1 AND id=$2", q.Event, q.Target).Scan(&kind)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if kind != "wallet" {
+			return nil, problem{409, "Only the wallet's own entries are removed with it."}
+		}
+	}
+	for _, item := range q.With {
+		if err = removeWith(ctx, tx, &source, ledgerBooking, q.Target, item, q.Reason); err != nil {
+			return nil, err
 		}
 	}
 	var current row
@@ -237,16 +333,15 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if err != nil {
 		return nil, err
 	}
-	if ownBooking {
-		var own, assigned bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM devices WHERE id=nullif($1,'')::uuid AND username=$2),
-			EXISTS(SELECT FROM event_bookings WHERE ledger=$3 AND entry=$4)`, current.Device, source.User, q.Event, current.ID).Scan(&own, &assigned); err != nil {
+	if ledgerBooking {
+		var assigned bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_bookings WHERE ledger=$1 AND entry=$2)", q.Event, current.ID).Scan(&assigned); err != nil {
 			return nil, err
 		}
 		// An incoming invoice entered by mistake goes the same way; one an
 		// expense pays is kept by the check of what refers to it below.
-		if !slices.Contains(journalKinds, current.Kind) && current.Kind != "bill" || !own {
-			return nil, problem{409, "Only your own bookings can be deleted from the cashbook. Correct other bookings with a reason."}
+		if !slices.Contains(journalKinds, current.Kind) && (moving || current.Kind != "bill") {
+			return nil, problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
 		}
 		if assigned {
 			return nil, problem{409, "This booking is assigned to an event. Remove the assignment first."}

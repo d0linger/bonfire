@@ -30,7 +30,7 @@ export function sourceDetails(row, entries) {
 
 // assigned: the event a booking of the general cashbook is assigned to.
 // canAttach: whether a receipt can be attached to the booking here.
-export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false) {
+export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -53,7 +53,7 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
     (lookup.get(id)?.Data.Label ? describedText(lookup.get(id)) : "Linked entry") + " · " + eur(n));
   return "<p><strong>" + described(row) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
     esc([types[row.Kind], v.Method && financialLabel(v.Method)].filter(Boolean).join(" · ")) + '</small></p><dl class="booking-facts">' +
-    pair("Date", dat(v.Date)) + pair("Transaction", types[row.Kind]) + pair("Amount", eur(v.Amount)) +
+    pair("Date", dat(v.Date)) + (number ? pair("Journal number", String(number)) : "") + pair("Transaction", types[row.Kind]) + pair("Amount", eur(v.Amount)) +
     // A claim is not money received: what was paid on it and what is still
     // open say more than its effect on the totals.
     (row.Kind === "sponsorship"

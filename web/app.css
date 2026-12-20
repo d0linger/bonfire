@@ -1423,6 +1423,12 @@ tbody tr:last-child > * {
 .journal td:first-child {
   white-space: nowrap;
 }
+.journal .journal-no {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
 .journal .amount {
   font-size: var(--text-base);
   font-weight: 500;
@@ -4411,4 +4417,8 @@ nav .nav-search kbd {
     width: 100%;
     min-width: 0;
   }
+}
+/* Receipt slips for the paper cashbook, above the journal. */
+.slip-actions {
+  margin: 8px 0 0;
 }

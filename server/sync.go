@@ -68,6 +68,9 @@ var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
 var idPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var kinds = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question donor-link")
 var money = strings.Fields("bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price supply skim return opening actual")
+
+// The bookings whose cash may be entered by denominations.
+var pieceKinds = strings.Fields("income expense donation payment refund deposit deposit-return presale")
 var denoms = map[string]int64{"20000": 20000, "10000": 10000, "5000": 5000, "2000": 2000, "1000": 1000, "500": 500, "200": 200, "100": 100, "50": 50, "20": 20, "10": 10, "5": 5, "2": 2, "1": 1}
 
 func checkCashAmount(v data) error {
@@ -179,6 +182,11 @@ func validate(o op, accounts bool) error {
 		return failField("Wallet", "wallet_missing", "Select a wallet.")
 	}
 	// A receivable's due date is a date, as lists sort and show it.
+	// A date of birth, when given, is a date. One after the donations is kept:
+	// the reports and merges leave those donations out (contact_merge.go).
+	if o.Kind == "contact" && v.Fields["birth"] != "" && !date(v.Fields["birth"]) {
+		return failField("field_birth", "birth_invalid", "Check the date of birth.")
+	}
 	if o.Kind == "sponsorship" && v.Fields["due"] != "" && !date(v.Fields["due"]) {
 		return failField("field_due", "due_invalid", "Check the due date.")
 	}
@@ -232,6 +240,16 @@ func validate(o op, accounts bool) error {
 		mode := v.Fields["countMode"]
 		if !slices.Contains([]string{"", "amount", "pieces"}, mode) || (mode == "pieces") != (v.Pieces != nil) {
 			return fail("Check the top-up amount and denominations.")
+		}
+		if err := checkCashAmount(v); err != nil {
+			return err
+		}
+	}
+	// A cash booking may keep the notes and coins it was counted in; they
+	// must add up to its amount.
+	if v.Pieces != nil && !slices.Contains([]string{"count", "plan", "reserve", "supply"}, o.Kind) {
+		if !slices.Contains(pieceKinds, o.Kind) || v.Fields["countMode"] != "pieces" || v.Method != "" && v.Method != "Bar" {
+			return fail("Denominations belong to a cash count or a cash booking.")
 		}
 		if err := checkCashAmount(v); err != nil {
 			return err
@@ -302,6 +320,26 @@ func validate(o op, accounts bool) error {
 func countKey(kind, wallet, phase string) string {
 	return fmt.Sprintf("%s:%x", kind, hash(wallet + "|" + phase)[:16])
 }
+
+type batchDonorsKey struct{}
+
+// withBatchDonors notes the contacts the donations of a batch name: a new
+// donor's date of birth comes only with a donation.
+func withBatchDonors(ctx context.Context, ops []op) context.Context {
+	donors := map[string]bool{}
+	for _, o := range ops {
+		if o.Kind == "donation" && o.Data.Contact != "" {
+			donors[o.Data.Contact] = true
+		}
+	}
+	return context.WithValue(ctx, batchDonorsKey{}, donors)
+}
+
+func batchDonor(ctx context.Context, contact string) bool {
+	donors, _ := ctx.Value(batchDonorsKey{}).(map[string]bool)
+	return donors[contact]
+}
+
 func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	if err := fiscalDateAllowed(ctx, tx, d.Event, o); err != nil {
 		return "", err
@@ -330,8 +368,15 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		// The date of birth is changed only with donor access; the tax
 		// identifier only by reading a register lookup's result, so a change
 		// keeps the stored one whatever it sends, as a copy of the contact's
-		// fields does.
-		if !d.Donor && o.Data.Fields["birth"] != "" {
+		// fields does. A new donor's date of birth is entered with the
+		// donation, by anyone who keeps the books: that reads nothing stored,
+		// and only for a contact a donation of the same online batch names. A
+		// conflict there refuses the whole batch, the donation included.
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Target).Scan(&exists); err != nil {
+			return "", err
+		}
+		if !d.Donor && o.Data.Fields["birth"] != "" && (exists || o.Base != 0 || !keepsBooks(d.Role) || !d.Online || !batchDonor(ctx, o.Target)) {
 			return "", problem{403, "Access to reporting data is required."}
 		}
 		// Which contact one was merged into is the merge's alone (contact_merge.go).
@@ -346,7 +391,7 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "", err
 		}
 		kept := map[string]*string{"vbpk": vbpk, "mergedInto": merged}
-		if !d.Donor {
+		if !d.Donor && exists {
 			kept["birth"] = birth
 		}
 		// The identifier belongs to the person the register found: a new
@@ -785,8 +830,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err = lockBatchResources(ctx, tx, q.Ops); err != nil {
 		return nil, err
 	}
+	donors := withBatchDonors(ctx, q.Ops)
 	for _, o := range q.Ops {
-		if err = accept(ctx, tx, &d, o); err != nil {
+		if err = accept(donors, tx, &d, o); err != nil {
 			return nil, err
 		}
 	}
@@ -1111,6 +1157,14 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	out := map[string]any{"closingNote": closingNote, "priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
+	// The receipt slips printed for the paper cashbook, with the number each states.
+	if d.Online && keepsBooks(d.Role) {
+		slips, err := slipState(ctx, tx, d.Event)
+		if err != nil {
+			return nil, err
+		}
+		out["slips"] = slips
+	}
 	// Documents of every workspace name the organization as last recorded.
 	if profile, found, err := installationProfile(ctx, tx); err != nil {
 		return nil, err
@@ -1198,23 +1252,27 @@ var cashKinds = map[string]bool{
 // eventBalance checks an event's cash before it closes. An event that only
 // collects bookings of the general cashbook has no wallet and no cash of its
 // own: there is nothing to open, count or observe, and it closes without.
+// An event starts at zero unless an opening balance was recorded: its change
+// money is counted in the wallets and never part of its revenue.
 func eventBalance(ctx context.Context, tx pgx.Tx, d device, entries []row) error {
-	for _, r := range entries {
-		if cashKinds[r.Kind] {
-			return checkBalance(entries, d.Accounts)
-		}
-	}
 	var general bool
 	if err := tx.QueryRow(ctx, "SELECT general_ledger FROM events WHERE id=$1", d.Event).Scan(&general); err != nil {
 		return err
 	}
 	if general {
-		return checkBalance(entries, d.Accounts)
+		return checkBalance(entries, d.Accounts, false)
+	}
+	for _, r := range entries {
+		if cashKinds[r.Kind] {
+			return checkBalance(entries, d.Accounts, true)
+		}
 	}
 	return nil
 }
 
-func checkBalance(entries []row, accounts bool) error {
+// checkBalance compares the book balance with the observed balances. With
+// zeroOpening a workspace without any opening balance starts at zero.
+func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	configured := map[string]bool{}
 	if accounts {
 		for _, r := range entries {
@@ -1270,7 +1328,15 @@ func checkBalance(entries []row, accounts bool) error {
 			}
 		}
 	}
-	if len(opened) == 0 || len(balances) != len(actual) {
+	// Starting from zero, the workspace still needs its observed balance: in
+	// total, or with account assignment for the accounts it defines.
+	if zeroOpening && len(opened) == 0 && len(balances) == 0 {
+		if accounts {
+			return fail("An opening balance and complete observed balances are required.")
+		}
+		balances["Gesamt"] = 0
+	}
+	if len(opened) == 0 && !zeroOpening || len(balances) != len(actual) {
 		return fail("An opening balance and complete observed balances are required.")
 	}
 	for k, n := range balances {

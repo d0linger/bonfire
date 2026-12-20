@@ -35,6 +35,8 @@ import contracts from "./contracts.json" with { type: "json" };
 import { logoProfiles, profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
 export { background } from "./lfk.js";
+export { cashSlips } from "./cash-slip.js";
+export { cashReport } from "./cash-report.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
 import { pricesAt } from "./price-history.js";
 import { documentDate, inLanguage, interfaceLanguage, tr } from "./document-text.js";

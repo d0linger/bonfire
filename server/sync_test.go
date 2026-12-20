@@ -18,7 +18,7 @@ func TestClosingOpeningBalances(t *testing.T) {
 	observed := row{Kind: "actual", Data: data{Account: "cash", Amount: amount(150), Date: "2026-07-03", BalanceOrder: 3}}
 	rows := []row{{ID: "cash", Kind: "account"}, first, second, observed}
 	for _, accounts := range []bool{false, true} {
-		if err := checkBalance(rows, accounts); err == nil {
+		if err := checkBalance(rows, accounts, false); err == nil {
 			t.Errorf("accepted two openings in one closing scope (account mode %t)", accounts)
 		}
 	}
@@ -26,7 +26,7 @@ func TestClosingOpeningBalances(t *testing.T) {
 	observed.Data.Amount = amount(100)
 	bankActual := observed
 	bankActual.Data.Account, bankActual.Data.Amount = "bank", amount(50)
-	if err := checkBalance([]row{rows[0], {ID: "bank", Kind: "account"}, first, second, observed, bankActual}, true); err != nil {
+	if err := checkBalance([]row{rows[0], {ID: "bank", Kind: "account"}, first, second, observed, bankActual}, true, false); err != nil {
 		t.Errorf("rejected one opening per account: %v", err)
 	}
 }
@@ -50,14 +50,14 @@ func TestAccountReconciliation(t *testing.T) {
 		entries[i].Data.BalanceOrder = int64(i + 1)
 	}
 	entries = append(entries, row{ID: "Kassa", Kind: "account"}, row{ID: "Tasche", Kind: "wallet"})
-	if err := checkBalance(entries, true); err != nil {
+	if err := checkBalance(entries, true, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkBalance(entries[:3], true); err == nil {
+	if err := checkBalance(entries[:3], true, false); err == nil {
 		t.Fatal("unvollständiges Ist freigegeben")
 	}
 	entries[3].Data.Amount = amount(0)
-	if err := checkBalance(entries, true); err == nil {
+	if err := checkBalance(entries, true, false); err == nil {
 		t.Fatal("Differenz übergangen")
 	}
 }
@@ -68,22 +68,71 @@ func TestInactiveAccountNeedsTracedObservation(t *testing.T) {
 		{Kind: "actual", Data: data{Account: "cash", Amount: amount(100), BalanceOrder: 2}},
 		{Kind: "actual", Data: data{Account: "bank", Amount: amount(0)}},
 	}
-	if checkBalance(rows, true) == nil {
+	if checkBalance(rows, true, false) == nil {
 		t.Fatal("untraced zero observation certified an idle account")
 	}
 	rows[4].Data.BalanceOrder = 3
-	if err := checkBalance(rows, true); err != nil {
+	if err := checkBalance(rows, true, false); err != nil {
 		t.Fatal(err)
 	}
 }
 func TestZeroVersusUnknown(t *testing.T) {
 	v := []row{{Kind: "opening", Data: data{Amount: amount(0), BalanceOrder: 1}}, {Kind: "actual", Data: data{Amount: amount(0), BalanceOrder: 2}}}
-	if err := checkBalance(v, false); err != nil {
+	if err := checkBalance(v, false, false); err != nil {
 		t.Fatal(err)
 	}
 	v[1].Data.Amount = nil
-	if checkBalance(v, false) == nil {
+	if checkBalance(v, false, false) == nil {
 		t.Fatal("fehlende Zählung als Null gewertet")
+	}
+}
+func TestBookingDenominations(t *testing.T) {
+	o := op{ID: uuid(), Seq: 1, Target: "collection", Kind: "income", Data: data{Label: "Collection", Date: "2026-12-19", Amount: amount(5250), Method: "Bar",
+		Fields: map[string]string{"countMode": "pieces"}, Pieces: map[string]int64{"5000": 1, "200": 1, "50": 1}}}
+	if err := validate(o, false); err != nil {
+		t.Fatal(err)
+	}
+	o.Data.Amount = amount(5300)
+	if validate(o, false) == nil {
+		t.Fatal("denominations that miss the amount were accepted")
+	}
+	o.Data.Amount = amount(5250)
+	o.Kind, o.Data.Account, o.Data.To = "transfer", "Kassa", "Konto"
+	if err := validate(o, false); err == nil || err.Error() != "Denominations belong to a cash count or a cash booking." {
+		t.Fatal("a transfer kept denominations")
+	}
+	o.Kind, o.Data.Account, o.Data.To = "income", "", ""
+	for method, ok := range map[string]bool{"": true, "Bar": true, "Überweisung": false, "Karte": false} {
+		o.Data.Method = method
+		if err := validate(o, false); (err == nil) != ok {
+			t.Errorf("denominations on an income paid by %q: %v", method, err)
+		}
+	}
+	person := op{ID: uuid(), Target: uuid(), Seq: 1, Kind: "contact", Data: data{Label: "Invented Person", Date: "2026-05-01", Fields: map[string]string{"birth": "1970-01-01"}}}
+	for birth, ok := range map[string]bool{"": true, "1970-01-01": true, "1970-13-01": false, "soon": false, "2026-05-02": true} {
+		person.Data.Fields["birth"] = birth
+		if err := validate(person, false); (err == nil) != ok {
+			t.Errorf("date of birth %q: %v", birth, err)
+		}
+	}
+}
+func TestEventStartsAtZero(t *testing.T) {
+	v := []row{{Kind: "income", Data: data{Amount: amount(500), BalanceOrder: 1}}, {Kind: "actual", Data: data{Amount: amount(500), BalanceOrder: 2}}}
+	if checkBalance(v, false, false) == nil {
+		t.Fatal("a cashbook closed without an opening balance")
+	}
+	if err := checkBalance(v, false, true); err != nil {
+		t.Fatal(err)
+	}
+	v[1].Data.Amount = amount(400)
+	if checkBalance(v, false, true) == nil {
+		t.Fatal("a zero opening hid a difference")
+	}
+	if checkBalance([]row{{Kind: "wallet", ID: "w"}}, false, true) == nil {
+		t.Fatal("an event closed without an observed balance")
+	}
+	if checkBalance([]row{{Kind: "count", Data: data{Amount: amount(500)}}}, true, true) == nil {
+		t.Fatal("an event with account assignment closed without an account to observe")
 	}
 }
 func TestDenominations(t *testing.T) {
@@ -141,20 +190,20 @@ func TestBalanceNeedsAFreshObservation(t *testing.T) {
 		return row{Kind: kind, Data: data{Date: "2026-06-11", Amount: amount(n), BalanceOrder: order}}
 	}
 	rows := []row{entry("opening", 100, 1), entry("actual", 100, 2), entry("income", 25, 3), entry("expense", 25, 4)}
-	if checkBalance(rows, false) == nil {
+	if checkBalance(rows, false, false) == nil {
 		t.Fatal("stale equal balance accepted")
 	}
 	rows[2].Data.Date, rows[3].Data.Date = "2026-06-10", "2026-06-10"
-	if checkBalance(rows, false) == nil {
+	if checkBalance(rows, false, false) == nil {
 		t.Fatal("backdated postings accepted after observation")
 	}
 	rows[1].Data.BalanceOrder = 5
-	if err := checkBalance(rows, false); err != nil {
+	if err := checkBalance(rows, false, false); err != nil {
 		t.Fatal(err)
 	}
 	rows[2].Data.Date = "2026-06-10"
 	rows[2].Data.BalanceOrder = 0
-	if checkBalance(rows, false) == nil {
+	if checkBalance(rows, false, false) == nil {
 		t.Fatal("unknown order accepted")
 	}
 }
