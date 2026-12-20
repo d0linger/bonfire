@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
 
@@ -245,4 +246,84 @@ func TestPeriodZeroStartAfterTotalMove(t *testing.T) {
 	period.Data.To = "2085-05-31"
 	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{entry("opening", "-05-15", 500), entry("actual", "-05-31", 500), period}})
 	f.atomic(a.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+}
+
+// Anyone who keeps the books issues the original of a booking another account
+// entered, from their own numbers; a second original of it is refused.
+func TestOriginalByAnotherWriter(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	const day = "2471-04-01"
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic original year", Starts: day, Ends: "2471-12-31"}).(fiscalYear)
+	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic original fair", Starts: day, Ends: day, Year: year.ID}).(event)
+	f.event = fair.ID
+	const cashier = "original-cashier@example.invalid"
+	f.atomic(a.editAdminUser, "/api/admin/users/edit", changeAccount{Action: "create", Login: cashier, Label: "Synthetic cashier", Role: roleWrite, Password: secret(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD"), Events: []string{fair.ID}, Reason: "Synthetic shift"})
+	cashierCookie := secret()
+	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(cashierCookie), cashier)
+	path := "/api/online?event=" + fair.ID
+	send := func(cookie string, body request) (map[string]any, error) {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequestWithContext(t.Context(), "POST", path, bytes.NewReader(raw))
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: cookie})
+		r.Header.Set("X-Bonfire-Event", fair.ID)
+		out, err := a.syncEvent(t.Context(), httptest.NewRecorder(), r)
+		if err != nil {
+			return nil, err
+		}
+		return out.(map[string]any), nil
+	}
+	makeOp := func(kind string, d data) op { d.Date = day; return op{ID: uuid(), Target: uuid(), Kind: kind, Data: d} }
+	contact := makeOp("contact", data{Label: "Synthetic sponsor", Address: "Fixture Street 1\n1000 Exampletown"})
+	org := makeOp("organization", data{Label: "Synthetic brigade", Address: "Fixture Street 2\n1000 Exampletown", Fields: map[string]string{"IBAN": "AT000000000000000000", "holder": "Synthetic brigade", "legal": "Test statement"}})
+	org.Target = "organization"
+	sponsor := makeOp("sponsorship", data{Label: "Synthetic invoice", Amount: amount(10000), Contact: contact.Target, Fields: map[string]string{"service": "Synthetic service", "due": day}})
+	// Only an administrator keeps the organization profile; the cashier enters the booking.
+	if _, err := send(f.cookie, request{Ops: []op{org}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send(cashierCookie, request{Ops: []op{contact, sponsor}}); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := send(f.cookie, request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := mine["nextNumber"].(int64)
+	original := makeOp("original", data{Label: "Synthetic invoice", Reference: sponsor.Target, Number: next, Note: `{"profile":"invoice_transfer_a4"}`})
+	original.Target = "original:" + sponsor.Target
+	if _, err = send(f.cookie, request{Ops: []op{original}}); err != nil {
+		t.Fatalf("the original of a booking another account entered was refused: %v", err)
+	}
+	theirs, err := send(cashierCookie, request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := makeOp("original", data{Label: "Synthetic invoice", Reference: sponsor.Target, Number: theirs["nextNumber"].(int64), Note: `{"profile":"invoice_transfer_a4"}`})
+	again.Target = original.Target
+	// Refused either way, as an error or a conflict; the count below decides.
+	_, _ = send(cashierCookie, request{Ops: []op{again}})
+	if after, err := send(cashierCookie, request{}); err != nil || after["nextNumber"].(int64) != theirs["nextNumber"].(int64) {
+		t.Fatalf("the refused second original used up a number: %v", err)
+	}
+	if got := f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='original'", fair.ID); got != "1" {
+		t.Fatalf("a booking has %s originals", got)
+	}
+	if got := f.value("SELECT (data->>'Number') FROM entries WHERE event=$1 AND id=$2", fair.ID, original.Target); got != fmt.Sprint(next) {
+		t.Fatalf("the original's number changed to %s", got)
+	}
+	// The other account corrects the original, as the one who issued it could.
+	correction := makeOp("original", data{Label: "Synthetic invoice", Reference: sponsor.Target, Number: theirs["nextNumber"].(int64), Note: `{"profile":"invoice_transfer_a4"}`,
+		Fields: map[string]string{"previous": fmt.Sprint(next), "reason": "Synthetic correction"}})
+	correction.Target = original.Target + ":after:" + fmt.Sprint(next)
+	if _, err = send(cashierCookie, request{Ops: []op{correction}}); err != nil {
+		t.Fatalf("another account could not correct the original: %v", err)
+	}
+	if got := f.value("SELECT count(*)::text FROM originals WHERE event=$1 AND previous_number=$2", fair.ID, next); got != "1" {
+		t.Fatalf("the correction was not issued: %s", got)
+	}
 }

@@ -626,3 +626,43 @@ test("a period starts at zero only where nothing the balance counts lies before 
   assert.equal(zeroStart(false, [row("income", "")], "2026-05-15", false), false, "undated counts as before");
   assert.equal(zeroStart(false, [{ Kind: "income", Data: { Date: "2026-05-01" } }], "2026-05-15", false), true, "no amount, no history");
 });
+test("the cash report has no name column and the audit ends with every account and its balance on the day", async () => {
+  const { cashReport } = await import("../web/cash-report.js");
+  const { unzlibSync } = await import("fflate");
+  const text = async (report) => {
+    const raw = Buffer.from(await (await cashReport(report)).arrayBuffer()).toString("latin1");
+    let out = "";
+    for (const m of raw.matchAll(/stream\r?\n/g)) {
+      const start = m.index + m[0].length;
+      try {
+        out += Buffer.from(unzlibSync(Buffer.from(raw.slice(start, raw.indexOf("endstream", start)), "latin1"))).toString("latin1");
+      } catch {
+        // A stream that is not compressed.
+      }
+    }
+    return out;
+  };
+  const base = {
+    title: "Cash audit Practice", subtitle: "Bookings up to 30.06.2026", organization: "Practice brigade", logo: "",
+    openingHeading: "Opening balance on 01.01.2026", openings: [{ label: "Practice cash", amount: "€ 100,00" }],
+    opening: { label: "Opening balance", amount: "€ 100,00" },
+    lines: [{ number: 2, date: "2026-03-01", text: "Practice collection", out: "", in: "€ 50,00" }],
+    totals: { out: "€ 0,00", in: "€ 50,00" }, result: { label: "Profit", amount: "€ 50,00" },
+    closingHeading: "Balance on 30.06.2026", closings: [], closing: { label: "Book balance", amount: "€ 150,00" },
+    note: "", audit: { names: ["", ""], place: "", date: "2026-06-30" },
+  };
+  const plain = await text({ ...base, accounts: null });
+  assert.doesNotMatch(plain, /\(Name\)/);
+  assert.match(plain, /\(Subject\)/);
+  assert.doesNotMatch(plain, /Balances per account/);
+  const audited = await text({
+    ...base,
+    accounts: {
+      heading: "Balances per account", current: "Balance on 30.06.2026",
+      rows: [{ label: "Practice cash", opening: "€ 60,00", current: "€ 80,00" }, { label: "Practice bank", opening: "€ 40,00", current: "€ 69,00" }],
+      total: { opening: "€ 100,00", current: "€ 149,00" }, book: "€ 150,00", difference: "-€ 1,00",
+    },
+  });
+  for (const shown of ["Balances per account", "Practice bank", "69,00", "149,00", "Difference to the book balance"])
+    assert.ok(audited.includes(shown), "The audit report shows " + shown);
+});

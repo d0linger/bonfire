@@ -90,8 +90,8 @@ try {
     const form = dialog.locator("#bulk-wallets");
     await form.getByLabel("Action", { exact: true }).selectOption(mode);
     if (mode === "topup") {
-      assert.equal(await form.getByLabel("Date", { exact: true }).inputValue(), "");
-      await form.getByLabel("Date", { exact: true }).fill(day);
+      // Entered after the event, a top-up takes the event's nearest day.
+      assert.equal(await form.getByLabel("Date", { exact: true }).inputValue(), day);
     }
     for (const name of [first, second]) {
       await form.getByRole("checkbox", { name: new RegExp(name) }).check();

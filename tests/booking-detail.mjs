@@ -150,8 +150,8 @@ try {
       const unspecified = "Unspecified method " + randomUUID();
       await btn(page,"Record transaction").click();
       const entry = page.getByRole("dialog",{name:"Record transaction"});
-      // Required fields carry a mark the form explains; the name read out stays the label.
-      await entry.getByText("Fields marked * are required.").waitFor();
+      // Required fields carry a mark the form explains to screen readers; the name read out stays the label.
+      await entry.getByText("Fields marked * are required.").waitFor({ state: "attached" });
       // The star is drawn, and its empty alternative text keeps it out of the field's name.
       assert.match(await entry.locator("label:has([name=amount]) .required-label").evaluate((el) => getComputedStyle(el, "::after").content), /^"\*"/);
       await entry.getByLabel("Amount in EUR", {exact:true}).waitFor();

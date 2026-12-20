@@ -2075,6 +2075,17 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+/* In a dialog the destination is one quiet line under the title. */
+.entry-modal .booking-target {
+  display: block;
+  margin: -6px 0 12px;
+  padding: 0;
+  background: none;
+}
+.entry-modal .booking-target strong {
+  font-weight: 500;
+  color: var(--muted);
+}
 /* The choices of the quick navigation's Record button. */
 .quick-records {
   display: grid;
@@ -2737,6 +2748,69 @@ dialog.entry-modal > #record {
 }
 .record-extra > .form {
   padding: 0 12px 12px;
+}
+/* Who gave a donation: one choice, and only the fields it needs. */
+.donor-choice {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.donor-choice > legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.donor-choice .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.donor-choice .segmented label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.donor-choice .segmented label + label {
+  border-left: 1px solid var(--line);
+}
+.donor-choice .segmented label:has(input:checked) {
+  background: var(--neutral);
+}
+.donor-choice .segmented label:has(input:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.donor-person {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+.donor-person[hidden],
+.donor-contact[hidden] {
+  display: none;
+}
+.donor-contact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+@media (max-width: 600px) {
+  .donor-person,
+  .donor-contact {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ---------- Sign-in ---------- */
@@ -4189,6 +4263,12 @@ dialog.entry-modal.wide-dialog {
   gap: 0.5rem;
   margin-bottom: 0.4rem;
 }
+.budget-head {
+  margin-bottom: 0.2rem;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
 @media print {
   :root,
   :root[data-theme] {
@@ -4429,4 +4509,91 @@ nav .nav-search kbd {
 /* Receipt slips for the paper cashbook, above the journal. */
 .slip-actions {
   margin: 8px 0 0;
+}
+/* Deleting or moving a booking waits folded below its details. */
+.booking-manage {
+  margin: 14px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.booking-manage > summary {
+  padding: 10px 12px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.booking-manage > .muted {
+  margin: 0 12px 10px;
+}
+.booking-manage-step {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+.booking-manage-step .actions {
+  justify-content: flex-end;
+}
+/* The cash audit states each account's balance on the day. */
+.cash-balances {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+}
+/* A list with its search box is one field: the caption, the search, the list. */
+.picker > .picker-search {
+  order: 1;
+  font-weight: 400;
+}
+.picker > select {
+  order: 2;
+}
+/* A claim's line items open on request. */
+.line-items {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.contact-choice .donor-person {
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+.line-items > summary {
+  width: fit-content;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-weight: 500;
+}
+.line-items[open] > summary {
+  margin-bottom: 10px;
+}
+.line-items .line-editor > legend {
+  display: none;
+}
+/* The general assembly report keeps its actions where every dialog has them,
+   and its tables scroll on a narrow screen instead of cutting figures off. */
+.assembly-report > .actions {
+  justify-content: flex-end;
+}
+.assembly-report .list {
+  overflow-x: auto;
+}
+.assembly-report .st {
+  white-space: normal;
+}
+/* The denominations choice lines up with the amount beside it. */
+.form > label:has(> input[name="withPieces"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: start;
+  min-height: 42px;
+  margin-top: 1.6rem;
+}
+/* A figure worked out from others is shown, not typed. */
+input[readonly] {
+  background: var(--neutral);
+  color: var(--ink);
 }

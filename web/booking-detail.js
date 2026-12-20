@@ -8,6 +8,8 @@ const pair = (title, value) => "<dt>" + esc(title) + "</dt><dd>" + esc(value || 
 // A fact whose value is the user's own wording rather than interface text.
 const fact = (title, markup) => "<dt>" + esc(title) + "</dt><dd>" + (markup || "Not assigned") + "</dd>";
 const said = (title, value) => fact(title, own(value));
+// A detail that is shown only when the booking has it.
+const given = (title, value) => (value ? said(title, value) : "");
 
 export function sourceDetails(row, entries) {
   if (!isImportedBooking(row)) return "";
@@ -53,20 +55,22 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
     (lookup.get(id)?.Data.Label ? describedText(lookup.get(id)) : "Linked entry") + " · " + eur(n));
   return "<p><strong>" + described(row) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
     esc([types[row.Kind], v.Method && financialLabel(v.Method)].filter(Boolean).join(" · ")) + '</small></p><dl class="booking-facts">' +
-    pair("Date", dat(v.Date)) + (number ? pair("Journal number", String(number)) : "") + pair("Transaction", types[row.Kind]) + pair("Amount", eur(v.Amount)) +
+    // The type, the amount and the payment method stand above; the rows say
+    // what else the booking has, and leave out what it has not.
+    pair("Date", dat(v.Date)) + (number ? pair("Journal number", String(number)) : "") +
     // A claim is not money received: what was paid on it and what is still
-    // open say more than its effect on the totals.
+    // open say more than its effect on the totals. Other bookings name their
+    // effect only where it is not simply their amount.
     (row.Kind === "sponsorship"
       ? pair("Paid", eur(claimPaid)) + pair("Open", eur(Math.max(0, (v.Amount || 0) - claimPaid)))
-      : pair("Net receipts less payments", eur(effect.ear)) + pair("Effect on result", eur(effect.result))) +
-    pair("Source workspace", workspace) + said("Category", v.Category) +
-    (v.Method ? pair("Payment method", financialLabel(v.Method)) : "") +
-    said("Account / source", lookup.get(v.Account)?.Data.Label || v.Account) +
+      : effect.ear === effect.result && Math.abs(effect.ear) === (v.Amount || 0)
+        ? ""
+        : pair("Net receipts less payments", eur(effect.ear)) + pair("Effect on result", eur(effect.result))) +
+    given("Category", v.Category) +
+    given("Account / source", lookup.get(v.Account)?.Data.Label || v.Account) +
     (v.To ? said("Destination", lookup.get(v.To)?.Data.Label || v.To) : "") +
-    (contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : pair("Contact", v.Contact ? "Linked contact" : "")) +
-    (assigned
-      ? fact("Event", assigned.Name ? own(assigned.Name) : "Assigned to an event")
-      : hasEventAllocations ? "" : said("Event", event.General ? "" : event.Name)) +
+    (contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : v.Contact ? pair("Contact", "Linked contact") : "") +
+    (assigned ? fact("Event", assigned.Name ? own(assigned.Name) : "Assigned to an event") : "") +
     (v.Wallet ? said("Wallet", lookup.get(v.Wallet)?.Data.Label) : "") +
     (v.Bar ? said("Bar", lookup.get(v.Bar)?.Data.Label) : "") +
     (v.Reference && !isImportedBooking(row)
