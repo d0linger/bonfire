@@ -2928,5 +2928,7 @@
   "The receipt is corrected from {}": "Die Einnahme wird korrigiert von {}",
   "The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.": "Die Kasse hat auch Buchungen der Veranstaltung bezahlt. Diese ins Kassenbuch verschieben oder den Bestand der Veranstaltung danach auf der Abschlussseite erfassen.",
   "Other receipts allocated to this count exceed the counted takings. Reduce them first.": "Andere diesem Zählstand zugeordnete Einnahmen übersteigen die gezählten Einnahmen. Zuerst diese reduzieren.",
-  "The event changed. Review the handover again.": "Die Veranstaltung hat sich geändert. Die Übergabe erneut prüfen."
+  "The event changed. Review the handover again.": "Die Veranstaltung hat sich geändert. Die Übergabe erneut prüfen.",
+  "Choose a cash receipt for the handover.": "Für die Übergabe eine Bareinnahme wählen.",
+  "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason.": "Es wird nichts mehr übergeben. Die Einnahme bleibt im Kassenbuch; dort mit Begründung löschen."
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,9 @@ type eventHandover struct {
 	// Seen is the latest balance change of the event the observed balance was
 	// worked out from; it is recorded only while no later change came in.
 	Seen int64 `json:",string,omitempty"`
+	// SeenRows names the event's amounts the dialog worked from; a removal of
+	// one of them since changes the balance as well.
+	SeenRows []string `json:",omitempty"`
 }
 
 func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -44,6 +48,9 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		return nil, err
 	}
 	q.Reason, q.Label, q.ActualLabel = strings.TrimSpace(q.Reason), strings.TrimSpace(q.Label), strings.TrimSpace(q.ActualLabel)
+	if len(q.SeenRows) > 20000 || slices.ContainsFunc(q.SeenRows, func(id string) bool { return !key.MatchString(id) }) {
+		return nil, fail("Check the handover: the receipt, its date and a reason are needed.")
+	}
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
 		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 ||
 		len(q.Reason) < 3 || len(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || len(q.Label) > 200 || !date(q.Date))) ||
@@ -100,7 +107,8 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if q.Observe {
 		// The observed balance was worked out from the event as shown; a booking since changes it.
 		var later bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND balance_order>$2 AND (kind=ANY($3) OR kind IN ('opening','actual','count')))", q.Event, q.Seen, journalKinds).Scan(&later); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND balance_order>$2 AND (kind=ANY($3) OR kind IN ('opening','actual','count')))
+ OR EXISTS(SELECT FROM entry_removals WHERE event=$1 AND target=ANY($4))`, q.Event, q.Seen, journalKinds, q.SeenRows).Scan(&later); err != nil {
 			return nil, err
 		}
 		if later {
@@ -222,22 +230,34 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (current.Revision != q.SourceRevision || current.Data.Amount == nil) {
 		return current, problem{409, "The selected receipt changed. Review it again."}
 	}
-	if err != nil || *current.Data.Amount == needed {
+	if err != nil {
 		return current, err
 	}
-	// Only a receipt a handover took follows a recount; one that merely funds the count stays as entered.
-	var handed bool
-	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_revisions WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4 AND handover)", source, q.Receipt, q.Event, q.Wallet).Scan(&handed); err != nil {
+	// The handover moves cash; a receipt paid otherwise holds none.
+	if current.Data.Method != "" && current.Data.Method != "Bar" {
+		return current, problem{409, "Choose a cash receipt for the handover."}
+	}
+	if *current.Data.Amount == needed {
+		return current, nil
+	}
+	// Only a receipt a handover took follows a recount, and only while it still
+	// states what was handed over; one that merely funds the count, or was
+	// changed since, stays as entered.
+	var handed int64
+	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT amount FROM wallet_receipt_revisions WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4 AND handover
+ ORDER BY revision DESC LIMIT 1),-1)`, source, q.Receipt, q.Event, q.Wallet).Scan(&handed); err != nil {
 		return current, err
 	}
-	if mine == 0 || !handed {
+	// A release leaves the receipt as it is; a correction needs it as handed over.
+	if mine == 0 || handed < 0 || needed > 0 && handed != *current.Data.Amount {
 		return current, problem{409, "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."}
 	}
 	var shared bool
 	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND amount>0 AND NOT (event=$3 AND wallet=$4))", source, q.Receipt, q.Event, q.Wallet).Scan(&shared); err != nil {
 		return current, err
 	}
-	if shared {
+	// Releasing this count leaves the receipt as it is, so another event's share does not matter then.
+	if shared && needed > 0 {
 		return current, problem{409, "This receipt also counts for another event. Choose a receipt of this event alone."}
 	}
 	return current, nil

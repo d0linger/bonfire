@@ -187,10 +187,54 @@ func TestEventHandover(t *testing.T) {
 	}
 	// So is one from before an opening balance was entered.
 	before = seen(kiosk)
-	post(kiosk, op{ID: uuid(), Target: uuid(), Kind: "opening", Data: data{Label: "Synthetic opening", Date: day, Amount: number(700)}})
+	opening := uuid()
+	post(kiosk, op{ID: uuid(), Target: opening, Kind: "opening", Data: data{Label: "Synthetic opening", Date: day, Amount: number(700)}})
 	f.event = kiosk
 	late.Request, late.Seen = uuid(), before
 	if _, err := f.request(t.Context(), a.handOverEvent, path, late); err == nil || !strings.Contains(err.Error(), "The event changed") {
 		t.Fatalf("an observed balance from before an opening balance was refused with %v", err)
+	}
+	// And one from before an amount it counted was removed.
+	late.Request, late.Seen, late.SeenRows = uuid(), seen(kiosk), []string{opening}
+	f.atomic(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": kiosk, "Target": opening, "Request": uuid(), "Revision": 1, "Reason": "Entered by mistake"})
+	f.event = kiosk
+	if _, err := f.request(t.Context(), a.handOverEvent, path, late); err == nil || !strings.Contains(err.Error(), "The event changed") {
+		t.Fatalf("an observed balance from before a removal was refused with %v", err)
+	}
+
+	// A receipt paid otherwise holds no cash and is not handed over.
+	transfer := f.atomic(a.events, "/api/events", event{Name: "Synthetic transfer stand", Year: year.ID, Starts: day, Ends: day}).(event).ID
+	post(transfer, till(), count("Anfang", 0), count("Ende", 2000))
+	post(ledger, op{ID: uuid(), Target: "by-transfer", Kind: "income", Data: data{Label: "Synthetic transfer", Date: day, Amount: number(2000), Method: "Überweisung"}})
+	f.event = transfer
+	cashless := eventHandover{Event: transfer, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 2000, Receipt: "by-transfer", SourceRevision: 1}
+	if _, err := f.request(t.Context(), a.handOverEvent, path, cashless); err == nil || !strings.Contains(err.Error(), "cash receipt") {
+		t.Fatalf("a receipt by transfer was refused with %v", err)
+	}
+
+	// A receipt changed since its handover is not corrected by a recount, but the
+	// handover is still released, even while the receipt funds another event too.
+	duo := f.atomic(a.events, "/api/events", event{Name: "Synthetic duo", Year: year.ID, Starts: day, Ends: day}).(event).ID
+	post(duo, till(), count("Anfang", 0), count("Ende", 3000))
+	post(ledger, op{ID: uuid(), Target: "duo-cash", Kind: "income", Data: data{Label: "Synthetic duo receipt", Date: day, Amount: number(3000), Method: "Bar"}})
+	f.event = duo
+	f.atomic(a.handOverEvent, path, eventHandover{Event: duo, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Receipt: "duo-cash", SourceRevision: 1})
+	raised := op{ID: uuid(), Target: "duo-cash", Kind: "income", Base: 1, Data: data{Label: "Synthetic duo receipt", Date: day, Amount: number(5000), Method: "Bar", Note: "Synthetic second till"}}
+	post(ledger, raised)
+	partner := f.atomic(a.events, "/api/events", event{Name: "Synthetic partner", Year: year.ID, Starts: day, Ends: day}).(event).ID
+	post(partner, till(), count("Anfang", 0), count("Ende", 2000))
+	f.atomic(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: partner, Wallet: "till", Receipt: "duo-cash", Request: uuid(), SourceRevision: 2, Amount: 2000, Counted: 2000})
+	countAt(duo, "Ende", 2500, 1)
+	edited := eventHandover{Event: duo, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 2500, Receipt: "duo-cash", SourceRevision: 2, Revision: 1}
+	if _, err := f.request(t.Context(), a.handOverEvent, path, edited); err == nil || !strings.Contains(err.Error(), "another amount than the takings") {
+		t.Fatalf("a receipt changed since its handover was refused with %v", err)
+	}
+	countAt(duo, "Ende", 0, 2)
+	f.atomic(a.handOverEvent, path, eventHandover{Event: duo, Wallet: "till", Request: uuid(), Reason: "Nothing was taken", Counted: 0, Receipt: "duo-cash", SourceRevision: 2, Revision: 1})
+	if got := f.value("SELECT string_agg(amount::text,',' ORDER BY amount) FROM wallet_receipt_links WHERE receipt='duo-cash' AND source_event=$1", ledger); got != "0,2000" {
+		t.Fatalf("the shared receipt's allocations read %s after the release", got)
+	}
+	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='duo-cash'", ledger); got != "5000" {
+		t.Fatalf("the shared receipt changed to %s on a release", got)
 	}
 }

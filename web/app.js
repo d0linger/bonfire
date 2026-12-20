@@ -3796,7 +3796,8 @@ async function openHandover(b) {
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
   const seen = rows().reduce((m, r) => (BigInt(r.Data.BalanceOrder || 0) > m ? BigInt(r.Data.BalanceOrder) : m), 0n);
-  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen });
+  const seenRows = rows().filter((r) => r.Data.Amount != null).map((r) => r.ID);
+  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen, seenRows });
   f.dataset.event = eventID; f.dataset.wallet = wallet;
   f.addEventListener("input", () => (f.request = crypto.randomUUID()));
   const existing = () => ledgerAccounts || f.elements.source.value === "existing";
@@ -3809,7 +3810,9 @@ async function openHandover(b) {
     // Only the receipt handed over before follows a recount; another of a different amount is refused.
     // Correcting a receipt of the cashbook takes a reason of its own.
     f.elements.reason.required = !!(existing() && receipt?.Assigned && receipt.Total !== amount);
-    f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : existing() && receipt.Total !== amount
+    f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : existing() && receipt.Assigned && amount === 0
+      ? "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason."
+      : existing() && receipt.Total !== amount
       ? receipt.Assigned ? "Handed over " + eur(amount) + " · The receipt is corrected from " + eur(receipt.Total) : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."
       : "Handed over " + eur(amount);
   };
@@ -3835,7 +3838,7 @@ async function handOver(f, vals) {
     Reason: vals.reason.trim() || translatedIn(interfaceLanguage(), "Handed over to the cashbook"),
     ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
       : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),
-    ...(observe ? { Observe: true, Seen: String(f.seen), Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
+    ...(observe ? { Observe: true, Seen: String(f.seen), SeenRows: f.seenRows, Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
       ActualLabel: "Observed balance after the handover" } : {}) };
   await api("events/handover", body);
   await sync();
