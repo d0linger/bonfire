@@ -45,6 +45,7 @@ import {
   describedText,
   namedText,
   appNamed,
+  appWorded,
   outgoing,
   trendEvents,
   openEventsNote,
@@ -1586,7 +1587,8 @@ async function printSlips(ids) {
       number,
       incoming: !outgoing(r),
       amount: eur(d.Amount),
-      text: d.Label,
+      // A description the application wrote is printed in the document's language.
+      text: appWorded(r) ? translatedIn(language, d.Label) : d.Label,
       detail: [translatedIn(language, types[r.Kind]), d.Category, contact, d.Method && translatedIn(language, financialLabel(d.Method))].filter(Boolean).join(" · "),
       date: d.Date,
     };
@@ -2113,7 +2115,7 @@ async function cashReportFile(values, audit, org) {
     lines: booked.map((r) => ({
       number: numberOf.get(r.ID) || "",
       date: r.Data.Date,
-      text: [r.Data.Label, r.Data.Category].filter(Boolean).join(" · "),
+      text: [appWorded(r) ? t(r.Data.Label) : r.Data.Label, r.Data.Category].filter(Boolean).join(" · "),
       out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
       in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
     })),
@@ -3782,11 +3784,15 @@ async function openHandover(b) {
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
   const actuals = rows().filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
-  const observed = s.event.Accounts || actuals.length > 1 || book == null ? null : book - state.posting;
+  // What the event holds once the takings are in the cashbook; below zero the till also paid
+  // bookings of the event, which stay there, so no balance is suggested.
+  const left = s.event.Accounts || actuals.length > 1 || book == null ? null : book - state.posting;
+  const observed = left != null && left >= 0 ? left : null;
   const walletLabel = rows().find((r) => r.ID === wallet)?.Data.Label;
   openEditor(b, "Hand over to the cashbook", "<p>" + named(s.event) + " · " + (walletLabel ? own(walletLabel) : "All wallets") + "</p>" +
     "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
     "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
+    (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
     form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed });
@@ -3799,6 +3805,8 @@ async function openHandover(b) {
     f.elements.receipt.required = existing();
     const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
     // Only the receipt handed over before follows a recount; another of a different amount is refused.
+    // Correcting a receipt of the cashbook takes a reason of its own.
+    f.elements.reason.required = !!(existing() && receipt?.Assigned && receipt.Total !== amount);
     f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : existing() && receipt.Total !== amount
       ? receipt.Assigned ? "Handed over " + eur(amount) + " · The receipt is corrected from " + eur(receipt.Total) : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."
       : "Handed over " + eur(amount);
