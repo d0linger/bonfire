@@ -303,3 +303,42 @@ test("a reminder is offered for an issued invoice still open, and shown overdue 
   assert.deepEqual(documentRequest("reminder", { sponsorship: "open" }, rows).subject, "open");
   assert.match(documentRequest("reminder", { sponsorship: "open" }, rows).date, /^\d{4}-\d{2}-\d{2}$/);
 });
+
+test("the LFK form prints the place before the date, or the date alone when the place does not fit", async () => {
+  const { PDFDocument } = await import("pdf-lib");
+  const { background, fillBackground } = await import("../web/lfk.js");
+  const form = await PDFDocument.create(),
+    page = form.addPage([419.528, 297.638]);
+  page.drawRectangle({ x: 10, y: 10, width: 399, height: 277, borderWidth: 1 });
+  for (const [i, name] of [
+    "Spendenbetrag", "Belegnummer", "Genaue Anschrift der Feuerwehr",
+    "Name und Anschrift des Spenders", "Geburtsdatum des Spenders", "Ort un Datum der Ausstellung",
+  ].entries())
+    form.getForm().createTextField(name).addToPage(page, { x: 20, y: 250 - i * 40, width: 200, height: 20 });
+  const stored = Buffer.from(await (await background(new Blob([await form.save()]))).arrayBuffer()).toString("base64");
+  const printed = async (place) => {
+    const pdf = await fillBackground(stored, ["€ 10,00", "Entwurf", "Musterwehr", "Max Muster", "", [place + ", 01.06.2026", "01.06.2026"]]);
+    // The page's content streams, inflated: pdf-lib compresses what it draws.
+    const raw = Buffer.from(await pdf.arrayBuffer()).toString("latin1");
+    const { unzlibSync } = await import("fflate");
+    let text = "";
+    for (const m of raw.matchAll(/stream\r?\n/g)) {
+      const start = m.index + m[0].length;
+      try {
+        text += Buffer.from(unzlibSync(Buffer.from(raw.slice(start, raw.indexOf("endstream", start)), "latin1"))).toString("latin1");
+      } catch {
+        // An image or a stream that is not compressed.
+      }
+    }
+    return text;
+  };
+  // pdf-lib writes the text as hex; the place is found by its letters.
+  const hex = (text) => Buffer.from(text, "latin1").toString("hex").toUpperCase();
+  assert.ok((await printed("Musterort")).includes(hex("Musterort, 01.06.2026")));
+  const long = await printed("Ein sehr langer Ortsname, der niemals in das Feld der Ausstellung passt");
+  assert.ok(long.includes(hex("01.06.2026")) && !long.includes(hex("Ein sehr")));
+  await assert.rejects(
+    fillBackground(stored, ["€ 10,00", "Entwurf", "Musterwehr", "Max Muster", "", ["x".repeat(200)]]),
+    /does not fit the LFK field/,
+  );
+});
