@@ -9238,7 +9238,7 @@ async function submit(f) {
     await api("events/result", body);
     await sync();
   }
-  if (id === "event-handover") return handOver(f, vals);
+  if (id === "event-handover") await handOver(f, vals);
   if (id === "wallet-receipt") {
     canWrite();
     if(f.dataset.event!==s.event.ID)throw Error("Reopen the event.");

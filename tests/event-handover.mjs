@@ -62,14 +62,20 @@ try {
   assert.equal(entries.find((r) => r.Kind === "actual").Data.Amount, 0);
   const links = await cashier("events/wallet-links?event=" + ledger.ID + "&receipt=" + byHand);
   assert.deepEqual(links.map((l) => [l.EventName, l.Amount]), [["Synthetic punch stand", 84520]]);
-  assert.equal(await page.getByRole("button", { name: "Hand over to the cashbook", exact: true }).count(), 0);
+  // Once the page shows the handover, nothing is left to hand over.
+  await page.getByRole("button", { name: "Hand over to the cashbook", exact: true }).first().waitFor({ state: "detached" });
   assert.equal((await cashier("online?event=" + punch.ID, { Action: "Abschluss" })).closed, true);
   console.log("PASS a receipt typed into the cashbook is handed over, the event's posting and observed balance go to zero and it closes");
 
   // Without a receipt in the cashbook the handover books one, offered on the closing page too.
   await open(fair);
-  await openPage(page, "Closing");
-  await page.getByRole("button", { name: "Hand over to the cashbook", exact: true }).click();
+  await page.locator('.tabs [data-page="Perioden"]').click();
+  // The closing dialog names takings not yet in the cashbook.
+  await page.getByRole("button", { name: "Close event", exact: true }).click();
+  await dialog.getByText("The counted takings are not yet in the general cashbook", { exact: false }).waitFor();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".page-head").getByRole("button", { name: "Hand over to the cashbook", exact: true }).click();
   assert.equal(await dialog.getByLabel("Handover date").inputValue(), day);
   await dialog.getByText(/Handed over\s+€\s*200,00/).waitFor();
   await dialog.getByRole("button", { name: "Hand over", exact: true }).click();
