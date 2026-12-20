@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"slices"
 	"strings"
 )
 
@@ -103,8 +104,31 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 	if len(byEvent) == 0 {
 		return "", fail("No workspace balances in this period.")
 	}
+	// An event starts at zero unless it recorded an opening balance; the
+	// general cashbook always needs its own. The period shows that start only
+	// when nothing the balance counts lies before it: an opening, a booking or
+	// an observed balance outside the period keeps the opening required.
+	// In total mode a move between accounts and wallets leaves the total alone.
+	history := balanceKinds
+	if !accountMode {
+		history = totalKinds
+	}
+	started := map[string]bool{}
+	startRows, err := tx.Query(ctx, `SELECT id::text FROM events WHERE id IN (`+scope+`) AND (general_ledger OR EXISTS
+ (SELECT 1 FROM settlement_entries s WHERE s.event=events.id AND s.data->>'Amount' IS NOT NULL AND s.kind=ANY($4)
+  AND coalesce(nullif(s.data->>'Date','')::date,'-infinity'::date)<$1))`, start, end, year, history)
+	if err != nil {
+		return "", err
+	}
+	ids, err := pgx.CollectRows(startRows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		started[id] = true
+	}
 	for event, eventRows := range byEvent {
-		if err = checkBalance(eventRows, accountMode); err != nil {
+		if err = checkBalance(eventRows, accountMode, !started[event]); err != nil {
 			return "", err
 		}
 		// A wallet settlement spans its opening and closing counts. Load prior
@@ -182,3 +206,7 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 	}
 	return true, tx.Commit(ctx)
 }
+
+// The kinds a balance counts; in total mode only those that change the total.
+var totalKinds = strings.Fields("actual opening income payment donation presale card deposit expense reimbursement fee deposit-return refund")
+var balanceKinds = append(slices.Clone(totalKinds), strings.Fields("transfer return skim supply payout cashback")...)

@@ -38,7 +38,7 @@ import {
   Search,
   Paperclip,
 } from "lucide";
-import { closure } from "./context.js";
+import { closure, zeroStart } from "./context.js";
 import { verbatim } from "./i18n.js";
 import { expectedTransfers, overdueClaims } from "./sponsorship.js";
 import {
@@ -850,26 +850,47 @@ export function walletTable(rows, actions = "") {
   );
 }
 // One opening balance per account (or one in total) makes the book balance usable.
-export function openingState(e, rows) {
+// An event without one starts at zero: its change money is counted in the
+// wallets and is never revenue.
+export function openingState(e, rows, whole = true) {
   const opening = rows.filter((r) => r.Kind === "opening");
   const duplicate =
     new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
       .size < opening.length;
+  const zero = whole && !e.General && !opening.length;
   return {
     opening,
     duplicate,
-    start:
-      opening.length && !duplicate
+    zero,
+    start: zero
+      ? 0
+      : opening.length && !duplicate
         ? opening.reduce((n, r) => n + r.Data.Amount, 0)
         : null,
   };
+}
+// What the overview says about the opening balance.
+function openingNote(duplicate, zero, recorded, canAdd, book) {
+  if (duplicate) return "Multiple opening balances · Check the period";
+  if (zero) return "Starts at € 0.00 · change money is not revenue";
+  if (!recorded) return canAdd
+    ? '<button type="button" class="opening-action" data-act="focusEntry" aria-haspopup="dialog">Opening balance missing</button>'
+    : "Opening balance missing";
+  return book == null ? "Check account assignments" : "Opening balance recorded";
+}
+// The change money the wallets were counted with at the start, if any.
+export function changeMoney(rows) {
+  const pool = poolCount(rows, "Anfang");
+  if (pool) return pool.Data.Amount ?? null;
+  const counts = rows.filter((r) => r.Kind === "count" && r.Data.Phase === "Anfang" && r.Data.Wallet && r.Data.Amount != null);
+  return counts.length ? counts.reduce((n, r) => n + r.Data.Amount, 0) : null;
 }
 const figure = (value) =>
   value == null ? '<span class="unknown">Pending</span>' : esc(eur(value));
 // The same figures as the overview, shown above the journal independent of its filters.
 export function balanceStrip(e, rows) {
   const money = summary(rows);
-  const report = closure(rows, e.Accounts, false)["report.closing"];
+  const report = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"];
   const { duplicate, start } = openingState(e, rows);
   const cell = (title, value, cl = "") =>
     "<div" + (cl ? ' class="' + cl + '"' : "") + "><dt>" + title + "</dt><dd>" + figure(value) + "</dd></div>";
@@ -1055,14 +1076,11 @@ export function overview(
     : "";
   const money = eventMode ? eventStatementSummary(rows) : summary(rows);
   const result = eventMode ? money.result : money.ear;
-  const reconciliation = closure(rows, e.Accounts, false)["report.closing"];
-  const { opening, duplicate: duplicateOpening, start } = openingState(e, rows);
-  let openingText = "Opening balance recorded";
-  if (duplicateOpening) openingText = "Multiple opening balances · Check the period";
-  else if (!opening.length) openingText = canAddOpening
-    ? '<button type="button" class="opening-action" data-act="focusEntry" aria-haspopup="dialog">Opening balance missing</button>'
-    : "Opening balance missing";
-  else if (reconciliation.book_balance_cents == null) openingText = "Check account assignments";
+  // A reporting period starts at zero only where nothing lies before it, as the period close decides.
+  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, zeroStart(e.General, workspaceRows, period?.Data.Date, e.Accounts))["report.closing"];
+  const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows, zeroStart(e.General, workspaceRows, period?.Data.Date, e.Accounts));
+  const float = eventMode || !e.General ? changeMoney(rows) : null;
+  const openingText = openingNote(duplicateOpening, zero, opening.length, canAddOpening, reconciliation.book_balance_cents);
   const setupAction =
     role === "Read" ? "Prepare read-only profile" : "Prepare recording";
   const balance = eur(duplicateOpening ? null : reconciliation.book_balance_cents);
@@ -1148,6 +1166,7 @@ export function overview(
     head("Account balances") +
     accounts +
     line("Landmark", "Opening balance", eur(start)) +
+    (float != null ? line("Wallet", "Change money issued", eur(float)) : "") +
     line("Wallet", "Unreimbursed expenses", eur(money.outstanding)) +
     '<p class="panel-foot">' +
     esc(

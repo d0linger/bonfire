@@ -24,7 +24,7 @@ export default defineConfig([
   // is lowered whenever a function there is split. None may grow.
   { files: ["web/*.js"], rules: { "max-lines-per-function": ["error", functionLines(120)] } },
   ...Object.entries({
-    "app.js": 1113,
+    "app.js": 1105,
     "admin-backup.js": 435,
     "letter.js": 364,
     "export.js": 360,
@@ -33,7 +33,7 @@ export default defineConfig([
     "admin-audit.js": 273,
     "historical.js": 259,
     "account-security.js": 248,
-    "workplace.js": 219,
+    "workplace.js": 216,
     "guest-sheets.js": 225,
     "context.js": 176,
     "exchange.js": 131,

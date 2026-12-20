@@ -280,18 +280,17 @@ func TestDeleteEmptyYear(t *testing.T) {
 		Data: data{Label: "Synthetic sale", Date: "2325-02-01", Amount: amount(100), Method: "Bar"}}}})
 	refused(mistake.ID, "This fiscal year has bookings. Only an empty fiscal year can be deleted.")
 	call(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": "sale", "Request": uuid(), "Revision": 1, "Reason": "Entered by mistake"})
-	// A booking someone else entered is corrected with a reason, not deleted.
+	// A booking someone else entered is deleted with a reason too.
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: "theirs", Kind: "income",
 		Data: data{Label: "Synthetic sale", Date: "2325-02-02", Amount: amount(100), Method: "Bar"}}}})
 	f.value("INSERT INTO users(name,password,role,otp_secret) VALUES('other-cashier','unused','Write','') RETURNING name")
 	other := f.value(`INSERT INTO devices(id,username,event,name,secret,expires,online_actor)
 		VALUES(gen_random_uuid(),'other-cashier',$1,'other-cashier',''::bytea,now(),true) RETURNING id::text`, ledger)
 	f.value("UPDATE entries SET device=$2::uuid WHERE event=$1 AND id='theirs' RETURNING id", ledger, other)
-	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": "theirs", "Request": uuid(), "Revision": 1, "Reason": "Not mine"}); fmt.Sprint(err) != "Only your own bookings can be deleted from the cashbook. Correct other bookings with a reason." {
-		t.Fatalf("removing another person's booking: %v", err)
+	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": "theirs", "Request": uuid(), "Revision": 1, "Reason": "x"}); err == nil {
+		t.Fatal("a booking was deleted without a reason")
 	}
-	f.value("UPDATE entries SET device=(SELECT device FROM entries WHERE event=$1 AND id='box') WHERE event=$1 AND id='theirs' RETURNING id", ledger)
-	call(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": "theirs", "Request": uuid(), "Revision": 1, "Reason": "Entered by mistake"})
+	call(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": "theirs", "Request": uuid(), "Revision": 1, "Reason": "Entered twice"})
 	call(a.deleteYear, "/api/years/delete", map[string]string{"Year": mistake.ID})
 	if f.value("SELECT count(*)::text FROM fiscal_years WHERE id=$1", mistake.ID) != "0" ||
 		f.value("SELECT (deleted_at IS NOT NULL AND fiscal_year IS NULL)::text FROM event_records WHERE id=$1", ledger) != "true" {

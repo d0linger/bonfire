@@ -43,7 +43,7 @@ export function closingVerdict(issues, balance) {
 
 export function closingChecklist(s, entries, year, selected, writable, admin) {
   const e = s.event;
-  const report = closure(entries, e.Accounts, s.closed)["report.closing"];
+  const report = closure(entries, e.Accounts, s.closed, entries, undefined, !e.General)["report.closing"];
   // Two opening balances for one account leave the book balance open, as the cashbook shows it.
   const balance = openingState(e, entries).duplicate
     ? {

@@ -1,6 +1,6 @@
 // @ts-check
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
-import { closure } from "./context.js";
+import { closure, zeroStart } from "./context.js";
 import { types, cents, financialLabel, outgoing, summary } from "./domain.js";
 import { inLanguage, interfaceLanguage, tr } from "./document-text.js";
 import { evidenceMime, evidenceName } from "./evidence.js";
@@ -490,7 +490,7 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
         .map((format) => ({ id: r.ID, format }));
     return [];
   });
-  const closing = closure(rows, !!s.event?.Accounts, s.closed, scope.accountDefinitions, scope.period ? scope.ends : undefined);
+  const closing = closure(rows, !!s.event?.Accounts, s.closed, scope.accountDefinitions, scope.period ? scope.ends : undefined, !!s.event && zeroStart(s.event.General, scope.numbering || rows, scope.period ? scope.starts : undefined, !!s.event.Accounts));
   const technicallyComplete =
     closing["report.export_set"].completeness_status === "complete" &&
     s.closed === true &&

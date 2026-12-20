@@ -1,0 +1,157 @@
+// The cashbook's report on paper, as the club's annual report has it: the
+// opening balance per account, every booking up to a day with its number,
+// the totals and the result, the balance on that day and, for the cash
+// audit, the lines the auditors sign.
+import { jsPDF } from "jspdf";
+import { standardFontText } from "./pdf-text.js";
+import { pngSize } from "./letter.js";
+import { documentDate, inLanguage, tr } from "./document-text.js";
+
+const left = 15,
+  right = 195,
+  bottom = 282;
+// Number, date, counterparty, text, expenses, income.
+const columns = [
+  [12, "No.", "left"],
+  [22, "Date", "left"],
+  [40, "Name", "left"],
+  [56, "Subject", "left"],
+  [25, "Expenses", "right"],
+  [25, "Income", "right"],
+];
+
+function cut(pdf, text, measure) {
+  const value = String(text ?? "");
+  if (pdf.getTextWidth(value) <= measure) return value;
+  let kept = value;
+  while (kept && pdf.getTextWidth(kept + "…") > measure) kept = kept.slice(0, -1);
+  return kept + "…";
+}
+
+// Lines of label and amount, with a total line when asked.
+function balances(pdf, y, heading, items, total) {
+  pdf.setFont("helvetica", "bold").setFontSize(11).text(heading, left, y);
+  y += 6;
+  pdf.setFont("helvetica", "normal").setFontSize(10);
+  for (const item of items) {
+    // A long list goes on on the next page, under its heading again.
+    if (y > bottom) {
+      pdf.addPage();
+      pdf.setFont("helvetica", "bold").setFontSize(11).text(heading, left, 20);
+      pdf.setFont("helvetica", "normal").setFontSize(10);
+      y = 26;
+    }
+    pdf.text(cut(pdf, item.label, 120), left, y).text(item.amount, right, y, { align: "right" });
+    y += 5.5;
+  }
+  if (total) {
+    pdf.setLineWidth(0.2).line(130, y - 3.8, right, y - 3.8);
+    pdf.setFont("helvetica", "bold").text(total.label, left, y).text(total.amount, right, y, { align: "right" });
+    y += 5.5;
+  }
+  return y + 3;
+}
+
+function tableHead(pdf, y) {
+  pdf.setFont("helvetica", "bold").setFontSize(9).setFillColor(235, 235, 235).rect(left, y - 4, right - left, 6, "F");
+  let x = left;
+  for (const [width, title, align] of columns) {
+    pdf.text(tr(title), align === "right" ? x + width - 1 : x + 1, y, { align });
+    x += width;
+  }
+  return y + 6;
+}
+
+// report: { title, subtitle, organization, address, logo, openings, opening,
+// lines: [{ number, date, party, text, out, in }], totals, result, closings,
+// closing, audit: { names, place, date } | null }.
+export function cashReport(report, opts = {}) {
+  return inLanguage(opts.language, () => {
+    const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
+    pdf.setProperties({ title: report.title });
+    let y = 15;
+    if (report.logo) {
+      const [w, h] = pngSize(report.logo);
+      if (w && h) {
+        const scale = Math.min(70 / w, 24 / h);
+        pdf.addImage("data:image/png;base64," + report.logo, "PNG", left, y, w * scale, h * scale, undefined, "FAST");
+      }
+    } else if (report.organization) pdf.setFont("helvetica", "bold").setFontSize(12).text(cut(pdf, report.organization, 90), left, y + 6);
+    pdf.setFont("helvetica", "bold").setFontSize(16).text(report.title, right, y + 6, { align: "right" });
+    pdf.setFont("helvetica", "normal").setFontSize(10).text(report.subtitle, right, y + 12, { align: "right" });
+    y = 47;
+    y = balances(pdf, y, report.openingHeading, report.openings, report.opening);
+    if (y > bottom - 12) {
+      pdf.addPage();
+      y = 18;
+    }
+    y = tableHead(pdf, y + 2);
+    pdf.setFont("helvetica", "normal").setFontSize(9);
+    for (const line of report.lines) {
+      if (y > bottom) {
+        pdf.addPage();
+        y = tableHead(pdf, 20);
+        pdf.setFont("helvetica", "normal").setFontSize(9);
+      }
+      let x = left;
+      const cells = [String(line.number), documentDate(line.date), line.party, line.text, line.out, line.in];
+      for (const [i, [width, , align]] of columns.entries()) {
+        const text = cut(pdf, cells[i], width - 2);
+        if (text) pdf.text(text, align === "right" ? x + width - 1 : x + 1, y, { align });
+        x += width;
+      }
+      pdf.setDrawColor(220).setLineWidth(0.1).line(left, y + 1.6, right, y + 1.6).setDrawColor(0);
+      y += 5.2;
+    }
+    if (y > bottom - 20) {
+      pdf.addPage();
+      y = 20;
+    }
+    // The totals under their columns, then the result.
+    const outAt = left + 12 + 22 + 40 + 56;
+    pdf.setLineWidth(0.4).line(left, y - 2.5, right, y - 2.5);
+    pdf.setFont("helvetica", "bold").setFontSize(9).text(tr("Total"), left + 1, y + 1.5);
+    pdf.text(report.totals.out, outAt + 24, y + 1.5, { align: "right" }).text(report.totals.in, right - 1, y + 1.5, { align: "right" });
+    y += 7;
+    pdf.setFontSize(10).text(report.result.label, left + 1, y).text(report.result.amount, right - 1, y, { align: "right" });
+    y += 10;
+    const closingHeight = 12 + 5.5 * (report.closings.length + 1);
+    if (y + closingHeight > bottom) {
+      pdf.addPage();
+      y = 20;
+    }
+    y = balances(pdf, y, report.closingHeading, report.closings, report.closing);
+    if (report.note) {
+      pdf.setFont("helvetica", "italic").setFontSize(8.5).setTextColor(90);
+      const note = pdf.splitTextToSize(report.note, right - left);
+      pdf.text(note, left, y);
+      pdf.setTextColor(0);
+      y += note.length * 4 + 4;
+    }
+    if (report.audit) {
+      if (y > bottom - 45) {
+        pdf.addPage();
+        y = 25;
+      }
+      pdf.setFont("helvetica", "bold").setFontSize(11).text(tr("Cash audited and found in order:"), left, y + 6);
+      pdf.setFont("helvetica", "normal").setFontSize(10);
+      if (report.audit.place || report.audit.date)
+        pdf.text([report.audit.place, documentDate(report.audit.date)].filter(Boolean).join(", "), left, y + 14);
+      y += 34;
+      for (const [i, name] of report.audit.names.entries()) {
+        const x = i ? 115 : left;
+        pdf.setLineWidth(0.2).line(x, y, x + 80, y);
+        pdf.setFontSize(9).text(name || tr("Cash auditor"), x, y + 4.5);
+      }
+    }
+    // Page numbers, once every page is drawn.
+    const pages = pdf.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+      pdf.setPage(p);
+      pdf.setFont("helvetica", "normal").setFontSize(8).setTextColor(120);
+      pdf.text(report.title + " · " + tr("Page") + " " + p + " / " + pages, right, 292, { align: "right" });
+      pdf.setTextColor(0);
+    }
+    return pdf.output("blob");
+  });
+}

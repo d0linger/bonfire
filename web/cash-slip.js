@@ -1,0 +1,85 @@
+// Receipt slips for the paper cashbook: two A5 slips on one A4 page, as the
+// club's own form has them. Each names the booking's journal number, whether
+// cash came in or went out, the amount, the text, the date and a line to sign.
+import { jsPDF } from "jspdf";
+import { standardFontText } from "./pdf-text.js";
+import { pngSize } from "./letter.js";
+import { documentDate, inLanguage, tr } from "./document-text.js";
+
+const width = 210,
+  half = 148.5,
+  left = 15,
+  right = 195;
+
+// Splits a text into lines of the given width, at most count of them.
+function lines(pdf, text, measure, count) {
+  const all = pdf.splitTextToSize(String(text || ""), measure);
+  if (all.length <= count) return all;
+  const kept = all.slice(0, count);
+  kept[count - 1] = kept[count - 1].replace(/.?$/, "…");
+  return kept;
+}
+
+function slip(pdf, top, item, opts) {
+  // The organization's logo, or its name where none was uploaded.
+  if (opts.logo) {
+    const [w, h] = pngSize(opts.logo);
+    if (w && h) {
+      const scale = Math.min(90 / w, 30 / h);
+      pdf.addImage("data:image/png;base64," + opts.logo, "PNG", left, top + 10, w * scale, h * scale, undefined, "FAST");
+    }
+  } else if (opts.organization) {
+    pdf.setFont("helvetica", "bold").setFontSize(14);
+    pdf.text(lines(pdf, opts.organization, 90, 2), left, top + 18);
+  }
+  // The receipt number.
+  pdf.setFont("helvetica", "bold").setFontSize(12);
+  pdf.text(tr("Receipt") + ":", 132, top + 21);
+  pdf.setLineWidth(0.5).roundedRect(150, top + 13, 45, 12, 2, 2);
+  pdf.setFontSize(14).text(String(item.number), 172.5, top + 21.5, { align: "center" });
+  // In or out, ticked.
+  pdf.setFont("helvetica", "normal").setFontSize(12);
+  for (const [row, incoming, label] of [[0, true, "Money into the till"], [1, false, "Money out of the till"]]) {
+    const y = top + 52 + row * 11;
+    pdf.setLineWidth(0.3).rect(left, y - 4.5, 5.5, 5.5);
+    if (incoming === item.incoming) {
+      pdf.setLineWidth(0.6).line(left + 1, y - 3.5, left + 4.5, y).line(left + 4.5, y - 3.5, left + 1, y);
+    }
+    pdf.text(tr(label), left + 9, y);
+  }
+  // The amount.
+  pdf.setFont("helvetica", "bold").text(tr("Amount") + ":", 112, top + 58);
+  pdf.setLineWidth(0.5).roundedRect(132, top + 49, 63, 13, 3, 3);
+  pdf.setFontSize(14).text(item.amount, 190, top + 58, { align: "right" });
+  // What it was for, on the two lines of the form.
+  pdf.setFont("helvetica", "normal").setFontSize(11);
+  const text = lines(pdf, item.text, right - left, 2);
+  for (const [i, y] of [top + 80, top + 92].entries()) {
+    if (text[i]) pdf.text(text[i], left, y - 1.5);
+    pdf.setLineWidth(0.2).line(left, y, right, y);
+  }
+  if (item.detail) pdf.setFontSize(9).setTextColor(90).text(lines(pdf, item.detail, right - left, 1), left, top + 98).setTextColor(0);
+  // Date and signature.
+  pdf.setFontSize(11).text(documentDate(item.date), left, top + 118.5);
+  pdf.setLineWidth(0.2).line(left, top + 120, 80, top + 120).line(115, top + 120, right, top + 120);
+  pdf.setFontSize(9).text(tr("Date"), left, top + 124.5).text(tr("Signature"), 115, top + 124.5);
+}
+
+// slips: [{ number, incoming, amount, text, detail, date }].
+export function cashSlips(slips, opts = {}) {
+  return inLanguage(opts.language, () => {
+    const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
+    pdf.setProperties({ title: tr("Receipt slips") });
+    slips.forEach((item, i) => {
+      if (i && i % 2 === 0) pdf.addPage();
+      const top = i % 2 ? half : 0;
+      slip(pdf, top, item, opts);
+      // The cut between the two slips of a page.
+      if (i % 2 === 0) {
+        pdf.setLineDashPattern([2, 2], 0).setLineWidth(0.1).setDrawColor(150).line(0, half, width, half);
+        pdf.setLineDashPattern([], 0).setDrawColor(0);
+      }
+    });
+    return pdf.output("blob");
+  });
+}
