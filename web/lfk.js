@@ -55,15 +55,19 @@ export async function fillBackground(encoded, values) {
     const [x, t, right, bottom] = boxes[i];
     // A field may offer shorter wordings after its first: the first that fits is printed.
     const choices = (Array.isArray(value) ? value : [value]).map((v) => String(v ?? "").replace(/[\r\n]+/g, ", "));
+    // A wording the font cannot print, or too long, gives way to the next;
+    // the last one says why it cannot be printed.
     const text = choices.find((choice, n) => {
+      const last = n === choices.length - 1;
       let width;
       try {
         width = font.widthOfTextAtSize(choice, 10);
       } catch (cause) {
-        throw Error("The receipt font cannot print a character in field " + fieldLabels[i], { cause });
+        if (last) throw Error("The receipt font cannot print a character in field " + fieldLabels[i], { cause });
+        return false;
       }
       if (width <= (right - x) * unit - 3) return true;
-      if (n === choices.length - 1) throw Error("Text does not fit the LFK field: " + fieldLabels[i]);
+      if (last) throw Error("Text does not fit the LFK field: " + fieldLabels[i]);
       return false;
     });
     page.drawText(text, {
