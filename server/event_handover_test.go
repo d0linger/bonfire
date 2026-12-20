@@ -59,12 +59,12 @@ func TestEventHandover(t *testing.T) {
 	// A receipt of another amount is not taken over: it would be changed.
 	post(ledger, op{ID: uuid(), Target: "other-amount", Kind: "income", Data: data{Label: "Synthetic other receipt", Date: day, Amount: number(5000), Method: "Bar"}})
 	f.event = stand
+	q.Seen = seen(stand)
 	wrong := q
 	wrong.Request, wrong.Receipt = uuid(), "other-amount"
-	if _, err := f.request(t.Context(), a.handOverEvent, path, wrong); err == nil {
-		t.Fatal("a receipt of another amount was taken over")
+	if _, err := f.request(t.Context(), a.handOverEvent, path, wrong); err == nil || !strings.Contains(err.Error(), "another amount than the takings") {
+		t.Fatalf("a receipt of another amount was refused with %v", err)
 	}
-	q.Seen = seen(stand)
 	f.atomic(a.handOverEvent, path, q)
 	f.atomic(a.handOverEvent, path, q)
 	for _, check := range [][3]string{
