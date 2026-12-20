@@ -105,8 +105,8 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if err != nil {
 		return nil, err
 	}
-	receipt, revision := q.Receipt, q.SourceRevision
-	var mine int64
+	receipt := q.Receipt
+	var mine, revision int64
 	if receipt != "" {
 		if err = tx.QueryRow(ctx, "SELECT coalesce(max(amount),0) FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4", source, receipt, q.Event, q.Wallet).Scan(&mine); err != nil {
 			return nil, err
