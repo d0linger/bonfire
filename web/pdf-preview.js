@@ -12,6 +12,8 @@ import * as parser from "pdfjs-dist/build/pdf.worker.mjs";
 globalThis.pdfjsWorker = parser;
 
 export async function displayPdf(host, blob) {
+  // Only the latest preview asked for a place is shown there.
+  const turn = (host.pdfTurn = (host.pdfTurn || 0) + 1);
   const task = getDocument({
     data: new Uint8Array(await blob.arrayBuffer()),
     disableWorkerRendering: true,
@@ -42,13 +44,14 @@ export async function displayPdf(host, blob) {
     img.className = "pdf-proof";
     img.alt = "Draft print preview";
     const url = URL.createObjectURL(picture);
-    img.onload = () => URL.revokeObjectURL(url);
+    img.onload = img.onerror = () => URL.revokeObjectURL(url);
     img.src = url;
     const text = document.createElement("div");
     text.className = "visually-hidden";
     text.setAttribute("translate", "no");
     text.replaceChildren(...words.map((word) => Object.assign(document.createElement("p"), { textContent: word })));
-    host.replaceChildren(img, text);
+    if (host.pdfTurn === turn) host.replaceChildren(img, text);
+    else URL.revokeObjectURL(url);
   } finally {
     await task.destroy();
   }

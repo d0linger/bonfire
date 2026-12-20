@@ -5960,9 +5960,10 @@ async function refreshProof() {
   try {
     const { snapshot, render: renderDocument } = await import("./export.js");
     if (revision !== proofRevision) return;
-    let snap, name, issued;
+    let snap, name, issued, profile;
     if (editor) {
       const index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
+      profile = index;
       name = profiles[index];
       // The sheet of the settings before stays in place, dimmed, while someone types.
       host.setAttribute("aria-busy", "true");
@@ -5972,6 +5973,7 @@ async function refreshProof() {
     } else {
       const kind = documentKind(chosenDocument().doc),
         request = documentRequestOf(form);
+      profile = request.profile;
       originalBlocked = null;
       if (kind.id === "letter" && !request.recipients.length)
         return tell("Choose at least one recipient.");
@@ -6012,7 +6014,7 @@ async function refreshProof() {
     }
     // The A6 receipt on an uploaded LFK form is shown as its PDF, which the
     // Word file cannot carry: an issued one as archived.
-    const onForm = snap.index === 2 && (issued ? !!issued.row.Data.PDF : !!snap.lfk);
+    const onForm = profile === 2 && (issued ? !!issued.row.Data.PDF : !!snap.lfk);
     const made = issued
       ? onForm
         ? { pdf: from64(issued.row.Data.PDF, "application/pdf") }
