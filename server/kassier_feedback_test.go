@@ -282,7 +282,11 @@ func TestOriginalByAnotherWriter(t *testing.T) {
 	org := makeOp("organization", data{Label: "Synthetic brigade", Address: "Fixture Street 2\n1000 Exampletown", Fields: map[string]string{"IBAN": "AT000000000000000000", "holder": "Synthetic brigade", "legal": "Test statement"}})
 	org.Target = "organization"
 	sponsor := makeOp("sponsorship", data{Label: "Synthetic invoice", Amount: amount(10000), Contact: contact.Target, Fields: map[string]string{"service": "Synthetic service", "due": day}})
-	if _, err := send(cashierCookie, request{Ops: []op{contact, org, sponsor}}); err != nil {
+	// Only an administrator keeps the organization profile; the cashier enters the booking.
+	if _, err := send(f.cookie, request{Ops: []op{org}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send(cashierCookie, request{Ops: []op{contact, sponsor}}); err != nil {
 		t.Fatal(err)
 	}
 	mine, err := send(f.cookie, request{})
