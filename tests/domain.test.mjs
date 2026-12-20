@@ -54,7 +54,7 @@ test("subtotal returns count cash leaving the group across distinct wallet cutof
   for(const group of ["Bar · "+mine("Main"),"All wallets"]) assert.deepEqual(figures(group),["€90,00","€5,00","€75,00"]);
 });
 test("posting dates respect a cross-calendar workspace and balance boundaries", () => {
-  const scope = {Starts: "2025-11-01", Ends: "2026-09-30"};
+  const scope = {Starts: "2025-11-01", Ends: "2026-09-30", General: true};
   for (const day of [scope.Starts, "2026-01-01", scope.Ends]) {
     assert.equal(bookingDate(scope, "expense", "", day), day);
   }
@@ -63,6 +63,11 @@ test("posting dates respect a cross-calendar workspace and balance boundaries", 
     assert.equal(bookingDate(scope, "count", "Anfang", day), scope.Starts);
     assert.equal(bookingDate(scope, "actual", "", day), scope.Ends);
   }
+  // An event's booking entered before or after it takes the event's nearest day.
+  const event = {Starts: "2026-06-12", Ends: "2026-06-14"};
+  assert.equal(bookingDate(event, "income", "", "2026-06-13"), "2026-06-13");
+  assert.equal(bookingDate(event, "income", "", "2026-06-20"), event.Ends);
+  assert.equal(bookingDate(event, "expense", "", "2026-05-01"), event.Starts);
 });
 const r = (Kind, Amount, Phase = "") => ({
   Kind,

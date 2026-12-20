@@ -1227,20 +1227,21 @@ function choices(kinds, name) {
 function refs(name, title, kinds, alwaysSearch = false, required = false) {
   const options = choices(kinds, name);
   const dropdown = select(name, title, options, undefined, required);
+  // The search sits in the field it narrows: one field, the list labelled by
+  // its caption and the search box by its own name. It follows the list in
+  // the markup, so the caption stays the list's, and is shown above it.
+  const searching = (caption, filter) =>
+    dropdown.replace(/<\/label>$/, '<input type="search" class="picker-search" aria-label="' + esc(caption) +
+      '" placeholder="' + esc(caption) + '" data-contact-filter' + filter + ' autocomplete="off"></label>').replace("<label>", '<label class="picker">');
   // A long list of claims gets the same search as the contacts.
   if (name === "Reference" && kinds.includes("sponsorship") && options.length > 8)
-    return label("Search receivables", '<input type="search" data-contact-filter="Reference" autocomplete="off">') + dropdown;
+    return searching("Search receivables", '="Reference"');
   if (
     name !== "Contact" ||
     (!alwaysSearch && !rows().some((r) => r.Kind === "contact"))
   )
     return dropdown;
-  return (
-    label(
-      "Search contacts",
-      '<input type="search" data-contact-filter autocomplete="off">',
-    ) + dropdown
-  );
+  return searching("Search contacts", "");
 }
 // The search term travels with the filter form; only the journal's own filters count here.
 const noEntries = () =>
@@ -1965,7 +1966,7 @@ async function openAssemblyReport(trigger) {
       : "") +
     (figures[0].accounts.length
       ? "<h3>Balances per account</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Account</th><th scope=\"col\" class=\"num\">Opening balance</th><th scope=\"col\" class=\"num\">Closing balance</th></tr></thead><tbody>" +
-        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + own(b.Name) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
+        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + balanceName(b) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
         "</tbody></table></div>"
       : "") +
     '<div class="actions"><button type="button" data-print-report>Print</button>' + button("cancel", "Close", true) + "</div></div>";
@@ -1973,25 +1974,40 @@ async function openAssemblyReport(trigger) {
   entryDialog.classList.add("wide-dialog", "print-report");
   entryDialog.querySelector("[data-print-report]").addEventListener("click", () => window.print());
 }
+// A balance is named by its workspace and account; the general cashbook's
+// name is the application's and is shown in the interface language.
+function balanceName(b) {
+  const general = "General cashbook";
+  if (b.Space !== general || !b.Name.startsWith(general + " · ")) return own(b.Name);
+  return "<span>" + general + "</span> · " + own(b.Name.slice(general.length + 3));
+}
 // The report's button sits outside the main click handler's list.
 article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-assembly-report]");
   if (b) action(() => openAssemblyReport(b));
   const report = event.target.closest?.("[data-cash-report]");
-  if (report) openCashReport(report, report.dataset.cashReport === "audit");
+  if (report) action(() => openCashReport(report, report.dataset.cashReport === "audit"));
 });
 // The status report and the cash audit report of the general cashbook, up
 // to a chosen day of the fiscal year.
-function openCashReport(trigger, audit) {
+async function openCashReport(trigger, audit) {
   const org = rows().find((r) => r.Kind === "organization")?.Data || {};
   // Today, or the year's last day when today lies outside it.
   const now = today(), day = now >= (s.event.Starts || "") && now <= (s.event.Ends || now) ? now : s.event.Ends || now;
+  // Kept as a total, the cashbook does not know each account's balance on the
+  // day: the audit states it as read from the statement or counted.
+  const documented = audit && !s.event.Accounts ? await documentedAccounts() : [];
   openEditor(trigger, audit ? "Report for the cash audit" : "Status report",
     form("cash-report",
       field("asOf", "Bookings up to", "date", true, day) +
       (audit
         ? field("auditorA", "First cash auditor") + field("auditorB", "Second cash auditor") +
-          field("place", "Place of the audit", "text", false, org.Fields?.place || "")
+          field("place", "Place of the audit", "text", false, org.Fields?.place || "") +
+          (documented.length
+            ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
+              documented.map((b) => label("Balance · " + verbatim(b.Name), '<input name="balance-' + esc(b.ID) + '" inputmode="decimal" placeholder="0,00">')).join("") +
+              "</div></fieldset>"
+            : "")
         : ""),
       "Download PDF", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
@@ -2002,6 +2018,7 @@ function openCashReport(trigger, audit) {
     event.stopPropagation();
     action(async () => {
       const values = Object.fromEntries(new FormData(f));
+      values.balances = new Map(documented.filter((b) => String(values["balance-" + b.ID] || "").trim()).map((b) => [b.ID, cents(values["balance-" + b.ID])]));
       if (!values.asOf || (s.event.Starts && values.asOf < s.event.Starts) || (s.event.Ends && values.asOf > s.event.Ends))
         throw Error("Choose a day of the fiscal year.");
       const blob = await cashReportFile(values, audit, org);
@@ -2014,7 +2031,12 @@ function openCashReport(trigger, audit) {
 // their returns too, so the totals lead from the opening to the book balance.
 const reportIn = new Set(["income", "donation", "payment", "presale", "card", "deposit"]);
 const reportOut = new Set(["expense", "fee", "reimbursement", "refund", "deposit-return"]);
-async function reportBalances(all, asOf, money) {
+// The accounts whose balances the fiscal year documents for this cashbook.
+async function documentedAccounts() {
+  if (!fiscalYear()) return [];
+  return (await api("year-balances?year=" + encodeURIComponent(s.event.Year))).filter((b) => b.Documented && b.Workspaces?.includes(s.event.ID));
+}
+async function reportBalances(all, asOf, money, entered = new Map()) {
   // What the report's day knows: an opening balance of a later period is not yet.
   const until = all.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= asOf));
   const { start } = openingState(s.event, until);
@@ -2023,22 +2045,30 @@ async function reportBalances(all, asOf, money) {
     const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
     const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
     const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
+    const opened = until.filter((r) => r.Kind === "opening");
+    const openingOf = (id) => {
+      const own = opened.filter((r) => (r.Data.Account || "") === (id || ""));
+      return own.length ? own.reduce((n, r) => n + r.Data.Amount, 0) : null;
+    };
     return {
       start,
-      openings: until.filter((r) => r.Kind === "opening").map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
+      openings: opened.map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
       closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(l.theoretical_cents) })),
+      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: openingOf(l.account_id), current: l.theoretical_cents })),
       note: "",
     };
   }
   // Kept as a total: the documented accounts state how the money is held,
   // at the start of the year and, once recorded, at its end.
-  const documented = fiscalYear() ? (await api("year-balances?year=" + encodeURIComponent(s.event.Year))).filter((b) => b.Documented && b.Workspaces?.includes(s.event.ID)) : [];
+  const documented = await documentedAccounts();
   const yearEnd = asOf === s.event.Ends && documented.every((b) => b.Actual != null);
   const opened = documented.length && documented.every((b) => b.Opening != null) ? documented.reduce((n, b) => n + b.Opening, 0) : null;
   return {
     start: start ?? opened,
     openings: documented.map((b) => ({ label: b.Name, amount: money(b.Opening) })),
     closings: yearEnd ? documented.map((b) => ({ label: b.Name, amount: money(b.Actual) })) : [],
+    // A balance stated for the audit counts; at the year's end the recorded one.
+    accounts: documented.map((b) => ({ label: b.Name, opening: b.Opening, current: entered.get(b.ID) ?? (yearEnd ? b.Actual : null) })),
     note: documented.length && !yearEnd
       ? "The cashbook is kept without account assignment: the balance per account is stated at the end of the fiscal year."
       : "",
@@ -2046,16 +2076,19 @@ async function reportBalances(all, asOf, money) {
 }
 async function cashReportFile(values, audit, org) {
   const language = interfaceLanguage(), t = (text) => translatedIn(language, text);
-  const all = rows(), numberOf = journalNumberOf(all), byID = new Map(all.map((r) => [r.ID, r]));
+  const all = rows(), numberOf = journalNumberOf(all);
   const money = (v) => (v == null ? "—" : eur(v));
   const booked = all.filter((r) => !r.Data.Retired && r.Data.Date && r.Data.Date <= values.asOf && r.Data.Amount != null &&
     (reportIn.has(r.Kind) || reportOut.has(r.Kind)))
     .sort((a, b) => (numberOf.get(a.ID) || 0) - (numberOf.get(b.ID) || 0));
   const income = booked.filter((r) => reportIn.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
   const spent = booked.filter((r) => reportOut.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
-  const { start, openings, closings, note } = await reportBalances(all, values.asOf, money);
+  const { start, openings, closings, accounts, note } = await reportBalances(all, values.asOf, money, values.balances);
   const end = start == null ? null : start + income - spent;
-  const contact = (r) => byID.get(r.Data.Contact)?.Data.Label || r.Data.Fields?.payer || r.Data.Fields?.issuer || "";
+  // The audit ends with every account, its opening balance and its balance on
+  // the day, as the annual report lists them, and what they differ from the book.
+  const sum = (key) => (accounts.length && accounts.every((a) => a[key] != null) ? accounts.reduce((n, a) => n + a[key], 0) : null);
+  const held = sum("current");
   const { cashReport } = await import("./export.js");
   const year = years.find((y) => y.ID === s.event.Year)?.Name || namedText(s.event);
   return cashReport({
@@ -2069,7 +2102,6 @@ async function cashReportFile(values, audit, org) {
     lines: booked.map((r) => ({
       number: numberOf.get(r.ID) || "",
       date: r.Data.Date,
-      party: contact(r),
       text: [r.Data.Label, r.Data.Category].filter(Boolean).join(" · "),
       out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
       in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
@@ -2079,7 +2111,18 @@ async function cashReportFile(values, audit, org) {
     closingHeading: t("Balance on") + " " + documentDate(values.asOf, language),
     closings,
     closing: { label: t("Book balance"), amount: money(end) },
-    note: note && t(note),
+    accounts: audit && accounts.length
+      ? {
+          heading: t("Balances per account"),
+          current: t("Balance on") + " " + documentDate(values.asOf, language),
+          rows: accounts.map((a) => ({ label: a.label, opening: money(a.opening), current: money(a.current) })),
+          total: { opening: money(sum("opening")), current: money(held) },
+          book: money(end),
+          difference: held != null && end != null && held !== end ? eur(held - end) : "",
+        }
+      : null,
+    // Balances stated for the audit leave nothing to explain.
+    note: note && !(audit && held != null) ? t(note) : "",
     audit: audit ? { names: [values.auditorA || "", values.auditorB || ""], place: values.place || "", date: today() } : null,
   }, { language });
 }
@@ -2142,6 +2185,7 @@ function budgetPanel(plan, actual) {
   };
   return '<section id="budget"><h2>Plan and actual</h2>' + side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true) + edit + "</section>";
 }
+const budgetHead = '<div class="budget-line budget-head" aria-hidden="true"><span>Category</span><span>Planned amount in EUR</span></div>';
 // The plan's editor: one line per category on each side, with room for new
 // ones, optionally filled with last year's actual figures.
 function openBudgetEditor(trigger) {
@@ -2161,7 +2205,8 @@ function openBudgetEditor(trigger) {
   openEditor(
     trigger,
     "Plan for " + verbatim(fiscalYear()?.Name || ""),
-    '<form id="budget-plan"><h3>Income</h3>' + lines("Income", "income") + "<h3>Expenses</h3>" + lines("Expenses", "expenses") +
+    // Each side names its columns once; the lines below carry only the values.
+    '<form id="budget-plan"><h3>Income</h3>' + budgetHead + lines("Income", "income") + "<h3>Expenses</h3>" + budgetHead + lines("Expenses", "expenses") +
       '<div class="actions"><button type="submit">Save plan</button><button type="button" class="secondary" data-budget-fill>Fill in last year\'s actual figures</button>' + button("cancel", "Cancel", true) + "</div></form>",
   );
   const f = entryDialog.querySelector("#budget-plan");
@@ -2837,10 +2882,17 @@ function formFields(k, countPhase = "") {
   // chosen, or no one. Its description is optional and says "Donation" unless
   // written otherwise. A device that records while offline keeps the old form.
   const donorChoice = k === "donation" && !offlineEnabled;
+  // These say what they are by their type, contact or claim: the description
+  // is optional, waits under More details and is filled in when left empty.
+  const quickLabel = quickLabelKinds.has(k) && !offlineEnabled;
+  // A contact is a person or a company or club: a new person is named by
+  // first and last name, which make up the name shown.
+  const contactChoice = k === "contact" && !offlineEnabled;
+  const contactMode = edit ? (edit.Data.Fields?.given || edit.Data.Fields?.family ? "person" : "company") : "person";
   let extra = "";
   let donorPicker = "";
   let f =
-    (donorChoice ? "" : field(
+    (quickLabel || contactChoice ? "" : field(
       "Label",
       k === "expense"
         ? "What was it for?"
@@ -2867,7 +2919,9 @@ function formFields(k, countPhase = "") {
       ),
     )) +
     recordDateField(k, countPhase);
-  if (monetary.has(k) && k !== "supply")
+  // A payment names the claim it pays first: the claim fills in the rest.
+  if (k === "payment" && quickLabel) f += refs("Reference", "For which receivable?", ["sponsorship"]);
+  if (monetary.has(k) && k !== "supply" && !(k === "presale" && quickLabel))
     f += label(
       "Amount in EUR",
       '<input name="amount" inputmode="decimal" required placeholder="0,00">',
@@ -3010,7 +3064,25 @@ function formFields(k, countPhase = "") {
       // For donation data sent to the tax office.
       field("field_vkz", "Administrative code for the register lookup (VKZ, optional)") +
       field("field_taxNumber", "Tax number for FinanzOnline (9 digits, optional)");
-  if (k === "contact")
+  if (contactChoice) {
+    const shown = (m) => (m === contactMode ? "" : " hidden");
+    // A contact being corrected keeps its name in view, as it was written.
+    const name = field("Label", edit ? "Name as shown" : "Name of the company or club", "text", true);
+    f +=
+      '<fieldset class="donor-choice contact-choice"><legend>Contact is</legend><div class="segmented">' +
+      [["person", "Person"], ["company", "Company / club"]]
+        .map(([value, title]) => '<label><input type="radio" name="contactType" value="' + value + '"' + (value === contactMode ? " checked" : "") + "> " + title + "</label>")
+        .join("") +
+      '</div><div class="donor-person" data-choice-of="contactType" data-choice="person"' + shown("person") + ">" +
+      field("field_given", "First name") +
+      field("field_family", "Last name") +
+      (s.donorAccess ? field("field_birth", "Date of birth for donation reporting", "date") : "") +
+      '</div><div class="donor-contact" data-choice-of="contactType" data-choice="company"' + shown("company") + ">" +
+      (edit ? "" : name) + "</div></fieldset>" + (edit ? name : "");
+    extra +=
+      field("field_salutation", "Letter salutation (optional)") +
+      field("field_distinct", "Distinguishing detail for contacts with the same name (optional)");
+  } else if (k === "contact")
     f +=
       field("field_salutation", "Letter salutation (optional)") +
       field("field_given", "First name") +
@@ -3025,7 +3097,14 @@ function formFields(k, countPhase = "") {
         knownProviders().map((v) => option(v, v, true)).join("") +
         "</datalist>",
     );
-  if (k === "presale")
+  if (k === "presale" && quickLabel) {
+    // The proceeds are the tickets times their price, worked out as typed.
+    f +=
+      field("field_saleQuantity", "Advance tickets sold", "number", true) +
+      field("unitSale", "Unit price in EUR", "text", true) +
+      label("Amount (tickets × unit price)", '<input name="amount" inputmode="decimal" readonly tabindex="-1" placeholder="0,00">');
+    extra += field("field_paymentEvidence", "Proof of payment / receipt number");
+  } else if (k === "presale")
     f +=
       field("field_saleQuantity", "Advance tickets sold", "number", true) +
       field("unitSale", "Unit price in EUR", "text", true) +
@@ -3056,12 +3135,43 @@ function formFields(k, countPhase = "") {
         "donation",
         "presale",
       ]);
-  if (k === "contact")
+  if (k === "contact" && !contactChoice)
     f += field(
       "field_distinct",
       "Distinguishing detail for contacts with the same name (optional)",
     );
-  if (k === "sponsorship")
+  if (k === "sponsorship" && quickLabel) {
+    // What decides the claim stays in view: type, payment and due date. The
+    // line items open on request, the rest waits under More details.
+    const lines = label(
+      "Invoice line items (optional, one per line: quantity | description | unit price)",
+      '<textarea name="positions"></textarea>',
+    );
+    f +=
+      select("field_claimType", "Receivable type", [
+        ["sponsor", "Sponsoring"],
+        ["invoice", "Outgoing invoice"],
+      ]) +
+      settlementFields() +
+      field("field_due", "Due date", "date") +
+      '<details class="line-items"' + (edit?.Data.Lines?.length ? " open" : "") + "><summary>Invoice line items</summary>" + lines + "</details>";
+    extra +=
+      select(
+        "field_pledge",
+        "Pledge",
+        ["Offen", "Zugesagt", "Zurückgezogen"].map((v) => [v, financialLabel(v)]),
+      ) +
+      (s.event.General
+        ? label(
+            "Event named on the document (optional)",
+            '<input name="field_event" list="claim-events" maxlength="200"><datalist id="claim-events">' +
+              events.filter((e) => !e.General).map((e) => option(e.Name, e.Name, true)).join("") +
+              "</datalist>",
+          )
+        : "") +
+      field("field_service", "Service period") +
+      field("field_paymentRef", "Bank transfer reference");
+  } else if (k === "sponsorship")
     f +=
       select("field_claimType", "Receivable type", [
         ["sponsor", "Sponsoring"],
@@ -3113,8 +3223,9 @@ function formFields(k, countPhase = "") {
       field("field_street", "Street and house number") +
       field("field_zip", "Postal code") +
       field("field_town", "Town or city") +
-      field("Category", "Person / company") +
+      (contactChoice ? "" : field("Category", "Person / company")) +
       field("field_email", "Email address (optional)", "email");
+    if (contactChoice) extra += field("Category", "Group (optional)");
   }
   if (monetary.has(k) && !["price", "cashback", "skim", "return", "bill"].includes(k)) {
     const sourceLabel = walletTopUp
@@ -3132,7 +3243,7 @@ function formFields(k, countPhase = "") {
     if (s.event.Accounts)
       f += refs("Account", sourceLabel, ["account", "wallet"], false,
         walletTopUp || ["transfer", "payout", "income", "expense", "reimbursement", "fee", "card", "donation", "payment", "presale"].includes(k));
-    else if (simpleBooking || donorChoice) extra += field("Account", "Account / source");
+    else if (simpleBooking || quickLabel) extra += field("Account", "Account / source");
     else f += field("Account", sourceLabel, "text", walletTopUp || ["transfer", "payout"].includes(k));
   }
   if (
@@ -3193,7 +3304,7 @@ function formFields(k, countPhase = "") {
     ].includes(k)
   )
     extra += field("field_matter", "External transaction ID");
-  if (k === "payment") f += refs("Reference", "Receivable", ["sponsorship"]);
+  if (k === "payment" && !quickLabel) f += refs("Reference", "Receivable", ["sponsorship"]);
   else if (k === "reimbursement") {
     f += refs("Reference", "Individual personal advance", ["outlay"]);
     const debts = rows().filter((r) => r.Kind === "outlay");
@@ -3253,14 +3364,12 @@ function formFields(k, countPhase = "") {
       [["person", "Person"], ["contact", "From contacts"], ["anonymous", "Anonymous"]]
         .map(([value, title]) => '<label><input type="radio" name="donorMode" value="' + value + '"' + (value === mode ? " checked" : "") + "> " + title + "</label>")
         .join("") +
-      '</div><div class="donor-person" data-donor="person"' + shown("person") + ">" +
+      '</div><div class="donor-person" data-choice-of="donorMode" data-choice="person"' + shown("person") + ">" +
       field("donorGiven", "First name") +
       field("donorFamily", "Last name") +
       field("donorBirth", "Date of birth", "date") +
-      '</div><div class="donor-contact" data-donor="contact"' + shown("contact") + ">" + donorPicker + "</div></fieldset>";
-    extra =
-      field("Label", "Description (optional)") +
-      extra +
+      '</div><div class="donor-contact" data-choice-of="donorMode" data-choice="contact"' + shown("contact") + ">" + donorPicker + "</div></fieldset>";
+    extra +=
       field("Reference", "Collector") +
       field("field_reporting", "Reporting period (independent of the accounting period)");
   } else if (k === "donation")
@@ -3321,22 +3430,17 @@ function formFields(k, countPhase = "") {
   if (edit && ownOpenBooking(edit) && journalKinds.has(edit.Kind))
     f += field("Note", "Reason for correction (optional for a booking of your own)");
   else if (edit) f += field("Note", "Reason for correction", "text", true);
-  else if (k === "contact") f += field("Note", "Note");
+  else if (k === "contact") extra += field("Note", "Note");
   else if (k !== "organization") extra += field("Note", "Note / text snippet");
   if (isImportedBooking(edit))
     f = sourceDetails(edit, rows()) +
       '<p class="booking-current">Current booking · ' + described(edit) + ' · ' +
       esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + (edit.Data.Category ? own(edit.Data.Category) : "No category") + "</p>" + f;
+  if (quickLabel) extra = field("Label", "Description (optional)") + extra;
   if (extra)
     f +=
-      // A donation being corrected shows its description, which waits here.
-      '<details class="record-extra"' + (donorChoice && edit ? " open" : "") + "><summary>" +
-      (simpleBooking
-        ? edit
-          ? "Allocation and receipt details"
-          : "Allocation, receipt and note"
-        : "More details") +
-      '</summary><div class="form">' +
+      // A booking being corrected whose description waits here shows it.
+      '<details class="record-extra"' + ((quickLabel || contactChoice) && edit ? " open" : "") + "><summary>More details</summary><div class=\"form\">" +
       extra +
       "</div></details>";
   return f;
@@ -3839,11 +3943,12 @@ function records() {
       "periodAction",
       "Change period status",
       refs("id", "Accounting period", ["period"]) +
-        select("action", "Transaction", [
+        select("action", "Action", [
           ["period-close", "Approve period"],
           ["period-open", "Reopen period"],
         ]) +
-        field("reason", "Reason for reopening"),
+        // Only a reopening gives a reason.
+        '<div class="choice-field" data-choice-of="action" data-choice="period-open" hidden>' + field("reason", "Reason for reopening") + "</div>",
       "Confirm period status",
     );
   }
@@ -4012,7 +4117,7 @@ function organizationProfile(org) {
 const nextKinds = new Set(["income", "expense", "donation", "sponsorship", "payment", "refund", "deposit", "deposit-return"]);
 function recordForm(countPhase = "") {
   return (
-    '<form id="record"><div class="form-body"><p class="form-legend">Fields marked * are required.</p><div class="form">' +
+    '<form id="record"><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p><div class="form">' +
     formFields(kind, countPhase) +
     '</div></div><div class="actions"><button>' +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
@@ -4378,6 +4483,7 @@ function openRecord(trigger, item = null, copy = null) {
     }
   }
   bindLineEditor(record);
+  updateChoices(record);
   recordBaseline = recordValues(record);
 }
 // The card providers this workspace has used, the most recent first.
@@ -4498,7 +4604,7 @@ async function resumeRecord() {
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.withPieces) updateBookingPieces(form);
-  if (form.elements.donorMode) updateDonorMode(form);
+  updateChoices(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
   recordAttempt = draft.attempt;
   // Drafts of older pages hold true for a reduced photo.
@@ -7405,8 +7511,8 @@ function closingControls() {
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
             ? ""
-            : label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea>') +
-              '<p class="hint">Printed in the closing report, for example what was agreed with the auditors.</p>') +
+            : // The hint sits under the note it explains.
+              label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea><small>Printed in the closing report, for example what was agreed with the auditors.</small>')) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -8745,7 +8851,7 @@ function fillRecord(f, from = edit) {
   // A donation taken over keeps its donor: the contact it named, or none.
   if (f.elements.donorMode) {
     f.elements.donorMode.value = from.Data.Status === "Anonym" ? "anonymous" : f.elements.Contact?.value ? "contact" : "person";
-    updateDonorMode(f);
+    updateChoices(f);
   }
 }
 // A new sponsorship receivable as last year's was: sponsor, text, amount and
@@ -9653,6 +9759,8 @@ async function submit(f) {
       );
     const d = { ...vals };
     if (kind === "donation" && "donorMode" in vals) donorMode(d);
+    if (quickLabelKinds.has(kind) && !offlineEnabled && !String(d.Label ?? "").trim()) d.Label = defaultLabel(kind, d);
+    if (kind === "contact" && "contactType" in d) contactName(d);
     if (kind === "cashback") d.Account = d.Wallet;
     if (kind === "contact") {
       const address = [
@@ -10152,13 +10260,36 @@ function donorContact(d) {
     fields.distinct = translatedIn(interfaceLanguage(), "Donation of {}").replace("{}", dat(d.Date || today()));
   return [["contact", { Label: label, Date: d.Date || today(), Fields: fields }, d.Contact]];
 }
-// The donor fields of the way chosen are shown; the others are left out.
-function updateDonorMode(form) {
-  const mode = form.elements.donorMode.value;
-  for (const box of form.querySelectorAll("[data-donor]")) box.hidden = box.dataset.donor !== mode;
+function fillFromClaim(form) {
+  const f = form.elements, list = rows();
+  const claim = list.find((r) => r.ID === f.Reference.value && r.Kind === "sponsorship");
+  if (!claim) return;
+  if (f.Contact && claim.Data.Contact && [...f.Contact.options].some((o) => o.value === claim.Data.Contact)) f.Contact.value = claim.Data.Contact;
+  const open = claim.Data.Amount - paidOn(list, claim.ID);
+  if (f.amount && !f.amount.value && open > 0) f.amount.value = amountInput(open);
 }
-// What the donor choice means for the donation: its type, the contact or the
-// person's details, and the description it says unless one is written.
+// A choice shows the fields of the way chosen; the others are hidden and
+// left out of the entry.
+// A new person is named by first and last name; a contact being corrected
+// keeps the name as written.
+function contactName(d) {
+  const person = d.contactType === "person";
+  delete d.contactType;
+  if (!person || String(d.Label ?? "").trim()) return;
+  d.Label = [d.field_given, d.field_family].map((v) => String(v ?? "").trim()).filter(Boolean).join(" ");
+  if (!d.Label) throw Error("Enter a first or last name.");
+}
+function updateChoices(form) {
+  for (const box of form.querySelectorAll("[data-choice-of]")) {
+    const choice = form.elements.namedItem(box.dataset.choiceOf);
+    if (!choice) continue;
+    const off = box.dataset.choice !== choice.value;
+    box.hidden = off;
+    for (const input of box.querySelectorAll("input, select, textarea")) input.disabled = off;
+  }
+}
+// What the donor choice means for the donation: its type and the contact or
+// the person's details.
 function donorMode(d) {
   const mode = d.donorMode;
   delete d.donorMode;
@@ -10166,9 +10297,20 @@ function donorMode(d) {
   if (mode !== "contact") d.Contact = "";
   else if (!d.Contact) throw Error("Choose the donor from the contacts.");
   if (mode !== "person") d.donorGiven = d.donorFamily = d.donorBirth = "";
-  if (!String(d.Label || "").trim()) d.Label = translatedIn(interfaceLanguage(), "Donation");
 }
 // The bookings whose cash can be entered by denominations.
+// Bookings whose description is optional and filled in when left empty.
+const quickLabelKinds = new Set(["donation", "sponsorship", "payment", "presale"]);
+// The description a booking says when none was written: its type, a claim's
+// kind, or the description of the claim a payment pays.
+function defaultLabel(kind, d) {
+  if (kind === "payment") {
+    const claim = rows().find((r) => r.ID === d.Reference && r.Kind === "sponsorship");
+    if (claim?.Data.Label) return claim.Data.Label;
+  }
+  const text = kind === "sponsorship" ? (d.field_claimType === "invoice" ? "Outgoing invoice" : "Sponsoring") : types[kind];
+  return translatedIn(interfaceLanguage(), text);
+}
 const pieceKinds = new Set(["income", "expense", "donation", "payment", "refund", "deposit", "deposit-return", "presale"]);
 // With denominations the amount follows the count and is not typed.
 function updateBookingPieces(form) {
@@ -10205,10 +10347,11 @@ function updateCountOptions(form) {
   const e = form.elements;
   const pooled = e.field_countScope?.value === "all";
   const manual = e.field_countMode.value === "amount";
-  e.Wallet.closest("label").hidden = e.Wallet.disabled = pooled;
+  // Without wallets the form has no wallet to choose.
+  if (e.Wallet) e.Wallet.closest("label").hidden = e.Wallet.disabled = pooled;
   const hint = form.querySelector(".catalog-hint");
   if (hint) {
-    const fields = rows().find((r) => r.Kind === "wallet" && r.ID === e.Wallet.value)?.Data.Fields;
+    const fields = rows().find((r) => r.Kind === "wallet" && r.ID === e.Wallet?.value)?.Data.Fields;
     hint.textContent = pooled ? "" : openingFloatHint(fields);
     hint.hidden = !hint.textContent;
   }
@@ -10224,7 +10367,9 @@ function updateChangeSource(form) {
 }
 document.addEventListener("change", (e) => {
   if (e.target.name === "withPieces") updateBookingPieces(e.target.form);
-  if (e.target.name === "donorMode") updateDonorMode(e.target.form);
+  if (e.target.name && e.target.form?.querySelector('[data-choice-of="' + CSS.escape(e.target.name) + '"]')) updateChoices(e.target.form);
+  // A payment's claim names the sponsor and what is still open on it.
+  if (e.target.name === "Reference" && e.target.form?.id === "record" && kind === "payment" && !edit) fillFromClaim(e.target.form);
   if (e.target.name === "sourceWallet") updateChangeSource(e.target.form);
   if (e.target.form?.elements.field_countMode && e.target.matches('[name="Wallet"],[name="field_countMode"],[name="field_countScope"]'))
     updateCountOptions(e.target.form);
@@ -10263,6 +10408,19 @@ document.addEventListener("input", (e) => {
     const form = e.target.form;
     clearTimeout(draftTimer);
     draftTimer = setTimeout(() => keepTemplateDraft(form), 400);
+  }
+  // An advance sale's proceeds follow its tickets and price as they are typed.
+  if (["field_saleQuantity", "unitSale"].includes(e.target.name) && e.target.form?.elements.amount?.readOnly) {
+    const f = e.target.form.elements;
+    let value = "";
+    try {
+      const qty = Number(f.field_saleQuantity.value);
+      if (Number.isSafeInteger(qty) && qty > 0 && f.unitSale.value.trim()) value = amountInput(qty * cents(f.unitSale.value));
+    } catch {
+      value = "";
+    }
+    f.amount.value = value;
+    return;
   }
   if (!e.target.matches("[data-contact-filter]")) return;
   const query = e.target.value.trim().toLocaleLowerCase("de"),
@@ -10349,6 +10507,10 @@ document.addEventListener("change", (e) => {
       }
       const value = values.get(input.name);
       if (input.name === "Date" && previous.elements.Date.value === previous.elements.Date.defaultValue) continue;
+      // A wording the previous type filled in itself, such as an opening
+      // balance's description, belongs to that type and stays behind.
+      const before = previous.elements.namedItem(input.name);
+      if (input.name !== "Date" && before instanceof HTMLInputElement && before.defaultValue && before.value === before.defaultValue) continue;
       if (typeof value !== "string") continue;
       if (input instanceof HTMLSelectElement &&
           ![...input.options].some((option) => !option.disabled && option.value === value)) continue;
@@ -10363,7 +10525,7 @@ document.addEventListener("change", (e) => {
     if (current.elements.donorMode) {
       const before = values.get("donorMode");
       current.elements.donorMode.value = current.elements.Contact?.value ? "contact" : typeof before === "string" ? before : "person";
-      updateDonorMode(current);
+      updateChoices(current);
     }
     // The invoice still chosen keeps its supplier and what it filled in.
     if (restored.has("field_bill") && current.elements.field_bill.value === previous.elements.field_bill?.value) {

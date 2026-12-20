@@ -655,7 +655,11 @@ export function bookingDate(scope, kind, phase, day = today()) {
   if (!scope) return day;
   if (kind === "opening" || (kind === "count" && phase === "Anfang")) return scope.Starts;
   if (kind === "actual" || (kind === "count" && phase === "Ende")) return scope.Ends;
-  return day >= scope.Starts && day <= scope.Ends ? day : "";
+  if (day >= scope.Starts && day <= scope.Ends) return day;
+  // An event's booking entered before or after it takes its nearest day; a
+  // day outside the general cashbook's year is chosen by the person.
+  if (!scope.General && scope.Starts && scope.Ends) return day < scope.Starts ? scope.Starts : scope.Ends;
+  return "";
 }
 // renewedSponsors pairs last year's sponsors with this year's receivables,
 // each receivable renewing at most one. A sponsor renews with a receivable of

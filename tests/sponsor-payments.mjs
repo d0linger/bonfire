@@ -89,6 +89,8 @@ try {
   const kind = page.locator("dialog[open] select[name=type]");
   if ((await kind.inputValue()) !== "sponsorship") await kind.selectOption("sponsorship");
   await record.locator("[name=field_settlement]").waitFor();
+  // The description is optional and waits under More details.
+  await record.locator("details.record-extra > summary").click();
   await record.locator("[name=Label]").fill("Cash banner " + tag);
   await record.locator("[name=amount]").fill("120,00");
   await record.locator("[name=Date]").fill(Y + "-06-01");

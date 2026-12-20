@@ -2507,7 +2507,7 @@
   "Payment received": "Zahlung erhalten",
   "No payment is recorded for this sponsorship yet.": "Für dieses Sponsoring ist noch keine Zahlung erfasst.",
   "Payment": "Zahlung",
-  "Save and next": "Speichern und nächste",
+  "Save and next": "Speichern + neu",
   "Record payment": "Zahlung erfassen",
   "Donor from the contact directory (for thank-you letters)": "Spender aus dem Kontaktverzeichnis (für Dankschreiben)",
   "A4 letter": "A4-Brief",
@@ -2889,5 +2889,18 @@
   "Later bookings move up one journal number. The reason is recorded in the audit trail.": "Spätere Buchungen rücken eine Belegnummer vor. Der Grund wird im Prüfprotokoll festgehalten.",
   "Reason for deleting": "Grund für das Löschen",
   "Move to event": "Umbuchen in Veranstaltung",
-  "Reason for moving": "Grund für das Umbuchen"
+  "Reason for moving": "Grund für das Umbuchen",
+  "Balance per account on that day (optional)": "Stand je Konto an diesem Tag (optional)",
+  "Balance · {}": "Stand · {}",
+  "Difference to the book balance": "Differenz zum Buchbestand",
+  "For which receivable?": "Zu welcher Forderung?",
+  "Amount (tickets × unit price)": "Betrag (Karten × Einzelpreis)",
+  "Invoice line items": "Rechnungspositionen",
+  "Contact is": "Kontakt ist",
+  "Company / club": "Firma / Verein",
+  "Name as shown": "Angezeigter Name",
+  "Name of the company or club": "Name der Firma oder des Vereins",
+  "Group (optional)": "Gruppe (optional)",
+  "Enter a first or last name.": "Einen Vor- oder Nachnamen eingeben.",
+  "Planned amount in EUR": "Geplanter Betrag in EUR"
 }

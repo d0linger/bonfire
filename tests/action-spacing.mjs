@@ -177,10 +177,12 @@ try {
       })
       .click();
     assert.ok(await dialog.evaluate((el) => el.matches(":modal")));
-    // A donation's description is optional and waits under More details.
+    // A donation's description is optional and waits under More details; a
+    // company is named as one, a person by first and last name.
     if (section === "Spenden") await dialog.locator("details.record-extra > summary").click();
+    if (section === "Kontakte") await dialog.getByText("Company / club", { exact: true }).click();
     await dialog
-      .getByLabel(section === "Kontakte" ? "Name or company" : section === "Spenden" ? "Description (optional)" : "Description")
+      .getByLabel(section === "Kontakte" ? "Name of the company or club" : section === "Spenden" ? "Description (optional)" : "Description")
       .fill(name);
     if (section === "Kontakte") {
       await dialog.getByLabel("Street and house number").fill("Übungsplatz 3");
@@ -206,12 +208,12 @@ try {
       .click();
     assert.equal(
       await dialog
-        .getByLabel(section === "Kontakte" ? "Name or company" : "Description")
+        .getByLabel(section === "Kontakte" ? "Name as shown" : "Description")
         .inputValue(),
       name,
     );
     await dialog
-      .getByLabel(section === "Kontakte" ? "Name or company" : "Description")
+      .getByLabel(section === "Kontakte" ? "Name as shown" : "Description")
       .fill(name + " bestätigt");
     await dialog.getByLabel("Reason for correction").fill("Fiktive Berichtigung");
     await dialog
@@ -331,7 +333,8 @@ try {
           .getByRole("button", { name: "Record event transaction" })
           .click();
         await dialog.locator("[name=type]").selectOption(type);
-        if (type === "donation") await dialog.locator("details.record-extra > summary").click();
+        // Their description is optional and waits under More details.
+        await dialog.locator("details.record-extra > summary").click();
         await dialog.locator("[name=Label]").fill(title);
         await dialog.getByLabel("Date", { exact: true }).fill(day);
         await dialog.locator("[name=amount]").fill("25,00");
