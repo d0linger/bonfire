@@ -2432,6 +2432,14 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   border: 1px solid var(--line);
   background: var(--print-paper);
 }
+/* The A6 receipt on the LFK form, drawn from its PDF: the whole sheet at the width shown. */
+img.pdf-proof {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  background: var(--print-paper);
+}
 #proof-note {
   margin: 0;
   padding: 32px 16px;

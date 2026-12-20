@@ -188,8 +188,12 @@ for (const path of ["build.mjs", "package-lock.json", ...inputs]) {
 // Every package whose code a build ships, for the notices that travel with it:
 // the runtime packages of the lockfile, since jszip and html2canvas arrive as
 // prebuilt files with their dependencies inside, and whatever a build reads.
+// Optional packages, such as the canvas pdf.js uses under Node.js, ship only
+// when a build reads them.
 const shipped = new Set(
-  Object.keys(lock.packages).filter((path) => path && !lock.packages[path].dev && !path.includes("node_modules/@types/")),
+  Object.keys(lock.packages).filter(
+    (path) => path && !lock.packages[path].dev && !lock.packages[path].optional && !path.includes("node_modules/@types/"),
+  ),
 );
 async function bundle(options) {
   const { metafile } = await build({ ...options, metafile: true });
@@ -219,7 +223,7 @@ await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild), __BONFIRE_RELEASE__: JSON.stringify(releaseName) },
   plugins: [validators],
   entryPoints: ["web/app.js"],
-  external: ["./export.js"],
+  external: ["./export.js", "./pdf-preview.js"],
   bundle: true,
   minify: true,
   format: "esm",
@@ -232,6 +236,12 @@ await bundle({
   entryPoints: ["web/export.js"],
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
+});
+// pdf.js, which draws the preview of a receipt on the LFK form, loads only then.
+await bundle({
+  entryPoints: ["web/pdf-preview.js"],
+  bundle: true, minify: true, format: "esm", target: "es2022",
+  outfile: "dist/pdf-preview.js",
 });
 await bundle({
   entryPoints: ["web/word-renderer.js", "web/theme.js"],
@@ -279,13 +289,13 @@ for (const root of [...shipped].sort()) {
 // Prebuilt packages such as docx also carry code of others with its own
 // notices. esbuild keeps those at the end of each script; they travel here too.
 const kept = [];
-for (const script of ["dist/app.js", "dist/export.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
+for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
   const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }
 await writeFile("dist/third-party-notices.txt", [...notices.values(), ...kept].join("\n\n--------------------\n\n") + "\n");
 const files = [...staticFiles, ...[...iconSizes, "maskable-512"].map((n) => "icon-" + n + ".png"),
-  "app.css", "app.js", "export.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
+  "app.css", "app.js", "export.js", "pdf-preview.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
   "ibm-plex-sans-license.txt", "third-party-notices.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(await readFile("dist/" + f));

@@ -94,6 +94,9 @@ try {
     actions = page.locator("#doc-actions"),
     note = page.locator("#proof-note"),
     sheet = page.frameLocator("#proof-sheet iframe"),
+    // The A6 receipt on the LFK form is shown as its PDF, drawn as a picture
+    // with the PDF's words beside it.
+    formSheet = page.locator("#proof-sheet"),
     originals = page.locator(".originals tbody tr");
   const pick = (doc) => form.locator(".doc-tile", { has: page.locator('[name="doc"][value="' + doc + '"]') }).click();
   const choose = (name, value) => form.locator('#doc-fields [name="' + name + '"]').selectOption(value);
@@ -638,7 +641,8 @@ try {
   // The donor has an address, so the A4 letter comes first; the LFK form is chosen.
   await choose("receiptForm", "lfk");
   await previewed("Donation receipt · A6 · Template version 1");
-  assert.equal(await sheet.getByText(/1985/).count(), 0);
+  await formSheet.locator("img.pdf-proof").waitFor();
+  assert.equal(await formSheet.getByText(/1985/).count(), 0);
   // A booking chosen while the data is being unlocked is not asked about without its own click.
   await choose("donation", second.Target);
   let release;
@@ -657,7 +661,7 @@ try {
   await settled();
   await page.unroute("**/api/online?*", hold);
   await choose("receiptForm", "lfk");
-  await sheet.getByText(/1985/).first().waitFor();
+  await formSheet.getByText(/1985/).first().waitFor();
   assert.equal(await confirm.count(), 0);
   await actions.getByRole("button", { name: "Issue original" }).click();
   await asked(number + 5);
@@ -672,7 +676,7 @@ try {
   await confirm.getByRole("button", { name: "Yes, issue" }).click();
   await page.locator("#notice").filter({ hasText: "The details of this document have changed." }).waitFor();
   await asked(number + 5);
-  await sheet.getByText("60,00").first().waitFor();
+  await formSheet.getByText("60,00").first().waitFor();
   const receipt = await saved(confirm.getByRole("button", { name: "Yes, issue" }));
   assert.ok(receipt.name.endsWith("-" + (number + 5) + ".pdf"), receipt.name);
   await settled();
