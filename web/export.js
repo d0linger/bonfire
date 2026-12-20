@@ -370,7 +370,9 @@ function build(index, s, rows, opts) {
               [org?.Label, org?.Address].filter(Boolean).join(", "),
               [contact?.Label, contact?.Address].filter(Boolean).join(", "),
               s.donorAccess && contact?.Fields?.birth ? documentDate(contact.Fields.birth) : "",
-              documentDate(day),
+              // The place of letters before the date, as the form's field asks;
+              // a place too long for the field leaves the date alone.
+              [[org?.Fields?.place?.trim(), documentDate(day)].filter(Boolean).join(", "), documentDate(day)],
             ],
           }
         : null,

@@ -5960,9 +5960,10 @@ async function refreshProof() {
   try {
     const { snapshot, render: renderDocument } = await import("./export.js");
     if (revision !== proofRevision) return;
-    let snap, name, issued;
+    let snap, name, issued, profile;
     if (editor) {
       const index = profiles.findIndex((_, i) => profileID(i) === templateChoice);
+      profile = index;
       name = profiles[index];
       // The sheet of the settings before stays in place, dimmed, while someone types.
       host.setAttribute("aria-busy", "true");
@@ -5972,6 +5973,7 @@ async function refreshProof() {
     } else {
       const kind = documentKind(chosenDocument().doc),
         request = documentRequestOf(form);
+      profile = request.profile;
       originalBlocked = null;
       if (kind.id === "letter" && !request.recipients.length)
         return tell("Choose at least one recipient.");
@@ -6010,16 +6012,23 @@ async function refreshProof() {
           noteDocument("No approved invoice text is stored in the organization profile, so this invoice carries no tax note.");
       }
     }
-    const docx = issued
-      ? from64(
-          issued.row.Data.DOCX,
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        )
-      : (await renderDocument(snap)).docx;
+    // The A6 receipt on an uploaded LFK form is shown as its PDF, which the
+    // Word file cannot carry: an issued one as archived.
+    const onForm = profile === 2 && (issued ? !!issued.row.Data.PDF : !!snap.lfk);
+    const made = issued
+      ? onForm
+        ? { pdf: from64(issued.row.Data.PDF, "application/pdf") }
+        : {
+            docx: from64(
+              issued.row.Data.DOCX,
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+          }
+      : await renderDocument(snap);
     if (revision !== proofRevision || !host.isConnected) return;
     const sheet = document.createElement("div");
     host.replaceChildren(sheet);
-    await displayProof(sheet, docx);
+    await showProof(sheet, made, onForm);
     if (revision !== proofRevision || !sheet.isConnected) return;
     host.removeAttribute("aria-busy");
     note.hidden = true;
@@ -6269,6 +6278,13 @@ function sponsorshipInvoice(claim, paidInCash, d) {
   if (cash) return { subject: cash.ID, profile: 1 };
   return d.Fields?.settlement === "transfer" ? { subject: claim, profile: 0 } : null;
 }
+// A document's print preview: its Word file, or for the A6 receipt on an
+// uploaded LFK form its PDF, which alone carries the form.
+async function showProof(host, made, onForm) {
+  if (!onForm) return displayProof(host, made.docx);
+  const { displayPdf } = await import("./pdf-preview.js");
+  return displayPdf(host, made.pdf);
+}
 async function openRecordDocument(trigger, subject, profile) {
   const id = subject || trigger.dataset.recordDocument;
   let row = rows().find((r) => r.ID === id);
@@ -6282,7 +6298,14 @@ async function openRecordDocument(trigger, subject, profile) {
     }
     row = rows().find((r) => r.ID === id);
   }
-  const i = profile ?? { sponsorship: 0, payment: 11, donation: 12 }[row.Kind];
+  // A donation's receipt takes the form the Documents page would choose: the
+  // form of its issued original, the A4 letter for a donor with an address,
+  // otherwise the A6 receipt on the LFK form.
+  const i =
+    profile ??
+    (row.Kind === "donation"
+      ? receiptForm(rows(), id) === "letter" ? 12 : 2
+      : { sponsorship: 0, payment: 11 }[row.Kind]);
   const existing = currentOriginal(rows(), id, seriesForProfile(i))?.row;
   if (existing) {
     const key = esc(existing.ID);
@@ -6372,7 +6395,7 @@ async function openRecordDocument(trigger, subject, profile) {
     action(async () => {
       const snap = snapshot(i, s, rows(), Object.fromEntries(new FormData(f)));
       host.replaceChildren();
-      await displayProof(host, (await renderDocument(snap)).docx);
+      await showProof(host, await renderDocument(snap), !!snap.lfk);
     });
   f.addEventListener("change", () => host.replaceChildren());
   // The dialog asks for the number and the records it shows. Its form keeps
@@ -6448,7 +6471,7 @@ async function libraryDialog(trigger) {
       const snap = templateSnapshot(snapshot, i, { ...s, drafts: { [v.Reference]: v } });
       const host = f.querySelector("[data-library-proof]");
       host.replaceChildren();
-      await displayProof(host, (await renderDocument(snap)).docx);
+      await showProof(host, await renderDocument(snap), !!snap.lfk);
     });
 }
 // The list is searched as it reads on the page, in the language shown.
