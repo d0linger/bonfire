@@ -185,4 +185,12 @@ func TestEventHandover(t *testing.T) {
 	if _, err := f.request(t.Context(), a.handOverEvent, path, late); err == nil || !strings.Contains(err.Error(), "The event changed") {
 		t.Fatalf("an observed balance from before a later booking was refused with %v", err)
 	}
+	// So is one from before an opening balance was entered.
+	before = seen(kiosk)
+	post(kiosk, op{ID: uuid(), Target: uuid(), Kind: "opening", Data: data{Label: "Synthetic opening", Date: day, Amount: number(700)}})
+	f.event = kiosk
+	late.Request, late.Seen = uuid(), before
+	if _, err := f.request(t.Context(), a.handOverEvent, path, late); err == nil || !strings.Contains(err.Error(), "The event changed") {
+		t.Fatalf("an observed balance from before an opening balance was refused with %v", err)
+	}
 }

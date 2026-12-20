@@ -100,7 +100,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if q.Observe {
 		// The observed balance was worked out from the event as shown; a booking since changes it.
 		var later bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND balance_order>$2 AND (kind=ANY($3) OR kind IN ('actual','count')))", q.Event, q.Seen, journalKinds).Scan(&later); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND balance_order>$2 AND (kind=ANY($3) OR kind IN ('opening','actual','count')))", q.Event, q.Seen, journalKinds).Scan(&later); err != nil {
 			return nil, err
 		}
 		if later {
