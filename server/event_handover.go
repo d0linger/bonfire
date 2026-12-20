@@ -233,8 +233,8 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	if err != nil {
 		return current, err
 	}
-	// The handover moves cash; a receipt paid otherwise holds none.
-	if current.Data.Method != "" && current.Data.Method != "Bar" {
+	// The handover moves cash; a receipt paid otherwise holds none. A release moves nothing.
+	if needed > 0 && current.Data.Method != "" && current.Data.Method != "Bar" {
 		return current, problem{409, "Choose a cash receipt for the handover."}
 	}
 	if *current.Data.Amount == needed {

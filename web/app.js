@@ -3811,7 +3811,9 @@ async function openHandover(b) {
     // Correcting a receipt of the cashbook takes a reason of its own.
     f.elements.reason.required = !!(existing() && receipt?.Assigned && receipt.Total !== amount);
     f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : existing() && receipt.Assigned && amount === 0
-      ? "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason."
+      ? receipt.Total - receipt.Available > 0
+        ? "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event."
+        : "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason."
       : existing() && receipt.Total !== amount
       ? receipt.Assigned ? "Handed over " + eur(amount) + " · The receipt is corrected from " + eur(receipt.Total) : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."
       : "Handed over " + eur(amount);
