@@ -339,7 +339,8 @@ test("the LFK form prints the place before the date, or the date alone when the 
   assert.ok(long.includes(hex("01.06.2026")) && !long.includes(hex("Ein sehr")));
   // A place the font cannot print gives way to the date too.
   const unprintable = await printed("Łódź");
-  assert.ok(unprintable.includes(hex("01.06.2026")) && !unprintable.includes(hex("dź")));
+  // "ód" encodes in the font, so a place printed without the "ł" would show it.
+  assert.ok(unprintable.includes(hex("01.06.2026")) && !unprintable.includes(hex("ód")));
   await assert.rejects(
     fillBackground(stored, ["€ 10,00", "Entwurf", "Musterwehr", "Max Muster", "", ["x".repeat(200)]]),
     /does not fit the LFK field/,
