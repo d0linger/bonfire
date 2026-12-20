@@ -52,16 +52,24 @@ export async function fillBackground(encoded, values) {
   page.drawPage(form);
   const unit = 72 / 25.4;
   for (const [i, value] of values.entries()) {
-    const text = String(value ?? "").replace(/[\r\n]+/g, ", ");
     const [x, t, right, bottom] = boxes[i];
-    let width;
-    try {
-      width = font.widthOfTextAtSize(text, 10);
-    } catch (cause) {
-      throw Error("The receipt font cannot print a character in field " + fieldLabels[i], { cause });
-    }
-    if (width > (right - x) * unit - 3)
-      throw Error("Text does not fit the LFK field: " + fieldLabels[i]);
+    // A field may offer shorter wordings after its first: the first that fits is printed.
+    const choices = (Array.isArray(value) ? value : [value]).map((v) => String(v ?? "").replace(/[\r\n]+/g, ", "));
+    // A wording the font cannot print, or too long, gives way to the next;
+    // the last one says why it cannot be printed.
+    const text = choices.find((choice, n) => {
+      const last = n === choices.length - 1;
+      let width;
+      try {
+        width = font.widthOfTextAtSize(choice, 10);
+      } catch (cause) {
+        if (last) throw Error("The receipt font cannot print a character in field " + fieldLabels[i], { cause });
+        return false;
+      }
+      if (width <= (right - x) * unit - 3) return true;
+      if (last) throw Error("Text does not fit the LFK field: " + fieldLabels[i]);
+      return false;
+    });
     page.drawText(text, {
       x: x * unit + 1.5,
       y: page.getHeight() - ((t + bottom) * unit) / 2 - 3,
