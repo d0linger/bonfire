@@ -55,6 +55,10 @@ type eventEntryChange struct {
 	With []entryRemoval `json:",omitempty"`
 }
 
+// walletOwnKinds are the entries a wallet's removal takes with it; bookings
+// on the wallet are moved or deleted on their own first.
+var walletOwnKinds = []string{"count", "plan", "supply"}
+
 type entryRemoval struct {
 	Target, Request string
 	Revision        int64
@@ -74,7 +78,7 @@ func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bo
 	if ledgerBooking {
 		return problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
 	}
-	if current.Data.Wallet != wallet {
+	if current.Data.Wallet != wallet || !slices.Contains(walletOwnKinds, current.Kind) {
 		return problem{409, "Only the wallet's own entries are removed with it."}
 	}
 	if err = entryChangeAllowed(ctx, tx, *source, current, false); err != nil {

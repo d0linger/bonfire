@@ -370,12 +370,13 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		// keeps the stored one whatever it sends, as a copy of the contact's
 		// fields does. A new donor's date of birth is entered with the
 		// donation, by anyone who keeps the books: that reads nothing stored,
-		// and only for a contact a donation of the same batch names.
+		// and only for a contact a donation of the same online batch names. A
+		// conflict there refuses the whole batch, the donation included.
 		var exists bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Target).Scan(&exists); err != nil {
 			return "", err
 		}
-		if !d.Donor && o.Data.Fields["birth"] != "" && (exists || o.Base != 0 || !keepsBooks(d.Role) || !batchDonor(ctx, o.Target)) {
+		if !d.Donor && o.Data.Fields["birth"] != "" && (exists || o.Base != 0 || !keepsBooks(d.Role) || !d.Online || !batchDonor(ctx, o.Target)) {
 			return "", problem{403, "Access to reporting data is required."}
 		}
 		// Which contact one was merged into is the merge's alone (contact_merge.go).

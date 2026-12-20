@@ -1569,7 +1569,8 @@ async function printSlips(ids) {
   const language = interfaceLanguage();
   const blob = cashSlips(chosen.map((r) => {
     const d = r.Data, number = numberOf.get(r.ID);
-    const contact = d.Contact ? byID.get(d.Contact)?.Data.Label : "";
+    // An anonymous donation names nobody on paper either.
+    const contact = d.Contact && d.Status !== "Anonym" ? byID.get(d.Contact)?.Data.Label : "";
     return {
       number,
       incoming: !outgoing(r),
