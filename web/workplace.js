@@ -133,7 +133,8 @@ export const esc = (v) =>
 const written = {
   count: /^(?:Opening|Closing|Interim) count$/,
   supply: /^Change top-up$/,
-  income: /^(?:Cash settlement for all wallets|(Bar settlement )(.+))$/,
+  income: /^(?:Cash settlement for all wallets|(Bar settlement |Handover )(.+))$/,
+  actual: /^Observed balance after the handover$/,
   opening: /^(?:Opening balance|Carry-forward from closing balance \S+|(Prior-year opening balance · )(.+))$/,
   dispatch: /^Receipt \S+$/,
   "import-source": /^Verified import source$/,

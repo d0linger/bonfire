@@ -1,4 +1,4 @@
-import { cashSettlement, allocationFields, bindReceiptChoices } from "./wallet-receipts.js";
+import { cashSettlement, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
@@ -278,6 +278,7 @@ function closeEditor() {
   edit = null;
   const key = [
     "data-link-wallet",
+    "data-handover",
     "data-assign-bookings",
     "data-unassign-booking",
     "data-sheet-result",
@@ -3766,6 +3767,66 @@ function unpostedSettlements(entries) {
     })
     .filter(({ state, end, amount }) => end && !state.posted && amount > 0);
 }
+// The handover of a count's takings to the general cashbook: a new cash
+// receipt there, or one entered there already, allocated to the count in one
+// step, with the event's own posting of the takings brought to zero.
+async function openHandover(b) {
+  canWrite();
+  const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
+  const state = cashSettlement(rows(), wallet);
+  if (state.countedCash == null || state.countedCash <= 0) throw Error("Review the counts first.");
+  const eventID = s.event.ID;
+  const fetchReceipts = (search, page = 0) => api("events/wallet-links?" + new URLSearchParams({ event: eventID, wallet, search, page }));
+  const receipts = await fetchReceipts("");
+  if (s.event.ID !== eventID) return;
+  const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
+  const actuals = rows().filter((r) => r.Kind === "actual");
+  const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
+  const observed = s.event.Accounts || actuals.length > 1 || book == null ? null : book - state.posting;
+  const walletLabel = rows().find((r) => r.ID === wallet)?.Data.Label;
+  openEditor(b, "Hand over to the cashbook", "<p>" + named(s.event) + " · " + (walletLabel ? own(walletLabel) : "All wallets") + "</p>" +
+    "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
+    "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), "Hand over", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form");
+  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed });
+  f.dataset.event = eventID; f.dataset.wallet = wallet;
+  f.addEventListener("input", () => (f.request = crypto.randomUUID()));
+  const existing = () => ledgerAccounts || f.elements.source.value === "existing";
+  const show = (receipt = f.receipts.find((r) => r.ID === f.elements.receipt.value)) => {
+    f.querySelector("[data-handover-new]").hidden = existing();
+    f.querySelector("[data-handover-existing]").hidden = !existing();
+    f.elements.receipt.required = existing();
+    const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
+    f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : "Handed over " + eur(amount);
+  };
+  f.onreceipt = (receipt) => show(receipt);
+  bindReceiptChoices(f, f.querySelector("[data-receipt-search]"), receipts, fetchReceipts);
+  // A receipt that holds these takings already is the one to adjust.
+  const held = receipts.find((r) => r.Assigned > 0);
+  if (held && f.elements.source) f.elements.source.value = "existing";
+  if (held) { f.elements.receipt.value = held.ID; f.elements.receipt.onchange(); }
+  f.elements.source?.addEventListener("change", () => show());
+  show();
+}
+async function handOver(f, vals) {
+  canWrite();
+  if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
+  const wallet = f.dataset.wallet, state = cashSettlement(rows(), wallet);
+  if (state.countedCash !== f.settlement.countedCash || state.linked !== f.settlement.linked) throw Error("The count changed. Review settlement again.");
+  const existing = !f.elements.source || vals.source === "existing";
+  const receipt = existing ? f.receipts.find((r) => r.ID === vals.receipt) : null;
+  if (existing && !receipt) throw Error("Select the actual cashbook receipt.");
+  const observe = !!f.elements.observe?.checked;
+  const body = { Event: s.event.ID, Wallet: wallet, Request: f.request, Counted: state.countedCash, PostRevision: state.posted?.Revision || 0,
+    Reason: vals.reason.trim() || translatedIn(interfaceLanguage(), "Handed over to the cashbook"),
+    ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
+      : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),
+    ...(observe ? { Observe: true, Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
+      ActualLabel: "Observed balance after the handover" } : {}) };
+  await api("events/handover", body);
+  await sync();
+}
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende");
   function actionRow(wallet) {
@@ -3777,11 +3838,12 @@ function walletSettlementSummary(entries) {
     const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
     const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
+    const handover=writable && handoverTargets(entries).includes(id) ? handoverButton(id, a.linked > 0) : "";
     const adjustment = a.countedCash - (a.closing.Amount - a.opening);
     const calculation = '<details><summary>How the count was calculated</summary><p>Closing count '+
       eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
       eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
-    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+link+post+'</div></section>';
+    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+handover+link+post+'</div></section>';
   }
   const wallets = entries.filter((r) => r.Kind === "wallet");
   const ready = pooled ? [] : unpostedSettlements(entries);
@@ -7489,6 +7551,14 @@ function carryOffer() {
     '</p><div class="actions"><button type="button" data-year="' + esc(next.ID) + '" data-year-page="Übersicht" data-open-opening="1">Carry forward into the next year</button></div>'
   );
 }
+// An event's takings count in the general cashbook once handed over to it.
+const handoverButton = (wallet, linked) => '<button type="button" class="strong" data-handover="' + esc(wallet || "settlement-total") + '" aria-haspopup="dialog">' +
+  (linked ? "Adjust the handover to the cashbook" : "Hand over to the cashbook") + "</button>";
+// The next count whose takings the cashbook does not hold yet; the others follow.
+function handoverNotice() {
+  const [next] = handoverTargets(rows());
+  return next === undefined ? "" : handoverButton(next, cashSettlement(rows(), next).linked > 0);
+}
 function closingControls() {
   if (offlineEnabled || !keepsBooks(s.role)) return "";
   const year = s.event.General && !!s.event.Year;
@@ -7516,6 +7586,7 @@ function closingControls() {
       : "The balances and settlement will be checked. Closing makes the workspace read-only.";
   return (
     (year && closed ? carryOffer() : "") +
+    (!closed && !s.event.General ? handoverNotice() : "") +
     (year
       ? '<button type="button" class="secondary" data-act="yearBalances">Account reconciliation</button>'
       : "") +
@@ -7527,6 +7598,9 @@ function closingControls() {
         " · " +
         esc(description) +
         "</p>" +
+        (!closed && !s.event.General && handoverTargets(rows()).length
+          ? "<p>The counted takings are not yet in the general cashbook. Hand them over before closing, so the cashbook shows them.</p>"
+          : "") +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
@@ -9153,12 +9227,12 @@ async function submit(f) {
     await api("events/result", body);
     await sync();
   }
+  if (id === "event-handover") return handOver(f, vals);
   if (id === "wallet-receipt") {
     canWrite();
     if(f.dataset.event!==s.event.ID)throw Error("Reopen the event.");
-    const receipt=f.receipts.find(i=>i.ID===vals.receipt);
+    const receipt=f.receipts.find(i=>i.ID===vals.receipt), amount=cents(vals.allocation);
     if(!receipt)throw Error("Select the actual cashbook receipt.");
-    const amount=cents(vals.allocation);
     if(amount==null || amount<0 || amount>receipt.Available)throw Error("Check the amount available on this receipt.");
     const body={Event:s.event.ID,Wallet:f.dataset.wallet,Receipt:receipt.ID,Amount:amount,SourceRevision:receipt.SourceRevision,
       Revision:receipt.Revision,PostRevision:f.settlement.posted?.Revision || 0,Counted:f.settlement.countedCash,Reason:vals.linkReason,
@@ -11215,10 +11289,10 @@ document.addEventListener("click", (e) => {
       f.addEventListener("input", () => (f.request = crypto.randomUUID()));
       return;
     }
+    if (b.dataset.handover) return openHandover(b);
     if (b.dataset.linkWallet || b.dataset.settle) {
       canWrite();
-      const selected=b.dataset.linkWallet || b.dataset.settle;
-      const wallet=selected==="settlement-total" ? "" : selected;
+      const selected=b.dataset.linkWallet || b.dataset.settle, wallet=selected==="settlement-total" ? "" : selected;
       const state=cashSettlement(rows(),wallet);
       if(state.countedCash==null || (state.countedCash<0 && !(b.dataset.linkWallet && state.linked>0))) throw Error("Review the counts first.");
       const walletLabel=rows().find(r=>r.ID===wallet)?.Data.Label, walletName=walletLabel ? own(walletLabel) : "All wallets";

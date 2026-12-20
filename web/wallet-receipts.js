@@ -1,4 +1,4 @@
-import { counted, pooledRevenue, eur } from "./domain.js";
+import { counted, pooledRevenue, eur, poolCount } from "./domain.js";
 export function cashSettlement(rows, wallet) {
   const target = wallet ? "settlement:" + wallet : "settlement-total";
   const posted = rows.find(r => r.ID === target);
@@ -66,11 +66,40 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
       ? "Available for this wallet " + eur(receipt.Available) + " · Already assigned here " + eur(receipt.Assigned) +
         (twin ? " · Another receipt has the same date, description and amount. Check the source reference before assigning." : "")
       : (form.receipts.length ? "Select the actual receipt." : "No matching cashbook income within your access.");
-    form.elements.allocation.value = receipt?.Assigned ? (receipt.Assigned/100).toFixed(2).replace(".", ",") : "";
-    form.elements.linkReason.required = !!receipt?.Revision;
+    if (form.elements.allocation) form.elements.allocation.value = receipt?.Assigned ? (receipt.Assigned/100).toFixed(2).replace(".", ",") : "";
+    if (form.elements.linkReason) form.elements.linkReason.required = !!receipt?.Revision;
+    form.onreceipt?.(receipt);
   };
   search.oninput = () => load(0);
   previous.onclick = () => load(position-1);
   next.onclick = () => load(position+1);
   display(initial);
+}
+
+// The counts whose takings are not, or no longer exactly, in the general
+// cashbook: all wallets together where they were counted together, else each
+// counted wallet.
+export function handoverTargets(rows) {
+  const pooled = poolCount(rows, "Anfang") || poolCount(rows, "Ende");
+  const wallets = pooled ? [""] : rows.filter(r => r.Kind === "wallet").map(r => r.ID);
+  return wallets.filter(id => {
+    const a = cashSettlement(rows, id);
+    return a.countedCash != null && a.countedCash > 0 && a.countedCash !== a.linked;
+  });
+}
+// The handover dialog: a new receipt in the cashbook, or one entered there
+// already; the observed balance follows where the event keeps a total.
+export function handoverFields(ledgerAccounts, eventEnds, observed) {
+  const choice = ledgerAccounts ? "" :
+    '<label>Receipt in the cashbook<select name="source" aria-label="Receipt in the cashbook">' +
+    '<option value="new">Book a new cash receipt</option><option value="existing">Use a receipt already entered</option></select></label>';
+  return choice +
+    '<div data-handover-new' + (ledgerAccounts ? " hidden" : "") + '><label><span class="required-label">Handover date</span><input name="date" type="date" value="' + eventEnds + '" required></label></div>' +
+    '<div data-handover-existing' + (ledgerAccounts ? "" : " hidden") + '><label>Find by description, date or reference<input type="search" data-receipt-search></label>' +
+    '<label>Cashbook receipt<select name="receipt" aria-label="Cashbook receipt"></select></label>' +
+    '<div class="actions"><button type="button" data-receipt-prev>Previous receipts</button><button type="button" data-receipt-next>More receipts</button></div>' +
+    '<p data-receipt-balance aria-live="polite"></p></div>' +
+    '<p data-handover-amount aria-live="polite"></p>' +
+    (observed == null ? "" : '<label><input type="checkbox" name="observe" checked> <span data-handover-observed>Set the observed balance to ' + eur(observed) + '</span></label>') +
+    '<label>Note (optional)<input name="reason" maxlength="500"></label>';
 }
