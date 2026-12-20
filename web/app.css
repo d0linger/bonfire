@@ -2738,6 +2738,69 @@ dialog.entry-modal > #record {
 .record-extra > .form {
   padding: 0 12px 12px;
 }
+/* Who gave a donation: one choice, and only the fields it needs. */
+.donor-choice {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.donor-choice > legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.donor-choice .segmented {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.donor-choice .segmented label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.donor-choice .segmented label + label {
+  border-left: 1px solid var(--line);
+}
+.donor-choice .segmented label:has(input:checked) {
+  background: var(--neutral);
+}
+.donor-choice .segmented label:has(input:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.donor-person {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+.donor-person[hidden],
+.donor-contact[hidden] {
+  display: none;
+}
+.donor-contact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+@media (max-width: 600px) {
+  .donor-person,
+  .donor-contact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 /* ---------- Sign-in ---------- */
 body.auth-screen {
@@ -4429,4 +4492,27 @@ nav .nav-search kbd {
 /* Receipt slips for the paper cashbook, above the journal. */
 .slip-actions {
   margin: 8px 0 0;
+}
+/* Deleting or moving a booking waits folded below its details. */
+.booking-manage {
+  margin: 14px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.booking-manage > summary {
+  padding: 10px 12px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.booking-manage > .muted {
+  margin: 0 12px 10px;
+}
+.booking-manage-step {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line);
+}
+.booking-manage-step .actions {
+  justify-content: flex-end;
 }

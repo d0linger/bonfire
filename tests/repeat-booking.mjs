@@ -105,6 +105,8 @@ try {
   await dialog(desk.page).getByRole("button", { name: "Keep editing" }).click();
   await desk.page.locator("#entry-dialog [name=type]").selectOption("donation");
   assert.equal(await desk.page.locator("#record [name=Contact]").inputValue(), "");
+  // Without a contact the donation asks for a person; the contacts are a choice away.
+  await desk.page.locator("#record").getByText("From contacts", { exact: true }).click();
   await desk.page.locator("#record [name=Contact]").selectOption(supplier.Target);
   await desk.page.locator("#entry-dialog [name=type]").selectOption("expense");
   await desk.page.locator("#entry-dialog [name=type]").selectOption("income");

@@ -2833,9 +2833,14 @@ function formFields(k, countPhase = "") {
     "deposit",
     "deposit-return",
   ].includes(k);
+  // A donation asks who gave: a person by name and date of birth, a contact
+  // chosen, or no one. Its description is optional and says "Donation" unless
+  // written otherwise. A device that records while offline keeps the old form.
+  const donorChoice = k === "donation" && !offlineEnabled;
   let extra = "";
+  let donorPicker = "";
   let f =
-    field(
+    (donorChoice ? "" : field(
       "Label",
       k === "expense"
         ? "What was it for?"
@@ -2860,7 +2865,7 @@ function formFields(k, countPhase = "") {
               }[countPhase] || ""
             : "",
       ),
-    ) +
+    )) +
     recordDateField(k, countPhase);
   if (monetary.has(k) && k !== "supply")
     f += label(
@@ -2974,7 +2979,8 @@ function formFields(k, countPhase = "") {
       ["contact"],
       eventBooking,
     );
-    if (simpleBooking && k !== "donation") extra += contact;
+    if (donorChoice) donorPicker = contact;
+    else if (simpleBooking && k !== "donation") extra += contact;
     else f += contact;
   } else if (eventBooking && edit?.Data.Contact) {
     const contact = rows().find(
@@ -3124,7 +3130,7 @@ function formFields(k, countPhase = "") {
     if (s.event.Accounts)
       f += refs("Account", sourceLabel, ["account", "wallet"], false,
         walletTopUp || ["transfer", "payout", "income", "expense", "reimbursement", "fee", "card", "donation", "payment", "presale"].includes(k));
-    else if (simpleBooking) extra += field("Account", "Account / source");
+    else if (simpleBooking || donorChoice) extra += field("Account", "Account / source");
     else f += field("Account", sourceLabel, "text", walletTopUp || ["transfer", "payout"].includes(k));
   }
   if (
@@ -3237,7 +3243,25 @@ function formFields(k, countPhase = "") {
             ]
           : [["Entwurf", "Draft"]],
       );
-  else if (k === "donation")
+  else if (donorChoice) {
+    const mode = edit?.Data.Status === "Anonym" ? "anonymous" : edit?.Data.Contact ? "contact" : "person";
+    const shown = (m) => (m === mode ? "" : " hidden");
+    f +=
+      '<fieldset class="donor-choice"><legend>Donor</legend><div class="segmented">' +
+      [["person", "Person"], ["contact", "From contacts"], ["anonymous", "Anonymous"]]
+        .map(([value, title]) => '<label><input type="radio" name="donorMode" value="' + value + '"' + (value === mode ? " checked" : "") + "> " + title + "</label>")
+        .join("") +
+      '</div><div class="donor-person" data-donor="person"' + shown("person") + ">" +
+      field("donorGiven", "First name") +
+      field("donorFamily", "Last name") +
+      field("donorBirth", "Date of birth", "date") +
+      '</div><div class="donor-contact" data-donor="contact"' + shown("contact") + ">" + donorPicker + "</div></fieldset>";
+    extra =
+      field("Label", "Description (optional)") +
+      extra +
+      field("Reference", "Collector") +
+      field("field_reporting", "Reporting period (independent of the accounting period)");
+  } else if (k === "donation")
     f +=
       // A person gives name and date of birth, as the tax office needs them;
       // a company or a known donor is chosen from the contact directory.
@@ -3459,18 +3483,24 @@ function inspectBooking(trigger) {
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID)) +
-    (removable
-      ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking entered by mistake. Later bookings move up one journal number. The deletion and its reason are recorded in the audit trail.</p><form id="booking-delete">' +
-        // The prefilled reason is stored as written, so it takes the interface language.
-        field("reason", "Reason", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
-        '<div class="actions"><button class="secondary">Delete booking</button></div></form></section>'
-      : "") +
-    (destinations.length
-      ? '<section class="event-clear"><h3>Move to an event</h3><p>The booking leaves the cashbook and is booked in the event. Later bookings move up one journal number. The move and its reason are recorded in the audit trail.</p><form id="booking-move">' +
-        select("Destination", "Event", [["", "Choose an option"], ...destinations.map((e) => [e.ID, namedText(e)])]) +
-        '<div class="form move-mapping" hidden></div>' +
-        field("Reason", "Reason", "text", true) +
-        '<div class="actions"><button class="secondary" disabled>Move booking</button></div></form></section>'
+    // Deleting and moving are rare: they wait folded below the details.
+    (removable || destinations.length
+      ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
+        "<p class=\"muted\">Later bookings move up one journal number. The reason is recorded in the audit trail.</p>" +
+        (removable
+          ? '<form id="booking-delete" class="booking-manage-step">' +
+            // The prefilled reason is stored as written, so it takes the interface language.
+            field("reason", "Reason for deleting", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
+            '<div class="actions"><button class="secondary">Delete booking</button></div></form>'
+          : "") +
+        (destinations.length
+          ? '<form id="booking-move" class="booking-manage-step">' +
+            select("Destination", "Move to event", [["", "Choose an option"], ...destinations.map((e) => [e.ID, namedText(e)])]) +
+            '<div class="form move-mapping" hidden></div>' +
+            field("Reason", "Reason for moving", "text", true) +
+            '<div class="actions"><button class="secondary" disabled>Move booking</button></div></form>'
+          : "") +
+        "</details>"
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
     '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
@@ -4465,6 +4495,7 @@ async function resumeRecord() {
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.withPieces) updateBookingPieces(form);
+  if (form.elements.donorMode) updateDonorMode(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
   recordAttempt = draft.attempt;
   // Drafts of older pages hold true for a reduced photo.
@@ -8708,6 +8739,11 @@ function fillRecord(f, from = edit) {
     f.elements.withPieces.checked = !!from.Data.Pieces;
     updateBookingPieces(f);
   } else if (f.querySelector("#count-total")) updateCount(f);
+  // A donation taken over keeps its donor: the contact it named, or none.
+  if (f.elements.donorMode) {
+    f.elements.donorMode.value = from.Data.Status === "Anonym" ? "anonymous" : f.elements.Contact?.value ? "contact" : "person";
+    updateDonorMode(f);
+  }
 }
 // A new sponsorship receivable as last year's was: sponsor, text, amount and
 // type. Its key is "renewal:" and its place in last year's list.
@@ -9613,6 +9649,7 @@ async function submit(f) {
         "The booking destination changed. Close this form and reopen it in the intended workspace.",
       );
     const d = { ...vals };
+    if (kind === "donation" && "donorMode" in vals) donorMode(d);
     if (kind === "cashback") d.Account = d.Wallet;
     if (kind === "contact") {
       const address = [
@@ -10112,6 +10149,22 @@ function donorContact(d) {
     fields.distinct = translatedIn(interfaceLanguage(), "Donation of {}").replace("{}", dat(d.Date || today()));
   return [["contact", { Label: label, Date: d.Date || today(), Fields: fields }, d.Contact]];
 }
+// The donor fields of the way chosen are shown; the others are left out.
+function updateDonorMode(form) {
+  const mode = form.elements.donorMode.value;
+  for (const box of form.querySelectorAll("[data-donor]")) box.hidden = box.dataset.donor !== mode;
+}
+// What the donor choice means for the donation: its type, the contact or the
+// person's details, and the description it says unless one is written.
+function donorMode(d) {
+  const mode = d.donorMode;
+  delete d.donorMode;
+  d.Status = mode === "anonymous" ? "Anonym" : "Offen";
+  if (mode !== "contact") d.Contact = "";
+  else if (!d.Contact) throw Error("Choose the donor from the contacts.");
+  if (mode !== "person") d.donorGiven = d.donorFamily = d.donorBirth = "";
+  if (!String(d.Label || "").trim()) d.Label = translatedIn(interfaceLanguage(), "Donation");
+}
 // The bookings whose cash can be entered by denominations.
 const pieceKinds = new Set(["income", "expense", "donation", "payment", "refund", "deposit", "deposit-return", "presale"]);
 // With denominations the amount follows the count and is not typed.
@@ -10168,6 +10221,7 @@ function updateChangeSource(form) {
 }
 document.addEventListener("change", (e) => {
   if (e.target.name === "withPieces") updateBookingPieces(e.target.form);
+  if (e.target.name === "donorMode") updateDonorMode(e.target.form);
   if (e.target.name === "sourceWallet") updateChangeSource(e.target.form);
   if (e.target.form?.elements.field_countMode && e.target.matches('[name="Wallet"],[name="field_countMode"],[name="field_countScope"]'))
     updateCountOptions(e.target.form);
@@ -10281,6 +10335,11 @@ document.addEventListener("change", (e) => {
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));
+    // A donation that takes over a contact names it as its donor.
+    if (current.elements.donorMode) {
+      if (current.elements.Contact?.value) current.elements.donorMode.value = "contact";
+      updateDonorMode(current);
+    }
     if (current.elements.field_countMode) updateCountOptions(current);
     const restored = new Set();
     for (const input of current.elements) {

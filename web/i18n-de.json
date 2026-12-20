@@ -2880,5 +2880,14 @@
   "Cash audited and found in order:": "Kassa geprüft und für in Ordnung befunden:",
   "Cash auditor": "Kassenprüfer",
   "The cashbook is kept without account assignment: the balance per account is stated at the end of the fiscal year.": "Das Kassenbuch wird ohne Kontozuordnung geführt: Der Stand je Konto wird zum Ende des Geschäftsjahres angegeben.",
-  "Print at most {} receipt slips at a time. Narrow the cashbook with a filter.": "Höchstens {} Kassabelege auf einmal drucken. Das Kassenbuch mit einem Filter eingrenzen."
+  "Print at most {} receipt slips at a time. Narrow the cashbook with a filter.": "Höchstens {} Kassabelege auf einmal drucken. Das Kassenbuch mit einem Filter eingrenzen.",
+  "Donor": "Spender",
+  "From contacts": "Aus Kontakten",
+  "Description (optional)": "Bezeichnung (optional)",
+  "Choose the donor from the contacts.": "Den Spender aus den Kontakten wählen.",
+  "Delete or move": "Löschen oder umbuchen",
+  "Later bookings move up one journal number. The reason is recorded in the audit trail.": "Spätere Buchungen rücken eine Belegnummer vor. Der Grund wird im Prüfprotokoll festgehalten.",
+  "Reason for deleting": "Grund für das Löschen",
+  "Move to event": "Umbuchen in Veranstaltung",
+  "Reason for moving": "Grund für das Umbuchen"
 }
