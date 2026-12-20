@@ -182,8 +182,9 @@ func validate(o op, accounts bool) error {
 		return failField("Wallet", "wallet_missing", "Select a wallet.")
 	}
 	// A receivable's due date is a date, as lists sort and show it.
-	// A date of birth, when given, is a date before the day it is entered with.
-	if o.Kind == "contact" && v.Fields["birth"] != "" && (!date(v.Fields["birth"]) || v.Date != "" && v.Fields["birth"] > v.Date) {
+	// A date of birth, when given, is a date. One after the donations is kept:
+	// the reports and merges leave those donations out (contact_merge.go).
+	if o.Kind == "contact" && v.Fields["birth"] != "" && !date(v.Fields["birth"]) {
 		return failField("field_birth", "birth_invalid", "Check the date of birth.")
 	}
 	if o.Kind == "sponsorship" && v.Fields["due"] != "" && !date(v.Fields["due"]) {

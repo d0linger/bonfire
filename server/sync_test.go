@@ -109,7 +109,7 @@ func TestBookingDenominations(t *testing.T) {
 		}
 	}
 	person := op{ID: uuid(), Target: uuid(), Seq: 1, Kind: "contact", Data: data{Label: "Invented Person", Date: "2026-05-01", Fields: map[string]string{"birth": "1970-01-01"}}}
-	for birth, ok := range map[string]bool{"": true, "1970-01-01": true, "1970-13-01": false, "soon": false, "2026-05-02": false} {
+	for birth, ok := range map[string]bool{"": true, "1970-01-01": true, "1970-13-01": false, "soon": false, "2026-05-02": true} {
 		person.Data.Fields["birth"] = birth
 		if err := validate(person, false); (err == nil) != ok {
 			t.Errorf("date of birth %q: %v", birth, err)
