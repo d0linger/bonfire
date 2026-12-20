@@ -96,6 +96,9 @@ try {
   // shown where the type has a contact field and unseen where not.
   await desk.page.locator("#entry-dialog [name=type]").selectOption("donation");
   assert.equal(await desk.page.locator("#record [name=Contact]").inputValue(), supplier.Target);
+  // The contact taken over is the donor, shown as chosen from the contacts.
+  assert.ok(await desk.page.locator("#record [name=donorMode][value=contact]").isChecked());
+  assert.ok(await desk.page.locator("#record [name=Contact]").isVisible());
   // A contact cleared there is a change of the entry, also once it is out of
   // sight again: Escape asks before discarding it.
   await desk.page.locator("#record [name=Contact]").selectOption("");

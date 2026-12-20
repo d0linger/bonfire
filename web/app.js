@@ -2971,7 +2971,9 @@ function formFields(k, countPhase = "") {
   ) {
     const contact = refs(
       "Contact",
-      k === "donation"
+      donorChoice
+        ? "Donor from the contact directory"
+        : k === "donation"
         ? "Donor from the contact directory (for thank-you letters)"
         : eventBooking
           ? "Sponsor from the contact directory"
@@ -3327,7 +3329,8 @@ function formFields(k, countPhase = "") {
       esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + (edit.Data.Category ? own(edit.Data.Category) : "No category") + "</p>" + f;
   if (extra)
     f +=
-      '<details class="record-extra"><summary>' +
+      // A donation being corrected shows its description, which waits here.
+      '<details class="record-extra"' + (donorChoice && edit ? " open" : "") + "><summary>" +
       (simpleBooking
         ? edit
           ? "Allocation and receipt details"
@@ -10335,11 +10338,6 @@ document.addEventListener("change", (e) => {
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));
-    // A donation that takes over a contact names it as its donor.
-    if (current.elements.donorMode) {
-      if (current.elements.Contact?.value) current.elements.donorMode.value = "contact";
-      updateDonorMode(current);
-    }
     if (current.elements.field_countMode) updateCountOptions(current);
     const restored = new Set();
     for (const input of current.elements) {
@@ -10360,6 +10358,13 @@ document.addEventListener("change", (e) => {
     suggestDefaults(current, restored);
     // Denominations taken over keep counting the amount.
     if (current.elements.withPieces) updateBookingPieces(current);
+    // A donation that takes over a contact names it as its donor; otherwise
+    // the donor choice made before stays.
+    if (current.elements.donorMode) {
+      const before = values.get("donorMode");
+      current.elements.donorMode.value = current.elements.Contact?.value ? "contact" : typeof before === "string" ? before : "person";
+      updateDonorMode(current);
+    }
     // The invoice still chosen keeps its supplier and what it filled in.
     if (restored.has("field_bill") && current.elements.field_bill.value === previous.elements.field_bill?.value) {
       if (previous.dataset.billContact && !current.elements.namedItem("Contact")) current.dataset.billContact = previous.dataset.billContact;
