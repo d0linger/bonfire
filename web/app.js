@@ -390,6 +390,16 @@ function keepDraft() {
   if (!uncertain && !recordChanged()) return dropDraft();
   storeDraft(recordDraft(form, uncertain));
 }
+// A contact or amount changed by hand is the user's, even when it reads as a
+// receivable filled it in; registered first, so the draft keeps that too.
+entryDialog.addEventListener("input", (e) => {
+  const form = e.target.form, name = e.target.name;
+  if (!form?.dataset.claimFilled || !["Contact", "amount"].includes(name)) return;
+  const filled = JSON.parse(form.dataset.claimFilled);
+  if (!(name in filled)) return;
+  delete filled[name];
+  form.dataset.claimFilled = JSON.stringify(filled);
+});
 entryDialog.addEventListener("input", keepDraft);
 // A shared receipt waits while another entry is open, such as a resumed
 // draft, and is taken once that closes.
