@@ -147,7 +147,7 @@ export function cashReport(report, opts = {}) {
     y += 7;
     pdf.setFontSize(10).text(report.result.label, left + 1, y).text(report.result.amount, right - 1, y, { align: "right" });
     y += 10;
-    const closingHeight = 12 + 5.5 * (report.closings.length + 1);
+    const closingHeight = report.accounts ? 12 + 5.5 * (report.accounts.rows.length + 4) : 12 + 5.5 * (report.closings.length + 1);
     if (y + closingHeight > bottom) {
       pdf.addPage();
       y = 20;
@@ -156,6 +156,11 @@ export function cashReport(report, opts = {}) {
     if (report.note) {
       pdf.setFont("helvetica", "italic").setFontSize(8.5).setTextColor(90);
       const note = pdf.splitTextToSize(report.note, right - left);
+      // A note that would reach the page number goes on to the next page.
+      if (y + note.length * 4 > bottom) {
+        pdf.addPage();
+        y = 20;
+      }
       pdf.text(note, left, y);
       pdf.setTextColor(0);
       y += note.length * 4 + 4;

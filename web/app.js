@@ -8841,6 +8841,9 @@ function fillRecord(f, from = edit) {
         if (f.elements["coin" + coin]) f.elements["coin" + coin].value = n;
   }
   if (f?.elements.Note) f.elements.Note.value = "";
+  // An advance sale's unit price is kept in cents among its fields.
+  const unitCents = Number(from.Data.Fields?.unitCents);
+  if (f.elements.unitSale && Number.isSafeInteger(unitCents) && unitCents > 0) f.elements.unitSale.value = amountInput(unitCents);
   // A price that settled a unit discrepancy shows how it was settled.
   if (from.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
     f.querySelector("details.record-extra")?.setAttribute("open", "");
@@ -8878,10 +8881,13 @@ function fillCopy(f, source) {
 }
 // The contact a copied booking carries now: the one its contact field shows,
 // cleared too, or else the one it carries unseen; null for a form that is no copy.
+// A contact field set aside by a choice, such as a donor named as a person,
+// carries none.
 function carriedContact(f) {
   if (!f.dataset.copied) return null;
   const field = f.elements.namedItem("Contact");
-  return field ? field.value : f.dataset.copiedContact || "";
+  if (field) return field.disabled ? "" : field.value;
+  return f.dataset.copiedContact || "";
 }
 // A rebuilt form of a copy stays one, and carries its contact on: into its
 // contact field, or unseen.
@@ -10267,10 +10273,19 @@ function donorContact(d) {
 function fillFromClaim(form) {
   const f = form.elements, list = rows();
   const claim = list.find((r) => r.ID === f.Reference.value && r.Kind === "sponsorship");
-  if (!claim) return;
-  if (f.Contact && claim.Data.Contact && [...f.Contact.options].some((o) => o.value === claim.Data.Contact)) f.Contact.value = claim.Data.Contact;
-  const open = claim.Data.Amount - paidOn(list, claim.ID);
-  if (f.amount && !f.amount.value && open > 0) f.amount.value = amountInput(open);
+  // A field the previously chosen receivable filled takes the new one's
+  // value, empty when it has none; one the user typed stays.
+  const filled = JSON.parse(form.dataset.claimFilled || "{}"), now = {};
+  const set = (input, value) => {
+    if (!input || (input.value && input.value !== filled[input.name])) return;
+    input.value = value;
+    if (value) now[input.name] = value;
+  };
+  const contact = claim?.Data.Contact && f.Contact && [...f.Contact.options].some((o) => o.value === claim.Data.Contact) ? claim.Data.Contact : "";
+  set(f.Contact, contact);
+  const open = claim ? claim.Data.Amount - paidOn(list, claim.ID) : 0;
+  set(f.amount, open > 0 ? amountInput(open) : "");
+  form.dataset.claimFilled = JSON.stringify(now);
 }
 // A choice shows the fields of the way chosen; the others are hidden and
 // left out of the entry.
