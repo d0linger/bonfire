@@ -182,6 +182,10 @@ func validate(o op, accounts bool) error {
 		return failField("Wallet", "wallet_missing", "Select a wallet.")
 	}
 	// A receivable's due date is a date, as lists sort and show it.
+	// A date of birth, when given, is a date before the day it is entered with.
+	if o.Kind == "contact" && v.Fields["birth"] != "" && (!date(v.Fields["birth"]) || v.Date != "" && v.Fields["birth"] > v.Date) {
+		return failField("field_birth", "birth_invalid", "Check the date of birth.")
+	}
 	if o.Kind == "sponsorship" && v.Fields["due"] != "" && !date(v.Fields["due"]) {
 		return failField("field_due", "due_invalid", "Check the due date.")
 	}
@@ -243,7 +247,7 @@ func validate(o op, accounts bool) error {
 	// A cash booking may keep the notes and coins it was counted in; they
 	// must add up to its amount.
 	if v.Pieces != nil && !slices.Contains([]string{"count", "plan", "reserve", "supply"}, o.Kind) {
-		if !slices.Contains(pieceKinds, o.Kind) || v.Fields["countMode"] != "pieces" {
+		if !slices.Contains(pieceKinds, o.Kind) || v.Fields["countMode"] != "pieces" || v.Method != "" && v.Method != "Bar" {
 			return fail("Denominations belong to a cash count or a cash booking.")
 		}
 		if err := checkCashAmount(v); err != nil {

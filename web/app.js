@@ -10109,6 +10109,7 @@ function bookedAmount(kind, d, typed) {
   d.Amount = cents(typed);
   if (!pieceKinds.has(kind)) return;
   if (d.withPieces) {
+    if (d.Method && d.Method !== "Bar") throw Error("Denominations belong to a cash count or a cash booking.");
     d.Pieces = Object.fromEntries(denom.map((n) => [n, Number(d["coin" + n] || 0)]));
     d.Amount = totalPieces(d.Pieces);
     if (!d.Amount) throw Error("Enter the denominations counted.");

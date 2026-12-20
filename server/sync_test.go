@@ -101,6 +101,20 @@ func TestBookingDenominations(t *testing.T) {
 	if err := validate(o, false); err == nil || err.Error() != "Denominations belong to a cash count or a cash booking." {
 		t.Fatal("a transfer kept denominations")
 	}
+	o.Kind, o.Data.Account, o.Data.To = "income", "", ""
+	for method, ok := range map[string]bool{"": true, "Bar": true, "Überweisung": false, "Karte": false} {
+		o.Data.Method = method
+		if err := validate(o, false); (err == nil) != ok {
+			t.Errorf("denominations on an income paid by %q: %v", method, err)
+		}
+	}
+	person := op{ID: uuid(), Target: uuid(), Seq: 1, Kind: "contact", Data: data{Label: "Invented Person", Date: "2026-05-01", Fields: map[string]string{"birth": "1970-01-01"}}}
+	for birth, ok := range map[string]bool{"": true, "1970-01-01": true, "1970-13-01": false, "soon": false, "2026-05-02": false} {
+		person.Data.Fields["birth"] = birth
+		if err := validate(person, false); (err == nil) != ok {
+			t.Errorf("date of birth %q: %v", birth, err)
+		}
+	}
 }
 func TestEventStartsAtZero(t *testing.T) {
 	v := []row{{Kind: "income", Data: data{Amount: amount(500), BalanceOrder: 1}}, {Kind: "actual", Data: data{Amount: amount(500), BalanceOrder: 2}}}

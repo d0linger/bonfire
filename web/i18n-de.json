@@ -2803,6 +2803,7 @@
   "Select the wallet that received the cash.": "Bitte die Geldtasche wählen, in die das Bargeld kam.",
   "Record a wallet for this event first, or choose Bank transfer to follow.": "Bitte zuerst eine Geldtasche für diese Veranstaltung anlegen oder „Überweisung folgt“ wählen.",
   "Check the due date.": "Bitte das Fälligkeitsdatum prüfen.",
+  "Check the date of birth.": "Bitte das Geburtsdatum prüfen.",
   "Select a wallet": "Geldtasche wählen",
   "A donation or its donor changed after this review run was approved. Start a correction run and approve its export.": "Eine Spende oder ihr Spender hat sich nach der Freigabe dieses Prüflaufs geändert. Einen Korrekturlauf starten und seinen Export freigeben.",
   "A donor assignment is labelled Donor assignment.": "Eine Spenderzuordnung trägt die Bezeichnung „Spenderzuordnung“.",
