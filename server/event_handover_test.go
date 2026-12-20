@@ -102,4 +102,29 @@ func TestEventHandover(t *testing.T) {
 	if _, err := f.request(t.Context(), a.handOverEvent, path, again); err == nil {
 		t.Fatal("a second handover of the same takings was accepted")
 	}
+	// A handover of the same amount still checks the count it was shown.
+	recount(30000, 3)
+	stale := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3}
+	if _, err := f.request(t.Context(), a.handOverEvent, path, stale); err == nil {
+		t.Fatal("a handover against a stale count was accepted")
+	}
+	// An unchanged handover is recorded again and can be retried: the observed balance is set once.
+	recount(28000, 4)
+	same := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3,
+		Observe: true, ActualLabel: "Synthetic observed after", Actual: 0}
+	f.atomic(a.handOverEvent, path, same)
+	f.atomic(a.handOverEvent, path, same)
+	if got := f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='actual'", fair); got != "1" {
+		t.Fatalf("the retried handover recorded %s observed balances", got)
+	}
+	// A recount to nothing releases the handover; the receipt stays to be deleted with a reason.
+	recount(10000, 5)
+	nothing := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Nothing was taken", Counted: 0, Receipt: created, SourceRevision: 3, Revision: 4}
+	f.atomic(a.handOverEvent, path, nothing)
+	if got := f.value("SELECT coalesce(sum(amount),0)::text FROM wallet_receipt_links WHERE event=$1", fair); got != "0" {
+		t.Fatalf("the released handover still allocates %s", got)
+	}
+	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id=$2", ledger, created); got != "18000" {
+		t.Fatalf("the receipt changed to %s on a release", got)
+	}
 }

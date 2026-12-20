@@ -3776,7 +3776,7 @@ async function openHandover(b) {
   canWrite();
   const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
   const state = cashSettlement(rows(), wallet);
-  if (state.countedCash == null || state.countedCash <= 0) throw Error("Review the counts first.");
+  if (state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked) throw Error("Review the counts first.");
   const eventID = s.event.ID;
   const fetchReceipts = (search, page = 0) => api("events/wallet-links?" + new URLSearchParams({ event: eventID, wallet, search, page }));
   const receipts = await fetchReceipts("");
@@ -3839,7 +3839,7 @@ async function handOver(f, vals) {
   await sync();
 }
 function walletSettlementSummary(entries) {
-  const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende");
+  const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverTargets(entries));
   function actionRow(wallet) {
     const id = wallet?.ID || "";
     const a = cashSettlement(entries,id);
@@ -3849,7 +3849,7 @@ function walletSettlementSummary(entries) {
     const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
     const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
-    const handover=writable && handoverTargets(entries).includes(id) ? handoverButton(id, a.linked > 0) : "";
+    const handover=writable && pending.has(id) ? handoverButton(id, a.linked > 0) : "";
     const adjustment = a.countedCash - (a.closing.Amount - a.opening);
     const calculation = '<details><summary>How the count was calculated</summary><p>Closing count '+
       eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+

@@ -15,6 +15,9 @@ type walletReceiptChange struct {
 	Event, Wallet, Receipt, Request, Reason                 string
 	Revision, SourceRevision, PostRevision, Amount, Counted int64
 	CorrectPosted                                           bool
+	// restate records the same amount again, as a handover does to confirm
+	// an allocation against the current count and correct the posting.
+	restate bool
 }
 
 func linkedReceipts(rows []row, wallet string) int64 {
@@ -254,7 +257,7 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 			return d, problem{409, "A linked date is in a closed accounting period."}
 		}
 	}
-	if rev != q.Revision || q.Amount == mine {
+	if rev != q.Revision || q.Amount == mine && !q.restate {
 		return d, problem{409, "The available receipt amount or allocation changed. Refresh before continuing."}
 	}
 	if q.Amount > sourceAmount-used+mine {

@@ -77,14 +77,16 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
 }
 
 // The counts whose takings are not, or no longer exactly, in the general
-// cashbook: all wallets together where they were counted together, else each
+// cashbook, or are there and still posted in the event too: all wallets together where they were counted together, else each
 // counted wallet.
 export function handoverTargets(rows) {
   const pooled = poolCount(rows, "Anfang") || poolCount(rows, "Ende");
   const wallets = pooled ? [""] : rows.filter(r => r.Kind === "wallet").map(r => r.ID);
   return wallets.filter(id => {
     const a = cashSettlement(rows, id);
-    return a.countedCash != null && a.countedCash > 0 && a.countedCash !== a.linked;
+    // A posting left beside a full allocation still has to go.
+    // A recount to nothing releases what was handed over.
+    return a.countedCash != null && (a.countedCash > 0 ? a.countedCash !== a.linked || a.posting !== 0 : a.countedCash === 0 && a.linked > 0);
   });
 }
 // The handover dialog: a new receipt in the cashbook, or one entered there

@@ -112,8 +112,9 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 			return nil, err
 		}
 	}
+	// A recount to nothing releases a handover made before; a new one needs takings.
 	needed := q.Counted - (linkedReceipts(entries, q.Wallet) - mine)
-	if needed <= 0 {
+	if needed < 0 || needed == 0 && mine == 0 {
 		return nil, problem{409, "Nothing is left to hand over. Review the wallet settlement again."}
 	}
 	// A receipt that takes a higher amount is corrected before the allocation
@@ -138,16 +139,16 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 			if revision, err = correctReceipt(ctx, tx, &ledger, q, current, needed); err != nil {
 				return nil, err
 			}
-		case amount > needed:
+		case amount > needed && needed > 0:
 			lower = &current
 		}
 	}
-	if mine != needed {
-		link := walletReceiptChange{Event: q.Event, Wallet: q.Wallet, Receipt: receipt, Request: q.Request, Reason: q.Reason,
-			Revision: q.Revision, SourceRevision: revision, PostRevision: q.PostRevision, Amount: needed, Counted: q.Counted, CorrectPosted: true}
-		if d, err = linkWalletReceipt(ctx, tx, r, d, ledger, source, link, digest); err != nil {
-			return nil, err
-		}
+	// An unchanged allocation is recorded again, so the count is checked, a
+	// posting left beside it is corrected and a retry finds the request.
+	link := walletReceiptChange{Event: q.Event, Wallet: q.Wallet, Receipt: receipt, Request: q.Request, Reason: q.Reason,
+		Revision: q.Revision, SourceRevision: revision, PostRevision: q.PostRevision, Amount: needed, Counted: q.Counted, CorrectPosted: true, restate: true}
+	if d, err = linkWalletReceipt(ctx, tx, r, d, ledger, source, link, digest); err != nil {
+		return nil, err
 	}
 	if lower != nil {
 		if _, err = correctReceipt(ctx, tx, &ledger, q, *lower, needed); err != nil {
