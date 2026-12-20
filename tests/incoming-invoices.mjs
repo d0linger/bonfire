@@ -77,7 +77,9 @@ try {
   await page.locator("section[aria-labelledby=bills-title] li").filter({ hasText: "Ladders " + tag }).getByRole("button", { name: "Pay" }).click();
   await form.waitFor();
   assert.equal(await form.locator("[name=Contact]").count(), 0);
-  await form.locator("[name=Date]").fill(clamp(day(0)));
+  // The event's first day is filled in; another day makes the entry a draft.
+  assert.equal(await form.locator("[name=Date]").inputValue(), year.Starts);
+  await form.locator("[name=Date]").fill(free + "-01-02");
   await form.locator("[name=Date]").dispatchEvent("change");
   await page.reload();
   await page.getByRole("button", { name: "Resume entry" }).click();
