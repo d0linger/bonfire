@@ -2063,7 +2063,8 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
       start,
       openings: opened.map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
       closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(l.theoretical_cents) })),
-      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: openingOf(l.account_id), current: l.theoretical_cents })),
+      // What each account held on the day, as observed; the book balance stands above.
+      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: openingOf(l.account_id), current: l.actual_cents ?? null })),
       note: "",
     };
   }
@@ -10483,11 +10484,12 @@ document.addEventListener("input", (e) => {
       !!option.value && !option.text.toLocaleLowerCase("de").includes(query);
   // A search that leaves a single entry chooses it.
   const left = [...select.options].filter((option) => option.value && !option.hidden);
-  if (query && left.length === 1 && select.value !== left[0].value) {
+  if (query && left.length === 1) {
+    const changed = select.value !== left[0].value;
     select.value = left[0].value;
-    // Chosen by the user, as a pick from the list would be.
+    // Chosen by the user, as a pick from the list would be, even the one shown already.
     select.dispatchEvent(new Event("input", { bubbles: true }));
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    if (changed) select.dispatchEvent(new Event("change", { bubbles: true }));
   }
 });
 document.addEventListener("change", (e) => {
@@ -10586,6 +10588,10 @@ document.addEventListener("change", (e) => {
       if (previous.dataset.billContact && !current.elements.namedItem("Contact")) current.dataset.billContact = previous.dataset.billContact;
       if (previous.dataset.billFilled) current.dataset.billFilled = previous.dataset.billFilled;
     }
+    // What a receivable filled in stays its own only while the field still holds it.
+    if (previous.dataset.claimFilled)
+      current.dataset.claimFilled = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(previous.dataset.claimFilled)).map(([name, value]) =>
+        [name, value !== null && current.elements.namedItem(name)?.value === value ? value : null])));
     bindLineEditor(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());
