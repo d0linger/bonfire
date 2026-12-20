@@ -1,0 +1,258 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// eventHandover hands an event's counted takings over to the general cashbook
+// of its fiscal year: the cash goes into the cashbook as one receipt, which
+// counts once, in the event's result, through its allocation to the count.
+// Receipt names a receipt already in the cashbook, such as one entered by hand;
+// without it a new receipt is booked from Label, Date and Account. Observe
+// records the event's observed balance after the handover in the same step, a
+// new one under ActualLabel. Both labels come in the interface language.
+type eventHandover struct {
+	Event, Wallet, Request, Reason string
+	Counted, PostRevision          int64
+	Receipt                        string
+	SourceRevision, Revision       int64
+	Label, Date, Account           string
+	Observe                        bool
+	ActualTarget, ActualLabel      string
+	ActualRevision, Actual         int64
+}
+
+func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
+	if _, role, err := a.auth(ctx, r); err != nil {
+		return nil, err
+	} else if !keepsBooks(role) {
+		return nil, problem{403, "Write access is required."}
+	}
+	var q eventHandover
+	if err := read(r, &q); err != nil {
+		return nil, err
+	}
+	q.Reason, q.Label, q.ActualLabel = strings.TrimSpace(q.Reason), strings.TrimSpace(q.Label), strings.TrimSpace(q.ActualLabel)
+	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
+		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 ||
+		len(q.Reason) < 3 || len(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || len(q.Label) > 200 || !date(q.Date))) ||
+		(q.Observe && (q.Actual < 0 || q.ActualRevision < 0 || (q.ActualTarget != "" && !key.MatchString(q.ActualTarget)) ||
+			(q.ActualTarget == "" && (q.ActualLabel == "" || len(q.ActualLabel) > 200)))) {
+		return nil, fail("Check the handover: the receipt, its date and a reason are needed.")
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if err = requireSession(ctx, tx, r, false); err != nil {
+		return nil, err
+	}
+	// The same lock as an allocation: counts, receipt and allocations are read in one snapshot.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
+		return nil, err
+	}
+	d, err := lockOnlineEvent(ctx, tx, r, q.Event)
+	if err != nil {
+		return nil, err
+	}
+	if !keepsBooks(d.Role) {
+		return nil, problem{403, "Write access is required."}
+	}
+	var source string
+	if err = tx.QueryRow(ctx, `SELECT g.id::text FROM events e JOIN events g ON g.general_ledger AND g.fiscal_year=e.fiscal_year WHERE e.id=$1 AND NOT e.general_ledger`, q.Event).Scan(&source); errors.Is(err, pgx.ErrNoRows) {
+		return nil, fail("Select an event in a fiscal year.")
+	} else if err != nil {
+		return nil, err
+	}
+	ledger, err := lockOnlineEvent(ctx, tx, r, source)
+	if err != nil {
+		return nil, err
+	}
+	if !keepsBooks(ledger.Role) {
+		return nil, problem{403, "Write access to the general cashbook is required."}
+	}
+	encoded, err := json.Marshal(q)
+	if err != nil {
+		return nil, err
+	}
+	digest := hash(string(encoded))
+	if done, err := replayedAllocation(ctx, tx, q.Request, d.ID, digest); err != nil || done {
+		if err == nil {
+			err = tx.Commit(ctx)
+		}
+		return true, err
+	}
+	if d.Closed || ledger.Closed {
+		return nil, problem{409, "Reopen the affected workspace before changing an allocation."}
+	}
+	if q.Observe && d.Accounts {
+		return nil, fail("With account assignment, record the observed balance of each account on the closing page.")
+	}
+	// What the count leaves after the other receipts allocated to it.
+	rows, err := tx.Query(ctx, `SELECT id,kind,device::text,revision,data FROM settlement_entries WHERE event=$1 AND (kind IN ('wallet','count','wallet-link') OR kind=ANY($2))`, q.Event, journalKinds)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		return nil, err
+	}
+	receipt, revision := q.Receipt, q.SourceRevision
+	var mine int64
+	if receipt != "" {
+		if err = tx.QueryRow(ctx, "SELECT coalesce(max(amount),0) FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4", source, receipt, q.Event, q.Wallet).Scan(&mine); err != nil {
+			return nil, err
+		}
+	}
+	needed := q.Counted - (linkedReceipts(entries, q.Wallet) - mine)
+	if needed <= 0 {
+		return nil, problem{409, "Nothing is left to hand over. Review the wallet settlement again."}
+	}
+	// A receipt that takes a higher amount is corrected before the allocation
+	// grows; one that takes a lower amount after the allocation shrank, as an
+	// allocation never exceeds its receipt.
+	var lower *row
+	if receipt == "" {
+		receipt = walletBatchOperationID(q.Request, "handover-receipt")
+		v := data{Label: q.Label, Date: q.Date, Amount: &needed, Method: "Bar", Account: q.Account}
+		if err = acceptOn(ctx, tx, &ledger, op{ID: walletBatchOperationID(q.Request, "handover"), Target: receipt, Kind: "income", Data: v}); err != nil {
+			return nil, err
+		}
+		revision = 1
+	} else {
+		current, err := handoverReceipt(ctx, tx, q, source, needed)
+		if err != nil {
+			return nil, err
+		}
+		revision = current.Revision
+		switch amount := *current.Data.Amount; {
+		case amount < needed:
+			if revision, err = correctReceipt(ctx, tx, &ledger, q, current, needed); err != nil {
+				return nil, err
+			}
+		case amount > needed:
+			lower = &current
+		}
+	}
+	if mine != needed {
+		link := walletReceiptChange{Event: q.Event, Wallet: q.Wallet, Receipt: receipt, Request: q.Request, Reason: q.Reason,
+			Revision: q.Revision, SourceRevision: revision, PostRevision: q.PostRevision, Amount: needed, Counted: q.Counted, CorrectPosted: true}
+		if d, err = linkWalletReceipt(ctx, tx, r, d, ledger, source, link, digest); err != nil {
+			return nil, err
+		}
+	}
+	if lower != nil {
+		if _, err = correctReceipt(ctx, tx, &ledger, q, *lower, needed); err != nil {
+			return nil, err
+		}
+	}
+	if q.Observe {
+		if err = observeAfterHandover(ctx, tx, &d, q); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range []string{d.Event, source} {
+		if err = audit(ctx, tx, id, d.User, "Übergabe ans Kassenbuch", q.Request); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]string{"Receipt": receipt}, tx.Commit(ctx)
+}
+
+// replayedAllocation tells whether this request was carried out already, with
+// the same details; other details under the same request are refused.
+func replayedAllocation(ctx context.Context, tx pgx.Tx, request, actor string, digest []byte) (bool, error) {
+	var saved []byte
+	var owner string
+	err := tx.QueryRow(ctx, "SELECT digest,actor::text FROM wallet_receipt_revisions WHERE request=$1", request).Scan(&saved, &owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if owner != actor || !bytes.Equal(saved, digest) {
+		return false, problem{409, "This allocation request already has different details."}
+	}
+	return true, nil
+}
+
+// acceptOn records one operation in a workspace for the online actor and
+// moves its sequence on.
+func acceptOn(ctx context.Context, tx pgx.Tx, d *device, o op) error {
+	if err := accept(ctx, tx, d, o); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", d.Last, d.ID)
+	return err
+}
+
+// handoverReceipt reads the cashbook receipt the handover uses, as the dialog
+// showed it. One that has to take another amount must count for this count
+// alone.
+func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source string, needed int64) (row, error) {
+	var current row
+	err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2 AND kind='income'", source, q.Receipt).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (current.Revision != q.SourceRevision || current.Data.Amount == nil) {
+		return current, problem{409, "The selected receipt changed. Review it again."}
+	}
+	if err != nil || *current.Data.Amount == needed {
+		return current, err
+	}
+	var shared bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND amount>0 AND NOT (event=$3 AND wallet=$4))", source, q.Receipt, q.Event, q.Wallet).Scan(&shared); err != nil {
+		return current, err
+	}
+	if shared {
+		return current, problem{409, "This receipt also counts for another event. Choose a receipt of this event alone."}
+	}
+	return current, nil
+}
+
+// correctReceipt sets the receipt to the amount handed over, as a correction
+// with the reason given, and returns its new revision.
+func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHandover, current row, needed int64) (int64, error) {
+	v := current.Data
+	v.Amount = &needed
+	v.Note = q.Reason
+	v.BalanceOrder, v.PostingOrder = 0, 0
+	if err := acceptOn(ctx, tx, ledger, op{ID: walletBatchOperationID(q.Request, "handover-receipt-amount"), Target: current.ID, Kind: "income", Base: current.Revision, Data: v}); err != nil {
+		return 0, err
+	}
+	return current.Revision + 1, nil
+}
+
+// observeAfterHandover records what is left in the event once its cash went to
+// the cashbook: its observed balance, corrected or new.
+func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover) error {
+	target, base := q.ActualTarget, q.ActualRevision
+	v := data{Label: q.ActualLabel, Note: q.Reason}
+	if target == "" {
+		target = walletBatchOperationID(q.Request, "handover-actual")
+		if err := tx.QueryRow(ctx, "SELECT ends::text FROM events WHERE id=$1", d.Event).Scan(&v.Date); err != nil {
+			return err
+		}
+	} else {
+		var current row
+		err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2 AND kind='actual'", d.Event, target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Revision != base {
+			return problem{409, "The observed balance changed. Review it again."}
+		}
+		if err != nil {
+			return err
+		}
+		v = current.Data
+		v.Note = q.Reason
+		v.BalanceOrder, v.PostingOrder = 0, 0
+	}
+	v.Amount = &q.Actual
+	return acceptOn(ctx, tx, d, op{ID: walletBatchOperationID(q.Request, "handover-observed"), Target: target, Kind: "actual", Base: base, Data: v})
+}
