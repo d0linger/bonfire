@@ -390,15 +390,13 @@ function keepDraft() {
   if (!uncertain && !recordChanged()) return dropDraft();
   storeDraft(recordDraft(form, uncertain));
 }
-// A contact or amount changed by hand is the user's, even when it reads as a
-// receivable filled it in; registered first, so the draft keeps that too.
+// A payment's contact or amount changed by hand, cleared included, is the
+// user's: no receivable chosen afterwards replaces it. Registered first, so
+// the draft keeps that too.
 entryDialog.addEventListener("input", (e) => {
   const form = e.target.form, name = e.target.name;
-  if (!form?.dataset.claimFilled || !["Contact", "amount"].includes(name)) return;
-  const filled = JSON.parse(form.dataset.claimFilled);
-  if (!(name in filled)) return;
-  delete filled[name];
-  form.dataset.claimFilled = JSON.stringify(filled);
+  if (form?.id !== "record" || kind !== "payment" || edit || !["Contact", "amount"].includes(name)) return;
+  form.dataset.claimFilled = JSON.stringify({ ...JSON.parse(form.dataset.claimFilled || "{}"), [name]: null });
 });
 entryDialog.addEventListener("input", keepDraft);
 // A shared receipt waits while another entry is open, such as a resumed
@@ -10292,10 +10290,11 @@ function fillFromClaim(form) {
   const f = form.elements, list = rows();
   const claim = list.find((r) => r.ID === f.Reference.value && r.Kind === "sponsorship");
   // A field the previously chosen receivable filled takes the new one's
-  // value, empty when it has none; one the user typed stays.
-  const filled = JSON.parse(form.dataset.claimFilled || "{}"), now = {};
+  // value, empty when it has none; one the user typed or cleared (null) stays.
+  const filled = JSON.parse(form.dataset.claimFilled || "{}");
+  const now = Object.fromEntries(Object.entries(filled).filter(([, v]) => v === null));
   const set = (input, value) => {
-    if (!input || (input.value && input.value !== filled[input.name])) return;
+    if (!input || filled[input.name] === null || (input.value && input.value !== filled[input.name])) return;
     input.value = value;
     if (value) now[input.name] = value;
   };
@@ -10483,6 +10482,8 @@ document.addEventListener("input", (e) => {
   const left = [...select.options].filter((option) => option.value && !option.hidden);
   if (query && left.length === 1 && select.value !== left[0].value) {
     select.value = left[0].value;
+    // Chosen by the user, as a pick from the list would be.
+    select.dispatchEvent(new Event("input", { bubbles: true }));
     select.dispatchEvent(new Event("change", { bubbles: true }));
   }
 });
