@@ -2068,7 +2068,7 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
     openings: documented.map((b) => ({ label: b.Name, amount: money(b.Opening) })),
     closings: yearEnd ? documented.map((b) => ({ label: b.Name, amount: money(b.Actual) })) : [],
     // A balance stated for the audit counts; at the year's end the recorded one.
-    accounts: documented.map((b) => ({ label: b.Name, opening: b.Opening, current: entered.get(b.ID) ?? (yearEnd ? b.Actual : null) })),
+    accounts: documented.map((b) => ({ label: b.Name, opening: b.Opening, current: entered.get(b.ID) ?? (asOf === s.event.Ends ? b.Actual ?? null : null) })),
     note: documented.length && !yearEnd
       ? "The cashbook is kept without account assignment: the balance per account is stated at the end of the fiscal year."
       : "",
@@ -3102,7 +3102,7 @@ function formFields(k, countPhase = "") {
     f +=
       field("field_saleQuantity", "Advance tickets sold", "number", true) +
       field("unitSale", "Unit price in EUR", "text", true) +
-      label("Amount (tickets × unit price)", '<input name="amount" inputmode="decimal" readonly tabindex="-1" placeholder="0,00">');
+      label("Amount (tickets × unit price)", '<input name="amount" inputmode="decimal" readonly tabindex="-1" data-computed="sale" placeholder="0,00">');
     extra += field("field_paymentEvidence", "Proof of payment / receipt number");
   } else if (k === "presale")
     f +=
@@ -9775,7 +9775,11 @@ async function submit(f) {
     // none when it has none: the earlier invoice's goes with it.
     const billChanged = !!vals.field_bill && vals.field_bill !== (edit?.Data.Fields?.bill || "");
     if (!("Contact" in vals) && (f.dataset.billContact || billChanged)) d.Contact = f.dataset.billContact || undefined;
-    else if (edit?.Data.Contact && !("Contact" in vals))
+    // A donor chosen as a person or no one names no contact, whatever the
+    // booking named before.
+    else if ("donorMode" in vals) {
+      /* donorMode() has set the contact */
+    } else if (edit?.Data.Contact && !("Contact" in vals))
       d.Contact = edit.Data.Contact;
     else if (!edit && !("Contact" in vals) && f.dataset.copiedContact) d.Contact = f.dataset.copiedContact;
     if (kind === "supply") {
@@ -10319,11 +10323,25 @@ function updateBookingPieces(form) {
   if (!box) return;
   box.hidden = !on;
   for (const input of box.querySelectorAll(".pieces input")) input.disabled = !on;
-  form.elements.amount.readOnly = on;
+  // An amount worked out from other fields stays so without denominations.
+  const computed = form.elements.amount.dataset.computed === "sale";
+  form.elements.amount.readOnly = on || computed;
   if (on) {
     updateCount(form);
     form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
+  } else if (computed) saleProceeds(form);
+}
+// An advance sale's proceeds: the tickets times their price, empty until both are given.
+function saleProceeds(form) {
+  const f = form.elements;
+  let value = "";
+  try {
+    const qty = Number(f.field_saleQuantity.value);
+    if (Number.isSafeInteger(qty) && qty > 0 && f.unitSale.value.trim()) value = amountInput(qty * cents(f.unitSale.value));
+  } catch {
+    value = "";
   }
+  f.amount.value = value;
 }
 // A booking's amount as typed, or as counted by denominations: then it keeps
 // them; one entered as an amount has none.
@@ -10369,7 +10387,10 @@ document.addEventListener("change", (e) => {
   if (e.target.name === "withPieces") updateBookingPieces(e.target.form);
   if (e.target.name && e.target.form?.querySelector('[data-choice-of="' + CSS.escape(e.target.name) + '"]')) updateChoices(e.target.form);
   // A payment's claim names the sponsor and what is still open on it.
-  if (e.target.name === "Reference" && e.target.form?.id === "record" && kind === "payment" && !edit) fillFromClaim(e.target.form);
+  if (e.target.name === "Reference" && e.target.form?.id === "record" && kind === "payment" && !edit) {
+    fillFromClaim(e.target.form);
+    keepDraft();
+  }
   if (e.target.name === "sourceWallet") updateChangeSource(e.target.form);
   if (e.target.form?.elements.field_countMode && e.target.matches('[name="Wallet"],[name="field_countMode"],[name="field_countScope"]'))
     updateCountOptions(e.target.form);
@@ -10410,16 +10431,11 @@ document.addEventListener("input", (e) => {
     draftTimer = setTimeout(() => keepTemplateDraft(form), 400);
   }
   // An advance sale's proceeds follow its tickets and price as they are typed.
-  if (["field_saleQuantity", "unitSale"].includes(e.target.name) && e.target.form?.elements.amount?.readOnly) {
-    const f = e.target.form.elements;
-    let value = "";
-    try {
-      const qty = Number(f.field_saleQuantity.value);
-      if (Number.isSafeInteger(qty) && qty > 0 && f.unitSale.value.trim()) value = amountInput(qty * cents(f.unitSale.value));
-    } catch {
-      value = "";
-    }
-    f.amount.value = value;
+  const sale = e.target.form?.elements.amount;
+  if (["field_saleQuantity", "unitSale"].includes(e.target.name) && sale?.dataset.computed === "sale" && !e.target.form.elements.withPieces?.checked) {
+    saleProceeds(e.target.form);
+    // The draft keeps the proceeds as shown.
+    keepDraft();
     return;
   }
   if (!e.target.matches("[data-contact-filter]")) return;
