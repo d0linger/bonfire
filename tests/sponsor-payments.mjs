@@ -89,6 +89,8 @@ try {
   const kind = page.locator("dialog[open] select[name=type]");
   if ((await kind.inputValue()) !== "sponsorship") await kind.selectOption("sponsorship");
   await record.locator("[name=field_settlement]").waitFor();
+  // The description is optional and waits under More details.
+  await record.locator("details.record-extra > summary").click();
   await record.locator("[name=Label]").fill("Cash banner " + tag);
   await record.locator("[name=amount]").fill("120,00");
   await record.locator("[name=Date]").fill(Y + "-06-01");
@@ -146,6 +148,24 @@ try {
   const editor = page.locator("dialog[open] #record");
   await editor.waitFor();
   assert.deepEqual(await editor.locator("[name=field_settlement] option").evaluateAll((o) => o.map((x) => x.value)), ["", "transfer"]);
+
+  // An open event deletes a receivable entered by mistake from its details,
+  // with a reason; one a payment refers to offers no deletion.
+  await page.keyboard.press("Escape");
+  await editor.waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: "Payments and costs" }).click();
+  const details = page.locator("dialog[open]");
+  await page.locator('[data-booking-detail="' + earlier.Target + '"]').first().click();
+  await details.getByRole("heading", { name: "Booking details" }).waitFor();
+  assert.equal(await details.locator("#booking-delete").count(), 0, "A receivable with a payment offers deletion.");
+  assert.equal(await details.locator("#booking-move").count(), 0, "An event offers to move a booking.");
+  await details.getByRole("button", { name: "Close" }).first().click();
+  await page.locator('[data-booking-detail="' + withdrawn.Target + '"]').first().click();
+  await details.locator("details.booking-manage summary").click();
+  await details.locator("#booking-delete [name=reason]").fill("Test claim " + tag);
+  await details.locator("#booking-delete").getByRole("button", { name: "Delete booking" }).click();
+  await page.getByText("The booking was deleted.").waitFor();
+  assert.ok(!(await entries()).some((r) => r.ID === withdrawn.Target), "The withdrawn receivable is still there.");
   await desk.context.close();
 
   // On a phone the list and its action fit the screen.
@@ -158,7 +178,7 @@ try {
   await phone.context.close();
 
   assert.deepEqual(errors, []);
-  console.log("PASS sponsorship settlement: cash recorded with its payment in one save, expected transfers listed due first and confirmed as a prefilled transfer, invoice document follows the claim, list on a phone");
+  console.log("PASS sponsorship settlement: cash recorded with its payment in one save, expected transfers listed due first and confirmed as a prefilled transfer, invoice document follows the claim, a mistaken receivable deleted from the event, list on a phone");
 } finally {
   await browser.close();
 }

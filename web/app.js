@@ -373,6 +373,7 @@ function recordDraft(form, withAttempt) {
     // The chosen invoice's supplier, which a form without a contact field
     // carries unseen, and the values it filled in, which another invoice replaces.
     billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
+    claimFilled: form.dataset.claimFilled || "",
     // The shared receipt the document holds, which comes back with it.
     sharedReceipt: entryDialog.dataset.sharedReceipt || "",
     walletAction: entryTrigger?.dataset.walletAction,
@@ -389,6 +390,14 @@ function keepDraft() {
   if (!uncertain && !recordChanged()) return dropDraft();
   storeDraft(recordDraft(form, uncertain));
 }
+// A payment's contact or amount changed by hand, cleared included, is the
+// user's: no receivable chosen afterwards replaces it. Registered first, so
+// the draft keeps that too.
+entryDialog.addEventListener("input", (e) => {
+  const form = e.target.form, name = e.target.name;
+  if (form?.id !== "record" || kind !== "payment" || edit || !["Contact", "amount"].includes(name)) return;
+  form.dataset.claimFilled = JSON.stringify({ ...JSON.parse(form.dataset.claimFilled || "{}"), [name]: null });
+});
 entryDialog.addEventListener("input", keepDraft);
 // A shared receipt waits while another entry is open, such as a resumed
 // draft, and is taken once that closes.
@@ -1227,20 +1236,21 @@ function choices(kinds, name) {
 function refs(name, title, kinds, alwaysSearch = false, required = false) {
   const options = choices(kinds, name);
   const dropdown = select(name, title, options, undefined, required);
+  // The search sits in the field it narrows: one field, the list labelled by
+  // its caption and the search box by its own name. It follows the list in
+  // the markup, so the caption stays the list's, and is shown above it.
+  const searching = (caption, filter) =>
+    dropdown.replace(/<\/label>$/, '<input type="search" class="picker-search" aria-label="' + esc(caption) +
+      '" placeholder="' + esc(caption) + '" data-contact-filter' + filter + ' autocomplete="off"></label>').replace("<label>", '<label class="picker">');
   // A long list of claims gets the same search as the contacts.
   if (name === "Reference" && kinds.includes("sponsorship") && options.length > 8)
-    return label("Search receivables", '<input type="search" data-contact-filter="Reference" autocomplete="off">') + dropdown;
+    return searching("Search receivables", '="Reference"');
   if (
     name !== "Contact" ||
     (!alwaysSearch && !rows().some((r) => r.Kind === "contact"))
   )
     return dropdown;
-  return (
-    label(
-      "Search contacts",
-      '<input type="search" data-contact-filter autocomplete="off">',
-    ) + dropdown
-  );
+  return searching("Search contacts", "");
 }
 // The search term travels with the filter form; only the journal's own filters count here.
 const noEntries = () =>
@@ -1965,7 +1975,7 @@ async function openAssemblyReport(trigger) {
       : "") +
     (figures[0].accounts.length
       ? "<h3>Balances per account</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Account</th><th scope=\"col\" class=\"num\">Opening balance</th><th scope=\"col\" class=\"num\">Closing balance</th></tr></thead><tbody>" +
-        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + own(b.Name) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
+        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + balanceName(b) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
         "</tbody></table></div>"
       : "") +
     '<div class="actions"><button type="button" data-print-report>Print</button>' + button("cancel", "Close", true) + "</div></div>";
@@ -1973,25 +1983,40 @@ async function openAssemblyReport(trigger) {
   entryDialog.classList.add("wide-dialog", "print-report");
   entryDialog.querySelector("[data-print-report]").addEventListener("click", () => window.print());
 }
+// A balance is named by its workspace and account; the general cashbook's
+// name is the application's and is shown in the interface language.
+function balanceName(b) {
+  const general = "General cashbook";
+  if (b.Space !== general || !b.Name.startsWith(general + " · ")) return own(b.Name);
+  return "<span>" + general + "</span> · " + own(b.Name.slice(general.length + 3));
+}
 // The report's button sits outside the main click handler's list.
 article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-assembly-report]");
   if (b) action(() => openAssemblyReport(b));
   const report = event.target.closest?.("[data-cash-report]");
-  if (report) openCashReport(report, report.dataset.cashReport === "audit");
+  if (report) action(() => openCashReport(report, report.dataset.cashReport === "audit"));
 });
 // The status report and the cash audit report of the general cashbook, up
 // to a chosen day of the fiscal year.
-function openCashReport(trigger, audit) {
+async function openCashReport(trigger, audit) {
   const org = rows().find((r) => r.Kind === "organization")?.Data || {};
   // Today, or the year's last day when today lies outside it.
   const now = today(), day = now >= (s.event.Starts || "") && now <= (s.event.Ends || now) ? now : s.event.Ends || now;
+  // Kept as a total, the cashbook does not know each account's balance on the
+  // day: the audit states it as read from the statement or counted.
+  const documented = audit && !s.event.Accounts ? await documentedAccounts() : [];
   openEditor(trigger, audit ? "Report for the cash audit" : "Status report",
     form("cash-report",
       field("asOf", "Bookings up to", "date", true, day) +
       (audit
         ? field("auditorA", "First cash auditor") + field("auditorB", "Second cash auditor") +
-          field("place", "Place of the audit", "text", false, org.Fields?.place || "")
+          field("place", "Place of the audit", "text", false, org.Fields?.place || "") +
+          (documented.length
+            ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
+              documented.map((b) => label("Balance · " + verbatim(b.Name), '<input name="balance-' + esc(b.ID) + '" inputmode="decimal" placeholder="0,00">')).join("") +
+              "</div></fieldset>"
+            : "")
         : ""),
       "Download PDF", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
@@ -2002,6 +2027,7 @@ function openCashReport(trigger, audit) {
     event.stopPropagation();
     action(async () => {
       const values = Object.fromEntries(new FormData(f));
+      values.balances = new Map(documented.filter((b) => String(values["balance-" + b.ID] || "").trim()).map((b) => [b.ID, cents(values["balance-" + b.ID])]));
       if (!values.asOf || (s.event.Starts && values.asOf < s.event.Starts) || (s.event.Ends && values.asOf > s.event.Ends))
         throw Error("Choose a day of the fiscal year.");
       const blob = await cashReportFile(values, audit, org);
@@ -2014,7 +2040,12 @@ function openCashReport(trigger, audit) {
 // their returns too, so the totals lead from the opening to the book balance.
 const reportIn = new Set(["income", "donation", "payment", "presale", "card", "deposit"]);
 const reportOut = new Set(["expense", "fee", "reimbursement", "refund", "deposit-return"]);
-async function reportBalances(all, asOf, money) {
+// The accounts whose balances the fiscal year documents for this cashbook.
+async function documentedAccounts() {
+  if (!fiscalYear()) return [];
+  return (await api("year-balances?year=" + encodeURIComponent(s.event.Year))).filter((b) => b.Documented && b.Workspaces?.includes(s.event.ID));
+}
+async function reportBalances(all, asOf, money, entered = new Map()) {
   // What the report's day knows: an opening balance of a later period is not yet.
   const until = all.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= asOf));
   const { start } = openingState(s.event, until);
@@ -2023,22 +2054,31 @@ async function reportBalances(all, asOf, money) {
     const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
     const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
     const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
+    const opened = until.filter((r) => r.Kind === "opening");
+    const openingOf = (id) => {
+      const own = opened.filter((r) => (r.Data.Account || "") === (id || ""));
+      return own.length ? own.reduce((n, r) => n + r.Data.Amount, 0) : null;
+    };
     return {
       start,
-      openings: until.filter((r) => r.Kind === "opening").map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
+      openings: opened.map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
       closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(l.theoretical_cents) })),
+      // What each account held on the day, as observed; the book balance stands above.
+      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: openingOf(l.account_id), current: l.actual_cents ?? null })),
       note: "",
     };
   }
   // Kept as a total: the documented accounts state how the money is held,
   // at the start of the year and, once recorded, at its end.
-  const documented = fiscalYear() ? (await api("year-balances?year=" + encodeURIComponent(s.event.Year))).filter((b) => b.Documented && b.Workspaces?.includes(s.event.ID)) : [];
+  const documented = await documentedAccounts();
   const yearEnd = asOf === s.event.Ends && documented.every((b) => b.Actual != null);
   const opened = documented.length && documented.every((b) => b.Opening != null) ? documented.reduce((n, b) => n + b.Opening, 0) : null;
   return {
     start: start ?? opened,
     openings: documented.map((b) => ({ label: b.Name, amount: money(b.Opening) })),
     closings: yearEnd ? documented.map((b) => ({ label: b.Name, amount: money(b.Actual) })) : [],
+    // A balance stated for the audit counts; at the year's end the recorded one.
+    accounts: documented.map((b) => ({ label: b.Name, opening: b.Opening, current: entered.get(b.ID) ?? (asOf === s.event.Ends ? b.Actual ?? null : null) })),
     note: documented.length && !yearEnd
       ? "The cashbook is kept without account assignment: the balance per account is stated at the end of the fiscal year."
       : "",
@@ -2046,16 +2086,19 @@ async function reportBalances(all, asOf, money) {
 }
 async function cashReportFile(values, audit, org) {
   const language = interfaceLanguage(), t = (text) => translatedIn(language, text);
-  const all = rows(), numberOf = journalNumberOf(all), byID = new Map(all.map((r) => [r.ID, r]));
+  const all = rows(), numberOf = journalNumberOf(all);
   const money = (v) => (v == null ? "—" : eur(v));
   const booked = all.filter((r) => !r.Data.Retired && r.Data.Date && r.Data.Date <= values.asOf && r.Data.Amount != null &&
     (reportIn.has(r.Kind) || reportOut.has(r.Kind)))
     .sort((a, b) => (numberOf.get(a.ID) || 0) - (numberOf.get(b.ID) || 0));
   const income = booked.filter((r) => reportIn.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
   const spent = booked.filter((r) => reportOut.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
-  const { start, openings, closings, note } = await reportBalances(all, values.asOf, money);
+  const { start, openings, closings, accounts, note } = await reportBalances(all, values.asOf, money, values.balances);
   const end = start == null ? null : start + income - spent;
-  const contact = (r) => byID.get(r.Data.Contact)?.Data.Label || r.Data.Fields?.payer || r.Data.Fields?.issuer || "";
+  // The audit ends with every account, its opening balance and its balance on
+  // the day, as the annual report lists them, and what they differ from the book.
+  const sum = (key) => (accounts.length && accounts.every((a) => a[key] != null) ? accounts.reduce((n, a) => n + a[key], 0) : null);
+  const held = sum("current");
   const { cashReport } = await import("./export.js");
   const year = years.find((y) => y.ID === s.event.Year)?.Name || namedText(s.event);
   return cashReport({
@@ -2069,7 +2112,6 @@ async function cashReportFile(values, audit, org) {
     lines: booked.map((r) => ({
       number: numberOf.get(r.ID) || "",
       date: r.Data.Date,
-      party: contact(r),
       text: [r.Data.Label, r.Data.Category].filter(Boolean).join(" · "),
       out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
       in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
@@ -2079,7 +2121,18 @@ async function cashReportFile(values, audit, org) {
     closingHeading: t("Balance on") + " " + documentDate(values.asOf, language),
     closings,
     closing: { label: t("Book balance"), amount: money(end) },
-    note: note && t(note),
+    accounts: audit && accounts.length
+      ? {
+          heading: t("Balances per account"),
+          current: t("Balance on") + " " + documentDate(values.asOf, language),
+          rows: accounts.map((a) => ({ label: a.label, opening: money(a.opening), current: money(a.current) })),
+          total: { opening: money(sum("opening")), current: money(held) },
+          book: money(end),
+          difference: held != null && end != null && held !== end ? eur(held - end) : "",
+        }
+      : null,
+    // Balances stated for the audit leave nothing to explain.
+    note: note && !(audit && held != null) ? t(note) : "",
     audit: audit ? { names: [values.auditorA || "", values.auditorB || ""], place: values.place || "", date: today() } : null,
   }, { language });
 }
@@ -2142,6 +2195,7 @@ function budgetPanel(plan, actual) {
   };
   return '<section id="budget"><h2>Plan and actual</h2>' + side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true) + edit + "</section>";
 }
+const budgetHead = '<div class="budget-line budget-head" aria-hidden="true"><span>Category</span><span>Planned amount in EUR</span></div>';
 // The plan's editor: one line per category on each side, with room for new
 // ones, optionally filled with last year's actual figures.
 function openBudgetEditor(trigger) {
@@ -2161,7 +2215,8 @@ function openBudgetEditor(trigger) {
   openEditor(
     trigger,
     "Plan for " + verbatim(fiscalYear()?.Name || ""),
-    '<form id="budget-plan"><h3>Income</h3>' + lines("Income", "income") + "<h3>Expenses</h3>" + lines("Expenses", "expenses") +
+    // Each side names its columns once; the lines below carry only the values.
+    '<form id="budget-plan"><h3>Income</h3>' + budgetHead + lines("Income", "income") + "<h3>Expenses</h3>" + budgetHead + lines("Expenses", "expenses") +
       '<div class="actions"><button type="submit">Save plan</button><button type="button" class="secondary" data-budget-fill>Fill in last year\'s actual figures</button>' + button("cancel", "Cancel", true) + "</div></form>",
   );
   const f = entryDialog.querySelector("#budget-plan");
@@ -2833,9 +2888,21 @@ function formFields(k, countPhase = "") {
     "deposit",
     "deposit-return",
   ].includes(k);
+  // A donation asks who gave: a person by name and date of birth, a contact
+  // chosen, or no one. Its description is optional and says "Donation" unless
+  // written otherwise. A device that records while offline keeps the old form.
+  const donorChoice = k === "donation" && !offlineEnabled;
+  // These say what they are by their type, contact or claim: the description
+  // is optional, waits under More details and is filled in when left empty.
+  const quickLabel = quickLabelKinds.has(k) && !offlineEnabled;
+  // A contact is a person or a company or club: a new person is named by
+  // first and last name, which make up the name shown.
+  const contactChoice = k === "contact" && !offlineEnabled;
+  const contactMode = edit ? (edit.Data.Fields?.given || edit.Data.Fields?.family ? "person" : "company") : "person";
   let extra = "";
+  let donorPicker = "";
   let f =
-    field(
+    (quickLabel || contactChoice ? "" : field(
       "Label",
       k === "expense"
         ? "What was it for?"
@@ -2860,9 +2927,11 @@ function formFields(k, countPhase = "") {
               }[countPhase] || ""
             : "",
       ),
-    ) +
+    )) +
     recordDateField(k, countPhase);
-  if (monetary.has(k) && k !== "supply")
+  // A payment names the claim it pays first: the claim fills in the rest.
+  if (k === "payment" && quickLabel) f += refs("Reference", "For which receivable?", ["sponsorship"]);
+  if (monetary.has(k) && k !== "supply" && !(k === "presale" && quickLabel))
     f += label(
       "Amount in EUR",
       '<input name="amount" inputmode="decimal" required placeholder="0,00">',
@@ -2966,7 +3035,9 @@ function formFields(k, countPhase = "") {
   ) {
     const contact = refs(
       "Contact",
-      k === "donation"
+      donorChoice
+        ? "Donor from the contact directory"
+        : k === "donation"
         ? "Donor from the contact directory (for thank-you letters)"
         : eventBooking
           ? "Sponsor from the contact directory"
@@ -2974,7 +3045,8 @@ function formFields(k, countPhase = "") {
       ["contact"],
       eventBooking,
     );
-    if (simpleBooking && k !== "donation") extra += contact;
+    if (donorChoice) donorPicker = contact;
+    else if (simpleBooking && k !== "donation") extra += contact;
     else f += contact;
   } else if (eventBooking && edit?.Data.Contact) {
     const contact = rows().find(
@@ -3002,7 +3074,25 @@ function formFields(k, countPhase = "") {
       // For donation data sent to the tax office.
       field("field_vkz", "Administrative code for the register lookup (VKZ, optional)") +
       field("field_taxNumber", "Tax number for FinanzOnline (9 digits, optional)");
-  if (k === "contact")
+  if (contactChoice) {
+    const shown = (m) => (m === contactMode ? "" : " hidden");
+    // A contact being corrected keeps its name in view, as it was written.
+    const name = field("Label", edit ? "Name as shown" : "Name of the company or club", "text", true);
+    f +=
+      '<fieldset class="donor-choice contact-choice"><legend>Contact is</legend><div class="segmented">' +
+      [["person", "Person"], ["company", "Company / club"]]
+        .map(([value, title]) => '<label><input type="radio" name="contactType" value="' + value + '"' + (value === contactMode ? " checked" : "") + "> " + title + "</label>")
+        .join("") +
+      '</div><div class="donor-person" data-choice-of="contactType" data-choice="person"' + shown("person") + ">" +
+      field("field_given", "First name") +
+      field("field_family", "Last name") +
+      (s.donorAccess ? field("field_birth", "Date of birth for donation reporting", "date") : "") +
+      '</div><div class="donor-contact" data-choice-of="contactType" data-choice="company"' + shown("company") + ">" +
+      (edit ? "" : name) + "</div></fieldset>" + (edit ? name : "");
+    extra +=
+      field("field_salutation", "Letter salutation (optional)") +
+      field("field_distinct", "Distinguishing detail for contacts with the same name (optional)");
+  } else if (k === "contact")
     f +=
       field("field_salutation", "Letter salutation (optional)") +
       field("field_given", "First name") +
@@ -3017,7 +3107,14 @@ function formFields(k, countPhase = "") {
         knownProviders().map((v) => option(v, v, true)).join("") +
         "</datalist>",
     );
-  if (k === "presale")
+  if (k === "presale" && quickLabel) {
+    // The proceeds are the tickets times their price, worked out as typed.
+    f +=
+      field("field_saleQuantity", "Advance tickets sold", "number", true) +
+      field("unitSale", "Unit price in EUR", "text", true) +
+      label("Amount (tickets × unit price)", '<input name="amount" inputmode="decimal" readonly tabindex="-1" data-computed="sale" placeholder="0,00">');
+    extra += field("field_paymentEvidence", "Proof of payment / receipt number");
+  } else if (k === "presale")
     f +=
       field("field_saleQuantity", "Advance tickets sold", "number", true) +
       field("unitSale", "Unit price in EUR", "text", true) +
@@ -3048,12 +3145,43 @@ function formFields(k, countPhase = "") {
         "donation",
         "presale",
       ]);
-  if (k === "contact")
+  if (k === "contact" && !contactChoice)
     f += field(
       "field_distinct",
       "Distinguishing detail for contacts with the same name (optional)",
     );
-  if (k === "sponsorship")
+  if (k === "sponsorship" && quickLabel) {
+    // What decides the claim stays in view: type, payment and due date. The
+    // line items open on request, the rest waits under More details.
+    const lines = label(
+      "Invoice line items (optional, one per line: quantity | description | unit price)",
+      '<textarea name="positions"></textarea>',
+    );
+    f +=
+      select("field_claimType", "Receivable type", [
+        ["sponsor", "Sponsoring"],
+        ["invoice", "Outgoing invoice"],
+      ]) +
+      settlementFields() +
+      field("field_due", "Due date", "date") +
+      '<details class="line-items"' + (edit?.Data.Lines?.length ? " open" : "") + "><summary>Invoice line items</summary>" + lines + "</details>";
+    extra +=
+      select(
+        "field_pledge",
+        "Pledge",
+        ["Offen", "Zugesagt", "Zurückgezogen"].map((v) => [v, financialLabel(v)]),
+      ) +
+      (s.event.General
+        ? label(
+            "Event named on the document (optional)",
+            '<input name="field_event" list="claim-events" maxlength="200"><datalist id="claim-events">' +
+              events.filter((e) => !e.General).map((e) => option(e.Name, e.Name, true)).join("") +
+              "</datalist>",
+          )
+        : "") +
+      field("field_service", "Service period") +
+      field("field_paymentRef", "Bank transfer reference");
+  } else if (k === "sponsorship")
     f +=
       select("field_claimType", "Receivable type", [
         ["sponsor", "Sponsoring"],
@@ -3105,8 +3233,9 @@ function formFields(k, countPhase = "") {
       field("field_street", "Street and house number") +
       field("field_zip", "Postal code") +
       field("field_town", "Town or city") +
-      field("Category", "Person / company") +
+      (contactChoice ? "" : field("Category", "Person / company")) +
       field("field_email", "Email address (optional)", "email");
+    if (contactChoice) extra += field("Category", "Group (optional)");
   }
   if (monetary.has(k) && !["price", "cashback", "skim", "return", "bill"].includes(k)) {
     const sourceLabel = walletTopUp
@@ -3124,7 +3253,7 @@ function formFields(k, countPhase = "") {
     if (s.event.Accounts)
       f += refs("Account", sourceLabel, ["account", "wallet"], false,
         walletTopUp || ["transfer", "payout", "income", "expense", "reimbursement", "fee", "card", "donation", "payment", "presale"].includes(k));
-    else if (simpleBooking) extra += field("Account", "Account / source");
+    else if (simpleBooking || quickLabel) extra += field("Account", "Account / source");
     else f += field("Account", sourceLabel, "text", walletTopUp || ["transfer", "payout"].includes(k));
   }
   if (
@@ -3185,7 +3314,7 @@ function formFields(k, countPhase = "") {
     ].includes(k)
   )
     extra += field("field_matter", "External transaction ID");
-  if (k === "payment") f += refs("Reference", "Receivable", ["sponsorship"]);
+  if (k === "payment" && !quickLabel) f += refs("Reference", "Receivable", ["sponsorship"]);
   else if (k === "reimbursement") {
     f += refs("Reference", "Individual personal advance", ["outlay"]);
     const debts = rows().filter((r) => r.Kind === "outlay");
@@ -3237,7 +3366,23 @@ function formFields(k, countPhase = "") {
             ]
           : [["Entwurf", "Draft"]],
       );
-  else if (k === "donation")
+  else if (donorChoice) {
+    const mode = edit?.Data.Status === "Anonym" ? "anonymous" : edit?.Data.Contact ? "contact" : "person";
+    const shown = (m) => (m === mode ? "" : " hidden");
+    f +=
+      '<fieldset class="donor-choice"><legend>Donor</legend><div class="segmented">' +
+      [["person", "Person"], ["contact", "From contacts"], ["anonymous", "Anonymous"]]
+        .map(([value, title]) => '<label><input type="radio" name="donorMode" value="' + value + '"' + (value === mode ? " checked" : "") + "> " + title + "</label>")
+        .join("") +
+      '</div><div class="donor-person" data-choice-of="donorMode" data-choice="person"' + shown("person") + ">" +
+      field("donorGiven", "First name") +
+      field("donorFamily", "Last name") +
+      field("donorBirth", "Date of birth", "date") +
+      '</div><div class="donor-contact" data-choice-of="donorMode" data-choice="contact"' + shown("contact") + ">" + donorPicker + "</div></fieldset>";
+    extra +=
+      field("Reference", "Collector") +
+      field("field_reporting", "Reporting period (independent of the accounting period)");
+  } else if (k === "donation")
     f +=
       // A person gives name and date of birth, as the tax office needs them;
       // a company or a known donor is chosen from the contact directory.
@@ -3295,21 +3440,17 @@ function formFields(k, countPhase = "") {
   if (edit && ownOpenBooking(edit) && journalKinds.has(edit.Kind))
     f += field("Note", "Reason for correction (optional for a booking of your own)");
   else if (edit) f += field("Note", "Reason for correction", "text", true);
-  else if (k === "contact") f += field("Note", "Note");
+  else if (k === "contact") extra += field("Note", "Note");
   else if (k !== "organization") extra += field("Note", "Note / text snippet");
   if (isImportedBooking(edit))
     f = sourceDetails(edit, rows()) +
       '<p class="booking-current">Current booking · ' + described(edit) + ' · ' +
       esc(dat(edit.Data.Date)) + ' · ' + esc(eur(edit.Data.Amount)) + ' · ' + (edit.Data.Category ? own(edit.Data.Category) : "No category") + "</p>" + f;
+  if (quickLabel) extra = field("Label", "Description (optional)") + extra;
   if (extra)
     f +=
-      '<details class="record-extra"><summary>' +
-      (simpleBooking
-        ? edit
-          ? "Allocation and receipt details"
-          : "Allocation, receipt and note"
-        : "More details") +
-      '</summary><div class="form">' +
+      // A booking being corrected whose description waits here shows it.
+      '<details class="record-extra"' + ((quickLabel || contactChoice) && edit ? " open" : "") + "><summary>More details</summary><div class=\"form\">" +
       extra +
       "</div></details>";
   return f;
@@ -3394,23 +3535,27 @@ function rememberBookingList() {
 }
 // A booking in the open cashbook can be deleted with a reason by anyone who
 // keeps the books, while nothing refers to it; the server checks the rest.
+// An open event deletes its own bookings the same way, a receivable included;
+// a settlement's booking or a correction's replacement keeps its workflow.
 function deletableBooking(row) {
+  const general = s.event.General;
   return (
-    !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) &&
-    (journalKinds.has(row.Kind) || row.Kind === "bill") && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
-    !isImportedBooking(row) && !assignmentOf(row) &&
+    !offlineEnabled && !!row && !s.closed && keepsBooks(s.role) &&
+    (journalKinds.has(row.Kind) || row.Kind === "bill" || (!general && row.Kind === "sponsorship")) &&
+    !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
+    !isImportedBooking(row) && (general ? !assignmentOf(row) : !row.ID.startsWith("settlement") && !row.Data.Fields?.previous) &&
     !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
   );
 }
 // One of one's own is corrected without a typed reason under the same limit.
 function ownOpenBooking(row) {
-  return deletableBooking(row) && row.Device === s.device;
+  return s.event.General && deletableBooking(row) && row.Device === s.device;
 }
 // The bookings a cashbook moves into an event, as the server carries them.
 const movableBookingKinds = new Set("income expense refund deposit deposit-return donation presale transfer".split(" "));
 // The open events of the cashbook's fiscal year a booking can move into.
 function moveDestinations(row) {
-  if (!deletableBooking(row) || !movableBookingKinds.has(row.Kind) || row.Data.Fields?.bill) return [];
+  if (!s.event.General || !deletableBooking(row) || !movableBookingKinds.has(row.Kind) || row.Data.Fields?.bill) return [];
   return events.filter((e) => e.Year && e.Year === s.event.Year && e.ID !== s.event.ID && !e.General && !e.Closed);
 }
 // What a moved entry has to be assigned to again in its destination.
@@ -3459,18 +3604,24 @@ function inspectBooking(trigger) {
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID)) +
-    (removable
-      ? '<section class="event-clear"><h3>Delete booking</h3><p>For a booking entered by mistake. Later bookings move up one journal number. The deletion and its reason are recorded in the audit trail.</p><form id="booking-delete">' +
-        // The prefilled reason is stored as written, so it takes the interface language.
-        field("reason", "Reason", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
-        '<div class="actions"><button class="secondary">Delete booking</button></div></form></section>'
-      : "") +
-    (destinations.length
-      ? '<section class="event-clear"><h3>Move to an event</h3><p>The booking leaves the cashbook and is booked in the event. Later bookings move up one journal number. The move and its reason are recorded in the audit trail.</p><form id="booking-move">' +
-        select("Destination", "Event", [["", "Choose an option"], ...destinations.map((e) => [e.ID, namedText(e)])]) +
-        '<div class="form move-mapping" hidden></div>' +
-        field("Reason", "Reason", "text", true) +
-        '<div class="actions"><button class="secondary" disabled>Move booking</button></div></form></section>'
+    // Deleting and moving are rare: they wait folded below the details.
+    (removable || destinations.length
+      ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
+        "<p class=\"muted\">Later bookings move up one journal number. The reason is recorded in the audit trail.</p>" +
+        (removable
+          ? '<form id="booking-delete" class="booking-manage-step">' +
+            // The prefilled reason is stored as written, so it takes the interface language.
+            field("reason", "Reason for deleting", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
+            '<div class="actions"><button class="secondary">Delete booking</button></div></form>'
+          : "") +
+        (destinations.length
+          ? '<form id="booking-move" class="booking-manage-step">' +
+            select("Destination", "Move to event", [["", "Choose an option"], ...destinations.map((e) => [e.ID, namedText(e)])]) +
+            '<div class="form move-mapping" hidden></div>' +
+            field("Reason", "Reason for moving", "text", true) +
+            '<div class="actions"><button class="secondary" disabled>Move booking</button></div></form>'
+          : "") +
+        "</details>"
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
     '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
@@ -3594,6 +3745,10 @@ function openClaimPayment(trigger) {
   if (fields.Label && !fields.Label.value) fields.Label.value = claim.Data.Label || "";
   if (fields.Contact && claim.Data.Contact) fields.Contact.value = claim.Data.Contact;
   if (fields.amount) fields.amount.value = amountInput(claim.Data.Amount - paidOn(list, claim.ID));
+  // Another receivable chosen afterwards replaces what this one filled in.
+  const filled = {};
+  for (const input of [fields.Contact, fields.amount]) if (input?.value) filled[input.name] = input.value;
+  entryDialog.querySelector("#record").dataset.claimFilled = JSON.stringify(filled);
   // A transfer is confirmed as one: the money came through the bank.
   if (trigger.dataset.transfer === "true" && fields.Method) fields.Method.value = "Überweisung";
   recordBaseline = recordValues(entryDialog.querySelector("#record"));
@@ -3806,11 +3961,12 @@ function records() {
       "periodAction",
       "Change period status",
       refs("id", "Accounting period", ["period"]) +
-        select("action", "Transaction", [
+        select("action", "Action", [
           ["period-close", "Approve period"],
           ["period-open", "Reopen period"],
         ]) +
-        field("reason", "Reason for reopening"),
+        // Only a reopening gives a reason.
+        '<div class="choice-field" data-choice-of="action" data-choice="period-open" hidden>' + field("reason", "Reason for reopening") + "</div>",
       "Confirm period status",
     );
   }
@@ -3979,7 +4135,7 @@ function organizationProfile(org) {
 const nextKinds = new Set(["income", "expense", "donation", "sponsorship", "payment", "refund", "deposit", "deposit-return"]);
 function recordForm(countPhase = "") {
   return (
-    '<form id="record"><div class="form-body"><p class="form-legend">Fields marked * are required.</p><div class="form">' +
+    '<form id="record"><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p><div class="form">' +
     formFields(kind, countPhase) +
     '</div></div><div class="actions"><button>' +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
@@ -4345,6 +4501,7 @@ function openRecord(trigger, item = null, copy = null) {
     }
   }
   bindLineEditor(record);
+  updateChoices(record);
   recordBaseline = recordValues(record);
 }
 // The card providers this workspace has used, the most recent first.
@@ -4452,6 +4609,9 @@ async function resumeRecord() {
   // Only while that invoice is still open and chosen again.
   const billKept = !!draft.values.get("field_bill") && form.elements.field_bill?.value === draft.values.get("field_bill");
   if (!compare && billKept && draft.billFilled) form.dataset.billFilled = draft.billFilled;
+  // A payment keeps track of what its receivable filled in, even when that
+  // receivable can no longer be chosen, so the next one replaces it.
+  if (!compare && draft.claimFilled) form.dataset.claimFilled = draft.claimFilled;
   if (!compare && billKept && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
   const billGone = !compare && !!draft.values.get("field_bill") && !billKept;
   // A shared receipt the document held comes back with it.
@@ -4465,6 +4625,7 @@ async function resumeRecord() {
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.withPieces) updateBookingPieces(form);
+  updateChoices(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
   recordAttempt = draft.attempt;
   // Drafts of older pages hold true for a reduced photo.
@@ -6115,10 +6276,9 @@ async function exportDocument(vals, workspace = "") {
       await reprint(old, "PDF");
       return;
     }
-    if (
-      rows().find((r) => r.ID === vals.subject)?.Device !== s.device ||
-      availableNumbers(s) === 0
-    )
+    // Online anyone who keeps the books issues it, from their own numbers; an
+    // offline device prints before it syncs, so only for its own bookings.
+    if ((offlineEnabled && rows().find((r) => r.ID === vals.subject)?.Device !== s.device) || availableNumbers(s) === 0)
       throw Error("Issuing permission or reserved numbers are missing.");
     if (!offlineEnabled) {
       const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
@@ -7371,8 +7531,8 @@ function closingControls() {
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
             ? ""
-            : label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea>') +
-              '<p class="hint">Printed in the closing report, for example what was agreed with the auditors.</p>') +
+            : // The hint sits under the note it explains.
+              label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea><small>Printed in the closing report, for example what was agreed with the auditors.</small>')) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -8701,6 +8861,9 @@ function fillRecord(f, from = edit) {
         if (f.elements["coin" + coin]) f.elements["coin" + coin].value = n;
   }
   if (f?.elements.Note) f.elements.Note.value = "";
+  // An advance sale's unit price is kept in cents among its fields.
+  const unitCents = Number(from.Data.Fields?.unitCents);
+  if (f.elements.unitSale && Number.isSafeInteger(unitCents) && unitCents > 0) f.elements.unitSale.value = amountInput(unitCents);
   // A price that settled a unit discrepancy shows how it was settled.
   if (from.Kind === "price" && ["field_unitA", "field_unitB", "field_unitReason"].some((n) => f.elements[n]?.value))
     f.querySelector("details.record-extra")?.setAttribute("open", "");
@@ -8708,6 +8871,11 @@ function fillRecord(f, from = edit) {
     f.elements.withPieces.checked = !!from.Data.Pieces;
     updateBookingPieces(f);
   } else if (f.querySelector("#count-total")) updateCount(f);
+  // A donation taken over keeps its donor: the contact it named, or none.
+  if (f.elements.donorMode) {
+    f.elements.donorMode.value = from.Data.Status === "Anonym" ? "anonymous" : f.elements.Contact?.value ? "contact" : "person";
+    updateChoices(f);
+  }
 }
 // A new sponsorship receivable as last year's was: sponsor, text, amount and
 // type. Its key is "renewal:" and its place in last year's list.
@@ -8733,10 +8901,13 @@ function fillCopy(f, source) {
 }
 // The contact a copied booking carries now: the one its contact field shows,
 // cleared too, or else the one it carries unseen; null for a form that is no copy.
+// A contact field set aside by a choice, such as a donor named as a person,
+// carries none.
 function carriedContact(f) {
   if (!f.dataset.copied) return null;
   const field = f.elements.namedItem("Contact");
-  return field ? field.value : f.dataset.copiedContact || "";
+  if (field) return field.disabled ? "" : field.value;
+  return f.dataset.copiedContact || "";
 }
 // A rebuilt form of a copy stays one, and carries its contact on: into its
 // contact field, or unseen.
@@ -9613,6 +9784,9 @@ async function submit(f) {
         "The booking destination changed. Close this form and reopen it in the intended workspace.",
       );
     const d = { ...vals };
+    if (kind === "donation" && "donorMode" in vals) donorMode(d);
+    if (quickLabelKinds.has(kind) && !offlineEnabled && !String(d.Label ?? "").trim()) d.Label = defaultLabel(kind, d);
+    if (kind === "contact" && "contactType" in d) contactName(d);
     if (kind === "cashback") d.Account = d.Wallet;
     if (kind === "contact") {
       const address = [
@@ -9627,7 +9801,11 @@ async function submit(f) {
     // none when it has none: the earlier invoice's goes with it.
     const billChanged = !!vals.field_bill && vals.field_bill !== (edit?.Data.Fields?.bill || "");
     if (!("Contact" in vals) && (f.dataset.billContact || billChanged)) d.Contact = f.dataset.billContact || undefined;
-    else if (edit?.Data.Contact && !("Contact" in vals))
+    // A donor chosen as a person or no one names no contact, whatever the
+    // booking named before.
+    else if ("donorMode" in vals) {
+      /* donorMode() has set the contact */
+    } else if (edit?.Data.Contact && !("Contact" in vals))
       d.Contact = edit.Data.Contact;
     else if (!edit && !("Contact" in vals) && f.dataset.copiedContact) d.Contact = f.dataset.copiedContact;
     if (kind === "supply") {
@@ -10112,7 +10290,68 @@ function donorContact(d) {
     fields.distinct = translatedIn(interfaceLanguage(), "Donation of {}").replace("{}", dat(d.Date || today()));
   return [["contact", { Label: label, Date: d.Date || today(), Fields: fields }, d.Contact]];
 }
+function fillFromClaim(form) {
+  const f = form.elements, list = rows();
+  const claim = list.find((r) => r.ID === f.Reference.value && r.Kind === "sponsorship");
+  // A field the previously chosen receivable filled takes the new one's
+  // value, empty when it has none; one the user typed or cleared (null) stays.
+  const filled = JSON.parse(form.dataset.claimFilled || "{}");
+  const now = Object.fromEntries(Object.entries(filled).filter(([, v]) => v === null));
+  const set = (input, value) => {
+    if (!input || filled[input.name] === null || (input.value && input.value !== filled[input.name])) return;
+    input.value = value;
+    if (value) now[input.name] = value;
+  };
+  const contact = claim?.Data.Contact && f.Contact && [...f.Contact.options].some((o) => o.value === claim.Data.Contact) ? claim.Data.Contact : "";
+  set(f.Contact, contact);
+  const open = claim ? claim.Data.Amount - paidOn(list, claim.ID) : 0;
+  // Counted notes and coins decide the amount while they are entered.
+  if (!f.withPieces?.checked) set(f.amount, open > 0 ? amountInput(open) : "");
+  form.dataset.claimFilled = JSON.stringify(now);
+}
+// A choice shows the fields of the way chosen; the others are hidden and
+// left out of the entry.
+// A new person is named by first and last name; a contact being corrected
+// keeps the name as written.
+function contactName(d) {
+  const person = d.contactType === "person";
+  delete d.contactType;
+  if (!person || String(d.Label ?? "").trim()) return;
+  d.Label = [d.field_given, d.field_family].map((v) => String(v ?? "").trim()).filter(Boolean).join(" ");
+  if (!d.Label) throw Error("Enter a first or last name.");
+}
+function updateChoices(form) {
+  for (const box of form.querySelectorAll("[data-choice-of]")) {
+    const choice = form.elements.namedItem(box.dataset.choiceOf);
+    if (!choice) continue;
+    const off = box.dataset.choice !== choice.value;
+    box.hidden = off;
+    for (const input of box.querySelectorAll("input, select, textarea")) input.disabled = off;
+  }
+}
+// What the donor choice means for the donation: its type and the contact or
+// the person's details.
+function donorMode(d) {
+  const mode = d.donorMode;
+  delete d.donorMode;
+  d.Status = mode === "anonymous" ? "Anonym" : "Offen";
+  if (mode !== "contact") d.Contact = "";
+  else if (!d.Contact) throw Error("Choose the donor from the contacts.");
+  if (mode !== "person") d.donorGiven = d.donorFamily = d.donorBirth = "";
+}
 // The bookings whose cash can be entered by denominations.
+// Bookings whose description is optional and filled in when left empty.
+const quickLabelKinds = new Set(["donation", "sponsorship", "payment", "presale"]);
+// The description a booking says when none was written: its type, a claim's
+// kind, or the description of the claim a payment pays.
+function defaultLabel(kind, d) {
+  if (kind === "payment") {
+    const claim = rows().find((r) => r.ID === d.Reference && r.Kind === "sponsorship");
+    if (claim?.Data.Label) return claim.Data.Label;
+  }
+  const text = kind === "sponsorship" ? (d.field_claimType === "invoice" ? "Outgoing invoice" : "Sponsoring") : types[kind];
+  return translatedIn(interfaceLanguage(), text);
+}
 const pieceKinds = new Set(["income", "expense", "donation", "payment", "refund", "deposit", "deposit-return", "presale"]);
 // With denominations the amount follows the count and is not typed.
 function updateBookingPieces(form) {
@@ -10121,11 +10360,25 @@ function updateBookingPieces(form) {
   if (!box) return;
   box.hidden = !on;
   for (const input of box.querySelectorAll(".pieces input")) input.disabled = !on;
-  form.elements.amount.readOnly = on;
+  // An amount worked out from other fields stays so without denominations.
+  const computed = form.elements.amount.dataset.computed === "sale";
+  form.elements.amount.readOnly = on || computed;
   if (on) {
     updateCount(form);
     form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
+  } else if (computed) saleProceeds(form);
+}
+// An advance sale's proceeds: the tickets times their price, empty until both are given.
+function saleProceeds(form) {
+  const f = form.elements;
+  let value = "";
+  try {
+    const qty = Number(f.field_saleQuantity.value);
+    if (Number.isSafeInteger(qty) && qty > 0 && f.unitSale.value.trim()) value = amountInput(qty * cents(f.unitSale.value));
+  } catch {
+    value = "";
   }
+  f.amount.value = value;
 }
 // A booking's amount as typed, or as counted by denominations: then it keeps
 // them; one entered as an amount has none.
@@ -10149,10 +10402,11 @@ function updateCountOptions(form) {
   const e = form.elements;
   const pooled = e.field_countScope?.value === "all";
   const manual = e.field_countMode.value === "amount";
-  e.Wallet.closest("label").hidden = e.Wallet.disabled = pooled;
+  // Without wallets the form has no wallet to choose.
+  if (e.Wallet) e.Wallet.closest("label").hidden = e.Wallet.disabled = pooled;
   const hint = form.querySelector(".catalog-hint");
   if (hint) {
-    const fields = rows().find((r) => r.Kind === "wallet" && r.ID === e.Wallet.value)?.Data.Fields;
+    const fields = rows().find((r) => r.Kind === "wallet" && r.ID === e.Wallet?.value)?.Data.Fields;
     hint.textContent = pooled ? "" : openingFloatHint(fields);
     hint.hidden = !hint.textContent;
   }
@@ -10168,6 +10422,12 @@ function updateChangeSource(form) {
 }
 document.addEventListener("change", (e) => {
   if (e.target.name === "withPieces") updateBookingPieces(e.target.form);
+  if (e.target.name && e.target.form?.querySelector('[data-choice-of="' + CSS.escape(e.target.name) + '"]')) updateChoices(e.target.form);
+  // A payment's claim names the sponsor and what is still open on it.
+  if (e.target.name === "Reference" && e.target.form?.id === "record" && kind === "payment" && !edit) {
+    fillFromClaim(e.target.form);
+    keepDraft();
+  }
   if (e.target.name === "sourceWallet") updateChangeSource(e.target.form);
   if (e.target.form?.elements.field_countMode && e.target.matches('[name="Wallet"],[name="field_countMode"],[name="field_countScope"]'))
     updateCountOptions(e.target.form);
@@ -10207,6 +10467,14 @@ document.addEventListener("input", (e) => {
     clearTimeout(draftTimer);
     draftTimer = setTimeout(() => keepTemplateDraft(form), 400);
   }
+  // An advance sale's proceeds follow its tickets and price as they are typed.
+  const sale = e.target.form?.elements.amount;
+  if (["field_saleQuantity", "unitSale"].includes(e.target.name) && sale?.dataset.computed === "sale" && !e.target.form.elements.withPieces?.checked) {
+    saleProceeds(e.target.form);
+    // The draft keeps the proceeds as shown.
+    keepDraft();
+    return;
+  }
   if (!e.target.matches("[data-contact-filter]")) return;
   const query = e.target.value.trim().toLocaleLowerCase("de"),
     select = e.target.form?.elements[e.target.dataset.contactFilter || "Contact"];
@@ -10216,9 +10484,12 @@ document.addEventListener("input", (e) => {
       !!option.value && !option.text.toLocaleLowerCase("de").includes(query);
   // A search that leaves a single entry chooses it.
   const left = [...select.options].filter((option) => option.value && !option.hidden);
-  if (query && left.length === 1 && select.value !== left[0].value) {
+  if (query && left.length === 1) {
+    const changed = select.value !== left[0].value;
     select.value = left[0].value;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    // Chosen by the user, as a pick from the list would be, even the one shown already.
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    if (changed) select.dispatchEvent(new Event("change", { bubbles: true }));
   }
 });
 document.addEventListener("change", (e) => {
@@ -10292,6 +10563,10 @@ document.addEventListener("change", (e) => {
       }
       const value = values.get(input.name);
       if (input.name === "Date" && previous.elements.Date.value === previous.elements.Date.defaultValue) continue;
+      // A wording the previous type filled in itself, such as an opening
+      // balance's description, belongs to that type and stays behind.
+      const before = previous.elements.namedItem(input.name);
+      if (input.name !== "Date" && before instanceof HTMLInputElement && before.defaultValue && before.value === before.defaultValue) continue;
       if (typeof value !== "string") continue;
       if (input instanceof HTMLSelectElement &&
           ![...input.options].some((option) => !option.disabled && option.value === value)) continue;
@@ -10301,11 +10576,24 @@ document.addEventListener("change", (e) => {
     suggestDefaults(current, restored);
     // Denominations taken over keep counting the amount.
     if (current.elements.withPieces) updateBookingPieces(current);
+    // A donation that takes over a contact names it as its donor; otherwise
+    // the donor choice made before stays.
+    if (current.elements.donorMode) {
+      const before = values.get("donorMode");
+      current.elements.donorMode.value = current.elements.Contact?.value ? "contact" : typeof before === "string" ? before : "person";
+      updateChoices(current);
+    }
     // The invoice still chosen keeps its supplier and what it filled in.
     if (restored.has("field_bill") && current.elements.field_bill.value === previous.elements.field_bill?.value) {
       if (previous.dataset.billContact && !current.elements.namedItem("Contact")) current.dataset.billContact = previous.dataset.billContact;
       if (previous.dataset.billFilled) current.dataset.billFilled = previous.dataset.billFilled;
     }
+    // What a receivable filled in stays its own while the field, where this type has it, still holds it.
+    if (previous.dataset.claimFilled)
+      current.dataset.claimFilled = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(previous.dataset.claimFilled)).map(([name, value]) => {
+        const field = current.elements.namedItem(name);
+        return [name, value !== null && (!field || field.value === value) ? value : null];
+      })));
     bindLineEditor(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());

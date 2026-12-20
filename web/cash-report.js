@@ -10,12 +10,11 @@ import { documentDate, inLanguage, tr } from "./document-text.js";
 const left = 15,
   right = 195,
   bottom = 282;
-// Number, date, counterparty, text, expenses, income.
+// Number, date, text, expenses, income.
 const columns = [
   [12, "No.", "left"],
   [22, "Date", "left"],
-  [40, "Name", "left"],
-  [56, "Subject", "left"],
+  [96, "Subject", "left"],
   [25, "Expenses", "right"],
   [25, "Income", "right"],
 ];
@@ -52,6 +51,38 @@ function balances(pdf, y, heading, items, total) {
   return y + 3;
 }
 
+// Each account with its opening balance and its balance on the report's day,
+// as the annual report lists them, then the book balance they add up to.
+function accountTable(pdf, y, accounts) {
+  const at = [left, 140, right];
+  const row = (cells, bold) => {
+    if (y > bottom) {
+      pdf.addPage();
+      y = 20;
+    }
+    pdf.setFont("helvetica", bold ? "bold" : "normal").setFontSize(10);
+    pdf.text(cut(pdf, cells[0], 95), at[0] + 1, y);
+    pdf.text(cells[1], at[1] - 1, y, { align: "right" }).text(cells[2], at[2] - 1, y, { align: "right" });
+    y += 5.5;
+  };
+  if (y > bottom - 30) {
+    pdf.addPage();
+    y = 20;
+  }
+  pdf.setFont("helvetica", "bold").setFontSize(11).text(accounts.heading, left, y);
+  y += 6;
+  pdf.setFontSize(9).setFillColor(235, 235, 235).rect(left, y - 4, right - left, 6, "F");
+  pdf.text(tr("Account"), at[0] + 1, y).text(tr("Opening balance"), at[1] - 1, y, { align: "right" });
+  pdf.text(accounts.current, at[2] - 1, y, { align: "right" });
+  y += 6.5;
+  for (const account of accounts.rows) row([account.label, account.opening, account.current]);
+  pdf.setLineWidth(0.2).line(left, y - 3.8, right, y - 3.8);
+  row([tr("Total"), accounts.total.opening, accounts.total.current], true);
+  row([tr("Book balance"), "", accounts.book], true);
+  if (accounts.difference) row([tr("Difference to the book balance"), "", accounts.difference], true);
+  return y + 3;
+}
+
 function tableHead(pdf, y) {
   pdf.setFont("helvetica", "bold").setFontSize(9).setFillColor(235, 235, 235).rect(left, y - 4, right - left, 6, "F");
   let x = left;
@@ -63,8 +94,9 @@ function tableHead(pdf, y) {
 }
 
 // report: { title, subtitle, organization, address, logo, openings, opening,
-// lines: [{ number, date, party, text, out, in }], totals, result, closings,
-// closing, audit: { names, place, date } | null }.
+// lines: [{ number, date, text, out, in }], totals, result, closings,
+// closing, accounts: { heading, current, rows: [{ label, opening, current }],
+// total, book, difference } | null, audit: { names, place, date } | null }.
 export function cashReport(report, opts = {}) {
   return inLanguage(opts.language, () => {
     const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
@@ -94,7 +126,7 @@ export function cashReport(report, opts = {}) {
         pdf.setFont("helvetica", "normal").setFontSize(9);
       }
       let x = left;
-      const cells = [String(line.number), documentDate(line.date), line.party, line.text, line.out, line.in];
+      const cells = [String(line.number), documentDate(line.date), line.text, line.out, line.in];
       for (const [i, [width, , align]] of columns.entries()) {
         const text = cut(pdf, cells[i], width - 2);
         if (text) pdf.text(text, align === "right" ? x + width - 1 : x + 1, y, { align });
@@ -108,22 +140,27 @@ export function cashReport(report, opts = {}) {
       y = 20;
     }
     // The totals under their columns, then the result.
-    const outAt = left + 12 + 22 + 40 + 56;
+    const outAt = left + 12 + 22 + 96;
     pdf.setLineWidth(0.4).line(left, y - 2.5, right, y - 2.5);
     pdf.setFont("helvetica", "bold").setFontSize(9).text(tr("Total"), left + 1, y + 1.5);
     pdf.text(report.totals.out, outAt + 24, y + 1.5, { align: "right" }).text(report.totals.in, right - 1, y + 1.5, { align: "right" });
     y += 7;
     pdf.setFontSize(10).text(report.result.label, left + 1, y).text(report.result.amount, right - 1, y, { align: "right" });
     y += 10;
-    const closingHeight = 12 + 5.5 * (report.closings.length + 1);
+    const closingHeight = report.accounts ? 12 + 5.5 * (report.accounts.rows.length + 4) : 12 + 5.5 * (report.closings.length + 1);
     if (y + closingHeight > bottom) {
       pdf.addPage();
       y = 20;
     }
-    y = balances(pdf, y, report.closingHeading, report.closings, report.closing);
+    y = report.accounts ? accountTable(pdf, y, report.accounts) : balances(pdf, y, report.closingHeading, report.closings, report.closing);
     if (report.note) {
       pdf.setFont("helvetica", "italic").setFontSize(8.5).setTextColor(90);
       const note = pdf.splitTextToSize(report.note, right - left);
+      // A note that would reach the page number goes on to the next page.
+      if (y + note.length * 4 > bottom) {
+        pdf.addPage();
+        y = 20;
+      }
       pdf.text(note, left, y);
       pdf.setTextColor(0);
       y += note.length * 4 + 4;

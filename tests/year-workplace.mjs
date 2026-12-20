@@ -192,7 +192,8 @@ try {
     .getByLabel("Description", { exact: true })
     .fill(eventBooking);
   await eventDialog.getByLabel("Amount in EUR").fill("12,34");
-  assert.equal(await eventDialog.getByLabel("Date", { exact: true }).inputValue(), "");
+  // Entered before the event, a booking takes its first day until another is chosen.
+  assert.equal(await eventDialog.getByLabel("Date", { exact: true }).inputValue(), "2046-08-20");
   await eventDialog.getByLabel("Date", { exact: true }).fill("2046-08-21");
   await eventDialog
     .getByRole("button", { name: "Save", exact: true })

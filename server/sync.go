@@ -513,13 +513,18 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 				return "", problem{409, "This document number has already been issued. Reload and try again."}
 			}
 		}
+		// Online, anyone who keeps the books issues the original of any
+		// booking, from the numbers reserved for their own account; one
+		// original per booking is kept by its target in this transaction. An
+		// offline device prints before it syncs, so it issues only for the
+		// bookings it entered itself, and no two devices print the same one.
 		var owner, subjectKind string
 		var subjectData data
 		err = tx.QueryRow(ctx, "SELECT device::text,kind,data FROM entries WHERE event=$1 AND id=$2 AND kind IN ('sponsorship','payment','donation')", d.Event, v.Reference).Scan(&owner, &subjectKind, &subjectData)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "Konflikt", nil
 		}
-		if err != nil || owner != d.ID || v.Number < d.Block*1000 || v.Number >= d.Block*1000+d.DigitalCount {
+		if err != nil || !d.Online && owner != d.ID || v.Number < d.Block*1000 || v.Number >= d.Block*1000+d.DigitalCount {
 			return "", fail("Issuing authority or reserved document numbers are missing.")
 		}
 		if !json.Valid([]byte(v.Note)) {

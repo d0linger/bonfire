@@ -177,8 +177,12 @@ try {
       })
       .click();
     assert.ok(await dialog.evaluate((el) => el.matches(":modal")));
+    // A donation's description is optional and waits under More details; a
+    // company is named as one, a person by first and last name.
+    if (section === "Spenden") await dialog.locator("details.record-extra > summary").click();
+    if (section === "Kontakte") await dialog.getByText("Company / club", { exact: true }).click();
     await dialog
-      .getByLabel(section === "Kontakte" ? "Name or company" : "Description")
+      .getByLabel(section === "Kontakte" ? "Name of the company or club" : section === "Spenden" ? "Description (optional)" : "Description")
       .fill(name);
     if (section === "Kontakte") {
       await dialog.getByLabel("Street and house number").fill("Übungsplatz 3");
@@ -204,12 +208,12 @@ try {
       .click();
     assert.equal(
       await dialog
-        .getByLabel(section === "Kontakte" ? "Name or company" : "Description")
+        .getByLabel(section === "Kontakte" ? "Name as shown" : "Description")
         .inputValue(),
       name,
     );
     await dialog
-      .getByLabel(section === "Kontakte" ? "Name or company" : "Description")
+      .getByLabel(section === "Kontakte" ? "Name as shown" : "Description")
       .fill(name + " bestätigt");
     await dialog.getByLabel("Reason for correction").fill("Fiktive Berichtigung");
     await dialog
@@ -261,6 +265,9 @@ try {
   await page.locator("[data-act=focusEntry]").click();
   await check("Erfassung", page.getByRole("dialog"));
   await page.locator("#entry-dialog [name=type]").selectOption("donation");
+  // A donation shows the contacts once its donor is to be chosen from them.
+  assert.ok(!(await page.locator("#record [name=Contact]").isVisible()));
+  await page.locator("#record").getByText("From contacts", { exact: true }).click();
   assert.ok(await page.locator("#record [name=Contact]").isVisible());
   await page.locator("#entry-dialog [name=type]").selectOption("income");
   await page.locator(".record-extra summary").click();
@@ -326,6 +333,8 @@ try {
           .getByRole("button", { name: "Record event transaction" })
           .click();
         await dialog.locator("[name=type]").selectOption(type);
+        // Their description is optional and waits under More details.
+        await dialog.locator("details.record-extra > summary").click();
         await dialog.locator("[name=Label]").fill(title);
         await dialog.getByLabel("Date", { exact: true }).fill(day);
         await dialog.locator("[name=amount]").fill("25,00");
