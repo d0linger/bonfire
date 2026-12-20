@@ -15,9 +15,10 @@ type walletReceiptChange struct {
 	Event, Wallet, Receipt, Request, Reason                 string
 	Revision, SourceRevision, PostRevision, Amount, Counted int64
 	CorrectPosted                                           bool
-	// restate records the same amount again, as a handover does to confirm
-	// an allocation against the current count and correct the posting.
-	restate bool
+	// handover marks an allocation made by the handover to the cashbook; it
+	// records the same amount again to confirm it against the current count
+	// and correct the posting.
+	handover bool
 }
 
 func linkedReceipts(rows []row, wallet string) int64 {
@@ -257,7 +258,7 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 			return d, problem{409, "A linked date is in a closed accounting period."}
 		}
 	}
-	if rev != q.Revision || q.Amount == mine && !q.restate {
+	if rev != q.Revision || q.Amount == mine && !q.handover {
 		return d, problem{409, "The available receipt amount or allocation changed. Refresh before continuing."}
 	}
 	if q.Amount > sourceAmount-used+mine {
@@ -276,8 +277,8 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 	if correct && (!q.CorrectPosted || len(q.Reason) < 3) {
 		return d, problem{409, "Confirm the correction to the previously posted income and give a reason."}
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO wallet_receipt_revisions(request,digest,event,wallet,source_event,receipt,source_revision,revision,amount,counted_on,actor,reason)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, q.Request, digest, q.Event, q.Wallet, source, q.Receipt, sourceRevision, rev+1, q.Amount, countDate, d.ID, q.Reason)
+	_, err = tx.Exec(ctx, `INSERT INTO wallet_receipt_revisions(request,digest,event,wallet,source_event,receipt,source_revision,revision,amount,counted_on,actor,reason,handover)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, q.Request, digest, q.Event, q.Wallet, source, q.Receipt, sourceRevision, rev+1, q.Amount, countDate, d.ID, q.Reason, q.handover)
 	if err != nil {
 		return d, err
 	}

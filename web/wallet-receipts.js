@@ -96,7 +96,7 @@ export function handoverFields(ledgerAccounts, eventEnds, observed) {
     '<label>Receipt in the cashbook<select name="source" aria-label="Receipt in the cashbook">' +
     '<option value="new">Book a new cash receipt</option><option value="existing">Use a receipt already entered</option></select></label>';
   return choice +
-    '<div data-handover-new' + (ledgerAccounts ? " hidden" : "") + '><label><span class="required-label">Handover date</span><input name="date" type="date" value="' + eventEnds + '" required></label></div>' +
+    '<div data-handover-new' + (ledgerAccounts ? " hidden" : "") + '><label><span class="required-label">Handover date</span><input name="date" type="date" value="' + eventEnds + '"></label></div>' +
     '<div data-handover-existing' + (ledgerAccounts ? "" : " hidden") + '><label>Find by description, date or reference<input type="search" data-receipt-search></label>' +
     '<label>Cashbook receipt<select name="receipt" aria-label="Cashbook receipt"></select></label>' +
     '<div class="actions"><button type="button" data-receipt-prev>Previous receipts</button><button type="button" data-receipt-next>More receipts</button></div>' +

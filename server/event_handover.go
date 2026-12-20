@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -27,6 +28,9 @@ type eventHandover struct {
 	Observe                        bool
 	ActualTarget, ActualLabel      string
 	ActualRevision, Actual         int64
+	// Seen is the latest balance change of the event the observed balance was
+	// worked out from; it is recorded only while no later change came in.
+	Seen int64 `json:",string,omitempty"`
 }
 
 func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -93,6 +97,16 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if d.Closed || ledger.Closed {
 		return nil, problem{409, "Reopen the affected workspace before changing an allocation."}
 	}
+	if q.Observe {
+		// The observed balance was worked out from the event as shown; a booking since changes it.
+		var later bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND balance_order>$2 AND (kind=ANY($3) OR kind IN ('actual','count')))", q.Event, q.Seen, journalKinds).Scan(&later); err != nil {
+			return nil, err
+		}
+		if later {
+			return nil, problem{409, "The event changed. Review the handover again."}
+		}
+	}
 	if q.Observe && d.Accounts {
 		return nil, fail("With account assignment, record the observed balance of each account on the closing page.")
 	}
@@ -114,7 +128,10 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 	// A recount to nothing releases a handover made before; a new one needs takings.
 	needed := q.Counted - (linkedReceipts(entries, q.Wallet) - mine)
-	if needed < 0 || needed == 0 && mine == 0 {
+	if needed < 0 {
+		return nil, problem{409, "Other receipts allocated to this count exceed the counted takings. Reduce them first."}
+	}
+	if needed == 0 && mine == 0 {
 		return nil, problem{409, "Nothing is left to hand over. Review the wallet settlement again."}
 	}
 	// A receipt that takes a higher amount is corrected before the allocation
@@ -146,7 +163,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	// An unchanged allocation is recorded again, so the count is checked, a
 	// posting left beside it is corrected and a retry finds the request.
 	link := walletReceiptChange{Event: q.Event, Wallet: q.Wallet, Receipt: receipt, Request: q.Request, Reason: q.Reason,
-		Revision: q.Revision, SourceRevision: revision, PostRevision: q.PostRevision, Amount: needed, Counted: q.Counted, CorrectPosted: true, restate: true}
+		Revision: q.Revision, SourceRevision: revision, PostRevision: q.PostRevision, Amount: needed, Counted: q.Counted, CorrectPosted: true, handover: true}
 	if d, err = linkWalletReceipt(ctx, tx, r, d, ledger, source, link, digest); err != nil {
 		return nil, err
 	}
@@ -208,7 +225,12 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	if err != nil || *current.Data.Amount == needed {
 		return current, err
 	}
-	if mine == 0 {
+	// Only a receipt a handover took follows a recount; one that merely funds the count stays as entered.
+	var handed bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_revisions WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4 AND handover)", source, q.Receipt, q.Event, q.Wallet).Scan(&handed); err != nil {
+		return current, err
+	}
+	if mine == 0 || !handed {
 		return current, problem{409, "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."}
 	}
 	var shared bool
@@ -228,6 +250,12 @@ func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHando
 	v.Amount = &needed
 	v.Note = q.Reason
 	v.BalanceOrder, v.PostingOrder = 0, 0
+	// Notes and coins counted for the old amount no longer add up to the new one.
+	v.Pieces = nil
+	if _, ok := v.Fields["countMode"]; ok {
+		v.Fields = maps.Clone(v.Fields)
+		delete(v.Fields, "countMode")
+	}
 	if err := acceptOn(ctx, tx, ledger, op{ID: walletBatchOperationID(q.Request, "handover-receipt-amount"), Target: current.ID, Kind: "income", Base: current.Revision, Data: v}); err != nil {
 		return 0, err
 	}

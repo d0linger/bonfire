@@ -2926,5 +2926,7 @@
   "Write access to the general cashbook is required.": "Schreibzugriff auf das allgemeine Kassenbuch ist erforderlich.",
   "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one.": "Diese Kassenbuch-Einnahme nennt einen anderen Betrag als die gezählten Einnahmen. Die passende Einnahme wählen oder eine neue buchen.",
   "The receipt is corrected from {}": "Die Einnahme wird korrigiert von {}",
-  "The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.": "Die Kasse hat auch Buchungen der Veranstaltung bezahlt. Diese ins Kassenbuch verschieben oder den Bestand der Veranstaltung danach auf der Abschlussseite erfassen."
+  "The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.": "Die Kasse hat auch Buchungen der Veranstaltung bezahlt. Diese ins Kassenbuch verschieben oder den Bestand der Veranstaltung danach auf der Abschlussseite erfassen.",
+  "Other receipts allocated to this count exceed the counted takings. Reduce them first.": "Andere diesem Zählstand zugeordnete Einnahmen übersteigen die gezählten Einnahmen. Zuerst diese reduzieren.",
+  "The event changed. Review the handover again.": "Die Veranstaltung hat sich geändert. Die Übergabe erneut prüfen."
 }

@@ -45,7 +45,6 @@ import {
   describedText,
   namedText,
   appNamed,
-  appWorded,
   outgoing,
   trendEvents,
   openEventsNote,
@@ -1588,7 +1587,7 @@ async function printSlips(ids) {
       incoming: !outgoing(r),
       amount: eur(d.Amount),
       // A description the application wrote is printed in the document's language.
-      text: appWorded(r) ? translatedIn(language, d.Label) : d.Label,
+      text: translatedIn(language, describedText(r)),
       detail: [translatedIn(language, types[r.Kind]), d.Category, contact, d.Method && translatedIn(language, financialLabel(d.Method))].filter(Boolean).join(" · "),
       date: d.Date,
     };
@@ -2115,7 +2114,7 @@ async function cashReportFile(values, audit, org) {
     lines: booked.map((r) => ({
       number: numberOf.get(r.ID) || "",
       date: r.Data.Date,
-      text: [appWorded(r) ? t(r.Data.Label) : r.Data.Label, r.Data.Category].filter(Boolean).join(" · "),
+      text: [t(describedText(r)), r.Data.Category].filter(Boolean).join(" · "),
       out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
       in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
     })),
@@ -3795,7 +3794,9 @@ async function openHandover(b) {
     (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
     form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
-  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed });
+  // The observed balance holds only while the event is as shown; the server refuses it after a later change.
+  const seen = rows().reduce((m, r) => (BigInt(r.Data.BalanceOrder || 0) > m ? BigInt(r.Data.BalanceOrder) : m), 0n);
+  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen });
   f.dataset.event = eventID; f.dataset.wallet = wallet;
   f.addEventListener("input", () => (f.request = crypto.randomUUID()));
   const existing = () => ledgerAccounts || f.elements.source.value === "existing";
@@ -3803,6 +3804,7 @@ async function openHandover(b) {
     f.querySelector("[data-handover-new]").hidden = existing();
     f.querySelector("[data-handover-existing]").hidden = !existing();
     f.elements.receipt.required = existing();
+    if (f.elements.date) f.elements.date.required = !existing();
     const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
     // Only the receipt handed over before follows a recount; another of a different amount is refused.
     // Correcting a receipt of the cashbook takes a reason of its own.
@@ -3833,7 +3835,7 @@ async function handOver(f, vals) {
     Reason: vals.reason.trim() || translatedIn(interfaceLanguage(), "Handed over to the cashbook"),
     ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
       : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),
-    ...(observe ? { Observe: true, Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
+    ...(observe ? { Observe: true, Seen: String(f.seen), Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
       ActualLabel: "Observed balance after the handover" } : {}) };
   await api("events/handover", body);
   await sync();

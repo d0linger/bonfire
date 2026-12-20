@@ -2,6 +2,7 @@ package main
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,21 @@ func TestEventHandover(t *testing.T) {
 		return op{ID: uuid(), Target: "till", Kind: "wallet", Data: data{Label: "Synthetic till", Date: day}}
 	}
 	const path = "/api/events/handover"
+	// The latest balance change of an event, as the dialog saw it.
+	seen := func(event string) int64 {
+		n, _ := strconv.ParseInt(f.value("SELECT coalesce(max(balance_order),0)::text FROM entries WHERE event=$1", event), 10, 64)
+		return n
+	}
+	countAt := func(event, phase string, n, base int64) {
+		t.Helper()
+		o := count(phase, n)
+		o.Base = base
+		if base > 0 {
+			o.Data.Note = "Synthetic recount"
+		}
+		post(event, o)
+		f.event = event
+	}
 
 	// As in practice: the takings were posted in the event and entered in the
 	// cashbook by hand as well.
@@ -48,6 +64,7 @@ func TestEventHandover(t *testing.T) {
 	if _, err := f.request(t.Context(), a.handOverEvent, path, wrong); err == nil {
 		t.Fatal("a receipt of another amount was taken over")
 	}
+	q.Seen = seen(stand)
 	f.atomic(a.handOverEvent, path, q)
 	f.atomic(a.handOverEvent, path, q)
 	for _, check := range [][3]string{
@@ -111,7 +128,7 @@ func TestEventHandover(t *testing.T) {
 	// An unchanged handover is recorded again and can be retried: the observed balance is set once.
 	recount(28000, 4)
 	same := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3,
-		Observe: true, ActualLabel: "Synthetic observed after", Actual: 0}
+		Observe: true, ActualLabel: "Synthetic observed after", Actual: 0, Seen: seen(fair)}
 	f.atomic(a.handOverEvent, path, same)
 	f.atomic(a.handOverEvent, path, same)
 	if got := f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='actual'", fair); got != "1" {
@@ -126,5 +143,46 @@ func TestEventHandover(t *testing.T) {
 	}
 	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id=$2", ledger, created); got != "18000" {
 		t.Fatalf("the receipt changed to %s on a release", got)
+	}
+
+	// A receipt that merely funds the count is never corrected by a handover, and
+	// other receipts above a recount are named before anything is handed over.
+	market := f.atomic(a.events, "/api/events", event{Name: "Synthetic market", Year: year.ID, Starts: day, Ends: day}).(event).ID
+	post(market, till(), count("Anfang", 0), count("Ende", 10000))
+	post(ledger, op{ID: uuid(), Target: "funds-several", Kind: "income", Data: data{Label: "Synthetic shared receipt", Date: day, Amount: number(30000), Method: "Bar"}})
+	f.event = market
+	f.atomic(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: market, Wallet: "till", Receipt: "funds-several", Request: uuid(), SourceRevision: 1, Amount: 4000, Counted: 10000})
+	shared := eventHandover{Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 10000, Receipt: "funds-several", SourceRevision: 1, Revision: 1}
+	if _, err := f.request(t.Context(), a.handOverEvent, path, shared); err == nil {
+		t.Fatal("a handover corrected a receipt it never took")
+	}
+	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='funds-several'", ledger); got != "30000" {
+		t.Fatalf("the shared receipt changed to %s", got)
+	}
+	countAt(market, "Ende", 3000, 1)
+	over := eventHandover{Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Label: "Handover synthetic market", Date: day}
+	if _, err := f.request(t.Context(), a.handOverEvent, path, over); err == nil || !strings.Contains(err.Error(), "Other receipts allocated") {
+		t.Fatalf("a recount below other receipts was refused with %v", err)
+	}
+
+	// A receipt entered by notes and coins follows a recount without them, and an
+	// observed balance worked out before a later booking is refused.
+	kiosk := f.atomic(a.events, "/api/events", event{Name: "Synthetic kiosk", Year: year.ID, Starts: day, Ends: day}).(event).ID
+	post(kiosk, till(), count("Anfang", 0), count("Ende", 5000))
+	post(ledger, op{ID: uuid(), Target: "by-coins", Kind: "income", Data: data{Label: "Synthetic counted receipt", Date: day, Amount: number(5000), Method: "Bar", Pieces: map[string]int64{"2000": 2, "1000": 1}, Fields: map[string]string{"countMode": "pieces"}}})
+	f.event = kiosk
+	f.atomic(a.handOverEvent, path, eventHandover{Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 5000, Receipt: "by-coins", SourceRevision: 1})
+	countAt(kiosk, "Ende", 4000, 1)
+	f.atomic(a.handOverEvent, path, eventHandover{Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 4000, Receipt: "by-coins", SourceRevision: 1, Revision: 1})
+	if got := f.value("SELECT (data->>'Amount')||' '||coalesce(data->>'Pieces','none')||' '||coalesce(data->'Fields'->>'countMode','none') FROM entries WHERE event=$1 AND id='by-coins'", ledger); got != "4000 none none" {
+		t.Fatalf("the counted receipt reads %q after the recount", got)
+	}
+	before := seen(kiosk)
+	post(kiosk, op{ID: uuid(), Target: uuid(), Kind: "expense", Data: data{Label: "Synthetic later expense", Date: day, Amount: number(500), Method: "Bar"}})
+	f.event = kiosk
+	late := eventHandover{Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 4000, Receipt: "by-coins", SourceRevision: 2, Revision: 2,
+		Observe: true, ActualLabel: "Synthetic observed after", Actual: 0, Seen: before}
+	if _, err := f.request(t.Context(), a.handOverEvent, path, late); err == nil || !strings.Contains(err.Error(), "The event changed") {
+		t.Fatalf("an observed balance from before a later booking was refused with %v", err)
 	}
 }
