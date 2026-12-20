@@ -62,6 +62,11 @@ func TestNewDonorBirthWithoutDonorAccess(t *testing.T) {
 		return err
 	}
 	donor := uuid()
+	alone := op{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: "Invented Person", Date: "2079-03-01",
+		Fields: map[string]string{"given": "Invented", "family": "Person", "birth": "1970-01-01"}}}
+	if err := send(alone); fmt.Sprint(err) != "Access to reporting data is required." {
+		t.Fatalf("a date of birth was stored without a donation: %v", err)
+	}
 	person := op{ID: uuid(), Target: donor, Kind: "contact", Data: data{Label: "Invented Donor", Date: "2079-03-01",
 		Fields: map[string]string{"given": "Invented", "family": "Donor", "birth": "1970-01-01"}}}
 	gift := op{ID: uuid(), Target: uuid(), Kind: "donation", Data: data{Label: "Synthetic gift", Date: "2079-03-01", Amount: amount(5000), Method: "Bar", Status: "Offen", Contact: donor}}

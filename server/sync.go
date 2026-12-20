@@ -315,6 +315,26 @@ func validate(o op, accounts bool) error {
 func countKey(kind, wallet, phase string) string {
 	return fmt.Sprintf("%s:%x", kind, hash(wallet + "|" + phase)[:16])
 }
+
+type batchDonorsKey struct{}
+
+// withBatchDonors notes the contacts the donations of a batch name: a new
+// donor's date of birth comes only with a donation.
+func withBatchDonors(ctx context.Context, ops []op) context.Context {
+	donors := map[string]bool{}
+	for _, o := range ops {
+		if o.Kind == "donation" && o.Data.Contact != "" {
+			donors[o.Data.Contact] = true
+		}
+	}
+	return context.WithValue(ctx, batchDonorsKey{}, donors)
+}
+
+func batchDonor(ctx context.Context, contact string) bool {
+	donors, _ := ctx.Value(batchDonorsKey{}).(map[string]bool)
+	return donors[contact]
+}
+
 func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	if err := fiscalDateAllowed(ctx, tx, d.Event, o); err != nil {
 		return "", err
@@ -344,12 +364,13 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		// identifier only by reading a register lookup's result, so a change
 		// keeps the stored one whatever it sends, as a copy of the contact's
 		// fields does. A new donor's date of birth is entered with the
-		// donation, by anyone who keeps the books: that reads nothing stored.
+		// donation, by anyone who keeps the books: that reads nothing stored,
+		// and only for a contact a donation of the same batch names.
 		var exists bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Target).Scan(&exists); err != nil {
 			return "", err
 		}
-		if !d.Donor && o.Data.Fields["birth"] != "" && (exists || o.Base != 0 || !keepsBooks(d.Role)) {
+		if !d.Donor && o.Data.Fields["birth"] != "" && (exists || o.Base != 0 || !keepsBooks(d.Role) || !batchDonor(ctx, o.Target)) {
 			return "", problem{403, "Access to reporting data is required."}
 		}
 		// Which contact one was merged into is the merge's alone (contact_merge.go).
@@ -803,8 +824,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err = lockBatchResources(ctx, tx, q.Ops); err != nil {
 		return nil, err
 	}
+	donors := withBatchDonors(ctx, q.Ops)
 	for _, o := range q.Ops {
-		if err = accept(ctx, tx, &d, o); err != nil {
+		if err = accept(donors, tx, &d, o); err != nil {
 			return nil, err
 		}
 	}

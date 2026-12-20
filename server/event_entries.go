@@ -51,7 +51,8 @@ type eventEntryChange struct {
 	Revision                                            int64
 	// With lists entries removed with the target in the same transaction:
 	// a wallet's counts and change top-ups go with it or not at all.
-	With []entryRemoval
+	// Left out when empty, so a request without them keeps its digest.
+	With []entryRemoval `json:",omitempty"`
 }
 
 type entryRemoval struct {
