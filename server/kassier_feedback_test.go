@@ -253,8 +253,8 @@ func TestPeriodZeroStartAfterTotalMove(t *testing.T) {
 func TestOriginalByAnotherWriter(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	const day = "2085-04-01"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic original year", Starts: day, Ends: "2085-12-31"}).(fiscalYear)
+	const day = "2471-04-01"
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic original year", Starts: day, Ends: "2471-12-31"}).(fiscalYear)
 	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic original fair", Starts: day, Ends: day, Year: year.ID}).(event)
 	f.event = fair.ID
 	const cashier = "original-cashier@example.invalid"
