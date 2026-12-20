@@ -10588,10 +10588,12 @@ document.addEventListener("change", (e) => {
       if (previous.dataset.billContact && !current.elements.namedItem("Contact")) current.dataset.billContact = previous.dataset.billContact;
       if (previous.dataset.billFilled) current.dataset.billFilled = previous.dataset.billFilled;
     }
-    // What a receivable filled in stays its own only while the field still holds it.
+    // What a receivable filled in stays its own while the field, where this type has it, still holds it.
     if (previous.dataset.claimFilled)
-      current.dataset.claimFilled = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(previous.dataset.claimFilled)).map(([name, value]) =>
-        [name, value !== null && current.elements.namedItem(name)?.value === value ? value : null])));
+      current.dataset.claimFilled = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(previous.dataset.claimFilled)).map(([name, value]) => {
+        const field = current.elements.namedItem(name);
+        return [name, value !== null && (!field || field.value === value) ? value : null];
+      })));
     bindLineEditor(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());
