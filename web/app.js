@@ -3534,23 +3534,27 @@ function rememberBookingList() {
 }
 // A booking in the open cashbook can be deleted with a reason by anyone who
 // keeps the books, while nothing refers to it; the server checks the rest.
+// An open event deletes its own bookings the same way, a receivable included;
+// a settlement's booking or a correction's replacement keeps its workflow.
 function deletableBooking(row) {
+  const general = s.event.General;
   return (
-    !offlineEnabled && !!row && s.event.General && !s.closed && keepsBooks(s.role) &&
-    (journalKinds.has(row.Kind) || row.Kind === "bill") && !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
-    !isImportedBooking(row) && !assignmentOf(row) &&
+    !offlineEnabled && !!row && !s.closed && keepsBooks(s.role) &&
+    (journalKinds.has(row.Kind) || row.Kind === "bill" || (!general && row.Kind === "sponsorship")) &&
+    !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
+    !isImportedBooking(row) && (general ? !assignmentOf(row) : !row.ID.startsWith("settlement") && !row.Data.Fields?.previous) &&
     !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
   );
 }
 // One of one's own is corrected without a typed reason under the same limit.
 function ownOpenBooking(row) {
-  return deletableBooking(row) && row.Device === s.device;
+  return s.event.General && deletableBooking(row) && row.Device === s.device;
 }
 // The bookings a cashbook moves into an event, as the server carries them.
 const movableBookingKinds = new Set("income expense refund deposit deposit-return donation presale transfer".split(" "));
 // The open events of the cashbook's fiscal year a booking can move into.
 function moveDestinations(row) {
-  if (!deletableBooking(row) || !movableBookingKinds.has(row.Kind) || row.Data.Fields?.bill) return [];
+  if (!s.event.General || !deletableBooking(row) || !movableBookingKinds.has(row.Kind) || row.Data.Fields?.bill) return [];
   return events.filter((e) => e.Year && e.Year === s.event.Year && e.ID !== s.event.ID && !e.General && !e.Closed);
 }
 // What a moved entry has to be assigned to again in its destination.
