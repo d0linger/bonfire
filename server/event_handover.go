@@ -128,7 +128,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 		revision = 1
 	} else {
-		current, err := handoverReceipt(ctx, tx, q, source, needed)
+		current, err := handoverReceipt(ctx, tx, q, source, needed, mine)
 		if err != nil {
 			return nil, err
 		}
@@ -196,9 +196,9 @@ func acceptOn(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 }
 
 // handoverReceipt reads the cashbook receipt the handover uses, as the dialog
-// showed it. One that has to take another amount must count for this count
-// alone.
-func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source string, needed int64) (row, error) {
+// showed it. Only the receipt this count was handed over with takes another
+// amount, after a recount, and only while it counts for this count alone.
+func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source string, needed, mine int64) (row, error) {
 	var current row
 	err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2 AND kind='income'", source, q.Receipt).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && (current.Revision != q.SourceRevision || current.Data.Amount == nil) {
@@ -206,6 +206,9 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	}
 	if err != nil || *current.Data.Amount == needed {
 		return current, err
+	}
+	if mine == 0 {
+		return current, problem{409, "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."}
 	}
 	var shared bool
 	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND amount>0 AND NOT (event=$3 AND wallet=$4))", source, q.Receipt, q.Event, q.Wallet).Scan(&shared); err != nil {

@@ -40,13 +40,22 @@ func TestEventHandover(t *testing.T) {
 	f.event = stand
 	q := eventHandover{Event: stand, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 84520, PostRevision: 1,
 		Receipt: "by-hand", SourceRevision: 1, Observe: true, ActualTarget: observed.Target, ActualRevision: 1, Actual: 0}
+	// A receipt of another amount is not taken over: it would be changed.
+	post(ledger, op{ID: uuid(), Target: "other-amount", Kind: "income", Data: data{Label: "Synthetic other receipt", Date: day, Amount: number(5000), Method: "Bar"}})
+	f.event = stand
+	wrong := q
+	wrong.Request, wrong.Receipt = uuid(), "other-amount"
+	if _, err := f.request(t.Context(), a.handOverEvent, path, wrong); err == nil {
+		t.Fatal("a receipt of another amount was taken over")
+	}
 	f.atomic(a.handOverEvent, path, q)
 	f.atomic(a.handOverEvent, path, q)
 	for _, check := range [][3]string{
 		{"SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='settlement:till'", stand, "0"},
 		{"SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='" + observed.Target + "'", stand, "0"},
 		{"SELECT string_agg(amount::text,',') FROM wallet_receipt_links WHERE event=$1", stand, "84520"},
-		{"SELECT count(*)::text FROM entries WHERE event=$1 AND kind='income'", ledger, "1"},
+		{"SELECT count(*)::text FROM entries WHERE event=$1 AND kind='income'", ledger, "2"},
+		{"SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='other-amount'", ledger, "5000"},
 	} {
 		if got := f.value(check[0], check[1]); got != check[2] {
 			t.Fatalf("%s: got %s, want %s", check[0], got, check[2])

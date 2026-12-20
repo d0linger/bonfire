@@ -2923,5 +2923,7 @@
   "This receipt also counts for another event. Choose a receipt of this event alone.": "Diese Einnahme zählt auch für eine andere Veranstaltung. Eine Einnahme nur dieser Veranstaltung wählen.",
   "The observed balance changed. Review it again.": "Der Istbestand hat sich geändert. Ihn erneut prüfen.",
   "With account assignment, record the observed balance of each account on the closing page.": "Mit Kontenzuordnung den Istbestand je Konto auf der Abschlussseite erfassen.",
-  "Write access to the general cashbook is required.": "Schreibzugriff auf das allgemeine Kassenbuch ist erforderlich."
+  "Write access to the general cashbook is required.": "Schreibzugriff auf das allgemeine Kassenbuch ist erforderlich.",
+  "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one.": "Diese Kassenbuch-Einnahme nennt einen anderen Betrag als die gezählten Einnahmen. Die passende Einnahme wählen oder eine neue buchen.",
+  "The receipt is corrected from {}": "Die Einnahme wird korrigiert von {}"
 }

@@ -3798,7 +3798,10 @@ async function openHandover(b) {
     f.querySelector("[data-handover-existing]").hidden = !existing();
     f.elements.receipt.required = existing();
     const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
-    f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : "Handed over " + eur(amount);
+    // Only the receipt handed over before follows a recount; another of a different amount is refused.
+    f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : existing() && receipt.Total !== amount
+      ? receipt.Assigned ? "Handed over " + eur(amount) + " · The receipt is corrected from " + eur(receipt.Total) : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."
+      : "Handed over " + eur(amount);
   };
   f.onreceipt = (receipt) => show(receipt);
   bindReceiptChoices(f, f.querySelector("[data-receipt-search]"), receipts, fetchReceipts);
