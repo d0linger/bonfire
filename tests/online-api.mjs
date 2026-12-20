@@ -710,21 +710,22 @@ const originals = issuers.map(({ nextNumber }) => ({
     Note: JSON.stringify({ profile: "invoice_transfer_a4", subject: newBill.Target, number: nextNumber }) },
 }));
 assert.notEqual(issuers[0].nextNumber, issuers[1].nextNumber);
-const [issued, otherStatus] = await Promise.all([
-  send({ Ops: [originals[0]] }),
-  fetch(base + "/api/" + path, {
-    method: "POST", headers: { Cookie: writeSession, "Content-Type": "application/json" },
-    body: JSON.stringify({ Ops: [originals[1]] }),
-  }).then((response) => response.status),
-]);
-assert.ok([409, 422].includes(otherStatus));
-const issuedRows = issued.entries.filter((r) => r.ID === originals[0].Target);
+// Both accounts keep the books, so either may issue the original; exactly one does,
+// from its own numbers, and the other keeps its next number.
+const attempts = await Promise.all([cash, writeSession].map((cookie, i) => fetch(base + "/api/" + path, {
+  method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+  body: JSON.stringify({ Ops: [originals[i]] }),
+}).then((response) => response.status)));
+const winner = attempts.indexOf(200);
+assert.ok(winner >= 0 && attempts.filter((status) => status === 200).length === 1, String(attempts));
+assert.ok([409, 422].includes(attempts[1 - winner]), String(attempts));
+const issuedRows = (await send({})).entries.filter((r) => r.ID === originals[0].Target);
 assert.equal(issuedRows.length, 1);
-assert.equal(issuedRows[0].Data.Number, issuers[0].nextNumber);
+assert.equal(issuedRows[0].Data.Number, issuers[winner].nextNumber);
 assert.ok(issuedRows[0].Data.PDF.startsWith("JVBER"));
 assert.ok(issuedRows[0].Data.DOCX.startsWith("UEsD"));
 assert.notEqual(issuedRows[0].Data.PDF, firstIssued.Data.PDF);
-assert.equal((await call(path, writeSession, {})).nextNumber, issuers[1].nextNumber);
+assert.equal((await call(path, [cash, writeSession][1 - winner], {})).nextNumber, issuers[1 - winner].nextNumber);
 const beforeReceipt = (await send({})).last;
 const receiptPost = make("income", "Acknowledged booking", 100);
 assert.deepEqual(await send({ Ops: [receiptPost], ReceiptOnly: true }), { saved: true });
