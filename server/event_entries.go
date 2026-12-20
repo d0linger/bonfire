@@ -62,7 +62,7 @@ type entryRemoval struct {
 
 // removeWith removes an entry that goes with the request's target, under the
 // same checks as the target itself, and advances the actor's sequence.
-func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bool, item entryRemoval, reason string) error {
+func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bool, wallet string, item entryRemoval, reason string) error {
 	var current row
 	err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2", source.Event, item.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Revision != item.Revision {
@@ -73,6 +73,9 @@ func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bo
 	}
 	if ledgerBooking {
 		return problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
+	}
+	if current.Data.Wallet != wallet {
+		return problem{409, "Only the wallet's own entries are removed with it."}
 	}
 	if err = entryChangeAllowed(ctx, tx, *source, current, false); err != nil {
 		return err
@@ -303,8 +306,18 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	// What goes with the target is removed first, so the target's own check
 	// sees nothing left that refers to it.
+	if len(q.With) > 0 {
+		var kind string
+		err = tx.QueryRow(ctx, "SELECT kind FROM entries WHERE event=$1 AND id=$2", q.Event, q.Target).Scan(&kind)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if kind != "wallet" {
+			return nil, problem{409, "Only the wallet's own entries are removed with it."}
+		}
+	}
 	for _, item := range q.With {
-		if err = removeWith(ctx, tx, &source, ledgerBooking, item, q.Reason); err != nil {
+		if err = removeWith(ctx, tx, &source, ledgerBooking, q.Target, item, q.Reason); err != nil {
 			return nil, err
 		}
 	}

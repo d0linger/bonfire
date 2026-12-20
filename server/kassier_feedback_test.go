@@ -193,6 +193,14 @@ func TestWalletRemovalAtomic(t *testing.T) {
 	left := func() string {
 		return f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND (id='till' OR data->>'Wallet'='till')", fair.ID)
 	}
+	// Nothing but the wallet's own entries goes with it.
+	other := op{ID: uuid(), Target: uuid(), Kind: "income", Data: data{Label: "Synthetic income", Date: "2084-05-02", Amount: amount(100), Method: "Bar"}}
+	f.atomic(a.syncEvent, "/api/online?event="+fair.ID, request{Ops: []op{other}})
+	stray := removal(1)
+	stray["With"] = append(stray["With"].([]map[string]any), map[string]any{"Target": other.Target, "Revision": 1, "Request": uuid()})
+	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", stray); fmt.Sprint(err) != "Only the wallet's own entries are removed with it." {
+		t.Fatalf("an unrelated entry went with the wallet: %v", err)
+	}
 	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", removal(2)); err == nil {
 		t.Fatal("a removal with a stale count went through")
 	}
