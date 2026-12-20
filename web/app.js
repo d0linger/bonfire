@@ -373,6 +373,7 @@ function recordDraft(form, withAttempt) {
     // The chosen invoice's supplier, which a form without a contact field
     // carries unseen, and the values it filled in, which another invoice replaces.
     billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
+    claimFilled: form.dataset.claimFilled || "",
     // The shared receipt the document holds, which comes back with it.
     sharedReceipt: entryDialog.dataset.sharedReceipt || "",
     walletAction: entryTrigger?.dataset.walletAction,
@@ -3731,6 +3732,10 @@ function openClaimPayment(trigger) {
   if (fields.Label && !fields.Label.value) fields.Label.value = claim.Data.Label || "";
   if (fields.Contact && claim.Data.Contact) fields.Contact.value = claim.Data.Contact;
   if (fields.amount) fields.amount.value = amountInput(claim.Data.Amount - paidOn(list, claim.ID));
+  // Another receivable chosen afterwards replaces what this one filled in.
+  const filled = {};
+  for (const input of [fields.Contact, fields.amount]) if (input?.value) filled[input.name] = input.value;
+  entryDialog.querySelector("#record").dataset.claimFilled = JSON.stringify(filled);
   // A transfer is confirmed as one: the money came through the bank.
   if (trigger.dataset.transfer === "true" && fields.Method) fields.Method.value = "Überweisung";
   recordBaseline = recordValues(entryDialog.querySelector("#record"));
@@ -4591,6 +4596,9 @@ async function resumeRecord() {
   // Only while that invoice is still open and chosen again.
   const billKept = !!draft.values.get("field_bill") && form.elements.field_bill?.value === draft.values.get("field_bill");
   if (!compare && billKept && draft.billFilled) form.dataset.billFilled = draft.billFilled;
+  // A payment's receivable, chosen again, keeps track of what it filled in.
+  const claimKept = !!draft.values.get("Reference") && form.elements.Reference?.value === draft.values.get("Reference");
+  if (!compare && claimKept && draft.claimFilled) form.dataset.claimFilled = draft.claimFilled;
   if (!compare && billKept && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
   const billGone = !compare && !!draft.values.get("field_bill") && !billKept;
   // A shared receipt the document held comes back with it.
