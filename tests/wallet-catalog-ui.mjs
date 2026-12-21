@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient } from "./local-api.mjs";
-import { openPage } from "./navigation.mjs";
+import { chooseFiscalYear, openPage } from "./navigation.mjs";
 
 const entriesByID = rows => new Map(rows.map(row => [row.ID, row]));
 const manager = await onlineClient();
@@ -23,8 +23,7 @@ try {
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog");
   await page.goto(url);
-  await page.locator("#fiscal-switch summary").click();
-  await page.locator('[data-fiscal="' + year.ID + '"]').click();
+  await chooseFiscalYear(page, year.ID);
   const directory = page.locator("nav").getByRole("link", { name: "Wallet list", exact: true });
   if (!(await directory.isVisible())) await page.locator("#admin-navigation summary").click();
   await directory.click();
