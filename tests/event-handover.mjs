@@ -28,6 +28,8 @@ await cashier("online?event=" + punch.ID, { Ops: [...stand(till, 57000, 141520),
 await cashier("online?event=" + ledger.ID, { Ops: [make(byHand, "income", { Label: "Synthetic takings by hand", Amount: 84520, Method: "Bar" })] });
 const fair = await cashier("events", { Name: "Synthetic fair", Starts: day, Ends: day, Year: year.ID });
 await cashier("online?event=" + fair.ID, { Ops: stand(randomUUID(), 10000, 30000) });
+const market = await cashier("events", { Name: "Synthetic market", Starts: day, Ends: day, Year: year.ID });
+await cashier("online?event=" + market.ID, { Ops: stand(randomUUID(), 5000, 12000) });
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER });
 try {
@@ -79,19 +81,38 @@ try {
   // The closing dialog names takings not yet in the cashbook.
   await page.getByRole("button", { name: "Close event", exact: true }).click();
   await dialog.getByText("The counted takings are not yet in the general cashbook", { exact: false }).waitFor();
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
-  await page.locator(".page-head").getByRole("button", { name: "Hand over to the cashbook", exact: true }).click();
+  // Handed over and closed in one step, with the closing note typed there.
+  await dialog.getByLabel("Closing note (optional)").fill("Synthetic closing note");
+  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
   assert.equal(await dialog.getByLabel("Handover date").inputValue(), day);
   await dialog.getByText(/Handed over\s+€\s*200,00/).waitFor();
-  await dialog.getByRole("button", { name: "Hand over", exact: true }).click();
+  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
+  const closedFair = (await cashier("events?year=" + year.ID)).find((e) => e.ID === fair.ID);
+  assert.equal(closedFair.Closed, true, "The event was not closed after the handover.");
+  assert.equal((await cashier("online?event=" + fair.ID, {})).closingNote, "Synthetic closing note");
   const books = (await cashier("online?event=" + ledger.ID, {})).entries.filter((r) => r.Kind === "income");
   const handover = books.find((r) => r.Data.Label === "Handover Synthetic fair");
   assert.equal(handover?.Data.Amount, 20000);
   assert.equal(handover.Data.Method, "Bar");
+  console.log("PASS without a receipt in the cashbook the closing dialog hands over the counted takings as one cash receipt and closes the event");
+
+  // A close refused after the handover leaves the handover in place and asks again, the note kept.
+  await open(market);
+  await page.locator('.tabs [data-page="Perioden"]').click();
+  await page.getByRole("button", { name: "Close event", exact: true }).click();
+  await dialog.getByLabel("Closing note (optional)").fill("Synthetic kept note");
+  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
+  await dialog.getByLabel(/Set the observed balance to/).uncheck();
+  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
+  await dialog.locator(".entry-error").filter({ hasText: /\S/ }).waitFor();
+  assert.equal(await dialog.getByLabel("Closing note (optional)").inputValue(), "Synthetic kept note");
+  assert.equal(await dialog.getByRole("button", { name: "Hand over and close", exact: true }).count(), 0);
+  const ledgerAfter = (await cashier("online?event=" + ledger.ID, {})).entries;
+  assert.equal(ledgerAfter.find((r) => r.Data.Label === "Handover Synthetic market")?.Data.Amount, 7000);
+  assert.equal((await cashier("events?year=" + year.ID)).find((e) => e.ID === market.ID).Closed, false);
   assert.deepEqual(errors, []);
-  console.log("PASS without a receipt in the cashbook the handover books one cash receipt for the counted takings");
+  console.log("PASS a close refused after the handover keeps the handover and opens the closing dialog again with its note");
 } finally {
   await browser.close();
 }

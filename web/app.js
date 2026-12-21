@@ -3830,6 +3830,8 @@ function handoverChange(receipt, amount) {
 async function openHandover(b) {
   canWrite();
   const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
+  // From the closing dialog the event closes after the handover, with the note typed there.
+  const closing = b.dataset.thenClose ? { note: String(b.closest("form")?.elements.closingNote?.value || "").trim() } : null;
   const ready = (state) => !(state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked);
   if (!ready(cashSettlement(rows(), wallet))) throw Error("Review the counts first.");
   const eventID = s.event.ID;
@@ -3859,12 +3861,12 @@ async function openHandover(b) {
     "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
     "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
     (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), "Hand over", button("cancel", "Cancel", true)));
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
   const seen = rows().reduce((m, r) => (BigInt(r.Data.BalanceOrder || 0) > m ? BigInt(r.Data.BalanceOrder) : m), 0n);
   const seenRows = rows().filter((r) => r.Data.Amount != null).map((r) => r.ID);
-  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen, seenRows });
+  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen, seenRows, closing });
   f.dataset.event = eventID; f.dataset.wallet = wallet;
   f.addEventListener("input", () => (f.request = crypto.randomUUID()));
   const existing = () => ledgerAccounts || f.elements.source.value === "existing";
@@ -3910,6 +3912,27 @@ async function handOver(f, vals) {
       ActualLabel: "Observed balance after the handover" } : {}) };
   await api("events/handover", body);
   await sync();
+  if (f.closing) await closeAfterHandover(f.closing.note);
+}
+async function closeAfterHandover(note) {
+  try {
+    // Takings that another count made ready meanwhile are handed over first.
+    if (handoverOffers(rows()).length) throw Error("Other counted takings are not yet in the general cashbook. Hand them over before closing.");
+    await sync({ Action: "Abschluss", ...(note ? { ClosingNote: note } : {}) });
+  } catch (e) {
+    // The handover stands: the closing dialog opens again with its note and says why.
+    show();
+    const again = article.querySelector('[data-open-form="scope-closure"]');
+    if (!again) closeEditor();
+    else {
+      openEditor(again, sourceText(again), again.nextElementSibling.innerHTML);
+      const kept = entryDialog.querySelector("[name=closingNote]");
+      if (kept) kept.value = note;
+    }
+    throw e;
+  }
+  [years, allSpaces] = await Promise.all([api("years"), api("events")]);
+  events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
 }
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
@@ -7660,6 +7683,14 @@ function handoverNotice() {
   const [next] = handoverOffers(rows());
   return next === undefined ? "" : handoverButton(next, cashSettlement(rows(), next).linked > 0);
 }
+// Takings not yet in the cashbook are named on closing; one count's can be
+// handed over and the event closed in one step.
+function closingHandover(offers) {
+  if (!offers.length) return "";
+  return "<p>The counted takings are not yet in the general cashbook. Hand them over before closing, so the cashbook shows them.</p>" +
+    (offers.length > 1 ? "" : '<div class="actions"><button type="button" class="strong" data-handover="' + esc(offers[0] || "settlement-total") +
+      '" data-then-close="1" aria-haspopup="dialog">Hand over and close</button></div>');
+}
 function closingControls() {
   if (offlineEnabled || !keepsBooks(s.role)) return "";
   const year = s.event.General && !!s.event.Year;
@@ -7699,9 +7730,7 @@ function closingControls() {
         " · " +
         esc(description) +
         "</p>" +
-        (!closed && !s.event.General && handoverOffers(rows()).length
-          ? "<p>The counted takings are not yet in the general cashbook. Hand them over before closing, so the cashbook shows them.</p>"
-          : "") +
+        (!closed && !s.event.General ? closingHandover(handoverOffers(rows())) : "") +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
