@@ -3791,14 +3791,18 @@ async function openHandover(b) {
   const eventID = s.event.ID;
   const fetchReceipts = (search, page = 0) => api("events/wallet-links?" + new URLSearchParams({ event: eventID, wallet, search, page }));
   const receipts = await fetchReceipts("");
+  // The receipts list every allocation of this count first; a page full of them may continue on the next.
+  let assigned = receipts.reduce((n, r) => n + (r.Assigned || 0), 0);
+  for (let page = 1, last = receipts; last.length > 100 && last.every((r) => r.Assigned); page++) {
+    last = await fetchReceipts("", page);
+    assigned += last.slice(1).reduce((n, r) => n + (r.Assigned || 0), 0);
+  }
   if (s.event.ID !== eventID) return;
   // The event may have reloaded during the request, so everything shown is read from it as it is now.
   const state = cashSettlement(rows(), wallet);
   if (!ready(state)) throw Error("Review the counts first.");
-  // The receipts list every allocation of this count first; another sum means one changed meanwhile.
-  // A full page of allocated receipts may continue on the next, so it is not compared.
-  const complete = receipts.length < 101 || receipts.some((r) => !r.Assigned);
-  if (complete && receipts.reduce((n, r) => n + (r.Assigned || 0), 0) !== state.linked) throw Error("The count changed. Review settlement again.");
+  // Allocations of another sum than the event shows mean one changed meanwhile.
+  if (assigned !== state.linked) throw Error("The count changed. Review settlement again.");
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
   const actuals = rows().filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
