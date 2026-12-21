@@ -1163,8 +1163,6 @@ async function sync(extra = {}) {
       out = await workspaceRequest(s.event.ID, extra);
     if (turn !== endedSignIns) throw signInEnded();
     s = onlineSnapshot(out, s);
-    // A note kept for closing has done its part once the event is closed.
-    if (extra.Action === "Abschluss") closingDraft = null;
     return;
   }
   if (s.recovery)
@@ -3831,16 +3829,11 @@ function handoverChange(receipt, amount) {
     return "This receipt also counts for another event. Choose a receipt of this event alone.";
   return taken && (amount === 0 || receipt.Handed === receipt.Total) ? "" : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one.";
 }
-// The note typed on closing before the handover was opened from there; the
-// closing dialog shows it again however the handover was left.
-let closingDraft = null;
 async function openHandover(b) {
   canWrite();
   const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
-  // From the closing dialog the event closes after the handover, with the note typed there.
-  const closing = b.dataset.thenClose ? { note: String(b.closest("form")?.elements.closingNote?.value || "").trim() } : null;
-  // The note belongs to this sign-in; one that ends leaves it behind.
-  if (closing) closingDraft = { event: s.event.ID, note: closing.note, turn: endedSignIns };
+  // From the closing page the event closes in the same step, or nothing is recorded.
+  const closing = !!b.dataset.thenClose;
   const ready = (state) => !(state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked);
   if (!ready(cashSettlement(rows(), wallet))) throw Error("Review the counts first.");
   const eventID = s.event.ID;
@@ -3870,8 +3863,8 @@ async function openHandover(b) {
     "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
     "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
     (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
-    // Cancel goes back to the closing dialog it came from, with its note.
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), closing ? "Hand over and close" : "Hand over", button(closing ? "cancelHandover" : "cancel", "Cancel", true)));
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? closingNoteField() : ""),
+      closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
   const seen = rows().reduce((m, r) => (BigInt(r.Data.BalanceOrder || 0) > m ? BigInt(r.Data.BalanceOrder) : m), 0n);
@@ -3919,46 +3912,20 @@ async function handOver(f, vals) {
     ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
       : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),
     ...(observe ? { Observe: true, Seen: String(f.seen), SeenRows: f.seenRows, Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
-      ActualLabel: "Observed balance after the handover" } : {}) };
+      ActualLabel: "Observed balance after the handover" } : {}),
+    // The server closes the event in the same transaction; a refused close records nothing.
+    ...(f.closing ? { Close: true, ClosingNote: (vals.closingNote || "").trim() } : {}) };
   await api("events/handover", body);
-  if (f.closing) return closeAfterHandover(f.closing.note);
-  await sync();
-}
-// A form kept with its button; the closing form shows the note typed before a handover.
-function openPopupForm(b) {
-  openEditor(b, sourceText(b), b.nextElementSibling.innerHTML);
-  const note = entryDialog.querySelector("#scope-closure [name=closingNote]");
-  if (note && closingDraft?.event === s?.event.ID && closingDraft.turn === endedSignIns) note.value = closingDraft.note;
-}
-// The closing dialog again, with the note typed before.
-function reopenClosing(note) {
-  const again = article.querySelector('[data-open-form="scope-closure"]');
-  if (!again) return closeEditor();
-  openEditor(again, sourceText(again), again.nextElementSibling.innerHTML);
-  const kept = entryDialog.querySelector("[name=closingNote]");
-  if (kept) kept.value = note;
-}
-async function closeAfterHandover(note) {
+  // Recorded: until it is read back, the page offers no handover from what it showed before.
+  s.handoverUnread = true;
   try {
-    // The handover stands from here on; what follows only reads it and closes.
-    s.handoverUnread = true;
     await sync();
-    // Takings that another count made ready meanwhile are handed over first.
-    if (handoverOffers(rows()).length) throw Error("Other counted takings are not yet in the general cashbook. Hand them over before closing.");
-    await sync({ Action: "Abschluss", ...(note ? { ClosingNote: note } : {}) });
+    if (f.closing) await reloadYearLists();
   } catch (e) {
-    // The handover stands: the closing dialog opens again with its note and says why.
-    show();
-    reopenClosing(note);
-    throw e;
-  }
-  try {
-    [years, allSpaces] = await Promise.all([api("years"), api("events")]);
-    events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
-  } catch (e) {
-    // The event is closed: its workspace shows as closed, with the error from reading the lists.
+    // The dialog has done its part; the page says what could not be read.
     closeEditor();
     show();
+    e.refresh = true;
     throw e;
   }
 }
@@ -7708,17 +7675,20 @@ const handoverOffers = (entries) => (s.event.Year && !s.handoverUnread ? handove
 const handoverButton = (wallet, linked) => '<button type="button" class="strong" data-handover="' + esc(wallet || "settlement-total") + '" aria-haspopup="dialog">' +
   (linked ? "Adjust the handover to the cashbook" : "Hand over to the cashbook") + "</button>";
 // The next count whose takings the cashbook does not hold yet; the others follow.
-function handoverNotice() {
-  const [next] = handoverOffers(rows());
-  return next === undefined ? "" : handoverButton(next, cashSettlement(rows(), next).linked > 0);
+// On the closing page a single one is also handed over and closed in one step;
+// with account assignment each account's balance is recorded there first.
+function handoverNotice(closing = false) {
+  const offers = handoverOffers(rows()), [next] = offers;
+  if (next === undefined) return "";
+  return handoverButton(next, cashSettlement(rows(), next).linked > 0) + (!closing || offers.length > 1 || s.event.Accounts ? "" :
+    '<button type="button" class="strong" data-handover="' + esc(next || "settlement-total") + '" data-then-close="1" aria-haspopup="dialog">Hand over and close</button>');
 }
-// Takings not yet in the cashbook are named on closing; one count's can be
-// handed over and the event closed in one step.
-function closingHandover(offers) {
-  if (!offers.length) return "";
-  return "<p>The counted takings are not yet in the general cashbook. Hand them over before closing, so the cashbook shows them.</p>" +
-    (offers.length > 1 ? "" : '<div class="actions"><button type="button" class="strong" data-handover="' + esc(offers[0] || "settlement-total") +
-      '" data-then-close="1" aria-haspopup="dialog">Hand over and close</button></div>');
+const closingNoteField = () =>
+  // The hint sits under the note it explains.
+  label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea><small>Printed in the closing report, for example what was agreed with the auditors.</small>');
+async function reloadYearLists() {
+  [years, allSpaces] = await Promise.all([api("years"), api("events")]);
+  events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
 }
 function closingControls() {
   if (offlineEnabled || !keepsBooks(s.role)) return "";
@@ -7747,7 +7717,7 @@ function closingControls() {
       : "The balances and settlement will be checked. Closing makes the workspace read-only.";
   return (
     (year && closed ? carryOffer() : "") +
-    (!closed && !s.event.General ? handoverNotice() : "") +
+    (!closed && !s.event.General ? handoverNotice(true) : "") +
     (year
       ? '<button type="button" class="secondary" data-act="yearBalances">Account reconciliation</button>'
       : "") +
@@ -7759,13 +7729,14 @@ function closingControls() {
         " · " +
         esc(description) +
         "</p>" +
-        (!closed && !s.event.General ? closingHandover(handoverOffers(rows())) : "") +
+        (!closed && !s.event.General && handoverOffers(rows()).length
+          ? "<p>The counted takings are not yet in the general cashbook. Hand them over before closing, so the cashbook shows them.</p>"
+          : "") +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
             ? ""
-            : // The hint sits under the note it explains.
-              label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea><small>Printed in the closing report, for example what was agreed with the auditors.</small>')) +
+            : closingNoteField()) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -9828,8 +9799,7 @@ async function submit(f) {
       const note = (vals.closingNote || "").trim();
       await sync({ Action: vals.action, ...(note ? { ClosingNote: note } : {}) });
     }
-    [years, allSpaces] = await Promise.all([api("years"), api("events")]);
-    events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
+    await reloadYearLists();
   }
   if (id === "handover") {
     const wallet = rows().find((r) => r.ID === vals.wallet),
@@ -11069,7 +11039,10 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.closest(".admin-console")) return;
-  if (b.dataset.openForm) return openPopupForm(b);
+  if (b.dataset.openForm) {
+    openEditor(b, sourceText(b), b.nextElementSibling.innerHTML);
+    return;
+  }
   if (b.dataset.act === "sourceQuestion") {
     kind = "source-question";
     openRecord(b);
@@ -11956,9 +11929,6 @@ document.addEventListener("click", (e) => {
         break;
       case "cancel":
         dismissEditor();
-        return;
-      case "cancelHandover":
-        reopenClosing(entryDialog.querySelector("#event-handover")?.closing?.note || "");
         return;
       case "keepRecord":
         entryDialog.querySelector(".discard-check")?.remove();

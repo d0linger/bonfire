@@ -991,37 +991,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if metadataOnly {
 		source = "online_settlement_entries"
 	}
-	rows, err := tx.Query(ctx, `SELECT j.id,j.kind,j.device::text,j.revision,
-		j.data || CASE WHEN a.active IS FALSE THEN jsonb_build_object('Fields',coalesce(nullif(j.data->'Fields','null'::jsonb),'{}'::jsonb)||jsonb_build_object('masterInactive','ja'))
-		   ELSE '{}'::jsonb END
-		|| CASE WHEN j.id LIKE 'import:%' AND j.revision>1 AND j.data->>'ImportNote' IS NULL THEN
-			jsonb_strip_nulls(jsonb_build_object('ImportNote',(SELECT h.data->>'Note' FROM journal_history h
-			WHERE h.event=j.event AND h.target=j.id AND h.direction=1 AND h.revision=1 ORDER BY h.id LIMIT 1)))
-		   ELSE '{}'::jsonb END FROM `+source+` j LEFT JOIN fire_account_links l ON (j.event,j.id)=(l.event,l.local_id)
-		LEFT JOIN fire_accounts a ON a.id=l.account WHERE j.event=$1 AND j.kind<>'contact'
-		UNION ALL SELECT id,'contact',device::text,revision,data FROM directory c WHERE `+contactVisible+" ORDER BY id", d.Event, d.Role)
+	entries, conflicts, err := workspaceRows(ctx, tx, d, source, metadataOnly)
 	if err != nil {
 		return nil, err
-	}
-	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
-	if err != nil {
-		return nil, err
-	}
-	rows, err = tx.Query(ctx, `SELECT id::text,target,kind,
-		CASE WHEN $2 AND kind IN ('attachment','attachment-file') THEN attachment_metadata ELSE data END,
-		base FROM operations WHERE event=$1 AND outcome='Konflikt' ORDER BY recorded_at`, d.Event, metadataOnly)
-	if err != nil {
-		return nil, err
-	}
-	conflicts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[clash])
-	if err != nil {
-		return nil, err
-	}
-	for i := range entries {
-		projectData(&entries[i].Data, entries[i].Kind, d)
-	}
-	for i := range conflicts {
-		projectData(&conflicts[i].Data, conflicts[i].Kind, d)
 	}
 	// Sync snapshots may be retained on devices. Only return the state and
 	// opaque references. Personal sessions must request the explanation separately.
@@ -1056,8 +1028,8 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return nil, err
 	}
-	var pending int
-	if err = tx.QueryRow(ctx, "SELECT count(*) FROM devices WHERE event=$1 AND NOT online_actor AND NOT sealed", d.Event).Scan(&pending); err != nil {
+	pending, err := unsealedDevices(ctx, tx, d.Event)
+	if err != nil {
 		return nil, err
 	}
 	if q.ClosingPreview {
@@ -1092,38 +1064,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return nil, fail("The general cashbook is already closed; its closing note stays as recorded.")
 	}
 	if q.Action == "Abschluss" || q.Action == closeYear && !alreadyClosed {
-		if !keepsBooks(d.Role) {
-			return nil, problem{403, "Write access is required to close this workspace."}
-		}
-		if pending != 0 || len(conflicts) > 0 || d.Closed {
-			return nil, fail("All devices must be sealed, the event must be open, and all discrepancies must be resolved.")
-		}
-		if err = validateSettlement(entries); err != nil {
-			return nil, fail(err.Error())
-		}
-		if err = checkOpenPayments(entries); err != nil {
-			return nil, err
-		}
-		if err = validateCarry(ctx, tx, entries); err != nil {
-			return nil, err
-		}
-		if err = eventBalance(ctx, tx, d, entries); err != nil {
-			return nil, err
-		}
-		_, err = tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode,note) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4,NULLIF($5,'') FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts, q.ClosingNote)
-		if err != nil {
-			return nil, err
-		}
-		_, err = tx.Exec(ctx, "UPDATE events SET closed=true WHERE id=$1", d.Event)
-		if err != nil {
-			return nil, err
-		}
-		d.Closed = true
 		action := "Veranstaltungsabschluss"
 		if q.Action == closeYear {
 			action = "Kassenbuch abgeschlossen"
 		}
-		if err = audit(ctx, tx, d.Event, d.User, action, d.Event); err != nil {
+		if err = closeWorkspace(ctx, tx, &d, entries, pending, len(conflicts), q.ClosingNote, action); err != nil {
 			return nil, err
 		}
 	}
@@ -1371,4 +1316,82 @@ func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain")
 	fmt.Fprintf(w, "bonfire_online_request_errors_total %d\n", onlineSaveErrors.Load())
 	fmt.Fprintf(w, "bonfire_devices_unsealed %d\nbonfire_conflicts_open %d\nbonfire_database_bytes %d\nbonfire_last_backup_timestamp_seconds %d\nbonfire_devices_stale %d\nbonfire_sync_errors_total %d\nbonfire_request_errors_total %d\n", open, clashes, dbBytes, backupAt, stale, rejectedSync.Load(), failedRequests.Load())
+}
+
+// workspaceRows reads a workspace's entries and open conflicts as its owner
+// may see them; a closing checks and records these.
+func workspaceRows(ctx context.Context, tx pgx.Tx, d device, source string, metadataOnly bool) ([]row, []clash, error) {
+	rows, err := tx.Query(ctx, `SELECT j.id,j.kind,j.device::text,j.revision,
+		j.data || CASE WHEN a.active IS FALSE THEN jsonb_build_object('Fields',coalesce(nullif(j.data->'Fields','null'::jsonb),'{}'::jsonb)||jsonb_build_object('masterInactive','ja'))
+		   ELSE '{}'::jsonb END
+		|| CASE WHEN j.id LIKE 'import:%' AND j.revision>1 AND j.data->>'ImportNote' IS NULL THEN
+			jsonb_strip_nulls(jsonb_build_object('ImportNote',(SELECT h.data->>'Note' FROM journal_history h
+			WHERE h.event=j.event AND h.target=j.id AND h.direction=1 AND h.revision=1 ORDER BY h.id LIMIT 1)))
+		   ELSE '{}'::jsonb END FROM `+source+` j LEFT JOIN fire_account_links l ON (j.event,j.id)=(l.event,l.local_id)
+		LEFT JOIN fire_accounts a ON a.id=l.account WHERE j.event=$1 AND j.kind<>'contact'
+		UNION ALL SELECT id,'contact',device::text,revision,data FROM directory c WHERE `+contactVisible+" ORDER BY id", d.Event, d.Role)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err = tx.Query(ctx, `SELECT id::text,target,kind,
+		CASE WHEN $2 AND kind IN ('attachment','attachment-file') THEN attachment_metadata ELSE data END,
+		base FROM operations WHERE event=$1 AND outcome='Konflikt' ORDER BY recorded_at`, d.Event, metadataOnly)
+	if err != nil {
+		return nil, nil, err
+	}
+	conflicts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[clash])
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range entries {
+		projectData(&entries[i].Data, entries[i].Kind, d)
+	}
+	for i := range conflicts {
+		projectData(&conflicts[i].Data, conflicts[i].Kind, d)
+	}
+	return entries, conflicts, nil
+}
+
+// unsealedDevices counts the offline devices of a workspace still entering.
+func unsealedDevices(ctx context.Context, tx pgx.Tx, event string) (int, error) {
+	var pending int
+	err := tx.QueryRow(ctx, "SELECT count(*) FROM devices WHERE event=$1 AND NOT online_actor AND NOT sealed", event).Scan(&pending)
+	return pending, err
+}
+
+// closeWorkspace checks a workspace as its closing page does and closes it,
+// with the note for the closing report; action names the closing in the audit.
+func closeWorkspace(ctx context.Context, tx pgx.Tx, d *device, entries []row, pending, conflicts int, note, action string) error {
+	if !keepsBooks(d.Role) {
+		return problem{403, "Write access is required to close this workspace."}
+	}
+	if pending != 0 || conflicts > 0 || d.Closed {
+		return fail("All devices must be sealed, the event must be open, and all discrepancies must be resolved.")
+	}
+	if err := validateSettlement(entries); err != nil {
+		return fail(err.Error())
+	}
+	if err := checkOpenPayments(entries); err != nil {
+		return err
+	}
+	if err := validateCarry(ctx, tx, entries); err != nil {
+		return err
+	}
+	if err := eventBalance(ctx, tx, *d, entries); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO event_closures(event,version,snapshot,reviewer,account_mode,note) SELECT $1,coalesce(max(version),0)+1,$2,$3,$4,NULLIF($5,'') FROM event_closures WHERE event=$1", d.Event, closureEvidence(entries), d.User, d.Accounts, note)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE events SET closed=true WHERE id=$1", d.Event)
+	if err != nil {
+		return err
+	}
+	d.Closed = true
+	return audit(ctx, tx, d.Event, d.User, action, d.Event)
 }

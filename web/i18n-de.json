@@ -2946,6 +2946,5 @@
   "Delete this fiscal year?": "Dieses Geschäftsjahr löschen?",
   "Deleting cannot be undone. The deletion is recorded in the audit trail.": "Das Löschen lässt sich nicht rückgängig machen. Die Löschung wird im Prüfprotokoll festgehalten.",
   "Of which {} handed over to the cashbook": "Davon {} ans Kassenbuch übergeben",
-  "Hand over and close": "Übergeben und abschließen",
-  "Other counted takings are not yet in the general cashbook. Hand them over before closing.": "Weitere gezählte Einnahmen sind noch nicht im allgemeinen Kassenbuch. Vor dem Abschluss übergeben."
+  "Hand over and close": "Übergeben und abschließen"
 }

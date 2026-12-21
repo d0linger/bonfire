@@ -75,55 +75,58 @@ try {
   assert.equal((await cashier("online?event=" + punch.ID, { Action: "Abschluss" })).closed, true);
   console.log("PASS a receipt typed into the cashbook is handed over, the event's posting and observed balance go to zero and it closes");
 
-  // Without a receipt in the cashbook the handover books one, offered on the closing page too.
+  // Without a receipt in the cashbook the handover books one; on the closing page it also closes the event.
+  const handedOver = async (label) => (await cashier("online?event=" + ledger.ID, {})).entries.find((r) => r.Kind === "income" && r.Data.Label === label);
+  const isClosed = async (event) => (await cashier("events?year=" + year.ID)).find((e) => e.ID === event.ID).Closed;
   await open(fair);
   await page.locator('.tabs [data-page="Perioden"]').click();
   // The closing dialog names takings not yet in the cashbook.
   await page.getByRole("button", { name: "Close event", exact: true }).click();
   await dialog.getByText("The counted takings are not yet in the general cashbook", { exact: false }).waitFor();
-  // Handed over and closed in one step, with the closing note typed there.
-  await dialog.getByLabel("Closing note (optional)").fill("Synthetic closing note");
-  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
-  // Cancel goes back to closing, the note kept.
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  assert.equal(await dialog.getByLabel("Closing note (optional)").inputValue(), "Synthetic closing note");
-  // Left with Escape, closing opened again still shows the note.
-  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
-  await dialog.getByLabel("Handover date").waitFor();
+  await dialog.waitFor({ state: "hidden" });
+  // Left with Escape, nothing is recorded.
+  const combined = page.locator("article").getByRole("button", { name: "Hand over and close", exact: true });
+  await combined.click();
+  await dialog.getByLabel("Closing note (optional)").fill("Synthetic closing note");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "Close event", exact: true }).click();
-  assert.equal(await dialog.getByLabel("Closing note (optional)").inputValue(), "Synthetic closing note");
-  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
+  assert.equal(await handedOver("Handover Synthetic fair"), undefined);
+  assert.equal(await isClosed(fair), false);
+  // Handed over and closed in one step, with the closing note typed in the same dialog.
+  await combined.click();
   assert.equal(await dialog.getByLabel("Handover date").inputValue(), day);
   await dialog.getByText(/Handed over\s+€\s*200,00/).waitFor();
+  await dialog.getByLabel("Closing note (optional)").fill("Synthetic closing note");
   await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  const closedFair = (await cashier("events?year=" + year.ID)).find((e) => e.ID === fair.ID);
-  assert.equal(closedFair.Closed, true, "The event was not closed after the handover.");
+  assert.equal(await isClosed(fair), true, "The event was not closed with the handover.");
   assert.equal((await cashier("online?event=" + fair.ID, {})).closingNote, "Synthetic closing note");
-  const books = (await cashier("online?event=" + ledger.ID, {})).entries.filter((r) => r.Kind === "income");
-  const handover = books.find((r) => r.Data.Label === "Handover Synthetic fair");
+  const handover = await handedOver("Handover Synthetic fair");
   assert.equal(handover?.Data.Amount, 20000);
   assert.equal(handover.Data.Method, "Bar");
-  console.log("PASS without a receipt in the cashbook the closing dialog hands over the counted takings as one cash receipt and closes the event");
+  console.log("PASS without a receipt in the cashbook the closing page hands over the counted takings as one cash receipt and closes the event in one step");
 
-  // A close refused after the handover leaves the handover in place and asks again, the note kept.
+  // A refused close records nothing: the dialog stays with every entry and says why.
   await open(market);
   await page.locator('.tabs [data-page="Perioden"]').click();
-  await page.getByRole("button", { name: "Close event", exact: true }).click();
+  await combined.click();
   await dialog.getByLabel("Closing note (optional)").fill("Synthetic kept note");
-  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
   await dialog.getByLabel(/Set the observed balance to/).uncheck();
   await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
   await dialog.locator(".entry-error").filter({ hasText: /\S/ }).waitFor();
   assert.equal(await dialog.getByLabel("Closing note (optional)").inputValue(), "Synthetic kept note");
-  assert.equal(await dialog.getByRole("button", { name: "Hand over and close", exact: true }).count(), 0);
-  const ledgerAfter = (await cashier("online?event=" + ledger.ID, {})).entries;
-  assert.equal(ledgerAfter.find((r) => r.Data.Label === "Handover Synthetic market")?.Data.Amount, 7000);
-  assert.equal((await cashier("events?year=" + year.ID)).find((e) => e.ID === market.ID).Closed, false);
+  assert.equal(await handedOver("Handover Synthetic market"), undefined);
+  assert.equal(await isClosed(market), false);
+  // Corrected in the same dialog, the step goes through.
+  await dialog.getByLabel(/Set the observed balance to/).check();
+  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await handedOver("Handover Synthetic market"))?.Data.Amount, 7000);
+  assert.equal(await isClosed(market), true);
+  assert.equal((await cashier("online?event=" + market.ID, {})).closingNote, "Synthetic kept note");
   assert.deepEqual(errors, []);
-  console.log("PASS a close refused after the handover keeps the handover and opens the closing dialog again with its note");
+  console.log("PASS a refused close records no handover, keeps the dialog with its entries, and goes through once corrected");
 } finally {
   await browser.close();
 }

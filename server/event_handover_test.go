@@ -322,4 +322,49 @@ func TestEventHandover(t *testing.T) {
 	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='duo-cash'", ledger); got != "5000" {
 		t.Fatalf("the shared receipt changed to %s on a release", got)
 	}
+
+	// Handed over and closed in one step: a refused close leaves no handover behind.
+	booth := f.atomic(a.events, "/api/events", event{Name: "Synthetic booth", Year: year.ID, Starts: day, Ends: day}).(event).ID
+	post(booth, till(), count("Anfang", 0), count("Ende", 6000))
+	f.event = booth
+	both := eventHandover{Linked: linked(booth), Event: booth, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 6000,
+		Label: "Handover synthetic booth", Date: day, Close: true, ClosingNote: "Synthetic closing note"}
+	noted := both
+	noted.Request, noted.Close = uuid(), false
+	if _, err := f.request(t.Context(), a.handOverEvent, path, noted); err == nil || !strings.Contains(err.Error(), "A closing note goes with a closing") {
+		t.Fatalf("a closing note without a close was refused with %v", err)
+	}
+	incomes := func() string {
+		return f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='income'", ledger)
+	}
+	booked := incomes()
+	// Without an observed balance the event cannot close, so nothing is handed over.
+	if _, err := f.request(t.Context(), a.handOverEvent, path, both); err == nil {
+		t.Fatal("an event without an observed balance closed")
+	}
+	if incomes() != booked || linked(booth) != 0 || f.value("SELECT closed::text FROM events WHERE id=$1", booth) != "false" ||
+		f.value("SELECT count(*)::text FROM audit WHERE subject=$1", both.Request) != "0" {
+		t.Fatal("a refused close left part of the handover behind")
+	}
+	both.Request, both.Observe, both.ActualLabel, both.Seen = uuid(), true, "Observed balance after the handover", seen(booth)
+	handed := f.atomic(a.handOverEvent, path, both).(map[string]string)["Receipt"]
+	for _, check := range [][3]string{
+		{"SELECT closed::text FROM events WHERE id=$1", booth, "true"},
+		{"SELECT note FROM event_closures WHERE event=$1 ORDER BY version DESC LIMIT 1", booth, "Synthetic closing note"},
+		{"SELECT string_agg(amount::text,',') FROM wallet_receipt_links WHERE event=$1", booth, "6000"},
+		{"SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='" + handed + "'", ledger, "6000"},
+		// The closing's audit names the event's own device, not the cashbook's.
+		{"SELECT count(*)::text FROM audit a JOIN devices v ON v.id=a.actor_device WHERE a.action='Veranstaltungsabschluss' AND a.event=$1 AND v.event=a.event", booth, "1"},
+	} {
+		if got := f.value(check[0], check[1]); got != check[2] {
+			t.Fatalf("%s: got %s, want %s", check[0], got, check[2])
+		}
+	}
+	// A retry answers as the first request did and closes nothing twice.
+	if again, err := f.request(t.Context(), a.handOverEvent, path, both); err != nil || again.(map[string]string)["Receipt"] != handed {
+		t.Fatalf("the retried handover and close answered %v, %v", again, err)
+	}
+	if got := f.value("SELECT count(*)::text FROM event_closures WHERE event=$1", booth); got != "1" {
+		t.Fatalf("the retry closed the event %s times", got)
+	}
 }
