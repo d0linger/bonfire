@@ -234,6 +234,15 @@ try {
     await dialog.getByLabel("Action or destination").selectOption(destination);
     await dialog.getByLabel("Reason", { exact: true }).fill("Fiktive Zuordnung berichtigt");
     await dialog.getByRole("button", { name: button }).click();
+    // A removal asks once more before anything is removed; a move does not.
+    if (destination === "remove") {
+      const confirm = page.locator("dialog.confirm-step");
+      await confirm.getByRole("button", { name: "Cancel" }).click();
+      await confirm.waitFor({ state: "detached" });
+      assert.ok(await dialog.locator('select[name=Target] option[value="' + target + '"]').count(), "A cancelled removal removed the entry.");
+      await dialog.getByRole("button", { name: button }).click();
+      await confirm.getByRole("button", { name: "Remove entry" }).click();
+    }
     await page.waitForFunction(
       (id) =>
         !Array.from(
@@ -246,6 +255,10 @@ try {
   assert.ok(await trigger.isVisible());
   await trigger.click();
   await dialog
+    .getByRole("button", { name: "Delete event", exact: true })
+    .click();
+  await page
+    .locator("dialog.confirm-step")
     .getByRole("button", { name: "Delete event", exact: true })
     .click();
   await dialog.waitFor({ state: "hidden" });

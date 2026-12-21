@@ -132,6 +132,29 @@ function confirmDone(text) {
   notice.textContent = "";
   confirmation.textContent = text;
 }
+// A step that cannot be undone asks once more, in a small dialog above the one
+// it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
+function confirmStep(title, body, act) {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "entry-modal confirm-step";
+    d.setAttribute("aria-labelledby", "confirm-step-title");
+    d.setAttribute("aria-describedby", "confirm-step-body");
+    d.innerHTML = '<h2 id="confirm-step-title">' + esc(title) + '</h2><div id="confirm-step-body">' + body + "</div>" +
+      '<div class="actions"><button type="button" data-confirm="yes">' + esc(act) + '</button><button type="button" class="secondary" data-confirm="no">Cancel</button></div>';
+    d.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-confirm]");
+      if (b) d.close(b.dataset.confirm);
+    });
+    d.addEventListener("close", () => {
+      d.remove();
+      resolve(d.returnValue === "yes");
+    }, { once: true });
+    document.body.append(d);
+    d.showModal();
+    d.querySelector('[data-confirm="no"]').focus();
+  });
+}
 // What became of the photo of the entry being saved: "" when kept as chosen,
 // "reduced" to fit the server's limit, or "converted" to a JPEG within it.
 let photoReduced = "";
@@ -3634,6 +3657,13 @@ function inspectBooking(trigger) {
     action(async () => {
       const reason = String(new FormData(event.target).get("reason") || "").trim();
       if (reason.length < 3) throw Error("Enter a reason.");
+      const number = journalNumberOf(list).get(row.ID);
+      if (!(await confirmStep("Delete this booking?",
+        "<p><strong>" + (number ? "<span>" + esc("No. " + number) + "</span> · " : "") + described(row) + "</strong>" +
+          (row.Data.Amount == null ? "" : " · " + esc(eur(row.Data.Amount))) + (row.Data.Date ? " · " + esc(dat(row.Data.Date)) : "") + "</p>" +
+          '<p><span>Reason for deleting</span>: <span translate="no">' + esc(reason) + "</span></p>" +
+          "<p>Deleting cannot be undone. Later bookings move up one journal number; the reason is recorded in the audit trail.</p>",
+        "Delete booking"))) return;
       await api("events/entries", {
         Event: s.event.ID,
         Target: row.ID,
@@ -4411,6 +4441,10 @@ function openWalletRemoval(trigger) {
       if (reason.length < 3) throw Error("Enter a reason.");
       const { own: mine, other } = walletDependents(rows(), wallet.ID);
       if (other.length) throw Error("Move or delete the bookings on this wallet first.");
+      if (!(await confirmStep("Remove this wallet?",
+        "<p><strong>" + own(wallet.Data.Label) + "</strong></p>" +
+          "<p>" + (mine.length ? "Removing cannot be undone. Its counts, plans and change top-ups go with it. The reason is recorded in the audit trail." : "Removing cannot be undone. The reason is recorded in the audit trail.") + "</p>",
+        "Remove wallet"))) return;
       // The wallet and its own entries go in one request: all or nothing.
       await api("events/entries", {
         Event: s.event.ID, Target: wallet.ID, Revision: wallet.Revision,
@@ -7417,6 +7451,8 @@ async function openEventCleanup(trigger, workspace, message = "") {
       ) +
       clearAll,
   );
+  const confirmEventDelete = () => confirmStep("Delete this event?",
+    "<p><strong>" + named(workspace) + "</strong></p><p>Deleting cannot be undone.</p>", "Delete event");
   const deleteEvent = async () => {
     await api("events/delete", { Event: workspace.ID });
     allSpaces = await api("events");
@@ -7440,6 +7476,10 @@ async function openEventCleanup(trigger, workspace, message = "") {
       // Nothing is removed from an event that could not be deleted afterwards.
       const { blocker } = await api("events/delete", { Event: workspace.ID, Check: true });
       if (blocker) throw Error(blocker);
+      if (!(await confirmStep("Remove all entries and delete this event?",
+        "<p><strong>" + named(workspace) + "</strong></p>" +
+          "<p>Every entry is removed and the event is deleted. This cannot be undone. The reason is recorded in the audit trail.</p>",
+        "Remove all and delete"))) return;
       const current = workspace.Year ? await assignedBookings(workspace.ID) : { ledger: "", bookings: [] };
       for (let i = 0; i < current.bookings.length; i += 500)
         await api("events/bookings", {
@@ -7551,13 +7591,18 @@ async function openEventCleanup(trigger, workspace, message = "") {
       const alert = entryDialog.querySelector(".entry-error");
       alert.replaceChildren();
       if (!items.length) {
-        await deleteEvent();
+        if (await confirmEventDelete()) await deleteEvent();
         return;
       }
       const values = Object.fromEntries(new FormData(editor));
       const item = items.find((i) => i.ID === values.Target);
       const removing = values.Destination === "remove";
       if (!values.Destination) throw Error("Select an action or a destination.");
+      if (removing && !(await confirmStep("Remove this entry?",
+        "<p><strong><span>" + esc(types[item.Kind] || item.Kind) + "</span> · " + own(item.Label) + "</strong>" +
+          (item.Amount == null ? "" : " · " + esc(eur(item.Amount))) + (item.Date ? " · " + esc(dat(item.Date)) : "") + "</p>" +
+          "<p>Removing cannot be undone. The reason is recorded in the audit trail.</p>",
+        "Remove entry"))) return;
       await api("events/entries", {
         ...values,
         Event: workspace.ID,

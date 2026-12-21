@@ -2931,5 +2931,15 @@
   "The event changed. Review the handover again.": "Die Veranstaltung hat sich geändert. Die Übergabe erneut prüfen.",
   "Choose a cash receipt for the handover.": "Für die Übergabe eine Bareinnahme wählen.",
   "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason.": "Es wird nichts mehr übergeben. Die Einnahme bleibt im Kassenbuch; dort mit Begründung löschen.",
-  "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event.": "Es wird nichts mehr übergeben. Die Einnahme bleibt unverändert im Kassenbuch, wo sie auch für eine andere Veranstaltung zählt."
+  "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event.": "Es wird nichts mehr übergeben. Die Einnahme bleibt unverändert im Kassenbuch, wo sie auch für eine andere Veranstaltung zählt.",
+  "Delete this booking?": "Diese Buchung löschen?",
+  "Deleting cannot be undone. Later bookings move up one journal number; the reason is recorded in the audit trail.": "Das Löschen lässt sich nicht rückgängig machen. Spätere Buchungen rücken eine Belegnummer vor; der Grund wird im Prüfprotokoll festgehalten.",
+  "Remove this wallet?": "Diese Geldtasche entfernen?",
+  "Removing cannot be undone. Its counts, plans and change top-ups go with it. The reason is recorded in the audit trail.": "Das Entfernen lässt sich nicht rückgängig machen. Ihre Zählungen, Planungen und Wechselgeld-Aufstockungen werden mit entfernt. Der Grund wird im Prüfprotokoll festgehalten.",
+  "Removing cannot be undone. The reason is recorded in the audit trail.": "Das Entfernen lässt sich nicht rückgängig machen. Der Grund wird im Prüfprotokoll festgehalten.",
+  "Remove this entry?": "Diesen Eintrag entfernen?",
+  "Delete this event?": "Diese Veranstaltung löschen?",
+  "Deleting cannot be undone.": "Das Löschen lässt sich nicht rückgängig machen.",
+  "Remove all entries and delete this event?": "Alle Einträge entfernen und diese Veranstaltung löschen?",
+  "Every entry is removed and the event is deleted. This cannot be undone. The reason is recorded in the audit trail.": "Alle Einträge werden entfernt und die Veranstaltung wird gelöscht. Das lässt sich nicht rückgängig machen. Der Grund wird im Prüfprotokoll festgehalten."
 }
