@@ -135,6 +135,8 @@ function confirmDone(text) {
 // A step that cannot be undone asks once more, in a small dialog above the
 // editor it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
 function confirmStep(title, body, act) {
+  // An editor closed meanwhile, as when the session ended during a request, asks nothing.
+  if (!entryDialog.open) return Promise.resolve(false);
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
     d.className = "entry-modal confirm-step";
@@ -1883,8 +1885,9 @@ function openContactMerge(b) {
   entryDialog.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    const merging = event.target;
     action(async () => {
-      const values = new FormData(event.target);
+      const values = new FormData(merging);
       const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
@@ -1903,7 +1906,8 @@ function openContactMerge(b) {
       // contact kept; the server checks them, dates of birth included.
       if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
-      if (!(await confirmStep("Merge these contacts?",
+      // The editor may have closed, or shown another form, while the usage was read.
+      if (!merging.isConnected || !(await confirmStep("Merge these contacts?",
         "<p><strong>" + esc(verbatim(duplicate.Data.Label) + " is merged into " + verbatim(keep.Data.Label) + ".") + "</strong></p>" +
           "<p>Its bookings move to the contact you keep, and it is archived. This cannot be undone.</p>",
         "Merge contact"))) return;

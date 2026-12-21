@@ -54,8 +54,14 @@ try {
   const confirm = page.locator("dialog.confirm-step");
   await confirm.getByRole("heading", { name: "Merge these contacts?" }).waitFor();
   assert.match(await confirm.innerText(), new RegExp("is merged into " + keepName));
+  const merges = [];
+  const onMerge = (request) => request.url().includes("/api/contacts/merge") && merges.push(request.url());
+  page.on("request", onMerge);
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await confirm.waitFor({ state: "detached" });
+  page.off("request", onMerge);
+  assert.deepEqual(merges, [], "A cancelled merge sent a request.");
+  assert.equal((await call("contacts/usage?contact=" + duplicate)).bookings.length, 2, "A cancelled merge moved bookings.");
   await dialog.getByRole("button", { name: "Merge contact" }).click();
   await confirm.getByRole("button", { name: "Merge contact" }).click();
   await dialog.locator(".entry-error").filter({ hasText: /\S/ }).waitFor();
