@@ -3777,6 +3777,8 @@ function unpostedSettlements(entries) {
 // event; a release only needs that handover.
 function handoverChange(receipt, amount) {
   if (amount > 0 && receipt.Method && receipt.Method !== "Bar") return "Choose a cash receipt for the handover.";
+  // A receipt assigned to an event as a whole counts there already.
+  if (amount > 0 && receipt.EventAssigned) return "This receipt is assigned to an event. Remove that assignment first.";
   if (receipt.Total === amount) return amount > receipt.Available ? "The receipt has insufficient unallocated funds for this allocation." : "";
   const taken = receipt.Assigned > 0 && receipt.Handed != null;
   if (taken && amount > 0 && receipt.Handed === receipt.Total && receipt.Total - receipt.Available > 0)

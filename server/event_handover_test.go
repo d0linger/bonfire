@@ -195,8 +195,17 @@ func TestEventHandover(t *testing.T) {
 		t.Fatalf("receipt %s is not offered", receipt)
 		return nil
 	}
-	if r := choice(market, "funds-several"); r["Handed"] != nil || r["Method"] != "Bar" {
-		t.Fatalf("an ordinary allocation is listed as handed over: %v %v", r["Handed"], r["Method"])
+	if r := choice(market, "funds-several"); r["Handed"] != nil || r["Method"] != "Bar" || r["EventAssigned"] != false {
+		t.Fatalf("an ordinary allocation is listed as handed over: %v %v %v", r["Handed"], r["Method"], r["EventAssigned"])
+	}
+	// A receipt assigned to an event as a whole is named as such, so the dialog refuses it before it is sent.
+	post(ledger, op{ID: uuid(), Target: "whole-event", Kind: "income", Data: data{Label: "Synthetic whole-event receipt", Date: day, Amount: number(10000), Method: "Bar"}})
+	f.event = ledger
+	f.atomic(a.saveEventBookings, "/api/events/bookings", eventBookingChange{Request: uuid(), Ledger: ledger, Event: market, Reason: "Synthetic assignment",
+		Entries: []eventBookingTarget{{ID: "whole-event", SourceRevision: 1}}})
+	f.event = market
+	if r := choice(market, "whole-event"); r["EventAssigned"] != true {
+		t.Fatalf("a receipt assigned to the event is listed with %v", r["EventAssigned"])
 	}
 	countAt(market, "Ende", 3000, 1)
 	over := eventHandover{Linked: linked(market), Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Label: "Handover synthetic market", Date: day}

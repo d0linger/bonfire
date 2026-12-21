@@ -74,7 +74,8 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
  g.name AS "Workspace", (j.data->>'Amount')::bigint AS "Total",
  (j.data->>'Amount')::bigint-coalesce(t.used,0)+coalesce(t.mine,0) AS "Available",
  coalesce(t.mine,0) AS "Assigned",coalesce(t.revision,0) AS "Revision",coalesce(j.data->>'Method','') AS "Method",
- (SELECT h.amount FROM wallet_receipt_revisions h WHERE h.source_event=g.id AND h.receipt=j.id AND h.event=e.id AND h.wallet=$2 AND h.handover ORDER BY h.revision DESC LIMIT 1) AS "Handed"
+ (SELECT h.amount FROM wallet_receipt_revisions h WHERE h.source_event=g.id AND h.receipt=j.id AND h.event=e.id AND h.wallet=$2 AND h.handover ORDER BY h.revision DESC LIMIT 1) AS "Handed",
+ EXISTS(SELECT FROM event_bookings b WHERE b.ledger=g.id AND b.entry=j.id) AS "EventAssigned"
  FROM events e JOIN events g ON g.fiscal_year=e.fiscal_year AND g.general_ledger
  JOIN entries j ON j.event=g.id AND j.kind='income'
  LEFT JOIN LATERAL(SELECT sum(l.amount)::bigint AS used,max(l.amount) FILTER(WHERE l.event=e.id AND l.wallet=$2) AS mine,
