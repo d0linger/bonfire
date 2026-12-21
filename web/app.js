@@ -7935,7 +7935,10 @@ async function selectFiscalWorkspace(yearID, eventID) {
     : defaultLedger(spaces);
   if (eventID && !chosen)
     throw Error("This workspace is unavailable in the selected fiscal year.");
+  const turn = endedSignIns;
   const out = chosen ? await workspaceRequest(chosen.ID, {}) : null;
+  // A workspace read for a sign-in that ended meanwhile is not shown.
+  if (turn !== endedSignIns) throw signInEnded();
   bookingReturn = null;
   lastBookingRow = "";
   selectedYear = yearID;
