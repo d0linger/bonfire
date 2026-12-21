@@ -3861,7 +3861,8 @@ async function openHandover(b) {
     "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
     "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
     (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
+    // Cancel goes back to the closing dialog it came from, with its note.
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), closing ? "Hand over and close" : "Hand over", button(closing ? "cancelHandover" : "cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
   const seen = rows().reduce((m, r) => (BigInt(r.Data.BalanceOrder || 0) > m ? BigInt(r.Data.BalanceOrder) : m), 0n);
@@ -3914,23 +3915,29 @@ async function handOver(f, vals) {
   if (f.closing) return closeAfterHandover(f.closing.note);
   await sync();
 }
+// The closing dialog again, with the note typed before. After a handover the
+// page could not read again, it offers no second handover of the same takings.
+function reopenClosing(note, stale = false) {
+  const again = article.querySelector('[data-open-form="scope-closure"]');
+  if (!again) return closeEditor();
+  openEditor(again, sourceText(again), again.nextElementSibling.innerHTML);
+  const kept = entryDialog.querySelector("[name=closingNote]");
+  if (kept) kept.value = note;
+  if (stale) entryDialog.querySelector("[data-then-close]")?.closest(".actions")?.remove();
+}
 async function closeAfterHandover(note) {
+  let read = false;
   try {
     // The handover stands from here on; what follows only reads it and closes.
     await sync();
+    read = true;
     // Takings that another count made ready meanwhile are handed over first.
     if (handoverOffers(rows()).length) throw Error("Other counted takings are not yet in the general cashbook. Hand them over before closing.");
     await sync({ Action: "Abschluss", ...(note ? { ClosingNote: note } : {}) });
   } catch (e) {
     // The handover stands: the closing dialog opens again with its note and says why.
     show();
-    const again = article.querySelector('[data-open-form="scope-closure"]');
-    if (!again) closeEditor();
-    else {
-      openEditor(again, sourceText(again), again.nextElementSibling.innerHTML);
-      const kept = entryDialog.querySelector("[name=closingNote]");
-      if (kept) kept.value = note;
-    }
+    reopenClosing(note, !read);
     throw e;
   }
   try {
@@ -11939,6 +11946,9 @@ document.addEventListener("click", (e) => {
         break;
       case "cancel":
         dismissEditor();
+        return;
+      case "cancelHandover":
+        reopenClosing(entryDialog.querySelector("#event-handover")?.closing?.note || "");
         return;
       case "keepRecord":
         entryDialog.querySelector(".discard-check")?.remove();

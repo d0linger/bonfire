@@ -84,6 +84,10 @@ try {
   // Handed over and closed in one step, with the closing note typed there.
   await dialog.getByLabel("Closing note (optional)").fill("Synthetic closing note");
   await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
+  // Cancel goes back to closing, the note kept.
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(await dialog.getByLabel("Closing note (optional)").inputValue(), "Synthetic closing note");
+  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
   assert.equal(await dialog.getByLabel("Handover date").inputValue(), day);
   await dialog.getByText(/Handed over\s+€\s*200,00/).waitFor();
   await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
