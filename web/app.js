@@ -3771,15 +3771,30 @@ function unpostedSettlements(entries) {
 // The handover of a count's takings to the general cashbook: a new cash
 // receipt there, or one entered there already, allocated to the count in one
 // step, with the event's own posting of the takings brought to zero.
+// Why the server would refuse to hand over this receipt for the amount, as it
+// checks it; empty when it takes it. Only a receipt a handover took follows a
+// recount, while it still states what was handed over and counts for no other
+// event; a release only needs that handover.
+function handoverChange(receipt, amount) {
+  if (amount > 0 && receipt.Method && receipt.Method !== "Bar") return "Choose a cash receipt for the handover.";
+  if (receipt.Total === amount) return "";
+  const taken = receipt.Assigned > 0 && receipt.Handed != null;
+  if (taken && amount > 0 && receipt.Handed === receipt.Total && receipt.Total - receipt.Available > 0)
+    return "This receipt also counts for another event. Choose a receipt of this event alone.";
+  return taken && (amount === 0 || receipt.Handed === receipt.Total) ? "" : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one.";
+}
 async function openHandover(b) {
   canWrite();
   const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
-  const state = cashSettlement(rows(), wallet);
-  if (state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked) throw Error("Review the counts first.");
+  const ready = (state) => !(state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked);
+  if (!ready(cashSettlement(rows(), wallet))) throw Error("Review the counts first.");
   const eventID = s.event.ID;
   const fetchReceipts = (search, page = 0) => api("events/wallet-links?" + new URLSearchParams({ event: eventID, wallet, search, page }));
   const receipts = await fetchReceipts("");
   if (s.event.ID !== eventID) return;
+  // The event may have reloaded during the request, so everything shown is read from it as it is now.
+  const state = cashSettlement(rows(), wallet);
+  if (!ready(state)) throw Error("Review the counts first.");
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
   const actuals = rows().filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
@@ -3807,16 +3822,12 @@ async function openHandover(b) {
     f.elements.receipt.required = existing();
     if (f.elements.date) f.elements.date.required = !existing();
     const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
-    // Only the receipt handed over before follows a recount; another of a different amount is refused.
-    // Correcting a receipt of the cashbook takes a reason of its own.
-    f.elements.reason.required = !!(existing() && receipt?.Assigned && receipt.Total !== amount);
-    f.querySelector("[data-handover-amount]").textContent = existing() && !receipt ? "" : existing() && receipt.Assigned && amount === 0
-      ? receipt.Total - receipt.Available > 0
+    f.elements.reason.required = !!(existing() && receipt && receipt.Total !== amount && handoverChange(receipt, amount) === "");
+    f.querySelector("[data-handover-amount]").textContent = !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
+      (amount === 0 ? receipt.Total - receipt.Available > 0
         ? "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event."
         : "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason."
-      : existing() && receipt.Total !== amount
-      ? receipt.Assigned ? "Handed over " + eur(amount) + " · The receipt is corrected from " + eur(receipt.Total) : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."
-      : "Handed over " + eur(amount);
+        : receipt.Total !== amount ? "Handed over " + eur(amount) + " · The receipt is corrected from " + eur(receipt.Total) : "Handed over " + eur(amount));
   };
   f.onreceipt = (receipt) => show(receipt);
   bindReceiptChoices(f, f.querySelector("[data-receipt-search]"), receipts, fetchReceipts);
@@ -3831,10 +3842,11 @@ async function handOver(f, vals) {
   canWrite();
   if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
   const wallet = f.dataset.wallet, state = cashSettlement(rows(), wallet);
-  if (state.countedCash !== f.settlement.countedCash || state.linked !== f.settlement.linked) throw Error("The count changed. Review settlement again.");
+  if (state.countedCash !== f.settlement.countedCash || state.linked !== f.settlement.linked || state.posting !== f.settlement.posting) throw Error("The count changed. Review settlement again.");
   const existing = !f.elements.source || vals.source === "existing";
   const receipt = existing ? f.receipts.find((r) => r.ID === vals.receipt) : null;
   if (existing && !receipt) throw Error("Select the actual cashbook receipt.");
+  if (f.elements.reason?.required && !vals.reason.trim()) throw Error("Enter a reason.");
   const observe = !!f.elements.observe?.checked;
   const body = { Event: s.event.ID, Wallet: wallet, Request: f.request, Counted: state.countedCash, PostRevision: state.posted?.Revision || 0,
     Reason: vals.reason.trim() || translatedIn(interfaceLanguage(), "Handed over to the cashbook"),

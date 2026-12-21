@@ -165,6 +165,24 @@ func TestEventHandover(t *testing.T) {
 	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id='funds-several'", ledger); got != "30000" {
 		t.Fatalf("the shared receipt changed to %s", got)
 	}
+	// The receipt list tells the dialog which receipt a handover took, so it promises no correction the server refuses.
+	choice := func(ev, receipt string) map[string]any {
+		t.Helper()
+		got, err := f.request(t.Context(), a.walletLinks, "/api/events/wallet-links?event="+ev+"&wallet=till&search=", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range got.([]map[string]any) {
+			if r["ID"] == receipt {
+				return r
+			}
+		}
+		t.Fatalf("receipt %s is not offered", receipt)
+		return nil
+	}
+	if r := choice(market, "funds-several"); r["Handed"] != nil || r["Method"] != "Bar" {
+		t.Fatalf("an ordinary allocation is listed as handed over: %v %v", r["Handed"], r["Method"])
+	}
 	countAt(market, "Ende", 3000, 1)
 	over := eventHandover{Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Label: "Handover synthetic market", Date: day}
 	if _, err := f.request(t.Context(), a.handOverEvent, path, over); err == nil || !strings.Contains(err.Error(), "Other receipts allocated") {
@@ -227,6 +245,9 @@ func TestEventHandover(t *testing.T) {
 	f.atomic(a.handOverEvent, path, eventHandover{Event: duo, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Receipt: "duo-cash", SourceRevision: 1})
 	raised := op{ID: uuid(), Target: "duo-cash", Kind: "income", Base: 1, Data: data{Label: "Synthetic duo receipt", Date: day, Amount: number(5000), Method: "Bar", Note: "Synthetic second till"}}
 	post(ledger, raised)
+	if r := choice(duo, "duo-cash"); r["Handed"] != int64(3000) || r["Total"] != int64(5000) {
+		t.Fatalf("the raised receipt is listed with %v handed over of %v", r["Handed"], r["Total"])
+	}
 	partner := f.atomic(a.events, "/api/events", event{Name: "Synthetic partner", Year: year.ID, Starts: day, Ends: day}).(event).ID
 	post(partner, till(), count("Anfang", 0), count("Ende", 2000))
 	f.atomic(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: partner, Wallet: "till", Receipt: "duo-cash", Request: uuid(), SourceRevision: 2, Amount: 2000, Counted: 2000})
