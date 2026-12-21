@@ -13,12 +13,12 @@
   "dependencies": {
     "@expo-google-fonts/carlito": "0.4.1",
     "@fontsource/ibm-plex-sans": "5.3.1",
-    "docx": "^9",
+    "docx": "9.18.0",
     "docx-preview": "0.4.1",
     "fflate": "^0.8.4",
     "html2canvas": "1.4.1",
     "jspdf": "^4",
-    "lucide": "1.89.0",
+    "lucide": "1.94.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "6.5.438",
     "qrcode-generator": "2.0.4"
@@ -26,14 +26,14 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
-    "acorn": "8.19.0",
+    "acorn": "8.19.2",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "esbuild": "^0.28",
-    "eslint": "10.16.0",
+    "eslint": "10.17.0",
     "globals": "17.15.0",
-    "playwright": "^1.65",
+    "playwright": "^1.66",
     "sharp": "0.35.6",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
