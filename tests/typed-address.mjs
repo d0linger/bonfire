@@ -1,9 +1,12 @@
 // An address typed or pasted into the tab while an action runs opens once it
-// is done: read again then, so one that names only a page opens in the fiscal
-// year the action chose, and of two typed meanwhile the later one opens. An
-// address typed while an earlier one is still opening takes over, and Back
-// then leads to the earlier one and the page before, each once.
+// is done: one that names only a page opens in the fiscal year the action
+// chose, and of two typed meanwhile the later one opens. An address typed
+// while an earlier one is still opening takes over, and Back then leads to
+// the earlier one and the page before, each once. Back pressed meanwhile is
+// not taken and keeps the typed address, and one typed while a booking is
+// saved in its dialog opens once the save is done.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
@@ -13,6 +16,10 @@ const ya = await call("years", { Name: "Typed address " + A, Starts: A + "-01-01
 const yb = await call("years", { Name: "Typed address " + B, Starts: B + "-01-01", Ends: B + "-12-31" });
 const la = (await call("events?year=" + ya.ID)).find((e) => e.General);
 const lb = (await call("events?year=" + yb.ID)).find((e) => e.General);
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": la.ID });
+const label = "Typed address booking " + randomUUID().slice(0, 8);
+const booking = { ID: randomUUID(), Kind: "expense", Target: randomUUID(), Base: 0, Data: { Date: A + "-05-05", Label: label, Amount: 1234, Method: "Überweisung", Category: "Insurance" } };
+await call("online?event=" + la.ID, { Ops: [booking] });
 const fair = await call("events", { Year: ya.ID, Name: "Typed address fair " + A, Starts: A + "-06-01", Ends: A + "-06-01" });
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -74,6 +81,28 @@ await page.goBack();
 await opened("Zahlungen", ya.ID, "Veranstaltungen");
 await page.goBack();
 await opened("Spenden", ya.ID);
+// 4. Back pressed while a typed address waits is not taken, and the typed
+// address still opens.
+await slowSwitch(yb.ID);
+await page.goto(origin + "/#Kontakte");
+await page.goBack();
+await opened("Kontakte", yb.ID);
+// 5. An address typed while a booking is saved in its dialog opens once the
+// save is done and the dialog closed.
+await page.goto(origin + "/#Journal/" + ya.ID + "/" + la.ID);
+await opened("Journal", ya.ID);
+await page.locator('[data-booking-detail="' + booking.Target + '"]').click();
+await page.locator("#entry-dialog").getByRole("button", { name: "Use as new booking" }).click();
+await page.locator("#record [name=Date]").fill(A + "-06-06");
+slow = true;
+await page.locator("#record").getByRole("button", { name: "Save", exact: true }).click();
+await page.waitForFunction(() => document.querySelector('article[aria-busy="true"]'));
+slow = false;
+await page.goto(origin + "/#Kontakte/" + ya.ID + "/" + la.ID);
+await opened("Kontakte", ya.ID);
+assert.equal(await page.locator("#entry-dialog[open]").count(), 0);
+const copies = (await call("online?event=" + la.ID, {})).entries.filter((r) => r.Kind === "expense" && r.Data.Label === label);
+assert.equal(copies.length, 2);
 await browser.close();
 assert.deepEqual(errors, []);
-console.log("PASS a typed address waits for a running action, opens in its fiscal year, gives way to a later one and keeps Back in order");
+console.log("PASS a typed address waits for a running action or save, opens in its fiscal year, gives way to a later one, outlasts an ignored Back and keeps Back in order");

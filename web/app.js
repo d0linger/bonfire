@@ -12073,9 +12073,15 @@ function closeMenu() {
 // returns to the previous page. The entry the application was opened with lies
 // below the first page, so Back from there leaves the application.
 window.addEventListener("popstate", (event) => {
+  // An address typed or pasted in this tab changes only the fragment and
+  // brings no state. It is read as it arrives; typed while an action runs,
+  // such as a save in its dialog or a workspace load from the menu, it waits
+  // for that action below, and only a dialog still open then keeps the page.
+  const typed = !event.state?.page;
+  const requested = typed && logged && !offlineEnabled ? requestedPlace() : null;
   // A dialog of the account, user or backup pages closes as Escape closes it.
   const other = [...document.querySelectorAll("dialog[open]")].filter((d) => d !== entryDialog).pop();
-  if (other || entryDialog.open || document.body.classList.contains("menu-open")) {
+  if (!(requested && busy) && (other || entryDialog.open || document.body.classList.contains("menu-open"))) {
     if (other) {
       if (other.dispatchEvent(new Event("cancel", { cancelable: true }))) other.close();
     } else if (entryDialog.open && !busy) {
@@ -12087,11 +12093,9 @@ window.addEventListener("popstate", (event) => {
     history.pushState(place, "", hashOf(place));
     return;
   }
-  // An address typed or pasted in this tab changes only the fragment: it
-  // brings no state, and the page it names is opened, in the fiscal year and
+  // The page a typed address names is opened in the fiscal year and
   // workspace it names, else in the current ones.
-  const typed = !event.state?.page;
-  let target = typed ? typedPlace() : event.state;
+  let target = typed ? typedPlace(requested) : event.state;
   if (!target?.page) {
     if (logged) history.back();
     return;
@@ -12099,17 +12103,18 @@ window.addEventListener("popstate", (event) => {
   if (!logged || offlineEnabled || !knownPage(target.page)) return;
   restoringPlace = true;
   let restored = false;
-  // A typed address opens once a running action is done, so it is not lost.
-  // It is read again then: the latest address counts, an earlier one still
-  // waiting gives way to it, and what it leaves out names the fiscal year and
-  // workspace that action left. Back while another action runs is not taken.
+  // A typed address opens once a running action is done, so it is not lost:
+  // the latest address counts, an earlier one still waiting gives way to it,
+  // and what it leaves out names the fiscal year and workspace that action
+  // left. Back while another action runs is not taken.
   const request = typed ? ++placeRequest : placeRequest;
   (typed ? whenIdle() : Promise.resolve()).then(() => {
     if (request !== placeRequest) return;
-    if (typed) target = typedPlace();
+    if (typed) target = typedPlace(requested);
     return action(async () => {
       // A dialog the finished action left open, such as a refused save, stays.
       if (!target?.page || !knownPage(target.page) || document.querySelector("dialog[open]")) return;
+      closeMenu();
       // The entry keeps the place the address was read as, so Back finds it
       // again also where a later address takes over before it opens.
       if (typed) history.replaceState(target, "", hashOf(target));
@@ -12136,8 +12141,7 @@ window.addEventListener("popstate", (event) => {
 });
 // The place an address typed into this tab names, in the current fiscal year
 // and workspace where it names none.
-function typedPlace() {
-  const requested = logged && !offlineEnabled ? requestedPlace() : null;
+function typedPlace(requested) {
   return (
     requested && {
       page: requested.page,
