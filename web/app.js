@@ -135,6 +135,8 @@ function confirmDone(text) {
 // A step that cannot be undone asks once more, in a small dialog above the
 // editor it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
 function confirmStep(title, body, act) {
+  // An editor closed meanwhile, as when the session ended during a request, asks nothing.
+  if (!entryDialog.open) return Promise.resolve(false);
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
     d.className = "entry-modal confirm-step";
@@ -893,6 +895,9 @@ function onlineSnapshot(out, previous = {}) {
     assignmentLedger: out.assignmentLedger || "",
     // The result of the event's settlement sheet, if it has one.
     documented: out.documented || null,
+    // While a recorded handover is not read back: the number the next reading
+    // sent after it gets. Only such a reading clears the mark.
+    handoverUnread: previous.handoverUnread && !(readOrder.get(out) >= previous.handoverUnread) ? previous.handoverUnread : 0,
     documentedRevision: out.documentedRevision || 0,
     // The note of the workspace's last closing, while it is closed.
     closingNote: out.closingNote || "",
@@ -904,6 +909,10 @@ function onlineSnapshot(out, previous = {}) {
     pinnedTemplates: out.entries.filter((r) => r.Kind === "template"),
   };
 }
+// Each reading of a workspace is numbered as it is sent, so an answer can be
+// told from one to a request sent before a later change.
+let readsSent = 0;
+const readOrder = new WeakMap();
 async function workspaceRequest(id, body) {
   if (!navigator.onLine)
     throw Error(
@@ -923,8 +932,10 @@ async function workspaceRequest(id, body) {
     if (form && !offlineEnabled && onlineUser && s && !suspendedRecord) storeDraft(recordDraft(form, true));
   }
   try {
+    const sent = ++readsSent;
     const result = await api("online?event=" + encodeURIComponent(id), body);
     unconfirmedWrites.delete(id);
+    if (result && typeof result === "object") readOrder.set(result, sent);
     return result;
   } catch (err) {
     if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
@@ -1883,8 +1894,9 @@ function openContactMerge(b) {
   entryDialog.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    const merging = event.target;
     action(async () => {
-      const values = new FormData(event.target);
+      const values = new FormData(merging);
       const keep = others.find((r) => r.ID === values.get("keep")), reason = String(values.get("reason")).trim();
       if (!keep) throw Error("Select a contact.");
       if (reason.length < 3) throw Error("Enter a reason.");
@@ -1903,6 +1915,11 @@ function openContactMerge(b) {
       // contact kept; the server checks them, dates of birth included.
       if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
+      // The editor may have closed, or shown another form, while the usage was read.
+      if (!merging.isConnected || !(await confirmStep("Merge these contacts?",
+        "<p><strong>" + esc(verbatim(duplicate.Data.Label) + " is merged into " + verbatim(keep.Data.Label) + ".") + "</strong></p>" +
+          "<p>Its bookings move to the contact you keep, and it is archived. This cannot be undone.</p>",
+        "Merge contact"))) return;
       let moved = 0, kept = 0;
       const seen = bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
       // The server records the merge first: it keeps its contact across a
@@ -3822,6 +3839,8 @@ function handoverChange(receipt, amount) {
 async function openHandover(b) {
   canWrite();
   const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
+  // From the closing page the event closes in the same step, or nothing is recorded.
+  const closing = !!b.dataset.thenClose;
   const ready = (state) => !(state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked);
   if (!ready(cashSettlement(rows(), wallet))) throw Error("Review the counts first.");
   const eventID = s.event.ID;
@@ -3851,12 +3870,13 @@ async function openHandover(b) {
     "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
     "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
     (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), "Hand over", button("cancel", "Cancel", true)));
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? closingNoteField() : ""),
+      closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
   const seen = rows().reduce((m, r) => (BigInt(r.Data.BalanceOrder || 0) > m ? BigInt(r.Data.BalanceOrder) : m), 0n);
   const seenRows = rows().filter((r) => r.Data.Amount != null).map((r) => r.ID);
-  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen, seenRows });
+  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen, seenRows, closing });
   f.dataset.event = eventID; f.dataset.wallet = wallet;
   f.addEventListener("input", () => (f.request = crypto.randomUUID()));
   const existing = () => ledgerAccounts || f.elements.source.value === "existing";
@@ -3899,9 +3919,22 @@ async function handOver(f, vals) {
     ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
       : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),
     ...(observe ? { Observe: true, Seen: String(f.seen), SeenRows: f.seenRows, Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
-      ActualLabel: "Observed balance after the handover" } : {}) };
+      ActualLabel: "Observed balance after the handover" } : {}),
+    // The server closes the event in the same transaction; a refused close records nothing.
+    ...(f.closing ? { Close: true, ClosingNote: (vals.closingNote || "").trim() } : {}) };
   await api("events/handover", body);
-  await sync();
+  // Recorded: until a reading sent from now on answers, the page offers no handover.
+  s.handoverUnread = readsSent + 1;
+  try {
+    await sync();
+    if (f.closing) await reloadYearLists();
+  } catch (e) {
+    // The dialog has done its part; the page says what could not be read.
+    closeEditor();
+    show();
+    e.refresh = true;
+    throw e;
+  }
 }
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
@@ -7644,13 +7677,25 @@ function carryOffer() {
 }
 // An event's takings count in the general cashbook once handed over to it; an
 // event outside a fiscal year has no cashbook to take them.
-const handoverOffers = (entries) => (s.event.Year ? handoverTargets(entries) : []);
+// While a handover is not read back, the page offers none from what it last read.
+const handoverOffers = (entries) => (s.event.Year && !s.handoverUnread ? handoverTargets(entries) : []);
 const handoverButton = (wallet, linked) => '<button type="button" class="strong" data-handover="' + esc(wallet || "settlement-total") + '" aria-haspopup="dialog">' +
   (linked ? "Adjust the handover to the cashbook" : "Hand over to the cashbook") + "</button>";
 // The next count whose takings the cashbook does not hold yet; the others follow.
-function handoverNotice() {
-  const [next] = handoverOffers(rows());
-  return next === undefined ? "" : handoverButton(next, cashSettlement(rows(), next).linked > 0);
+// On the closing page a single one is also handed over and closed in one step;
+// with account assignment each account's balance is recorded there first.
+function handoverNotice(closing = false) {
+  const offers = handoverOffers(rows()), [next] = offers;
+  if (next === undefined) return "";
+  return handoverButton(next, cashSettlement(rows(), next).linked > 0) + (!closing || offers.length > 1 || s.event.Accounts ? "" :
+    '<button type="button" class="strong" data-handover="' + esc(next || "settlement-total") + '" data-then-close="1" aria-haspopup="dialog">Hand over and close</button>');
+}
+const closingNoteField = () =>
+  // The hint sits under the note it explains.
+  label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea><small>Printed in the closing report, for example what was agreed with the auditors.</small>');
+async function reloadYearLists() {
+  [years, allSpaces] = await Promise.all([api("years"), api("events")]);
+  events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
 }
 function closingControls() {
   if (offlineEnabled || !keepsBooks(s.role)) return "";
@@ -7679,7 +7724,7 @@ function closingControls() {
       : "The balances and settlement will be checked. Closing makes the workspace read-only.";
   return (
     (year && closed ? carryOffer() : "") +
-    (!closed && !s.event.General ? handoverNotice() : "") +
+    (!closed && !s.event.General ? handoverNotice(true) : "") +
     (year
       ? '<button type="button" class="secondary" data-act="yearBalances">Account reconciliation</button>'
       : "") +
@@ -7698,8 +7743,7 @@ function closingControls() {
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
             ? ""
-            : // The hint sits under the note it explains.
-              label("Closing note (optional)", '<textarea name="closingNote" rows="3" maxlength="500"></textarea><small>Printed in the closing report, for example what was agreed with the auditors.</small>')) +
+            : closingNoteField()) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -9762,8 +9806,7 @@ async function submit(f) {
       const note = (vals.closingNote || "").trim();
       await sync({ Action: vals.action, ...(note ? { ClosingNote: note } : {}) });
     }
-    [years, allSpaces] = await Promise.all([api("years"), api("events")]);
-    events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
+    await reloadYearLists();
   }
   if (id === "handover") {
     const wallet = rows().find((r) => r.ID === vals.wallet),
@@ -11030,16 +11073,12 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.dataset.yearDelete) {
-    // The first click asks once more; the second deletes.
-    if (b.dataset.confirm !== "1") {
-      b.dataset.confirm = "1";
-      b.textContent = "Delete for good";
-      entryDialog.querySelector(".entry-error").textContent = "Select again to delete the fiscal year.";
-      return;
-    }
     action(async () => {
       const id = b.dataset.yearDelete,
         name = years.find((y) => y.ID === id)?.Name || "";
+      if (!(await confirmStep("Delete this fiscal year?",
+        "<p><strong>" + own(name) + "</strong></p><p>Deleting cannot be undone. The deletion is recorded in the audit trail.</p>",
+        "Delete fiscal year"))) return;
       await api("years/delete", { Year: id });
       [years, allSpaces] = await Promise.all([api("years"), api("events")]);
       // A deleted year's cashbook is no workspace to return to.

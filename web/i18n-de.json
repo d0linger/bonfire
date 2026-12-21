@@ -2530,8 +2530,6 @@
   "Receipt form": "Belegform",
   "Delete fiscal year": "Geschäftsjahr löschen",
   "Only an empty fiscal year can be deleted: without events, bookings, counts, documents or closings. The deletion is recorded in the audit trail.": "Nur ein leeres Geschäftsjahr kann gelöscht werden: ohne Veranstaltungen, Buchungen, Zählungen, Belege oder Abschlüsse. Die Löschung wird im Prüfprotokoll festgehalten.",
-  "Delete for good": "Endgültig löschen",
-  "Select again to delete the fiscal year.": "Zum Löschen des Geschäftsjahres noch einmal wählen.",
   "Fiscal year {} was deleted.": "Geschäftsjahr {} wurde gelöscht.",
   "Delete booking": "Buchung löschen",
   "Entered by mistake": "Irrtümlich erfasst",
@@ -2941,5 +2939,12 @@
   "Delete this event?": "Diese Veranstaltung löschen?",
   "Deleting cannot be undone.": "Das Löschen lässt sich nicht rückgängig machen.",
   "Remove all entries and delete this event?": "Alle Einträge entfernen und diese Veranstaltung löschen?",
-  "Every entry is removed and the event is deleted. This cannot be undone. The reason is recorded in the audit trail.": "Alle Einträge werden entfernt und die Veranstaltung wird gelöscht. Das lässt sich nicht rückgängig machen. Der Grund wird im Prüfprotokoll festgehalten."
+  "Every entry is removed and the event is deleted. This cannot be undone. The reason is recorded in the audit trail.": "Alle Einträge werden entfernt und die Veranstaltung wird gelöscht. Das lässt sich nicht rückgängig machen. Der Grund wird im Prüfprotokoll festgehalten.",
+  "Merge these contacts?": "Diese Kontakte zusammenführen?",
+  "{} is merged into {}.": "{} wird mit {} zusammengeführt.",
+  "Its bookings move to the contact you keep, and it is archived. This cannot be undone.": "Seine Buchungen gehen an den Kontakt, den Sie behalten, und er wird archiviert. Das lässt sich nicht rückgängig machen.",
+  "Delete this fiscal year?": "Dieses Geschäftsjahr löschen?",
+  "Deleting cannot be undone. The deletion is recorded in the audit trail.": "Das Löschen lässt sich nicht rückgängig machen. Die Löschung wird im Prüfprotokoll festgehalten.",
+  "Hand over and close": "Übergeben und abschließen",
+  "In the general cashbook: {}": "Im allgemeinen Kassenbuch: {}"
 }

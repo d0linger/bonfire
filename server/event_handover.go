@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -38,6 +39,10 @@ type eventHandover struct {
 	// SeenRows names the event's amounts the dialog worked from; a removal of
 	// one of them since changes the balance as well.
 	SeenRows []string `json:",omitempty"`
+	// Close closes the event in the same step, with ClosingNote for the
+	// closing report: a close that is refused leaves no handover behind.
+	Close       bool   `json:",omitempty"`
+	ClosingNote string `json:",omitempty"`
 }
 
 func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -51,6 +56,10 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		return nil, err
 	}
 	q.Reason, q.Label, q.ActualLabel = strings.TrimSpace(q.Reason), strings.TrimSpace(q.Label), strings.TrimSpace(q.ActualLabel)
+	q.ClosingNote = strings.TrimSpace(q.ClosingNote)
+	if q.ClosingNote != "" && (!q.Close || utf8.RuneCountInString(q.ClosingNote) > 500) {
+		return nil, fail("A closing note goes with a closing and has up to 500 characters.")
+	}
 	if len(q.SeenRows) > 20000 || slices.ContainsFunc(q.SeenRows, func(id string) bool { return !key.MatchString(id) }) {
 		return nil, fail("Check the handover: the receipt, its date and a reason are needed.")
 	}
@@ -205,7 +214,33 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 			return nil, err
 		}
 	}
+	if q.Close {
+		if err = closeAfterHandover(ctx, tx, &d, q.ClosingNote); err != nil {
+			return nil, err
+		}
+	}
 	return map[string]string{"Receipt": receipt}, tx.Commit(ctx)
+}
+
+// closeAfterHandover closes the event in the handover's transaction, with the
+// checks and records of its closing page, reading what the handover wrote.
+func closeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, note string) error {
+	// The audit loop before left the general cashbook's device set.
+	if _, err := tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", d.ID); err != nil {
+		return err
+	}
+	if err := lockWorkspacePeriods(ctx, tx, d.Event); err != nil {
+		return err
+	}
+	entries, conflicts, err := workspaceRows(ctx, tx, *d, "settlement_entries", false)
+	if err != nil {
+		return err
+	}
+	pending, err := unsealedDevices(ctx, tx, d.Event)
+	if err != nil {
+		return err
+	}
+	return closeWorkspace(ctx, tx, d, entries, pending, len(conflicts), note, "Veranstaltungsabschluss")
 }
 
 // replayedAllocation tells whether this request was carried out already, with
