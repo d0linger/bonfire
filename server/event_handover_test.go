@@ -83,6 +83,10 @@ func TestEventHandover(t *testing.T) {
 			t.Fatalf("%s: got %s, want %s", check[0], got, check[2])
 		}
 	}
+	// Each workspace's audit names the device of that workspace.
+	if got := f.value(`SELECT count(*)::text FROM audit a JOIN devices v ON v.id=a.actor_device WHERE a.action='Übergabe ans Kassenbuch' AND a.subject=$1 AND v.event=a.event`, q.Request); got != "2" {
+		t.Fatalf("%s handover audits name their own workspace's device", got)
+	}
 	f.atomic(a.syncEvent, "/api/online?event="+stand, request{Action: "Abschluss"})
 	if got := f.value("SELECT closed::text FROM events WHERE id=$1", stand); got != "true" {
 		t.Fatalf("the event did not close after the handover: %s", got)

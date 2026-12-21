@@ -196,8 +196,12 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 			return nil, err
 		}
 	}
-	for _, id := range []string{d.Event, source} {
-		if err = audit(ctx, tx, id, d.User, "Übergabe ans Kassenbuch", q.Request); err != nil {
+	// Each workspace's audit names its own device.
+	for _, w := range []struct{ event, device string }{{d.Event, d.ID}, {source, ledger.ID}} {
+		if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", w.device); err != nil {
+			return nil, err
+		}
+		if err = audit(ctx, tx, w.event, d.User, "Übergabe ans Kassenbuch", q.Request); err != nil {
 			return nil, err
 		}
 	}
