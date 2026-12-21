@@ -84,7 +84,7 @@ func TestEventHandover(t *testing.T) {
 		}
 	}
 	// Each workspace's audit names the device of that workspace.
-	if got := f.value(`SELECT count(*)::text FROM audit a JOIN devices v ON v.id=a.actor_device WHERE a.action='Übergabe ans Kassenbuch' AND a.subject=$1 AND v.event=a.event`, q.Request); got != "2" {
+	if got := f.value(`SELECT count(*)::text FROM audit a JOIN devices v ON v.id=a.actor_device WHERE a.action IN ('Übergabe ans Kassenbuch','Wallet receipt allocation') AND a.subject=$1 AND v.event=a.event`, q.Request); got != "4" {
 		t.Fatalf("%s handover audits name their own workspace's device", got)
 	}
 	f.atomic(a.syncEvent, "/api/online?event="+stand, request{Action: "Abschluss"})

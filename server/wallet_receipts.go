@@ -303,8 +303,12 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 			return d, err
 		}
 	}
-	for _, id := range []string{d.Event, source} {
-		if err = audit(ctx, tx, id, d.User, "Wallet receipt allocation", q.Request); err != nil {
+	// Each workspace's audit names its own device, whichever was written last.
+	for _, w := range []struct{ event, device string }{{d.Event, d.ID}, {source, ledger.ID}} {
+		if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", w.device); err != nil {
+			return d, err
+		}
+		if err = audit(ctx, tx, w.event, d.User, "Wallet receipt allocation", q.Request); err != nil {
 			return d, err
 		}
 	}

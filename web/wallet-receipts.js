@@ -103,5 +103,5 @@ export function handoverFields(ledgerAccounts, eventEnds, observed) {
     '<p data-receipt-balance aria-live="polite"></p></div>' +
     '<p data-handover-amount aria-live="polite"></p>' +
     (observed == null ? "" : '<label><input type="checkbox" name="observe" checked> <span data-handover-observed>Set the observed balance to ' + eur(observed) + '</span></label>') +
-    '<label>Note (optional)<input name="reason" maxlength="500"></label>';
+    '<label><span data-handover-reason>Note (optional)</span><input name="reason" maxlength="500"></label>';
 }

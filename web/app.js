@@ -3833,6 +3833,7 @@ async function openHandover(b) {
     if (f.elements.date) f.elements.date.required = !existing();
     const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
     f.elements.reason.required = !!(amount >= 0 && existing() && receipt && receipt.Total !== amount && handoverChange(receipt, amount) === "");
+    f.querySelector("[data-handover-reason]").textContent = f.elements.reason.required ? "Reason for correction" : "Note (optional)";
     f.querySelector("[data-handover-amount]").textContent = amount < 0 ? "Other receipts allocated to this count exceed the counted takings. Reduce them first."
       : !existing() && amount === 0 ? "Nothing is left to hand over. Review the wallet settlement again." : !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
       (amount === 0 ? receipt.Total - receipt.Available > 0
@@ -3869,7 +3870,7 @@ async function handOver(f, vals) {
   await sync();
 }
 function walletSettlementSummary(entries) {
-  const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverTargets(entries));
+  const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
   function actionRow(wallet) {
     const id = wallet?.ID || "";
     const a = cashSettlement(entries,id);
@@ -7592,12 +7593,14 @@ function carryOffer() {
     '</p><div class="actions"><button type="button" data-year="' + esc(next.ID) + '" data-year-page="Übersicht" data-open-opening="1">Carry forward into the next year</button></div>'
   );
 }
-// An event's takings count in the general cashbook once handed over to it.
+// An event's takings count in the general cashbook once handed over to it; an
+// event outside a fiscal year has no cashbook to take them.
+const handoverOffers = (entries) => (s.event.Year ? handoverTargets(entries) : []);
 const handoverButton = (wallet, linked) => '<button type="button" class="strong" data-handover="' + esc(wallet || "settlement-total") + '" aria-haspopup="dialog">' +
   (linked ? "Adjust the handover to the cashbook" : "Hand over to the cashbook") + "</button>";
 // The next count whose takings the cashbook does not hold yet; the others follow.
 function handoverNotice() {
-  const [next] = handoverTargets(rows());
+  const [next] = handoverOffers(rows());
   return next === undefined ? "" : handoverButton(next, cashSettlement(rows(), next).linked > 0);
 }
 function closingControls() {
@@ -7639,7 +7642,7 @@ function closingControls() {
         " · " +
         esc(description) +
         "</p>" +
-        (!closed && !s.event.General && handoverTargets(rows()).length
+        (!closed && !s.event.General && handoverOffers(rows()).length
           ? "<p>The counted takings are not yet in the general cashbook. Hand them over before closing, so the cashbook shows them.</p>"
           : "") +
         (closed
