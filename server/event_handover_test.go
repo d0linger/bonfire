@@ -35,6 +35,11 @@ func TestEventHandover(t *testing.T) {
 		n, _ := strconv.ParseInt(f.value("SELECT coalesce(max(balance_order),0)::text FROM entries WHERE event=$1", event), 10, 64)
 		return n
 	}
+	// What the receipts allocated to the count came to, as the dialog showed it.
+	linked := func(event string) int64 {
+		n, _ := strconv.ParseInt(f.value("SELECT coalesce(sum(amount),0)::text FROM wallet_receipt_links WHERE event=$1 AND wallet='till'", event), 10, 64)
+		return n
+	}
 	countAt := func(event, phase string, n, base int64) {
 		t.Helper()
 		o := count(phase, n)
@@ -54,7 +59,7 @@ func TestEventHandover(t *testing.T) {
 	post(stand, till(), count("Anfang", 57000), count("Ende", 141520), posted, observed)
 	post(ledger, op{ID: uuid(), Target: "by-hand", Kind: "income", Data: data{Label: "Synthetic takings by hand", Date: "2086-12-20", Amount: number(84520), Method: "Bar"}})
 	f.event = stand
-	q := eventHandover{Event: stand, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 84520, PostRevision: 1,
+	q := eventHandover{Linked: linked(stand), Event: stand, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 84520, PostRevision: 1,
 		Receipt: "by-hand", SourceRevision: 1, Observe: true, ActualTarget: observed.Target, ActualRevision: 1, Actual: 0}
 	// A receipt of another amount is not taken over: it would be changed.
 	post(ledger, op{ID: uuid(), Target: "other-amount", Kind: "income", Data: data{Label: "Synthetic other receipt", Date: day, Amount: number(5000), Method: "Bar"}})
@@ -87,8 +92,12 @@ func TestEventHandover(t *testing.T) {
 	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic fair", Year: year.ID, Starts: day, Ends: day}).(event).ID
 	post(fair, till(), count("Anfang", 10000), count("Ende", 30000))
 	f.event = fair
-	fresh := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 20000, Label: "Handover synthetic fair", Date: day}
+	fresh := eventHandover{Linked: linked(fair), Event: fair, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 20000, Label: "Handover synthetic fair", Date: day}
 	created := f.atomic(a.handOverEvent, path, fresh).(map[string]string)["Receipt"]
+	// A retry answers with the same receipt.
+	if again, err := f.request(t.Context(), a.handOverEvent, path, fresh); err != nil || again.(map[string]string)["Receipt"] != created {
+		t.Fatalf("the retried handover answered %v, %v", again, err)
+	}
 	if got := f.value("SELECT (data->>'Amount')||' '||(data->>'Method')||' '||(data->>'Reference') FROM entries WHERE event=$1 AND id=$2", ledger, created); got != "20000 Bar event-handover" {
 		t.Fatalf("the new receipt reads %q", got)
 	}
@@ -102,7 +111,7 @@ func TestEventHandover(t *testing.T) {
 	}
 	for i, step := range []struct{ end, counted int64 }{{35000, 25000}, {28000, 18000}} {
 		recount(step.end, int64(i+1))
-		change := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: step.counted,
+		change := eventHandover{Linked: linked(fair), Event: fair, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: step.counted,
 			Receipt: created, SourceRevision: int64(i + 1), Revision: int64(i + 1)}
 		f.atomic(a.handOverEvent, path, change)
 		want := strconv.FormatInt(step.counted, 10)
@@ -115,13 +124,19 @@ func TestEventHandover(t *testing.T) {
 	}
 	// Nothing left to hand over is refused.
 	again := fresh
-	again.Request, again.Counted = uuid(), 18000
-	if _, err := f.request(t.Context(), a.handOverEvent, path, again); err == nil {
-		t.Fatal("a second handover of the same takings was accepted")
+	again.Request, again.Counted, again.Linked = uuid(), 18000, linked(fair)
+	if _, err := f.request(t.Context(), a.handOverEvent, path, again); err == nil || !strings.Contains(err.Error(), "Nothing is left") {
+		t.Fatalf("a second handover of the same takings was refused with %v", err)
+	}
+	// So is one worked out before another receipt was allocated to the count.
+	behind := again
+	behind.Request, behind.Linked = uuid(), 0
+	if _, err := f.request(t.Context(), a.handOverEvent, path, behind); err == nil || !strings.Contains(err.Error(), "The count changed") {
+		t.Fatalf("a handover from before an allocation was refused with %v", err)
 	}
 	// A handover of the same amount still checks the count it was shown.
 	recount(30000, 3)
-	stale := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3}
+	stale := eventHandover{Linked: linked(fair), Event: fair, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3}
 	if _, err := f.request(t.Context(), a.handOverEvent, path, stale); err == nil {
 		t.Fatal("a handover against a stale count was accepted")
 	}
@@ -130,7 +145,7 @@ func TestEventHandover(t *testing.T) {
 	// A booking dated after the event's end moves the observed balance's date with it.
 	post(fair, op{ID: uuid(), Target: uuid(), Kind: "expense", Data: data{Label: "Synthetic late invoice", Date: "2086-12-22", Amount: number(300), Method: "Bar"}})
 	f.event = fair
-	same := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3,
+	same := eventHandover{Linked: linked(fair), Event: fair, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3,
 		Observe: true, ActualLabel: "Synthetic observed after", Actual: 0, Seen: seen(fair)}
 	f.atomic(a.handOverEvent, path, same)
 	f.atomic(a.handOverEvent, path, same)
@@ -142,7 +157,7 @@ func TestEventHandover(t *testing.T) {
 	}
 	// A recount to nothing releases the handover; the receipt stays to be deleted with a reason.
 	recount(10000, 5)
-	nothing := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Nothing was taken", Counted: 0, Receipt: created, SourceRevision: 3, Revision: 4}
+	nothing := eventHandover{Linked: linked(fair), Event: fair, Wallet: "till", Request: uuid(), Reason: "Nothing was taken", Counted: 0, Receipt: created, SourceRevision: 3, Revision: 4}
 	f.atomic(a.handOverEvent, path, nothing)
 	if got := f.value("SELECT coalesce(sum(amount),0)::text FROM wallet_receipt_links WHERE event=$1", fair); got != "0" {
 		t.Fatalf("the released handover still allocates %s", got)
@@ -158,7 +173,7 @@ func TestEventHandover(t *testing.T) {
 	post(ledger, op{ID: uuid(), Target: "funds-several", Kind: "income", Data: data{Label: "Synthetic shared receipt", Date: day, Amount: number(30000), Method: "Bar"}})
 	f.event = market
 	f.atomic(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: market, Wallet: "till", Receipt: "funds-several", Request: uuid(), SourceRevision: 1, Amount: 4000, Counted: 10000})
-	shared := eventHandover{Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 10000, Receipt: "funds-several", SourceRevision: 1, Revision: 1}
+	shared := eventHandover{Linked: linked(market), Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 10000, Receipt: "funds-several", SourceRevision: 1, Revision: 1}
 	if _, err := f.request(t.Context(), a.handOverEvent, path, shared); err == nil {
 		t.Fatal("a handover corrected a receipt it never took")
 	}
@@ -184,7 +199,7 @@ func TestEventHandover(t *testing.T) {
 		t.Fatalf("an ordinary allocation is listed as handed over: %v %v", r["Handed"], r["Method"])
 	}
 	countAt(market, "Ende", 3000, 1)
-	over := eventHandover{Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Label: "Handover synthetic market", Date: day}
+	over := eventHandover{Linked: linked(market), Event: market, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Label: "Handover synthetic market", Date: day}
 	if _, err := f.request(t.Context(), a.handOverEvent, path, over); err == nil || !strings.Contains(err.Error(), "Other receipts allocated") {
 		t.Fatalf("a recount below other receipts was refused with %v", err)
 	}
@@ -195,16 +210,16 @@ func TestEventHandover(t *testing.T) {
 	post(kiosk, till(), count("Anfang", 0), count("Ende", 5000))
 	post(ledger, op{ID: uuid(), Target: "by-coins", Kind: "income", Data: data{Label: "Synthetic counted receipt", Date: day, Amount: number(5000), Method: "Bar", Pieces: map[string]int64{"2000": 2, "1000": 1}, Fields: map[string]string{"countMode": "pieces"}}})
 	f.event = kiosk
-	f.atomic(a.handOverEvent, path, eventHandover{Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 5000, Receipt: "by-coins", SourceRevision: 1})
+	f.atomic(a.handOverEvent, path, eventHandover{Linked: linked(kiosk), Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 5000, Receipt: "by-coins", SourceRevision: 1})
 	countAt(kiosk, "Ende", 4000, 1)
-	f.atomic(a.handOverEvent, path, eventHandover{Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 4000, Receipt: "by-coins", SourceRevision: 1, Revision: 1})
+	f.atomic(a.handOverEvent, path, eventHandover{Linked: linked(kiosk), Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 4000, Receipt: "by-coins", SourceRevision: 1, Revision: 1})
 	if got := f.value("SELECT (data->>'Amount')||' '||coalesce(data->>'Pieces','none')||' '||coalesce(data->'Fields'->>'countMode','none') FROM entries WHERE event=$1 AND id='by-coins'", ledger); got != "4000 none none" {
 		t.Fatalf("the counted receipt reads %q after the recount", got)
 	}
 	before := seen(kiosk)
 	post(kiosk, op{ID: uuid(), Target: uuid(), Kind: "expense", Data: data{Label: "Synthetic later expense", Date: day, Amount: number(500), Method: "Bar"}})
 	f.event = kiosk
-	late := eventHandover{Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 4000, Receipt: "by-coins", SourceRevision: 2, Revision: 2,
+	late := eventHandover{Linked: linked(kiosk), Event: kiosk, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 4000, Receipt: "by-coins", SourceRevision: 2, Revision: 2,
 		Observe: true, ActualLabel: "Synthetic observed after", Actual: 0, Seen: before}
 	if _, err := f.request(t.Context(), a.handOverEvent, path, late); err == nil || !strings.Contains(err.Error(), "The event changed") {
 		t.Fatalf("an observed balance from before a later booking was refused with %v", err)
@@ -231,7 +246,7 @@ func TestEventHandover(t *testing.T) {
 	post(transfer, till(), count("Anfang", 0), count("Ende", 2000))
 	post(ledger, op{ID: uuid(), Target: "by-transfer", Kind: "income", Data: data{Label: "Synthetic transfer", Date: day, Amount: number(2000), Method: "Überweisung"}})
 	f.event = transfer
-	cashless := eventHandover{Event: transfer, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 2000, Receipt: "by-transfer", SourceRevision: 1}
+	cashless := eventHandover{Linked: linked(transfer), Event: transfer, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 2000, Receipt: "by-transfer", SourceRevision: 1}
 	if _, err := f.request(t.Context(), a.handOverEvent, path, cashless); err == nil || !strings.Contains(err.Error(), "cash receipt") {
 		t.Fatalf("a receipt by transfer was refused with %v", err)
 	}
@@ -242,7 +257,7 @@ func TestEventHandover(t *testing.T) {
 	post(duo, till(), count("Anfang", 0), count("Ende", 3000))
 	post(ledger, op{ID: uuid(), Target: "duo-cash", Kind: "income", Data: data{Label: "Synthetic duo receipt", Date: day, Amount: number(3000), Method: "Bar"}})
 	f.event = duo
-	f.atomic(a.handOverEvent, path, eventHandover{Event: duo, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Receipt: "duo-cash", SourceRevision: 1})
+	f.atomic(a.handOverEvent, path, eventHandover{Linked: linked(duo), Event: duo, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 3000, Receipt: "duo-cash", SourceRevision: 1})
 	raised := op{ID: uuid(), Target: "duo-cash", Kind: "income", Base: 1, Data: data{Label: "Synthetic duo receipt", Date: day, Amount: number(5000), Method: "Bar", Note: "Synthetic second till"}}
 	post(ledger, raised)
 	if r := choice(duo, "duo-cash"); r["Handed"] != int64(3000) || r["Total"] != int64(5000) {
@@ -252,12 +267,12 @@ func TestEventHandover(t *testing.T) {
 	post(partner, till(), count("Anfang", 0), count("Ende", 2000))
 	f.atomic(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: partner, Wallet: "till", Receipt: "duo-cash", Request: uuid(), SourceRevision: 2, Amount: 2000, Counted: 2000})
 	countAt(duo, "Ende", 2500, 1)
-	edited := eventHandover{Event: duo, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 2500, Receipt: "duo-cash", SourceRevision: 2, Revision: 1}
+	edited := eventHandover{Linked: linked(duo), Event: duo, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 2500, Receipt: "duo-cash", SourceRevision: 2, Revision: 1}
 	if _, err := f.request(t.Context(), a.handOverEvent, path, edited); err == nil || !strings.Contains(err.Error(), "another amount than the takings") {
 		t.Fatalf("a receipt changed since its handover was refused with %v", err)
 	}
 	countAt(duo, "Ende", 0, 2)
-	f.atomic(a.handOverEvent, path, eventHandover{Event: duo, Wallet: "till", Request: uuid(), Reason: "Nothing was taken", Counted: 0, Receipt: "duo-cash", SourceRevision: 2, Revision: 1})
+	f.atomic(a.handOverEvent, path, eventHandover{Linked: linked(duo), Event: duo, Wallet: "till", Request: uuid(), Reason: "Nothing was taken", Counted: 0, Receipt: "duo-cash", SourceRevision: 2, Revision: 1})
 	if got := f.value("SELECT string_agg(amount::text,',' ORDER BY amount) FROM wallet_receipt_links WHERE receipt='duo-cash' AND source_event=$1", ledger); got != "0,2000" {
 		t.Fatalf("the shared receipt's allocations read %s after the release", got)
 	}

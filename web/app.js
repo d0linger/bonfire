@@ -3830,8 +3830,8 @@ async function openHandover(b) {
     f.elements.receipt.required = existing();
     if (f.elements.date) f.elements.date.required = !existing();
     const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
-    f.elements.reason.required = !!(existing() && receipt && receipt.Total !== amount && handoverChange(receipt, amount) === "");
-    f.querySelector("[data-handover-amount]").textContent = !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
+    f.elements.reason.required = !!(amount >= 0 && existing() && receipt && receipt.Total !== amount && handoverChange(receipt, amount) === "");
+    f.querySelector("[data-handover-amount]").textContent = amount < 0 ? "Other receipts allocated to this count exceed the counted takings. Reduce them first." : !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
       (amount === 0 ? receipt.Total - receipt.Available > 0
         ? "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event."
         : "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason."
@@ -3856,7 +3856,7 @@ async function handOver(f, vals) {
   if (existing && !receipt) throw Error("Select the actual cashbook receipt.");
   if (f.elements.reason?.required && !vals.reason.trim()) throw Error("Enter a reason.");
   const observe = !!f.elements.observe?.checked;
-  const body = { Event: s.event.ID, Wallet: wallet, Request: f.request, Counted: state.countedCash, PostRevision: state.posted?.Revision || 0,
+  const body = { Event: s.event.ID, Wallet: wallet, Request: f.request, Counted: state.countedCash, Linked: f.settlement.linked, PostRevision: state.posted?.Revision || 0,
     Reason: vals.reason.trim() || translatedIn(interfaceLanguage(), "Handed over to the cashbook"),
     ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
       : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),

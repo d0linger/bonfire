@@ -23,12 +23,15 @@ import (
 type eventHandover struct {
 	Event, Wallet, Request, Reason string
 	Counted, PostRevision          int64
-	Receipt                        string
-	SourceRevision, Revision       int64
-	Label, Date, Account           string
-	Observe                        bool
-	ActualTarget, ActualLabel      string
-	ActualRevision, Actual         int64
+	// Linked is what the other receipts allocated to the count came to as the
+	// dialog showed it; the amount handed over follows from it.
+	Linked                    int64
+	Receipt                   string
+	SourceRevision, Revision  int64
+	Label, Date, Account      string
+	Observe                   bool
+	ActualTarget, ActualLabel string
+	ActualRevision, Actual    int64
 	// Seen is the latest balance change of the event the observed balance was
 	// worked out from; it is recorded only while no later change came in.
 	Seen int64 `json:",string,omitempty"`
@@ -52,7 +55,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		return nil, fail("Check the handover: the receipt, its date and a reason are needed.")
 	}
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
-		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 ||
+		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 || q.Linked < 0 ||
 		len(q.Reason) < 3 || len(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || len(q.Label) > 200 || !date(q.Date))) ||
 		(q.Observe && (q.Actual < 0 || q.ActualRevision < 0 || (q.ActualTarget != "" && !key.MatchString(q.ActualTarget)) ||
 			(q.ActualTarget == "" && (q.ActualLabel == "" || len(q.ActualLabel) > 200)))) {
@@ -95,11 +98,16 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		return nil, err
 	}
 	digest := hash(string(encoded))
+	// A new receipt takes its ID from the request, so a retry answers as the first request did.
+	receipt := q.Receipt
+	if receipt == "" {
+		receipt = walletBatchOperationID(q.Request, "handover-receipt")
+	}
 	if done, err := replayedAllocation(ctx, tx, q.Request, d.ID, digest); err != nil || done {
-		if err == nil {
-			err = tx.Commit(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return true, err
+		return map[string]string{"Receipt": receipt}, tx.Commit(ctx)
 	}
 	if d.Closed || ledger.Closed {
 		return nil, problem{409, "Reopen the affected workspace before changing an allocation."}
@@ -127,9 +135,12 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if err != nil {
 		return nil, err
 	}
-	receipt := q.Receipt
+	// The allocations the dialog showed decide the amount the user confirmed.
+	if linkedReceipts(entries, q.Wallet) != q.Linked {
+		return nil, problem{409, "The count changed. Review settlement again."}
+	}
 	var mine, revision int64
-	if receipt != "" {
+	if q.Receipt != "" {
 		if err = tx.QueryRow(ctx, "SELECT coalesce(max(amount),0) FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4", source, receipt, q.Event, q.Wallet).Scan(&mine); err != nil {
 			return nil, err
 		}
@@ -146,8 +157,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	// grows; one that takes a lower amount after the allocation shrank, as an
 	// allocation never exceeds its receipt.
 	var lower *row
-	if receipt == "" {
-		receipt = walletBatchOperationID(q.Request, "handover-receipt")
+	if q.Receipt == "" {
 		// The reference marks the description as the application's, as wallet-settlement does a settlement's.
 		v := data{Label: q.Label, Date: q.Date, Amount: &needed, Method: "Bar", Account: q.Account, Reference: "event-handover"}
 		if err = acceptOn(ctx, tx, &ledger, op{ID: walletBatchOperationID(q.Request, "handover"), Target: receipt, Kind: "income", Data: v}); err != nil {
