@@ -1903,6 +1903,10 @@ function openContactMerge(b) {
       // contact kept; the server checks them, dates of birth included.
       if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
+      if (!(await confirmStep("Merge these contacts?",
+        "<p><strong>" + esc(verbatim(duplicate.Data.Label) + " is merged into " + verbatim(keep.Data.Label) + ".") + "</strong></p>" +
+          "<p>Its bookings move to the contact you keep, and it is archived. This cannot be undone.</p>",
+        "Merge contact"))) return;
       let moved = 0, kept = 0;
       const seen = bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
       // The server records the merge first: it keeps its contact across a
@@ -11030,16 +11034,12 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.dataset.yearDelete) {
-    // The first click asks once more; the second deletes.
-    if (b.dataset.confirm !== "1") {
-      b.dataset.confirm = "1";
-      b.textContent = "Delete for good";
-      entryDialog.querySelector(".entry-error").textContent = "Select again to delete the fiscal year.";
-      return;
-    }
     action(async () => {
       const id = b.dataset.yearDelete,
         name = years.find((y) => y.ID === id)?.Name || "";
+      if (!(await confirmStep("Delete this fiscal year?",
+        "<p><strong>" + own(name) + "</strong></p><p>Deleting cannot be undone. The deletion is recorded in the audit trail.</p>",
+        "Delete fiscal year"))) return;
       await api("years/delete", { Year: id });
       [years, allSpaces] = await Promise.all([api("years"), api("events")]);
       // A deleted year's cashbook is no workspace to return to.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, createUser } from "./local-api.mjs";
+import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { openPage } from "./navigation.mjs";
 import { eur } from "../web/domain.js";
 
@@ -11,6 +11,10 @@ if (!url || !["localhost", "127.0.0.1"].includes(new URL(url).hostname) || new U
 assert.equal((await (await fetch(url + "/api/mode")).json()).offline, false);
 const credentials = Buffer.from(admin.slice(6), "base64").toString();
 const password = credentials.slice(credentials.indexOf(":") + 1);
+// An empty fiscal year entered by mistake, to delete through its question.
+const call = await onlineClient();
+const [spare] = await unusedYears(call, 1700, 1800);
+const mistaken = await call("years", { Name: "Irrtum " + spare, Starts: spare + "-01-01", Ends: spare + "-12-31" });
 const browser = await chromium.launch({
   executablePath: process.env.BONFIRE_BROWSER || undefined,
 });
@@ -122,6 +126,20 @@ try {
     .locator(".fiscal-year-row")
     .filter({ has: page.locator('[data-year="' + yearA + '"]') });
   assert.match(await yearRow.innerText(), /01\/01\/2046.*31\/10\/2046/);
+  // Deleting a fiscal year asks once more; Cancel keeps it.
+  await page.reload();
+  await chooseYear("");
+  await button("Edit fiscal year Irrtum " + spare).click();
+  await yearDialog.getByRole("button", { name: "Delete fiscal year" }).click();
+  const confirm = page.locator("dialog.confirm-step");
+  await confirm.getByRole("heading", { name: "Delete this fiscal year?" }).waitFor();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await confirm.waitFor({ state: "detached" });
+  assert.ok((await call("years")).some((y) => y.ID === mistaken.ID), "A cancelled deletion removed the fiscal year.");
+  await yearDialog.getByRole("button", { name: "Delete fiscal year" }).click();
+  await confirm.getByRole("button", { name: "Delete fiscal year" }).click();
+  await page.locator("#confirmation").filter({ hasText: "Irrtum " + spare }).waitFor();
+  assert.ok(!(await call("years")).some((y) => y.ID === mistaken.ID), "The confirmed deletion kept the fiscal year.");
   await yearRow.getByRole("button", { name: "2046", exact: true }).click();
   await page.getByRole("heading", { name: "Financial overview" }).waitFor();
   const opening = button("Opening balance missing");

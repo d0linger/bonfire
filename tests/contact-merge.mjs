@@ -50,6 +50,14 @@ try {
       ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Invented failure" }) })
       : route.continue());
   await dialog.getByRole("button", { name: "Merge contact" }).click();
+  // Merging asks once more and names both contacts; Cancel merges nothing.
+  const confirm = page.locator("dialog.confirm-step");
+  await confirm.getByRole("heading", { name: "Merge these contacts?" }).waitFor();
+  assert.match(await confirm.innerText(), new RegExp("is merged into " + keepName));
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await confirm.waitFor({ state: "detached" });
+  await dialog.getByRole("button", { name: "Merge contact" }).click();
+  await confirm.getByRole("button", { name: "Merge contact" }).click();
   await dialog.locator(".entry-error").filter({ hasText: /\S/ }).waitFor();
   await page.unroute("**/api/online?event=*");
   // Opened again, the merge keeps its destination; another one is refused.
@@ -63,9 +71,11 @@ try {
   await dialog.getByLabel("Contact to keep").selectOption(third);
   await dialog.getByLabel("Reason").fill("Entered twice");
   await dialog.getByRole("button", { name: "Merge contact" }).click();
+  await confirm.getByRole("button", { name: "Merge contact" }).click();
   await dialog.getByText("Finish the merge into " + keepName + " that began").waitFor();
   await dialog.getByLabel("Contact to keep").selectOption(keep);
   await dialog.getByRole("button", { name: "Merge contact" }).click();
+  await confirm.getByRole("button", { name: "Merge contact" }).click();
   await page.locator("#confirmation").filter({ hasText: "Merged. 1 bookings now name " + keepName + "; 0 that can no longer" }).waitFor();
   assert.deepEqual(errors, []);
 } finally {
