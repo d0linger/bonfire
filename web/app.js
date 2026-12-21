@@ -3777,7 +3777,7 @@ function unpostedSettlements(entries) {
 // event; a release only needs that handover.
 function handoverChange(receipt, amount) {
   if (amount > 0 && receipt.Method && receipt.Method !== "Bar") return "Choose a cash receipt for the handover.";
-  if (receipt.Total === amount) return "";
+  if (receipt.Total === amount) return amount > receipt.Available ? "The receipt has insufficient unallocated funds for this allocation." : "";
   const taken = receipt.Assigned > 0 && receipt.Handed != null;
   if (taken && amount > 0 && receipt.Handed === receipt.Total && receipt.Total - receipt.Available > 0)
     return "This receipt also counts for another event. Choose a receipt of this event alone.";
@@ -3796,7 +3796,9 @@ async function openHandover(b) {
   const state = cashSettlement(rows(), wallet);
   if (!ready(state)) throw Error("Review the counts first.");
   // The receipts list every allocation of this count first; another sum means one changed meanwhile.
-  if (receipts.reduce((n, r) => n + (r.Assigned || 0), 0) !== state.linked) throw Error("The count changed. Review settlement again.");
+  // A full page of allocated receipts may continue on the next, so it is not compared.
+  const complete = receipts.length < 101 || receipts.some((r) => !r.Assigned);
+  if (complete && receipts.reduce((n, r) => n + (r.Assigned || 0), 0) !== state.linked) throw Error("The count changed. Review settlement again.");
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
   const actuals = rows().filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
