@@ -895,8 +895,9 @@ function onlineSnapshot(out, previous = {}) {
     assignmentLedger: out.assignmentLedger || "",
     // The result of the event's settlement sheet, if it has one.
     documented: out.documented || null,
-    // Set while a handover is recorded and not read back; every reading clears it.
-    handoverUnread: false,
+    // While a recorded handover is not read back: the number the next reading
+    // sent after it gets. Only such a reading clears the mark.
+    handoverUnread: previous.handoverUnread && !(readOrder.get(out) >= previous.handoverUnread) ? previous.handoverUnread : 0,
     documentedRevision: out.documentedRevision || 0,
     // The note of the workspace's last closing, while it is closed.
     closingNote: out.closingNote || "",
@@ -908,6 +909,10 @@ function onlineSnapshot(out, previous = {}) {
     pinnedTemplates: out.entries.filter((r) => r.Kind === "template"),
   };
 }
+// Each reading of a workspace is numbered as it is sent, so an answer can be
+// told from one to a request sent before a later change.
+let readsSent = 0;
+const readOrder = new WeakMap();
 async function workspaceRequest(id, body) {
   if (!navigator.onLine)
     throw Error(
@@ -927,8 +932,10 @@ async function workspaceRequest(id, body) {
     if (form && !offlineEnabled && onlineUser && s && !suspendedRecord) storeDraft(recordDraft(form, true));
   }
   try {
+    const sent = ++readsSent;
     const result = await api("online?event=" + encodeURIComponent(id), body);
     unconfirmedWrites.delete(id);
+    if (result && typeof result === "object") readOrder.set(result, sent);
     return result;
   } catch (err) {
     if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
@@ -3916,8 +3923,8 @@ async function handOver(f, vals) {
     // The server closes the event in the same transaction; a refused close records nothing.
     ...(f.closing ? { Close: true, ClosingNote: (vals.closingNote || "").trim() } : {}) };
   await api("events/handover", body);
-  // Recorded: until it is read back, the page offers no handover from what it showed before.
-  s.handoverUnread = true;
+  // Recorded: until a reading sent from now on answers, the page offers no handover.
+  s.handoverUnread = readsSent + 1;
   try {
     await sync();
     if (f.closing) await reloadYearLists();
