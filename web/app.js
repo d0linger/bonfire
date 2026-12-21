@@ -132,8 +132,8 @@ function confirmDone(text) {
   notice.textContent = "";
   confirmation.textContent = text;
 }
-// A step that cannot be undone asks once more, in a small dialog above the one
-// it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
+// A step that cannot be undone asks once more, in a small dialog above the
+// editor it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
 function confirmStep(title, body, act) {
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
@@ -146,9 +146,13 @@ function confirmStep(title, body, act) {
       const b = e.target.closest("[data-confirm]");
       if (b) d.close(b.dataset.confirm);
     });
+    // It goes with the dialog it came from, as when the session ends, and then removes nothing.
+    const withdraw = () => d.open && d.close("no");
+    entryDialog.addEventListener("close", withdraw, { once: true });
     d.addEventListener("close", () => {
+      entryDialog.removeEventListener("close", withdraw);
       d.remove();
-      resolve(d.returnValue === "yes");
+      resolve(d.returnValue === "yes" && entryDialog.open);
     }, { once: true });
     document.body.append(d);
     d.showModal();

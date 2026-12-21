@@ -171,6 +171,15 @@ try {
   await confirm.getByRole("button", { name: "Cancel" }).click();
   await confirm.waitFor({ state: "detached" });
   assert.ok((await entries()).some((r) => r.ID === withdrawn.Target), "A cancelled deletion removed the receivable.");
+  // The question goes with the editor it came from, as when the session ends.
+  await details.locator("#booking-delete").getByRole("button", { name: "Delete booking" }).click();
+  await confirm.waitFor();
+  await page.evaluate(() => document.querySelector("#entry-dialog").close());
+  await confirm.waitFor({ state: "detached" });
+  assert.ok((await entries()).some((r) => r.ID === withdrawn.Target), "A withdrawn question removed the receivable.");
+  await page.locator('[data-booking-detail="' + withdrawn.Target + '"]').first().click();
+  await details.locator("details.booking-manage summary").click();
+  await details.locator("#booking-delete [name=reason]").fill("Test claim " + tag);
   await details.locator("#booking-delete").getByRole("button", { name: "Delete booking" }).click();
   await confirm.getByRole("button", { name: "Delete booking" }).click();
   await page.getByText("The booking was deleted.").waitFor();
