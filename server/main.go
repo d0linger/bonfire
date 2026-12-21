@@ -800,6 +800,7 @@ func main() {
 	mux.HandleFunc("POST /api/events/wallet-batch", route(a.walletBatch))
 	mux.HandleFunc("GET /api/events/wallet-links", route(a.walletLinks))
 	mux.HandleFunc("POST /api/events/wallet-links", route(a.saveWalletLink))
+	mux.HandleFunc("POST /api/events/handover", route(a.handOverEvent))
 	mux.HandleFunc("GET /api/events/bookings", route(a.eventBookings))
 	mux.HandleFunc("POST /api/events/bookings", route(a.saveEventBookings))
 	mux.HandleFunc("POST /api/events/result", route(a.saveEventResult))

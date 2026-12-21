@@ -2629,6 +2629,20 @@ dialog.entry-modal {
   border-radius: 10px;
   box-shadow: var(--shadow-dialog);
 }
+/* The question before a step that cannot be undone: small, above the dialog it came from. */
+dialog.entry-modal.confirm-step {
+  width: min(26rem, calc(100% - 2rem));
+}
+.confirm-step h2 {
+  margin: 0 0 12px;
+  font-size: var(--text-lg);
+}
+.confirm-step p {
+  margin: 0 0 12px;
+}
+.confirm-step .actions {
+  margin-top: 16px;
+}
 dialog.entry-modal::backdrop {
   background: var(--scrim);
 }

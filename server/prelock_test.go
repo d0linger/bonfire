@@ -45,6 +45,7 @@ func TestAnonymousRequestsDoNotQueueForInstallationLock(t *testing.T) {
 		{"manage", a.manage, "/api/manage", map[string]any{}},
 		{"wallet catalog", a.walletCatalog, "/api/wallet-catalog", map[string]any{}},
 		{"wallet links", a.saveWalletLink, "/api/events/wallet-links", map[string]any{"Event": id, "Request": uuid(), "Receipt": "r1", "SourceRevision": 1}},
+		{"event handover", a.handOverEvent, "/api/events/handover", map[string]any{"Event": id, "Request": uuid(), "Reason": "Synthetic", "Label": "Synthetic", "Date": "2077-01-01"}},
 		{"settlement sheet result", a.saveEventResult, "/api/events/result", map[string]any{"Event": id, "Request": uuid(), "Reason": "Synthetic"}},
 		{"close year", a.syncEvent, "/api/online", map[string]any{"Action": "Geschäftsjahr abschließen"}},
 	} {
