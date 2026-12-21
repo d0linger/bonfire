@@ -3911,11 +3911,13 @@ async function handOver(f, vals) {
     ...(observe ? { Observe: true, Seen: String(f.seen), SeenRows: f.seenRows, Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
       ActualLabel: "Observed balance after the handover" } : {}) };
   await api("events/handover", body);
+  if (f.closing) return closeAfterHandover(f.closing.note);
   await sync();
-  if (f.closing) await closeAfterHandover(f.closing.note);
 }
 async function closeAfterHandover(note) {
   try {
+    // The handover stands from here on; what follows only reads it and closes.
+    await sync();
     // Takings that another count made ready meanwhile are handed over first.
     if (handoverOffers(rows()).length) throw Error("Other counted takings are not yet in the general cashbook. Hand them over before closing.");
     await sync({ Action: "Abschluss", ...(note ? { ClosingNote: note } : {}) });
@@ -3931,8 +3933,15 @@ async function closeAfterHandover(note) {
     }
     throw e;
   }
-  [years, allSpaces] = await Promise.all([api("years"), api("events")]);
-  events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
+  try {
+    [years, allSpaces] = await Promise.all([api("years"), api("events")]);
+    events = allSpaces.filter((e) => (e.Year || legacyGroup) === selectedYear);
+  } catch (e) {
+    // The event is closed: its workspace shows as closed, with the error from reading the lists.
+    closeEditor();
+    show();
+    throw e;
+  }
 }
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));

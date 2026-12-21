@@ -70,8 +70,8 @@ try {
   await page.evaluate((hash) => { location.hash = hash; }, "#Übersicht/" + year.ID + "/" + punch.ID);
   const income = page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Income$/ }) });
   await income.getByText(/Of which\s+€\s*845,20 handed over to the cashbook/).waitFor();
-  assert.match(await income.locator("strong").innerText(), /845,20/);
-  assert.match(await page.locator(".kpi.result strong").innerText(), /845,20/);
+  assert.match((await income.locator("strong").innerText()).trim(), /^€\s*845,20$/);
+  assert.match((await page.locator(".kpi.result strong").innerText()).trim(), /^€\s*845,20$/);
   assert.equal((await cashier("online?event=" + punch.ID, { Action: "Abschluss" })).closed, true);
   console.log("PASS a receipt typed into the cashbook is handed over, the event's posting and observed balance go to zero and it closes");
 
