@@ -3795,6 +3795,8 @@ async function openHandover(b) {
   // The event may have reloaded during the request, so everything shown is read from it as it is now.
   const state = cashSettlement(rows(), wallet);
   if (!ready(state)) throw Error("Review the counts first.");
+  // The receipts list every allocation of this count first; another sum means one changed meanwhile.
+  if (receipts.reduce((n, r) => n + (r.Assigned || 0), 0) !== state.linked) throw Error("The count changed. Review settlement again.");
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
   const actuals = rows().filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
