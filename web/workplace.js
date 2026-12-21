@@ -149,9 +149,17 @@ export const own = (value) => {
 };
 // A record's description is the user's wording unless the application wrote it
 // for that kind of record; only then does it follow the interface language.
-export const appWorded = (row) => Boolean(written[row.Kind]?.test(row.Data.Label));
-export const described = (row) => {
+// Income a user could word the same way counts as the application's only with
+// the reference the server keeps for what the application booked.
+const writtenBy = { "Bar settlement ": "wallet-settlement", "Handover ": "event-handover" };
+const wording = (row) => {
   const found = written[row.Kind]?.exec(row.Data.Label);
+  if (!found || row.Kind !== "income") return found;
+  return row.Data.Reference === (found[1] ? writtenBy[found[1]] : "wallet-settlement-total") ? found : null;
+};
+export const appWorded = (row) => Boolean(wording(row));
+export const described = (row) => {
+  const found = wording(row);
   if (!found) return own(row.Data.Label);
   return found[2] === undefined ? esc(found[0]) : esc(found[1]) + own(found[2]);
 };
@@ -164,7 +172,7 @@ export const named = (workspace) =>
 // sentence, a dialog title, a list entry or an attribute. verbatim() frames
 // the name so that the wording around it is translated and the name is not.
 export const describedText = (row) => {
-  const found = written[row.Kind]?.exec(row.Data.Label);
+  const found = wording(row);
   if (!found) return verbatim(row.Data.Label);
   return found[2] === undefined ? found[0] : found[1] + verbatim(found[2]);
 };

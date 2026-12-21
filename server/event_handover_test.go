@@ -89,7 +89,7 @@ func TestEventHandover(t *testing.T) {
 	f.event = fair
 	fresh := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 20000, Label: "Handover synthetic fair", Date: day}
 	created := f.atomic(a.handOverEvent, path, fresh).(map[string]string)["Receipt"]
-	if got := f.value("SELECT (data->>'Amount')||' '||(data->>'Method') FROM entries WHERE event=$1 AND id=$2", ledger, created); got != "20000 Bar" {
+	if got := f.value("SELECT (data->>'Amount')||' '||(data->>'Method')||' '||(data->>'Reference') FROM entries WHERE event=$1 AND id=$2", ledger, created); got != "20000 Bar event-handover" {
 		t.Fatalf("the new receipt reads %q", got)
 	}
 	// A count corrected later moves the handover up and down with it.
@@ -127,12 +127,18 @@ func TestEventHandover(t *testing.T) {
 	}
 	// An unchanged handover is recorded again and can be retried: the observed balance is set once.
 	recount(28000, 4)
+	// A booking dated after the event's end moves the observed balance's date with it.
+	post(fair, op{ID: uuid(), Target: uuid(), Kind: "expense", Data: data{Label: "Synthetic late invoice", Date: "2086-12-22", Amount: number(300), Method: "Bar"}})
+	f.event = fair
 	same := eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Confirmed", Counted: 18000, Receipt: created, SourceRevision: 3, Revision: 3,
 		Observe: true, ActualLabel: "Synthetic observed after", Actual: 0, Seen: seen(fair)}
 	f.atomic(a.handOverEvent, path, same)
 	f.atomic(a.handOverEvent, path, same)
 	if got := f.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='actual'", fair); got != "1" {
 		t.Fatalf("the retried handover recorded %s observed balances", got)
+	}
+	if got := f.value("SELECT data->>'Date' FROM entries WHERE event=$1 AND kind='actual'", fair); got != "2086-12-22" {
+		t.Fatalf("the observed balance is dated %s, before the booking it covers", got)
 	}
 	// A recount to nothing releases the handover; the receipt stays to be deleted with a reason.
 	recount(10000, 5)

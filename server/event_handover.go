@@ -148,7 +148,8 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	var lower *row
 	if receipt == "" {
 		receipt = walletBatchOperationID(q.Request, "handover-receipt")
-		v := data{Label: q.Label, Date: q.Date, Amount: &needed, Method: "Bar", Account: q.Account}
+		// The reference marks the description as the application's, as wallet-settlement does a settlement's.
+		v := data{Label: q.Label, Date: q.Date, Amount: &needed, Method: "Bar", Account: q.Account, Reference: "event-handover"}
 		if err = acceptOn(ctx, tx, &ledger, op{ID: walletBatchOperationID(q.Request, "handover"), Target: receipt, Kind: "income", Data: v}); err != nil {
 			return nil, err
 		}
@@ -304,6 +305,14 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 		v = current.Data
 		v.Note = q.Reason
 		v.BalanceOrder, v.PostingOrder = 0, 0
+	}
+	// A balance dated before a posting it covers is not taken at closing.
+	var latest string
+	if err := tx.QueryRow(ctx, "SELECT coalesce(max(data->>'Date'),'') FROM entries WHERE event=$1 AND data->>'Amount' IS NOT NULL AND (kind=ANY($2) OR kind='opening')", d.Event, journalKinds).Scan(&latest); err != nil {
+		return err
+	}
+	if latest > v.Date {
+		v.Date = latest
 	}
 	v.Amount = &q.Actual
 	return acceptOn(ctx, tx, d, op{ID: walletBatchOperationID(q.Request, "handover-observed"), Target: target, Kind: "actual", Base: base, Data: v})
