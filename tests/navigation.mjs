@@ -22,3 +22,19 @@ export async function openPage(page, name) {
   await openSidebar(page);
   await navEntry(page.locator("nav"), name).click();
 }
+
+// Chooses a fiscal year in the switch and waits until its workspace is read:
+// the switch shows the year's overview only after the server answers, so a
+// page opened before then would be replaced by it. The page may wait for a
+// background sync before it even marks itself busy, so the end is the chosen
+// year marked current with the page no longer busy.
+export async function chooseFiscalYear(page, id) {
+  await page.locator("#fiscal-switch summary").click();
+  await page.locator('#fiscal-switch [data-fiscal="' + id + '"]').click();
+  await page.waitForFunction(
+    (year) =>
+      !document.querySelector('article[aria-busy="true"]') &&
+      [...document.querySelectorAll("#fiscal-switch [data-fiscal][aria-current=true]")].some((b) => b.dataset.fiscal === year),
+    id,
+  );
+}
