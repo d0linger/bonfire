@@ -48,6 +48,7 @@ import {
   outgoing,
   eventStatementSummary,
   summary,
+  sum,
   monthCount,
   monthlySummary,
   groups,
@@ -1083,7 +1084,8 @@ export function overview(
         .join("") +
       "</select></label>"
     : "";
-  const money = eventMode ? eventStatementSummary(rows) : summary(rows);
+  // Takings an event handed over to the cashbook stay its income, as in the event list.
+  const money = eventMode || !e.General ? eventStatementSummary(rows) : summary(rows), handed = e.General ? 0 : sum(rows, ["wallet-link"]);
   const result = eventMode ? money.result : money.ear;
   // A reporting period starts at zero only where nothing lies before it, as the period close decides.
   const reconciliation = closure(rows, e.Accounts, false, rows, undefined, zeroStart(e.General, workspaceRows, period?.Data.Date, e.Accounts))["report.closing"];
@@ -1150,7 +1152,7 @@ export function overview(
     scope +
     '<div class="kpis' + (sheet ? "" : " four") + '">' +
     (sheet ? "" : kpi("Book balance", balance, openingText, "featured")) +
-    kpi("Income", eur(money.receipts), "", "") +
+    kpi("Income", eur(money.receipts), handed ? "Of which " + eur(handed) + " handed over to the cashbook" : "", "") +
     kpi("Expenses", eur(money.paid), "", "") +
     // A result is judged once income is booked or the workspace is closed:
     // costs before the first takings are no shortfall yet.

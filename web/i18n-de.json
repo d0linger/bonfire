@@ -2944,5 +2944,6 @@
   "{} is merged into {}.": "{} wird mit {} zusammengeführt.",
   "Its bookings move to the contact you keep, and it is archived. This cannot be undone.": "Seine Buchungen gehen an den Kontakt, den Sie behalten, und er wird archiviert. Das lässt sich nicht rückgängig machen.",
   "Delete this fiscal year?": "Dieses Geschäftsjahr löschen?",
-  "Deleting cannot be undone. The deletion is recorded in the audit trail.": "Das Löschen lässt sich nicht rückgängig machen. Die Löschung wird im Prüfprotokoll festgehalten."
+  "Deleting cannot be undone. The deletion is recorded in the audit trail.": "Das Löschen lässt sich nicht rückgängig machen. Die Löschung wird im Prüfprotokoll festgehalten.",
+  "Of which {} handed over to the cashbook": "Davon {} ans Kassenbuch übergeben"
 }
