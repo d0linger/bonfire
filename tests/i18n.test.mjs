@@ -96,15 +96,19 @@ test("names and descriptions are marked by where they come from, not by what the
   assert.equal(own(null), "");
   // A wallet someone calls "Opening count" keeps that name in every language.
   assert.equal(own("Opening count"), mine("Opening count"));
-  const row = (Kind, Label) => ({ Kind, Data: { Label } });
+  const row = (Kind, Label, Reference) => ({ Kind, Data: { Label, Reference } });
   // Only the description the application itself writes for that kind of record follows the language.
   assert.equal(described(row("count", "Opening count")), "Opening count");
   assert.equal(described(row("income", "Opening count")), mine("Opening count"));
   // A name inside such a description is still the user's: a wallet called "Cash" is not reworded.
-  assert.equal(described(row("income", "Bar settlement Cash")), "Bar settlement " + mine("Cash"));
+  assert.equal(described(row("income", "Bar settlement Cash", "wallet-settlement")), "Bar settlement " + mine("Cash"));
+  assert.equal(described(row("income", "Handover Punch", "event-handover")), "Handover " + mine("Punch"));
+  // The same words typed by a user stay theirs.
+  assert.equal(described(row("income", "Handover equipment to crew")), mine("Handover equipment to crew"));
+  assert.equal(appWorded(row("income", "Bar settlement Cash")), false);
   assert.equal(translate("Bar settlement "), "Barabrechnung ");
   assert.equal(described(row("opening", "Prior-year opening balance · 2025")), "Prior-year opening balance · " + mine("2025"));
-  assert.equal(described(row("income", "Cash settlement for all wallets")), "Cash settlement for all wallets");
+  assert.equal(described(row("income", "Cash settlement for all wallets", "wallet-settlement-total")), "Cash settlement for all wallets");
   assert.equal(appWorded(row("original", "Issue original")), true);
   assert.equal(appWorded(row("account", "Issue original")), false);
   assert.equal(described(row("expense", "<b>Miete</b>")), mine("&lt;b&gt;Miete&lt;/b&gt;"));
@@ -167,10 +171,11 @@ test("a name framed by verbatim stays as written inside translated wording", () 
   // A frame character inside a name cannot end the frame early.
   assert.equal(shown("Move to " + verbatim("Ca⁣sh")), "Nach Cash verschieben");
 
-  const row = (Kind, Label) => ({ Kind, Data: { Label } });
+  const row = (Kind, Label, Reference) => ({ Kind, Data: { Label, Reference } });
   assert.equal(shown(describedText(row("count", "Opening count"))), german["Opening count"]);
   assert.equal(shown(describedText(row("income", "Opening count"))), "Opening count");
-  assert.equal(shown(describedText(row("income", "Bar settlement Cash"))), "Barabrechnung Cash");
+  assert.equal(shown(describedText(row("income", "Bar settlement Cash", "wallet-settlement"))), "Barabrechnung Cash");
+  assert.equal(shown(describedText(row("income", "Handover equipment to crew"))), "Handover equipment to crew");
   assert.equal(shown(namedText({ General: true, Name: "General cashbook" })), german["General cashbook"]);
   assert.equal(shown(namedText({ General: false, Name: "General cashbook" })), "General cashbook");
   assert.equal(shown("Conflict · " + describedText(row("contact", "Save"))), "Konflikt · Save");

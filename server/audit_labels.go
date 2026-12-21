@@ -14,7 +14,7 @@ var auditLabels = func() map[string]string {
 		"Benutzer gesperrt": "User disabled", "Benutzer wieder aktiviert": "User reactivated", "Benutzer gelöscht": "User deleted", "Kontakt nach Ablauf der Aufbewahrung gelöscht": "Contact erased after retention", "Sitzungen widerrufen": "Sessions revoked", "Zugriffsende erreicht": "Access period ended", "Konto deaktiviert": "Account disabled",
 		"Passwort zurückgesetzt": "Password reset", "Zweiter Faktor und Recoverycodes zurückgesetzt": "Second factor and recovery codes reset",
 		"Zugriff zugewiesen": "Access granted", "Zugriff entzogen": "Access revoked", "Anmeldebild geändert": "Sign-in picture changed", "Sitzungsdauer geändert": "Session duration changed", "Audit-CSV exportiert": "Audit log exported",
-		"Geschäftsjahr angelegt": "Fiscal year created", "Geschäftsjahr bearbeitet": "Fiscal year updated", "Jahresplan gespeichert": "Annual plan saved",
+		"Geschäftsjahr angelegt": "Fiscal year created", "Geschäftsjahr bearbeitet": "Fiscal year updated", "Jahresplan gespeichert": "Annual plan saved", "Übergabe ans Kassenbuch": "Handed over to the cashbook",
 		"Spender-Kennzeichen eingelesen": "Donor identifiers read", "Spender-Kennzeichen übernommen": "Donor identifier taken over", "Kontakt zusammengeführt": "Contact merged",
 		"Spendendaten für das Finanzamt erstellt": "Donation data for the tax office built", "FinanzOnline-Protokoll eingelesen": "FinanzOnline protocol read",
 		"Geschäftsjahr abgeschlossen": "Fiscal year closed", "Geschäftsjahr wieder geöffnet": "Fiscal year reopened",

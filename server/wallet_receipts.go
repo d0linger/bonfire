@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,10 @@ type walletReceiptChange struct {
 	Event, Wallet, Receipt, Request, Reason                 string
 	Revision, SourceRevision, PostRevision, Amount, Counted int64
 	CorrectPosted                                           bool
+	// handover marks an allocation made by the handover to the cashbook; it
+	// records the same amount again to confirm it against the current count
+	// and correct the posting.
+	handover bool
 }
 
 func linkedReceipts(rows []row, wallet string) int64 {
@@ -70,7 +73,9 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
  j.data->>'Date' AS "Date",coalesce(nullif(j.data->>'Reference',''),j.data->'Fields'->>'receipt','') AS "Reference",
  g.name AS "Workspace", (j.data->>'Amount')::bigint AS "Total",
  (j.data->>'Amount')::bigint-coalesce(t.used,0)+coalesce(t.mine,0) AS "Available",
- coalesce(t.mine,0) AS "Assigned",coalesce(t.revision,0) AS "Revision"
+ coalesce(t.mine,0) AS "Assigned",coalesce(t.revision,0) AS "Revision",coalesce(j.data->>'Method','') AS "Method",
+ (SELECT h.amount FROM wallet_receipt_revisions h WHERE h.source_event=g.id AND h.receipt=j.id AND h.event=e.id AND h.wallet=$2 AND h.handover AND h.amount>0 ORDER BY h.revision DESC LIMIT 1) AS "Handed",
+ EXISTS(SELECT FROM event_bookings b WHERE b.ledger=g.id AND b.entry=j.id) AS "EventAssigned"
  FROM events e JOIN events g ON g.fiscal_year=e.fiscal_year AND g.general_ledger
  JOIN entries j ON j.event=g.id AND j.kind='income'
  LEFT JOIN LATERAL(SELECT sum(l.amount)::bigint AS used,max(l.amount) FILTER(WHERE l.event=e.id AND l.wallet=$2) AS mine,
@@ -152,51 +157,55 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 		return nil, err
 	}
 	digest := hash(string(encoded))
-	var saved []byte
-	var owner string
-	err = tx.QueryRow(ctx, "SELECT digest,actor::text FROM wallet_receipt_revisions WHERE request=$1", q.Request).Scan(&saved, &owner)
-	if err == nil {
-		if owner != d.ID || !bytes.Equal(saved, digest) {
-			return nil, problem{409, "This allocation request already has different details."}
-		}
+	if done, err := replayedAllocation(ctx, tx, q.Request, d.ID, digest); err != nil {
+		return nil, err
+	} else if done {
 		return true, tx.Commit(ctx)
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if _, err = linkWalletReceipt(ctx, tx, r, d, ledger, source, q, digest); err != nil {
 		return nil, err
 	}
+	return true, tx.Commit(ctx)
+}
+
+// linkWalletReceipt allocates a share of a cashbook receipt to an event's count
+// inside the caller's transaction, which holds the locks; a posted settlement
+// the receipt now covers is corrected with it. It returns the event's device
+// as the correction left it.
+func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledger device, source string, q walletReceiptChange, digest []byte) (device, error) {
 	if d.Closed || ledger.Closed {
-		return nil, problem{409, "Reopen the affected workspace before changing an allocation."}
+		return d, problem{409, "Reopen the affected workspace before changing an allocation."}
 	}
-	if err = requireOpenYear(ctx, tx, d.Event); err != nil {
-		return nil, err
+	if err := requireOpenYear(ctx, tx, d.Event); err != nil {
+		return d, err
 	}
 	var sourceAmount, sourceRevision int64
 	var sourceDate string
-	err = tx.QueryRow(ctx, "SELECT (data->>'Amount')::bigint,revision,data->>'Date' FROM entries WHERE event=$1 AND id=$2 AND kind='income'", source, q.Receipt).Scan(&sourceAmount, &sourceRevision, &sourceDate)
+	err := tx.QueryRow(ctx, "SELECT (data->>'Amount')::bigint,revision,data->>'Date' FROM entries WHERE event=$1 AND id=$2 AND kind='income'", source, q.Receipt).Scan(&sourceAmount, &sourceRevision, &sourceDate)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && sourceRevision != q.SourceRevision {
-		return nil, problem{409, "The selected receipt changed. Review it again."}
+		return d, problem{409, "The selected receipt changed. Review it again."}
 	}
 	if err != nil {
-		return nil, err
+		return d, err
 	}
 	// A receipt assigned to an event as a whole already counts in that
 	// event's result; a wallet allocation would count it a second time.
 	if q.Amount > 0 {
 		var assigned bool
 		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM event_bookings WHERE ledger=$1 AND entry=$2)", source, q.Receipt).Scan(&assigned); err != nil {
-			return nil, err
+			return d, err
 		}
 		if assigned {
-			return nil, problem{409, "This receipt is assigned to an event. Remove that assignment first."}
+			return d, problem{409, "This receipt is assigned to an event. Remove that assignment first."}
 		}
 	}
 	rows, err := tx.Query(ctx, `SELECT id,kind,device::text,revision,data FROM settlement_entries WHERE event=$1 AND (kind IN ('wallet','count','wallet-link') OR kind=ANY($2))`, q.Event, journalKinds)
 	if err != nil {
-		return nil, err
+		return d, err
 	}
 	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
-		return nil, err
+		return d, err
 	}
 	var countDate string
 	var priorPost int64
@@ -228,7 +237,7 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 		counted, known = pooledRevenue(relevant)
 	}
 	if !known || pooled != (q.Wallet == "") || countDate == "" || counted != q.Counted {
-		return nil, problem{409, "The count changed. Review the wallet settlement again."}
+		return d, problem{409, "The count changed. Review the wallet settlement again."}
 	}
 	var used, mine, rev int64
 	var priorDate string
@@ -237,7 +246,7 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
  coalesce((max(counted_on) FILTER(WHERE event=$3 AND wallet=$4))::text,'')
  FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2`, source, q.Receipt, q.Event, q.Wallet).Scan(&used, &mine, &rev, &priorDate)
 	if err != nil {
-		return nil, err
+		return d, err
 	}
 	for _, item := range []struct {
 		d        device
@@ -245,40 +254,40 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	}{{d, target, countDate}, {ledger, q.Receipt, sourceDate}, {d, target, priorDate}} {
 		frozen, err := protectedPeriod(ctx, tx, item.d, op{Target: item.id, Data: data{Date: item.date}})
 		if err != nil {
-			return nil, err
+			return d, err
 		}
 		if frozen {
-			return nil, problem{409, "A linked date is in a closed accounting period."}
+			return d, problem{409, "A linked date is in a closed accounting period."}
 		}
 	}
-	if rev != q.Revision || q.Amount == mine {
-		return nil, problem{409, "The available receipt amount or allocation changed. Refresh before continuing."}
+	if rev != q.Revision || q.Amount == mine && !q.handover {
+		return d, problem{409, "The available receipt amount or allocation changed. Refresh before continuing."}
 	}
 	if q.Amount > sourceAmount-used+mine {
-		return nil, problem{409, "The receipt has insufficient unallocated funds for this allocation."}
+		return d, problem{409, "The receipt has insufficient unallocated funds for this allocation."}
 	}
 	newLinked := linkedReceipts(entries, q.Wallet) - mine + q.Amount
 	if newLinked > counted && q.Amount >= mine {
-		return nil, problem{409, "The allocation exceeds the counted takings."}
+		return d, problem{409, "The allocation exceeds the counted takings."}
 	}
 	if q.PostRevision != prior.Revision {
-		return nil, problem{409, "The posted settlement changed. Refresh the count."}
+		return d, problem{409, "The posted settlement changed. Refresh the count."}
 	}
 	// A source may need to be released in several steps after a count correction.
 	// Only reduce a previous posting to a valid, non-negative remaining amount.
 	correct := newLinked <= counted && priorPost > counted-newLinked
 	if correct && (!q.CorrectPosted || len(q.Reason) < 3) {
-		return nil, problem{409, "Confirm the correction to the previously posted income and give a reason."}
+		return d, problem{409, "Confirm the correction to the previously posted income and give a reason."}
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO wallet_receipt_revisions(request,digest,event,wallet,source_event,receipt,source_revision,revision,amount,counted_on,actor,reason)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, q.Request, digest, q.Event, q.Wallet, source, q.Receipt, sourceRevision, rev+1, q.Amount, countDate, d.ID, q.Reason)
+	_, err = tx.Exec(ctx, `INSERT INTO wallet_receipt_revisions(request,digest,event,wallet,source_event,receipt,source_revision,revision,amount,counted_on,actor,reason,handover)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, q.Request, digest, q.Event, q.Wallet, source, q.Receipt, sourceRevision, rev+1, q.Amount, countDate, d.ID, q.Reason, q.handover)
 	if err != nil {
-		return nil, err
+		return d, err
 	}
 	if correct {
 		d, err = lockOnlineEvent(ctx, tx, r, q.Event)
 		if err != nil {
-			return nil, err
+			return d, err
 		}
 		n := counted - newLinked
 		v := prior.Data
@@ -288,16 +297,20 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 		v.PostingOrder = 0
 		correction := op{ID: walletBatchOperationID(q.Request, target), Target: target, Kind: "income", Base: prior.Revision, Data: v}
 		if err = accept(ctx, tx, &d, correction); err != nil {
-			return nil, err
+			return d, err
 		}
 		if _, err = tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", d.Last, d.ID); err != nil {
-			return nil, err
+			return d, err
 		}
 	}
-	for _, id := range []string{d.Event, source} {
-		if err = audit(ctx, tx, id, d.User, "Wallet receipt allocation", q.Request); err != nil {
-			return nil, err
+	// Each workspace's audit names its own device, whichever was written last.
+	for _, w := range []struct{ event, device string }{{d.Event, d.ID}, {source, ledger.ID}} {
+		if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", w.device); err != nil {
+			return d, err
+		}
+		if err = audit(ctx, tx, w.event, d.User, "Wallet receipt allocation", q.Request); err != nil {
+			return d, err
 		}
 	}
-	return true, tx.Commit(ctx)
+	return d, nil
 }

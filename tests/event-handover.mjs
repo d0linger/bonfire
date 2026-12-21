@@ -1,0 +1,91 @@
+// An event's counted takings go to the general cashbook in one step: a receipt
+// entered there by hand is taken over, or a new cash receipt is booked. The
+// event's own posting and observed balance go to zero, the event closes, and
+// the cashbook shows the takings once. Every name and amount is synthetic.
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { chromium } from "./english-browser.mjs";
+import { admin, onlineClient, unusedYears } from "./local-api.mjs";
+import { openPage } from "./navigation.mjs";
+
+const cashier = await onlineClient();
+const [y] = await unusedYears(cashier, 3100, 3900);
+const day = y + "-12-19";
+const year = await cashier("years", { Name: "Synthetic handover " + y, Starts: y + "-10-01", Ends: y + "-12-31" });
+const ledger = (await cashier("events?year=" + year.ID)).find((e) => e.General);
+const make = (Target, Kind, Data) => ({ ID: randomUUID(), Target, Kind, Data: { Label: Kind, Date: day, ...Data } });
+function stand(wallet, opening, closing) {
+  const count = (Phase, Amount) => make("count:" + createHash("sha256").update(wallet + "|" + Phase).digest("hex").slice(0, 32), "count",
+    { Phase, Amount, Wallet: wallet, Fields: { countMode: "amount", countScope: "wallet" } });
+  return [make(wallet, "wallet", { Label: "Grey till" }), count("Anfang", opening), count("Ende", closing)];
+}
+// As in practice: the takings were posted in the event and typed into the cashbook as well.
+const punch = await cashier("events", { Name: "Synthetic punch stand", Starts: day, Ends: day, Year: year.ID });
+const till = randomUUID(), byHand = randomUUID();
+await cashier("online?event=" + punch.ID, { Ops: [...stand(till, 57000, 141520),
+  make("settlement:" + till, "income", { Label: "Synthetic takings", Amount: 84520, Method: "Bar", Wallet: till, Account: till, Reference: "wallet-settlement" }),
+  make(randomUUID(), "actual", { Label: "Synthetic observed", Amount: 84520 })] });
+await cashier("online?event=" + ledger.ID, { Ops: [make(byHand, "income", { Label: "Synthetic takings by hand", Amount: 84520, Method: "Bar" })] });
+const fair = await cashier("events", { Name: "Synthetic fair", Starts: day, Ends: day, Year: year.ID });
+await cashier("online?event=" + fair.ID, { Ops: stand(randomUUID(), 10000, 30000) });
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER });
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const base = process.env.BONFIRE_URL;
+  assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: admin } })).status(), 200);
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(base);
+  await page.locator("#fiscal-switch summary").click();
+  await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').click();
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  const dialog = page.getByRole("dialog");
+  const open = async (event) => {
+    await openPage(page, "Events");
+    await page.locator('[data-space="' + event.ID + '"]').click();
+  };
+
+  // The receipt typed in by hand is the one handed over.
+  await open(punch);
+  await page.getByRole("button", { name: "Hand over to the cashbook", exact: true }).first().click();
+  await dialog.getByLabel("Receipt in the cashbook").selectOption("existing");
+  await dialog.getByLabel("Cashbook receipt", { exact: true }).selectOption(byHand);
+  await dialog.getByText(/Handed over\s+€\s*845,20/).waitFor();
+  await dialog.getByText(/Set the observed balance to\s+€\s*0,00/).waitFor();
+  await dialog.getByRole("button", { name: "Hand over", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const entries = (await cashier("online?event=" + punch.ID, {})).entries;
+  assert.equal(entries.find((r) => r.ID === "settlement:" + till).Data.Amount, 0);
+  assert.equal(entries.find((r) => r.Kind === "actual").Data.Amount, 0);
+  const links = await cashier("events/wallet-links?event=" + ledger.ID + "&receipt=" + byHand);
+  assert.deepEqual(links.map((l) => [l.EventName, l.Amount]), [["Synthetic punch stand", 84520]]);
+  // Once the page shows the handover, nothing is left to hand over.
+  await page.getByRole("button", { name: "Hand over to the cashbook", exact: true }).first().waitFor({ state: "detached" });
+  assert.equal((await cashier("online?event=" + punch.ID, { Action: "Abschluss" })).closed, true);
+  console.log("PASS a receipt typed into the cashbook is handed over, the event's posting and observed balance go to zero and it closes");
+
+  // Without a receipt in the cashbook the handover books one, offered on the closing page too.
+  await open(fair);
+  await page.locator('.tabs [data-page="Perioden"]').click();
+  // The closing dialog names takings not yet in the cashbook.
+  await page.getByRole("button", { name: "Close event", exact: true }).click();
+  await dialog.getByText("The counted takings are not yet in the general cashbook", { exact: false }).waitFor();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".page-head").getByRole("button", { name: "Hand over to the cashbook", exact: true }).click();
+  assert.equal(await dialog.getByLabel("Handover date").inputValue(), day);
+  await dialog.getByText(/Handed over\s+€\s*200,00/).waitFor();
+  await dialog.getByRole("button", { name: "Hand over", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  const books = (await cashier("online?event=" + ledger.ID, {})).entries.filter((r) => r.Kind === "income");
+  const handover = books.find((r) => r.Data.Label === "Handover Synthetic fair");
+  assert.equal(handover?.Data.Amount, 20000);
+  assert.equal(handover.Data.Method, "Bar");
+  assert.deepEqual(errors, []);
+  console.log("PASS without a receipt in the cashbook the handover books one cash receipt for the counted takings");
+} finally {
+  await browser.close();
+}

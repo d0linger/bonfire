@@ -1,4 +1,4 @@
-import { cashSettlement, allocationFields, bindReceiptChoices } from "./wallet-receipts.js";
+import { cashSettlement, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
@@ -131,6 +131,33 @@ const article = document.querySelector("article"),
 function confirmDone(text) {
   notice.textContent = "";
   confirmation.textContent = text;
+}
+// A step that cannot be undone asks once more, in a small dialog above the
+// editor it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
+function confirmStep(title, body, act) {
+  return new Promise((resolve) => {
+    const d = document.createElement("dialog");
+    d.className = "entry-modal confirm-step";
+    d.setAttribute("aria-labelledby", "confirm-step-title");
+    d.setAttribute("aria-describedby", "confirm-step-body");
+    d.innerHTML = '<h2 id="confirm-step-title">' + esc(title) + '</h2><div id="confirm-step-body">' + body + "</div>" +
+      '<div class="actions"><button type="button" data-confirm="yes">' + esc(act) + '</button><button type="button" class="secondary" data-confirm="no">Cancel</button></div>';
+    d.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-confirm]");
+      if (b) d.close(b.dataset.confirm);
+    });
+    // It goes with the dialog it came from, as when the session ends, and then removes nothing.
+    const withdraw = () => d.open && d.close("no");
+    entryDialog.addEventListener("close", withdraw, { once: true });
+    d.addEventListener("close", () => {
+      entryDialog.removeEventListener("close", withdraw);
+      d.remove();
+      resolve(d.returnValue === "yes" && entryDialog.open);
+    }, { once: true });
+    document.body.append(d);
+    d.showModal();
+    d.querySelector('[data-confirm="no"]').focus();
+  });
 }
 // What became of the photo of the entry being saved: "" when kept as chosen,
 // "reduced" to fit the server's limit, or "converted" to a JPEG within it.
@@ -278,6 +305,7 @@ function closeEditor() {
   edit = null;
   const key = [
     "data-link-wallet",
+    "data-handover",
     "data-assign-bookings",
     "data-unassign-booking",
     "data-sheet-result",
@@ -1585,7 +1613,8 @@ async function printSlips(ids) {
       number,
       incoming: !outgoing(r),
       amount: eur(d.Amount),
-      text: d.Label,
+      // A description the application wrote is printed in the document's language.
+      text: translatedIn(language, describedText(r)),
       detail: [translatedIn(language, types[r.Kind]), d.Category, contact, d.Method && translatedIn(language, financialLabel(d.Method))].filter(Boolean).join(" · "),
       date: d.Date,
     };
@@ -2112,7 +2141,7 @@ async function cashReportFile(values, audit, org) {
     lines: booked.map((r) => ({
       number: numberOf.get(r.ID) || "",
       date: r.Data.Date,
-      text: [r.Data.Label, r.Data.Category].filter(Boolean).join(" · "),
+      text: [t(describedText(r)), r.Data.Category].filter(Boolean).join(" · "),
       out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
       in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
     })),
@@ -3632,6 +3661,13 @@ function inspectBooking(trigger) {
     action(async () => {
       const reason = String(new FormData(event.target).get("reason") || "").trim();
       if (reason.length < 3) throw Error("Enter a reason.");
+      const number = journalNumberOf(list).get(row.ID);
+      if (!(await confirmStep("Delete this booking?",
+        "<p><strong>" + (number ? "<span>" + esc("No. " + number) + "</span> · " : "") + described(row) + "</strong>" +
+          (row.Data.Amount == null ? "" : " · " + esc(eur(row.Data.Amount))) + (row.Data.Date ? " · " + esc(dat(row.Data.Date)) : "") + "</p>" +
+          '<p><span>Reason for deleting</span>: <span translate="no">' + esc(reason) + "</span></p>" +
+          "<p>Deleting cannot be undone. Later bookings move up one journal number; the reason is recorded in the audit trail.</p>",
+        "Delete booking"))) return;
       await api("events/entries", {
         Event: s.event.ID,
         Target: row.ID,
@@ -3766,8 +3802,109 @@ function unpostedSettlements(entries) {
     })
     .filter(({ state, end, amount }) => end && !state.posted && amount > 0);
 }
+// The handover of a count's takings to the general cashbook: a new cash
+// receipt there, or one entered there already, allocated to the count in one
+// step, with the event's own posting of the takings brought to zero.
+// Why the server would refuse to hand over this receipt for the amount, as it
+// checks it; empty when it takes it. Only a receipt a handover took follows a
+// recount, while it still states what was handed over and counts for no other
+// event; a release only needs that handover.
+function handoverChange(receipt, amount) {
+  if (amount > 0 && receipt.Method && receipt.Method !== "Bar") return "Choose a cash receipt for the handover.";
+  // A receipt assigned to an event as a whole counts there already.
+  if (amount > 0 && receipt.EventAssigned) return "This receipt is assigned to an event. Remove that assignment first.";
+  if (receipt.Total === amount) return amount > receipt.Available ? "The receipt has insufficient unallocated funds for this allocation." : "";
+  const taken = receipt.Assigned > 0 && receipt.Handed != null;
+  if (taken && amount > 0 && receipt.Handed === receipt.Total && receipt.Total - receipt.Available > 0)
+    return "This receipt also counts for another event. Choose a receipt of this event alone.";
+  return taken && (amount === 0 || receipt.Handed === receipt.Total) ? "" : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one.";
+}
+async function openHandover(b) {
+  canWrite();
+  const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
+  const ready = (state) => !(state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked);
+  if (!ready(cashSettlement(rows(), wallet))) throw Error("Review the counts first.");
+  const eventID = s.event.ID;
+  const fetchReceipts = (search, page = 0) => api("events/wallet-links?" + new URLSearchParams({ event: eventID, wallet, search, page }));
+  const receipts = await fetchReceipts("");
+  // The receipts list every allocation of this count first; a page full of them may continue on the next.
+  let assigned = receipts.reduce((n, r) => n + (r.Assigned || 0), 0);
+  for (let page = 1, last = receipts; last.length > 100 && last.every((r) => r.Assigned); page++) {
+    last = await fetchReceipts("", page);
+    assigned += last.slice(1).reduce((n, r) => n + (r.Assigned || 0), 0);
+  }
+  if (s.event.ID !== eventID) return;
+  // The event may have reloaded during the request, so everything shown is read from it as it is now.
+  const state = cashSettlement(rows(), wallet);
+  if (!ready(state)) throw Error("Review the counts first.");
+  // Allocations of another sum than the event shows mean one changed meanwhile.
+  if (assigned !== state.linked) throw Error("The count changed. Review settlement again.");
+  const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
+  const actuals = rows().filter((r) => r.Kind === "actual");
+  const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
+  // What the event holds once the takings are in the cashbook; below zero the till also paid
+  // bookings of the event, which stay there, so no balance is suggested.
+  const left = s.event.Accounts || actuals.length > 1 || book == null ? null : book - state.posting;
+  const observed = left != null && left >= 0 ? left : null;
+  const walletLabel = rows().find((r) => r.ID === wallet)?.Data.Label;
+  openEditor(b, "Hand over to the cashbook", "<p>" + named(s.event) + " · " + (walletLabel ? own(walletLabel) : "All wallets") + "</p>" +
+    "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
+    "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
+    (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed), "Hand over", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form");
+  // The observed balance holds only while the event is as shown; the server refuses it after a later change.
+  const seen = rows().reduce((m, r) => (BigInt(r.Data.BalanceOrder || 0) > m ? BigInt(r.Data.BalanceOrder) : m), 0n);
+  const seenRows = rows().filter((r) => r.Data.Amount != null).map((r) => r.ID);
+  Object.assign(f, { settlement: state, receipts, request: crypto.randomUUID(), actual: actuals[0] || null, observed, seen, seenRows });
+  f.dataset.event = eventID; f.dataset.wallet = wallet;
+  f.addEventListener("input", () => (f.request = crypto.randomUUID()));
+  const existing = () => ledgerAccounts || f.elements.source.value === "existing";
+  const show = (receipt = f.receipts.find((r) => r.ID === f.elements.receipt.value)) => {
+    f.querySelector("[data-handover-new]").hidden = existing();
+    f.querySelector("[data-handover-existing]").hidden = !existing();
+    f.elements.receipt.required = existing();
+    if (f.elements.date) f.elements.date.required = !existing();
+    const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
+    f.elements.reason.required = !!(amount >= 0 && existing() && receipt && receipt.Total !== amount && handoverChange(receipt, amount) === "");
+    f.querySelector("[data-handover-reason]").textContent = f.elements.reason.required ? "Reason for correction" : "Note (optional)";
+    f.querySelector("[data-handover-amount]").textContent = amount < 0 ? "Other receipts allocated to this count exceed the counted takings. Reduce them first."
+      : !existing() && amount === 0 ? "Nothing is left to hand over. Review the wallet settlement again." : !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
+      (amount === 0 ? receipt.Total - receipt.Available > 0
+        ? "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event."
+        : "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason."
+        : receipt.Total !== amount ? "Handed over " + eur(amount) + " · The receipt is corrected from " + eur(receipt.Total) : "Handed over " + eur(amount));
+  };
+  f.onreceipt = (receipt) => show(receipt);
+  bindReceiptChoices(f, f.querySelector("[data-receipt-search]"), receipts, fetchReceipts);
+  // A receipt that holds these takings already is the one to adjust.
+  const held = receipts.find((r) => r.Assigned > 0);
+  if (held && f.elements.source) f.elements.source.value = "existing";
+  if (held) { f.elements.receipt.value = held.ID; f.elements.receipt.onchange(); }
+  f.elements.source?.addEventListener("change", () => show());
+  show();
+}
+async function handOver(f, vals) {
+  canWrite();
+  if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
+  const wallet = f.dataset.wallet, state = cashSettlement(rows(), wallet);
+  if (state.countedCash !== f.settlement.countedCash || state.linked !== f.settlement.linked || state.posting !== f.settlement.posting) throw Error("The count changed. Review settlement again.");
+  const existing = !f.elements.source || vals.source === "existing";
+  const receipt = existing ? f.receipts.find((r) => r.ID === vals.receipt) : null;
+  if (existing && !receipt) throw Error("Select the actual cashbook receipt.");
+  if (f.elements.reason?.required && !vals.reason.trim()) throw Error("Enter a reason.");
+  const observe = !!f.elements.observe?.checked;
+  const body = { Event: s.event.ID, Wallet: wallet, Request: f.request, Counted: state.countedCash, Linked: f.settlement.linked, PostRevision: state.posted?.Revision || 0,
+    Reason: vals.reason.trim() || translatedIn(interfaceLanguage(), "Handed over to the cashbook"),
+    ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
+      : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),
+    ...(observe ? { Observe: true, Seen: String(f.seen), SeenRows: f.seenRows, Actual: f.observed, ActualTarget: f.actual?.ID || "", ActualRevision: f.actual?.Revision || 0,
+      ActualLabel: "Observed balance after the handover" } : {}) };
+  await api("events/handover", body);
+  await sync();
+}
 function walletSettlementSummary(entries) {
-  const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende");
+  const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
   function actionRow(wallet) {
     const id = wallet?.ID || "";
     const a = cashSettlement(entries,id);
@@ -3777,11 +3914,12 @@ function walletSettlementSummary(entries) {
     const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
     const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
+    const handover=writable && pending.has(id) ? handoverButton(id, a.linked > 0) : "";
     const adjustment = a.countedCash - (a.closing.Amount - a.opening);
     const calculation = '<details><summary>How the count was calculated</summary><p>Closing count '+
       eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
       eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
-    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+link+post+'</div></section>';
+    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+handover+link+post+'</div></section>';
   }
   const wallets = entries.filter((r) => r.Kind === "wallet");
   const ready = pooled ? [] : unpostedSettlements(entries);
@@ -4307,6 +4445,10 @@ function openWalletRemoval(trigger) {
       if (reason.length < 3) throw Error("Enter a reason.");
       const { own: mine, other } = walletDependents(rows(), wallet.ID);
       if (other.length) throw Error("Move or delete the bookings on this wallet first.");
+      if (!(await confirmStep("Remove this wallet?",
+        "<p><strong>" + own(wallet.Data.Label) + "</strong></p>" +
+          "<p>" + (mine.length ? "Removing cannot be undone. Its counts, plans and change top-ups go with it. The reason is recorded in the audit trail." : "Removing cannot be undone. The reason is recorded in the audit trail.") + "</p>",
+        "Remove wallet"))) return;
       // The wallet and its own entries go in one request: all or nothing.
       await api("events/entries", {
         Event: s.event.ID, Target: wallet.ID, Revision: wallet.Revision,
@@ -7313,6 +7455,8 @@ async function openEventCleanup(trigger, workspace, message = "") {
       ) +
       clearAll,
   );
+  const confirmEventDelete = () => confirmStep("Delete this event?",
+    "<p><strong>" + named(workspace) + "</strong></p><p>Deleting cannot be undone.</p>", "Delete event");
   const deleteEvent = async () => {
     await api("events/delete", { Event: workspace.ID });
     allSpaces = await api("events");
@@ -7336,6 +7480,10 @@ async function openEventCleanup(trigger, workspace, message = "") {
       // Nothing is removed from an event that could not be deleted afterwards.
       const { blocker } = await api("events/delete", { Event: workspace.ID, Check: true });
       if (blocker) throw Error(blocker);
+      if (!(await confirmStep("Remove all entries and delete this event?",
+        "<p><strong>" + named(workspace) + "</strong></p>" +
+          "<p>Every entry is removed and the event is deleted. This cannot be undone. The reason is recorded in the audit trail.</p>",
+        "Remove all and delete"))) return;
       const current = workspace.Year ? await assignedBookings(workspace.ID) : { ledger: "", bookings: [] };
       for (let i = 0; i < current.bookings.length; i += 500)
         await api("events/bookings", {
@@ -7447,13 +7595,18 @@ async function openEventCleanup(trigger, workspace, message = "") {
       const alert = entryDialog.querySelector(".entry-error");
       alert.replaceChildren();
       if (!items.length) {
-        await deleteEvent();
+        if (await confirmEventDelete()) await deleteEvent();
         return;
       }
       const values = Object.fromEntries(new FormData(editor));
       const item = items.find((i) => i.ID === values.Target);
       const removing = values.Destination === "remove";
       if (!values.Destination) throw Error("Select an action or a destination.");
+      if (removing && !(await confirmStep("Remove this entry?",
+        "<p><strong><span>" + esc(types[item.Kind] || item.Kind) + "</span> · " + own(item.Label) + "</strong>" +
+          (item.Amount == null ? "" : " · " + esc(eur(item.Amount))) + (item.Date ? " · " + esc(dat(item.Date)) : "") + "</p>" +
+          "<p>Removing cannot be undone. The reason is recorded in the audit trail.</p>",
+        "Remove entry"))) return;
       await api("events/entries", {
         ...values,
         Event: workspace.ID,
@@ -7489,6 +7642,16 @@ function carryOffer() {
     '</p><div class="actions"><button type="button" data-year="' + esc(next.ID) + '" data-year-page="Übersicht" data-open-opening="1">Carry forward into the next year</button></div>'
   );
 }
+// An event's takings count in the general cashbook once handed over to it; an
+// event outside a fiscal year has no cashbook to take them.
+const handoverOffers = (entries) => (s.event.Year ? handoverTargets(entries) : []);
+const handoverButton = (wallet, linked) => '<button type="button" class="strong" data-handover="' + esc(wallet || "settlement-total") + '" aria-haspopup="dialog">' +
+  (linked ? "Adjust the handover to the cashbook" : "Hand over to the cashbook") + "</button>";
+// The next count whose takings the cashbook does not hold yet; the others follow.
+function handoverNotice() {
+  const [next] = handoverOffers(rows());
+  return next === undefined ? "" : handoverButton(next, cashSettlement(rows(), next).linked > 0);
+}
 function closingControls() {
   if (offlineEnabled || !keepsBooks(s.role)) return "";
   const year = s.event.General && !!s.event.Year;
@@ -7516,6 +7679,7 @@ function closingControls() {
       : "The balances and settlement will be checked. Closing makes the workspace read-only.";
   return (
     (year && closed ? carryOffer() : "") +
+    (!closed && !s.event.General ? handoverNotice() : "") +
     (year
       ? '<button type="button" class="secondary" data-act="yearBalances">Account reconciliation</button>'
       : "") +
@@ -7527,6 +7691,9 @@ function closingControls() {
         " · " +
         esc(description) +
         "</p>" +
+        (!closed && !s.event.General && handoverOffers(rows()).length
+          ? "<p>The counted takings are not yet in the general cashbook. Hand them over before closing, so the cashbook shows them.</p>"
+          : "") +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
@@ -9153,12 +9320,12 @@ async function submit(f) {
     await api("events/result", body);
     await sync();
   }
+  if (id === "event-handover") await handOver(f, vals);
   if (id === "wallet-receipt") {
     canWrite();
     if(f.dataset.event!==s.event.ID)throw Error("Reopen the event.");
-    const receipt=f.receipts.find(i=>i.ID===vals.receipt);
+    const receipt=f.receipts.find(i=>i.ID===vals.receipt), amount=cents(vals.allocation);
     if(!receipt)throw Error("Select the actual cashbook receipt.");
-    const amount=cents(vals.allocation);
     if(amount==null || amount<0 || amount>receipt.Available)throw Error("Check the amount available on this receipt.");
     const body={Event:s.event.ID,Wallet:f.dataset.wallet,Receipt:receipt.ID,Amount:amount,SourceRevision:receipt.SourceRevision,
       Revision:receipt.Revision,PostRevision:f.settlement.posted?.Revision || 0,Counted:f.settlement.countedCash,Reason:vals.linkReason,
@@ -11215,10 +11382,10 @@ document.addEventListener("click", (e) => {
       f.addEventListener("input", () => (f.request = crypto.randomUUID()));
       return;
     }
+    if (b.dataset.handover) return openHandover(b);
     if (b.dataset.linkWallet || b.dataset.settle) {
       canWrite();
-      const selected=b.dataset.linkWallet || b.dataset.settle;
-      const wallet=selected==="settlement-total" ? "" : selected;
+      const selected=b.dataset.linkWallet || b.dataset.settle, wallet=selected==="settlement-total" ? "" : selected;
       const state=cashSettlement(rows(),wallet);
       if(state.countedCash==null || (state.countedCash<0 && !(b.dataset.linkWallet && state.linked>0))) throw Error("Review the counts first.");
       const walletLabel=rows().find(r=>r.ID===wallet)?.Data.Label, walletName=walletLabel ? own(walletLabel) : "All wallets";
