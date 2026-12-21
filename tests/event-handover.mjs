@@ -87,6 +87,13 @@ try {
   // Cancel goes back to closing, the note kept.
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(await dialog.getByLabel("Closing note (optional)").inputValue(), "Synthetic closing note");
+  // Left with Escape, closing opened again still shows the note.
+  await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
+  await dialog.getByLabel("Handover date").waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Close event", exact: true }).click();
+  assert.equal(await dialog.getByLabel("Closing note (optional)").inputValue(), "Synthetic closing note");
   await dialog.getByRole("button", { name: "Hand over and close", exact: true }).click();
   assert.equal(await dialog.getByLabel("Handover date").inputValue(), day);
   await dialog.getByText(/Handed over\s+€\s*200,00/).waitFor();

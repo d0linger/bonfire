@@ -895,6 +895,8 @@ function onlineSnapshot(out, previous = {}) {
     assignmentLedger: out.assignmentLedger || "",
     // The result of the event's settlement sheet, if it has one.
     documented: out.documented || null,
+    // Set while a handover is recorded and not read back; every reading clears it.
+    handoverUnread: false,
     documentedRevision: out.documentedRevision || 0,
     // The note of the workspace's last closing, while it is closed.
     closingNote: out.closingNote || "",
@@ -1161,6 +1163,8 @@ async function sync(extra = {}) {
       out = await workspaceRequest(s.event.ID, extra);
     if (turn !== endedSignIns) throw signInEnded();
     s = onlineSnapshot(out, s);
+    // A note kept for closing has done its part once the event is closed.
+    if (extra.Action === "Abschluss") closingDraft = null;
     return;
   }
   if (s.recovery)
@@ -3827,11 +3831,16 @@ function handoverChange(receipt, amount) {
     return "This receipt also counts for another event. Choose a receipt of this event alone.";
   return taken && (amount === 0 || receipt.Handed === receipt.Total) ? "" : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one.";
 }
+// The note typed on closing before the handover was opened from there; the
+// closing dialog shows it again however the handover was left.
+let closingDraft = null;
 async function openHandover(b) {
   canWrite();
   const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
   // From the closing dialog the event closes after the handover, with the note typed there.
   const closing = b.dataset.thenClose ? { note: String(b.closest("form")?.elements.closingNote?.value || "").trim() } : null;
+  // The note belongs to this sign-in; one that ends leaves it behind.
+  if (closing) closingDraft = { event: s.event.ID, note: closing.note, turn: endedSignIns };
   const ready = (state) => !(state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked);
   if (!ready(cashSettlement(rows(), wallet))) throw Error("Review the counts first.");
   const eventID = s.event.ID;
@@ -3915,29 +3924,32 @@ async function handOver(f, vals) {
   if (f.closing) return closeAfterHandover(f.closing.note);
   await sync();
 }
-// The closing dialog again, with the note typed before. After a handover the
-// page could not read again, it offers no second handover of the same takings.
-function reopenClosing(note, stale = false) {
+// A form kept with its button; the closing form shows the note typed before a handover.
+function openPopupForm(b) {
+  openEditor(b, sourceText(b), b.nextElementSibling.innerHTML);
+  const note = entryDialog.querySelector("#scope-closure [name=closingNote]");
+  if (note && closingDraft?.event === s?.event.ID && closingDraft.turn === endedSignIns) note.value = closingDraft.note;
+}
+// The closing dialog again, with the note typed before.
+function reopenClosing(note) {
   const again = article.querySelector('[data-open-form="scope-closure"]');
   if (!again) return closeEditor();
   openEditor(again, sourceText(again), again.nextElementSibling.innerHTML);
   const kept = entryDialog.querySelector("[name=closingNote]");
   if (kept) kept.value = note;
-  if (stale) entryDialog.querySelector("[data-then-close]")?.closest(".actions")?.remove();
 }
 async function closeAfterHandover(note) {
-  let read = false;
   try {
     // The handover stands from here on; what follows only reads it and closes.
+    s.handoverUnread = true;
     await sync();
-    read = true;
     // Takings that another count made ready meanwhile are handed over first.
     if (handoverOffers(rows()).length) throw Error("Other counted takings are not yet in the general cashbook. Hand them over before closing.");
     await sync({ Action: "Abschluss", ...(note ? { ClosingNote: note } : {}) });
   } catch (e) {
     // The handover stands: the closing dialog opens again with its note and says why.
     show();
-    reopenClosing(note, !read);
+    reopenClosing(note);
     throw e;
   }
   try {
@@ -7691,7 +7703,8 @@ function carryOffer() {
 }
 // An event's takings count in the general cashbook once handed over to it; an
 // event outside a fiscal year has no cashbook to take them.
-const handoverOffers = (entries) => (s.event.Year ? handoverTargets(entries) : []);
+// While a handover is not read back, the page offers none from what it last read.
+const handoverOffers = (entries) => (s.event.Year && !s.handoverUnread ? handoverTargets(entries) : []);
 const handoverButton = (wallet, linked) => '<button type="button" class="strong" data-handover="' + esc(wallet || "settlement-total") + '" aria-haspopup="dialog">' +
   (linked ? "Adjust the handover to the cashbook" : "Hand over to the cashbook") + "</button>";
 // The next count whose takings the cashbook does not hold yet; the others follow.
@@ -11056,10 +11069,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.closest(".admin-console")) return;
-  if (b.dataset.openForm) {
-    openEditor(b, sourceText(b), b.nextElementSibling.innerHTML);
-    return;
-  }
+  if (b.dataset.openForm) return openPopupForm(b);
   if (b.dataset.act === "sourceQuestion") {
     kind = "source-question";
     openRecord(b);
