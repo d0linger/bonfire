@@ -3833,7 +3833,8 @@ async function openHandover(b) {
     if (f.elements.date) f.elements.date.required = !existing();
     const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
     f.elements.reason.required = !!(amount >= 0 && existing() && receipt && receipt.Total !== amount && handoverChange(receipt, amount) === "");
-    f.querySelector("[data-handover-amount]").textContent = amount < 0 ? "Other receipts allocated to this count exceed the counted takings. Reduce them first." : !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
+    f.querySelector("[data-handover-amount]").textContent = amount < 0 ? "Other receipts allocated to this count exceed the counted takings. Reduce them first."
+      : !existing() && amount === 0 ? "Nothing is left to hand over. Review the wallet settlement again." : !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
       (amount === 0 ? receipt.Total - receipt.Available > 0
         ? "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event."
         : "Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason."

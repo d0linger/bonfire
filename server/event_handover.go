@@ -225,6 +225,10 @@ func replayedAllocation(ctx context.Context, tx pgx.Tx, request, actor string, d
 // acceptOn records one operation in a workspace for the online actor and
 // moves its sequence on.
 func acceptOn(ctx context.Context, tx pgx.Tx, d *device, o op) error {
+	// The audit names the device of the workspace written, whichever was locked last.
+	if _, err := tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", d.ID); err != nil {
+		return err
+	}
 	if err := accept(ctx, tx, d, o); err != nil {
 		return err
 	}
@@ -255,7 +259,7 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	// states what was handed over; one that merely funds the count, or was
 	// changed since, stays as entered.
 	var handed int64
-	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT amount FROM wallet_receipt_revisions WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4 AND handover
+	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT amount FROM wallet_receipt_revisions WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4 AND handover AND amount>0
  ORDER BY revision DESC LIMIT 1),-1)`, source, q.Receipt, q.Event, q.Wallet).Scan(&handed); err != nil {
 		return current, err
 	}
@@ -299,6 +303,14 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 	target, base := q.ActualTarget, q.ActualRevision
 	v := data{Label: q.ActualLabel, Note: q.Reason}
 	if target == "" {
+		// An event keeps one observed balance; one recorded since the dialog opened is corrected, not doubled.
+		var held bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND kind='actual' AND data->>'Amount' IS NOT NULL)", d.Event).Scan(&held); err != nil {
+			return err
+		}
+		if held {
+			return problem{409, "The event changed. Review the handover again."}
+		}
 		target = walletBatchOperationID(q.Request, "handover-actual")
 		if err := tx.QueryRow(ctx, "SELECT ends::text FROM events WHERE id=$1", d.Event).Scan(&v.Date); err != nil {
 			return err

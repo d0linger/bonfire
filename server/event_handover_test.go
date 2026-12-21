@@ -165,6 +165,36 @@ func TestEventHandover(t *testing.T) {
 	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id=$2", ledger, created); got != "18000" {
 		t.Fatalf("the receipt changed to %s on a release", got)
 	}
+	// Allocated again by hand after the release, the receipt still follows a recount as the one the handover took.
+	number64 := func(query string, args ...any) int64 {
+		n, _ := strconv.ParseInt(f.value(query, args...), 10, 64)
+		return n
+	}
+	linkRevision := func() int64 {
+		return number64("SELECT max(revision)::text FROM wallet_receipt_links WHERE event=$1 AND receipt=$2", fair, created)
+	}
+	receiptRevision := func() int64 {
+		return number64("SELECT revision::text FROM entries WHERE event=$1 AND id=$2", ledger, created)
+	}
+	endRevision := func() int64 {
+		return number64("SELECT revision::text FROM entries WHERE event=$1 AND kind='count' AND data->>'Phase'='Ende'", fair)
+	}
+	recount(28000, endRevision())
+	f.atomic(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: fair, Wallet: "till", Receipt: created, Request: uuid(), Reason: "Synthetic reassignment",
+		SourceRevision: receiptRevision(), Revision: linkRevision(), Amount: 18000, Counted: 18000})
+	recount(25000, endRevision())
+	// An observed balance is kept once: a new one beside the one recorded before is refused.
+	twice := eventHandover{Linked: linked(fair), Event: fair, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 15000, Receipt: created,
+		SourceRevision: receiptRevision(), Revision: linkRevision(), Observe: true, ActualLabel: "Synthetic second observed", Seen: seen(fair)}
+	if _, err := f.request(t.Context(), a.handOverEvent, path, twice); err == nil || !strings.Contains(err.Error(), "The event changed") {
+		t.Fatalf("a second observed balance was refused with %v", err)
+	}
+	again2 := twice
+	again2.Request, again2.Observe, again2.ActualLabel, again2.Seen = uuid(), false, "", 0
+	f.atomic(a.handOverEvent, path, again2)
+	if got := f.value("SELECT (data->>'Amount') FROM entries WHERE event=$1 AND id=$2", ledger, created); got != "15000" {
+		t.Fatalf("the reassigned receipt took %s after the recount", got)
+	}
 
 	// A receipt that merely funds the count is never corrected by a handover, and
 	// other receipts above a recount are named before anything is handed over.
