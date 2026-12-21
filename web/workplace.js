@@ -1152,7 +1152,8 @@ export function overview(
     scope +
     '<div class="kpis' + (sheet ? "" : " four") + '">' +
     (sheet ? "" : kpi("Book balance", balance, openingText, "featured")) +
-    kpi("Income", eur(money.receipts), handed ? "Of which " + eur(handed) + " handed over to the cashbook" : "", "") +
+    // Cashbook receipts allocated to the event's counts, handed over or assigned; they count in its income.
+    kpi("Income", eur(money.receipts), handed ? "In the general cashbook: " + eur(handed) : "", "") +
     kpi("Expenses", eur(money.paid), "", "") +
     // A result is judged once income is booked or the workspace is closed:
     // costs before the first takings are no shortfall yet.

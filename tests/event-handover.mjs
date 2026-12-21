@@ -69,7 +69,7 @@ try {
   // The event's own overview counts the takings handed over, as the event list does.
   await page.evaluate((hash) => { location.hash = hash; }, "#Übersicht/" + year.ID + "/" + punch.ID);
   const income = page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Income$/ }) });
-  await income.getByText(/Of which\s+€\s*845,20 handed over to the cashbook/).waitFor();
+  await income.getByText(/In the general cashbook:\s+€\s*845,20/).waitFor();
   assert.match((await income.locator("strong").innerText()).trim(), /^€\s*845,20$/);
   assert.match((await page.locator(".kpi.result strong").innerText()).trim(), /^€\s*845,20$/);
   assert.equal((await cashier("online?event=" + punch.ID, { Action: "Abschluss" })).closed, true);
