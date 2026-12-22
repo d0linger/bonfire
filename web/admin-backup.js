@@ -283,18 +283,19 @@ export async function mountBackup(host, { api }) {
   async function refresh(poll = false) {
     clearTimeout(timer);
     const revision = ++refreshRevision;
-    const latest = await api("admin/backup?files=all");
+    const again = (wait) => (timer = setTimeout(() => host.isConnected && refresh(true).catch((e) => message(e.message)), wait));
+    const latest = await api("admin/backup?files=all").catch((error) => {
+      // A running job is asked about again until the server answers.
+      if (poll && revision === refreshRevision && !(error.status < 500)) again(5000);
+      throw error;
+    });
     if (!host.isConnected || revision !== refreshRevision) return;
     const editing = poll && (dialog?.open || scheduleDirty);
     if (!editing) {
       state = latest;
       render();
     }
-    if (editing || latest.active) {
-      timer = setTimeout(() => {
-        if (host.isConnected) refresh(true).catch((e) => message(e.message));
-      }, 1500);
-    }
+    if (editing || latest.active) again(1500);
   }
   function open(title, body) {
     dialog?.close();

@@ -1,5 +1,6 @@
 import { appNamed, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
+import { download } from "./files.js";
 
 const money = new Intl.NumberFormat("en-GB", {
   style: "currency",
@@ -356,14 +357,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
           return;
         case "csv": {
           const { csv } = await api("admin/audit/export?" + query(), {});
-          const target = URL.createObjectURL(
-            new Blob([csv], { type: "text/csv;charset=utf-8" }),
-          );
-          const a = document.createElement("a");
-          a.href = target;
-          a.download = "bonfire-audit.csv";
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(target), 1000);
+          download(new Blob([csv], { type: "text/csv;charset=utf-8" }), "bonfire-audit.csv");
           return;
         }
         default:
@@ -482,6 +476,7 @@ export function mountStatus(host, { api }) {
             row("Unresolved financial conflicts", num(s.conflicts)) +
             links,
         ) +
+        (!failures ? panel("Recent failed jobs", "<p>The failed jobs could not be read. Refresh to try again.</p>") : "") +
         (failures?.rows.length
           ? panel(
               "Recent failed jobs",

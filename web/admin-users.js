@@ -317,7 +317,7 @@ export async function mountUsers(host, { api }) {
       const header =
         '<div class="panel-head"><h2 id="account-editor-title">' +
         title +
-        '</h2><button type="button" class="entry-close" data-account-close aria-label="Close">×</button></div>';
+        '</h2><button type="button" class="entry-close" data-account-close aria-label="Close" title="Close">×</button></div>';
       dialog.innerHTML = overview
         ? header + accountDetails(user)
         : "<form>" +
@@ -512,13 +512,14 @@ export function mountPasswordChange(host, ticket, onDone) {
     e.stopPropagation();
     const f = e.target,
       alert = f.querySelector("[role=alert]"),
-      button = f.querySelector("button");
+      [button, back] = f.querySelectorAll("button");
     if (button.disabled) return;
     if (f.elements.Password.value !== f.elements.Confirm.value) {
       alert.textContent = "The passwords do not match.";
       return;
     }
-    button.disabled = true;
+    // Leaving now would hide whether the new password was stored.
+    button.disabled = back.disabled = true;
     try {
       validatePassword(f.elements.Password.value);
       const res = await fetch("/api/password-change", {
@@ -534,7 +535,7 @@ export function mountPasswordChange(host, ticket, onDone) {
     } catch (err) {
       alert.textContent = err.message;
     } finally {
-      button.disabled = false;
+      button.disabled = back.disabled = false;
     }
   };
   root.querySelector("input").focus();

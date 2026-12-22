@@ -93,12 +93,26 @@ test("a locked, balanced workspace can have an open evidence question and no ind
     row("expense", { Date: day, Label: "Cups", Amount: 520 }, "out-1"),
     row("income", { Date: day, Label: "Correction", Amount: -1250 }, "in-1"),
     row("income", { Date: day, Label: "Tickets", Amount: 5 }, "in-2"),
+    row("expense", { Date: day, Label: "Nothing paid", Amount: 0 }, "out-2"),
   ]).text();
-  for (const amount of ['"-5,20"', '"-12,50"', '"0,05"']) assert.ok(sheet.includes(amount), amount);
+  for (const amount of ['"-5,20"', '"-12,50"', '"0,05"', '"0,00"']) assert.ok(sheet.includes(amount), amount);
   const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true, closingNote: "Agreed with the reviewers"});
   assert.ok(report.after.includes("Closing note: Agreed with the reviewers"));
   assert.ok(report.after.includes("Independent review: not recorded"));
   assert.ok(report.after.includes("Confirm delivery · Sample note 3"));
+});
+test("a workbook holds no character XML does not allow", async () => {
+  const book = await workbook([row("income", { Date: "2042-01-09", Amount: 700, Label: "Col\u0001lect\u000bion \ud800🔥 & more" }, "in-1")], { event: "Practice\u0002 event" });
+  const files = unzipSync(book instanceof Uint8Array ? book : new Uint8Array(await book.arrayBuffer()));
+  const text = Object.entries(files).filter(([name]) => name.endsWith(".xml")).map(([, bytes]) => strFromU8(bytes)).join("");
+  assert.match(text, /Collection 🔥 &amp; more/);
+  // eslint-disable-next-line no-control-regex
+  assert.doesNotMatch(text, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]/);
+});
+test("a file is refused by its size before it is read", async () => {
+  const { checkSize } = await import("../web/files.js");
+  assert.doesNotThrow(() => checkSize({ size: 2 << 20 }, 2));
+  assert.throws(() => checkSize({ size: (2 << 20) + 1 }, 2), /The file exceeds 2 MiB\./);
 });
 test("a period's bookings keep the numbers they have in the whole journal", async () => {
   const january = row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection" }, "in-1");

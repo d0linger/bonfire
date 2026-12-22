@@ -74,7 +74,7 @@ import {
   slots,
   recoverReadOnly,
 } from "./store.js";
-import { download, b64, from64 } from "./files.js";
+import { download, b64, checkSize, from64 } from "./files.js";
 import { offlineScreens, readinessNotes } from "./offline.js";
 import {
   types,
@@ -253,7 +253,7 @@ function openEditor(trigger, title, content, selector = "") {
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
-    '</h2><button type="button" class="entry-close" data-act="cancel" aria-label="Close">×</button></div>' +
+    '</h2><button type="button" class="entry-close" data-act="cancel" aria-label="Close" title="Close">×</button></div>' +
     selector +
     content +
     '<div class="entry-status" role="status"></div><div class="entry-error" id="entry-error" role="alert"></div>';
@@ -5419,6 +5419,7 @@ async function taxOfficeAction(form) {
     return;
   }
   if (form.id === "registerResult") {
+    checkSize(values.file, 16);
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
     let stored = 0, changed = 0, failed = true, stale = false, error = null;
@@ -5456,6 +5457,7 @@ async function taxOfficeAction(form) {
     return;
   }
   if (form.id === "taxProtocol") {
+    checkSize(values.file, 8);
     const result = await donorRequest({ Action: "Protokoll", File: await values.file.text() });
     // With a protocol read, the run's transmission is settled.
     donorReview.files = await donorRequest({ Action: "Dateien", Period: period }).catch(() => donorReview.files);
@@ -7220,6 +7222,7 @@ async function useTemplateFile(input) {
       if (file.type !== "image/png" || file.size > 300000) throw Error("Choose a PNG logo of up to 300 kB.");
       encoded = await b64(file);
     } else if (input.name === "wordFile") {
+      checkSize(file, 2);
       const verified = mergeWord(new Uint8Array(await file.arrayBuffer()));
       const supported = [...contracts[6].required, ...contracts[6].optional];
       for (const token of verified.tokens)
@@ -7614,6 +7617,8 @@ async function openEventCleanup(trigger, workspace, message = "") {
             });
             progress = true;
           } catch (err) {
+            // Only an entry the server refused waits for the next round.
+            if (!(err.status < 500) || err.signedOut) throw err;
             refused = err.message;
           }
         }

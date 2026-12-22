@@ -1,4 +1,5 @@
 import { officeFiles } from "./exchange.js";
+import { checkSize } from "./files.js";
 import { cents } from "./domain.js";
 const parse = (bytes) => {
   const source = new TextDecoder().decode(bytes);
@@ -118,7 +119,7 @@ function simpleSum(formula, cells) {
   return Number.isSafeInteger(Number(total)) ? Number(total) : null;
 }
 export async function historyPreview(file, role, year) {
-  if (file.size > 4 << 20) throw Error("The file exceeds 4 MiB.");
+  checkSize(file, 4);
   if (!/^\d{4}$/.test(year))
     throw Error("Enter the year of the historical records.");
   const bytes = new Uint8Array(await file.arrayBuffer()),

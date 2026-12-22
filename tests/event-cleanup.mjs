@@ -226,6 +226,19 @@ try {
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: updated.Name });
   assert.ok(await dialog.evaluate((d) => d.matches(":modal")));
+  // A server that fails is no refusal of an entry: removing all stops there.
+  let attempts = 0;
+  await page.route("**/api/events/entries", (route) => {
+    attempts++;
+    return route.fulfill({ status: 503, body: "Synthetic outage." });
+  });
+  await dialog.getByLabel("Reason for removing all entries").fill("Fiktive Bereinigung");
+  await dialog.getByRole("button", { name: "Remove all and delete" }).click();
+  await page.locator("dialog.confirm-step").getByRole("button", { name: "Remove all and delete" }).click();
+  await dialog.getByText("Synthetic outage.").waitFor();
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  assert.equal(attempts, 1);
+  await page.unroute("**/api/events/entries");
   for (const [target, destination, button] of [
     [extra.Target, "remove", "Remove entry"],
     [donation.Target, ledger.ID, "Move entry"],

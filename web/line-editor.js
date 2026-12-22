@@ -33,7 +33,7 @@ function rowHTML(line, index) {
     '<td><input data-line="description" maxlength="200" aria-label="Description, line ' + (index + 1) + '" value="' + esc(line.description) + '"></td>' +
     '<td><input data-line="price" inputmode="decimal" aria-label="Unit price, line ' + (index + 1) + '" value="' + esc(line.price) + '"></td>' +
     '<td class="num" data-line-sum></td>' +
-    '<td><button type="button" class="secondary" data-line-remove aria-label="Remove line ' + (index + 1) + '">×</button></td>' +
+    '<td><button type="button" class="secondary" data-line-remove aria-label="Remove line ' + (index + 1) + '" title="Remove line ' + (index + 1) + '">×</button></td>' +
     "</tr>"
   );
 }

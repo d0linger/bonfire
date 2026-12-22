@@ -86,6 +86,22 @@ try {
   await page.locator('#backup-check[aria-busy="false"]').waitFor({ state: "attached" });
   assert.equal(reads.length, 1, "The status was not read exactly once: " + reads.join(", "));
   assert.equal(await page.locator("#backup-check li").getByText("The backup service does not answer.").count(), 0);
+  // The backup page asks about a running job again after an answer that failed.
+  let asked = 0;
+  const recovered = Promise.withResolvers();
+  await page.route("**/api/admin/backup?files=all", async (route) => {
+    const turn = ++asked;
+    if (turn === 2) return route.fulfill({ status: 503, body: "Synthetic outage." });
+    const response = await route.fetch(), state = await response.json();
+    await route.fulfill({ response, json: { ...state, active: turn === 1 } });
+    if (turn === 3) recovered.resolve();
+  });
+  await page.goto(origin + "/#Backup");
+  await page.reload();
+  await page.getByText("Synthetic outage.").waitFor();
+  await Promise.race([recovered.promise, page.waitForTimeout(15000).then(() => Promise.reject(Error("The backup page stopped asking about the job.")))]);
+  await page.getByText("Synthetic outage.").waitFor({ state: "detached" });
+  await page.unroute("**/api/admin/backup?files=all");
   assert.deepEqual(errors, []);
   await context.close();
 

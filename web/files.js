@@ -7,6 +7,10 @@ export function download(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+// A chosen file is refused by its size before the browser reads it.
+export function checkSize(file, mib) {
+  if (file.size > mib << 20) throw Error("The file exceeds " + mib + " MiB.");
+}
 export async function b64(blob) {
   return new Promise((ok, no) => {
     const f = new FileReader();
