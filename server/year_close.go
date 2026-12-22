@@ -80,6 +80,15 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 // annualAccountProblems lists what keeps the annual account reconciliation from closing.
 func annualAccountProblems(balances []accountBalance) []error {
 	var problems []error
+	var stale []string
+	for _, b := range balances {
+		if b.OpeningStale {
+			stale = append(stale, b.Name)
+		}
+	}
+	if len(stale) > 0 {
+		problems = append(problems, problem{409, "Review these carried opening balances before closing: " + strings.Join(stale, ", ")})
+	}
 	for _, b := range balances {
 		if !b.Shared || b.Documented {
 			continue
@@ -184,21 +193,8 @@ func yearForClosure(ctx context.Context, tx pgx.Tx, d device) (fiscalYear, error
 }
 
 func checkYearEvents(ctx context.Context, tx pgx.Tx, year, ledger string) error {
-	var stale []string
-	err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT a.name FROM fire_year_counts c
-		JOIN fire_accounts a ON a.id=c.account
-		JOIN fiscal_years y ON y.id=c.opening_source_year
-		LEFT JOIN fire_year_counts src ON src.year=y.id AND src.account=c.account
-		WHERE c.year=$1 AND (NOT y.closed OR src.revision IS DISTINCT FROM c.opening_source_revision
-		  OR src.actual IS DISTINCT FROM c.opening) ORDER BY a.name)`, year).Scan(&stale)
-	if err != nil {
-		return err
-	}
-	if len(stale) != 0 {
-		return problem{409, "Review these carried opening balances before closing: " + strings.Join(stale, ", ")}
-	}
 	var open []string
-	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT name FROM events WHERE fiscal_year=$1 AND id<>$2 AND NOT closed ORDER BY starts,name)`, year, ledger).Scan(&open)
+	err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT name FROM events WHERE fiscal_year=$1 AND id<>$2 AND NOT closed ORDER BY starts,name)`, year, ledger).Scan(&open)
 	if err != nil {
 		return err
 	}

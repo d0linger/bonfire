@@ -1,0 +1,121 @@
+// The way from one fiscal year to the next for a general cashbook kept without
+// account assignment: the carry names the accounts that keep the opening
+// balance entered by hand, and after the prior year was corrected the total and
+// the accounts take its new closing balances, each only on request. Synthetic data.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chromium } from "./english-browser.mjs";
+import { onlineClient, unusedYears } from "./local-api.mjs";
+import { chooseFiscalYear, openPage } from "./navigation.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
+
+const url = disposableURL();
+const call = await onlineClient();
+const [first, second] = await unusedYears(call, 1810, 1890, 2);
+const year = (n) => call("years", { Name: "Übertrag " + n, Starts: n + "-01-01", Ends: n + "-12-31" });
+const ledgerOf = async (y) => (await call("events?year=" + y.ID)).find((e) => e.General).ID;
+const balances = async (y) => new Map((await call("year-balances?year=" + y.ID)).map((b) => [b.ID, b]));
+
+const before = await year(first), ledger = await ledgerOf(before);
+const accounts = {};
+for (const name of ["Übungsbank", "Übungskasse", "Übungssparbuch"]) {
+  accounts[name] = await call("fire-accounts", { Action: "create", Name: name + " " + randomUUID().slice(0, 8) });
+  await call("fire-accounts", { Action: "link", ID: accounts[name], Event: ledger });
+}
+// The cashbook's total and what the accounts hold, first and again after a correction.
+const targets = { opening: randomUUID(), actual: randomUUID() };
+async function closeYear(version, held) {
+  const total = Object.values(held).reduce((n, v) => n + v, 0);
+  for (const [name, amount] of Object.entries(held))
+    await call("fire-accounts", { Action: "count", Year: before.ID, ID: accounts[name], Revision: version - 1, Opening: amount, Actual: amount });
+  const entry = (kind, day) => ({ ID: randomUUID(), Target: targets[kind], Kind: kind, Base: version - 1,
+    Data: { Label: "Übungsbestand", Date: first + day, Amount: total, Note: "Übungskorrektur" } });
+  await call("online?event=" + ledger, { Ops: [entry("opening", "-01-01"), entry("actual", "-12-31")] });
+  await call("online?event=" + ledger, { Action: "Geschäftsjahr abschließen" });
+}
+await closeYear(1, { Übungsbank: 10000, Übungskasse: 2000, Übungssparbuch: 3000 });
+
+const after = await year(second), next = await ledgerOf(after);
+await call("fire-accounts", { Action: "count", Year: after.ID, ID: accounts.Übungskasse, Revision: 0, Opening: 1900, Actual: null });
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  const dialog = page.locator("dialog[open]");
+  const button = (name) => dialog.getByRole("button", { name, exact: true });
+  await page.goto(url);
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login button:not([type=button])").click();
+  await page.locator("#fiscal-switch summary").waitFor();
+  await chooseFiscalYear(page, after.ID);
+
+  // The carry fills the accounts without an opening balance and names the one that keeps its own.
+  await page.getByRole("button", { name: "Opening balance missing" }).first().click();
+  await page.getByRole("radio", { name: "Carry forward from prior year" }).check();
+  const carry = page.locator("#year-carry");
+  await carry.waitFor();
+  const lists = await carry.locator("ul").allInnerTexts();
+  assert.equal(lists.length, 2);
+  assert.match(lists[0], /Übungsbank[^]*100,00[^]*Übungssparbuch[^]*30,00/);
+  assert.match(lists[1], /Übungskasse[^]*19,00 · Prior-year closing balance: [^]*20,00/);
+  await carry.getByRole("button", { name: "Carry forward opening balance" }).click();
+  await carry.waitFor({ state: "detached" });
+  let now = await balances(after);
+  assert.deepEqual(Object.values(accounts).map((id) => now.get(id).Opening), [10000, 1900, 3000]);
+
+  // The prior year is corrected afterwards: the bank account held more.
+  await call("manage", { Action: "year-reopen", Reason: "Übungsnachtrag" }, 200, { "X-Bonfire-Event": ledger });
+  assert.equal((await balances(after)).get(accounts.Übungsbank).OpeningStale, true);
+  await closeYear(2, { Übungsbank: 12500, Übungskasse: 2000, Übungssparbuch: 3000 });
+
+  // The closing page names the accounts and leads to their balances.
+  await openPage(page, "Closing");
+  const checks = page.locator("#closing-checks");
+  const issue = checks.locator("li").filter({ hasText: "Review these carried opening balances before closing" });
+  await issue.waitFor();
+  assert.match(await issue.innerText(), /Übungsbank/);
+  await issue.getByRole("button", { name: "Review accounts" }).click();
+  const row = (name) => dialog.getByRole("row").filter({ hasText: name });
+  assert.match(await row("Übungsbank").innerText(), /100,00[^]*Prior-year closing balance: [^]*125,00/);
+  await button("Take over prior-year balances").click();
+  const take = page.locator("#prior-balances");
+  await take.waitFor();
+  assert.ok(await take.getByRole("checkbox", { name: /Übungsbank/ }).isChecked());
+  assert.ok(!(await take.getByRole("checkbox", { name: /Übungskasse/ }).isChecked()), "A balance entered by hand is replaced without being ticked.");
+  if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/take-over.png" });
+  await button("Take over selected balances").click();
+  await take.waitFor({ state: "detached" });
+  await row("Übungsbank").waitFor();
+  now = await balances(after);
+  assert.deepEqual(Object.values(accounts).map((id) => [now.get(id).Opening, now.get(id).OpeningStale]), [[12500, false], [1900, false], [3000, false]]);
+  if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/accounts.png" });
+  // The one entered by hand follows once it is ticked.
+  await button("Take over prior-year balances").click();
+  await take.getByRole("checkbox", { name: /Übungskasse/ }).check();
+  await button("Take over selected balances").click();
+  await take.waitFor({ state: "detached" });
+  await row("Übungskasse").waitFor();
+  assert.equal(await button("Take over prior-year balances").count(), 0);
+  await page.keyboard.press("Escape");
+
+  // The cashbook's own opening balance offers the total of the new closing.
+  await page.locator("#closing-records").getByRole("row").filter({ hasText: "Prior-year opening balance" })
+    .getByRole("button", { name: "Edit", exact: true }).click();
+  await dialog.getByText("The prior-year closing now shows").waitFor();
+  if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/total.png" });
+  await button("Use this amount").click();
+  assert.equal(await dialog.locator("[name=amount]").inputValue(), "175,00");
+  await dialog.getByLabel("Reason for correction").fill("Übungskorrektur");
+  await page.locator("#record button:not([type=button]):not([data-next])").click();
+  await page.locator("#record").waitFor({ state: "detached" });
+  const preview = await call("online?event=" + next, { ClosingPreview: true });
+  assert.ok(!JSON.stringify(preview).match(/prior-year closing has changed|carried opening balances/), JSON.stringify(preview));
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}
+console.log("PASS opening balances after the prior year: kept, taken over on request and named when they no longer match");

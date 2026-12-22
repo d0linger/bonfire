@@ -4,7 +4,7 @@ import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
 import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
-import { fireDirectory, balanceTable, balanceLines, allBalancesForm } from "./fire-accounts.js";
+import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
@@ -4660,6 +4660,7 @@ function openRecord(trigger, item = null, copy = null) {
     updateCountOptions(record);
   }
   if (!item && kind === "opening") prepareOpening(record);
+  if (item && kind === "opening") comparePriorClosing(record, item.Data);
   if (!item) suggestDefaults(record);
   delete record.dataset.copiedContact;
   delete record.dataset.copied;
@@ -4916,6 +4917,37 @@ async function suggestOpeningTotal(fields) {
     '<small class="hint">Sum of the opening balances recorded for the treasury accounts. Check it before saving.</small>',
   );
 }
+// The total of a carried opening whose prior-year closing has changed: the
+// form names what that closing shows now and offers it as the new amount.
+async function comparePriorClosing(record, data) {
+  const source = data.Fields?.yearSource, amount = record.elements.amount;
+  if (offlineEnabled || !source || data.Account || !amount) return;
+  let lines;
+  try {
+    lines = (await api("manage", { Action: "year-carry" })).filter((l) => l.Source === source);
+  } catch {
+    return;
+  }
+  if (!record.isConnected || lines[0]?.Stamp === data.Fields.yearStamp) return;
+  const total = lines.reduce((sum, l) => sum + l.Amount, 0);
+  amount.insertAdjacentHTML(
+    "afterend",
+    '<small class="hint" role="status">' +
+      esc(!lines.length
+        ? "The prior-year closing is open at the moment. Check this opening balance once it is closed again."
+        : total === data.Amount
+          ? "The prior year was closed again with the same balance. Saving with a reason confirms this opening balance."
+          : "The prior-year closing now shows " + eur(total) + ".") +
+      "</small>" +
+      (lines.length && total !== data.Amount ? '<button type="button" class="secondary" data-prior-closing="' + total + '">Use this amount</button>' : ""),
+  );
+}
+function usePriorClosing(b) {
+  const { amount } = b.form.elements;
+  amount.value = amountInput(Number(b.dataset.priorClosing));
+  amount.dispatchEvent(new Event("input", { bubbles: true }));
+  amount.focus();
+}
 // A new opening balance starts on the first day of its period, named in the
 // interface language, and offers the carry-forward from the prior year
 // wherever it is entered: on the overview and on the closing page.
@@ -4966,13 +4998,14 @@ function addYearCarryChoice(manual) {
           : [],
       ]);
       sources = found;
-      const documented = balances.filter(
+      const known = balances.filter(
         (b) =>
           b.Documented &&
           b.Workspaces?.includes(workspace.ID) &&
-          b.PriorActual != null &&
-          b.Opening == null,
+          b.PriorActual != null,
       );
+      const documented = known.filter((b) => b.Opening == null);
+      const kept = known.filter((b) => b.Opening != null);
       if (!preview.isConnected) return;
       if (!sources.length) {
         preview.textContent =
@@ -5040,6 +5073,17 @@ function addYearCarryChoice(manual) {
                   documented
                     .map((b) => '<input type="hidden" name="documented:' + esc(b.ID) + '" value="1">')
                     .join("")
+                : "") +
+              (kept.length
+                ? "<p>These accounts already have an opening balance and keep it:</p><ul>" +
+                  kept
+                    .map((b) => "<li>" + own(b.Name) + " · " + eur(b.Opening) +
+                      (b.Opening === b.PriorActual ? "" : " · <span>Prior-year closing balance: " + eur(b.PriorActual) + "</span>") + "</li>")
+                    .join("") +
+                  "</ul>" +
+                  (kept.some((b) => b.Opening !== b.PriorActual)
+                    ? '<p class="hint">The account reconciliation offers to replace them afterwards.</p>'
+                    : "")
                 : ""),
             "Carry forward opening balance",
             button("cancel", "Cancel", true),
@@ -8480,6 +8524,25 @@ async function openBalances(trigger) {
   // Eight columns of figures need more room than a form.
   entryDialog.classList.add("wide-dialog");
 }
+function openBalanceForm(b) {
+  const [title, build] = b.dataset.act === "recordAllBalances"
+    ? ["Record all balances", allBalancesForm]
+    : ["Take over prior-year balances", priorBalancesForm];
+  openEditor(b, title + " · " + verbatim(fiscalYear().Name), build(balanceItems));
+  entryDialog.classList.add("wide-dialog");
+}
+// The ticked accounts take their prior-year closing balance, one after the other.
+async function takePriorBalances(f, vals) {
+  const chosen = balanceItems.filter((b) => vals["take:" + b.ID]);
+  if (!chosen.length) throw Error("Select at least one account.");
+  for (const b of chosen) {
+    await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "carry", Revision: b.Revision, Actual: b.Actual ?? null });
+    // Taken over: a retry after a later account failed skips this one.
+    f.elements["take:" + b.ID].checked = false;
+  }
+  await openBalances(null);
+  return false;
+}
 let closingReturn = null;
 // The closing checklist loads the workspace again once for these records.
 let closingReload = "";
@@ -9329,6 +9392,7 @@ async function submit(f) {
     await openBalances(null);
     return false;
   }
+  if (id === "prior-balances") return takePriorBalances(f, vals);
   if (id === "event-bookings" || id === "event-unassign") {
     if (f.dataset.event !== s.event.ID || !mayAssign()) throw Error("Reopen the event.");
     const reason = (vals.reason || "").trim();
@@ -10974,6 +11038,7 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
+  if (b.dataset.priorClosing) return usePriorClosing(b);
   if (b.dataset.balanceLines || b.dataset.yearCount) {
     const v = balanceItems.find(
       (x) => x.ID === (b.dataset.balanceLines || b.dataset.yearCount),
@@ -11555,9 +11620,8 @@ document.addEventListener("click", (e) => {
         return;
       }
       case "recordAllBalances":
-        openEditor(b, "Record all balances · " + verbatim(fiscalYear().Name), allBalancesForm(balanceItems));
-        entryDialog.classList.add("wide-dialog");
-        return;
+      case "takePriorBalances":
+        return openBalanceForm(b);
       case "viewDonors":
         donorAccess = true;
         try {

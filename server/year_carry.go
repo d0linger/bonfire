@@ -150,12 +150,13 @@ var yearLink = []string{"yearSource", "yearStamp", "yearPeriod"}
 // carried from the prior year stays linked to that closing, which the edit
 // cannot name itself, so that a later change there is still noticed. While the
 // prior year is open, its next closing decides. Otherwise:
-//   - An opening without an account stands for the whole closing. The total of
-//     the closing in force renews the link and an unchanged amount keeps it as
-//     it is; another amount is entered by hand and ends it.
-//   - With account assignment nothing says which balances an opening took over.
-//     A correction, which always gives a reason, counts as its review against
-//     the closing in force.
+//   - The total of the closing in force renews the link, and for an opening of
+//     an account also the balance of one of the closing's accounts.
+//   - An unchanged amount keeps the link as it is. For an opening of an account
+//     nothing says which balances it took over, so that the correction, which
+//     always gives a reason, counts as its review and renews the link.
+//   - Another amount is entered by hand. It ends the link, and the source can
+//     be carried to where it belongs.
 func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]string, error) {
 	var stored data
 	if err := tx.QueryRow(ctx, "SELECT data FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&stored); err != nil {
@@ -176,18 +177,22 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	if err != nil {
 		return nil, err
 	}
+	unchanged := stored.Amount != nil && *stored.Amount == *o.Data.Amount
+	ofAccount := d.Accounts && o.Data.Account != ""
+	reviewed := ofAccount && unchanged
 	var current yearCarryLine
 	var total int64
 	for _, l := range lines {
 		if l.Source == source {
 			current = l
 			total += l.Amount
+			reviewed = reviewed || ofAccount && l.Amount != 0 && l.Amount == *o.Data.Amount
 		}
 	}
 	held := current.Source != ""
-	renewed := held && (stored.Account != "" || total == *o.Data.Amount)
+	renewed := held && (reviewed || total == *o.Data.Amount)
 	if !open && !renewed {
-		if stored.Amount == nil || *stored.Amount != *o.Data.Amount {
+		if !unchanged {
 			return o.Data.Fields, nil
 		}
 		// A replaced closing that holds nothing to compare with ends the link.

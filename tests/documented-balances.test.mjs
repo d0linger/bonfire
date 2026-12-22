@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountName, balanceTable } from "../web/fire-accounts.js";
+import { accountName, balanceTable, priorBalancesForm } from "../web/fire-accounts.js";
 import { eur } from "../web/domain.js";
 
 // A general cashbook kept in total mode: one total row and two accounts that only document how
@@ -80,4 +80,24 @@ test("a documented account with bookings keeps its transactions, also in a close
     assert.ok(!html.includes('data-balance-lines="Till"'), "An account without bookings offers its transactions.");
   }
   assert.ok(!balanceTable([ledger, account("Till", 4000, 4200)], true).includes("entry-actions\"></div>"), "A closed year shows an empty action cell.");
+});
+
+test("an opening balance that no longer matches the prior year is named and replaced on request only", () => {
+  const matching = { ...account("Savings", 6000, 6100), PriorActual: 6000 },
+    changed = { ...account("Till", 4000, 4200), PriorActual: 4500, OpeningStale: true },
+    byHand = { ...account("Safe", 100, 100), PriorActual: 200 },
+    missing = { ...account("Bank", null, null), PriorActual: 700 },
+    reopened = { ...account("Depot", 300, 300), OpeningStale: true };
+  const note = (...items) => balanceTable([ledger, ...items], false);
+  assert.ok(!/Prior-year closing balance|takePriorBalances/.test(note(matching)), "A matching opening balance is questioned.");
+  assert.ok(note(changed).includes("<td>" + eur(4000) + '<small class="hint">Prior-year closing balance: ' + eur(4500) + "</small></td>"));
+  assert.ok(note(changed).includes('data-act="takePriorBalances"'));
+  assert.ok(!balanceTable([ledger, changed], true).includes("takePriorBalances"), "A closed year offers to replace balances.");
+  assert.ok(note(reopened).includes("No confirmed prior-year closing balance at the moment."));
+  assert.ok(!note(reopened).includes("takePriorBalances"), "A balance is offered although the prior year is open.");
+  const form = priorBalancesForm([ledger, matching, changed, byHand, missing, reopened]);
+  const offered = [...form.matchAll(/name="take:(\w+)"[^>]*?( checked)?>/g)].map(([, id, checked]) => [id, !!checked]);
+  assert.deepEqual(offered, [["Till", true], ["Safe", false], ["Bank", true]], "An opening balance entered by hand is replaced without being ticked.");
+  const assigned = { ...changed, Documented: false };
+  assert.ok(balanceTable([assigned], false).includes("Prior-year closing balance: " + eur(4500)), "An account with assignment does not name the changed balance.");
 });

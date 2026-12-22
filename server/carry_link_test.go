@@ -380,8 +380,10 @@ func (c *accountCarry) expect(step, got, want string) {
 	}
 }
 
-// With account assignment a correction reviews an opening against the closing
-// in force, whatever its amount. A later change of that closing is noticed.
+// With account assignment an opening is reviewed by confirming its amount or
+// taking the closing's. A later change of that closing is noticed. Another
+// amount ends the link, so that a balance carried from the wrong workspace can
+// still be carried to the right one.
 func TestEditedOpeningWithAccounts(t *testing.T) {
 	c := newTxFixture(t).accountCarry("2854", "2855")
 	c.closeWith(1, 10000, 5000)
@@ -396,8 +398,8 @@ func TestEditedOpeningWithAccounts(t *testing.T) {
 	c.stops("both reviewed", false)
 	c.closeWith(3, 12500, 5000)
 	c.stops("closing replaced again", true)
-	c.expect("amount of one's own", c.edited(bank, 12400), "3")
 	c.expect("reviewed again", c.edited(safe, 5000), "3")
+	c.expect("amount of one's own", c.edited(bank, 12400), "")
 	c.stops("both reviewed again", false)
 }
 
@@ -430,8 +432,7 @@ func TestAddedAccountOfReplacedClosing(t *testing.T) {
 	c.carry(map[string]string{c.bank: bank, c.safe: safe})
 	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
 	late := c.account(c.source, "2885")
-	for kind, day := range map[string]string{"opening": "2885-01-01", "actual": "2885-12-31"} {
-		o := balanceEntry(kind, day, 3000)
+	for _, o := range []op{balanceEntry("opening", "2885-01-01", 3000), balanceEntry("actual", "2885-12-31", 3000)} {
 		o.Data.Account = late
 		c.mustBook(c.source, o)
 	}

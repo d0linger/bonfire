@@ -43,6 +43,10 @@ type accountBalance struct {
 	ID, Name, Space, Part               string
 	Workspaces                          []string
 	Shared, Documented, Ledger, General bool
+	// OpeningStale marks an opening carried from a prior-year balance that is
+	// another amount by now or whose fiscal year is open again. A balance saved
+	// again with the same amount needs no review.
+	OpeningStale                        bool
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	OpeningElsewhere, ActualElsewhere   int64
@@ -465,7 +469,11 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		}
 		src.Lines = append(src.Lines, b.cashLine)
 	}
-	rows, err = tx.Query(ctx, "SELECT c.account::text,c.opening,c.actual,c.revision,a.name FROM fire_year_counts c JOIN fire_accounts a ON a.id=c.account WHERE c.year=$1", year)
+	rows, err = tx.Query(ctx, `SELECT c.account::text,c.opening,c.actual,c.revision,a.name,
+		c.opening_source_year IS NOT NULL AND (NOT y.closed OR src.actual IS DISTINCT FROM c.opening)
+		FROM fire_year_counts c JOIN fire_accounts a ON a.id=c.account
+		LEFT JOIN fiscal_years y ON y.id=c.opening_source_year
+		LEFT JOIN fire_year_counts src ON src.year=y.id AND src.account=c.account WHERE c.year=$1`, year)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +483,8 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		var opening, actual *int64
 		var rev int
 		var name string
-		if err = rows.Scan(&id, &opening, &actual, &rev, &name); err != nil {
+		var stale bool
+		if err = rows.Scan(&id, &opening, &actual, &rev, &name, &stale); err != nil {
 			return nil, err
 		}
 		if balances[id] == nil {
@@ -487,6 +496,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		}
 		v.Actual = actual
 		v.Revision = rev
+		v.OpeningStale = stale
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
