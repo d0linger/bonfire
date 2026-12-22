@@ -4939,8 +4939,8 @@ async function carriedOpening(record, data) {
   const sum = (list) => list.reduce((n, v) => n + v, 0);
   const total = sum(lines.map((l) => l.Amount)), matches = total === sum(carried.map((r) => r.Data.Amount));
   if (!record.isConnected || (matches && lines[0]?.Stamp === data.Fields.yearStamp)) return;
-  // Beside other openings of that day this one holds only a part of it.
-  const alone = rows().filter((r) => r.Kind === "opening" && r.Data.Date === data.Date).length === 1;
+  // Beside others, carried with it or of the same day, this one holds only a part of it.
+  const alone = rows().filter((r) => r.Kind === "opening" && (carried.includes(r) || r.Data.Date === data.Date)).length === 1;
   const now = alone ? eur(total) : lines.map((l) => verbatim(l.Label) + " " + eur(l.Amount)).join(" · ");
   amount.insertAdjacentHTML(
     "afterend",
