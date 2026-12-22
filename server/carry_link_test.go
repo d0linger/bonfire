@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"testing"
@@ -398,10 +399,37 @@ func TestEditedOpeningOfItsOwnAccount(t *testing.T) {
 	c.expect("unchanged sum", c.edited(bank, 12000), "4")
 	c.closeWith(5, 14000, 9000)
 	c.expect("changed sum", c.edited(bank, 12000), "4")
-	// Corrected one after the other, neither loses its link.
-	c.expect("first correction", c.edited(bank, 14000), "4")
+	// Corrected one after the other, neither loses its link. One that does not
+	// fit the total yet counts as not reviewed.
+	stops := func(step string, want bool) {
+		t.Helper()
+		tx, err := c.owner.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = validateCarry(t.Context(), tx, c.target, c.entriesOf(c.target))
+		if rollback := tx.Rollback(t.Context()); rollback != nil {
+			t.Fatal(rollback)
+		}
+		if (err != nil) != want {
+			t.Fatalf("%s: carried balances refused %t (%v), want %t", step, err != nil, err, want)
+		}
+	}
+	linked := func() string {
+		return c.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='opening' AND data->'Fields'->>'yearSource'=$2", c.target, c.source)
+	}
+	c.expect("first correction", c.edited(bank, 14000), "")
+	c.expect("both openings", linked(), "2")
+	stops("first correction", true)
 	c.expect("second correction", c.edited(safe, 9000), "5")
+	stops("second correction", true)
 	c.expect("first one reviewed again", c.edited(bank, 14000), "5")
+	stops("all reviewed", false)
+	// The other account's balance breaks the total again.
+	c.expect("balance of the other account", c.edited(bank, 9000), "")
+	stops("total broken", true)
+	c.expect("corrected again", c.edited(bank, 14000), "5")
+	stops("total restored", false)
 	c.expect("own amount", c.edited(bank, 13500), "")
 	// A closing without the account it came from holds nothing to review an
 	// opening against: saving it makes it an entry of its own.
@@ -457,6 +485,32 @@ func TestCarriedOpeningOfReplacedClosing(t *testing.T) {
 	byHand.ID = uuid()
 	if err := f.book(fair, byHand); err != nil {
 		t.Fatalf("an opening without a balance in the closing in force cannot be corrected: %v", err)
+	}
+}
+
+// The carry lists as many accounts as were joined; a client's fields stay short.
+func TestLongSourceAccountList(t *testing.T) {
+	accounts := make([]string, 250)
+	for i := range accounts {
+		accounts[i] = uuid()
+	}
+	list, err := json.Marshal(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := balanceEntry("opening", "2026-01-01", 100)
+	o.Seq = 1
+	o.Data.Fields = map[string]string{"yearAccounts": string(list)}
+	if err := validate(o, false); err == nil {
+		t.Fatal("a client sent an oversized field")
+	}
+	o.yearCarry = true
+	if err := validate(o, false); err != nil {
+		t.Fatalf("the carry's account list is refused: %v", err)
+	}
+	o.Data.Fields["other"] = string(list)
+	if err := validate(o, false); err == nil {
+		t.Fatal("the carry lifted the limit of another field")
 	}
 }
 

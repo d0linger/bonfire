@@ -178,11 +178,11 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	matches := known && held == *o.Data.Amount
 	keeps := len(lines) == 0 || matches || known && stored.Amount != nil && *stored.Amount == *o.Data.Amount
 	// Openings carried before their accounts were recorded are corrected one by
-	// one: until the last fits, each amount is known as a balance of the closing.
-	if !keeps && stored.Fields["yearAccounts"] == "" {
-		keeps = slices.ContainsFunc(lines, func(l yearCarryLine) bool { return l.Amount == *o.Data.Amount })
-	}
-	if !keeps {
+	// one: until the last fits, each amount is known as a balance of the closing
+	// and stays linked, but without the version it would count as reviewed for.
+	pending := !keeps && stored.Fields["yearAccounts"] == "" &&
+		slices.ContainsFunc(lines, func(l yearCarryLine) bool { return l.Amount == *o.Data.Amount })
+	if !keeps && !pending {
 		return o.Data.Fields, nil
 	}
 	// The link goes into the entry only, never into the record of the
@@ -198,6 +198,8 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	}
 	if matches {
 		fields["yearStamp"], fields["yearPeriod"] = lines[0].Stamp, lines[0].Period
+	} else if pending {
+		fields["yearStamp"] = ""
 	}
 	return fields, nil
 }
