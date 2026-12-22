@@ -399,8 +399,12 @@ func TestEditedOpeningOfItsOwnAccount(t *testing.T) {
 	c.expect("unchanged sum", c.edited(bank, 12000), "4")
 	c.closeWith(5, 14000, 9000)
 	c.expect("changed sum", c.edited(bank, 12000), "4")
-	// Corrected one after the other, neither loses its link. One that does not
-	// fit the total yet counts as not reviewed.
+	// Corrected one after the other, the first does not fit the total yet and
+	// is entered by hand. The last fits with it and is linked, so that a later
+	// change of the closing is still noticed.
+	c.expect("first correction", c.edited(bank, 14000), "")
+	c.expect("second correction", c.edited(safe, 9000), "5")
+	c.expect("kept", c.edited(safe, 9000), "5")
 	stops := func(step string, want bool) {
 		t.Helper()
 		tx, err := c.owner.Begin(t.Context())
@@ -415,29 +419,18 @@ func TestEditedOpeningOfItsOwnAccount(t *testing.T) {
 			t.Fatalf("%s: carried balances refused %t (%v), want %t", step, err != nil, err, want)
 		}
 	}
-	linked := func() string {
-		return c.value("SELECT count(*)::text FROM entries WHERE event=$1 AND kind='opening' AND data->'Fields'->>'yearSource'=$2", c.target, c.source)
-	}
-	c.expect("first correction", c.edited(bank, 14000), "")
-	c.expect("both openings", linked(), "2")
-	stops("first correction", true)
-	c.expect("second correction", c.edited(safe, 9000), "5")
-	stops("second correction", true)
-	c.expect("first one reviewed again", c.edited(bank, 14000), "5")
-	stops("all reviewed", false)
-	// The other account's balance breaks the total again.
-	c.expect("balance of the other account", c.edited(bank, 9000), "")
-	stops("total broken", true)
-	c.expect("corrected again", c.edited(bank, 14000), "5")
-	stops("total restored", false)
-	c.expect("own amount", c.edited(bank, 13500), "")
+	stops("all corrected", false)
+	c.closeWith(6, 14000, 9500)
+	stops("closing replaced", true)
+	c.expect("corrected again", c.edited(safe, 9500), "6")
+	stops("corrected again", false)
 	// A closing without the account it came from holds nothing to review an
 	// opening against: saving it makes it an entry of its own.
 	if _, err := c.owner.Exec(t.Context(), `UPDATE entries SET data=jsonb_set(data,'{Fields,yearAccounts}',to_jsonb('["gone"]'::text))
 		WHERE event=$1 AND kind='opening' AND data->>'Account'=$2`, c.target, safe); err != nil {
 		t.Fatal(err)
 	}
-	c.expect("account no longer in the closing", c.edited(safe, 9000), "")
+	c.expect("account no longer in the closing", c.edited(safe, 9500), "")
 }
 
 // A period closing that is replaced by one without the workspace's balance
@@ -519,19 +512,19 @@ func TestCarriedBalance(t *testing.T) {
 	for _, c := range []struct {
 		name, recorded string
 		lines          []yearCarryLine
-		others, want   int64
+		want           int64
 		known          bool
 	}{
-		{"one account", `["b"]`, lines, 0, 20, true},
-		{"joined accounts", `["a","b"]`, lines, 0, 120, true},
-		{"no account of a closing with accounts", `[""]`, lines, 0, 3, true},
-		{"no account, closed with accounts later", `[""]`, lines[:2], 0, 120, true},
-		{"the whole closing", `[]`, lines, 0, 123, true},
-		{"account no longer in the closing", `["c"]`, lines, 0, 0, false},
-		{"carried before accounts were recorded", "", lines, 23, 100, true},
-		{"prior year open", `[]`, nil, 0, 0, false},
+		{"one account", `["b"]`, lines, 20, true},
+		{"joined accounts", `["a","b"]`, lines, 120, true},
+		{"no account of a closing with accounts", `[""]`, lines, 3, true},
+		{"no account, closed with accounts later", `[""]`, lines[:2], 120, true},
+		{"the whole closing", `[]`, lines, 123, true},
+		{"account no longer in the closing", `["c"]`, lines, 0, false},
+		{"carried before accounts were recorded", "", lines, 123, true},
+		{"prior year open", `[]`, nil, 0, false},
 	} {
-		got, known, err := carriedBalance(c.lines, c.recorded, c.others)
+		got, known, err := carriedBalance(c.lines, c.recorded)
 		if err != nil || got != c.want || known != c.known {
 			t.Errorf("%s: %d (%t, %v), want %d (%t)", c.name, got, known, err, c.want, c.known)
 		}

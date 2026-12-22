@@ -154,10 +154,11 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 // carried from (see carriedBalance).
 func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]string, error) {
 	var stored data
-	var others int64
-	err := tx.QueryRow(ctx, `SELECT j.data,(SELECT coalesce(sum((k.data->>'Amount')::bigint),0)::bigint FROM entries k
-			WHERE k.event=j.event AND k.id<>j.id AND k.kind='opening' AND k.data->'Fields'->>'yearSource'=j.data->'Fields'->>'yearSource')
-		FROM entries j WHERE j.event=$1 AND j.id=$2`, d.Event, o.Target).Scan(&stored, &others)
+	var carried, others int64
+	err := tx.QueryRow(ctx, `SELECT j.data,coalesce(sum((k.data->>'Amount')::bigint) FILTER (WHERE k.data->'Fields'->>'yearSource'=j.data->'Fields'->>'yearSource'),0)::bigint,
+			coalesce(sum((k.data->>'Amount')::bigint),0)::bigint
+		FROM entries j LEFT JOIN entries k ON k.event=j.event AND k.id<>j.id AND k.kind='opening'
+		WHERE j.event=$1 AND j.id=$2 GROUP BY j.data`, d.Event, o.Target).Scan(&stored, &carried, &others)
 	if err != nil {
 		return nil, err
 	}
@@ -171,18 +172,19 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 		return nil, err
 	}
 	lines = slices.DeleteFunc(lines, func(l yearCarryLine) bool { return l.Source != source })
-	held, known, err := carriedBalance(lines, stored.Fields["yearAccounts"], others)
+	held, known, err := carriedBalance(lines, stored.Fields["yearAccounts"])
 	if err != nil {
 		return nil, err
 	}
 	matches := known && held == *o.Data.Amount
-	keeps := len(lines) == 0 || matches || known && stored.Amount != nil && *stored.Amount == *o.Data.Amount
-	// Openings carried before their accounts were recorded are corrected one by
-	// one: until the last fits, each amount is known as a balance of the closing
-	// and stays linked, but without the version it would count as reviewed for.
-	pending := !keeps && stored.Fields["yearAccounts"] == "" &&
-		slices.ContainsFunc(lines, func(l yearCarryLine) bool { return l.Amount == *o.Data.Amount })
-	if !keeps && !pending {
+	if known && stored.Fields["yearAccounts"] == "" {
+		// Carried before the accounts were recorded: the openings together make
+		// up the closing's total, those still linked or, once one was corrected
+		// by hand, all of them.
+		matches = held == *o.Data.Amount+carried || held == *o.Data.Amount+others
+	}
+	unchanged := stored.Amount != nil && *stored.Amount == *o.Data.Amount
+	if len(lines) > 0 && !matches && (!known || !unchanged) {
 		return o.Data.Fields, nil
 	}
 	// The link goes into the entry only, never into the record of the
@@ -198,8 +200,6 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	}
 	if matches {
 		fields["yearStamp"], fields["yearPeriod"] = lines[0].Stamp, lines[0].Period
-	} else if pending {
-		fields["yearStamp"] = ""
 	}
 	return fields, nil
 }
@@ -212,9 +212,9 @@ var yearLink = []string{"yearSource", "yearStamp", "yearPeriod", "yearAccounts"}
 // carried from the named accounts, and whether it holds any of them. An opening
 // without account assignment names none and stands for the whole closing. So
 // does one carried from a closing without account assignment, which is one
-// balance under no account, also when a later one names accounts. An opening carried before the accounts were recorded is what
-// the other openings carried from the closing leave of its total.
-func carriedBalance(lines []yearCarryLine, recorded string, others int64) (int64, bool, error) {
+// balance under no account, also when a later one names accounts. For an opening
+// carried before the accounts were recorded, only that total is known.
+func carriedBalance(lines []yearCarryLine, recorded string) (int64, bool, error) {
 	var total, held int64
 	var accounts []string
 	if recorded != "" {
@@ -232,8 +232,6 @@ func carriedBalance(lines []yearCarryLine, recorded string, others int64) (int64
 	switch {
 	case known:
 		return held, true, nil
-	case recorded == "":
-		return total - others, len(lines) > 0, nil
 	case len(accounts) == 0, slices.Equal(accounts, []string{""}):
 		return total, len(lines) > 0, nil
 	}

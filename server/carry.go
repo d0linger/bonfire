@@ -17,10 +17,6 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 	sources := map[string]priorPeriod{}
 	for _, r := range rows {
 		v := r.Data
-		if r.Kind == "opening" && v.Fields["yearSource"] != "" && v.Fields["yearStamp"] == "" {
-			// Corrected, but not in line with the closing's total yet.
-			return fail("The prior-year closing has changed. Check and correct the opening balance before closing.")
-		}
 		if r.Kind == "opening" && v.Fields["yearSource"] != "" && v.Fields["yearPeriod"] == "" {
 			var current bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM events e WHERE e.id=$1 AND e.closed
