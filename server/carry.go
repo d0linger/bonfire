@@ -61,15 +61,32 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 // before a day. A period closing holds every workspace of its fiscal year, so
 // only the workspace's own balances count, or, for a general cashbook that is
 // not among them, those of the general cashbook it follows. Without account
-// assignment they are one total, whatever account a record still names.
+// assignment they are one total, whatever account a record still names. A
+// workspace the closing holds no balance of has none to carry.
 func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, error) {
-	var p priorPeriod
 	if !date(start) {
-		return p, fail("Invalid period start date.")
+		return priorPeriod{}, fail("Invalid period start date.")
 	}
+	p, err := priorBalances(ctx, tx, event, start)
+	if err != nil {
+		return p, err
+	}
+	if p.ID == "" {
+		return p, fail("No approved closing is available for the previous period.")
+	}
+	if len(p.Actuals) == 0 {
+		return p, fail("The previous closing holds no balance of this workspace. Enter the opening balance by hand.")
+	}
+	return p, nil
+}
+
+// priorBalances finds the latest closing in force before a day, without an ID
+// if there is none, and what it holds for one workspace, by account.
+func priorBalances(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, error) {
+	var p priorPeriod
 	err := tx.QueryRow(ctx, "SELECT id::text,ends::text FROM period_closures WHERE ends<$1 AND reopened_at IS NULL ORDER BY ends DESC,version DESC LIMIT 1", start).Scan(&p.ID, &p.End)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return p, fail("No approved closing is available for the previous period.")
+		return p, nil
 	}
 	if err != nil {
 		return p, err
@@ -79,7 +96,7 @@ func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, er
 				CASE WHEN p.account_mode THEN coalesce(j->'Data'->>'Account','') ELSE '' END AS account
 			FROM period_closures p CROSS JOIN LATERAL jsonb_array_elements(p.snapshot) j
 			JOIN devices d ON d.id::text=j->>'Device' JOIN events e ON e.id=d.event
-			WHERE p.id=$1 AND j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL)
+			WHERE p.id::text=$1 AND j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL)
 		SELECT account,sum(amount)::bigint FROM counted
 		WHERE id=$2 OR (general_ledger AND NOT EXISTS(SELECT FROM counted WHERE id=$2)
 			AND EXISTS(SELECT FROM events WHERE id=$2 AND general_ledger))
@@ -90,14 +107,9 @@ func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, er
 	p.Actuals = map[string]int64{}
 	var account string
 	var amount int64
-	if _, err = pgx.ForEachRow(rows, []any{&account, &amount}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&account, &amount}, func() error {
 		p.Actuals[account] = amount
 		return nil
-	}); err != nil {
-		return p, err
-	}
-	if len(p.Actuals) == 0 {
-		return p, fail("No approved closing is available for the previous period.")
-	}
-	return p, nil
+	})
+	return p, err
 }

@@ -1210,6 +1210,7 @@
   "No access": "Kein Zugriff",
   "No active wallets in the wallet list.": "Keine aktiven Geldtaschen in der Geldtaschenliste.",
   "No allocations in your available events.": "Keine Zuordnungen in den verfügbaren Veranstaltungen.",
+  "The previous closing holds no balance of this workspace. Enter the opening balance by hand.": "Der vorherige Abschluss enthält keinen Bestand dieses Arbeitsbereichs. Den Anfangsbestand von Hand eintragen.",
   "No approved closing is available for the previous period.": "Für die vorherige Periode liegt kein freigegebener Abschluss vor.",
   "No authenticator configured.": "Kein Authenticator eingerichtet.",
   "No backup files yet.": "Noch keine Backup-Dateien.",

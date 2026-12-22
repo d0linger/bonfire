@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -225,6 +226,22 @@ func TestPriorBalanceIsTheWorkspacesOwn(t *testing.T) {
 	if err := f.book(next, carried("2845-01-01", 50000)); err == nil {
 		t.Fatal("the cashbook's balance was carried by two cashbooks")
 	}
+	// Before, an opening could take over another workspace's balance. Such a one
+	// stops the closing, and is corrected by hand with a reason; one whose own
+	// balance the closing holds keeps its source.
+	guest := f.atomic(a.events, "/api/events", event{Name: "Synthetic guest fair", Year: from.ID, Starts: "2844-02-01", Ends: "2844-02-28"}).(event).ID
+	foreign, counted := balanceEntry("opening", "2844-02-01", 7000), balanceEntry("actual", "2844-02-28", 7000)
+	f.mustBook(guest, foreign, counted)
+	f.value(`UPDATE entries SET data=jsonb_set(data,'{Fields}',jsonb_build_object('previous',$3::text)) WHERE event=$1 AND id=$2 RETURNING id`, guest, foreign.Target, closure.(string))
+	corrected := func(workspace, id string, cents int64, note string) error {
+		o := balanceEntry("opening", "2844-02-01", cents)
+		o.Target, o.Base, o.Data.Note = id, 1, note
+		return f.book(workspace, o)
+	}
+	own := f.value("SELECT id FROM entries WHERE event=$1 AND kind='opening' AND data->'Fields'->>'previous'=$2", first, closure.(string))
+	if err := corrected(first, own, 7000, "Synthetic correction"); err == nil {
+		t.Fatal("an opening dropped the closing that holds its balance")
+	}
 	// The next period checks each workspace's opening against its own balance.
 	following := balanceEntry("period", "2844-02-01", 0)
 	following.Data.To = "2844-02-28"
@@ -232,69 +249,202 @@ func TestPriorBalanceIsTheWorkspacesOwn(t *testing.T) {
 	for workspace, cents := range map[string]int64{ledger: 50000, first: 7000, second: 300} {
 		f.mustBook(workspace, balanceEntry("actual", "2844-02-28", cents))
 	}
+	if _, err := manage(ledger, "period-close", following.Target); !errors.As(err, &refused) {
+		t.Fatalf("a period closed over another workspace's balance: %v", err)
+	}
+	if err := corrected(guest, foreign.Target, 0, ""); err == nil {
+		t.Fatal("a carried opening was corrected without a reason")
+	}
+	if err := corrected(guest, foreign.Target, 0, "Synthetic correction"); err != nil {
+		t.Fatalf("an opening with another workspace's balance cannot be corrected: %v", err)
+	}
+	// As after every late correction, the balance is counted again.
+	counted.ID, counted.Base, counted.Data.Amount, counted.Data.Note = uuid(), 1, amount(0), "Synthetic recount"
+	f.mustBook(guest, counted)
 	if _, err := manage(ledger, "period-close", following.Target); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// accountCarry is a cashbook with account assignment, closed with a balance on
+// each account, and the next year's cashbook that carries them.
+type accountCarry struct {
+	*transactionFixture
+	source, target string
+	bank, safe     string
+	books          []op
+}
+
+func (f *transactionFixture) accountCarry(first, second string) *accountCarry {
+	f.t.Helper()
+	c := &accountCarry{transactionFixture: f}
+	_, _, c.source, c.target = f.carryLedgers(first, second)
+	c.manage(c.source, map[string]any{"Action": "accounts", "Accounts": true})
+	c.manage(c.target, map[string]any{"Action": "accounts", "Accounts": true})
+	c.bank, c.safe = c.account(c.source, first), c.account(c.source, first)
+	for _, kind := range []string{"opening", "actual"} {
+		for _, id := range []string{c.bank, c.safe} {
+			o := balanceEntry(kind, first+map[string]string{"opening": "-01-01", "actual": "-12-31"}[kind], 0)
+			o.Data.Account = id
+			c.books = append(c.books, o)
+		}
+	}
+	return c
+}
+
+func (c *accountCarry) manage(workspace string, body map[string]any) any {
+	c.t.Helper()
+	c.event = workspace
+	out, err := c.request(c.t.Context(), c.app.manage, "/api/manage", body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return out
+}
+
+func (c *accountCarry) account(workspace, year string) string {
+	c.t.Helper()
+	o := op{ID: uuid(), Target: uuid(), Kind: "account", Data: data{Label: "Synthetic carried bank", Date: year + "-01-01"}}
+	c.mustBook(workspace, o)
+	return o.Target
+}
+
+// closeWith closes the prior year with these balances, again after the first time.
+func (c *accountCarry) closeWith(version, bank, safe int64) {
+	c.t.Helper()
+	if version > 1 {
+		c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
+	}
+	for _, o := range c.books {
+		o.ID, o.Base, o.Data.Amount, o.Data.Note = uuid(), version-1, amount(map[string]int64{c.bank: bank, c.safe: safe}[o.Data.Account]), "Synthetic recount"
+		c.mustBook(c.source, o)
+	}
+	if _, err := c.request(c.t.Context(), c.app.syncEvent, "/api/online?event="+c.source, request{Action: "Abschluss"}); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (c *accountCarry) carry(accounts map[string]string) {
+	c.t.Helper()
+	lines := c.manage(c.target, map[string]any{"Action": "year-carry"}).([]yearCarryLine)
+	c.manage(c.target, map[string]any{"Action": "year-carry", "Target": c.source, "Stamp": lines[0].Stamp, "AccountMap": accounts})
+}
+
+// edited saves an account's opening with an amount and gives the version of
+// the closing it is linked to then.
+func (c *accountCarry) edited(account string, cents int64) string {
+	c.t.Helper()
+	const where = " FROM entries WHERE event=$1 AND kind='opening' AND data->>'Account'=$2"
+	o := balanceEntry("opening", c.value("SELECT data->>'Date'"+where, c.target, account), cents)
+	revision, err := strconv.ParseInt(c.value("SELECT revision::text"+where, c.target, account), 10, 64)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	o.Target, o.Base, o.Data.Account, o.Data.Note = c.value("SELECT id"+where, c.target, account), revision, account, "Synthetic correction"
+	c.mustBook(c.target, o)
+	return c.value("SELECT coalesce(data->'Fields'->>'yearStamp','')"+where, c.target, account)
+}
+
+func (c *accountCarry) expect(step, got, want string) {
+	c.t.Helper()
+	if got != want {
+		c.t.Fatalf("%s: linked to closing %q, want %q", step, got, want)
 	}
 }
 
 // With account assignment several of last year's accounts may be carried into
 // one. Its opening is reviewed against their sum.
 func TestEditedOpeningOfJoinedAccounts(t *testing.T) {
+	c := newTxFixture(t).accountCarry("2851", "2852")
+	c.closeWith(1, 10000, 5000)
+	joined := c.account(c.target, "2852")
+	c.carry(map[string]string{c.bank: joined, c.safe: joined})
+	c.closeWith(2, 11000, 6000)
+	c.expect("old sum", c.edited(joined, 15000), "1")
+	c.expect("new sum", c.edited(joined, 17000), "2")
+	c.expect("own amount", c.edited(joined, 16500), "")
+}
+
+// An opening is reviewed against the account it was carried from: the same
+// amount on another account of the closing says nothing about it.
+func TestEditedOpeningOfItsOwnAccount(t *testing.T) {
+	c := newTxFixture(t).accountCarry("2854", "2855")
+	c.closeWith(1, 10000, 5000)
+	bank, safe := c.account(c.target, "2855"), c.account(c.target, "2855")
+	c.carry(map[string]string{c.bank: bank, c.safe: safe})
+	c.closeWith(2, 12000, 10000)
+	c.expect("the other account's new balance", c.edited(bank, 10000), "1")
+	c.expect("the second account's own balance", c.edited(safe, 10000), "2")
+	c.expect("still the other account's balance", c.edited(bank, 10000), "1")
+	c.expect("its own new balance", c.edited(bank, 12000), "2")
+	// An opening carried before its accounts were recorded is known by the sum
+	// of all openings carried from that closing.
+	if _, err := c.owner.Exec(t.Context(), "UPDATE entries SET data=data #- '{Fields,yearAccounts}' WHERE event=$1 AND kind='opening'", c.target); err != nil {
+		t.Fatal(err)
+	}
+	c.closeWith(3, 12500, 9500)
+	c.closeWith(4, 13000, 9000)
+	c.expect("unchanged sum", c.edited(bank, 12000), "4")
+	c.closeWith(5, 14000, 9000)
+	c.expect("changed sum", c.edited(bank, 12000), "4")
+	// Corrected one after the other, neither loses its link.
+	c.expect("first correction", c.edited(bank, 14000), "4")
+	c.expect("second correction", c.edited(safe, 9000), "5")
+	c.expect("first one reviewed again", c.edited(bank, 14000), "5")
+	c.expect("own amount", c.edited(bank, 13500), "")
+	// A closing without the account it came from holds nothing to review an
+	// opening against: saving it makes it an entry of its own.
+	if _, err := c.owner.Exec(t.Context(), `UPDATE entries SET data=jsonb_set(data,'{Fields,yearAccounts}',to_jsonb('["gone"]'::text))
+		WHERE event=$1 AND kind='opening' AND data->>'Account'=$2`, c.target, safe); err != nil {
+		t.Fatal(err)
+	}
+	c.expect("account no longer in the closing", c.edited(safe, 9000), "")
+}
+
+// A period closing that is replaced by one without the workspace's balance
+// leaves nothing to carry. The opening is then corrected by hand.
+func TestCarriedOpeningOfReplacedClosing(t *testing.T) {
 	f := newTxFixture(t)
-	a := f.app
-	_, _, source, target := f.carryLedgers("2851", "2852")
-	manage := func(workspace string, body map[string]any) any {
+	from, _, ledger, _ := f.carryLedgers("2857", "2858")
+	fair := f.atomic(f.app.events, "/api/events", event{Name: "Synthetic fair", Year: from.ID, Starts: "2857-01-01", Ends: "2857-12-31"}).(event).ID
+	first, last := balanceEntry("opening", "2857-01-01", 7000), balanceEntry("actual", "2857-01-31", 7000)
+	f.mustBook(fair, first, last)
+	f.mustBook(ledger, balanceEntry("opening", "2857-01-01", 50000), balanceEntry("actual", "2857-01-31", 50000))
+	period := balanceEntry("period", "2857-01-01", 0)
+	period.Data.To = "2857-01-31"
+	f.mustBook(ledger, period)
+	manage := func(action string) any {
 		t.Helper()
-		f.event = workspace
-		out, err := f.request(t.Context(), a.manage, "/api/manage", body)
+		f.event = ledger
+		out, err := f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": action, "Target": period.Target, "Reason": "Synthetic late receipt"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	account := func(workspace, day string) string {
-		o := op{ID: uuid(), Target: uuid(), Kind: "account", Data: data{Label: "Synthetic carried bank", Date: day}}
-		f.mustBook(workspace, o)
-		return o.Target
-	}
-	manage(source, map[string]any{"Action": "accounts", "Accounts": true})
-	manage(target, map[string]any{"Action": "accounts", "Accounts": true})
-	bank, safe, joined := account(source, "2851-01-01"), account(source, "2851-01-01"), account(target, "2852-01-01")
-	books := []op{}
-	for _, kind := range []string{"opening", "actual"} {
-		for id, cents := range map[string]int64{bank: 10000, safe: 5000} {
-			day := map[string]string{"opening": "2851-01-01", "actual": "2851-12-31"}[kind]
-			o := balanceEntry(kind, day, cents)
-			o.Data.Account = id
-			books = append(books, o)
-		}
-	}
-	f.mustBook(source, books...)
-	closeSource := func() {
+	carried := balanceEntry("opening", "2857-02-01", 7000)
+	carried.Data.Fields = map[string]string{"previous": manage("period-close").(string)}
+	f.mustBook(fair, carried)
+	byHand := carried
+	byHand.Base, byHand.Data.Fields, byHand.Data.Note = 1, nil, "Synthetic correction"
+	refused := func(step string) {
 		t.Helper()
-		if _, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+source, request{Action: "Abschluss"}); err != nil {
-			t.Fatal(err)
+		byHand.ID = uuid()
+		if err := f.book(fair, byHand); err == nil {
+			t.Fatalf("%s: the carried opening dropped its source", step)
 		}
 	}
-	closeSource()
-	lines := manage(target, map[string]any{"Action": "year-carry"}).([]yearCarryLine)
-	manage(target, map[string]any{"Action": "year-carry", "Target": source, "Stamp": lines[0].Stamp, "AccountMap": map[string]string{bank: joined, safe: joined}})
-	id := f.value("SELECT id FROM entries WHERE event=$1 AND kind='opening' AND data->>'Amount'='15000'", target)
-	manage(source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
-	for _, o := range books {
-		o.ID, o.Base, o.Data.Amount, o.Data.Note = uuid(), 1, amount(*o.Data.Amount+1000), "Synthetic recount"
-		f.mustBook(source, o)
+	refused("closed")
+	manage("period-open")
+	refused("open")
+	for _, o := range []op{first, last} {
+		o.ID, o.Base, o.Data.Note = uuid(), 1, "Synthetic correction"
+		o.Data.Date = map[string]string{"opening": "2857-03-01", "actual": "2857-03-31"}[o.Kind]
+		f.mustBook(fair, o)
 	}
-	closeSource()
-	for revision, c := range []struct {
-		cents int64
-		stamp string
-	}{{15000, "1"}, {17000, "2"}, {16500, ""}} {
-		o := balanceEntry("opening", "2852-01-01", c.cents)
-		o.Target, o.Base, o.Data.Account, o.Data.Note = id, int64(revision+1), joined, "Synthetic correction"
-		f.mustBook(target, o)
-		if got := f.value("SELECT coalesce(data->'Fields'->>'yearStamp','') FROM entries WHERE event=$1 AND id=$2", target, id); got != c.stamp {
-			t.Fatalf("%d cents: closing %q, want %q", c.cents, got, c.stamp)
-		}
+	manage("period-close")
+	byHand.ID = uuid()
+	if err := f.book(fair, byHand); err != nil {
+		t.Fatalf("an opening without a balance in the closing in force cannot be corrected: %v", err)
 	}
 }

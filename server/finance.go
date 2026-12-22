@@ -306,9 +306,25 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		}
 	}
 	if o.Kind == "opening" && o.Base > 0 && v.Fields["previous"] == "" {
-		var hasSource bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND coalesce(data->'Fields'->>'previous','')<>'')", d.Event, o.Target).Scan(&hasSource); err != nil || hasSource {
+		// A carried opening keeps its source, unless the closing in force holds
+		// no balance for it, as when it once took over another workspace's or
+		// that closing was replaced: then nothing can be carried, and it is
+		// corrected by hand, with the reason every correction needs. While its
+		// closing is open, the next one decides.
+		var source, end, account, start string
+		err := tx.QueryRow(ctx, `SELECT coalesce(j.data->'Fields'->>'previous',''),coalesce(p.ends::text,''),coalesce(j.data->>'Account',''),coalesce(j.data->>'Date','')
+			FROM entries j LEFT JOIN period_closures p ON p.id::text=j.data->'Fields'->>'previous' WHERE j.event=$1 AND j.id=$2`, d.Event, o.Target).Scan(&source, &end, &account, &start)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return false, err
+		}
+		if source != "" {
+			p, err := priorBalances(ctx, tx, d.Event, start)
+			if err != nil {
+				return false, err
+			}
+			if _, holds := p.Actuals[account]; holds || p.ID == "" || p.End < end {
+				return false, nil
+			}
 		}
 	}
 	if o.Kind == "opening" && v.Fields["previous"] != "" {
