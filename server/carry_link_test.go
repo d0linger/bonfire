@@ -401,6 +401,23 @@ func TestEditedOpeningWithAccounts(t *testing.T) {
 	c.expect("reviewed again", c.edited(safe, 5000), "3")
 	c.expect("amount of one's own", c.edited(bank, 12400), "")
 	c.stops("both reviewed again", false)
+	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
+	c.expect("unchanged while the prior year is open", c.edited(safe, 5000), "3")
+	c.expect("amount of one's own while it is open", c.edited(safe, 4900), "")
+}
+
+// Openings keep their account when account assignment is switched off, and are
+// reviewed like before.
+func TestEditedOpeningAfterAccountAssignment(t *testing.T) {
+	c := newTxFixture(t).accountCarry("2878", "2879")
+	c.closeWith(1, 10000, 5000)
+	bank, safe := c.account(c.target, "2879"), c.account(c.target, "2879")
+	c.carry(map[string]string{c.bank: bank, c.safe: safe})
+	c.manage(c.target, map[string]any{"Action": "accounts", "Accounts": false})
+	c.closeWith(2, 12000, 5000)
+	c.expect("unchanged balance", c.edited(safe, 5000), "2")
+	c.expect("new balance", c.edited(bank, 12000), "2")
+	c.stops("both reviewed", false)
 }
 
 // A fiscal year added between two others does not tie the later one to a
@@ -608,9 +625,14 @@ func TestYearCarryWithoutAccounts(t *testing.T) {
 	c.closeWith(2, 11000, 5000)
 	c.expect("old total", c.edited("", 15000), "1")
 	c.stops("old total", true)
-	c.expect("new total", c.edited("", 16000), "2")
+	// Free text in the account field names no account of the workspace.
+	c.value(`UPDATE entries SET data=jsonb_set(data,'{Account}','"Synthetic till"') WHERE event=$1 AND kind='opening' RETURNING id`, c.target)
+	c.expect("old total of a named till", c.edited("Synthetic till", 15000), "1")
+	c.expect("new total", c.edited("Synthetic till", 16000), "2")
 	c.stops("new total", false)
-	c.expect("amount of one's own", c.edited("", 15500), "")
+	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
+	c.expect("expected total while the prior year is open", c.edited("Synthetic till", 16500), "2")
+	c.stops("prior year open", true)
 }
 
 // Records keep their account when account assignment is switched off. What was

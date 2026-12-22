@@ -251,6 +251,10 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			if err != nil {
 				return nil, err
 			}
+			// The dialog names the balance it takes over; another one by now needs a fresh look.
+			if q.Opening != nil && *q.Opening != *count.Opening {
+				return nil, problem{409, "The prior-year closing balance has changed. Open the account reconciliation again and review it."}
+			}
 		}
 		for _, v := range []*int64{count.Opening, count.Actual} {
 			if v != nil && (*v < 0 || *v > 999999999999) {

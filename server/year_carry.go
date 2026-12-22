@@ -148,15 +148,19 @@ var yearLink = []string{"yearSource", "yearStamp", "yearPeriod"}
 
 // keptYearSource gives the fields an edited opening balance is saved with. One
 // carried from the prior year stays linked to that closing, which the edit
-// cannot name itself, so that a later change there is still noticed. While the
-// prior year is open, its next closing decides. Otherwise:
+// cannot name itself, so that a later change there is still noticed:
 //   - The total of the closing in force renews the link, and for an opening of
-//     an account also the balance of one of the closing's accounts.
+//     an account also the balance of one of the closing's accounts. Zero does
+//     not: it is how an opening carried from the wrong workspace is emptied.
 //   - An unchanged amount keeps the link as it is. For an opening of an account
 //     nothing says which balances it took over, so that the correction, which
 //     always gives a reason, counts as its review and renews the link.
 //   - Another amount is entered by hand. It ends the link, and the source can
-//     be carried to where it belongs.
+//     be carried to where it belongs. Only an opening for the whole closing
+//     stays linked while the prior year is open: the next total decides.
+//
+// An opening is one of an account if it names an account of its workspace;
+// without account assignment the field also takes free text.
 func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]string, error) {
 	var stored data
 	if err := tx.QueryRow(ctx, "SELECT data FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&stored); err != nil {
@@ -167,10 +171,12 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	if source == "" || o.Data.Amount == nil || o.Data.Fields["previous"] != "" {
 		return o.Data.Fields, nil
 	}
-	var open bool
+	var open, ofAccount bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM events e WHERE e.id=$1 AND NOT e.closed AND NOT EXISTS(
 		SELECT FROM period_closures p JOIN fiscal_years y ON y.id=p.fiscal_year AND p.starts=y.starts AND p.ends=y.ends
-		WHERE y.id=e.fiscal_year AND p.reopened_at IS NULL))`, source).Scan(&open); err != nil {
+		WHERE y.id=e.fiscal_year AND p.reopened_at IS NULL)),
+		EXISTS(SELECT FROM entries WHERE event=$2 AND id=$3 AND kind IN ('account','wallet'))`,
+		source, d.Event, o.Data.Account).Scan(&open, &ofAccount); err != nil {
 		return nil, err
 	}
 	lines, err := yearCarryLines(ctx, tx, d.Event)
@@ -178,7 +184,6 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 		return nil, err
 	}
 	unchanged := stored.Amount != nil && *stored.Amount == *o.Data.Amount
-	ofAccount := d.Accounts && o.Data.Account != ""
 	reviewed := ofAccount && unchanged
 	var current yearCarryLine
 	var total int64
@@ -191,20 +196,18 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	}
 	held := current.Source != ""
 	renewed := held && (reviewed || total == *o.Data.Amount)
-	if !open && !renewed {
-		if !unchanged {
+	if !renewed && !unchanged && (!open || ofAccount) {
+		return o.Data.Fields, nil
+	}
+	// A replaced closing that holds nothing to compare with ends the link.
+	if !open && !held {
+		var replaced problem
+		err := validateCarry(ctx, tx, d.Event, []row{{Kind: "opening", Data: stored}})
+		if errors.As(err, &replaced) {
 			return o.Data.Fields, nil
 		}
-		// A replaced closing that holds nothing to compare with ends the link.
-		if !held {
-			var replaced problem
-			err := validateCarry(ctx, tx, d.Event, []row{{Kind: "opening", Data: stored}})
-			if errors.As(err, &replaced) {
-				return o.Data.Fields, nil
-			}
-			if err != nil {
-				return nil, err
-			}
+		if err != nil {
+			return nil, err
 		}
 	}
 	// The link goes into the entry only, never into the record of the

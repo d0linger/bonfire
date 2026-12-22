@@ -4921,7 +4921,8 @@ async function suggestOpeningTotal(fields) {
 // form names what that closing shows now and offers it as the new amount.
 async function comparePriorClosing(record, data) {
   const source = data.Fields?.yearSource, amount = record.elements.amount;
-  if (offlineEnabled || !source || data.Account || !amount) return;
+  // An opening of an account holds only a part of that total.
+  if (offlineEnabled || !source || !amount || rows().some((r) => r.ID === data.Account)) return;
   let lines;
   try {
     lines = (await api("manage", { Action: "year-carry" })).filter((l) => l.Source === source);
@@ -4934,7 +4935,7 @@ async function comparePriorClosing(record, data) {
     "afterend",
     '<small class="hint" role="status">' +
       esc(!lines.length
-        ? "The prior-year closing is open at the moment. Check this opening balance once it is closed again."
+        ? "No confirmed prior-year closing balance at the moment."
         : total === data.Amount
           ? "The prior year was closed again with the same balance. Saving with a reason confirms this opening balance."
           : "The prior-year closing now shows " + eur(total) + ".") +
@@ -8536,7 +8537,7 @@ async function takePriorBalances(f, vals) {
   const chosen = balanceItems.filter((b) => vals["take:" + b.ID]);
   if (!chosen.length) throw Error("Select at least one account.");
   for (const b of chosen) {
-    await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "carry", Revision: b.Revision, Actual: b.Actual ?? null });
+    await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "carry", Revision: b.Revision, Opening: b.PriorActual, Actual: b.Actual ?? null });
     // Taken over: a retry after a later account failed skips this one.
     f.elements["take:" + b.ID].checked = false;
   }
@@ -9362,7 +9363,7 @@ async function submit(f) {
         ID: f.dataset.master,
         Action: vals.Action,
         Revision: Number(f.dataset.revision),
-        Opening: vals.Opening ? cents(vals.Opening) : null,
+        Opening: vals.Action === "carry" ? Number(f.dataset.prior) : vals.Opening ? cents(vals.Opening) : null,
         Actual: vals.Actual ? cents(vals.Actual) : null,
       });
     }
@@ -11079,6 +11080,7 @@ document.addEventListener("click", (e) => {
     const f = entryDialog.querySelector("form");
     f.dataset.master = v.ID;
     f.dataset.revision = v.Revision;
+    f.dataset.prior = v.PriorActual ?? "";
     f.elements.Action.onchange = () => {
       f.elements.Opening.disabled = f.elements.Action.value === "carry";
     };

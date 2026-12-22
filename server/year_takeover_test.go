@@ -126,7 +126,11 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 	}
 	// One account's own carry keeps a recorded observed balance too, and its audit line names it.
 	count(second, till, 1, map[string]any{"Opening": 4150, "Actual": 4300})
-	account(map[string]any{"Action": "carry", "Year": second.ID, "ID": till, "Revision": 2})
+	// A balance the dialog no longer shows correctly is not taken over.
+	if _, err := f.request(t.Context(), f.app.fireAccounts, "/api/fire-accounts", map[string]any{"Action": "carry", "Year": second.ID, "ID": till, "Revision": 2, "Opening": 4100}); err == nil || err.Error() != "The prior-year closing balance has changed. Open the account reconciliation again and review it." {
+		t.Fatalf("a balance other than the one shown was taken over: %v", err)
+	}
+	account(map[string]any{"Action": "carry", "Year": second.ID, "ID": till, "Revision": 2, "Opening": 4200})
 	if got := f.value("SELECT opening||'/'||actual FROM fire_year_counts WHERE year=$1 AND account=$2", second.ID, till); got != "4200/4300" {
 		t.Fatalf("an account's own carry: %s", got)
 	}
