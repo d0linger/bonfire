@@ -208,6 +208,17 @@ func TestPriorBalanceIsTheWorkspacesOwn(t *testing.T) {
 	if out, err := manage(late, "prior", "2844-11-01"); !errors.As(err, &refused) {
 		t.Fatalf("a workspace without a balance carries %+v (%v)", out, err)
 	}
+	// A device's queued carry becomes a conflict there, so its outbox moves on.
+	queued, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stray := balanceEntry("opening", "2844-11-01", 100)
+	stray.Data.Fields = map[string]string{"previous": closure.(string)}
+	ok, err := preconditions(t.Context(), queued, device{Event: late}, stray)
+	if rollback := queued.Rollback(t.Context()); ok || err != nil || rollback != nil {
+		t.Fatalf("queued carry without a balance: accepted %t (%v, %v)", ok, err, rollback)
+	}
 	// One workspace's carry does not use up another's.
 	carried := func(day string, cents int64) op {
 		o := balanceEntry("opening", day, cents)

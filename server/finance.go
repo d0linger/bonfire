@@ -329,6 +329,10 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 	}
 	if o.Kind == "opening" && v.Fields["previous"] != "" {
 		p, err := prior(ctx, tx, d.Event, v.Date)
+		// A device's queued carry becomes a conflict, so its outbox moves on.
+		if refused := (problem{}); !d.Online && errors.As(err, &refused) {
+			return false, nil
+		}
 		if err != nil {
 			return false, err
 		}
