@@ -4923,13 +4923,15 @@ async function comparePriorClosing(record, data) {
   const source = data.Fields?.yearSource, amount = record.elements.amount;
   // An opening of an account holds only a part of that total.
   if (offlineEnabled || !source || !amount || rows().some((r) => r.ID === data.Account)) return;
-  let lines;
+  let closing;
   try {
-    lines = (await api("manage", { Action: "year-carry" })).filter((l) => l.Source === source);
+    closing = await api("manage", { Action: "year-carry" });
   } catch {
     return;
   }
-  if (!record.isConnected || lines[0]?.Stamp === data.Fields.yearStamp) return;
+  const lines = closing.filter((l) => l.Source === source);
+  // A fiscal year added in between has a closing this opening was not carried from.
+  if (!record.isConnected || lines[0]?.Stamp === data.Fields.yearStamp || (closing.length && !lines.length)) return;
   const total = lines.reduce((sum, l) => sum + l.Amount, 0);
   amount.insertAdjacentHTML(
     "afterend",
