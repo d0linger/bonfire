@@ -4924,18 +4924,20 @@ async function suggestOpeningTotal(fields) {
     '<small class="hint">Sum of the opening balances recorded for the treasury accounts. Check it before saving.</small>',
   );
 }
-// A carried opening stays linked to the prior-year closing until the form ends
-// that link. Where the carried openings no longer add up to that closing, or it
-// was replaced, the form names what it shows now; a single opening takes that
-// total over on request.
+// A carried opening stays linked to the closing it came from until the form
+// ends that link. Where those carried from the prior year no longer add up to
+// its closing, or it was replaced, the form names what it shows now; a single
+// opening takes that total over on request.
 async function carriedOpening(record, data) {
   const source = data.Fields?.yearSource, amount = record.elements.amount;
-  if (!source || !amount) return;
+  if (!(source || data.Fields?.previous) || !amount) return;
   amount.closest("label").insertAdjacentHTML(
     "afterend",
-    '<div><label><input type="checkbox" name="field_unlinkYear" value="ja"> Unlink from the prior-year closing</label><small class="hint">The opening balance then no longer has to match it.</small></div>',
+    '<div><label><input type="checkbox" name="field_unlinkClosing" value="ja"> ' +
+      (source ? "Unlink from the prior-year closing" : "Unlink from the period closing") +
+      '</label><small class="hint">The opening balance then no longer has to match it.</small></div>',
   );
-  if (offlineEnabled) return;
+  if (offlineEnabled || !source) return;
   let lines;
   try {
     lines = await api("manage", { Action: "year-carry", Target: source });

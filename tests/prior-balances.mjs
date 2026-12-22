@@ -12,7 +12,7 @@ import { disposableURL, testPassword } from "./test-password.mjs";
 
 const url = disposableURL();
 const call = await onlineClient();
-const [first, second] = await unusedYears(call, 1810, 1890, 2);
+const [first, second, third] = await unusedYears(call, 1810, 1890, 3);
 const year = (n) => call("years", { Name: "Übertrag " + n, Starts: n + "-01-01", Ends: n + "-12-31" });
 const ledgerOf = async (y) => (await call("events?year=" + y.ID)).find((e) => e.General).ID;
 const balances = async (y) => new Map((await call("year-balances?year=" + y.ID)).map((b) => [b.ID, b]));
@@ -157,7 +157,7 @@ try {
   assert.equal(await carryIssue(), false);
   const opening = await stored();
   assert.equal(opening.Data.Amount, 17000);
-  for (const name of ["yearSource", "yearStamp", "yearPeriod", "unlinkYear"]) assert.ok(!opening.Data.Fields?.[name], name);
+  for (const name of ["yearSource", "yearStamp", "yearPeriod", "unlinkClosing"]) assert.ok(!opening.Data.Fields?.[name], name);
 
   // An account keeps its opening balance the same way.
   await call("manage", { Action: "year-reopen", Reason: "Übungsnachtrag" }, 200, { "X-Bonfire-Event": ledger });
@@ -206,7 +206,33 @@ try {
   for (const part of [/Übungsgiro \S+ 100,00/, /Übungslade \S+ 30,00/]) assert.match((await hint.innerText()).replace(/\s/g, " "), part);
   assert.equal(await button("Use this amount").count(), 0);
   if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/accounts-hint.png" });
+  // An opening carried from a period closing keeps its link the same way: an
+  // edit says so until it unlinks the opening.
+  const own = await year(third), book = await ledgerOf(own);
+  const day = (n) => own.Starts.slice(0, 8) + n;
+  const period = op("period", "Übungszeitraum", { Date: day("01"), To: day("10") });
+  await call("online?event=" + book, { Ops: [period, op("opening", "Übungsbestand", { Date: day("01"), Amount: 4000 }), op("actual", "Übungsbestand", { Date: day("10"), Amount: 4000 })] });
+  const previous = await call("manage", { Action: "period-close", Target: period.Target }, 200, at(book));
+  await call("online?event=" + book, { Ops: [op("opening", "Übungsübertrag", { Date: day("11"), Amount: 4000, Fields: { previous } })] });
+  await page.goto("about:blank");
+  await page.goto(url + "/#Perioden/" + own.ID + "/" + book);
+  await page.locator("#closing-records").getByRole("row").filter({ hasText: "Übungsübertrag" }).getByRole("button", { name: "Edit", exact: true }).click();
+  await dialog.getByLabel("Amount").fill("41,00");
+  await dialog.getByLabel("Reason for correction").fill("Übungskorrektur");
+  const saveRecord = dialog.locator("#record button:not([type=button])");
+  await saveRecord.click();
+  await dialog.getByText("is linked to the period closing").waitFor();
+  await dialog.getByRole("checkbox", { name: "Unlink from the period closing" }).check();
+  if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/unlink-period.png" });
+  await saveRecord.click();
+  await page.locator("#record").waitFor({ state: "detached" });
+  const freed = (await call("online?event=" + book, {})).entries.find((r) => r.Kind === "opening" && r.Data.Label === "Übungsübertrag");
+  assert.deepEqual([freed.Data.Amount, freed.Data.Fields?.previous, freed.Data.Fields?.unlinkClosing], [4100, undefined, undefined]);
+
   // The sentence with several accounts stays one in German as well.
+  await page.goto("about:blank");
+  await page.goto(url + "/#Perioden/" + after.ID + "/" + to);
+  await page.locator("#closing-records").waitFor();
   await page.evaluate(() => localStorage.setItem("bonfire-language", "de"));
   await page.reload();
   await page.locator("#closing-records").getByRole("row").filter({ hasText: "Anfangsbestand aus dem Vorjahr" })

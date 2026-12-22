@@ -305,36 +305,17 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			return false, problem{403, "Write access is required to approve the price."}
 		}
 	}
-	if o.Kind == "opening" && o.Base > 0 && v.Fields["previous"] == "" {
-		// A carried opening keeps its source, unless the closing in force holds
-		// no balance for it, as when it once took over another workspace's or
-		// that closing was replaced: then nothing can be carried, and it is
-		// corrected by hand, with the reason every correction needs. While its
-		// closing is open, the next one decides, unless the workspace it was
-		// made in has been closed itself: then no other follows.
-		var source, end, account, start string
-		var final bool
-		err := tx.QueryRow(ctx, `SELECT coalesce(j.data->'Fields'->>'previous',''),coalesce(p.ends::text,''),coalesce(j.data->>'Account',''),coalesce(j.data->>'Date',''),coalesce(e.closed,false)
-			FROM entries j LEFT JOIN period_closures p ON p.id::text=j.data->'Fields'->>'previous' LEFT JOIN events e ON e.id=p.source_event WHERE j.event=$1 AND j.id=$2`, d.Event, o.Target).Scan(&source, &end, &account, &start, &final)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if o.Kind == "opening" && o.Base > 0 && v.Fields["previous"] == "" && v.Fields[unlinkClosing] == "" {
+		// As with the prior year, only the edit itself ends the link: it is
+		// carried forward again or unlinked, with the reason every correction needs.
+		var linked bool
+		err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND id=$2 AND data->'Fields'->>'previous'<>'')", d.Event, o.Target).Scan(&linked)
+		// A device's queued correction becomes a conflict, so its outbox moves on.
+		if err != nil || linked && !d.Online {
 			return false, err
 		}
-		if source != "" {
-			p, err := priorBalances(ctx, tx, d.Event, start)
-			if err != nil {
-				return false, err
-			}
-			_, keeps := p.Actuals[account]
-			if p.ID == "" || p.End < end {
-				keeps = !final
-			}
-			if keeps {
-				// A device's queued correction becomes a conflict, so its outbox moves on.
-				if !d.Online {
-					return false, nil
-				}
-				return false, problem{409, "This opening balance belongs to the period closing it was carried forward from. Correct it there and carry the balance forward again."}
-			}
+		if linked {
+			return false, fail("This opening balance is linked to the period closing it was carried forward from. Carry the balance forward again, or unlink it here.")
 		}
 	}
 	if o.Kind == "opening" && v.Fields["previous"] != "" {
@@ -353,16 +334,24 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.ID+":"+v.Account); err != nil {
 			return false, err
 		}
-		// A balance is carried once. A closing holds one balance for each
-		// workspace, so another workspace's carry does not use up this one's;
-		// the general cashbooks share the one of the cashbook they follow.
-		var used, carried bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$3
-			WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger)
-			AND (j.data->'Fields'->>'yearPeriod'=$1 OR j.data->'Fields'->>'previous'=$1 AND j.data->>'Account'=$2 AND (j.event<>$3 OR j.id<>$4))),
-			EXISTS(SELECT FROM entries j JOIN period_closures q ON q.id::text=j.data->'Fields'->>'previous' WHERE j.event=$3 AND j.id=$4 AND q.ends=$5)`, p.ID, v.Account, d.Event, o.Target, p.End).Scan(&used, &carried)
-		if err != nil || used {
+		// A balance is carried once, also out of a closing that was replaced. A
+		// closing holds one for each workspace, so another workspace's carry does
+		// not use up this one's; the general cashbooks share the one of the
+		// cashbook they follow. An opening of that day may hold it already, as
+		// after the carry out of a closed fiscal year.
+		var used, exists, carried bool
+		err = tx.QueryRow(ctx, `WITH day AS (SELECT id::text FROM period_closures WHERE ends=$1)
+			SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$2
+				WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger) AND (j.event<>$2 OR j.id<>$3)
+				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND coalesce(j.data->>'Account','')=$4)),
+			EXISTS(SELECT FROM entries WHERE event=$2 AND id<>$3 AND kind='opening' AND coalesce(data->>'Account','')=$4 AND data->>'Date'=$5),
+			EXISTS(SELECT FROM entries WHERE event=$2 AND id=$3 AND data->'Fields'->>'previous' IN (SELECT id FROM day))`,
+			p.End, d.Event, o.Target, v.Account, v.Date).Scan(&used, &exists, &carried)
+		if err != nil || used || exists && !d.Online {
 			return false, err
+		}
+		if exists {
+			return false, fail("An opening balance already exists. Review the existing entries first.")
 		}
 		// An opening that already names this closing, or one of that day it
 		// replaced, is corrected to its own balance here, which carries

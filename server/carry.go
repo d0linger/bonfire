@@ -116,31 +116,18 @@ func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, er
 	if !date(start) {
 		return priorPeriod{}, fail("Invalid period start date.")
 	}
-	p, err := priorBalances(ctx, tx, event, start)
-	if err != nil {
-		return p, err
-	}
-	if p.ID == "" {
-		return p, fail("No approved closing is available for the previous period.")
-	}
-	if len(p.Actuals) == 0 {
-		return p, fail("The previous closing holds no balance of this workspace. Enter the opening balance by hand.")
-	}
-	return p, nil
-}
-
-// priorBalances finds the latest closing in force before a day, without an ID
-// if there is none, and what it holds for one workspace, by account.
-func priorBalances(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, error) {
 	var p priorPeriod
 	err := tx.QueryRow(ctx, "SELECT id::text,ends::text FROM period_closures WHERE ends<$1 AND reopened_at IS NULL ORDER BY ends DESC,version DESC LIMIT 1", start).Scan(&p.ID, &p.End)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return p, nil
+		return p, fail("No approved closing is available for the previous period.")
 	}
 	if err != nil {
 		return p, err
 	}
 	p.Actuals, err = closureBalances(ctx, tx, p.ID, event)
+	if err == nil && len(p.Actuals) == 0 {
+		err = fail("The previous closing holds no balance of this workspace. Enter the opening balance by hand.")
+	}
 	return p, err
 }
 

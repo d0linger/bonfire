@@ -149,8 +149,9 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 // confirmed carry writes them.
 var yearLink = []string{"yearSource", "yearStamp", "yearPeriod"}
 
-// unlinkYear is the field with which an edit ends that link.
-const unlinkYear = "unlinkYear"
+// unlinkClosing is the field with which an edit ends the link of an opening to
+// the closing it was carried from, of the prior year or of a period.
+const unlinkClosing = "unlinkClosing"
 
 // keptYearSource gives the fields an edited opening balance is saved with. One
 // carried from the prior year stays linked to that closing, whatever its
@@ -165,9 +166,9 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	// The link goes into the entry only, never into the record of the
 	// operation that shares this map.
 	fields := maps.Clone(o.Data.Fields)
-	delete(fields, unlinkYear)
+	delete(fields, unlinkClosing)
 	source := stored.Fields["yearSource"]
-	if source == "" || o.Data.Fields[unlinkYear] != "" || fields["previous"] != "" {
+	if source == "" || o.Data.Fields[unlinkClosing] != "" || fields["previous"] != "" {
 		return fields, nil
 	}
 	lines, err := yearCarryLines(ctx, tx, d.Event, source)

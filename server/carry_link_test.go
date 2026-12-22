@@ -151,9 +151,9 @@ func TestEditedOpeningKeepsItsPriorYear(t *testing.T) {
 	expect("another amount", source+"@3", false)
 
 	// Unlinked, the opening is one entered by hand.
-	edit(11500, map[string]string{unlinkYear: "ja"})
+	edit(11500, map[string]string{unlinkClosing: "ja"})
 	expect("own amount", "@", true)
-	if got := f.value("SELECT coalesce(data->'Fields' ? $3,false)::text FROM entries WHERE event=$1 AND id=$2", target, id, unlinkYear); got != "false" {
+	if got := f.value("SELECT coalesce(data->'Fields' ? $3,false)::text FROM entries WHERE event=$1 AND id=$2", target, id, unlinkClosing); got != "false" {
 		t.Fatal("the entry keeps the request to unlink it")
 	}
 
@@ -245,20 +245,22 @@ func TestPriorBalanceIsTheWorkspacesOwn(t *testing.T) {
 		t.Fatal("the cashbook's balance was carried by two cashbooks")
 	}
 	// Before, an opening could take over another workspace's balance. Such a one
-	// stops the closing, and is corrected by hand with a reason; one whose own
-	// balance the closing holds keeps its source.
+	// stops the closing. By hand it is corrected once the edit unlinks it, with a
+	// reason; an edit without that says so and never drops the link.
 	guest := f.atomic(a.events, "/api/events", event{Name: "Synthetic guest fair", Year: from.ID, Starts: "2844-02-01", Ends: "2844-02-28"}).(event).ID
 	foreign, counted := balanceEntry("opening", "2844-02-01", 7000), balanceEntry("actual", "2844-02-28", 7000)
 	f.mustBook(guest, foreign, counted)
 	f.value(`UPDATE entries SET data=jsonb_set(data,'{Fields}',jsonb_build_object('previous',$3::text)) WHERE event=$1 AND id=$2 RETURNING id`, guest, foreign.Target, closure.(string))
-	corrected := func(workspace, id string, cents int64, note string) error {
+	corrected := func(workspace, id string, cents int64, note, unlink string) error {
 		o := balanceEntry("opening", "2844-02-01", cents)
-		o.Target, o.Base, o.Data.Note = id, 1, note
+		o.Target, o.Base, o.Data.Note, o.Data.Fields = id, 1, note, map[string]string{unlinkClosing: unlink}
 		return f.book(workspace, o)
 	}
 	own := f.value("SELECT id FROM entries WHERE event=$1 AND kind='opening' AND data->'Fields'->>'previous'=$2", first, closure.(string))
-	if err := corrected(first, own, 7000, "Synthetic correction"); err == nil {
-		t.Fatal("an opening dropped the closing that holds its balance")
+	for workspace, id := range map[string]string{first: own, guest: foreign.Target} {
+		if err := corrected(workspace, id, 7000, "Synthetic correction", ""); err == nil || !strings.Contains(err.Error(), "is linked to the period closing") {
+			t.Fatalf("an edit dropped the closing an opening was carried from: %v", err)
+		}
 	}
 	// The next period checks each workspace's opening against its own balance.
 	following := balanceEntry("period", "2844-02-01", 0)
@@ -270,10 +272,10 @@ func TestPriorBalanceIsTheWorkspacesOwn(t *testing.T) {
 	if _, err := manage(ledger, "period-close", following.Target); !errors.As(err, &refused) {
 		t.Fatalf("a period closed over another workspace's balance: %v", err)
 	}
-	if err := corrected(guest, foreign.Target, 0, ""); err == nil {
+	if err := corrected(guest, foreign.Target, 0, "", "ja"); err == nil {
 		t.Fatal("a carried opening was corrected without a reason")
 	}
-	if err := corrected(guest, foreign.Target, 0, "Synthetic correction"); err != nil {
+	if err := corrected(guest, foreign.Target, 0, "Synthetic correction", "ja"); err != nil {
 		t.Fatalf("an opening with another workspace's balance cannot be corrected: %v", err)
 	}
 	// As after every late correction, the balance is counted again.
@@ -415,7 +417,7 @@ func TestEditedOpeningWithAccounts(t *testing.T) {
 	c.stops("one left to review", true)
 	c.expect("unchanged balance", c.edited(safe, 10000), "3")
 	c.stops("both reviewed", false)
-	own := map[string]string{unlinkYear: "ja"}
+	own := map[string]string{unlinkClosing: "ja"}
 	c.expect("own amount", c.saved(bank, 12400, own), "")
 	c.stops("one unlinked", true)
 	c.expect("other one", c.saved(safe, 10000, own), "")
@@ -487,7 +489,7 @@ func TestCombinedOpeningsAreCorrected(t *testing.T) {
 }
 
 func (f *transactionFixture) correctCombined(t *testing.T, year, next string, replaced bool) {
-	from, _, ledger, _ := f.carryLedgers(year, next)
+	from, _, ledger, following := f.carryLedgers(year, next)
 	fair := func(name string) string {
 		return f.atomic(f.app.events, "/api/events", event{Name: name, Year: from.ID, Starts: from.Starts, Ends: from.Ends}).(event).ID
 	}
@@ -548,6 +550,45 @@ func (f *transactionFixture) correctCombined(t *testing.T, year, next string, re
 	again.ID, again.Base, again.Data.Note = uuid(), 2, "Synthetic correction"
 	again.Data.Fields = map[string]string{"previous": closure.(string)}
 	f.mustBook(ledger, again)
+	// The cashbook keeps what it carried once that closing is replaced as well.
+	closing("period-open", "period-close")
+	again = balanceEntry("opening", next+"-01-01", 50000)
+	again.Data.Fields = map[string]string{"previous": closure.(string)}
+	if err := f.book(following, again); err == nil {
+		t.Fatal("the next cashbook carried the same balance out of the closing that replaced it")
+	}
+}
+
+// A cashbook that took its balance over from the closed fiscal year gets no
+// second opening out of a period closing of the same day: neither could be
+// removed again.
+func TestPeriodCarryAfterYearCarry(t *testing.T) {
+	f := newTxFixture(t)
+	from, to, ledger, next := f.carryLedgers("2755", "2756")
+	f.mustBook(ledger, balanceEntry("opening", from.Starts, 50000), balanceEntry("actual", from.Ends, 50000))
+	period := balanceEntry("period", from.Starts, 0)
+	period.Data.To = from.Ends
+	f.mustBook(ledger, period)
+	manage := func(workspace string, body map[string]string) any {
+		t.Helper()
+		f.event = workspace
+		out, err := f.request(t.Context(), f.app.manage, "/api/manage", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	closure := manage(ledger, map[string]string{"Action": "period-close", "Target": period.Target}).(string)
+	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"}); err != nil {
+		t.Fatal(err)
+	}
+	line := manage(next, map[string]string{"Action": "year-carry"}).([]yearCarryLine)[0]
+	manage(next, map[string]string{"Action": "year-carry", "Target": line.Source, "Stamp": line.Stamp})
+	second := balanceEntry("opening", to.Starts, 50000)
+	second.Data.Fields = map[string]string{"previous": closure}
+	if err := f.book(next, second); err == nil || !strings.Contains(err.Error(), "An opening balance already exists") {
+		t.Fatalf("a cashbook got the same balance from the year and from a period: %v", err)
+	}
 }
 
 // Before, an opening could take over the balances of all workspaces together.
@@ -612,21 +653,15 @@ func TestCarryWaitsForCombinedOpening(t *testing.T) {
 	closure = closing("period-close")
 	waits("year, closing replaced", carryYear())
 	waits("period, closing replaced", carryPeriod())
-	// With the closing in force open and none to follow, as the year is closed
-	// instead, the opening is corrected by hand.
 	closing("period-open")
-	combined.Base, combined.Data.Amount, combined.Data.Note = 1, amount(0), "Synthetic correction"
-	combined.ID = uuid()
-	if err := f.book(guest, combined); err == nil {
-		t.Fatal("an opening was corrected by hand while its closing is open")
-	}
 	for _, close := range []struct{ workspace, action string }{{fair, "Abschluss"}, {ledger, "Geschäftsjahr abschließen"}} {
 		if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+close.workspace, request{Action: close.action}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	waits("year closed instead", carryYear())
-	combined.ID = uuid()
+	combined.ID, combined.Base, combined.Data.Amount, combined.Data.Note = uuid(), 1, amount(0), "Synthetic correction"
+	combined.Data.Fields = map[string]string{unlinkClosing: "ja"}
 	f.mustBook(guest, combined)
 	if err := carryYear(); err != nil {
 		t.Fatalf("carry after the correction: %v", err)
@@ -662,7 +697,7 @@ func TestCarriedOpeningOfReplacedClosing(t *testing.T) {
 	refused := func(step string) {
 		t.Helper()
 		byHand.ID = uuid()
-		if err := f.book(fair, byHand); err == nil || !strings.Contains(err.Error(), "belongs to the period closing") {
+		if err := f.book(fair, byHand); err == nil || !strings.Contains(err.Error(), "is linked to the period closing") {
 			t.Fatalf("%s: the carried opening dropped its source: %v", step, err)
 		}
 	}
@@ -675,9 +710,13 @@ func TestCarriedOpeningOfReplacedClosing(t *testing.T) {
 		f.mustBook(fair, o)
 	}
 	manage("period-close")
-	byHand.ID = uuid()
+	refused("replaced")
+	byHand.ID, byHand.Data.Fields = uuid(), map[string]string{unlinkClosing: "ja"}
 	if err := f.book(fair, byHand); err != nil {
-		t.Fatalf("an opening without a balance in the closing in force cannot be corrected: %v", err)
+		t.Fatalf("an opening without a balance in the closing in force cannot be unlinked: %v", err)
+	}
+	if got := f.value("SELECT coalesce(data->'Fields' ?| ARRAY['previous',$3],false)::text FROM entries WHERE event=$1 AND id=$2", fair, carried.Target, unlinkClosing); got != "false" {
+		t.Error("an unlinked opening still names its closing or the choice to unlink it")
 	}
 }
 
