@@ -414,6 +414,27 @@ try {
     await page.locator(".kpi.featured strong").innerText(),
     /228,50/,
   );
+  // Corrected through the page, the carried balance keeps its link to the prior year.
+  const nextLedger = (await call("events?year=" + yearB)).find((e) => e.General);
+  const carriedOpening = async () =>
+    (await call("online?event=" + nextLedger.ID, {})).entries.find((r) => r.Kind === "opening");
+  const beforeEdit = await carriedOpening();
+  assert.equal(beforeEdit.Data.Fields.yearSource, previousLedger.ID);
+  assert.ok(beforeEdit.Data.Fields.yearAccounts);
+  await go("Closing");
+  await page
+    .getByRole("row")
+    .filter({ hasText: beforeEdit.Data.Label })
+    .getByRole("button", { name: "Edit", exact: true })
+    .click();
+  await editor.getByLabel("Reason for correction").fill("Übungskorrektur");
+  await submit("record");
+  await editor.waitFor({ state: "detached" });
+  const afterEdit = await carriedOpening();
+  assert.equal(afterEdit.Revision, beforeEdit.Revision + 1);
+  assert.equal(afterEdit.Data.Amount, 22850);
+  for (const name of ["yearSource", "yearStamp", "yearPeriod", "yearAccounts"])
+    assert.equal(afterEdit.Data.Fields[name], beforeEdit.Data.Fields[name], name);
   await go("Events");
   await page
     .getByText("There are no events in this fiscal year yet.")
