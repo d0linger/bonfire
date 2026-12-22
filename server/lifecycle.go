@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -32,7 +31,7 @@ func authorizeContactWrite(ctx context.Context, tx pgx.Tx, d device, id string) 
 
 // Serialize independent offline creations even when the devices generated different IDs.
 func contactNameAvailable(ctx context.Context, tx pgx.Tx, o op) (bool, error) {
-	if o.Base != 0 || len(strings.TrimSpace(o.Data.Fields["distinct"])) >= 3 {
+	if o.Base != 0 || chars(o.Data.Fields["distinct"]) >= 3 {
 		return true, nil
 	}
 	var name string
@@ -72,7 +71,7 @@ func lifecycle(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error) {
 	if archived {
 		action = "Wiederhergestellt"
 	}
-	if !keepsBooks(d.Role) || o.Data.Fields["lifecycle"] != action || len(strings.TrimSpace(o.Data.Fields["lifecycleReason"])) < 3 {
+	if !keepsBooks(d.Role) || o.Data.Fields["lifecycle"] != action || chars(o.Data.Fields["lifecycleReason"]) < 3 {
 		return false, nil
 	}
 	// Both contacts of a merge under way stay until that merge ends: either

@@ -67,7 +67,7 @@ func (a *app) eventBookings(ctx context.Context, w http.ResponseWriter, r *http.
 		return nil, fail("Select a workspace.")
 	}
 	search := strings.TrimSpace(q.Get("search"))
-	if len(search) > 160 {
+	if chars(search) > 160 {
 		return nil, fail("Use a shorter search.")
 	}
 	page := 0

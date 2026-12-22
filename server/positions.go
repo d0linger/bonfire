@@ -16,7 +16,7 @@ func amountPositions(lines []position) (int64, error) {
 		return 0, fail("Too many line items.")
 	}
 	for _, l := range lines {
-		if l.Description == "" || len(l.Description) > 200 || l.QuantityMilli < 1 || l.QuantityMilli > 10000000 || l.UnitCents < 0 || l.UnitCents > 999999999 {
+		if l.Description == "" || chars(l.Description) > 200 || l.QuantityMilli < 1 || l.QuantityMilli > 10000000 || l.UnitCents < 0 || l.UnitCents > 999999999 {
 			return 0, fail("Invalid invoice line item.")
 		}
 		total += (l.QuantityMilli*l.UnitCents + 500) / 1000

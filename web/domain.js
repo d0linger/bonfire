@@ -673,10 +673,8 @@ export function denominationNeeds(rows) {
     };
   });
 }
-export function today() {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(
-    new Date(),
-  );
+export function today(moment = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(moment);
 }
 
 export function bookingDate(scope, kind, phase, day = today()) {

@@ -9,7 +9,7 @@ import (
 // The partial assessment records a known gap. Only the device can seal its own sequence.
 func incidentAction(ctx context.Context, tx pgx.Tx, d device, action, target, reason string) (any, error) {
 	reason = strings.TrimSpace(reason)
-	if !idPattern.MatchString(target) || target == d.ID || len(reason) < 5 || len(reason) > 1000 {
+	if !idPattern.MatchString(target) || target == d.ID || chars(reason) < 5 || chars(reason) > 1000 {
 		return nil, fail("Select a different device and explain your decision.")
 	}
 	var state, label, previous string

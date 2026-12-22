@@ -545,7 +545,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			return nil, problem{403, "Write access is required to reopen a closing."}
 		}
 		q.Reason = strings.TrimSpace(q.Reason)
-		if !d.Closed || len(q.Reason) < 5 || len(q.Reason) > 1000 {
+		if !d.Closed || chars(q.Reason) < 5 || chars(q.Reason) > 1000 {
 			return nil, fail("Select a closed workspace and enter a reason for reopening it (5–1000 characters).")
 		}
 		var downstream bool

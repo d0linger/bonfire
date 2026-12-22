@@ -47,7 +47,7 @@ func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Reques
 	if capacity < 0 || capacity > 1000 {
 		return nil, fail("Select between 0 and 1000 digital numbers.")
 	}
-	if len(in.Name) < 1 || len(in.Name) > 100 {
+	if in.Name == "" || chars(in.Name) > 100 {
 		return nil, fail("Enter a device name.")
 	}
 	tx, err := a.db.Begin(ctx)

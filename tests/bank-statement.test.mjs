@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bankInflow, clipBytes, csvLines, csvRows, guessMapping, lineMarks, matchLines, readStatement, statementCents, statementDate, statementRows } from "../web/bank-statement.js";
+import { bankInflow, clipText, csvLines, csvRows, guessMapping, lineMarks, matchLines, readStatement, statementCents, statementDate, statementRows } from "../web/bank-statement.js";
 
 test("bank amounts read in the ways banks write them", () => {
   const cases = {
@@ -9,17 +9,24 @@ test("bank amounts read in the ways banks write them", () => {
     "1 234,56": 123456, "EUR 7,00": 700, "0,01": 1, "1.234.567,89": 123456789, "1'234.50": 123450,
   };
   for (const [raw, cents] of Object.entries(cases)) assert.equal(statementCents(raw), cents, raw);
-  for (const raw of ["abc", "1.234.56", "1,2,3", "12,345,6"]) assert.throws(() => statementCents(raw), /Unreadable amount/, raw);
+  for (const raw of ["abc", "1.234.56", "1,2,3", "12,345,6", "-5,00-", "(-5,00)", "+5,00-", "--5,00", "-", "99999999999,00", "9".repeat(400)]) assert.throws(() => statementCents(raw), /Unreadable amount/, raw);
   assert.throws(() => statementCents(" "), /^Error: Missing amount$/);
+  assert.ok(Object.is(statementCents("-0,00"), 0), "a zero has no sign");
 });
 
 test("bank dates read as ISO dates and impossible days are refused", () => {
   assert.equal(statementDate("2026-12-31"), "2026-12-31");
   assert.equal(statementDate("2026-12-31T10:15:00+01:00"), "2026-12-31");
+  assert.equal(statementDate("2026-12-31T10:15:00"), "2026-12-31");
+  assert.equal(statementDate("2026-12-31 23:59"), "2026-12-31");
+  assert.equal(statementDate("2026-12-31+01:00"), "2026-12-31");
+  // A moment counts on the day it was in Vienna.
+  assert.equal(statementDate("2026-12-31T23:30:00Z"), "2027-01-01");
+  assert.equal(statementDate("2026-06-30T22:30:00.123Z"), "2026-07-01");
   assert.equal(statementDate("31.12.2026"), "2026-12-31");
   assert.equal(statementDate("1.2.26"), "2026-02-01");
   assert.equal(statementDate("05/03/2026"), "2026-03-05");
-  for (const raw of ["", "31.02.2026", "2026-13-01", "12/2026"]) assert.throws(() => statementDate(raw), /Unreadable date/, raw);
+  for (const raw of ["", "31.02.2026", "2026-13-01", "12/2026", "2026-12-311", "2026-12-31x"]) assert.throws(() => statementDate(raw), /Unreadable date/, raw);
 });
 
 test("a CSV export reads with its separator, quotes and line breaks", () => {
@@ -170,9 +177,9 @@ test("statement lines become review rows, held back outside the year or once rec
   ]);
   assert.equal(rows[0].bank.legacy, undefined);
   assert.equal(rows[2].raw, "-9.00");
-  // A label stays within 200 bytes, cut at a whole character.
-  assert.equal(new TextEncoder().encode(clipBytes("ü".repeat(150), 200)).length, 200);
-  assert.equal(clipBytes("€€", 4), "€");
+  // A label stays within 200 characters, cut at a whole one.
+  assert.equal(clipText("ü".repeat(250), 200), "ü".repeat(200));
+  assert.equal(clipText("🔥🔥🔥", 2), "🔥🔥");
 });
 
 test("a statement line matches only bookings on its account, or none paid in cash", () => {

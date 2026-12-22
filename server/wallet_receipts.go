@@ -59,7 +59,7 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return nil, fail("Select an event wallet.")
 	}
 	search := strings.TrimSpace(q.Get("search"))
-	if len(search) > 160 {
+	if chars(search) > 160 {
 		return nil, fail("Use a shorter receipt search.")
 	}
 	page := 0
@@ -119,7 +119,7 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	q.Reason = strings.TrimSpace(q.Reason)
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || !key.MatchString(q.Receipt) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
-		q.Amount < 0 || q.Amount > 999999999999 || q.SourceRevision < 1 || q.Revision < 0 || (q.Revision > 0 && len(q.Reason) < 3) || len(q.Reason) > 500 {
+		q.Amount < 0 || q.Amount > 999999999999 || q.SourceRevision < 1 || q.Revision < 0 || (q.Revision > 0 && chars(q.Reason) < 3) || chars(q.Reason) > 500 {
 		return nil, fail("Select a receipt, enter the allocation and give a reason for corrections.")
 	}
 	tx, err := a.db.Begin(ctx)
@@ -276,7 +276,7 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 	// A source may need to be released in several steps after a count correction.
 	// Only reduce a previous posting to a valid, non-negative remaining amount.
 	correct := newLinked <= counted && priorPost > counted-newLinked
-	if correct && (!q.CorrectPosted || len(q.Reason) < 3) {
+	if correct && (!q.CorrectPosted || chars(q.Reason) < 3) {
 		return d, problem{409, "Confirm the correction to the previously posted income and give a reason."}
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO wallet_receipt_revisions(request,digest,event,wallet,source_event,receipt,source_revision,revision,amount,counted_on,actor,reason,handover)
@@ -295,6 +295,7 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 		v.Note = q.Reason
 		v.BalanceOrder = 0
 		v.PostingOrder = 0
+		v.dropPieces()
 		correction := op{ID: walletBatchOperationID(q.Request, target), Target: target, Kind: "income", Base: prior.Revision, Data: v}
 		if err = accept(ctx, tx, &d, correction); err != nil {
 			return d, err

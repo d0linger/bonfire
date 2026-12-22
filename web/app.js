@@ -64,7 +64,7 @@ import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers } from "./exchange.js";
-import { clipBytes, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
+import { clipText, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
@@ -5640,7 +5640,8 @@ function bankColumns() {
         pick("debit", "And: money paid") +
         pick("text", "Purpose") +
         pick("party", "Counterparty") +
-        pick("reference", "Payment reference"),
+        pick("reference", "Payment reference") +
+        pick("currency", "Currency"),
       "Read the statement",
     ) +
     "</details>"
@@ -9947,9 +9948,8 @@ async function submit(f) {
     // The IBAN column found in the header stays: it is part of a line's mark,
     // which must not differ from that of the same file read without naming columns.
     await readBankStatement(importFile, {
-      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])),
+      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference", "currency"].map((k) => [k, column(k)])),
       iban: importView.mapping?.iban ?? -1,
-      currency: importView.mapping?.currency ?? -1,
     });
     if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
   }
@@ -9965,7 +9965,7 @@ async function submit(f) {
     const pending = await importSource(picked[0][0].source);
     for (const [r, booking] of picked)
       pending.push(["source-question", {
-        Label: clipBytes("Matched: line " + r.row + " · " + r.label, 200),
+        Label: clipText("Matched: line " + r.row + " · " + r.label, 200),
         Date: today(),
         Reference: booking,
         Status: "Resolved",
@@ -10056,7 +10056,7 @@ async function submit(f) {
     await queue(
       "source-question",
       {
-        Label: clipBytes("Not imported: " + importPlace(r) + " · " + r.label, 200),
+        Label: clipText("Not imported: " + importPlace(r) + " · " + r.label, 200),
         Date: today(),
         Reference: (importPlace(r) + " · " + importFile.name).slice(0, 500),
         Status: "Resolved",

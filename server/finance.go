@@ -451,11 +451,18 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		// A new settlement is dated on the closing count it settles, so a count
 		// date corrected meanwhile has the settlement reviewed again. A device's
 		// queued settlement becomes a conflict, so its outbox moves on.
-		if o.Base == 0 && v.Date != closingCountDate(entries, v.Wallet, pooled) {
-			if !d.Online {
+		if v.Date != closingCountDate(entries, v.Wallet, pooled) {
+			// A posted settlement keeps the date it has, but takes no other one.
+			var kept bool
+			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND id=$2 AND data->>'Date'=$3)", d.Event, o.Target, v.Date).Scan(&kept); err != nil {
+				return false, err
+			}
+			if !kept && !d.Online {
 				return false, nil
 			}
-			return false, fail("The counts changed. Review the settlement again.")
+			if !kept {
+				return false, fail("The counts changed. Review the settlement again.")
+			}
 		}
 	}
 	if o.Kind == "bill" {
@@ -602,7 +609,7 @@ func validateSettlement(rows []row) error {
 }
 
 func (a *app) copyEvent(ctx context.Context, tx pgx.Tx, d device, name, start, end, year string, kinds []string) (string, error) {
-	if !keepsBooks(d.Role) || len(name) == 0 || len(name) > 160 {
+	if !keepsBooks(d.Role) || name == "" || chars(name) > 160 {
 		return "", fail("A name and write access are required.")
 	}
 	if (start != "" || end != "") && (!date(start) || !date(end) || end < start) {

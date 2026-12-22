@@ -174,8 +174,11 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 		}
 		return result, tx.Commit(ctx)
 	}
-	if !keepsBooks(d.Role) || len(strings.TrimSpace(reason)) < 5 {
+	if !keepsBooks(d.Role) || chars(reason) < 5 {
 		return nil, fail("Write access and a reason are required.")
+	}
+	if chars(reason) > 1000 {
+		return nil, fail("The reason has up to 1000 characters.")
 	}
 	var source string
 	err := tx.QueryRow(ctx, `SELECT p.id::text FROM period_closures p WHERE p.source_event=$1 AND p.period_id=$2 AND p.reopened_at IS NULL`, d.Event, id).Scan(&source)

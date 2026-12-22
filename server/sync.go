@@ -94,6 +94,19 @@ func checkCashAmount(v data) error {
 	return nil
 }
 
+// chars is the length of a text as people count it: characters, not bytes, so
+// an umlaut or a typographic quote takes one place of a limit.
+func chars(s string) int { return utf8.RuneCountInString(strings.TrimSpace(s)) }
+
+// dropPieces removes the notes and coins counted for an amount the server now
+// changes, as they no longer add up to it.
+func (v *data) dropPieces() {
+	v.Pieces = nil
+	if _, ok := v.Fields["countMode"]; ok {
+		v.Fields = maps.Clone(v.Fields)
+		delete(v.Fields, "countMode")
+	}
+}
 func validate(o op, accounts bool) error {
 	if o.Data.FileAvailable {
 		return fail("File availability is set by the server.")
@@ -106,7 +119,7 @@ func validate(o op, accounts bool) error {
 		return fail("The original import note is set by the server.")
 	}
 	if o.Kind == "source-question" && (v.Amount != nil || !slices.Contains([]string{"Open", "Resolved"}, v.Status) ||
-		strings.TrimSpace(v.Reference) == "" || (v.Status == "Resolved" && len(strings.TrimSpace(v.Note)) < 3)) {
+		strings.TrimSpace(v.Reference) == "" || (v.Status == "Resolved" && chars(v.Note) < 3)) {
 		return fail("Identify the source and record a decision when resolving a question.")
 	}
 	if (v.PDF != "" || v.DOCX != "") && o.Kind != "original" {
@@ -202,13 +215,13 @@ func validate(o op, accounts bool) error {
 		return fail("Invalid pledge status.")
 	}
 	if o.Kind == "dispatch" && (!strings.HasPrefix(v.Reference, "original:") || o.Target != "dispatch:"+v.Reference ||
-		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || len(strings.TrimSpace(v.Note)) < 3) {
+		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || chars(v.Note) < 3) {
 		return fail("Select the original document and enter the handover status and evidence.")
 	}
 	if o.Kind == "organization" && o.Target != "organization" {
 		return fail("Invalid organization profile.")
 	}
-	if !key.MatchString(o.Target) || !idPattern.MatchString(o.ID) || o.Seq < 1 || o.Base < 0 || !slices.Contains(kinds, o.Kind) || len(strings.TrimSpace(v.Label)) == 0 || len(v.Label) > 200 || !date(v.Date) {
+	if !key.MatchString(o.Target) || !idPattern.MatchString(o.ID) || o.Seq < 1 || o.Base < 0 || !slices.Contains(kinds, o.Kind) || chars(v.Label) == 0 || chars(v.Label) > 200 || !date(v.Date) {
 		return fail("Invalid transaction type, description, date or ID.")
 	}
 	if slices.Contains(money, o.Kind) && (v.Amount == nil || *v.Amount < 0 || *v.Amount > 999999999999) {
@@ -216,7 +229,7 @@ func validate(o op, accounts bool) error {
 	}
 	// A template's note is the wording it prints, which may be empty, so a new
 	// version of a template is not asked for a reason there.
-	if o.Base > 0 && o.Kind != "template" && len(strings.TrimSpace(v.Note)) < 3 && !((o.Kind == "price" || o.Kind == "contact") && len(strings.TrimSpace(v.Fields["lifecycleReason"])) >= 3) {
+	if o.Base > 0 && o.Kind != "template" && chars(v.Note) < 3 && !((o.Kind == "price" || o.Kind == "contact") && chars(v.Fields["lifecycleReason"]) >= 3) {
 		return failField("Note", "reason_missing", "Give a reason for the change.")
 	}
 	if accounts && slices.Contains(strings.Fields("income expense refund deposit deposit-return reimbursement fee card payout donation payment presale"), o.Kind) && v.Account == "" {
@@ -592,8 +605,21 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	if o.Kind == "payment" {
 		parent := "sponsorship"
 		var limit, paid int64
-		err = tx.QueryRow(ctx, "SELECT (data->>'Amount')::bigint FROM entries WHERE event=$1 AND id=$2 AND kind=$3", d.Event, o.Data.Reference, parent).Scan(&limit)
+		// A withdrawn pledge keeps the payments it has and takes no other.
+		var withdrawn bool
+		err = tx.QueryRow(ctx, `SELECT (data->>'Amount')::bigint,coalesce(data->'Fields'->>'pledge','')='Zurückgezogen' AND NOT EXISTS(
+			SELECT FROM entries p WHERE p.event=$1 AND p.id=$4 AND p.kind='payment' AND p.data->>'Reference'=$2)
+			FROM entries WHERE event=$1 AND id=$2 AND kind=$3`, d.Event, o.Data.Reference, parent, o.Target).Scan(&limit, &withdrawn)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "Konflikt", nil
+		}
 		if err != nil {
+			return "", err
+		}
+		if withdrawn && d.Online {
+			return "", fail("A withdrawn pledge receives no payment.")
+		}
+		if withdrawn {
 			return "Konflikt", nil
 		}
 		err = tx.QueryRow(ctx, "SELECT coalesce(sum((data->>'Amount')::bigint),0)::bigint FROM entries WHERE event=$1 AND kind=$2 AND data->>'Reference'=$3 AND id<>$4", d.Event, o.Kind, o.Data.Reference, o.Target).Scan(&paid)
@@ -679,7 +705,7 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	}
 	// A booking of one's own that could still be deleted is corrected without
 	// a typed reason; the history keeps both versions under a fixed note.
-	if d.Online && o.Base > 0 && len(strings.TrimSpace(o.Data.Note)) < 3 && slices.Contains(journalKinds, o.Kind) {
+	if d.Online && o.Base > 0 && chars(o.Data.Note) < 3 && slices.Contains(journalKinds, o.Kind) {
 		free, err := ownOpenBooking(ctx, tx, *d, o.Target)
 		if err != nil {
 			return err
@@ -688,7 +714,7 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 			o.Data.Note = ownCorrectionNote
 		}
 	}
-	if err = validate(o, false); err != nil {
+	if err = validate(o, d.Online && d.Accounts); err != nil {
 		return err
 	}
 	if d.Online && o.Kind == "original" && (o.Data.PDF != "" || o.Data.DOCX != "") {
@@ -851,7 +877,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return nil, err
 	}
 	if q.Resolve != "" {
-		if !keepsBooks(d.Role) || d.Closed || len(strings.TrimSpace(q.Reason)) < 3 {
+		if !keepsBooks(d.Role) || d.Closed || chars(q.Reason) < 3 {
 			return nil, fail("Write access, an open workspace and a reason are required to resolve this issue.")
 		}
 		var o op
@@ -915,7 +941,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 					return nil, err
 				}
 			}
-			if current > 0 && len(strings.TrimSpace(o.Data.Note)) < 3 {
+			if current > 0 && chars(o.Data.Note) < 3 {
 				// The entry note is shared data; the explanation stays in the
 				// protected decision record written below.
 				o.Data.Note = "Konflikt übernommen"

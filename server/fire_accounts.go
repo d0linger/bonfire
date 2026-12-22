@@ -120,7 +120,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 	switch q.Action {
 	case "create", "edit":
 		name := strings.TrimSpace(q.Name)
-		if name == "" || len(name) > 160 {
+		if name == "" || chars(name) > 160 {
 			return nil, fail("Enter an account name.")
 		}
 		if q.Action == "create" {
@@ -149,7 +149,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		// One step for a new account: it is created, kept in the general cashbook
 		// of the chosen fiscal year and, if given, takes its opening balance there.
 		name := strings.TrimSpace(q.Name)
-		if name == "" || len(name) > 160 {
+		if name == "" || chars(name) > 160 {
 			return nil, fail("Enter an account name.")
 		}
 		if !idPattern.MatchString(q.Year) {

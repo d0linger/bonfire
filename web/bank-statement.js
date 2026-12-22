@@ -6,7 +6,7 @@
 //   - A CSV export reads with the columns the user names, as banks differ.
 // A line's amount is in cents, positive for money received and negative for
 // money paid; its date is the booking date as YYYY-MM-DD.
-import { outgoing } from "./domain.js";
+import { outgoing, today } from "./domain.js";
 
 // The bookings that move money and can stand on a bank statement: not claims,
 // openings, counted balances, prices or expenses paid privately.
@@ -47,6 +47,8 @@ export function camtDocument(text) {
 
 /** The most lines one statement may bring. */
 export const statementLimit = 2000;
+// The largest amount the cashbook takes.
+const maximumCents = 999999999999;
 
 /**
  * An amount as banks write it: "1.234,56", "-1234.56", "1 234,56 €", "(12,00)".
@@ -59,21 +61,28 @@ export function statementCents(raw) {
   if (!String(raw).trim()) throw Error("Missing amount");
   let text = String(raw).replace(/[\s\u00a0'€]|EUR/g, "");
   let sign = 1;
+  // One sign, before or after the number, or brackets: "(-5)" or "-5-" could
+  // mean either direction.
   if (/^\(.*\)$/.test(text)) [text, sign] = [text.slice(1, -1), -1];
-  if (/^[+-]/.test(text)) [text, sign] = [text.slice(1), text[0] === "-" ? -sign : sign];
-  if (/-$/.test(text)) [text, sign] = [text.slice(0, -1), -sign];
+  else if (/^[+-]/.test(text)) [text, sign] = [text.slice(1), text[0] === "-" ? -1 : 1];
+  else if (/-$/.test(text)) [text, sign] = [text.slice(0, -1), -1];
   const m = /^(\d{1,3}(?:([.,])\d{3})*|\d+)(?:([.,])(\d{1,2}))?$/.exec(text);
   if (!m || (m[2] && m[3] && m[2] === m[3])) throw Error("Unreadable amount: " + raw);
-  return sign * (Number(m[1].replace(/[.,]/g, "")) * 100 + Number((m[4] || "").padEnd(2, "0")));
+  const cents = Number(m[1].replace(/[.,]/g, "")) * 100 + Number((m[4] || "").padEnd(2, "0"));
+  if (cents > maximumCents) throw Error("Unreadable amount: " + raw);
+  return cents && sign * cents;
 }
 
 /**
  * A date as banks write it: 2026-12-31, 31.12.2026, 31.12.26 or 31/12/2026.
+ * A moment given with its time zone counts on the day it was in Vienna.
  * @param {string} raw @returns {string} YYYY-MM-DD
  */
 export function statementDate(raw) {
   const text = String(raw).trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+  const moment = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}([.,]\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(text) ? new Date(text) : null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(Z|[+-]\d{2}:?\d{2}|[T ]\d{2}:\d{2}.*)?$/.exec(
+    moment && !Number.isNaN(moment.getTime()) ? today(moment) : text);
   const local = /^(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})$/.exec(text);
   const parts = iso
     ? [iso[1], iso[2], iso[3]]
@@ -188,6 +197,8 @@ export function camtLines(doc) {
     }),
   );
   if (accounts.size > 1) throw Error("The file holds statements of several accounts. Export one account per file.");
+  // Banks write this word where they have no reference.
+  const given = (/** @type {string} */ ref) => ref.replace(/^NOTPROVIDED$/i, "");
   const entries = all(doc, "Ntry");
   if (entries.length > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
   return entries
@@ -197,8 +208,10 @@ export function camtLines(doc) {
       return !status || /^BOOK/.test(status);
     })
     .map(({ e, i }) => {
-      const credit = one(e, "CdtDbtInd") === "CRDT";
-      const amount = all(e, "Amt").find((a) => a.parentElement === e) || all(e, "Amt")[0];
+      // The entry's own amount and direction, not those of one transaction in it.
+      const direction = (child(e, "CdtDbtInd")?.textContent || "").trim(), credit = direction === "CRDT";
+      if (!credit && direction !== "DBIT") throw Error("Entry " + (i + 1) + " does not say whether money came in or went out.");
+      const amount = child(e, "Amt");
       const currency = amount?.getAttribute("Ccy");
       if (currency && currency !== "EUR") throw Error("Only statements in EUR can be read; entry " + (i + 1) + " is in " + currency + ".");
       const cents = statementCents((amount?.textContent || "").trim());
@@ -209,10 +222,10 @@ export function camtLines(doc) {
         date: statementDate(one(e, "BookgDt", "Dt") || one(e, "BookgDt", "DtTm") || one(e, "ValDt", "Dt")),
         cents: credit ? Math.abs(cents) : -Math.abs(cents),
         text: [...all(e, "Ustrd").map((u) => (u.textContent || "").trim()), one(e, "AddtlNtryInf")].filter(Boolean).join(" ").slice(0, 300),
-        reference: one(e, "CdtrRefInf", "Ref") || one(e, "EndToEndId").replace(/^NOTPROVIDED$/, ""),
+        reference: one(e, "CdtrRefInf", "Ref") || given(one(e, "EndToEndId")),
         party: party ? one(party, "Nm") : "",
         iban: one(all(e, counter[1])[0], "IBAN").toUpperCase(),
-        bankRef: one(e, "AcctSvcrRef"),
+        bankRef: given(one(e, "AcctSvcrRef")),
       };
     });
 }
@@ -327,18 +340,10 @@ export function readStatement(bytes, name, mapping = null) {
 }
 
 /**
- * Text cut to at most the given bytes in UTF-8, at a whole character.
- * @param {string} text @param {number} bytes @returns {string}
+ * Text cut to at most the given number of characters, as the server counts them.
+ * @param {string} text @param {number} most @returns {string}
  */
-export function clipBytes(text, bytes) {
-  const encoder = new TextEncoder();
-  let out = "";
-  for (const ch of text) {
-    if (encoder.encode(out + ch).length > bytes) break;
-    out += ch;
-  }
-  return out;
-}
+export const clipText = (text, most) => [...text].slice(0, most).join("");
 
 /**
  * Each line's mark across statements: the bank's own reference, or else its
@@ -396,7 +401,7 @@ export function statementRows(lines, marks, source, { from, to, recorded, legacy
     return {
       source,
       row: line.n,
-      label: clipBytes(said || "Bank statement line " + line.n, 200),
+      label: clipText(said || "Bank statement line " + line.n, 200),
       date: line.date,
       kind: line.cents > 0 ? "income" : "expense",
       amount: Math.abs(line.cents),
