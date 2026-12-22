@@ -138,6 +138,19 @@ func TestNewYearKeepsTheCashbook(t *testing.T) {
 		t.Fatalf("audited account carry: %s", got)
 	}
 
+	// An opening keeps its source with its amount, until it is unlinked or another one is recorded.
+	source := func() string {
+		return f.value("SELECT coalesce(opening_source_year::text,'') FROM fire_year_counts WHERE year=$1 AND account=$2", second.ID, till)
+	}
+	count(second, till, 3, map[string]any{"Opening": 4200, "Actual": 4300})
+	if got := source(); got != first.ID {
+		t.Fatalf("source of an unchanged opening: %q", got)
+	}
+	count(second, till, 4, map[string]any{"Opening": 4200, "Actual": 4300, "Unlink": true})
+	if got := source(); got != "" {
+		t.Fatalf("source of an unlinked opening: %q", got)
+	}
+
 	// Account assignment is kept as well, also when a Basic caller creates the year.
 	call(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": true})
 	raw, err := json.Marshal(fiscalYear{Name: "Kept cashbook 2873", Starts: "2873-01-01", Ends: "2873-06-30"})

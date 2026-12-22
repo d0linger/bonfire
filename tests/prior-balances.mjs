@@ -82,6 +82,7 @@ try {
   await issue.getByRole("button", { name: "Review accounts" }).click();
   const row = (name) => dialog.getByRole("row").filter({ hasText: name });
   assert.match(await row("Übungsbank").innerText(), /100,00[^]*Prior-year closing balance: [^]*125,00/);
+  if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/stale.png" });
   await button("Take over prior-year balances").click();
   const take = page.locator("#prior-balances");
   await take.waitFor();
@@ -118,6 +119,8 @@ try {
   assert.equal(await carryIssue(), false);
 
   // Another amount stops the closing until the opening balance is unlinked from the prior year.
+  const stored = async () => (await call("online?event=" + next, {})).entries.find((r) => r.Kind === "opening");
+  const save = page.locator("#record button:not([type=button]):not([data-next])");
   const edit = async (unlink) => {
     await page.locator("#closing-records").getByRole("row").filter({ hasText: "Prior-year opening balance" })
       .getByRole("button", { name: "Edit", exact: true }).click();
@@ -125,10 +128,22 @@ try {
     await dialog.getByLabel("Reason for correction").fill("Übungskorrektur");
     if (unlink) {
       await dialog.getByText("The prior-year closing now shows").waitFor();
-      await dialog.getByRole("checkbox", { name: "Unlink from the prior-year closing" }).check();
+      const unlinked = dialog.getByRole("checkbox", { name: "Unlink from the prior-year closing" });
+      await unlinked.check();
+      // Another person saves the entry first: comparing both names the choice and leaves it to be made again.
+      const { ID, Revision, Data } = await stored();
+      await call("online?event=" + next, { Ops: [{ ID: randomUUID(), Target: ID, Kind: "opening", Base: Revision,
+        Data: { Label: Data.Label, Date: Data.Date, Amount: Data.Amount, Note: "Übungskorrektur" } }] });
+      await save.click();
+      await button("Compare current entry").click();
+      await dialog.getByText("Current: Off · Your draft: On").waitFor();
+      assert.ok((await dialog.locator(".entry-status dt").allInnerTexts()).includes("Unlink from the prior-year closing"));
+      assert.equal(await unlinked.isChecked(), false);
+      await unlinked.check();
+      await dialog.getByLabel("Reason for correction").fill("Übungskorrektur");
       if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/unlink.png" });
     }
-    await page.locator("#record button:not([type=button]):not([data-next])").click();
+    await save.click();
     await page.locator("#record").waitFor({ state: "detached" });
   };
   await edit(false);
@@ -136,9 +151,23 @@ try {
   await checks.getByText("do not add up to the prior-year closing").waitFor();
   await edit(true);
   assert.equal(await carryIssue(), false);
-  const opening = (await call("online?event=" + next, {})).entries.find((r) => r.Kind === "opening");
+  const opening = await stored();
   assert.equal(opening.Data.Amount, 17000);
   for (const name of ["yearSource", "yearStamp", "yearPeriod", "unlinkYear"]) assert.ok(!opening.Data.Fields?.[name], name);
+
+  // An account keeps its opening balance the same way.
+  await call("manage", { Action: "year-reopen", Reason: "Übungsnachtrag" }, 200, { "X-Bonfire-Event": ledger });
+  await page.reload();
+  await issue.getByRole("button", { name: "Review accounts" }).click();
+  await row("Übungsbank").getByRole("button", { name: "Record balances" }).click();
+  const kind = dialog.getByLabel("Opening balance", { exact: true });
+  assert.equal(await kind.inputValue(), "count");
+  await kind.selectOption({ label: "Manual, unlinked from the prior-year closing" });
+  if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/unlink-account.png" });
+  await button("Save balances").click();
+  await page.locator("#fire-count").waitFor({ state: "detached" });
+  now = await balances(after);
+  assert.deepEqual(Object.values(accounts).map((id) => [now.get(id).Opening, now.get(id).OpeningStale]), [[12500, false], [2000, true], [3000, true]]);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

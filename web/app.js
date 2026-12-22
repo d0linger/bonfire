@@ -4919,7 +4919,7 @@ async function suggestOpeningTotal(fields) {
 }
 // A carried opening stays linked to the prior-year closing until the form ends
 // that link. Where the carried openings no longer add up to that closing, or it
-// was replaced, the form names what it shows now; the only opening takes that
+// was replaced, the form names what it shows now; a single opening takes that
 // total over on request.
 async function carriedOpening(record, data) {
   const source = data.Fields?.yearSource, amount = record.elements.amount;
@@ -4929,19 +4929,18 @@ async function carriedOpening(record, data) {
     '<div><label><input type="checkbox" name="field_unlinkYear" value="ja"> Unlink from the prior-year closing</label><small class="hint">The opening balance then no longer has to match it.</small></div>',
   );
   if (offlineEnabled) return;
-  let closing;
+  let lines;
   try {
-    closing = await api("manage", { Action: "year-carry" });
+    lines = await api("manage", { Action: "year-carry", Target: source });
   } catch {
     return;
   }
-  const lines = closing.filter((l) => l.Source === source);
   const carried = rows().filter((r) => r.Kind === "opening" && r.Data.Fields?.yearSource === source);
   const sum = (list) => list.reduce((n, v) => n + v, 0);
   const total = sum(lines.map((l) => l.Amount)), matches = total === sum(carried.map((r) => r.Data.Amount));
-  // A fiscal year added in between has a closing this opening was not carried from.
-  if (!record.isConnected || (closing.length && !lines.length) || (matches && lines[0]?.Stamp === data.Fields.yearStamp)) return;
-  const alone = carried.length === 1;
+  if (!record.isConnected || (matches && lines[0]?.Stamp === data.Fields.yearStamp)) return;
+  // Beside other openings of that day this one holds only a part of it.
+  const alone = rows().filter((r) => r.Kind === "opening" && r.Data.Date === data.Date).length === 1;
   const now = alone ? eur(total) : lines.map((l) => verbatim(l.Label) + " " + eur(l.Amount)).join(" · ");
   amount.insertAdjacentHTML(
     "afterend",
@@ -8537,6 +8536,19 @@ async function openBalances(trigger) {
   // Eight columns of figures need more room than a form.
   entryDialog.classList.add("wide-dialog");
 }
+// What the form of one account's balances asks the server for.
+function countRequest(f, { Action, Opening, Actual }) {
+  const carry = Action === "carry";
+  return {
+    Year: selectedYear,
+    ID: f.dataset.master,
+    Action: carry ? Action : "count",
+    Unlink: Action === "unlink",
+    Revision: Number(f.dataset.revision),
+    Opening: carry ? Number(f.dataset.prior) : Opening ? cents(Opening) : null,
+    Actual: Actual ? cents(Actual) : null,
+  };
+}
 function openBalanceForm(b) {
   const [title, build] = b.dataset.act === "recordAllBalances"
     ? ["Record all balances", allBalancesForm]
@@ -9369,16 +9381,7 @@ async function submit(f) {
       body.Action = "link";
       body.ID = f.dataset.master;
     }
-    if (id === "fire-count") {
-      Object.assign(body, {
-        Year: selectedYear,
-        ID: f.dataset.master,
-        Action: vals.Action,
-        Revision: Number(f.dataset.revision),
-        Opening: vals.Action === "carry" ? Number(f.dataset.prior) : vals.Opening ? cents(vals.Opening) : null,
-        Actual: vals.Actual ? cents(vals.Actual) : null,
-      });
-    }
+    if (id === "fire-count") Object.assign(body, countRequest(f, vals));
     await api("fire-accounts", body);
     // The reconciliation stays open with the new figures.
     if (id === "fire-count") {
@@ -11077,6 +11080,7 @@ document.addEventListener("click", (e) => {
           ...(v.PriorActual != null
             ? [["carry", "Carry forward prior balance · " + eur(v.PriorActual)]]
             : []),
+          ...(v.OpeningStale ? [["unlink", "Manual, unlinked from the prior-year closing"]] : []),
         ]) +
           field("Opening", "Opening balance in EUR", "text", false, val(v.Opening)) +
           field(

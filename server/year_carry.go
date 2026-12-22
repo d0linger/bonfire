@@ -14,7 +14,8 @@ type yearCarryLine struct {
 }
 
 // yearCarryLines gives the balances the preceding fiscal year's closings hold
-// for a workspace, or those of the one source it names, whatever its year.
+// for a workspace, or those of the one source that openings of it are linked to,
+// whatever its year.
 // Both closure types contain frozen entry snapshots. A fiscal closure can
 // include several workspaces, so retain only the source workspace's counts.
 func yearCarryLines(ctx context.Context, tx pgx.Tx, target, source string) ([]yearCarryLine, error) {
@@ -39,7 +40,7 @@ func yearCarryLines(ctx context.Context, tx pgx.Tx, target, source string) ([]ye
 			SELECT FROM devices WHERE id=(j->>'Device')::uuid AND event=e.id))
 	) a
 	LEFT JOIN entries ac ON ac.event=e.id AND ac.id=a.account AND ac.kind IN ('wallet','account')
-	WHERE $2='' OR e.id::text=$2
+	WHERE $2='' OR e.id::text=$2 AND EXISTS(SELECT FROM entries WHERE event=$1 AND kind='opening' AND data->'Fields'->>'yearSource'=$2)
 	GROUP BY e.id,e.name,e.ends,y.name,c.version,p.id,a.account,ac.data->>'Label' ORDER BY e.name,e.id,a.account`, target, source)
 	if err != nil {
 		return nil, err
@@ -51,12 +52,14 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 	if !d.Online || !keepsBooks(d.Role) || d.Closed {
 		return nil, problem{403, "Write access and an open workspace are required to carry data forward."}
 	}
+	// Without a closing to carry from it lists what can be carried or, for the
+	// form of an opening linked to a source, what that one holds now.
+	if stamp == "" {
+		return yearCarryLines(ctx, tx, d.Event, source)
+	}
 	lines, err := yearCarryLines(ctx, tx, d.Event, "")
 	if err != nil {
 		return nil, err
-	}
-	if source == "" {
-		return lines, nil
 	}
 	if !d.Accounts && len(accounts) > 0 {
 		return nil, fail("The account assignment has changed. Reopen the workspace.")

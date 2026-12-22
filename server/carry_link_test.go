@@ -430,6 +430,12 @@ func TestCarriedOpeningAcrossAddedYear(t *testing.T) {
 	c.carry(nil)
 	c.atomic(c.app.years, "/api/years", fiscalYear{Name: "Carry link 2882", Starts: "2882-01-01", Ends: "2882-12-31"})
 	c.expect("closing unchanged", c.edited("", 15000), "1")
+	// The opening's form compares with the source, not with the added year.
+	for source, want := range map[string]int{"": 0, c.source: 2, c.target: 0} {
+		if lines := c.manage(c.target, map[string]any{"Action": "year-carry", "Target": source}).([]yearCarryLine); len(lines) != want {
+			t.Fatalf("closing of source %q: %+v", source, lines)
+		}
+	}
 	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
 	c.expect("prior year open", c.edited("", 15100), "1")
 	c.stops("prior year open", true)

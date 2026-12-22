@@ -32,15 +32,18 @@ export function correctionDifferences(form, original, proposed) {
     const input = form.elements.namedItem(name);
     if (!input?.labels?.length) continue;
     // Captions and options are read as written, not as translated on the page.
-    const caption = sourceText(input.labels[0].firstChild).trim() || name;
+    // A checkbox stands before its caption, a field after it.
+    const ticked = input.type === "checkbox", label = input.labels[0];
+    const caption = sourceText(ticked ? label.lastChild : label.firstChild).trim() || name;
     // What the person typed is shown as written. A list entry keeps the marking it has in its list.
     const display = v => {
+      if (ticked) return v ? "On" : "Off";
       if (!input.options) return v ? verbatim(String(v)) : "—";
       const option = [...input.options].find(o => o.value === v);
       const text = sourceText(option, true).trim();
       return !text ? "—" : option.getAttribute("translate") === "no" ? verbatim(unframed(text)) : text;
     };
-    changes.push({ caption, saved: display(input.value), proposed: display(value) });
+    changes.push({ caption, saved: display(ticked ? input.checked : input.value), proposed: display(value) });
   }
   return changes;
 }

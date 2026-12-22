@@ -230,6 +230,7 @@
   "Select at least one account.": "Mindestens ein Konto auswählen.",
   "The carried opening balances match the new prior-year closing. Saving with a reason confirms this one.": "Die übernommenen Anfangsbestände stimmen mit dem neuen Vorjahresabschluss überein. Speichern mit Grund bestätigt diesen.",
   "Unlink from the prior-year closing": "Vom Vorjahresabschluss lösen",
+  "Manual, unlinked from the prior-year closing": "Manuell, vom Vorjahresabschluss gelöst",
   "The opening balance then no longer has to match it.": "Der Anfangsbestand muss dann nicht mehr mit ihm übereinstimmen.",
   "The carried opening balances do not add up to the prior-year closing. Correct them, or unlink them from it when editing.": "Die übernommenen Anfangsbestände ergeben zusammen nicht den Vorjahresabschluss. Die Beträge korrigieren oder beim Bearbeiten vom Vorjahresabschluss lösen.",
   "The letter typeface could not be loaded.": "Die Schrift der Briefe konnte nicht geladen werden.",
