@@ -8570,7 +8570,7 @@ async function takePriorBalances(f, vals) {
   const chosen = balanceItems.filter((b) => vals["take:" + b.ID]);
   if (!chosen.length) throw Error("Select at least one account.");
   for (const b of chosen) {
-    await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "carry", Revision: b.Revision, Opening: b.PriorActual, Actual: b.Actual ?? null });
+    await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "carry", Revision: b.Revision, Opening: b.PriorActual });
     // Taken over: a retry after a later account failed skips this one.
     f.elements["take:" + b.ID].checked = false;
   }

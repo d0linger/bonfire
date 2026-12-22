@@ -323,7 +323,11 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 				return false, err
 			}
 			if _, holds := p.Actuals[account]; holds || p.ID == "" || p.End < end {
-				return false, nil
+				// A device's queued correction becomes a conflict, so its outbox moves on.
+				if !d.Online {
+					return false, nil
+				}
+				return false, problem{409, "This opening balance belongs to the period closing it was carried forward from. Correct it there and carry the balance forward again."}
 			}
 		}
 	}

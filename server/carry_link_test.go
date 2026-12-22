@@ -606,8 +606,8 @@ func TestCarriedOpeningOfReplacedClosing(t *testing.T) {
 	refused := func(step string) {
 		t.Helper()
 		byHand.ID = uuid()
-		if err := f.book(fair, byHand); err == nil {
-			t.Fatalf("%s: the carried opening dropped its source", step)
+		if err := f.book(fair, byHand); err == nil || !strings.Contains(err.Error(), "belongs to the period closing") {
+			t.Fatalf("%s: the carried opening dropped its source: %v", step, err)
 		}
 	}
 	refused("closed")
