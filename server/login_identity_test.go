@@ -41,6 +41,15 @@ func TestLoginSourceHonoursOnlyTrustedProxies(t *testing.T) {
 		{"172.18.0.1:5000", nil, "172.18.0.1"},
 		{"192.0.2.44:5000", []string{"198.51.100.7"}, "192.0.2.44"},
 		{"[::ffff:172.18.0.1]:5000", []string{"198.51.100.7"}, "198.51.100.7"},
+		// One IPv6 client holds a whole /64 and is counted as one source.
+		{"172.18.0.1:5000", []string{"2001:db8:1:2::1"}, "2001:db8:1:2::/64"},
+		{"172.18.0.1:5000", []string{"2001:db8:1:2:ffff::9"}, "2001:db8:1:2::/64"},
+		{"172.18.0.1:5000", []string{"2001:db8:1:3::1"}, "2001:db8:1:3::/64"},
+		{"[2001:db8:1:2::1]:5000", nil, "2001:db8:1:2::/64"},
+		{"[fe80::1%eth0]:5000", nil, "fe80::/64"},
+		// IPv4 written as IPv6 stays the one address it is.
+		{"[::ffff:192.0.2.44]:5000", nil, "192.0.2.44"},
+		{"172.18.0.1:5000", []string{"::ffff:198.51.100.7"}, "198.51.100.7"},
 	} {
 		if got := loginSource(request(tc.peer, tc.forwarded...)); got != tc.want {
 			t.Errorf("peer %s with %q: got %s, want %s", tc.peer, tc.forwarded, got, tc.want)

@@ -58,6 +58,7 @@ Die Standardinstallation nutzt die Onlineerfassung. Der frühere Abnahmebericht 
 | `tests/years.mjs` | Freie Jahresgrenzen, ein allgemeines Kassenbuch bei Anlage, Jahreszuordnung, Rollen, geschützte Buchungsdaten und bestehende Arbeitsbereiche |
 | `tests/online-api.mjs` | Serverseitig bestätigte parallele Buchungen, Wiederholung, Konflikt mit vollständigem Rollback, Belegnummer, Audit und Abschluss |
 | `tests/year-workplace.mjs` | Mobile Jahresauswahl, Veranstaltungsanlage, direkte Buchung, Verbindungsabbruch, verlorene Bestätigung und Neuladen |
+| `tests/prior-balances.mjs` | Anfangsbestände je Konto beim Jahreswechsel: behaltene und übernommene Stände, Vorjahreskorrektur, Übernahme auf Wunsch, neuer Gesamtbetrag und das Lösen vom Vorjahres- oder Periodenabschluss |
 
 Der Online-Prüflauf hat außerdem eine verschlüsselte Sicherung in einer isolierten Datenbank wiederhergestellt und die Geschäftsjahre, Arbeitsbereichszuordnungen und Originaldateien verglichen. Der mobile Browsertest lief mit einem 390 Pixel breiten Chromium-Viewport. Ein Test auf den tatsächlichen Handys der Kassiere steht aus.
 

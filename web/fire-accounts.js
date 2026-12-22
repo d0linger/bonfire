@@ -71,6 +71,18 @@ export const accountName = (b) =>
       parts[b.Part] +
       "</span>"
     : own(b.Name);
+// An opening balance that differs from the prior year's confirmed closing balance, or was carried
+// from one that has changed since, names that balance. It is replaced only on request.
+export const priorBalances = (items) =>
+  items.filter((b) => b.Shared && hasValue(b.PriorActual) && (b.OpeningStale || b.Opening !== b.PriorActual));
+const priorNote = (b) => {
+  const text = priorBalances([b]).length
+    ? "Prior-year closing balance: " + eur(b.PriorActual)
+    : b.OpeningStale
+      ? "No confirmed prior-year closing balance at the moment."
+      : "";
+  return text ? '<small class="hint">' + esc(text) + "</small>" : "";
+};
 // Documented accounts belong to a general cashbook kept in total mode and get their own table:
 // the main table's total would count their money a second time next to the cashbook total. A year
 // with several general cashbooks shows one table for each group the server compares together:
@@ -95,7 +107,29 @@ export function balanceTable(items, closed) {
             : "") + documentedTable(documented, ledgers, closed)
         );
       })
-      .join("")
+      .join("") +
+    (closed || !priorBalances(items).length
+      ? ""
+      : '<div class="actions"><button type="button" data-act="takePriorBalances">Take over prior-year balances</button></div>')
+  );
+}
+// Which opening balances the prior year's closing balances replace. One entered by hand is left
+// out unless it is ticked.
+export function priorBalancesForm(items) {
+  return (
+    '<form id="prior-balances"><p>The selected accounts take their confirmed prior-year closing balance as their opening balance. One entered by hand stays as it is unless you select it.</p>' +
+    '<div class="list"><table><thead><tr>' +
+    ["Account", "Opening", "Prior-year closing balance"].map((t) => "<th>" + t + "</th>").join("") +
+    "</tr></thead><tbody>" +
+    priorBalances(items)
+      .map(
+        (b) =>
+          '<tr><th scope="row"><label><input type="checkbox" name="take:' + esc(b.ID) + '" value="1"' +
+          (b.OpeningStale || !hasValue(b.Opening) ? " checked" : "") +
+          ">" + own(b.Name) + "</label></th><td>" + eur(b.Opening) + "</td><td>" + eur(b.PriorActual) + "</td></tr>",
+      )
+      .join("") +
+    '</tbody></table></div><div class="actions"><button>Take over selected balances</button><button type="button" class="secondary" data-act="yearBalances">Back to account reconciliation</button></div></form>'
   );
 }
 function reconciliationTable(items, closed) {
@@ -132,7 +166,7 @@ function reconciliationTable(items, closed) {
               ? b.Actual - b.Soll
               : null,
           ]
-            .map((n) => "<td>" + eur(n) + "</td>")
+            .map((n, i) => "<td>" + eur(n) + (i ? "" : priorNote(b)) + "</td>")
             .join("") +
           '<td><div class="entry-actions"><button data-balance-lines="' +
           esc(b.ID) +
@@ -244,7 +278,11 @@ function documentedTable(items, ledgers, closed) {
           '<tr><th scope="row">' +
           own(b.Name) +
           "</th>" +
-          cells([b.Opening, b.Actual, minus(b.Actual, b.Opening)]) +
+          "<td>" +
+          eur(b.Opening) +
+          priorNote(b) +
+          "</td>" +
+          cells([b.Actual, minus(b.Actual, b.Opening)]) +
           "<td>" +
           actions(b) +
           "</td></tr>",

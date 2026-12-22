@@ -1,4 +1,4 @@
-import { assignedAmount, assignedSummary, counted, pooledRevenue, eur, summary } from "./domain.js";
+import { assignedAmount, assignedSummary, counted, movesCash, pooledRevenue, eur, summary } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { described, esc } from "./workplace.js";
 
@@ -42,10 +42,12 @@ export function festivalStatement(rows) {
   const claims = new Map(by("sponsorship").map((r) => [r.ID, r]));
   const ordinary = (r) =>
     claims.get(r.Data.Reference)?.Data.Fields?.claimType === "invoice";
+  // The combined count covers retired wallets as well.
+  const walletIDs = (together ? by("wallet") : wallets).map((w) => w.ID);
   const countedRows = rows.filter(
     (r) =>
       ["count", "supply", "skim", "cashback", "transfer"].includes(r.Kind) ||
-      (r.Data.Method === "Bar" && !settlement(r)),
+      (!settlement(r) && (r.Data.Method === "Bar" || movesCash(r, walletIDs))),
   );
   const result = [
     {

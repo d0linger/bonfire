@@ -13,7 +13,9 @@ import (
 const pooledSettlement = "settlement-total"
 
 // A return hands over the previously counted closing balance. Only movements
-// before that count adjust the cash takings.
+// before that count adjust the cash takings. A booking moves a wallet's cash
+// when it names the wallet, or has it as its account; a reimbursement or a fee
+// carries no payment method. Without either, only cash counts, for all wallets.
 func cashAdjustment(r row, includes func(string) bool, pooled bool) int64 {
 	v := r.Data
 	if v.Amount == nil || v.Method != "" && v.Method != "Bar" {
@@ -22,7 +24,7 @@ func cashAdjustment(r row, includes func(string) bool, pooled bool) int64 {
 	n := *v.Amount
 	var adjustment int64
 	switch r.Kind {
-	case "supply", "skim", "transfer", "cashback":
+	case "supply", "skim", "transfer", "cashback", "payout":
 		from, to := v.Account, v.To
 		if r.Kind == "supply" {
 			to = v.Wallet
@@ -37,14 +39,14 @@ func cashAdjustment(r row, includes func(string) bool, pooled bool) int64 {
 		}
 	default:
 		assigned := includes(v.Wallet)
-		if v.Wallet == "" && v.Method == "Bar" {
-			assigned = includes(v.Account) || (pooled && v.Account == "")
+		if v.Wallet == "" {
+			assigned = includes(v.Account) || (pooled && v.Account == "" && v.Method == "Bar")
 		}
 		if !assigned {
 			return 0
 		}
 		switch r.Kind {
-		case "expense", "refund", "deposit-return":
+		case "expense", "refund", "deposit-return", "reimbursement", "fee":
 			return n
 		case "income", "donation", "payment", "presale", "deposit":
 			return -n
@@ -303,14 +305,25 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			return false, problem{403, "Write access is required to approve the price."}
 		}
 	}
-	if o.Kind == "opening" && o.Base > 0 && v.Fields["previous"] == "" {
-		var hasSource bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id=$2 AND coalesce(data->'Fields'->>'previous','')<>'')", d.Event, o.Target).Scan(&hasSource); err != nil || hasSource {
+	if o.Kind == "opening" && o.Base > 0 && v.Fields["previous"] == "" && v.Fields[unlinkClosing] == "" {
+		// As with the prior year, only the edit itself ends the link: it is
+		// carried forward again or unlinked, with the reason every correction needs.
+		var linked bool
+		err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND id=$2 AND data->'Fields'->>'previous'<>'')", d.Event, o.Target).Scan(&linked)
+		// A device's queued correction becomes a conflict, so its outbox moves on.
+		if err != nil || linked && !d.Online {
 			return false, err
+		}
+		if linked {
+			return false, fail("This opening balance is linked to the period closing it was carried forward from. Carry the balance forward again, or unlink it here.")
 		}
 	}
 	if o.Kind == "opening" && v.Fields["previous"] != "" {
-		p, err := prior(ctx, tx, v.Date)
+		p, err := prior(ctx, tx, d.Event, v.Date)
+		// A device's queued carry becomes a conflict, so its outbox moves on.
+		if refused := (problem{}); !d.Online && errors.As(err, &refused) {
+			return false, nil
+		}
 		if err != nil {
 			return false, err
 		}
@@ -321,10 +334,40 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.ID+":"+v.Account); err != nil {
 			return false, err
 		}
-		var used bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM entries WHERE kind='opening' AND (data->'Fields'->>'yearPeriod'=$1 OR (data->'Fields'->>'previous'=$1 AND data->>'Account'=$2 AND (event<>$3 OR id<>$4))))", p.ID, v.Account, d.Event, o.Target).Scan(&used)
-		if err != nil || used {
+		// A balance is carried once, also if that closing was replaced or the
+		// fiscal year ending that day was carried from. A closing holds one for
+		// each workspace, so another workspace's carry does not use up this
+		// one's; the general cashbooks share the one of the cashbook they follow.
+		// Neither does it come beside an opening of the same day.
+		var used, exists, carried bool
+		err = tx.QueryRow(ctx, `WITH day AS (SELECT id::text FROM period_closures WHERE ends=$1
+				UNION ALL SELECT src.id::text FROM events src JOIN fiscal_years y ON y.id=src.fiscal_year WHERE y.ends=$1)
+			SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$2
+				WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger) AND (j.event<>$2 OR j.id<>$3)
+				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'yearSource' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND coalesce(j.data->>'Account','')=$4)),
+			EXISTS(SELECT FROM entries WHERE event=$2 AND id<>$3 AND kind='opening' AND coalesce(data->>'Account','')=$4 AND data->>'Date'=$5),
+			EXISTS(SELECT FROM entries WHERE event=$2 AND id=$3 AND data->'Fields'->>'previous' IN (SELECT id FROM day))`,
+			p.End, d.Event, o.Target, v.Account, v.Date).Scan(&used, &exists, &carried)
+		if err != nil || (used || exists) && !d.Online {
 			return false, err
+		}
+		if used {
+			return false, fail("This balance has already been carried forward.")
+		}
+		if exists {
+			return false, fail("An opening balance already exists. Review the existing entries first.")
+		}
+		// An opening that already names this closing, or one of that day it
+		// replaced, is corrected to its own balance here, which carries
+		// nothing more out of it.
+		if !carried {
+			err = combinedCarry(ctx, tx, p.End)
+			if refused := (problem{}); !d.Online && errors.As(err, &refused) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	if matter := v.Fields["matter"]; matter != "" {
@@ -505,6 +548,7 @@ func validateSettlement(rows []row) error {
 	}
 	movements := make(map[string][]row)
 	settlements := make(map[string]*int64)
+	takings := make(map[string]bool)
 	for _, entry := range rows {
 		if wallet, ok := strings.CutPrefix(entry.ID, "settlement:"); ok {
 			settlements[wallet] = entry.Data.Amount
@@ -519,6 +563,12 @@ func validateSettlement(rows []row) error {
 				slices.Contains(journalKinds, entry.Kind) && (v.Method == "" || v.Method == "Bar"))
 			if relevant || cashAdjustment(entry, func(value string) bool { return value == id }, false) != 0 {
 				movements[id] = append(movements[id], entry)
+				// A payout, or a booking that names the wallet only as its account
+				// and no payment method, counts in the takings of a counted wallet.
+				// Alone it does not make one of a wallet that was never counted: its
+				// account balance covers it.
+				takings[id] = takings[id] || relevant || v.Method == "Bar" ||
+					slices.Contains([]string{"supply", "skim", "transfer", "cashback"}, entry.Kind)
 			}
 		}
 	}
@@ -527,7 +577,7 @@ func validateSettlement(rows []row) error {
 			continue
 		}
 		booked := settlements[r.ID]
-		if len(movements[r.ID]) == 0 && booked == nil {
+		if !takings[r.ID] && booked == nil {
 			continue
 		}
 		amount, ok := walletRevenue(movements[r.ID], r.ID)

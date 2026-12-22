@@ -78,26 +78,18 @@ addEventListener(
           throw Error(
             "Use A4 portrait for the thank-you letter. Insert a page break if the content overflows.",
           );
+        // html2canvas draws the pictures with the page; one that has no size would
+        // be missing from the letter without a word.
+        for (const picture of page.querySelectorAll("img")) {
+          const b = picture.getBoundingClientRect();
+          if (!picture.naturalWidth || b.width <= 0 || b.height <= 0)
+            throw Error("The embedded image could not be rendered.");
+        }
         const image = await html2canvas(page, {
           scale: 1.6,
           backgroundColor: "#ffffff",
           logging: false,
         });
-        const context = image.getContext("2d");
-        for (const picture of page.querySelectorAll("img")) {
-          const b = picture.getBoundingClientRect();
-          if (!picture.naturalWidth || b.width <= 0 || b.height <= 0)
-            throw Error("The embedded image could not be rendered.");
-          const sx = image.width / rect.width,
-            sy = image.height / rect.height;
-          context.drawImage(
-            picture,
-            (b.left - rect.left) * sx,
-            (b.top - rect.top) * sy,
-            b.width * sx,
-            b.height * sy,
-          );
-        }
         const sheet = pdf.addPage(PageSizes.A4);
         const picture = await pdf.embedPng(image.toDataURL("image/png"));
         sheet.drawImage(picture, { x: 0, y: 0, width: sheet.getWidth(), height: sheet.getHeight() });

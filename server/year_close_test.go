@@ -53,13 +53,40 @@ func TestFiscalCloseRejectsChangedCarrySource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := checkYearEvents(ctx, tx, destination, uuid()); err != nil {
+	problems := func() []error {
+		t.Helper()
+		balances, err := yearAccountBalances(ctx, tx, destination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return annualAccountProblems(balances)
+	}
+	if got := problems(); len(got) != 0 {
+		t.Fatalf("a carried opening that still matches is refused: %v", got)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE fire_year_counts SET revision=2 WHERE year=$1 AND account=$2", source, account); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE fire_year_counts SET actual=200,revision=2 WHERE year=$1 AND account=$2", source, account); err != nil {
+	if got := problems(); len(got) != 0 {
+		t.Fatalf("the same balance saved again is refused: %v", got)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE fire_year_counts SET actual=200,revision=3 WHERE year=$1 AND account=$2", source, account); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkYearEvents(ctx, tx, destination, uuid()); err == nil {
-		t.Fatal("closing accepted an opening balance from an older revision")
+	const refused = "Review these carried opening balances before closing: Synthetic carry source"
+	if got := problems(); len(got) != 1 || got[0].Error() != refused {
+		t.Fatalf("an opening carried from an older balance: %v", got)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE fire_year_counts SET opening=200,actual=200,opening_source_revision=3 WHERE year=$1 AND account=$2", destination, account); err != nil {
+		t.Fatal(err)
+	}
+	if got := problems(); len(got) != 0 {
+		t.Fatalf("the balance taken over again is refused: %v", got)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE fiscal_years SET closed=false WHERE id=$1", source); err != nil {
+		t.Fatal(err)
+	}
+	if got := problems(); len(got) != 1 || got[0].Error() != refused {
+		t.Fatalf("an opening carried from a year that is open again: %v", got)
 	}
 }

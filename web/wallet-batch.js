@@ -3,12 +3,16 @@ import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { denominationFields } from "./wallet-catalog.js";
 
+// The day a batch starts with: opening counts belong to the event's first day.
+const batchDate = (event, mode) =>
+  mode === "opening" ? bookingDate(event, "count", "Anfang") : bookingDate(event, "supply");
+
 function activeWallets(entries) {
   return entries.filter((row) => row.Kind === "wallet" && !row.Data.Retired)
     .sort((left, right) => byName(left.Data.Label, right.Data.Label));
 }
 
-export function bulkWalletFields(event, entries, day, select, field) {
+export function bulkWalletFields(event, entries, select, field) {
   const sources = [
     ["", "Choose a source"],
     ...(!event.Accounts ? [["main-cashbox", "Main cashbox"]] : []),
@@ -19,7 +23,7 @@ export function bulkWalletFields(event, entries, day, select, field) {
   const wallets = activeWallets(entries);
   return '<fieldset class="bulk-inputs"><legend>Entry details</legend><div class="form">' +
     select("Mode", "Action", [["opening", "Opening count"], ["topup", "Change top-up"]]) +
-    field("Date", "Date", "date", true, day) +
+    field("Date", "Date", "date", true, batchDate(event, "opening")) +
     select("Source", "Change source", sources) +
     select("AmountMode", "Enter amount", [["amount", "Enter total amount"], ["pieces", "Count coins and notes"]]) +
     '<label>Amount per wallet in EUR<input name="amount" inputmode="decimal" placeholder="0.00" required></label></div>' +
@@ -183,8 +187,7 @@ export function bindWalletBatch(form, event, entries, user) {
   form.elements.Date.addEventListener("input", () => { dateChosen = true; });
   form.addEventListener("change", change => {
     if (change.target === form.elements.Mode && !dateChosen) {
-      form.elements.Date.value = form.elements.Mode.value === "opening"
-        ? event.Starts : bookingDate(event, "supply");
+      form.elements.Date.value = batchDate(event, form.elements.Mode.value);
     }
     refreshBatch(form);
   });

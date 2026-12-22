@@ -2179,6 +2179,19 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .booking-documents .actions {
   margin-top: 0.2rem;
 }
+/* The confirmation of a carry reads as text: sentences and lists take the
+   whole width instead of the columns of the entry form. */
+.opening-carry .form > :is(p, ul) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+td > .hint {
+  display: block;
+  white-space: nowrap;
+}
+th > label > input[type="checkbox"] {
+  flex: none;
+}
 .opening-method {
   display: flex;
   flex-wrap: wrap;
