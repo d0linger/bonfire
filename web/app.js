@@ -7935,10 +7935,7 @@ async function selectFiscalWorkspace(yearID, eventID) {
     : defaultLedger(spaces);
   if (eventID && !chosen)
     throw Error("This workspace is unavailable in the selected fiscal year.");
-  const turn = endedSignIns;
   const out = chosen ? await workspaceRequest(chosen.ID, {}) : null;
-  // A workspace read for a sign-in that ended meanwhile is not shown.
-  if (turn !== endedSignIns) throw signInEnded();
   bookingReturn = null;
   lastBookingRow = "";
   selectedYear = yearID;
@@ -8490,14 +8487,6 @@ let closingReload = "";
 // own address, such as #Journal/<fiscal year>/<workspace>, so Back returns to
 // the previous page and a reload opens the same one.
 let restoringPlace = false;
-// Each address typed into the tab counts up, so one still waiting for a
-// running action, or still opening, gives way to a later one.
-let placeRequest = 0;
-// The place each typed address was read as once the action it waited for was
-// done, also for one a later address took over from, so Back and Forward to
-// its entry open the same place. Entries are told apart by a key of their
-// own, as the history outlasts a reload of the page.
-const typedPlaces = new Map();
 const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "" });
 // The address names a page in German, as the navigation does; the one page
 // with an English key gets its German name there.
@@ -9145,11 +9134,6 @@ let backgroundSync;
 // A click that arrives while a save is still running, such as the next
 // "Add booking" right after saving, runs once the save is done.
 let afterBusy = null;
-// Steps that must not be dropped while another action runs, such as an
-// address typed into this tab, wait here until none runs. Like a waiting
-// click, each belongs to the sign-in it was made in.
-const idleWaiters = [];
-const whenIdle = () => (busy ? new Promise((resolve) => idleWaiters.push(resolve)) : Promise.resolve());
 // After a refused save the keyboard stays in the dialog: on the field the
 // message names, or on the message itself, which is read out as an alert.
 const errorFields = [
@@ -9217,7 +9201,6 @@ async function action(fn, waitIfBusy = false) {
   }
   busy = true;
   article.setAttribute("aria-busy", "true");
-  const turn = endedSignIns;
   try {
     await fn();
   } catch (e) {
@@ -9250,10 +9233,8 @@ async function action(fn, waitIfBusy = false) {
     busy = false;
     const next = afterBusy;
     afterBusy = null;
-    // A save that failed keeps its dialog and message open; the waiting click
-    // is dropped, as is one made in a sign-in that ended meanwhile.
-    if (next && !entryDialog.open && turn === endedSignIns) action(next);
-    if (!busy) for (const resolve of idleWaiters.splice(0)) resolve();
+    // A save that failed keeps its dialog and message open; the waiting click is dropped.
+    if (next && !entryDialog.open) action(next);
   }
 }
 async function submit(f) {
@@ -12084,20 +12065,9 @@ function closeMenu() {
 // returns to the previous page. The entry the application was opened with lies
 // below the first page, so Back from there leaves the application.
 window.addEventListener("popstate", (event) => {
-  const online = logged && !offlineEnabled;
-  // An address typed or pasted in this tab changes only the fragment and
-  // brings no state. It is read as it arrives, and its entry keeps the place
-  // it names, so Back and Forward later tell it from a new address.
-  const typed = online && event.state === null;
-  const requested = typed ? requestedPlace() : event.state?.address || null;
-  const key = typed ? crypto.randomUUID() : event.state?.key;
-  if (typed && requested) history.replaceState({ address: requested, key }, "", location.hash);
   // A dialog of the account, user or backup pages closes as Escape closes it.
-  // An address typed while an action runs, such as a save in its dialog or a
-  // workspace load from the menu, waits for that action instead, and only a
-  // dialog still open then keeps the page.
   const other = [...document.querySelectorAll("dialog[open]")].filter((d) => d !== entryDialog).pop();
-  if (!(typed && requested && busy) && (other || entryDialog.open || document.body.classList.contains("menu-open"))) {
+  if (other || entryDialog.open || document.body.classList.contains("menu-open")) {
     if (other) {
       if (other.dispatchEvent(new Event("cancel", { cancelable: true }))) other.close();
     } else if (entryDialog.open && !busy) {
@@ -12109,79 +12079,45 @@ window.addEventListener("popstate", (event) => {
     history.pushState(place, "", hashOf(place));
     return;
   }
-  // The page an address names is opened in the fiscal year and workspace it
-  // names, else in the current ones.
-  const placeOfAddress = () => typedPlaces.get(key) || typedPlace(requested);
-  let target = requested ? placeOfAddress() : event.state;
+  // An address typed or pasted in this tab changes only the fragment: it
+  // brings no state, and the page it names is opened, in the fiscal year and
+  // workspace it names, else in the current ones.
+  let target = event.state;
+  if (!target?.page && logged && !offlineEnabled) {
+    const requested = requestedPlace();
+    if (requested)
+      target = {
+        page: requested.page,
+        year: requested.year || selectedYear || "",
+        space: requested.space || (requested.year && requested.year !== selectedYear ? "" : s?.event.ID || ""),
+      };
+  }
   if (!target?.page) {
     if (logged) history.back();
     return;
   }
-  if (!online || !knownPage(target.page)) return;
-  // Back or Forward while an action runs is not taken, as while a dialog is
-  // open: the page stays and the entry below it still leads back. An address
-  // typed before still opens once the action is done.
-  if (!typed && busy) {
-    const place = placeOf();
-    history.pushState(place, "", hashOf(place));
-    return;
-  }
-  // The page opens once a running action is done, so a typed address is not
-  // lost: the latest one counts, an earlier one still waiting gives way to
-  // it, and what it leaves out names the fiscal year and workspace that
-  // action left. It belongs to the sign-in it was typed in; one that ended
-  // meanwhile takes it along.
+  if (!logged || offlineEnabled || !knownPage(target.page)) return;
   restoringPlace = true;
   let restored = false;
-  const request = ++placeRequest,
-    turn = endedSignIns;
-  whenIdle().then(() => {
-    if (request !== placeRequest) {
-      if (requested && !typedPlaces.has(key)) typedPlaces.set(key, typedPlace(requested));
-      return;
-    }
-    if (turn !== endedSignIns || !logged || offlineEnabled) {
-      restoringPlace = false;
-      return;
-    }
-    if (requested) target = placeOfAddress();
-    return action(async () => {
-      // A dialog the finished action left open, such as a refused save, stays.
-      if (!target?.page || !knownPage(target.page) || document.querySelector("dialog[open]")) return;
-      closeMenu();
-      // The entry keeps the place the address was read as, so Back finds it
-      // again also where a later address takes over before it opens.
-      if (requested) history.replaceState(target, "", hashOf(target));
-      // The fiscal year is restored also where it has no workspace to name.
-      if (target.space !== (s?.event.ID || "") || target.year !== selectedYear)
-        await selectFiscalWorkspace(target.year, target.space);
-      page = target.page;
-      edit = null;
-      filter = "";
-      journalFilters = {};
-      show();
-      restored = true;
-    }).finally(() => {
-      // An address typed since then has begun to open and settles the history.
-      if (request !== placeRequest) return;
-      restoringPlace = false;
-      const place = placeOf();
-      if (restored) history.replaceState(place, "", hashOf(place));
-      else history.pushState(place, "", hashOf(place));
-    });
+  action(async () => {
+    // The fiscal year is restored also where it has no workspace to name.
+    if (target.space !== (s?.event.ID || "") || target.year !== selectedYear)
+      await selectFiscalWorkspace(target.year, target.space);
+    page = target.page;
+    edit = null;
+    filter = "";
+    journalFilters = {};
+    show();
+    restored = true;
+  }).finally(() => {
+    restoringPlace = false;
+    const place = placeOf();
+    // Back while another action runs is not taken, as while a dialog is open:
+    // the page stays and the entry below it still leads back.
+    if (restored) history.replaceState(place, "", hashOf(place));
+    else history.pushState(place, "", hashOf(place));
   });
 });
-// The place an address typed into this tab names, in the current fiscal year
-// and workspace where it names none.
-function typedPlace(requested) {
-  return (
-    requested && {
-      page: requested.page,
-      year: requested.year || selectedYear || "",
-      space: requested.space || (requested.year && requested.year !== selectedYear ? "" : s?.event.ID || ""),
-    }
-  );
-}
 
 // A link to a place on the page, such as the skip link, moves the focus there
 // without a history entry, so the address keeps naming the page and Back keeps
