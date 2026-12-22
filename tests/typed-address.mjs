@@ -3,8 +3,9 @@
 // chose, and of two typed meanwhile the later one opens. An address typed
 // while an earlier one is still opening takes over, and Back then leads to
 // the earlier one and the page before, each once. Back pressed meanwhile is
-// not taken and keeps the typed address, and one typed while a booking is
-// saved in its dialog opens once the save is done.
+// not taken and keeps the typed address, also where it leads to an address
+// typed before, and one typed while a booking is saved in its dialog opens
+// once the save is done.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
@@ -87,7 +88,17 @@ await slowSwitch(yb.ID);
 await page.goto(origin + "/#Kontakte");
 await page.goBack();
 await opened("Kontakte", yb.ID);
-// 5. An address typed while a booking is saved in its dialog opens once the
+// 5. Back pressed while two typed addresses wait leads to the earlier one,
+// but is not taken: the later one opens, and Back from there opens the
+// earlier one.
+await slowSwitch(ya.ID);
+await page.goto(origin + "/#Kontakte");
+await page.goto(origin + "/#Spenden");
+await page.goBack();
+await opened("Spenden", ya.ID);
+await page.goBack();
+await opened("Kontakte", ya.ID);
+// 6. An address typed while a booking is saved in its dialog opens once the
 // save is done and the dialog closed.
 await page.goto(origin + "/#Journal/" + ya.ID + "/" + la.ID);
 await opened("Journal", ya.ID);
@@ -105,4 +116,4 @@ const copies = (await call("online?event=" + la.ID, {})).entries.filter((r) => r
 assert.equal(copies.length, 2);
 await browser.close();
 assert.deepEqual(errors, []);
-console.log("PASS a typed address waits for a running action or save, opens in its fiscal year, gives way to a later one, outlasts an ignored Back and keeps Back in order");
+console.log("PASS a typed address waits for a running action or save, opens in its fiscal year, gives way to a later one, outlasts an ignored Back, also to an earlier typed address, and keeps Back in order");

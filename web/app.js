@@ -9141,7 +9141,8 @@ let backgroundSync;
 // "Add booking" right after saving, runs once the save is done.
 let afterBusy = null;
 // Steps that must not be dropped while another action runs, such as an
-// address typed into this tab, wait here until none runs.
+// address typed into this tab, wait here until none runs. Like a waiting
+// click, each belongs to the sign-in it was made in.
 const idleWaiters = [];
 const whenIdle = () => (busy ? new Promise((resolve) => idleWaiters.push(resolve)) : Promise.resolve());
 // After a refused save the keyboard stays in the dialog: on the field the
@@ -9211,6 +9212,7 @@ async function action(fn, waitIfBusy = false) {
   }
   busy = true;
   article.setAttribute("aria-busy", "true");
+  const turn = endedSignIns;
   try {
     await fn();
   } catch (e) {
@@ -9243,8 +9245,9 @@ async function action(fn, waitIfBusy = false) {
     busy = false;
     const next = afterBusy;
     afterBusy = null;
-    // A save that failed keeps its dialog and message open; the waiting click is dropped.
-    if (next && !entryDialog.open) action(next);
+    // A save that failed keeps its dialog and message open; the waiting click
+    // is dropped, as is one made in a sign-in that ended meanwhile.
+    if (next && !entryDialog.open && turn === endedSignIns) action(next);
     if (!busy) for (const resolve of idleWaiters.splice(0)) resolve();
   }
 }
@@ -12076,15 +12079,19 @@ function closeMenu() {
 // returns to the previous page. The entry the application was opened with lies
 // below the first page, so Back from there leaves the application.
 window.addEventListener("popstate", (event) => {
+  const online = logged && !offlineEnabled;
   // An address typed or pasted in this tab changes only the fragment and
-  // brings no state. It is read as it arrives; typed while an action runs,
-  // such as a save in its dialog or a workspace load from the menu, it waits
-  // for that action below, and only a dialog still open then keeps the page.
-  const typed = !event.state?.page;
-  const requested = typed && logged && !offlineEnabled ? requestedPlace() : null;
+  // brings no state. It is read as it arrives, and its entry keeps the place
+  // it names, so Back and Forward later tell it from a new address.
+  const typed = online && event.state === null;
+  const requested = typed ? requestedPlace() : event.state?.address || null;
+  if (typed && requested) history.replaceState({ address: requested }, "", location.hash);
   // A dialog of the account, user or backup pages closes as Escape closes it.
+  // An address typed while an action runs, such as a save in its dialog or a
+  // workspace load from the menu, waits for that action instead, and only a
+  // dialog still open then keeps the page.
   const other = [...document.querySelectorAll("dialog[open]")].filter((d) => d !== entryDialog).pop();
-  if (!(requested && busy) && (other || entryDialog.open || document.body.classList.contains("menu-open"))) {
+  if (!(typed && requested && busy) && (other || entryDialog.open || document.body.classList.contains("menu-open"))) {
     if (other) {
       if (other.dispatchEvent(new Event("cancel", { cancelable: true }))) other.close();
     } else if (entryDialog.open && !busy) {
@@ -12096,31 +12103,45 @@ window.addEventListener("popstate", (event) => {
     history.pushState(place, "", hashOf(place));
     return;
   }
-  // The page a typed address names is opened in the fiscal year and
-  // workspace it names, else in the current ones.
-  let target = typed ? typedPlace(requested) : event.state;
+  // The page an address names is opened in the fiscal year and workspace it
+  // names, else in the current ones.
+  let target = requested ? typedPlace(requested) : event.state;
   if (!target?.page) {
     if (logged) history.back();
     return;
   }
-  if (!logged || offlineEnabled || !knownPage(target.page)) return;
+  if (!online || !knownPage(target.page)) return;
+  // Back or Forward while an action runs is not taken, as while a dialog is
+  // open: the page stays and the entry below it still leads back. An address
+  // typed before still opens once the action is done.
+  if (!typed && busy) {
+    const place = placeOf();
+    history.pushState(place, "", hashOf(place));
+    return;
+  }
+  // The page opens once a running action is done, so a typed address is not
+  // lost: the latest one counts, an earlier one still waiting gives way to
+  // it, and what it leaves out names the fiscal year and workspace that
+  // action left. It belongs to the sign-in it was typed in; one that ended
+  // meanwhile takes it along.
   restoringPlace = true;
   let restored = false;
-  // A typed address opens once a running action is done, so it is not lost:
-  // the latest address counts, an earlier one still waiting gives way to it,
-  // and what it leaves out names the fiscal year and workspace that action
-  // left. Back while another action runs is not taken.
-  const request = typed ? ++placeRequest : placeRequest;
-  (typed ? whenIdle() : Promise.resolve()).then(() => {
+  const request = ++placeRequest,
+    turn = endedSignIns;
+  whenIdle().then(() => {
     if (request !== placeRequest) return;
-    if (typed) target = typedPlace(requested);
+    if (turn !== endedSignIns || !logged || offlineEnabled) {
+      restoringPlace = false;
+      return;
+    }
+    if (requested) target = typedPlace(requested);
     return action(async () => {
       // A dialog the finished action left open, such as a refused save, stays.
       if (!target?.page || !knownPage(target.page) || document.querySelector("dialog[open]")) return;
       closeMenu();
       // The entry keeps the place the address was read as, so Back finds it
       // again also where a later address takes over before it opens.
-      if (typed) history.replaceState(target, "", hashOf(target));
+      if (requested) history.replaceState(target, "", hashOf(target));
       // The fiscal year is restored also where it has no workspace to name.
       if (target.space !== (s?.event.ID || "") || target.year !== selectedYear)
         await selectFiscalWorkspace(target.year, target.space);
@@ -12135,8 +12156,6 @@ window.addEventListener("popstate", (event) => {
       if (request !== placeRequest) return;
       restoringPlace = false;
       const place = placeOf();
-      // Back while another action runs is not taken, as while a dialog is open:
-      // the page stays and the entry below it still leads back.
       if (restored) history.replaceState(place, "", hashOf(place));
       else history.pushState(place, "", hashOf(place));
     });
