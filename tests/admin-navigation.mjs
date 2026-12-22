@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, auditFixture, onlineClient } from "./local-api.mjs";
+import { chooseFiscalYear } from "./navigation.mjs";
 
 const auditEvent = await auditFixture("2745-05-02");
 const call = await onlineClient();
@@ -99,8 +100,7 @@ try {
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(password);
   await page.locator("#login button").click();
-  await page.locator("#fiscal-switch summary").click();
-  await page.locator('[data-fiscal="' + auditEvent.Year + '"]').click();
+  await chooseFiscalYear(page, auditEvent.Year);
   await page.locator('nav [data-page="Veranstaltungen"]').click();
   await page.locator('[data-space="' + auditEvent.ID + '"]').click();
   await page.locator('article button[data-page="Perioden"]').first().click();

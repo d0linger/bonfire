@@ -1,17 +1,17 @@
-FROM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS go-toolchain
+FROM golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-toolchain
 
 FROM go-toolchain AS postgres-helper
 # The upstream image ships gosu 1.20 linked to Go 1.24.6. Rebuild the same release.
 RUN CGO_ENABLED=0 GOBIN=/out go install -trimpath github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4
 
-FROM postgres:18-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 AS database
+FROM postgres:18-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df AS database
 RUN apk upgrade --no-cache && apk add --no-cache 'busybox>=1.37.0-r32' 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 COPY --from=postgres-helper /out/gosu /usr/local/bin/gosu
 RUN test "$(gosu postgres id -u)" = "$(id -u postgres)"
 
 # The assets are built, the tests run and the renderer runs on one Node major
 # version, the one .nvmrc names: Alpine's nodejs package in the app image below.
-FROM node:26-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS assets
+FROM node:26-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS assets
 WORKDIR /src
 RUN --mount=type=bind,source=.nvmrc,target=/tmp/node-version \
     test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat /tmp/node-version)"
@@ -37,7 +37,7 @@ RUN CGO_ENABLED=0 go build -cover=$BONFIRE_COVER -trimpath \
     -ldflags "-X main.releaseCommit=$BONFIRE_RELEASE_COMMIT -X main.releaseDate=$BONFIRE_RELEASE_DATE" \
     -o /bonfire ./server
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS backup-worker
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS backup-worker
 # Security fixes published after the pinned base image (for example OpenSSL).
 RUN apk upgrade --no-cache && apk add --no-cache postgresql18-client tzdata ca-certificates 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 WORKDIR /app
@@ -54,7 +54,7 @@ HEALTHCHECK --interval=5s --timeout=5s --start-period=140m --start-interval=2s -
     CMD ["/app/bonfire", "operator-backup", "ready"]
 ENTRYPOINT ["/app/bonfire", "backup-worker"]
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS app
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS app
 WORKDIR /app
 # The distro renderer uses Alpine's independently updatable OpenSSL libraries.
 RUN --mount=type=bind,source=.nvmrc,target=/tmp/node-version \
