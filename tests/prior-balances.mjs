@@ -191,10 +191,12 @@ try {
   await call("manage", { Action: "reopen", Reason: "Übungsnachtrag" }, 200, at(from));
   await hold(await accountOf(from, "Übungslade", before), 3000);
   await call("online?event=" + from, { Action: "Abschluss" });
+  // Loaded afresh: with a dialog open, an address typed on the page only closes that.
+  await page.goto("about:blank");
   await page.goto(url + "/#Perioden/" + after.ID + "/" + to);
-  await page.reload();
   await page.locator("#closing-records").getByRole("row").filter({ hasText: "Prior-year opening balance" })
     .getByRole("button", { name: "Edit", exact: true }).click();
+  await dialog.locator(".booking-target").getByText("Übungsfest").waitFor();
   const hint = dialog.getByText("The prior-year closing now shows");
   await hint.waitFor();
   for (const part of [/Übungsgiro \S+ 100,00/, /Übungslade \S+ 30,00/]) assert.match((await hint.innerText()).replace(/\s/g, " "), part);
