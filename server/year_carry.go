@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"maps"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -60,21 +58,18 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 		return nil, fail("The account assignment has changed. Reopen the workspace.")
 	}
 	var origin yearCarryLine
-	totals, from := make(map[string]int64), make(map[string][]string)
+	totals := make(map[string]int64)
 	for _, l := range lines {
 		if l.Source != source || l.Stamp != stamp {
 			continue
 		}
 		origin = l
 		to := ""
-		if !d.Accounts {
-			from[to] = []string{}
-		} else {
+		if d.Accounts {
 			to = accounts[l.Account]
 			if to == "" {
 				return nil, fail("Select a destination account for each prior-year balance.")
 			}
-			from[to] = append(from[to], l.Account)
 		}
 		totals[to] += l.Amount
 	}
@@ -127,14 +122,10 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 		delete(totals, r.Data.Account)
 	}
 	for account, amount := range totals {
-		accounts, err := json.Marshal(from[account])
-		if err != nil {
-			return nil, err
-		}
 		v := data{
 			Date: start, Label: "Prior-year opening balance · " + origin.Year, Amount: &amount, Account: account,
 			Note:   origin.Name + " · " + origin.End,
-			Fields: map[string]string{"yearSource": source, "yearStamp": stamp, "yearPeriod": origin.Period, "yearAccounts": string(accounts)},
+			Fields: map[string]string{"yearSource": source, "yearStamp": stamp, "yearPeriod": origin.Period},
 		}
 		if err = accept(ctx, tx, &d, op{yearCarry: true, ID: uuid(), Target: countKey("opening", start, account), Kind: "opening", Data: v}); err != nil {
 			return nil, err
@@ -151,19 +142,20 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 	return true, tx.Commit(ctx)
 }
 
+// yearLink names the fields that link an opening to the prior year. Only the
+// confirmed carry writes them.
+var yearLink = []string{"yearSource", "yearStamp", "yearPeriod"}
+
 // keptYearSource gives the fields an edited opening balance is saved with. One
 // carried from the prior year stays linked to that closing, which the edit
-// cannot name itself, so that a later change there is still noticed:
-//   - While the prior year is open, the link stays: its next closing decides.
-//   - The balance the closing in force holds for the opening renews the link.
-//     This is how an opening is reviewed after that closing was replaced.
-//   - An unchanged amount keeps the link as it is. If the closing was replaced
-//     and nothing tells what it holds for the opening, reviewing it makes it an
-//     entry of its own.
-//   - Another amount is entered by hand and ends the link.
-//
-// What the closing holds for an opening is the balance of the accounts it was
-// carried from (see carriedBalance).
+// cannot name itself, so that a later change there is still noticed. While the
+// prior year is open, its next closing decides. Otherwise:
+//   - An opening without an account stands for the whole closing. The total of
+//     the closing in force renews the link and an unchanged amount keeps it as
+//     it is; another amount is entered by hand and ends it.
+//   - With account assignment nothing says which balances an opening took over.
+//     A correction, which always gives a reason, counts as its review against
+//     the closing in force.
 func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]string, error) {
 	var stored data
 	if err := tx.QueryRow(ctx, "SELECT data FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&stored); err != nil {
@@ -184,22 +176,22 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	lines = slices.DeleteFunc(lines, func(l yearCarryLine) bool { return l.Source != source })
-	accounts := stored.Fields["yearAccounts"]
-	if accounts == "" && stored.Account == "" {
-		// Carried without account assignment before the list was recorded.
-		accounts = "[]"
+	var current yearCarryLine
+	var total int64
+	for _, l := range lines {
+		if l.Source == source {
+			current = l
+			total += l.Amount
+		}
 	}
-	held, known, err := carriedBalance(lines, accounts)
-	if err != nil {
-		return nil, err
-	}
-	renewed := known && held == *o.Data.Amount
+	held := current.Source != ""
+	renewed := held && (stored.Account != "" || total == *o.Data.Amount)
 	if !open && !renewed {
 		if stored.Amount == nil || *stored.Amount != *o.Data.Amount {
 			return o.Data.Fields, nil
 		}
-		if !known {
+		// A replaced closing that holds nothing to compare with ends the link.
+		if !held {
 			var replaced problem
 			err := validateCarry(ctx, tx, d.Event, []row{{Kind: "opening", Data: stored}})
 			if errors.As(err, &replaced) {
@@ -217,52 +209,12 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 		fields = map[string]string{}
 	}
 	for _, name := range yearLink {
-		if value, ok := stored.Fields[name]; ok {
-			fields[name] = value
-		}
-	}
-	if accounts != "" {
-		fields["yearAccounts"] = accounts
+		fields[name] = stored.Fields[name]
 	}
 	if renewed {
-		fields["yearStamp"], fields["yearPeriod"] = lines[0].Stamp, lines[0].Period
+		fields["yearStamp"], fields["yearPeriod"] = current.Stamp, current.Period
 	}
 	return fields, nil
-}
-
-// yearLink names the fields that link an opening to the prior year. Only the
-// confirmed carry writes them.
-var yearLink = []string{"yearSource", "yearStamp", "yearPeriod", "yearAccounts"}
-
-// carriedBalance is what a closing, given by its lines, holds for an opening
-// carried from the named accounts, and whether it holds any of them. An opening
-// without account assignment names none and stands for the whole closing. So
-// does one carried from a closing without account assignment, which is one
-// balance under no account, also when a later one names accounts. Of an opening
-// carried before the accounts were recorded, nothing is known.
-func carriedBalance(lines []yearCarryLine, recorded string) (int64, bool, error) {
-	if recorded == "" {
-		return 0, false, nil
-	}
-	var total, held int64
-	var accounts []string
-	if err := json.Unmarshal([]byte(recorded), &accounts); err != nil {
-		return 0, false, err
-	}
-	known := false
-	for _, l := range lines {
-		total += l.Amount
-		if slices.Contains(accounts, l.Account) {
-			held, known = held+l.Amount, true
-		}
-	}
-	switch {
-	case known:
-		return held, true, nil
-	case len(accounts) == 0, slices.Equal(accounts, []string{""}):
-		return total, len(lines) > 0, nil
-	}
-	return 0, false, nil
 }
 
 // carryDocumentedOpenings completes the carry of a general cashbook kept in total mode: each

@@ -420,7 +420,6 @@ try {
     (await call("online?event=" + nextLedger.ID, {})).entries.find((r) => r.Kind === "opening");
   const beforeEdit = await carriedOpening();
   assert.equal(beforeEdit.Data.Fields.yearSource, previousLedger.ID);
-  assert.ok(beforeEdit.Data.Fields.yearAccounts);
   await go("Closing");
   await page
     .getByRole("row")
@@ -433,7 +432,7 @@ try {
   const afterEdit = await carriedOpening();
   assert.equal(afterEdit.Revision, beforeEdit.Revision + 1);
   assert.equal(afterEdit.Data.Amount, 22850);
-  for (const name of ["yearSource", "yearStamp", "yearPeriod", "yearAccounts"])
+  for (const name of ["yearSource", "yearStamp", "yearPeriod"])
     assert.equal(afterEdit.Data.Fields[name], beforeEdit.Data.Fields[name], name);
   await go("Events");
   await page

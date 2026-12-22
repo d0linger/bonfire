@@ -163,8 +163,7 @@ func validate(o op, accounts bool) error {
 		return fail("Too many additional fields.")
 	}
 	for k, value := range v.Fields {
-		// The carry's list of accounts is the server's own and as long as they are many.
-		if !key.MatchString(k) || len(value) > 8000 && (!o.yearCarry || k != "yearAccounts") {
+		if !key.MatchString(k) || len(value) > 8000 {
 			return fail("Invalid additional field.")
 		}
 	}
