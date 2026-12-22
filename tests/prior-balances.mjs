@@ -98,6 +98,10 @@ try {
   // The one entered by hand follows once it is ticked.
   await button("Take over prior-year balances").click();
   await take.getByRole("checkbox", { name: /Übungskasse/ }).check();
+  // The figures cannot be loaded once after it is stored: trying again loads them.
+  await page.route("**/api/year-balances?*", (route) => route.fulfill({ status: 503, body: "Übungsausfall" }), { times: 1 });
+  await button("Take over selected balances").click();
+  await dialog.getByText("Übungsausfall").waitFor();
   await button("Take over selected balances").click();
   await take.waitFor({ state: "detached" });
   await row("Übungskasse").waitFor();

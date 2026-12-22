@@ -8569,11 +8569,13 @@ function openBalanceForm(b) {
 // The ticked accounts take their prior-year closing balance, one after the other.
 async function takePriorBalances(f, vals) {
   const chosen = balanceItems.filter((b) => vals["take:" + b.ID]);
-  if (!chosen.length) throw Error("Select at least one account.");
+  // With every balance taken over, a retry only loads the figures again.
+  if (!chosen.length && !f.dataset.taken) throw Error("Select at least one account.");
   for (const b of chosen) {
     await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "carry", Revision: b.Revision, Opening: b.PriorActual });
     // Taken over: a retry after a later account failed skips this one.
     f.elements["take:" + b.ID].checked = false;
+    f.dataset.taken = "true";
   }
   await openBalances(null);
   return false;
