@@ -559,9 +559,10 @@ func (f *transactionFixture) correctCombined(t *testing.T, year, next string, re
 	}
 }
 
-// A cashbook that took its balance over from the closed fiscal year gets no
-// second opening out of a period closing of the same day: neither could be
-// removed again.
+// A balance carried over from the closed fiscal year is not carried again out of
+// a period closing that ends with it: not into the same cashbook, on whatever
+// day, nor into the one after. No closing comes beside an opening of the same
+// day either. A second opening could not be removed again.
 func TestPeriodCarryAfterYearCarry(t *testing.T) {
 	f := newTxFixture(t)
 	from, to, ledger, next := f.carryLedgers("2755", "2756")
@@ -582,12 +583,22 @@ func TestPeriodCarryAfterYearCarry(t *testing.T) {
 	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"}); err != nil {
 		t.Fatal(err)
 	}
+	later := f.atomic(f.app.years, "/api/years", fiscalYear{Name: "Carry link 2757", Starts: "2757-01-01", Ends: "2757-12-31"}).(fiscalYear)
+	last := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", later.ID)
+	carry := func(workspace, day, refusal string) {
+		t.Helper()
+		o := balanceEntry("opening", day, 50000)
+		o.Data.Fields = map[string]string{"previous": closure}
+		if err := f.book(workspace, o); err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Errorf("a second opening on %s: %v", day, err)
+		}
+	}
+	f.mustBook(last, balanceEntry("opening", later.Starts, 100))
+	carry(last, later.Starts, "An opening balance already exists")
 	line := manage(next, map[string]string{"Action": "year-carry"}).([]yearCarryLine)[0]
 	manage(next, map[string]string{"Action": "year-carry", "Target": line.Source, "Stamp": line.Stamp})
-	second := balanceEntry("opening", to.Starts, 50000)
-	second.Data.Fields = map[string]string{"previous": closure}
-	if err := f.book(next, second); err == nil || !strings.Contains(err.Error(), "An opening balance already exists") {
-		t.Fatalf("a cashbook got the same balance from the year and from a period: %v", err)
+	for day, workspace := range map[string]string{to.Starts: next, "2756-02-01": next, "2757-02-01": last} {
+		carry(workspace, day, "This balance has already been carried forward")
 	}
 }
 

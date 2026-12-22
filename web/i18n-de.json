@@ -229,6 +229,7 @@
   "The prior-year closing balance has changed. Open the account reconciliation again and review it.": "Der Schlussbestand im Vorjahr hat sich geändert. Den Kontenabgleich erneut öffnen und prüfen.",
   "Select at least one account.": "Mindestens ein Konto auswählen.",
   "The carried opening balances match the new prior-year closing. Saving with a reason confirms this one.": "Die übernommenen Anfangsbestände stimmen mit dem neuen Vorjahresabschluss überein. Speichern mit Grund bestätigt diesen.",
+  "This balance has already been carried forward.": "Dieser Bestand wurde bereits übernommen.",
   "This opening balance is linked to the period closing it was carried forward from. Carry the balance forward again, or unlink it here.": "Dieser Anfangsbestand ist mit dem Periodenabschluss verknüpft, aus dem er übernommen wurde. Den Bestand erneut übernehmen oder die Verknüpfung hier lösen.",
   "Unlink from the prior-year closing": "Vom Vorjahresabschluss lösen",
   "Unlink from the period closing": "Vom Periodenabschluss lösen",

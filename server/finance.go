@@ -334,21 +334,25 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.ID+":"+v.Account); err != nil {
 			return false, err
 		}
-		// A balance is carried once, also out of a closing that was replaced. A
-		// closing holds one for each workspace, so another workspace's carry does
-		// not use up this one's; the general cashbooks share the one of the
-		// cashbook they follow. An opening of that day may hold it already, as
-		// after the carry out of a closed fiscal year.
+		// A balance is carried once, also if that closing was replaced or the
+		// fiscal year ending that day was carried from. A closing holds one for
+		// each workspace, so another workspace's carry does not use up this
+		// one's; the general cashbooks share the one of the cashbook they follow.
+		// Neither does it come beside an opening of the same day.
 		var used, exists, carried bool
-		err = tx.QueryRow(ctx, `WITH day AS (SELECT id::text FROM period_closures WHERE ends=$1)
+		err = tx.QueryRow(ctx, `WITH day AS (SELECT id::text FROM period_closures WHERE ends=$1
+				UNION ALL SELECT src.id::text FROM events src JOIN fiscal_years y ON y.id=src.fiscal_year WHERE y.ends=$1)
 			SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$2
 				WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger) AND (j.event<>$2 OR j.id<>$3)
-				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND coalesce(j.data->>'Account','')=$4)),
+				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'yearSource' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND coalesce(j.data->>'Account','')=$4)),
 			EXISTS(SELECT FROM entries WHERE event=$2 AND id<>$3 AND kind='opening' AND coalesce(data->>'Account','')=$4 AND data->>'Date'=$5),
 			EXISTS(SELECT FROM entries WHERE event=$2 AND id=$3 AND data->'Fields'->>'previous' IN (SELECT id FROM day))`,
 			p.End, d.Event, o.Target, v.Account, v.Date).Scan(&used, &exists, &carried)
-		if err != nil || used || exists && !d.Online {
+		if err != nil || (used || exists) && !d.Online {
 			return false, err
+		}
+		if used {
+			return false, fail("This balance has already been carried forward.")
 		}
 		if exists {
 			return false, fail("An opening balance already exists. Review the existing entries first.")
