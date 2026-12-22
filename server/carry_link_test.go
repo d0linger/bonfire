@@ -487,3 +487,46 @@ func TestYearCarryWithoutAccounts(t *testing.T) {
 	c.expect("old total", c.edited("", 15000), "1")
 	c.expect("new total", c.edited("", 16000), "2")
 }
+
+// Records keep their account when account assignment is switched off. What was
+// carried from such a closing still belongs to it.
+func TestCarriedOpeningWithoutAccountAssignment(t *testing.T) {
+	c := newTxFixture(t).accountCarry("2864", "2865")
+	book := func(kind, day, source string) string {
+		o := balanceEntry(kind, day, 4000)
+		o.Data.Account = c.bank
+		if source != "" {
+			o.Data.Fields = map[string]string{"previous": source}
+		}
+		if err := c.book(c.source, o); err != nil {
+			t.Fatal(err)
+		}
+		return o.Target
+	}
+	closed := func(start, end string) (string, error) {
+		period := balanceEntry("period", start, 0)
+		period.Data.To = end
+		c.mustBook(c.source, period)
+		c.event = c.source
+		out, err := c.request(t.Context(), c.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+		id, _ := out.(string)
+		return id, err
+	}
+	book("opening", "2864-01-01", "")
+	book("actual", "2864-01-31", "")
+	c.manage(c.source, map[string]any{"Action": "accounts", "Accounts": false})
+	source, err := closed("2864-01-01", "2864-01-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	carried := book("opening", "2864-02-01", source)
+	byHand := balanceEntry("opening", "2864-02-01", 4000)
+	byHand.Target, byHand.Base, byHand.Data.Account, byHand.Data.Note = carried, 1, c.bank, "Synthetic correction"
+	if err := c.book(c.source, byHand); err == nil {
+		t.Fatal("an opening dropped the closing that holds its balance")
+	}
+	book("actual", "2864-02-28", "")
+	if _, err := closed("2864-02-01", "2864-02-28"); err != nil {
+		t.Fatalf("a carried opening that names its account blocks the closing: %v", err)
+	}
+}

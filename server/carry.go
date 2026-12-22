@@ -60,8 +60,8 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 // prior gives the balances a workspace carries out of the latest closing
 // before a day. A period closing holds every workspace of its fiscal year, so
 // only the workspace's own balances count, or, for a general cashbook that is
-// not among them, those of the general cashbook it follows. Without account
-// assignment they are one total, whatever account a record still names. A
+// not among them, those of the general cashbook it follows. Each keeps the
+// account it was counted on, also once account assignment is switched off. A
 // workspace the closing holds no balance of has none to carry.
 func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, error) {
 	if !date(start) {
@@ -93,7 +93,7 @@ func priorBalances(ctx context.Context, tx pgx.Tx, event, start string) (priorPe
 	}
 	rows, err := tx.Query(ctx, `WITH counted AS (
 			SELECT e.id,e.general_ledger,(j->'Data'->>'Amount')::bigint AS amount,
-				CASE WHEN p.account_mode THEN coalesce(j->'Data'->>'Account','') ELSE '' END AS account
+				coalesce(j->'Data'->>'Account','') AS account
 			FROM period_closures p CROSS JOIN LATERAL jsonb_array_elements(p.snapshot) j
 			JOIN devices d ON d.id::text=j->>'Device' JOIN events e ON e.id=d.event
 			WHERE p.id::text=$1 AND j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL)
