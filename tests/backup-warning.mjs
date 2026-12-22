@@ -63,10 +63,10 @@ try {
 
     // A backup that was written but left something undone is told as well.
     ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
-      body: { local: { enabled: true, outcome: "warning" }, probe: { enabled: true, outcome: "ok" } },
+      body: { local: { enabled: true, outcome: "warning" }, probe: { enabled: true, outcome: "warning", overdue: 3 * 3600 } },
     }));
     await page.locator("#backup-check").waitFor();
-    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["Local volume · The last run ended with a note."]);
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["Local volume · The last run ended with a note.", "Restore test · Overdue for 3 hours."]);
     await context.close();
 
     // On time, and late by less than the alert's 15 minutes: no warning.

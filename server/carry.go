@@ -85,19 +85,14 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, accounts bool, 
 // measured against the period closing it names, also when that was reopened or
 // replaced since: the money it took over does not depend on that.
 func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
-	// Openings carried per account are one total once account assignment is off.
-	rows, err := tx.Query(ctx, `SELECT name,event,closure,account,accounts,sum(amount)::bigint FROM (
-			SELECT e.name,j.event::text AS event,p.id::text AS closure,CASE WHEN e.accounts THEN coalesce(j.data->>'Account','') ELSE '' END AS account,
-				e.accounts,coalesce((j.data->>'Amount')::bigint,0) AS amount
-			FROM period_closures p JOIN entries j ON j.data->'Fields'->>'previous'=p.id::text JOIN events e ON e.id=j.event
-			WHERE j.kind='opening' AND p.ends=$1) carried
-		GROUP BY name,event,closure,account,accounts ORDER BY name,event,closure,account`, end)
+	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,p.id::text,coalesce(j.data->>'Account',''),coalesce((j.data->>'Amount')::bigint,0)
+		FROM period_closures p JOIN entries j ON j.data->'Fields'->>'previous'=p.id::text JOIN events e ON e.id=j.event
+		WHERE j.kind='opening' AND p.ends=$1 ORDER BY e.name,j.event,p.id`, end)
 	if err != nil {
 		return err
 	}
 	type carried struct {
 		Name, Event, Closure, Account string
-		Accounts                      bool
 		Amount                        int64
 	}
 	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[carried])
@@ -105,13 +100,31 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 		return err
 	}
 	var combined []string
-	for _, c := range found {
-		own, err := closureBalances(ctx, tx, c.Closure, c.Event, c.Accounts)
+	for len(found) > 0 {
+		first, count := found[0], 0
+		held, err := closureBalances(ctx, tx, first.Closure, first.Event, true)
 		if err != nil {
 			return err
 		}
-		if amount, ok := own[c.Account]; (!ok || amount != c.Amount) && !slices.Contains(combined, c.Name) {
-			combined = append(combined, c.Name)
+		// Account assignment may have been switched since, either way: the
+		// openings hold the balances of their accounts, or together the total.
+		var sum, total int64
+		each := true
+		for _, c := range found {
+			if c.Event != first.Event || c.Closure != first.Closure {
+				break
+			}
+			amount, ok := held[c.Account]
+			each = each && ok && amount == c.Amount
+			sum += c.Amount
+			count++
+		}
+		found = found[count:]
+		for _, amount := range held {
+			total += amount
+		}
+		if !each && (len(held) == 0 || sum != total) && !slices.Contains(combined, first.Name) {
+			combined = append(combined, first.Name)
 		}
 	}
 	if len(combined) > 0 {

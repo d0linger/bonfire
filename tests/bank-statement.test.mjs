@@ -24,6 +24,9 @@ test("bank dates read as ISO dates and impossible days are refused", () => {
   assert.equal(statementDate("2026-12-31T23:30:00Z"), "2027-01-01");
   assert.equal(statementDate("2026-06-30T22:30:00.123Z"), "2026-07-01");
   assert.equal(statementDate("2026-12-31T23:30:00,500Z"), "2027-01-01");
+  assert.equal(statementDate("2026-12-31T23:30:00+0000"), "2027-01-01");
+  assert.equal(statementDate("2026-12-31 23:30:00Z"), "2027-01-01");
+  assert.equal(statementDate("2026-12-31 23:30:00"), "2026-12-31");
   assert.equal(statementDate("31.12.2026"), "2026-12-31");
   assert.equal(statementDate("1.2.26"), "2026-02-01");
   assert.equal(statementDate("05/03/2026"), "2026-03-05");

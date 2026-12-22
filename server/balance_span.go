@@ -104,7 +104,8 @@ func balanceEffect(r row, accounts bool) map[string]int64 {
 
 // checkRepeatedBalances compares the balances recorded within the span with the
 // book balance of their day: an opening with the one before that day, an
-// observed balance with the one at its end.
+// observed balance with the one at its end. Two that agree with it on one day
+// add nothing either, and the cashbook could not remove one of them.
 func checkRepeatedBalances(standing, within []row, accounts bool) error {
 	for _, r := range within {
 		account := balanceAccount(r.Data, accounts)

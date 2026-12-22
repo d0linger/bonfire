@@ -381,10 +381,10 @@ function backupStatus(target, probe = false) {
       : "Schedule disabled";
   if (target.outcome === "failed")
     return "Failed · " + when(target.lastAttempt);
-  if (target.outcome === "warning")
-    return "Done with a note · " + when(target.lastAttempt);
   if (target.due)
     return "Overdue · last success " + when(target.lastSuccess);
+  if (target.outcome === "warning")
+    return "Done with a note · " + when(target.lastAttempt);
   if (target.lastSuccess) return "Successful · " + when(target.lastSuccess);
   return "No successful check recorded";
 }

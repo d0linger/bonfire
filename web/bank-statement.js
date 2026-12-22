@@ -91,8 +91,8 @@ export function statementDate(raw) {
   // The day itself is checked first: a browser reads 31 February as 3 March.
   const check = new Date(date + "T00:00:00Z");
   if (!parts || Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== date) throw Error("Unreadable date: " + raw);
-  if (!/T\d{2}:\d{2}(:\d{2}([.,]\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(text)) return date;
-  const moment = new Date(text.replace(",", "."));
+  if (!/[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(text)) return date;
+  const moment = new Date(text.replace(" ", "T").replace(",", ".").replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
   if (Number.isNaN(moment.getTime())) throw Error("Unreadable date: " + raw);
   return today(moment);
 }

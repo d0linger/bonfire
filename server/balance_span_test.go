@@ -109,6 +109,19 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 	}
 }
 
+// carries checks that no opening holds back what a closing leaves to carry.
+func (f *transactionFixture) carries(end string) {
+	f.t.Helper()
+	tx, err := f.owner.Begin(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer tx.Rollback(f.t.Context())
+	if err = combinedCarry(f.t.Context(), tx, end); err != nil {
+		f.t.Error(err)
+	}
+}
+
 // Balances carried per account are one total once account assignment is off,
 // so they do not hold back what other workspaces carry out of that closing.
 func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
@@ -139,12 +152,16 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 	period.Data.To = "2709-01-31"
 	f.mustBook(ledger, period)
 	closure := manage(ledger, map[string]any{"Action": "period-close", "Target": period.Target}).(string)
+	// Also while only one of the two is carried, whatever the switch says.
 	for i, id := range accounts {
+		manage(ledger, map[string]any{"Action": "accounts", "Accounts": true})
 		carried := at("opening", "2709-02-01", id, int64(1000*(i+1)))
 		carried.Data.Fields = map[string]string{"previous": closure}
 		f.mustBook(ledger, carried)
+		f.carries("2709-01-31")
+		manage(ledger, map[string]any{"Action": "accounts", "Accounts": false})
+		f.carries("2709-01-31")
 	}
-	manage(ledger, map[string]any{"Action": "accounts", "Accounts": false})
 	own := at("opening", "2709-02-01", box, 700)
 	own.Data.Fields = map[string]string{"previous": closure}
 	if err := f.book(fair, own); err != nil {
@@ -196,7 +213,7 @@ func TestCarryIgnoresTheAccountText(t *testing.T) {
 		t.Fatal(err)
 	}
 	must(manage("period-open", period.Target))
-	observed.ID, observed.Base, observed.Data.Account, observed.Data.Note = uuid(), 1, "", "Synthetic correction"
+	observed.ID, observed.Base, observed.Data.Account, observed.Data.Note = uuid(), 1, "Synthetic safe", "Synthetic correction"
 	f.mustBook(ledger, observed)
 	second := must(manage("period-close", period.Target)).(string)
 	for _, day := range []string{"2707-02-01", "2707-03-01"} {
@@ -208,6 +225,13 @@ func TestCarryIgnoresTheAccountText(t *testing.T) {
 	carried.Base, carried.Data.Note = 1, "Synthetic correction"
 	if _, err = carry(carried, "", second); err != nil {
 		t.Fatal(err)
+	}
+	// It names no account, unlike the closing: a switch of the account
+	// assignment does not turn it into one that holds back the others.
+	for _, on := range []bool{true, false} {
+		f.event = ledger
+		f.atomic(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": on})
+		f.carries("2707-01-31")
 	}
 	// Nor does an account hold two balances of a kind on one day.
 	for _, kind := range []string{"opening", "actual"} {

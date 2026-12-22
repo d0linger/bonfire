@@ -8353,9 +8353,8 @@ function backupFindings(answer) {
     // A target that can no longer run, such as S3 without its settings, still
     // shows when its schedule is overdue.
     if (health.enabled && health.outcome === "failed") return [label + " · The last run failed."];
-    if (health.enabled && health.outcome === "warning") return [label + " · The last run ended with a note."];
     const late = Number(health.overdue) || 0;
-    if (late <= 15 * 60) return [];
+    if (late <= 15 * 60) return health.enabled && health.outcome === "warning" ? [label + " · The last run ended with a note."] : [];
     const hours = Math.floor(late / 3600);
     return [
       label +
