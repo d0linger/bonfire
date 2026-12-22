@@ -59,6 +59,12 @@ test("Einzel- und Sammelzählung ergeben denselben Reingewinn mit Spende, Vorver
   assert.equal(takings.value, 10800);
   assert.ok([fee, payout].every((r) => takings.details.includes(r)));
   assert.ok(!takings.details.some((r) => ["bank", "gebühr", "material"].includes(r.ID)));
+  // A combined count covers a wallet retired since, so its bookings are listed too.
+  const retired = entry("altgebühr", "fee", 1500, { Account: "alt" });
+  const all = { ...end, Data: { ...end.Data, Wallet: "", Fields: { countScope: "all" } } }, float = entry("alt-start", "count", 0, { Wallet: "alt", Phase: "Anfang" });
+  const [pooled] = festivalStatement([...rows, entry("alt", "wallet", null, { Retired: true }), float, retired, all]).result;
+  assert.equal(pooled.value, 11500);
+  assert.ok(pooled.details.includes(retired));
   // A payout from one wallet into another counts for each of them.
   const between = entry("umbuchung", "payout", 1500, { Account: "w", To: "w2" });
   assert.ok(festivalStatement([...rows, entry("w2", "wallet"), between, end]).result[0].details.includes(between));
