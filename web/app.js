@@ -4950,7 +4950,8 @@ async function carriedOpening(record, data) {
   // with it or of the same day, or that of one account beside others there.
   const several = rows().filter((r) => r.Kind === "opening" && (carried.includes(r) || r.Data.Date === data.Date)).length > 1;
   const whole = !several && (lines.length === 1 || !rows().some((r) => r.ID === data.Account));
-  const now = whole ? eur(total) : lines.map((l) => verbatim(l.Label) + " " + eur(l.Amount)).join(" · ");
+  // One value of the sentence: its middle dots join no statements of their own.
+  const now = whole ? eur(total) : verbatim(lines.map((l) => l.Label + " " + eur(l.Amount)).join(" · "));
   amount.insertAdjacentHTML(
     "afterend",
     '<small class="hint" role="status">' +

@@ -202,6 +202,13 @@ try {
   for (const part of [/Übungsgiro \S+ 100,00/, /Übungslade \S+ 30,00/]) assert.match((await hint.innerText()).replace(/\s/g, " "), part);
   assert.equal(await button("Use this amount").count(), 0);
   if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/accounts-hint.png" });
+  // The sentence with several accounts stays one in German as well.
+  await page.evaluate(() => localStorage.setItem("bonfire-language", "de"));
+  await page.reload();
+  await page.locator("#closing-records").getByRole("row").filter({ hasText: "Anfangsbestand aus dem Vorjahr" })
+    .getByRole("button", { name: "Bearbeiten", exact: true }).click();
+  const satz = (await dialog.getByText("Übungslade").innerText()).replace(/\s/g, " ");
+  assert.match(satz, /^Der Abschluss des Vorjahres weist jetzt Übungs\S+ \S+ \d+,00 · Übungs\S+ \S+ \d+,00 aus\.$/);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
