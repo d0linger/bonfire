@@ -496,7 +496,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
 			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a
 			LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event `+auditPrintJoins+`
-			WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000`, d.Event)
+			WHERE a.event=$1 AND ($2='Admin' OR NOT `+auditGrant+`) ORDER BY a.id DESC LIMIT 1000`, d.Event, d.Role)
 		if err != nil {
 			return nil, err
 		}

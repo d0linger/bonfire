@@ -143,6 +143,16 @@ const auditActorLabel = `coalesce((SELECT ` + accountLabel + ` FROM users u
 // without an account keeps the stored name.
 const journalActorLabel = `coalesce((SELECT ` + accountLabel + ` FROM users u WHERE u.name=j.actor),j.actor)`
 
+// auditGrant tells the audit rows (alias a) about who may open a workspace,
+// from this release and earlier ones. They name accounts, so only
+// administrators see them, although they belong to the workspace.
+const auditGrant = `(coalesce(a.entity_type,'')='grants_event' OR a.action ~ '^(grant|revoke|Zugriff zugewiesen|Zugriff entzogen|Benutzer zugewiesen)( |$)')`
+
+// auditOpenReason tells the parts of a recorded reason (f.seg) that the
+// server wrote itself; any other part is somebody's text and is withheld.
+const auditOpenReason = `(f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert')
+ OR f.seg ~ '^Rolle (Admin|Write|Read)( → (Admin|Write|Read))?$' OR f.seg ~ '^Zugriff bis (unbefristet|[0-9]{4}-[0-9]{2}-[0-9]{2})$')`
+
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.
 const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), projected AS (
@@ -205,6 +215,7 @@ const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), 
    OR a.entity_type IN ('fire_accounts','fire_account_links','wallet_catalog')
    OR (a.entity_type IS NULL AND a.action IN ('Feuerwehrkonto gepflegt','Wallet created','Wallet updated','Wallet retired'))))
    OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
+ AND ($1='Admin' OR NOT ` + auditGrant + `)
  AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
  AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5) OR lower($5) IN (lower(actor.login),lower(actor.display),lower(actor.label)))
  AND ($6='' OR a.at >= (nullif($6,'')::date::timestamp AT TIME ZONE 'Europe/Vienna'))
@@ -223,9 +234,9 @@ const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), 
  coalesce(audit_object_key('object', nullif(after.data->'Account','""'::jsonb)),'') AS origin,
  coalesce(audit_object_key('object', nullif(after.data->'To','""'::jsonb)),'') AS destination, CASE WHEN p.reason = '' THEN '' ELSE concat_ws(' · ',
    (SELECT string_agg(f.seg,' · ' ORDER BY f.n) FROM unnest(string_to_array(p.reason,' · ')) WITH ORDINALITY AS f(seg,n)
-     WHERE f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert') OR f.seg ~ '^Rolle (Admin|Write|Read) → (Admin|Write|Read)$'),
+     WHERE ` + auditOpenReason + `),
    CASE WHEN EXISTS (SELECT FROM unnest(string_to_array(p.reason,' · ')) AS f(seg)
-     WHERE NOT (f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert') OR f.seg ~ '^Rolle (Admin|Write|Read) → (Admin|Write|Read)$'))
+     WHERE NOT ` + auditOpenReason + `)
      THEN 'Sensitive detail withheld.' END) END AS reason, p.entity_type,p.changes,
  ($1='Admin' AND EXISTS (SELECT FROM decision_evidence WHERE audit_id=p.id)) AS has_decision
  FROM page p LEFT JOIN LATERAL (SELECT revision,data FROM journal_history WHERE event=p.event_id AND operation=p.op_id AND direction=1 ORDER BY id DESC LIMIT 1) after ON true

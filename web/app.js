@@ -8005,7 +8005,10 @@ async function selectFiscalWorkspace(yearID, eventID) {
     : defaultLedger(spaces);
   if (eventID && !chosen)
     throw Error("This workspace is unavailable in the selected fiscal year.");
+  const turn = endedSignIns;
   const out = chosen ? await workspaceRequest(chosen.ID, {}) : null;
+  // An answer for a sign-in that has ended opens nothing for the next one.
+  if (turn !== endedSignIns) throw signInEnded();
   bookingReturn = null;
   lastBookingRow = "";
   selectedYear = yearID;
@@ -9304,6 +9307,7 @@ async function action(fn, waitIfBusy = false) {
     return;
   }
   busy = true;
+  const turn = endedSignIns;
   article.setAttribute("aria-busy", "true");
   try {
     await fn();
@@ -9338,7 +9342,8 @@ async function action(fn, waitIfBusy = false) {
     const next = afterBusy;
     afterBusy = null;
     // A save that failed keeps its dialog and message open; the waiting click is dropped.
-    if (next && !entryDialog.open) action(next);
+    // So is one that waited for a sign-in that has ended: what it pointed at is gone.
+    if (next && !entryDialog.open && turn === endedSignIns) action(next);
   }
 }
 async function submit(f) {

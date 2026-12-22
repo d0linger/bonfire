@@ -323,6 +323,10 @@ func TestSessionRenewal(t *testing.T) {
 	if got := state(struct{}{})["seconds"].(int); got < 29*60 || got > 30*60 {
 		t.Fatalf("renewed for %d seconds, want the 30 minutes of the policy", got)
 	}
+	// The audit log names who stayed signed in, not the system.
+	if got := f.value("SELECT username FROM audit WHERE entity_type='sessions' ORDER BY id DESC LIMIT 1"); got != f.value("SELECT audit_actor_id('leitung')") && got != "leitung" {
+		t.Fatalf("the renewal is recorded for %q", got)
+	}
 	f.value("UPDATE sessions SET started_at=now()-interval '11 hours 55 minutes',expires=now()+interval '60 seconds' WHERE token=$1 RETURNING username", token)
 	if got := state(struct{}{}); got["seconds"].(int) > 5*60 || got["renewable"] != false {
 		t.Fatalf("renewal past the twelve-hour cap: %v", got)

@@ -5,7 +5,7 @@ package main
 var auditLabels = func() map[string]string {
 	labels := map[string]string{
 		"Übernommen": "Accepted", "Konflikt": "Conflict", "Geklärt": "Resolved", "Abgewiesen": "Rejected", "Fehlgeschlagen": "Failed", "Erfolgreich": "Successful",
-		"Anmeldung erfolgreich": "Signed in", "Anmeldung abgewiesen": "Sign-in denied", "Abmeldung": "Signed out",
+		"Anmeldung erfolgreich": "Signed in", "Anmeldung abgewiesen": "Sign-in denied", "Zweiter Faktor vorübergehend gesperrt": "Second factor locked for a while", "Abmeldung": "Signed out",
 		"Eigenes Passwort geändert": "Changed own password", "Eigener Authenticator deaktiviert": "Disabled own authenticator",
 		"Eigene Recoverycodes erneuert": "Regenerated recovery codes", "Eigene Sitzung widerrufen": "Revoked own session",
 		"Andere eigene Sitzungen widerrufen": "Revoked other sessions", "Authenticator eingerichtet": "Authenticator set up", "TOTP eingerichtet": "Authenticator set up",
