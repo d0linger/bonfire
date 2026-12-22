@@ -162,10 +162,18 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 		manage(ledger, map[string]any{"Action": "accounts", "Accounts": false})
 		f.carries("2709-01-31")
 	}
-	own := at("opening", "2709-02-01", box, 700)
+	// Carried as one total, a balance stays used once assignment is on again.
+	manage(fair, map[string]any{"Action": "accounts", "Accounts": false})
+	own := balanceEntry("opening", "2709-02-01", 700)
 	own.Data.Fields = map[string]string{"previous": closure}
 	if err := f.book(fair, own); err != nil {
 		t.Fatal("beside a workspace whose account assignment is off:", err)
+	}
+	manage(fair, map[string]any{"Action": "accounts", "Accounts": true})
+	again := at("opening", "2709-02-01", box, 700)
+	again.Data.Fields = own.Data.Fields
+	if err := f.book(fair, again); err == nil || !strings.Contains(err.Error(), "already been carried forward") {
+		t.Fatalf("the total was carried again under an account: %v", err)
 	}
 	// An approved balance names why it stays; the browser knows its days.
 	late := at("actual", "2709-01-30", box, 800)

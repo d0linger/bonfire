@@ -77,3 +77,17 @@ func TestRenderFailureNamesTheEndOnly(t *testing.T) {
 		t.Errorf("gone: %q", got)
 	}
 }
+
+// A worker of an older release does not archive a database it cannot describe.
+func TestNoArchiveOfANewerSchema(t *testing.T) {
+	files, err := migrations.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = archivable(len(files)); err != nil {
+		t.Errorf("this release's schema: %v", err)
+	}
+	if err = archivable(len(files) + 1); !errors.Is(err, errNewerSchema) || safeBackupError(err) != err.Error() {
+		t.Errorf("a newer schema: %v", err)
+	}
+}

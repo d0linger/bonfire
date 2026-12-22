@@ -148,6 +148,17 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 	return nil
 }
 
+// archivable refuses a database that a newer release has migrated: its
+// checksum may cover what this release does not know, so no release could
+// restore the archive.
+func archivable(schema int) error {
+	files, err := migrations.ReadDir(".")
+	if err == nil && schema > len(files) {
+		err = errNewerSchema
+	}
+	return err
+}
+
 func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (string, string, error) {
 	c, err := b.connect(ctx, db)
 	if err != nil {
@@ -161,6 +172,9 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 	defer tx.Rollback(ctx)
 	var schema int
 	if err = tx.QueryRow(ctx, "SELECT max(version) FROM migrations").Scan(&schema); err != nil {
+		return "", "", err
+	}
+	if err = archivable(schema); err != nil {
 		return "", "", err
 	}
 	m, err := stateManifest(ctx, tx, schema)
@@ -432,6 +446,7 @@ func retainIssuedNumbers(ctx context.Context, frozen *pgx.Conn, staged factorExe
 	return rows.Err()
 }
 
+var errNewerSchema = errors.New("A newer BONFIRE version has migrated the database. Back it up with that version.")
 var errRestoreUnconfirmed = errors.New("restored database connection unconfirmed")
 var errRestoredPending = errors.New("restore committed with pending recovery bookkeeping")
 

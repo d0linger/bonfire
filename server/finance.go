@@ -342,12 +342,16 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		// each workspace, so another workspace's carry does not use up this
 		// one's; the general cashbooks share the one of the cashbook they follow.
 		// Without account assignment either workspace holds one balance only.
+		// An opening under an account its closing does not hold took over the
+		// total before account assignment was switched on.
 		var used, carried bool
 		err = tx.QueryRow(ctx, `WITH day AS (SELECT id::text FROM period_closures WHERE ends=$1
 				UNION ALL SELECT src.id::text FROM events src JOIN fiscal_years y ON y.id=src.fiscal_year WHERE y.ends=$1)
 			SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$2
 				WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger) AND (j.event<>$2 OR j.id<>$3)
-				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'yearSource' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND (NOT e.accounts OR NOT own.accounts OR coalesce(j.data->>'Account','')=$4))),
+				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'yearSource' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND (NOT e.accounts OR NOT own.accounts OR coalesce(j.data->>'Account','')=$4
+					OR NOT EXISTS(SELECT FROM period_closures c CROSS JOIN LATERAL jsonb_array_elements(c.snapshot) held WHERE c.id::text=j.data->'Fields'->>'previous'
+						AND held->>'Kind'='actual' AND coalesce(held->'Data'->>'Account','')=coalesce(j.data->>'Account',''))))),
 			EXISTS(SELECT FROM entries WHERE event=$2 AND id=$3 AND data->'Fields'->>'previous' IN (SELECT id FROM day))`,
 			p.End, d.Event, o.Target, v.Account).Scan(&used, &carried)
 		if err != nil || used && !d.Online {
