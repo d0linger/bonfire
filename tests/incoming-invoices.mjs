@@ -70,6 +70,8 @@ try {
   await form.locator("[name=Date]").fill(clamp(day(0)));
   await form.locator("button:not([type=button]):not([data-next])").click();
   await form.waitFor({ state: "detached" });
+  // Another address is not opened while the save still runs.
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   // The payment was entered in the journal; the overview now shows what is left.
   await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID);
   await first.locator("strong").filter({ hasText: "180,00" }).waitFor();
