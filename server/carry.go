@@ -85,9 +85,13 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, accounts bool, 
 // measured against the period closing it names, also when that was reopened or
 // replaced since: the money it took over does not depend on that.
 func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
-	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,p.id::text,coalesce(j.data->>'Account',''),e.accounts,coalesce((j.data->>'Amount')::bigint,0)
-		FROM period_closures p JOIN entries j ON j.data->'Fields'->>'previous'=p.id::text JOIN events e ON e.id=j.event
-		WHERE j.kind='opening' AND p.ends=$1 ORDER BY e.name,j.event`, end)
+	// Openings carried per account are one total once account assignment is off.
+	rows, err := tx.Query(ctx, `SELECT name,event,closure,account,accounts,sum(amount)::bigint FROM (
+			SELECT e.name,j.event::text AS event,p.id::text AS closure,CASE WHEN e.accounts THEN coalesce(j.data->>'Account','') ELSE '' END AS account,
+				e.accounts,coalesce((j.data->>'Amount')::bigint,0) AS amount
+			FROM period_closures p JOIN entries j ON j.data->'Fields'->>'previous'=p.id::text JOIN events e ON e.id=j.event
+			WHERE j.kind='opening' AND p.ends=$1) carried
+		GROUP BY name,event,closure,account,accounts ORDER BY name,event,closure,account`, end)
 	if err != nil {
 		return err
 	}
@@ -106,7 +110,7 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 		if err != nil {
 			return err
 		}
-		if amount, ok := own[carryAccount(c.Account, c.Accounts)]; (!ok || amount != c.Amount) && !slices.Contains(combined, c.Name) {
+		if amount, ok := own[c.Account]; (!ok || amount != c.Amount) && !slices.Contains(combined, c.Name) {
 			combined = append(combined, c.Name)
 		}
 	}

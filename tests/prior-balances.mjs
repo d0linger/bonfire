@@ -213,7 +213,24 @@ try {
   const period = op("period", "Übungszeitraum", { Date: day("01"), To: day("10") });
   await call("online?event=" + book, { Ops: [period, op("opening", "Übungsbestand", { Date: day("01"), Amount: 4000 }), op("actual", "Übungsbestand", { Date: day("10"), Amount: 4000 })] });
   const previous = await call("manage", { Action: "period-close", Target: period.Target }, 200, at(book));
-  await call("online?event=" + book, { Ops: [op("opening", "Übungsübertrag", { Date: day("11"), Amount: 4000, Fields: { previous } })] });
+  await call("online?event=" + book, { Ops: [op("opening", "Übungsübertrag", { Date: day("11"), Amount: 4000, Fields: { previous } }), op("expense", "Übungsausgabe", { Date: day("15"), Amount: 500 })] });
+  // The balance observed in the approved period stays with it: confirming the
+  // balance for the later posting records one of its own.
+  await page.goto("about:blank");
+  await page.goto(url + "/#Perioden/" + own.ID + "/" + book);
+  await page.locator('[data-act="reconfirmActual"]').first().click();
+  await dialog.locator("#record").waitFor();
+  assert.equal(await dialog.locator("[name=Date]").inputValue(), day("15"));
+  assert.equal(await dialog.locator("[name=type]").inputValue(), "actual");
+  assert.equal(await dialog.getByLabel("Reason for correction").count(), 0);
+  await dialog.locator("[name=amount]").fill("35,00");
+  if (await dialog.locator("[name=Label]").inputValue() === "") await dialog.locator("[name=Label]").fill("Übungsbestand danach");
+  await dialog.locator("#record button:not([type=button])").click();
+  await page.locator("#record").waitFor({ state: "detached" });
+  assert.deepEqual((await call("online?event=" + book, {})).entries.filter((r) => r.Kind === "actual").map((r) => [r.Data.Date, r.Data.Amount, r.Revision]).sort(),
+    [[day("10"), 4000, 1], [day("15"), 3500, 1]]);
+  await page.locator("#closing-verdict:not([hidden])").waitFor();
+  assert.equal(await page.locator('[data-act="reconfirmActual"]').count(), 0);
   await page.goto("about:blank");
   await page.goto(url + "/#Perioden/" + own.ID + "/" + book);
   await page.locator("#closing-records").getByRole("row").filter({ hasText: "Übungsübertrag" }).getByRole("button", { name: "Edit", exact: true }).click();

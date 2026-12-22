@@ -2679,6 +2679,8 @@
   "Saved. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived.": "Gespeichert. Das Foto wurde auf höchstens 4 MiB verkleinert; archiviert wird das verkleinerte Bild.",
   "Backups need attention": "Sicherungen brauchen Aufmerksamkeit",
   "The last run failed.": "Der letzte Lauf ist fehlgeschlagen.",
+  "The last run ended with a note.": "Der letzte Lauf endete mit einem Hinweis.",
+  "A backup job ended with a note.": "Ein Backup-Auftrag endete mit einem Hinweis.",
   "Overdue for less than an hour.": "Seit weniger als einer Stunde überfällig.",
   "Reference {}": "Referenz {}",
   "Overdue for {} hours.": "Seit {} Stunden überfällig.",

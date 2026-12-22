@@ -331,7 +331,8 @@ func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHando
 }
 
 // observeAfterHandover records what is left in the event once its cash went to
-// the cashbook: its observed balance, corrected or new.
+// the cashbook: its observed balance, corrected or new. One in an approved
+// period stays with it, and what followed gets a balance of its own.
 func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover) error {
 	target, base := q.ActualTarget, q.ActualRevision
 	v := data{Label: q.ActualLabel, Note: q.Reason}
@@ -344,10 +345,6 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 		if held {
 			return problem{409, "The event changed. Review the handover again."}
 		}
-		target = walletBatchOperationID(q.Request, "handover-actual")
-		if err := tx.QueryRow(ctx, "SELECT ends::text FROM events WHERE id=$1", d.Event).Scan(&v.Date); err != nil {
-			return err
-		}
 	} else {
 		var current row
 		err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2 AND kind='actual'", d.Event, target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
@@ -357,9 +354,22 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 		if err != nil {
 			return err
 		}
+		approved, err := protectedPeriod(ctx, tx, *d, op{Target: target, Data: current.Data})
+		if err != nil {
+			return err
+		}
 		v = current.Data
 		v.Note = q.Reason
 		v.BalanceOrder, v.PostingOrder = 0, 0
+		if approved {
+			target, base = "", 0
+		}
+	}
+	if target == "" {
+		target = walletBatchOperationID(q.Request, "handover-actual")
+		if err := tx.QueryRow(ctx, "SELECT ends::text FROM events WHERE id=$1", d.Event).Scan(&v.Date); err != nil {
+			return err
+		}
 	}
 	// A balance dated before a posting it covers is not taken at closing.
 	var latest string

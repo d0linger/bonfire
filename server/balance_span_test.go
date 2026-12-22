@@ -109,6 +109,61 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 	}
 }
 
+// Balances carried per account are one total once account assignment is off,
+// so they do not hold back what other workspaces carry out of that closing.
+func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
+	f := newTxFixture(t)
+	from, _, ledger, _ := f.carryLedgers("2709", "2710")
+	fair := f.atomic(f.app.events, "/api/events", event{Name: "Synthetic fair", Year: from.ID, Starts: from.Starts, Ends: from.Ends}).(event).ID
+	manage := func(workspace string, body map[string]any) any {
+		t.Helper()
+		f.event = workspace
+		return f.atomic(f.app.manage, "/api/manage", body)
+	}
+	for _, workspace := range []string{ledger, fair} {
+		manage(workspace, map[string]any{"Action": "accounts", "Accounts": true})
+	}
+	accounts, box := []string{uuid(), uuid()}, uuid()
+	at := func(kind, day, account string, cents int64) op {
+		o := balanceEntry(kind, day, cents)
+		o.Data.Account = account
+		return o
+	}
+	for i, id := range accounts {
+		held := op{ID: uuid(), Target: id, Kind: "account", Data: data{Label: "Synthetic account " + id, Date: from.Starts}}
+		f.mustBook(ledger, held, at("opening", from.Starts, id, int64(1000*(i+1))), at("actual", "2709-01-31", id, int64(1000*(i+1))))
+	}
+	f.mustBook(fair, op{ID: uuid(), Target: box, Kind: "account", Data: data{Label: "Synthetic box", Date: from.Starts}},
+		at("opening", from.Starts, box, 700), at("actual", "2709-01-31", box, 700))
+	period := balanceEntry("period", from.Starts, 0)
+	period.Data.To = "2709-01-31"
+	f.mustBook(ledger, period)
+	closure := manage(ledger, map[string]any{"Action": "period-close", "Target": period.Target}).(string)
+	for i, id := range accounts {
+		carried := at("opening", "2709-02-01", id, int64(1000*(i+1)))
+		carried.Data.Fields = map[string]string{"previous": closure}
+		f.mustBook(ledger, carried)
+	}
+	manage(ledger, map[string]any{"Action": "accounts", "Accounts": false})
+	own := at("opening", "2709-02-01", box, 700)
+	own.Data.Fields = map[string]string{"previous": closure}
+	if err := f.book(fair, own); err != nil {
+		t.Fatal("beside a workspace whose account assignment is off:", err)
+	}
+	// An approved balance names why it stays; the browser knows its days.
+	late := at("actual", "2709-01-30", box, 800)
+	if err := f.book(fair, late); err == nil || err.Error() != inApprovedPeriod {
+		t.Fatalf("an entry in an approved period: %v", err)
+	}
+	out, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+fair, request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if days := out.(map[string]any)["approved"].([]map[string]any); len(days) != 1 || days[0]["Starts"] != from.Starts || days[0]["Ends"] != "2709-01-31" {
+		t.Fatalf("approved periods %v", days)
+	}
+}
+
 // Without account assignment a workspace holds one balance. What its records
 // name as the account does not let the same balance be carried twice.
 func TestCarryIgnoresTheAccountText(t *testing.T) {
@@ -164,6 +219,15 @@ func TestCarryIgnoresTheAccountText(t *testing.T) {
 		twice.Data.Account = "Synthetic safe"
 		if err = f.book(ledger, twice); err == nil || !strings.Contains(err.Error(), "already exists") {
 			t.Errorf("a second %s of the same day: %v", kind, err)
+		}
+		// Nor by moving one there; on its own day it can be corrected.
+		later := balanceEntry(kind, "2707-03-15", 50000)
+		f.mustBook(ledger, later)
+		later.ID, later.Base, later.Data.Note = uuid(), 1, "Synthetic correction"
+		f.mustBook(ledger, later)
+		later.ID, later.Base, later.Data.Date = uuid(), 2, day
+		if err = f.book(ledger, later); err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Errorf("a %s moved to the day of another: %v", kind, err)
 		}
 	}
 }

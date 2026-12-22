@@ -368,3 +368,29 @@ func TestEventHandover(t *testing.T) {
 		t.Fatalf("the retry closed the event %s times", got)
 	}
 }
+
+// An event over the end of an approved period keeps the balance observed
+// there; its handover records what is left as a balance of its own.
+func TestHandoverAfterApprovedPeriod(t *testing.T) {
+	f := newTxFixture(t)
+	from, _, ledger, _ := f.carryLedgers("2711", "2712")
+	fair := f.atomic(f.app.events, "/api/events", event{Name: "Synthetic fair", Year: from.ID, Starts: "2711-01-30", Ends: "2711-02-02"}).(event).ID
+	count := func(phase, day string, cents int64) op {
+		return op{ID: uuid(), Target: countKey("count", "till", phase), Kind: "count", Data: data{Label: phase, Date: day, Amount: amount(cents), Wallet: "till", Phase: phase,
+			Fields: map[string]string{"countMode": "amount", "countScope": "wallet"}}}
+	}
+	observed, period := balanceEntry("actual", "2711-01-31", 0), balanceEntry("period", from.Starts, 0)
+	period.Data.To = "2711-01-31"
+	f.mustBook(fair, op{ID: uuid(), Target: "till", Kind: "wallet", Data: data{Label: "Synthetic till", Date: "2711-01-30"}}, balanceEntry("opening", "2711-01-30", 0), observed)
+	f.mustBook(ledger, balanceEntry("opening", from.Starts, 0), balanceEntry("actual", "2711-01-31", 0), period)
+	f.event = ledger
+	f.atomic(f.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+	f.mustBook(fair, count("Anfang", "2711-02-01", 0), count("Ende", "2711-02-02", 6000))
+	f.event = fair
+	seen, _ := strconv.ParseInt(f.value("SELECT coalesce(max(balance_order),0)::text FROM entries WHERE event=$1", fair), 10, 64)
+	f.atomic(f.app.handOverEvent, "/api/events/handover", eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 6000,
+		Label: "Handover synthetic fair", Date: "2711-02-02", Observe: true, ActualTarget: observed.Target, ActualRevision: 1, ActualLabel: "Synthetic observed after", Seen: seen})
+	if got := f.value("SELECT string_agg(data->>'Date'||' '||revision,',' ORDER BY data->>'Date') FROM entries WHERE event=$1 AND kind='actual'", fair); got != "2711-01-31 1,2711-02-02 1" {
+		t.Fatalf("observed balances after the handover: %s", got)
+	}
+}

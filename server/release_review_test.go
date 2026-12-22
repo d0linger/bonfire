@@ -109,6 +109,11 @@ func TestAuditFilterAndRecoveryFacts(t *testing.T) {
 	if found := rows("event=" + ledger + "&user=legacy/System"); !has(found, legacy) || has(found, personal) {
 		t.Fatal("filtering by legacy/System must return the legacy row only")
 	}
+	// A backup job that ended with a note is found by that outcome.
+	noted := f.value("INSERT INTO audit(event,username,action,subject) VALUES($1,'System','Backup · backup warning','filter') RETURNING id::text", ledger)
+	if found := rows("event=" + ledger + "&outcome=Mit+Hinweis"); len(found) != 1 || !has(found, noted) || found[0].Outcome != "Done with a note" {
+		t.Fatalf("a job that ended with a note is listed as %+v", found)
+	}
 	// Legacy rows: free text after a legacy action stays withheld, an edit
 	// subject that is not a canonical UUID is withheld, and an event by the
 	// legacy System actor keeps System as its source.

@@ -436,6 +436,9 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if frozen && d.Online {
+		return "", problem{409, inApprovedPeriod}
+	}
 	if frozen {
 		return "Konflikt", nil
 	}

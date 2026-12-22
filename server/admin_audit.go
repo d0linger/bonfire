@@ -189,6 +189,7 @@ const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), 
  coalesce(o.kind,'') AS kind,
  CASE WHEN a.action IN ('Übernommen','Konflikt') THEN a.action
       WHEN a.action LIKE 'Backup · % failed' THEN 'Fehlgeschlagen'
+      WHEN a.action LIKE 'Backup · % warning' THEN 'Mit Hinweis'
       WHEN a.action LIKE 'Backup · % ok' THEN 'Erfolgreich'
       WHEN a.action='Anmeldung abgewiesen' THEN 'Abgewiesen'
       ELSE coalesce(o.outcome,'') END AS outcome, o.base,

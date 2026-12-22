@@ -80,9 +80,7 @@ export function statementCents(raw) {
  */
 export function statementDate(raw) {
   const text = String(raw).trim();
-  const moment = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}([.,]\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(text) ? new Date(text) : null;
-  const iso = /^(\d{4})-(\d{2})-(\d{2})(Z|[+-]\d{2}:?\d{2}|[T ]\d{2}:\d{2}.*)?$/.exec(
-    moment && !Number.isNaN(moment.getTime()) ? today(moment) : text);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(Z|[+-]\d{2}:?\d{2}|[T ]\d{2}:\d{2}.*)?$/.exec(text);
   const local = /^(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})$/.exec(text);
   const parts = iso
     ? [iso[1], iso[2], iso[3]]
@@ -90,9 +88,13 @@ export function statementDate(raw) {
       ? [local[3].length === 2 ? "20" + local[3] : local[3], local[2].padStart(2, "0"), local[1].padStart(2, "0")]
       : null;
   const date = parts ? parts.join("-") : "";
+  // The day itself is checked first: a browser reads 31 February as 3 March.
   const check = new Date(date + "T00:00:00Z");
   if (!parts || Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== date) throw Error("Unreadable date: " + raw);
-  return date;
+  if (!/T\d{2}:\d{2}(:\d{2}([.,]\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(text)) return date;
+  const moment = new Date(text.replace(",", "."));
+  if (Number.isNaN(moment.getTime())) throw Error("Unreadable date: " + raw);
+  return today(moment);
 }
 
 /**

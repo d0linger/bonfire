@@ -157,7 +157,7 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		return err
 	}
 	if frozen {
-		return problem{409, "This entry belongs to a closed period."}
+		return problem{409, inApprovedPeriod}
 	}
 	var blocker string
 	err = tx.QueryRow(ctx, `SELECT CASE

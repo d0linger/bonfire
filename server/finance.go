@@ -368,11 +368,13 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		}
 	}
 	// An account has one balance of a kind on a day. A second one would keep the
-	// workspace from closing, and the cashbook does not remove either.
-	if (o.Kind == "opening" || o.Kind == "actual") && (o.Base == 0 || v.Fields["previous"] != "") {
+	// workspace from closing, and the cashbook does not remove either. A record
+	// that stands beside another one already can still be corrected in place.
+	if o.Kind == "opening" || o.Kind == "actual" {
 		var exists bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND id<>$2 AND kind=$3 AND data->>'Date'=$4
-			AND data->>'Amount' IS NOT NULL AND (NOT $5 OR coalesce(data->>'Account','')=$6))`, d.Event, o.Target, o.Kind, v.Date, d.Accounts, v.Account).Scan(&exists)
+		err := tx.QueryRow(ctx, `WITH day AS (SELECT id FROM entries WHERE event=$1 AND kind=$3 AND data->>'Date'=$4
+				AND data->>'Amount' IS NOT NULL AND (NOT $5 OR coalesce(data->>'Account','')=$6))
+			SELECT EXISTS(SELECT FROM day) AND NOT EXISTS(SELECT FROM day WHERE id=$2)`, d.Event, o.Target, o.Kind, v.Date, d.Accounts, v.Account).Scan(&exists)
 		if err != nil || exists && !d.Online {
 			return false, err
 		}

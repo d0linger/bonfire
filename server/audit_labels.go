@@ -4,7 +4,7 @@ package main
 // uses these labels for both display and search, before applying pagination.
 var auditLabels = func() map[string]string {
 	labels := map[string]string{
-		"Übernommen": "Accepted", "Konflikt": "Conflict", "Geklärt": "Resolved", "Abgewiesen": "Rejected", "Fehlgeschlagen": "Failed", "Erfolgreich": "Successful",
+		"Übernommen": "Accepted", "Konflikt": "Conflict", "Geklärt": "Resolved", "Abgewiesen": "Rejected", "Fehlgeschlagen": "Failed", "Mit Hinweis": "Done with a note", "Erfolgreich": "Successful",
 		"Anmeldung erfolgreich": "Signed in", "Anmeldung abgewiesen": "Sign-in denied", "Zweiter Faktor vorübergehend gesperrt": "Second factor locked for a while", "Abmeldung": "Signed out",
 		"Eigenes Passwort geändert": "Changed own password", "Eigener Authenticator deaktiviert": "Disabled own authenticator",
 		"Eigene Recoverycodes erneuert": "Regenerated recovery codes", "Eigene Sitzung widerrufen": "Revoked own session",

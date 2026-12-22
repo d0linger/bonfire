@@ -53,7 +53,8 @@ func TestClosingPreviewChecksCurrentLedgerWithoutLockingIt(t *testing.T) {
 func TestDuplicateOpeningsBlockClosingEndpoints(t *testing.T) {
 	f := newTxFixture(t)
 	const start, end = "2831-01-01", "2831-01-03"
-	const message = "Multiple opening balances exist for the same account."
+	// A later opening repeats the book balance of its day; one that does not blocks.
+	const message = "Correct this recorded balance first; it differs from the book balance of its day: opening · 2831-01-02"
 	call := func(fn endpoint, path string, body any) any {
 		t.Helper()
 		out, err := f.request(t.Context(), fn, path, body)
@@ -75,15 +76,15 @@ func TestDuplicateOpeningsBlockClosingEndpoints(t *testing.T) {
 	}})
 	issues := call(f.app.syncEvent, path, request{ClosingPreview: true}).([]closingIssue)
 	if !slices.ContainsFunc(issues, func(i closingIssue) bool { return i.Area == "balances" && i.Message == message }) {
-		t.Errorf("closing preview missed duplicate openings: %v", issues)
+		t.Errorf("closing preview missed the second opening: %v", issues)
 	}
 	for _, action := range []string{"Abschluss", "Geschäftsjahr abschließen"} {
 		if _, err := f.request(t.Context(), f.app.syncEvent, path, request{Action: action}); err == nil || err.Error() != message {
-			t.Errorf("%s: got %v, want duplicate opening error", action, err)
+			t.Errorf("%s: got %v, want the second opening refused", action, err)
 		}
 	}
 	if _, err := f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target}); err == nil || err.Error() != message {
-		t.Errorf("period closing: got %v, want duplicate opening error", err)
+		t.Errorf("period closing: got %v, want the second opening refused", err)
 	}
 	if got := f.value("SELECT count(*)::text FROM event_closures WHERE event=$1", f.event); got != "0" {
 		t.Errorf("recorded %s event closures", got)

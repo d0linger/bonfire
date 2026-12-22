@@ -88,7 +88,7 @@ const badge = (label, tone = "ok") =>
 
 const outcomeLabel = (value) => ({
   Übernommen: "Accepted", Konflikt: "Conflict", Geklärt: "Resolved",
-  Abgewiesen: "Rejected", Erfolgreich: "Successful", Fehlgeschlagen: "Failed",
+  Abgewiesen: "Rejected", Erfolgreich: "Successful", Fehlgeschlagen: "Failed", "Mit Hinweis": "Done with a note",
 }[value] || value);
 
 function integrity(checks, at) {
@@ -156,6 +156,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
         "Geklärt",
         "Abgewiesen",
         "Erfolgreich",
+        "Mit Hinweis",
         "Fehlgeschlagen",
       ]
         .map((value) => option(value, outcomeLabel(value), filters.outcome))
@@ -380,6 +381,8 @@ function backupStatus(target, probe = false) {
       : "Schedule disabled";
   if (target.outcome === "failed")
     return "Failed · " + when(target.lastAttempt);
+  if (target.outcome === "warning")
+    return "Done with a note · " + when(target.lastAttempt);
   if (target.due)
     return "Overdue · last success " + when(target.lastSuccess);
   if (target.lastSuccess) return "Successful · " + when(target.lastSuccess);
@@ -417,12 +420,14 @@ export function mountStatus(host, { api }) {
       const links =
         '<div class="actions"><button type="button" class="secondary" data-admin-route="Backup">Open backups</button>' +
         '<button type="button" class="secondary" data-admin-route="Audit-Log">Open audit log</button></div>';
-      const failed = [backup?.local, backup?.s3, backup?.probe].some(
-        (x) => x?.outcome === "failed",
-      );
+      const jobs = [backup?.local, backup?.s3, backup?.probe, backup?.recent?.[0]];
+      const failed = jobs.slice(0, 3).some((x) => x?.outcome === "failed");
+      const noted = jobs.some((x) => x?.outcome === "warning");
       const warning = failed
         ? '<div class="ops-warning"><strong>Backup or restore test failed.</strong> <button type="button" class="secondary" data-admin-route="Audit-Log" data-admin-search="Backup">View backup events</button></div>'
-        : "";
+        : noted
+          ? '<div class="ops-warning"><strong>A backup job ended with a note.</strong> <button type="button" class="secondary" data-admin-route="Backup">Open backups</button></div>'
+          : "";
       root.innerHTML =
         intro +
         warning +

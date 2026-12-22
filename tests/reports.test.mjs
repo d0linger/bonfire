@@ -7,7 +7,7 @@ import { closure, exportContext, invoiceReference, zeroStart } from "../web/cont
 import { denominationNeeds, eur, summary } from "../web/domain.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
 import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.js";
-import { closingCountTotal, latePostings, untracedObservation } from "../web/domain.js";
+import { closingCountTotal, latePostings, staysInPeriod, untracedObservation } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { renderTables, tablesFor } from "../web/layouts.js";
@@ -604,6 +604,13 @@ test("the closing check names each posting after the observed balance and offers
   const untraced = { Area: "balances", Message: "Reconfirm the observed balance before closing." };
   assert.match(closingIssues([untraced], { General: false }, [], "Write", [], true), /data-act="reconfirmActual"/);
   assert.doesNotMatch(closingIssues([untraced], { General: false }, [], "Read", [], false), /reconfirmActual/);
+});
+test("an observed balance within a period stays with it once later postings need one", () => {
+  const observed = row("actual", { Date: "2042-01-31", Amount: 100 }), january = [{ Starts: "2042-01-01", Ends: "2042-01-31" }];
+  assert.equal(staysInPeriod(observed, "2042-02-03", january), true);
+  assert.equal(staysInPeriod(observed, "2042-01-31", january), false);
+  assert.equal(staysInPeriod(observed, "2042-02-03", []), false);
+  assert.equal(staysInPeriod(observed, "2042-02-03", [{ Starts: "2042-02-01", Ends: "2042-02-28" }]), false);
 });
 test("a year closed in parts counts its first opening and its last observed balance", async () => {
   const { standingBalances } = await import("../web/domain.js");

@@ -99,6 +99,7 @@ import {
   closingCountTotal,
   latePostings,
   untracedObservation,
+  staysInPeriod,
   standingBalances,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
@@ -4688,6 +4689,42 @@ function openRecord(trigger, item = null, copy = null) {
   updateChoices(record);
   recordBaseline = recordValues(record);
 }
+// The observed balance is confirmed again, dated no earlier than the last
+// posting it has to cover, from what the closing counts found. One within an
+// approved or recorded period stays with it: what followed gets its own.
+function reconfirmActual(trigger) {
+  const late = latePostings(rows(), s.event.Accounts);
+  const observed = late[0]?.actual || untracedObservation(rows(), s.event.Accounts);
+  if (!observed || !writableWorkspace()) return;
+  const last = late
+    .filter((l) => l.actual === observed)
+    .map((l) => l.row.Data.Date)
+    .sort()
+    .at(-1);
+  const day = last || s.event.Ends;
+  const recorded = rows().filter((r) => r.Kind === "period").map((r) => ({ Starts: r.Data.Date, Ends: r.Data.To }));
+  const separate = staysInPeriod(observed, day, [...(s.approved || []), ...recorded]);
+  kind = "actual";
+  openRecord(separate ? trigger : article.querySelector('[data-act="focusEntry"]'), separate ? null : observed);
+  const form = entryDialog.querySelector("#record");
+  if (!form) return;
+  if (separate) {
+    // An amount from the closing counts is already suggested.
+    form.elements.Date.value = day;
+    if (s.event.Accounts) form.elements.Account.value = observed.Data.Account;
+    recordBaseline = recordValues(form);
+    return;
+  }
+  if (last && last > form.elements.Date.value) form.elements.Date.value = last;
+  const counted = s.event.Accounts ? null : closingCountTotal(rows());
+  if (counted == null || counted === observed.Data.Amount) return;
+  form.elements.amount.value = amountInput(counted);
+  form.elements.amount.insertAdjacentHTML(
+    "afterend",
+    '<small class="field-hint">Prefilled from the closing counts; confirmed before: ' + esc(eur(observed.Data.Amount)) +
+      ". Check it against the cash before saving.</small>",
+  );
+}
 // The card providers this workspace has used, the most recent first.
 function knownProviders() {
   const seen = recent(rows())
@@ -8316,6 +8353,7 @@ function backupFindings(answer) {
     // A target that can no longer run, such as S3 without its settings, still
     // shows when its schedule is overdue.
     if (health.enabled && health.outcome === "failed") return [label + " · The last run failed."];
+    if (health.enabled && health.outcome === "warning") return [label + " · The last run ended with a note."];
     const late = Number(health.overdue) || 0;
     if (late <= 15 * 60) return [];
     const hours = Math.floor(late / 3600);
@@ -9330,7 +9368,7 @@ async function action(fn, waitIfBusy = false) {
           "beforeend",
           button("sync", "Refresh entries", true),
         );
-      else if (e.status === 409 && edit && entryDialog.querySelector("#record")) {
+      else if (e.status === 409 && edit && message !== "This entry belongs to a closed period." && entryDialog.querySelector("#record")) {
         entryDialog.querySelector("#record button:not([type=button])").disabled = true;
         alert.insertAdjacentHTML("beforeend", button("reviewLatestRecord", "Compare current entry", true));
       }
@@ -11697,33 +11735,9 @@ document.addEventListener("click", (e) => {
           article
         ).focus();
         return;
-      case "reconfirmActual": {
-        // The observed balance is confirmed again, dated no earlier than the
-        // last posting it has to cover, from what the closing counts found.
-        const late = latePostings(rows(), s.event.Accounts);
-        const observed = late[0]?.actual || untracedObservation(rows(), s.event.Accounts);
-        if (!observed || !writableWorkspace()) return;
-        kind = "actual";
-        openRecord(article.querySelector('[data-act="focusEntry"]'), observed);
-        const form = entryDialog.querySelector("#record");
-        if (!form) return;
-        const last = late
-          .filter((l) => l.actual === observed)
-          .map((l) => l.row.Data.Date)
-          .sort()
-          .at(-1);
-        if (last && last > form.elements.Date.value) form.elements.Date.value = last;
-        const counted = s.event.Accounts ? null : closingCountTotal(rows());
-        if (counted != null && counted !== observed.Data.Amount) {
-          form.elements.amount.value = amountInput(counted);
-          form.elements.amount.insertAdjacentHTML(
-            "afterend",
-            '<small class="field-hint">Prefilled from the closing counts; confirmed before: ' + esc(eur(observed.Data.Amount)) +
-              ". Check it against the cash before saving.</small>",
-          );
-        }
+      case "reconfirmActual":
+        reconfirmActual(b);
         return;
-      }
       case "focusEntry":
         // The organization profile is one record: the button changes it.
         openRecord(

@@ -573,6 +573,11 @@ export function latePostings(rows, accounts) {
   }
   return late.sort((a, b) => (a.row.Data.Date || "").localeCompare(b.row.Data.Date || ""));
 }
+// An observed balance of a period stays with it: postings after the period need
+// an observed balance of their own. Each period names its first and last day.
+export function staysInPeriod(observed, day, periods) {
+  return periods.some((p) => p.Starts <= observed.Data.Date && observed.Data.Date <= p.Ends && day > p.Ends);
+}
 // An observed balance recorded before the order of postings was traced. The
 // server asks for it to be confirmed again before the workspace closes.
 export function untracedObservation(rows, accounts) {

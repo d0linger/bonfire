@@ -61,6 +61,14 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
 
+    // A backup that was written but left something undone is told as well.
+    ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
+      body: { local: { enabled: true, outcome: "warning" }, probe: { enabled: true, outcome: "ok" } },
+    }));
+    await page.locator("#backup-check").waitFor();
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["Local volume · The last run ended with a note."]);
+    await context.close();
+
     // On time, and late by less than the alert's 15 minutes: no warning.
     ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
       body: { local: { enabled: true, outcome: "ok", overdue: 600 }, probe: { enabled: true, outcome: "ok" } },
@@ -101,6 +109,14 @@ try {
   await Promise.race([recovered.promise, page.waitForTimeout(15000).then(() => Promise.reject(Error("The backup page stopped asking about the job.")))]);
   await page.getByText("Synthetic outage.").waitFor({ state: "detached" });
   await page.unroute("**/api/admin/backup?files=all");
+  // System status names a job that ended with a note, also one without a schedule.
+  await page.route("**/api/admin/backup", async (route) => {
+    const response = await route.fetch(), state = await response.json();
+    await route.fulfill({ response, json: { ...state, local: { ...state.local, outcome: "ok" }, recent: [{ job: "synthetic", action: "restore", outcome: "warning" }] } });
+  });
+  await page.goto(origin + "/#Systemstatus");
+  await page.locator(".ops-warning").getByText("A backup job ended with a note.").waitFor();
+  await page.unroute("**/api/admin/backup");
   assert.deepEqual(errors, []);
   await context.close();
 
