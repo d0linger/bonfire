@@ -100,6 +100,22 @@ func TestWalletPaymentsNamedByAccount(t *testing.T) {
 	if err := validateSettlement(settled); err != nil {
 		t.Errorf("settlement with a fee from the wallet: %v", err)
 	}
+	// A wallet that only passed a payout on to a reimbursement and was never
+	// counted has no takings to settle. Cash booked by hand still needs counts.
+	passed := []row{
+		{ID: "w", Kind: "wallet"},
+		{ID: "p", Kind: "payout", Data: data{Account: "terminal", To: "w", Date: day, PostingOrder: 1, Amount: amount(5000)}},
+		{ID: "r", Kind: "reimbursement", Data: data{Account: "w", Date: day, PostingOrder: 2, Amount: amount(5000)}},
+	}
+	if err := validateSettlement(passed); err != nil {
+		t.Errorf("a wallet that was never counted: %v", err)
+	}
+	if err := validateSettlement(append(passed, row{ID: "i", Kind: "income", Data: data{Account: "w", Method: "Bar", Date: day, PostingOrder: 3, Amount: amount(100)}})); err == nil {
+		t.Error("cash income of a wallet that was never counted passed")
+	}
+	if !slices.Contains(statementKinds, "payout") {
+		t.Error("the comparison with last year's event leaves out payouts")
+	}
 	for _, kind := range []string{"reimbursement", "fee", "payout"} {
 		if !slices.Contains(settlementKinds, kind) {
 			t.Errorf("a period's settlement check leaves out %s", kind)

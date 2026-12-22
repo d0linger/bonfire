@@ -143,23 +143,19 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 // keptYearSource gives the fields an edited opening balance is saved with. One
 // carried from the prior year stays linked to that closing, which the edit
 // cannot name itself, so that a later change there is still noticed:
-//   - An unchanged amount keeps the link as it is, while the closing holds
-//     anything for the opening.
-//   - An amount the prior year's current closing holds renews the link, which
-//     is how an opening is reviewed after that closing was replaced.
-//   - Another amount is entered by hand and ends the link, unless the prior
-//     year is open: then its next closing decides.
+//   - While the prior year is open, the link stays: its next closing decides.
+//   - The balance the closing in force holds for the opening renews the link.
+//     This is how an opening is reviewed after that closing was replaced.
+//   - An unchanged amount keeps the link as it is. If the closing was replaced
+//     and nothing tells what it holds for the opening, reviewing it makes it an
+//     entry of its own.
+//   - Another amount is entered by hand and ends the link.
 //
 // What the closing holds for an opening is the balance of the accounts it was
 // carried from (see carriedBalance).
 func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]string, error) {
 	var stored data
-	var carried, others int64
-	err := tx.QueryRow(ctx, `SELECT j.data,coalesce(sum((k.data->>'Amount')::bigint) FILTER (WHERE k.data->'Fields'->>'yearSource'=j.data->'Fields'->>'yearSource'),0)::bigint,
-			coalesce(sum((k.data->>'Amount')::bigint),0)::bigint
-		FROM entries j LEFT JOIN entries k ON k.event=j.event AND k.id<>j.id AND k.kind='opening'
-		WHERE j.event=$1 AND j.id=$2 GROUP BY j.data`, d.Event, o.Target).Scan(&stored, &carried, &others)
-	if err != nil {
+	if err := tx.QueryRow(ctx, "SELECT data FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&stored); err != nil {
 		return nil, err
 	}
 	source := stored.Fields["yearSource"]
@@ -167,25 +163,41 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 	if source == "" || o.Data.Amount == nil || o.Data.Fields["previous"] != "" {
 		return o.Data.Fields, nil
 	}
+	var open bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM events e WHERE e.id=$1 AND NOT e.closed AND NOT EXISTS(
+		SELECT FROM period_closures p JOIN fiscal_years y ON y.id=p.fiscal_year AND p.starts=y.starts AND p.ends=y.ends
+		WHERE y.id=e.fiscal_year AND p.reopened_at IS NULL))`, source).Scan(&open); err != nil {
+		return nil, err
+	}
 	lines, err := yearCarryLines(ctx, tx, d.Event)
 	if err != nil {
 		return nil, err
 	}
 	lines = slices.DeleteFunc(lines, func(l yearCarryLine) bool { return l.Source != source })
-	held, known, err := carriedBalance(lines, stored.Fields["yearAccounts"])
+	accounts := stored.Fields["yearAccounts"]
+	if accounts == "" && stored.Account == "" {
+		// Carried without account assignment before the list was recorded.
+		accounts = "[]"
+	}
+	held, known, err := carriedBalance(lines, accounts)
 	if err != nil {
 		return nil, err
 	}
-	matches := known && held == *o.Data.Amount
-	if known && stored.Fields["yearAccounts"] == "" {
-		// Carried before the accounts were recorded: the openings together make
-		// up the closing's total, those still linked or, once one was corrected
-		// by hand, all of them.
-		matches = held == *o.Data.Amount+carried || held == *o.Data.Amount+others
-	}
-	unchanged := stored.Amount != nil && *stored.Amount == *o.Data.Amount
-	if len(lines) > 0 && !matches && (!known || !unchanged) {
-		return o.Data.Fields, nil
+	renewed := known && held == *o.Data.Amount
+	if !open && !renewed {
+		if stored.Amount == nil || *stored.Amount != *o.Data.Amount {
+			return o.Data.Fields, nil
+		}
+		if !known {
+			var replaced problem
+			err := validateCarry(ctx, tx, d.Event, []row{{Kind: "opening", Data: stored}})
+			if errors.As(err, &replaced) {
+				return o.Data.Fields, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	// The link goes into the entry only, never into the record of the
 	// operation that shares this map.
@@ -198,7 +210,10 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 			fields[name] = value
 		}
 	}
-	if matches {
+	if accounts != "" {
+		fields["yearAccounts"] = accounts
+	}
+	if renewed {
 		fields["yearStamp"], fields["yearPeriod"] = lines[0].Stamp, lines[0].Period
 	}
 	return fields, nil
@@ -212,15 +227,16 @@ var yearLink = []string{"yearSource", "yearStamp", "yearPeriod", "yearAccounts"}
 // carried from the named accounts, and whether it holds any of them. An opening
 // without account assignment names none and stands for the whole closing. So
 // does one carried from a closing without account assignment, which is one
-// balance under no account, also when a later one names accounts. For an opening
-// carried before the accounts were recorded, only that total is known.
+// balance under no account, also when a later one names accounts. Of an opening
+// carried before the accounts were recorded, nothing is known.
 func carriedBalance(lines []yearCarryLine, recorded string) (int64, bool, error) {
+	if recorded == "" {
+		return 0, false, nil
+	}
 	var total, held int64
 	var accounts []string
-	if recorded != "" {
-		if err := json.Unmarshal([]byte(recorded), &accounts); err != nil {
-			return 0, false, err
-		}
+	if err := json.Unmarshal([]byte(recorded), &accounts); err != nil {
+		return 0, false, err
 	}
 	known := false
 	for _, l := range lines {

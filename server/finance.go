@@ -532,6 +532,7 @@ func validateSettlement(rows []row) error {
 	}
 	movements := make(map[string][]row)
 	settlements := make(map[string]*int64)
+	takings := make(map[string]bool)
 	for _, entry := range rows {
 		if wallet, ok := strings.CutPrefix(entry.ID, "settlement:"); ok {
 			settlements[wallet] = entry.Data.Amount
@@ -546,6 +547,12 @@ func validateSettlement(rows []row) error {
 				slices.Contains(journalKinds, entry.Kind) && (v.Method == "" || v.Method == "Bar"))
 			if relevant || cashAdjustment(entry, func(value string) bool { return value == id }, false) != 0 {
 				movements[id] = append(movements[id], entry)
+				// A payout, or a booking that names the wallet only as its account
+				// and no payment method, counts in the takings of a counted wallet.
+				// Alone it does not make one of a wallet that was never counted: its
+				// account balance covers it.
+				takings[id] = takings[id] || relevant || v.Method == "Bar" ||
+					slices.Contains([]string{"supply", "skim", "transfer", "cashback"}, entry.Kind)
 			}
 		}
 	}
@@ -554,7 +561,7 @@ func validateSettlement(rows []row) error {
 			continue
 		}
 		booked := settlements[r.ID]
-		if len(movements[r.ID]) == 0 && booked == nil {
+		if !takings[r.ID] && booked == nil {
 			continue
 		}
 		amount, ok := walletRevenue(movements[r.ID], r.ID)

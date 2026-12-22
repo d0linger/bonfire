@@ -357,6 +357,22 @@ func (c *accountCarry) edited(account string, cents int64) string {
 	return c.value("SELECT coalesce(data->'Fields'->>'yearStamp','')"+where, c.target, account)
 }
 
+// stops checks whether the target's carried openings keep it from closing.
+func (c *accountCarry) stops(step string, want bool) {
+	c.t.Helper()
+	tx, err := c.owner.Begin(c.t.Context())
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	err = validateCarry(c.t.Context(), tx, c.target, c.entriesOf(c.target))
+	if rollback := tx.Rollback(c.t.Context()); rollback != nil {
+		c.t.Fatal(rollback)
+	}
+	if (err != nil) != want {
+		c.t.Fatalf("%s: carried balances refused %t (%v), want %t", step, err != nil, err, want)
+	}
+}
+
 func (c *accountCarry) expect(step, got, want string) {
 	c.t.Helper()
 	if got != want {
@@ -389,48 +405,45 @@ func TestEditedOpeningOfItsOwnAccount(t *testing.T) {
 	c.expect("the second account's own balance", c.edited(safe, 10000), "2")
 	c.expect("still the other account's balance", c.edited(bank, 10000), "1")
 	c.expect("its own new balance", c.edited(bank, 12000), "2")
-	// An opening carried before its accounts were recorded is known by the sum
-	// of all openings carried from that closing.
-	if _, err := c.owner.Exec(t.Context(), "UPDATE entries SET data=data #- '{Fields,yearAccounts}' WHERE event=$1 AND kind='opening'", c.target); err != nil {
-		t.Fatal(err)
-	}
-	c.closeWith(3, 12500, 9500)
-	c.closeWith(4, 13000, 9000)
-	c.expect("unchanged sum", c.edited(bank, 12000), "4")
-	c.closeWith(5, 14000, 9000)
-	c.expect("changed sum", c.edited(bank, 12000), "4")
-	// Corrected one after the other, the first does not fit the total yet and
-	// is entered by hand. The last fits with it and is linked, so that a later
-	// change of the closing is still noticed.
-	c.expect("first correction", c.edited(bank, 14000), "")
-	c.expect("second correction", c.edited(safe, 9000), "5")
-	c.expect("kept", c.edited(safe, 9000), "5")
-	stops := func(step string, want bool) {
-		t.Helper()
-		tx, err := c.owner.Begin(t.Context())
-		if err != nil {
+	// An opening carried before its accounts were recorded cannot be compared
+	// with them, nor can one whose account the closing no longer has. Unchanged,
+	// both keep a link that is current. Once the closing is replaced, reviewing
+	// one makes it an entry of its own.
+	for account, list := range map[string]any{bank: nil, safe: `["gone"]`} {
+		if _, err := c.owner.Exec(t.Context(), `UPDATE entries SET data=CASE WHEN $3::text IS NULL THEN data #- '{Fields,yearAccounts}'
+			ELSE jsonb_set(data,'{Fields,yearAccounts}',to_jsonb($3::text)) END WHERE event=$1 AND kind='opening' AND data->>'Account'=$2`, c.target, account, list); err != nil {
 			t.Fatal(err)
 		}
-		err = validateCarry(t.Context(), tx, c.target, c.entriesOf(c.target))
-		if rollback := tx.Rollback(t.Context()); rollback != nil {
-			t.Fatal(rollback)
-		}
-		if (err != nil) != want {
-			t.Fatalf("%s: carried balances refused %t (%v), want %t", step, err != nil, err, want)
-		}
 	}
-	stops("all corrected", false)
-	c.closeWith(6, 14000, 9500)
-	stops("closing replaced", true)
-	c.expect("corrected again", c.edited(safe, 9500), "6")
-	stops("corrected again", false)
-	// A closing without the account it came from holds nothing to review an
-	// opening against: saving it makes it an entry of its own.
-	if _, err := c.owner.Exec(t.Context(), `UPDATE entries SET data=jsonb_set(data,'{Fields,yearAccounts}',to_jsonb('["gone"]'::text))
-		WHERE event=$1 AND kind='opening' AND data->>'Account'=$2`, c.target, safe); err != nil {
+	c.expect("accounts unknown", c.edited(bank, 12000), "2")
+	c.expect("account gone", c.edited(safe, 10000), "2")
+	c.stops("nothing replaced", false)
+	c.closeWith(3, 12500, 10000)
+	c.stops("closing replaced", true)
+	c.expect("accounts unknown, corrected", c.edited(bank, 12500), "")
+	c.stops("one left to review", true)
+	c.expect("account gone, reviewed", c.edited(safe, 10000), "")
+	c.stops("all reviewed", false)
+}
+
+// A fiscal year added between two others does not tie the later one to a
+// closing it can no longer be compared with.
+func TestCarriedOpeningAcrossAddedYear(t *testing.T) {
+	c := newTxFixture(t).accountCarry("2881", "2883")
+	c.manage(c.target, map[string]any{"Action": "accounts", "Accounts": false})
+	c.closeWith(1, 10000, 5000)
+	c.carry(nil)
+	c.atomic(c.app.years, "/api/years", fiscalYear{Name: "Carry link 2882", Starts: "2882-01-01", Ends: "2882-12-31"})
+	c.expect("closing unchanged", c.edited("", 15000), "1")
+	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
+	c.expect("prior year open", c.edited("", 15100), "1")
+	c.stops("prior year open", true)
+	if _, err := c.request(t.Context(), c.app.syncEvent, "/api/online?event="+c.source, request{Action: "Abschluss"}); err != nil {
 		t.Fatal(err)
 	}
-	c.expect("account no longer in the closing", c.edited(safe, 9500), "")
+	c.stops("prior year closed again", true)
+	c.expect("reviewed", c.edited("", 15100), "")
+	c.stops("reviewed", false)
 }
 
 // A period closing that is replaced by one without the workspace's balance
@@ -521,7 +534,7 @@ func TestCarriedBalance(t *testing.T) {
 		{"no account, closed with accounts later", `[""]`, lines[:2], 120, true},
 		{"the whole closing", `[]`, lines, 123, true},
 		{"account no longer in the closing", `["c"]`, lines, 0, false},
-		{"carried before accounts were recorded", "", lines, 123, true},
+		{"carried before accounts were recorded", "", lines, 0, false},
 		{"prior year open", `[]`, nil, 0, false},
 	} {
 		got, known, err := carriedBalance(c.lines, c.recorded)
@@ -544,6 +557,13 @@ func TestYearCarryWithoutAccounts(t *testing.T) {
 	c.closeWith(2, 11000, 5000)
 	c.expect("old total", c.edited("", 15000), "1")
 	c.expect("new total", c.edited("", 16000), "2")
+	// Carried before the list existed, it stands for the whole closing as well.
+	if _, err := c.owner.Exec(t.Context(), "UPDATE entries SET data=data #- '{Fields,yearAccounts}' WHERE event=$1 AND kind='opening'", c.target); err != nil {
+		t.Fatal(err)
+	}
+	c.closeWith(3, 11000, 6000)
+	c.expect("old total without a list", c.edited("", 16000), "2")
+	c.expect("new total without a list", c.edited("", 17000), "3")
 }
 
 // Records keep their account when account assignment is switched off. What was

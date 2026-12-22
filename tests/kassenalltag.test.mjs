@@ -53,6 +53,12 @@ test("Einzel- und Sammelzählung ergeben denselben Reingewinn mit Spende, Vorver
     a.total,
   );
   assert.equal(festivalStatement(rows).total, null);
+  // Every booking that counts in the takings is listed with them.
+  const fee = entry("leihgebühr", "fee", 1500, { Account: "w" }), payout = entry("kasse", "payout", 700, { Account: "terminal", To: "w" });
+  const [takings] = festivalStatement([...rows, fee, payout, end]).result;
+  assert.equal(takings.value, 10800);
+  assert.ok([fee, payout].every((r) => takings.details.includes(r)));
+  assert.ok(!takings.details.some((r) => ["bank", "gebühr", "material"].includes(r.ID)));
 });
 
 test("Zwei Gästepreislisten je Blatt behalten auf Folgeseiten jeden Artikel in beiden Fassungen", async () => {
