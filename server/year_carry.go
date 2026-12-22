@@ -33,11 +33,13 @@ func yearCarryLines(ctx context.Context, tx pgx.Tx, target, source string) ([]ye
 	LEFT JOIN LATERAL (SELECT version,snapshot,account_mode FROM event_closures WHERE event=e.id AND e.closed ORDER BY version DESC LIMIT 1) c ON true
 	LEFT JOIN period_closures p ON c.version IS NULL AND p.fiscal_year=y.id AND p.starts=y.starts AND p.ends=y.ends AND p.reopened_at IS NULL
 	CROSS JOIN LATERAL (
-		SELECT CASE WHEN coalesce(c.account_mode,p.account_mode) THEN coalesce(j->'Data'->>'Account','') ELSE '' END AS account,
-			(j->'Data'->>'Amount')::bigint AS amount
-		FROM jsonb_array_elements(coalesce(c.snapshot,p.snapshot)) j
-		WHERE j->>'Kind'='actual' AND (c.version IS NOT NULL OR EXISTS(
-			SELECT FROM devices WHERE id=(j->>'Device')::uuid AND event=e.id))
+		-- Of several balances observed on an account the last one stands (balanceSpan).
+		SELECT account,amount FROM (SELECT o.account,(j->'Data'->>'Amount')::bigint AS amount,
+				rank() OVER (PARTITION BY o.account ORDER BY j->'Data'->>'Date' DESC) AS place
+			FROM jsonb_array_elements(coalesce(c.snapshot,p.snapshot)) j CROSS JOIN LATERAL (SELECT
+				CASE WHEN coalesce(c.account_mode,p.account_mode) THEN coalesce(j->'Data'->>'Account','') ELSE '' END AS account) o
+			WHERE j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL AND (c.version IS NOT NULL OR EXISTS(
+				SELECT FROM devices WHERE id=(j->>'Device')::uuid AND event=e.id))) observed WHERE place=1
 	) a
 	LEFT JOIN entries ac ON ac.event=e.id AND ac.id=a.account AND ac.kind IN ('wallet','account')
 	WHERE $2='' OR e.id::text=$2 AND EXISTS(SELECT FROM entries WHERE event=$1 AND kind='opening' AND data->'Fields'->>'yearSource'=$2)

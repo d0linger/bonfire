@@ -14,9 +14,18 @@ type priorPeriod struct {
 	Actuals map[string]int64
 }
 
+// carryAccount names the account a balance is carried to. Without account
+// assignment a workspace has one balance, whatever text its records name.
+func carryAccount(account string, accounts bool) string {
+	if accounts {
+		return account
+	}
+	return ""
+}
+
 // validateCarry checks the carried openings among one workspace's records
 // against the closings they came from.
-func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) error {
+func validateCarry(ctx context.Context, tx pgx.Tx, event string, accounts bool, rows []row) error {
 	sources, matched := map[string]priorPeriod{}, map[string]bool{}
 	for _, r := range rows {
 		v := r.Data
@@ -56,13 +65,13 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 		src, ok := sources[v.Date]
 		if !ok {
 			var err error
-			src, err = prior(ctx, tx, event, v.Date)
+			src, err = prior(ctx, tx, event, accounts, v.Date)
 			if err != nil {
 				return err
 			}
 			sources[v.Date] = src
 		}
-		amount, ok := src.Actuals[v.Account]
+		amount, ok := src.Actuals[carryAccount(v.Account, accounts)]
 		if !ok || src.ID != v.Fields["previous"] || v.Amount == nil || *v.Amount != amount {
 			return fail("The carry-forward refers to a superseded closing. Check the source and amount before approval.")
 		}
@@ -76,7 +85,7 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 // measured against the period closing it names, also when that was reopened or
 // replaced since: the money it took over does not depend on that.
 func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
-	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,p.id::text,coalesce(j.data->>'Account',''),coalesce((j.data->>'Amount')::bigint,0)
+	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,p.id::text,coalesce(j.data->>'Account',''),e.accounts,coalesce((j.data->>'Amount')::bigint,0)
 		FROM period_closures p JOIN entries j ON j.data->'Fields'->>'previous'=p.id::text JOIN events e ON e.id=j.event
 		WHERE j.kind='opening' AND p.ends=$1 ORDER BY e.name,j.event`, end)
 	if err != nil {
@@ -84,6 +93,7 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 	}
 	type carried struct {
 		Name, Event, Closure, Account string
+		Accounts                      bool
 		Amount                        int64
 	}
 	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[carried])
@@ -92,11 +102,11 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 	}
 	var combined []string
 	for _, c := range found {
-		own, err := closureBalances(ctx, tx, c.Closure, c.Event)
+		own, err := closureBalances(ctx, tx, c.Closure, c.Event, c.Accounts)
 		if err != nil {
 			return err
 		}
-		if amount, ok := own[c.Account]; (!ok || amount != c.Amount) && !slices.Contains(combined, c.Name) {
+		if amount, ok := own[carryAccount(c.Account, c.Accounts)]; (!ok || amount != c.Amount) && !slices.Contains(combined, c.Name) {
 			combined = append(combined, c.Name)
 		}
 	}
@@ -109,10 +119,10 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 // prior gives the balances a workspace carries out of the latest closing
 // before a day. A period closing holds every workspace of its fiscal year, so
 // only the workspace's own balances count, or, for a general cashbook that is
-// not among them, those of the general cashbook it follows. Each keeps the
-// account it was counted on, also once account assignment is switched off. A
-// workspace the closing holds no balance of has none to carry.
-func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, error) {
+// not among them, those of the general cashbook it follows. With account
+// assignment each keeps the account it was counted on; without it they are one
+// total. A workspace the closing holds no balance of has none to carry.
+func prior(ctx context.Context, tx pgx.Tx, event string, accounts bool, start string) (priorPeriod, error) {
 	if !date(start) {
 		return priorPeriod{}, fail("Invalid period start date.")
 	}
@@ -124,7 +134,7 @@ func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, er
 	if err != nil {
 		return p, err
 	}
-	p.Actuals, err = closureBalances(ctx, tx, p.ID, event)
+	p.Actuals, err = closureBalances(ctx, tx, p.ID, event, accounts)
 	if err == nil && len(p.Actuals) == 0 {
 		err = fail("The previous closing holds no balance of this workspace. Enter the opening balance by hand.")
 	}
@@ -132,18 +142,22 @@ func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, er
 }
 
 // closureBalances gives what a period closing holds for one workspace, by
-// account; prior tells which balances count as its own.
-func closureBalances(ctx context.Context, tx pgx.Tx, closure, event string) (map[string]int64, error) {
-	rows, err := tx.Query(ctx, `WITH counted AS (
+// account or as one total; prior tells which balances count as its own. Of
+// several balances observed on an account the last one stands (balanceSpan).
+func closureBalances(ctx context.Context, tx pgx.Tx, closure, event string, accounts bool) (map[string]int64, error) {
+	rows, err := tx.Query(ctx, `WITH observed AS (
 			SELECT e.id,e.general_ledger,(j->'Data'->>'Amount')::bigint AS amount,
-				coalesce(j->'Data'->>'Account','') AS account
+				coalesce(j->'Data'->>'Account','') AS account,
+				rank() OVER (PARTITION BY e.id,CASE WHEN p.account_mode THEN coalesce(j->'Data'->>'Account','') END
+					ORDER BY j->'Data'->>'Date' DESC) AS place
 			FROM period_closures p CROSS JOIN LATERAL jsonb_array_elements(p.snapshot) j
 			JOIN devices d ON d.id::text=j->>'Device' JOIN events e ON e.id=d.event
-			WHERE p.id::text=$1 AND j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL)
+			WHERE p.id::text=$1 AND j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL
+		), counted AS (SELECT id,general_ledger,amount,CASE WHEN $3 THEN account ELSE '' END AS account FROM observed WHERE place=1)
 		SELECT account,sum(amount)::bigint FROM counted
 		WHERE id=$2 OR (general_ledger AND NOT EXISTS(SELECT FROM counted WHERE id=$2)
 			AND EXISTS(SELECT FROM events WHERE id=$2 AND general_ledger))
-		GROUP BY account`, closure, event)
+		GROUP BY account`, closure, event, accounts)
 	if err != nil {
 		return nil, err
 	}

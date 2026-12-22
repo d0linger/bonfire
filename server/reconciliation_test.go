@@ -34,7 +34,7 @@ func (f *transactionFixture) checkPeriodSource(source string, active bool) {
 		{"obsolete annual snapshot", map[string]string{"yearPeriod": uuid()}, 12345, false},
 	} {
 		opening := row{Kind: "opening", Data: data{Date: "2077-05-02", Amount: amount(c.balance), Fields: c.fields}}
-		err := validateCarry(ctx, tx, f.event, []row{opening, opening})
+		err := validateCarry(ctx, tx, f.event, false, []row{opening, opening})
 		if (err == nil) != c.ok {
 			t.Fatalf("Carry-forward %s (source active=%t): got %v", c.name, active, err)
 		}

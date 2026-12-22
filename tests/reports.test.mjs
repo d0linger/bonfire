@@ -591,6 +591,33 @@ test("the closing check names each posting after the observed balance and offers
   assert.match(closingIssues([untraced], { General: false }, [], "Write", [], true), /data-act="reconfirmActual"/);
   assert.doesNotMatch(closingIssues([untraced], { General: false }, [], "Read", [], false), /reconfirmActual/);
 });
+test("a year closed in parts counts its first opening and its last observed balance", async () => {
+  const { standingBalances } = await import("../web/domain.js");
+  const { closure } = await import("../web/context.js");
+  const { openingState } = await import("../web/workplace.js");
+  let order = 0;
+  const entry = (kind, Date, Amount, more = {}) => row(kind, { Date, Amount, Label: kind, Account: "till", BalanceOrder: String(++order), ...more }, kind + Date);
+  const records = [
+    row("account", { Label: "Till" }, "till"),
+    entry("opening", "2042-01-01", 50000), entry("income", "2042-01-20", 2500), entry("actual", "2042-01-31", 52500),
+    entry("opening", "2042-02-01", 52500), entry("expense", "2042-02-01", 500), entry("actual", "2042-12-31", 52000),
+  ];
+  for (const accounts of [false, true]) {
+    assert.deepEqual(standingBalances(records, accounts).map((r) => r.ID), ["till", "opening2042-01-01", "income2042-01-20", "expense2042-02-01", "actual2042-12-31"]);
+    const report = closure(records, accounts, true)["report.closing"];
+    assert.deepEqual([report.book_balance_cents, report.actual_closing_cents, report.difference_cents], [52000, 52000, 0]);
+    const state = openingState({ Accounts: accounts, General: true }, records);
+    assert.deepEqual([state.start, state.duplicate], [50000, false]);
+    assert.deepEqual(latePostings(records, accounts), []);
+    // Two of the same day still keep the balance open.
+    const twice = openingState({ Accounts: accounts, General: true }, [...records, entry("opening", "2042-01-01", 100)]);
+    assert.deepEqual([twice.start, twice.duplicate], [null, true]);
+  }
+  // Another account's balances are its own.
+  const bank = entry("opening", "2042-03-01", 700, { Account: "bank" });
+  assert.ok(standingBalances([...records, bank], true).includes(bank));
+  assert.ok(!standingBalances([...records, bank], false).includes(bank));
+});
 test("wallets are listed as people count them", async () => {
   const { walletDirectory } = await import("../web/wallet-catalog.js");
   const names = ["Kassa 10", "Kassa 2", "kassa 1"];

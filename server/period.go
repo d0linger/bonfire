@@ -99,7 +99,7 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 		return "", err
 	}
 	for event, eventRows := range byEvent {
-		if err = validateCarry(ctx, tx, event, eventRows); err != nil {
+		if err = validateCarry(ctx, tx, event, accountMode, eventRows); err != nil {
 			return "", err
 		}
 	}

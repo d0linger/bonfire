@@ -1085,7 +1085,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			if err = checkOpenPayments(entries); err != nil {
 				return nil, err
 			}
-			if err = validateCarry(ctx, tx, d.Event, entries); err != nil {
+			if err = validateCarry(ctx, tx, d.Event, d.Accounts, entries); err != nil {
 				return nil, err
 			}
 		}
@@ -1153,36 +1153,17 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 // confirmed. The web's latePostings follows the same rule. Each is named with
 // its revision, so a posting corrected meanwhile is named anew.
 func latePostingIDs(entries []row, accounts bool) []string {
+	standing, _ := standingBalances(entries, accounts)
 	observed := map[string]data{}
-	for _, r := range entries {
+	for _, r := range standing {
 		if r.Kind == "actual" && r.Data.Amount != nil {
-			key := ""
-			if accounts {
-				key = r.Data.Account
-			}
-			observed[key] = r.Data
+			observed[balanceAccount(r.Data, accounts)] = r.Data
 		}
 	}
 	late := []string{}
-	for _, r := range entries {
+	for _, r := range standing {
 		v := r.Data
-		if v.Amount == nil {
-			continue
-		}
-		var keys []string
-		switch r.Kind {
-		case "opening", "income", "payment", "donation", "presale", "card", "deposit",
-			"expense", "reimbursement", "fee", "deposit-return", "refund":
-			keys = []string{""}
-			if accounts {
-				keys = []string{v.Account}
-			}
-		case "transfer", "return", "skim", "supply", "payout", "cashback":
-			if accounts {
-				keys = []string{v.Account, v.To}
-			}
-		}
-		for _, key := range keys {
+		for key := range balanceEffect(r, accounts) {
 			balance, ok := observed[key]
 			if !ok || balance.BalanceOrder <= 0 {
 				continue
@@ -1226,35 +1207,29 @@ func eventBalance(ctx context.Context, tx pgx.Tx, d device, entries []row) error
 }
 
 // checkBalance compares the book balance with the observed balances. With
-// zeroOpening a workspace without any opening balance starts at zero.
+// zeroOpening a workspace without any opening balance starts at zero. Balances
+// recorded within the span, as for an earlier period, are checked on their day.
 func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	configured := map[string]bool{}
+	balances := map[string]int64{}
 	if accounts {
 		for _, r := range entries {
 			if r.Kind == "account" || r.Kind == "wallet" {
 				configured[r.ID] = true
-			}
-		}
-	}
-	balances := map[string]int64{}
-	actual := map[string]data{}
-	postings := map[string][]data{}
-	opened := map[string]bool{}
-	for _, r := range entries {
-		if accounts && (r.Kind == "account" || r.Kind == "wallet") {
-			if _, exists := balances[r.ID]; !exists {
 				balances[r.ID] = 0
 			}
 		}
+	}
+	actual := map[string]data{}
+	postings := map[string][]data{}
+	opened := map[string]bool{}
+	standing, within := standingBalances(entries, accounts)
+	for _, r := range standing {
 		v := r.Data
 		if v.Amount == nil {
 			continue
 		}
-		account := v.Account
-		if !accounts {
-			account = "Gesamt"
-		}
-		n := *v.Amount
+		account := balanceAccount(v, accounts)
 		switch r.Kind {
 		case "actual":
 			if _, ok := actual[account]; ok {
@@ -1266,22 +1241,14 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 				return fail("Multiple opening balances exist for the same account.")
 			}
 			opened[account] = true
-			balances[account] += n
-			postings[account] = append(postings[account], v)
-		case "income", "payment", "donation", "presale", "card", "deposit":
-			balances[account] += n
-			postings[account] = append(postings[account], v)
-		case "expense", "reimbursement", "fee", "deposit-return", "refund":
-			balances[account] -= n
-			postings[account] = append(postings[account], v)
-		case "transfer", "return", "skim", "supply", "payout", "cashback":
-			if accounts {
-				balances[account] -= n
-				postings[account] = append(postings[account], v)
-				balances[v.To] += n
-				postings[v.To] = append(postings[v.To], v)
-			}
 		}
+		for key, n := range balanceEffect(r, accounts) {
+			balances[key] += n
+			postings[key] = append(postings[key], v)
+		}
+	}
+	if err := checkRepeatedBalances(standing, within, accounts); err != nil {
+		return err
 	}
 	// Starting from zero, the workspace still needs its observed balance: in
 	// total, or with account assignment for the accounts it defines.
@@ -1383,7 +1350,7 @@ func closeWorkspace(ctx context.Context, tx pgx.Tx, d *device, entries []row, pe
 	if err := checkOpenPayments(entries); err != nil {
 		return err
 	}
-	if err := validateCarry(ctx, tx, d.Event, entries); err != nil {
+	if err := validateCarry(ctx, tx, d.Event, d.Accounts, entries); err != nil {
 		return err
 	}
 	if err := eventBalance(ctx, tx, *d, entries); err != nil {

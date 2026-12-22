@@ -42,7 +42,7 @@ func closingPreview(ctx context.Context, tx pgx.Tx, d device, entries []row, pen
 	}
 	add("payments", checkOpenPayments(entries))
 	var domain problem
-	if err := validateCarry(ctx, tx, d.Event, entries); err != nil {
+	if err := validateCarry(ctx, tx, d.Event, d.Accounts, entries); err != nil {
 		if !errors.As(err, &domain) {
 			return nil, err
 		}

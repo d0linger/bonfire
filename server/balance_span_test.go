@@ -1,0 +1,169 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+// The first opening and the last observed balance stand for a span closed in
+// parts; those within it must match the book balance of their day.
+func TestBalancesOfAnEarlierPeriod(t *testing.T) {
+	entry := func(kind, day, account string, cents, order int64) row {
+		return row{ID: kind + day, Kind: kind, Data: data{Label: "Synthetic " + kind, Date: day, Account: account, Amount: amount(cents), BalanceOrder: order}}
+	}
+	for _, accounts := range []bool{false, true} {
+		book := func() []row {
+			return []row{
+				{ID: "till", Kind: "account"},
+				entry("opening", "2026-01-01", "till", 50000, 1), entry("income", "2026-01-20", "till", 2500, 2),
+				entry("actual", "2026-01-31", "till", 52500, 3), entry("opening", "2026-02-01", "till", 52500, 4),
+				entry("expense", "2026-02-01", "till", 500, 5), entry("actual", "2026-12-31", "till", 52000, 6),
+			}
+		}
+		if err := checkBalance(book(), accounts, false); err != nil {
+			t.Errorf("a year closed in parts does not close (account mode %t): %v", accounts, err)
+		}
+		for name, change := range map[string]func([]row){
+			"observed balance": func(rows []row) { rows[3].Data.Amount = amount(52400) },
+			"carried opening":  func(rows []row) { rows[4].Data.Amount = amount(52400) },
+			"later correction": func(rows []row) { rows[2].Data.Amount = amount(2400) },
+		} {
+			rows := book()
+			change(rows)
+			if err := checkBalance(rows, accounts, false); err == nil || !strings.HasPrefix(err.Error(), "Correct this recorded balance first") {
+				t.Errorf("%s (account mode %t): %v", name, accounts, err)
+			}
+		}
+		rows := book()
+		rows[6].Data.Amount = amount(52500)
+		if checkBalance(rows, accounts, false) == nil {
+			t.Errorf("a difference at the end of the year was accepted (account mode %t)", accounts)
+		}
+		for _, index := range []int{1, 6} {
+			twice := book()[index]
+			twice.ID = "twice"
+			if err := checkBalance(append(book(), twice), accounts, false); err == nil || !strings.HasPrefix(err.Error(), "Multiple") {
+				t.Errorf("two balances of one day (account mode %t): %v", accounts, err)
+			}
+		}
+	}
+	// An account that only starts later within the span, first moved, then
+	// observed, then carried: the carried opening starts nothing.
+	rows := []row{
+		{ID: "till", Kind: "account"}, {ID: "bank", Kind: "account"},
+		entry("opening", "2026-01-01", "till", 1000, 1), entry("transfer", "2026-01-10", "till", 400, 2),
+		entry("actual", "2026-01-31", "till", 600, 3), entry("actual", "2026-01-31", "bank", 400, 4),
+		entry("opening", "2026-02-01", "till", 600, 5), entry("opening", "2026-02-01", "bank", 400, 6),
+		entry("actual", "2026-02-28", "till", 600, 7), entry("actual", "2026-02-28", "bank", 400, 8),
+	}
+	rows[3].Data.To = "bank"
+	if err := checkBalance(rows, true, false); err != nil {
+		t.Error("an account without an opening of its own:", err)
+	}
+}
+
+// A cashbook approved in parts closes its fiscal year, and the next one takes
+// over the last balance, once. Before, it could never be closed.
+func TestYearClosesAfterPeriods(t *testing.T) {
+	f := newTxFixture(t)
+	from, to, ledger, next := f.carryLedgers("2701", "2702")
+	manage := func(workspace string, body map[string]string) (any, error) {
+		f.event = workspace
+		return f.request(t.Context(), f.app.manage, "/api/manage", body)
+	}
+	approve := func(start, end string) string {
+		t.Helper()
+		period := balanceEntry("period", start, 0)
+		period.Data.To = end
+		f.mustBook(ledger, period)
+		id, err := manage(ledger, map[string]string{"Action": "period-close", "Target": period.Target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id.(string)
+	}
+	f.mustBook(ledger, balanceEntry("opening", from.Starts, 50000), balanceEntry("income", "2701-01-15", 2500), balanceEntry("actual", "2701-01-31", 52500))
+	january := approve(from.Starts, "2701-01-31")
+	carried := balanceEntry("opening", "2701-02-01", 52500)
+	carried.Data.Fields = map[string]string{"previous": january}
+	f.mustBook(ledger, carried, balanceEntry("expense", "2701-06-01", 1500), balanceEntry("actual", "2701-06-30", 51000))
+	approve("2701-02-01", "2701-06-30")
+	// The rest of the year has no period of its own.
+	f.mustBook(ledger, balanceEntry("income", "2701-11-01", 700), balanceEntry("actual", from.Ends, 51700))
+	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"}); err != nil {
+		t.Fatal("the year does not close after its periods:", err)
+	}
+	lines, err := manage(next, map[string]string{"Action": "year-carry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := lines.([]yearCarryLine)
+	if len(found) != 1 || found[0].Amount != 51700 {
+		t.Fatalf("the next year takes over %+v", found)
+	}
+	if _, err = manage(next, map[string]string{"Action": "year-carry", "Target": found[0].Source, "Stamp": found[0].Stamp}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.value("SELECT string_agg(data->>'Amount',',') FROM entries WHERE event=$1 AND kind='opening' AND data->>'Date'=$2", next, to.Starts); got != "51700" {
+		t.Fatal("carried", got)
+	}
+}
+
+// Without account assignment a workspace holds one balance. What its records
+// name as the account does not let the same balance be carried twice.
+func TestCarryIgnoresTheAccountText(t *testing.T) {
+	f := newTxFixture(t)
+	from, _, ledger, _ := f.carryLedgers("2707", "2708")
+	manage := func(action, target string) (any, error) {
+		f.event = ledger
+		return f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": action, "Target": target, "Reason": "Synthetic correction"})
+	}
+	must := func(out any, err error) any {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	observed, period := balanceEntry("actual", "2707-01-31", 50000), balanceEntry("period", from.Starts, 0)
+	observed.Data.Account, period.Data.To = "Synthetic till", "2707-01-31"
+	f.mustBook(ledger, balanceEntry("opening", from.Starts, 50000), observed, period)
+	first := must(manage("period-close", period.Target)).(string)
+	if held := must(manage("prior", "2707-02-01")).(priorPeriod).Actuals; len(held) != 1 || held[""] != 50000 {
+		t.Fatalf("the form offers %v", held)
+	}
+	carry := func(o op, account, closure string) (op, error) {
+		o.ID, o.Data.Account, o.Data.Fields = uuid(), account, map[string]string{"previous": closure}
+		return o, f.book(ledger, o)
+	}
+	carried, err := carry(balanceEntry("opening", "2707-02-01", 50000), "Synthetic till", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(manage("period-open", period.Target))
+	observed.ID, observed.Base, observed.Data.Account, observed.Data.Note = uuid(), 1, "", "Synthetic correction"
+	f.mustBook(ledger, observed)
+	second := must(manage("period-close", period.Target)).(string)
+	for _, day := range []string{"2707-02-01", "2707-03-01"} {
+		if _, err = carry(balanceEntry("opening", day, 50000), "", second); err == nil || !strings.Contains(err.Error(), "already been carried forward") {
+			t.Fatalf("the same balance was carried again on %s: %v", day, err)
+		}
+	}
+	// The opening itself is corrected to the closing in force.
+	carried.Base, carried.Data.Note = 1, "Synthetic correction"
+	if _, err = carry(carried, "", second); err != nil {
+		t.Fatal(err)
+	}
+	// Nor does an account hold two balances of a kind on one day.
+	for _, kind := range []string{"opening", "actual"} {
+		day := map[string]string{"opening": "2707-02-01", "actual": "2707-02-28"}[kind]
+		if kind == "actual" {
+			f.mustBook(ledger, balanceEntry(kind, day, 50000))
+		}
+		twice := balanceEntry(kind, day, 50000)
+		twice.Data.Account = "Synthetic safe"
+		if err = f.book(ledger, twice); err == nil || !strings.Contains(err.Error(), "already exists") {
+			t.Errorf("a second %s of the same day: %v", kind, err)
+		}
+	}
+}

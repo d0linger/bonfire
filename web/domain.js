@@ -521,10 +521,34 @@ export function closingCountTotal(rows) {
 const raising = ["opening", "income", "payment", "donation", "presale", "card", "deposit"];
 const lowering = ["expense", "reimbursement", "fee", "deposit-return", "refund"];
 const moving = ["transfer", "return", "skim", "supply", "payout", "cashback"];
+// A period closing needs an opening and an observed balance of its own, so a
+// year closed in parts holds several for the same account. The first opening
+// balance and the last observed one stand for the whole span; those within it
+// repeat the book balance of their day and add nothing. The server closes by
+// the same rule (balance_span.go). Two of the same day both stand.
+export function standingBalances(rows, accounts) {
+  const span = new Map(), key = (r) => (accounts ? r.Data.Account || "" : "");
+  const day = (r) => r.Data.Date || "";
+  const balances = rows.filter((r) => (r.Kind === "opening" || r.Kind === "actual") && r.Data.Amount != null);
+  for (const r of balances) {
+    const seen = span.get(key(r)) || {};
+    const first = r.Kind === "opening" ? "opening" : "observed";
+    if (seen[first] == null || day(r) < seen[first]) seen[first] = day(r);
+    if (r.Kind === "actual" && (seen.last == null || day(r) > seen.last)) seen.last = day(r);
+    span.set(key(r), seen);
+  }
+  const within = new Set(balances.filter((r) => {
+    const seen = span.get(key(r));
+    return r.Kind === "actual" ? day(r) < seen.last
+      : day(r) > seen.opening || (seen.observed != null && day(r) > seen.observed);
+  }));
+  return within.size ? rows.filter((r) => !within.has(r)) : rows;
+}
 // The postings an observed balance no longer covers: dated after it, or
 // recorded after it was confirmed. The server refuses to close while there are
 // any, with the same rule; the observed balance is then confirmed again.
 export function latePostings(rows, accounts) {
+  rows = standingBalances(rows, accounts);
   const order = (v) => Number(v.BalanceOrder) || 0;
   const actual = new Map();
   for (const r of rows)
@@ -551,8 +575,8 @@ export function latePostings(rows, accounts) {
 }
 // An observed balance recorded before the order of postings was traced. The
 // server asks for it to be confirmed again before the workspace closes.
-export function untracedObservation(rows) {
-  return rows.find((r) => r.Kind === "actual" && r.Data.Amount != null && !(Number(r.Data.BalanceOrder) > 0));
+export function untracedObservation(rows, accounts) {
+  return standingBalances(rows, accounts).find((r) => r.Kind === "actual" && r.Data.Amount != null && !(Number(r.Data.BalanceOrder) > 0));
 }
 export function poolCount(rows, phase) {
   return rows.find(

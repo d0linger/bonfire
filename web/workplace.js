@@ -60,6 +60,7 @@ import {
   openBills,
   documentedBookings,
   journalMatches,
+  standingBalances,
 } from "./domain.js";
 
 const shapes = {
@@ -863,7 +864,7 @@ export function walletTable(rows, actions = "") {
 // An event without one starts at zero: its change money is counted in the
 // wallets and is never revenue.
 export function openingState(e, rows, whole = true) {
-  const opening = rows.filter((r) => r.Kind === "opening");
+  const opening = standingBalances(rows, e.Accounts).filter((r) => r.Kind === "opening");
   const duplicate =
     new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
       .size < opening.length;

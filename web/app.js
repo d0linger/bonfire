@@ -99,6 +99,7 @@ import {
   closingCountTotal,
   latePostings,
   untracedObservation,
+  standingBalances,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -2102,7 +2103,7 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
     const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
     const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
     const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
-    const opened = until.filter((r) => r.Kind === "opening");
+    const opened = standingBalances(until, true).filter((r) => r.Kind === "opening");
     const openingOf = (id) => {
       const own = opened.filter((r) => (r.Data.Account || "") === (id || ""));
       return own.length ? own.reduce((n, r) => n + r.Data.Amount, 0) : null;
@@ -3866,7 +3867,7 @@ async function openHandover(b) {
   // Allocations of another sum than the event shows mean one changed meanwhile.
   if (assigned !== state.linked) throw Error("The count changed. Review settlement again.");
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
-  const actuals = rows().filter((r) => r.Kind === "actual");
+  const actuals = standingBalances(rows(), s.event.Accounts).filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
   // What the event holds once the takings are in the cashbook; below zero the till also paid
   // bookings of the event, which stay there, so no balance is suggested.
@@ -9804,8 +9805,12 @@ async function submit(f) {
       bearer(),
     );
     for (const [account, amount] of Object.entries(prior.Actuals)) {
-      const target = await countID("opening", period.ID, account);
-      const old = rows().find((r) => r.ID === target);
+      // The period may hold this balance under another ID: entered by hand, or
+      // carried when its closing still named another account.
+      const own = await countID("opening", period.ID, account);
+      const old = rows().find((r) => r.ID === own) ||
+        rows().find((r) => r.Kind === "opening" && r.Data.Date === period.Data.Date && (!s.event.Accounts || (r.Data.Account || "") === account));
+      const target = old?.ID || own;
       if (
         old &&
         old.Data.Fields?.previous === prior.ID &&
@@ -11686,7 +11691,7 @@ document.addEventListener("click", (e) => {
         // The observed balance is confirmed again, dated no earlier than the
         // last posting it has to cover, from what the closing counts found.
         const late = latePostings(rows(), s.event.Accounts);
-        const observed = late[0]?.actual || untracedObservation(rows());
+        const observed = late[0]?.actual || untracedObservation(rows(), s.event.Accounts);
         if (!observed || !writableWorkspace()) return;
         kind = "actual";
         openRecord(article.querySelector('[data-act="focusEntry"]'), observed);

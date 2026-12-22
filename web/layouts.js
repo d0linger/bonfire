@@ -16,7 +16,7 @@ import {
   Header,
   PageNumber,
 } from "docx";
-import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, signedEur, summary } from "./domain.js";
+import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, signedEur, standingBalances, summary } from "./domain.js";
 import { letterTables } from "./letter.js";
 import { closure, zeroStart } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
@@ -276,8 +276,8 @@ export function tablesFor(i, s, rows, subject, opts) {
     // The numbers are those of the whole journal, as in the reviewer's sheet.
     const numberOf = new Map(journalNumbers(rows).map(({ row, number }) => [row.ID, number]));
     const money = summary(booked);
-    const opening = list.filter((r) => r.Kind === "opening").reduce((n, r) => n + (r.Data.Amount || 0), 0);
-    const hasOpening = list.some((r) => r.Kind === "opening");
+    const openings = standingBalances(list, !!opts.accounts).filter((r) => r.Kind === "opening");
+    const opening = openings.reduce((n, r) => n + (r.Data.Amount || 0), 0);
     // The end figure is the book balance the closing reconciliation states.
     const end = closure(list, !!opts.accounts, opts.closed, rows, period?.Data.To, zeroStart(opts.general !== false, rows, period?.Data.Date, !!opts.accounts))["report.closing"].book_balance_cents;
     const register = {
@@ -304,7 +304,7 @@ export function tablesFor(i, s, rows, subject, opts) {
           align: ["left", "right"],
           rows: booked.length
             ? [
-                ...(hasOpening ? [[tr("Opening balance"), eur(opening)]] : []),
+                ...(openings.length ? [[tr("Opening balance"), eur(opening)]] : []),
                 [tr("Income"), eur(money.receipts)],
                 [tr("Expenses"), eur(-money.paid)],
                 end != null ? [tr("Book balance at the end"), eur(end)] : [tr("Income less expenses"), eur(money.ear)],

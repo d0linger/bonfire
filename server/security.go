@@ -444,7 +444,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if !keepsBooks(d.Role) {
 			return nil, problem{403, "Write access is required."}
 		}
-		return prior(ctx, tx, d.Event, q.Target)
+		return prior(ctx, tx, d.Event, d.Accounts, q.Target)
 	case "conflict-originals", "conflict-file":
 		return conflictOriginals(ctx, tx, d, q.Action, q.Target)
 	case "numbers":

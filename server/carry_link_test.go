@@ -115,7 +115,7 @@ func TestEditedOpeningKeepsItsPriorYear(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(t.Context())
-		return validateCarry(t.Context(), tx, target, f.entriesOf(target))
+		return validateCarry(t.Context(), tx, target, false, f.entriesOf(target))
 	}
 	expect := func(step, want string, valid bool) {
 		t.Helper()
@@ -378,7 +378,7 @@ func (c *accountCarry) stops(step string, want bool) {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	err = validateCarry(c.t.Context(), tx, c.target, c.entriesOf(c.target))
+	err = validateCarry(c.t.Context(), tx, c.target, true, c.entriesOf(c.target))
 	if rollback := tx.Rollback(c.t.Context()); rollback != nil {
 		c.t.Fatal(rollback)
 	}

@@ -319,7 +319,7 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		}
 	}
 	if o.Kind == "opening" && v.Fields["previous"] != "" {
-		p, err := prior(ctx, tx, d.Event, v.Date)
+		p, err := prior(ctx, tx, d.Event, d.Accounts, v.Date)
 		// A device's queued carry becomes a conflict, so its outbox moves on.
 		if refused := (problem{}); !d.Online && errors.As(err, &refused) {
 			return false, nil
@@ -327,35 +327,32 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if err != nil {
 			return false, err
 		}
-		n, ok := p.Actuals[v.Account]
+		account := carryAccount(v.Account, d.Accounts)
+		n, ok := p.Actuals[account]
 		if !ok || p.ID != v.Fields["previous"] || v.Amount == nil || n != *v.Amount {
 			return false, nil
 		}
-		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.ID+":"+v.Account); err != nil {
+		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.ID+":"+account); err != nil {
 			return false, err
 		}
 		// A balance is carried once, also if that closing was replaced or the
 		// fiscal year ending that day was carried from. A closing holds one for
 		// each workspace, so another workspace's carry does not use up this
 		// one's; the general cashbooks share the one of the cashbook they follow.
-		// Neither does it come beside an opening of the same day.
-		var used, exists, carried bool
+		// Without account assignment either workspace holds one balance only.
+		var used, carried bool
 		err = tx.QueryRow(ctx, `WITH day AS (SELECT id::text FROM period_closures WHERE ends=$1
 				UNION ALL SELECT src.id::text FROM events src JOIN fiscal_years y ON y.id=src.fiscal_year WHERE y.ends=$1)
 			SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$2
 				WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger) AND (j.event<>$2 OR j.id<>$3)
-				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'yearSource' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND coalesce(j.data->>'Account','')=$4)),
-			EXISTS(SELECT FROM entries WHERE event=$2 AND id<>$3 AND kind='opening' AND coalesce(data->>'Account','')=$4 AND data->>'Date'=$5),
+				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'yearSource' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND (NOT e.accounts OR NOT own.accounts OR coalesce(j.data->>'Account','')=$4))),
 			EXISTS(SELECT FROM entries WHERE event=$2 AND id=$3 AND data->'Fields'->>'previous' IN (SELECT id FROM day))`,
-			p.End, d.Event, o.Target, v.Account, v.Date).Scan(&used, &exists, &carried)
-		if err != nil || (used || exists) && !d.Online {
+			p.End, d.Event, o.Target, v.Account).Scan(&used, &carried)
+		if err != nil || used && !d.Online {
 			return false, err
 		}
 		if used {
 			return false, fail("This balance has already been carried forward.")
-		}
-		if exists {
-			return false, fail("An opening balance already exists. Review the existing entries first.")
 		}
 		// An opening that already names this closing, or one of that day it
 		// replaced, is corrected to its own balance here, which carries
@@ -368,6 +365,22 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			if err != nil {
 				return false, err
 			}
+		}
+	}
+	// An account has one balance of a kind on a day. A second one would keep the
+	// workspace from closing, and the cashbook does not remove either.
+	if (o.Kind == "opening" || o.Kind == "actual") && (o.Base == 0 || v.Fields["previous"] != "") {
+		var exists bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND id<>$2 AND kind=$3 AND data->>'Date'=$4
+			AND data->>'Amount' IS NOT NULL AND (NOT $5 OR coalesce(data->>'Account','')=$6))`, d.Event, o.Target, o.Kind, v.Date, d.Accounts, v.Account).Scan(&exists)
+		if err != nil || exists && !d.Online {
+			return false, err
+		}
+		if exists && o.Kind == "opening" {
+			return false, fail("An opening balance already exists. Review the existing entries first.")
+		}
+		if exists {
+			return false, fail("An observed balance of this day already exists. Correct that one instead.")
 		}
 	}
 	if matter := v.Fields["matter"]; matter != "" {

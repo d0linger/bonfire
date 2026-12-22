@@ -374,6 +374,14 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		account, to   string
 	}
 	var entries []booking
+	span := balanceSpan{}
+	// Balances an earlier period closed with only repeat the book balance.
+	spanAccount := func(b booking) string {
+		if b.mode {
+			return b.Event + "/" + b.account
+		}
+		return b.Event
+	}
 	for rows.Next() {
 		var b booking
 		var id, master, name string
@@ -406,12 +414,16 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			continue
 		}
 		entries = append(entries, b)
+		span.add(b.Kind, spanAccount(b), b.Date)
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
 	for _, b := range entries {
+		if span.within(b.Kind, spanAccount(b), b.Date) {
+			continue
+		}
 		balance := func(id string) *accountBalance {
 			key := b.Event + "/" + id
 			name := names[key]
