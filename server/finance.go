@@ -332,7 +332,9 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if !ok || p.ID != v.Fields["previous"] || v.Amount == nil || n != *v.Amount {
 			return false, nil
 		}
-		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.ID+":"+account); err != nil {
+		// One carry at a time out of the closings of a day, as the check below
+		// covers all of them, whether kept by account or as one total.
+		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.End); err != nil {
 			return false, err
 		}
 		// A balance is carried once, also if that closing was replaced or the
