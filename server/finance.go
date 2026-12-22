@@ -360,12 +360,13 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$3
 			WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger)
 			AND (j.data->'Fields'->>'yearPeriod'=$1 OR j.data->'Fields'->>'previous'=$1 AND j.data->>'Account'=$2 AND (j.event<>$3 OR j.id<>$4))),
-			EXISTS(SELECT FROM entries WHERE event=$3 AND id=$4 AND data->'Fields'->>'previous'=$1)`, p.ID, v.Account, d.Event, o.Target).Scan(&used, &carried)
+			EXISTS(SELECT FROM entries j JOIN period_closures q ON q.id::text=j.data->'Fields'->>'previous' WHERE j.event=$3 AND j.id=$4 AND q.ends=$5)`, p.ID, v.Account, d.Event, o.Target, p.End).Scan(&used, &carried)
 		if err != nil || used {
 			return false, err
 		}
-		// An opening that already names this closing is corrected to its own
-		// balance here, which carries nothing more out of it.
+		// An opening that already names this closing, or one of that day it
+		// replaced, is corrected to its own balance here, which carries
+		// nothing more out of it.
 		if !carried {
 			err = combinedCarry(ctx, tx, p.End)
 			if refused := (problem{}); !d.Online && errors.As(err, &refused) {

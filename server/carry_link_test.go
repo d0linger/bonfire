@@ -482,29 +482,44 @@ func TestAddedAccountOfReplacedClosing(t *testing.T) {
 // their own, one after the other. Until then nothing else is carried.
 func TestCombinedOpeningsAreCorrected(t *testing.T) {
 	f := newTxFixture(t)
-	from, _, ledger, _ := f.carryLedgers("2751", "2752")
+	t.Run("closing in force", func(t *testing.T) { f.correctCombined(t, "2751", "2752", false) })
+	t.Run("closing replaced", func(t *testing.T) { f.correctCombined(t, "2753", "2754", true) })
+}
+
+func (f *transactionFixture) correctCombined(t *testing.T, year, next string, replaced bool) {
+	from, _, ledger, _ := f.carryLedgers(year, next)
 	fair := func(name string) string {
 		return f.atomic(f.app.events, "/api/events", event{Name: name, Year: from.ID, Starts: from.Starts, Ends: from.Ends}).(event).ID
 	}
 	first, second := fair("Synthetic fair"), fair("Synthetic market")
 	for workspace, cents := range map[string]int64{ledger: 50000, first: 7000, second: 300} {
-		f.mustBook(workspace, balanceEntry("opening", "2751-01-01", cents), balanceEntry("actual", "2751-01-31", cents))
+		f.mustBook(workspace, balanceEntry("opening", year+"-01-01", cents), balanceEntry("actual", year+"-01-31", cents))
 	}
-	period := balanceEntry("period", "2751-01-01", 0)
-	period.Data.To = "2751-01-31"
+	period := balanceEntry("period", year+"-01-01", 0)
+	period.Data.To = year + "-01-31"
 	f.mustBook(ledger, period)
-	f.event = ledger
-	closure, err := f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
-	if err != nil {
-		t.Fatal(err)
+	var closure any
+	closing := func(actions ...string) {
+		t.Helper()
+		for _, action := range actions {
+			f.event = ledger
+			var err error
+			if closure, err = f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": action, "Target": period.Target, "Reason": "Synthetic late receipt"}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	closing("period-close")
 	opened := map[string]op{}
 	for workspace, cents := range map[string]int64{ledger: 50000, first: 57300, second: 57300} {
-		opened[workspace] = balanceEntry("opening", "2751-02-01", cents)
+		opened[workspace] = balanceEntry("opening", year+"-02-01", cents)
 		f.mustBook(workspace, opened[workspace])
 		if workspace != ledger {
 			f.value(`UPDATE entries SET data=jsonb_set(data,'{Fields}',jsonb_build_object('previous',$3::text)) WHERE event=$1 AND id=$2 RETURNING id`, workspace, opened[workspace].Target, closure.(string))
 		}
+	}
+	if replaced {
+		closing("period-open", "period-close")
 	}
 	carry := func(workspace string, cents int64) error {
 		o := opened[workspace]
@@ -528,12 +543,7 @@ func TestCombinedOpeningsAreCorrected(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Their own balances out of a closing replaced since stop no other carry.
-	for _, action := range []string{"period-open", "period-close"} {
-		f.event = ledger
-		if closure, err = f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": action, "Target": period.Target, "Reason": "Synthetic late receipt"}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	closing("period-open", "period-close")
 	again := opened[ledger]
 	again.ID, again.Base, again.Data.Note = uuid(), 2, "Synthetic correction"
 	again.Data.Fields = map[string]string{"previous": closure.(string)}
