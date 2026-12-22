@@ -13,7 +13,9 @@ import (
 const pooledSettlement = "settlement-total"
 
 // A return hands over the previously counted closing balance. Only movements
-// before that count adjust the cash takings.
+// before that count adjust the cash takings. A booking moves a wallet's cash
+// when it names the wallet, or has it as its account; a reimbursement or a fee
+// carries no payment method. Without either, only cash counts, for all wallets.
 func cashAdjustment(r row, includes func(string) bool, pooled bool) int64 {
 	v := r.Data
 	if v.Amount == nil || v.Method != "" && v.Method != "Bar" {
@@ -22,7 +24,7 @@ func cashAdjustment(r row, includes func(string) bool, pooled bool) int64 {
 	n := *v.Amount
 	var adjustment int64
 	switch r.Kind {
-	case "supply", "skim", "transfer", "cashback":
+	case "supply", "skim", "transfer", "cashback", "payout":
 		from, to := v.Account, v.To
 		if r.Kind == "supply" {
 			to = v.Wallet
@@ -37,14 +39,14 @@ func cashAdjustment(r row, includes func(string) bool, pooled bool) int64 {
 		}
 	default:
 		assigned := includes(v.Wallet)
-		if v.Wallet == "" && v.Method == "Bar" {
-			assigned = includes(v.Account) || (pooled && v.Account == "")
+		if v.Wallet == "" {
+			assigned = includes(v.Account) || (pooled && v.Account == "" && v.Method == "Bar")
 		}
 		if !assigned {
 			return 0
 		}
 		switch r.Kind {
-		case "expense", "refund", "deposit-return":
+		case "expense", "refund", "deposit-return", "reimbursement", "fee":
 			return n
 		case "income", "donation", "payment", "presale", "deposit":
 			return -n
@@ -310,7 +312,7 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		}
 	}
 	if o.Kind == "opening" && v.Fields["previous"] != "" {
-		p, err := prior(ctx, tx, v.Date)
+		p, err := prior(ctx, tx, d.Event, v.Date)
 		if err != nil {
 			return false, err
 		}
@@ -321,8 +323,13 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.ID+":"+v.Account); err != nil {
 			return false, err
 		}
+		// A balance is carried once. A closing holds one balance for each
+		// workspace, so another workspace's carry does not use up this one's;
+		// the general cashbooks share the one of the cashbook they follow.
 		var used bool
-		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM entries WHERE kind='opening' AND (data->'Fields'->>'yearPeriod'=$1 OR (data->'Fields'->>'previous'=$1 AND data->>'Account'=$2 AND (event<>$3 OR id<>$4))))", p.ID, v.Account, d.Event, o.Target).Scan(&used)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$3
+			WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger)
+			AND (j.data->'Fields'->>'yearPeriod'=$1 OR j.data->'Fields'->>'previous'=$1 AND j.data->>'Account'=$2 AND (j.event<>$3 OR j.id<>$4)))`, p.ID, v.Account, d.Event, o.Target).Scan(&used)
 		if err != nil || used {
 			return false, err
 		}

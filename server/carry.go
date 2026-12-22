@@ -11,7 +11,9 @@ type priorPeriod struct {
 	Actuals map[string]int64
 }
 
-func validateCarry(ctx context.Context, tx pgx.Tx, rows []row) error {
+// validateCarry checks the carried openings among one workspace's records
+// against the closings they came from.
+func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) error {
 	sources := map[string]priorPeriod{}
 	for _, r := range rows {
 		v := r.Data
@@ -41,7 +43,7 @@ func validateCarry(ctx context.Context, tx pgx.Tx, rows []row) error {
 		src, ok := sources[v.Date]
 		if !ok {
 			var err error
-			src, err = prior(ctx, tx, v.Date)
+			src, err = prior(ctx, tx, event, v.Date)
 			if err != nil {
 				return err
 			}
@@ -54,24 +56,48 @@ func validateCarry(ctx context.Context, tx pgx.Tx, rows []row) error {
 	}
 	return nil
 }
-func prior(ctx context.Context, tx pgx.Tx, start string) (priorPeriod, error) {
+
+// prior gives the balances a workspace carries out of the latest closing
+// before a day. A period closing holds every workspace of its fiscal year, so
+// only the workspace's own balances count, or, for a general cashbook that is
+// not among them, those of the general cashbook it follows. Without account
+// assignment they are one total, whatever account a record still names.
+func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, error) {
 	var p priorPeriod
-	var rows []row
 	if !date(start) {
 		return p, fail("Invalid period start date.")
 	}
-	err := tx.QueryRow(ctx, "SELECT id::text,ends::text,snapshot FROM period_closures WHERE ends<$1 AND reopened_at IS NULL ORDER BY ends DESC,version DESC LIMIT 1", start).Scan(&p.ID, &p.End, &rows)
+	err := tx.QueryRow(ctx, "SELECT id::text,ends::text FROM period_closures WHERE ends<$1 AND reopened_at IS NULL ORDER BY ends DESC,version DESC LIMIT 1", start).Scan(&p.ID, &p.End)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, fail("No approved closing is available for the previous period.")
 	}
 	if err != nil {
 		return p, err
 	}
+	rows, err := tx.Query(ctx, `WITH counted AS (
+			SELECT e.id,e.general_ledger,(j->'Data'->>'Amount')::bigint AS amount,
+				CASE WHEN p.account_mode THEN coalesce(j->'Data'->>'Account','') ELSE '' END AS account
+			FROM period_closures p CROSS JOIN LATERAL jsonb_array_elements(p.snapshot) j
+			JOIN devices d ON d.id::text=j->>'Device' JOIN events e ON e.id=d.event
+			WHERE p.id=$1 AND j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL)
+		SELECT account,sum(amount)::bigint FROM counted
+		WHERE id=$2 OR (general_ledger AND NOT EXISTS(SELECT FROM counted WHERE id=$2)
+			AND EXISTS(SELECT FROM events WHERE id=$2 AND general_ledger))
+		GROUP BY account`, p.ID, event)
+	if err != nil {
+		return p, err
+	}
 	p.Actuals = map[string]int64{}
-	for _, r := range rows {
-		if r.Kind == "actual" && r.Data.Amount != nil {
-			p.Actuals[r.Data.Account] += *r.Data.Amount
-		}
+	var account string
+	var amount int64
+	if _, err = pgx.ForEachRow(rows, []any{&account, &amount}, func() error {
+		p.Actuals[account] = amount
+		return nil
+	}); err != nil {
+		return p, err
+	}
+	if len(p.Actuals) == 0 {
+		return p, fail("No approved closing is available for the previous period.")
 	}
 	return p, nil
 }

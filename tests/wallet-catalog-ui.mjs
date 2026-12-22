@@ -8,8 +8,9 @@ const entriesByID = rows => new Map(rows.map(row => [row.ID, row]));
 const manager = await onlineClient();
 const suffix = randomUUID().slice(0, 8);
 const day = "2816-08-01";
-const year = await manager("years", { Name: "Browser wallet exercise " + suffix, Starts: day, Ends: day });
+const year = await manager("years", { Name: "Browser wallet exercise " + suffix, Starts: day, Ends: "2816-08-03" });
 const event = await manager("events", { Name: "Browser event " + suffix, Year: year.ID, Starts: day, Ends: day });
+const running = await manager("events", { Name: "Running event " + suffix, Year: year.ID, Starts: day, Ends: "2816-08-03" });
 const first = "Ticket desk " + suffix;
 const second = "Spare wallet " + suffix;
 const url = process.env.BONFIRE_URL;
@@ -192,6 +193,24 @@ try {
   const original = recorded.filter((r) => r.Data.Fields.walletBatch === delayed.Request);
   assert.equal(original.length, 1);
   assert.equal(original[0].Data.Amount, 750);
+
+  // On the second day of an event the opening counts still belong to its first.
+  const later = await context.newPage();
+  later.setDefaultTimeout(10000);
+  await later.clock.setFixedTime(new Date("2816-08-02T12:00:00Z"));
+  await later.goto(url);
+  await chooseFiscalYear(later, year.ID);
+  await openPage(later, "Events");
+  await later.locator('[data-space="' + running.ID + '"]').click();
+  await later.locator(".tabs").getByRole("link", { name: "Wallets", exact: true }).click();
+  await button(later, "Bulk wallet entry").click();
+  const batch = later.locator("#bulk-wallets"), entryDay = batch.getByLabel("Date", { exact: true });
+  assert.equal(await entryDay.inputValue(), day, "opening counts start on the event's first day");
+  await batch.getByLabel("Action", { exact: true }).selectOption("topup");
+  assert.equal(await entryDay.inputValue(), "2816-08-02", "a top-up takes the current day");
+  await batch.getByLabel("Action", { exact: true }).selectOption("opening");
+  assert.equal(await entryDay.inputValue(), day);
+  console.log("PASS opening counts entered in bulk during an event take its first day");
   console.log("PASS late wallet commit, changed details after reload, failed reconciliation and explicit acknowledgement");
   console.log("PASS mobile event bulk entry previews the per-wallet and combined total and saves opening counts and change deliveries");
   console.log("PASS create reusable wallets on desktop, select several on mobile, identify assigned wallets and view the suggested opening float");

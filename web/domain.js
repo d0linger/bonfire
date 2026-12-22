@@ -431,19 +431,21 @@ export function offeredPresets(presets, rows, kinds, filters) {
   const documented = documentedBookings(rows), listed = rows.filter((r) => kinds.includes(r.Kind));
   return presets.filter(([, preset]) => presetSet(preset, filters) || listed.some((r) => journalMatches(r, preset, documented)));
 }
+// A booking moves a wallet's cash when it names the wallet, or has it as its
+// account; a reimbursement or a fee carries no payment method. Without either,
+// only cash counts, for all wallets. The server's cashAdjustment does the same.
 function cashAdjustment({ Kind, Data: v }, includes, pooled = false) {
   if (v.Amount == null || (v.Method && v.Method !== "Bar")) return 0;
-  if (["supply", "skim", "transfer", "cashback"].includes(Kind)) {
+  if (["supply", "skim", "transfer", "cashback", "payout"].includes(Kind)) {
     const from = Kind === "skim" || Kind === "cashback" ? v.Wallet : v.Account;
     const to = Kind === "supply" ? v.Wallet : v.To;
     return v.Amount * (Number(includes(from)) - Number(includes(to)));
   }
-  const assigned =
-    !v.Wallet && v.Method === "Bar"
-      ? includes(v.Account) || (pooled && !v.Account)
-      : includes(v.Wallet);
+  const assigned = v.Wallet
+    ? includes(v.Wallet)
+    : includes(v.Account) || (pooled && !v.Account && v.Method === "Bar");
   if (!assigned) return 0;
-  if (["expense", "refund", "deposit-return"].includes(Kind)) return v.Amount;
+  if (["expense", "refund", "deposit-return", "reimbursement", "fee"].includes(Kind)) return v.Amount;
   if (["income", "payment", "donation", "presale", "deposit"].includes(Kind))
     return -v.Amount;
   return 0;

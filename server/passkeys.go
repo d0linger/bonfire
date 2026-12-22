@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -123,16 +122,10 @@ func challengeCookie(kind, token, origin string, age int) *http.Cookie {
 	return cookie
 }
 
-// passkeySource uses the proxy-aware client identity and keys IPv6 clients by
-// their /64, so one host cannot mint many sources.
+// passkeySource is the client identity the sign-in limits use, so one host
+// cannot mint many sources.
 func passkeySource(r *http.Request) []byte {
-	host := loginSource(r)
-	if a, err := netip.ParseAddr(host); err == nil && a.Is6() && !a.Is4In6() {
-		if p, err := a.Prefix(64); err == nil {
-			host = p.String()
-		}
-	}
-	return hash(host)
+	return hash(loginSource(r))
 }
 
 // Store only a digest of the browser's ceremony token. Serialize issuance to bound the

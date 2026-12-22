@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -79,9 +80,15 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 	if err = tx.QueryRow(ctx, "SELECT starts::text FROM events WHERE id=$1", d.Event).Scan(&start); err != nil {
 		return nil, err
 	}
+	// A carry out of a period closing takes only its own workspace's balance
+	// (see prior), so it uses up this source for that workspace alone, or for
+	// the general cashbooks that follow each other.
 	var used bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries WHERE kind='opening' AND (
-		(data->'Fields'->>'yearSource'=$1 AND event<>$2) OR ($3<>'' AND data->'Fields'->>'previous'=$3) OR EXISTS (SELECT FROM period_closures p JOIN events src ON src.id=$1::text::uuid JOIN fiscal_years y ON y.id=src.fiscal_year WHERE p.id::text=entries.data->'Fields'->>'previous' AND p.fiscal_year=y.id AND p.starts=y.starts AND p.ends=y.ends)))`, source, d.Event, origin.Period).Scan(&used)
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events src ON src.id=$1::text::uuid
+		WHERE j.kind='opening' AND ((j.data->'Fields'->>'yearSource'=$1 AND j.event<>$2)
+		OR (e.id=src.id OR e.general_ledger AND src.general_ledger) AND (($3<>'' AND j.data->'Fields'->>'previous'=$3)
+			OR EXISTS (SELECT FROM period_closures p JOIN fiscal_years y ON y.id=src.fiscal_year
+				WHERE p.id::text=j.data->'Fields'->>'previous' AND p.fiscal_year=y.id AND p.starts=y.starts AND p.ends=y.ends))))`, source, d.Event, origin.Period).Scan(&used)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +129,68 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 		return nil, err
 	}
 	return true, tx.Commit(ctx)
+}
+
+// keptYearSource gives the fields an edited opening balance is saved with. One
+// carried from the prior year stays linked to that closing, which the edit
+// cannot name itself, so that a later change there is still noticed:
+//   - An unchanged amount keeps the link as it is.
+//   - An amount the prior year's current closing holds renews the link, which
+//     is how an opening is reviewed after that closing was replaced.
+//   - Another amount is entered by hand and ends the link, unless the prior
+//     year is open: then its next closing decides.
+//
+// The accounts a carry assigned are not stored, so with account assignment an
+// amount is known by any one balance of the closing, or by all openings
+// carried from it adding up to its total.
+func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]string, error) {
+	var stored data
+	var others int64
+	err := tx.QueryRow(ctx, `SELECT j.data,(SELECT coalesce(sum((k.data->>'Amount')::bigint),0)::bigint FROM entries k
+			WHERE k.event=j.event AND k.id<>j.id AND k.kind='opening' AND k.data->'Fields'->>'yearSource'=j.data->'Fields'->>'yearSource')
+		FROM entries j WHERE j.event=$1 AND j.id=$2`, d.Event, o.Target).Scan(&stored, &others)
+	if err != nil {
+		return nil, err
+	}
+	source := stored.Fields["yearSource"]
+	// An opening that names a period closing has chosen a new source.
+	if source == "" || o.Data.Amount == nil || o.Data.Fields["previous"] != "" {
+		return o.Data.Fields, nil
+	}
+	lines, err := yearCarryLines(ctx, tx, d.Event)
+	if err != nil {
+		return nil, err
+	}
+	var current yearCarryLine
+	var total int64
+	matches := false
+	for _, l := range lines {
+		if l.Source == source {
+			current = l
+			total += l.Amount
+			matches = matches || l.Amount == *o.Data.Amount
+		}
+	}
+	closed := current.Source != ""
+	matches = matches || closed && total == others+*o.Data.Amount
+	unchanged := stored.Amount != nil && *stored.Amount == *o.Data.Amount
+	if closed && !matches && !unchanged {
+		return o.Data.Fields, nil
+	}
+	// The link goes into the entry only, never into the record of the
+	// operation that shares this map.
+	fields := maps.Clone(o.Data.Fields)
+	if fields == nil {
+		fields = map[string]string{}
+	}
+	if matches {
+		fields["yearSource"], fields["yearStamp"], fields["yearPeriod"] = source, current.Stamp, current.Period
+		return fields, nil
+	}
+	for _, name := range []string{"yearSource", "yearStamp", "yearPeriod"} {
+		fields[name] = stored.Fields[name]
+	}
+	return fields, nil
 }
 
 // carryDocumentedOpenings completes the carry of a general cashbook kept in total mode: each

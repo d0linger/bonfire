@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { festivalStatement } from "../web/festabrechnung.js";
 import { guestSheets } from "../web/guest-sheets.js";
+import { bulkWalletFields } from "../web/wallet-batch.js";
 import { PDFDocument } from "pdf-lib";
 import { unzipSync, strFromU8 } from "fflate";
 
@@ -78,4 +79,14 @@ test("Zwei Gästepreislisten je Blatt behalten auf Folgeseiten jeden Artikel in 
       xml = strFromU8(parts["word/document.xml"]);
     for (const [name] of rows) assert.equal(xml.split(name).length, 3);
   }
+});
+
+test("opening counts entered in bulk start on the event's first day", () => {
+  const days = [];
+  const field = (name, _title, type, _required, value) => {
+    if (type === "date") days.push([name, value]);
+    return "";
+  };
+  bulkWalletFields({ Starts: "2020-07-01", Ends: "2999-07-03" }, [], () => "", field);
+  assert.deepEqual(days, [["Date", "2020-07-01"]]);
 });

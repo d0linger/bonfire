@@ -11256,7 +11256,7 @@ document.addEventListener("click", (e) => {
       const event = s.event, entries = rows();
       openEditor(b, "Bulk wallet entry",
         '<p class="booking-target">Event <strong>' + named(event) + '</strong></p>' +
-        form("bulk-wallets", bulkWalletFields(event, entries, defaultDay(event), select, field),
+        form("bulk-wallets", bulkWalletFields(event, entries, select, field),
           "Save wallet entries", button("cancel", "Cancel", true)));
       bindWalletBatch(entryDialog.querySelector("form"), event, entries, onlineUser.user);
       return;

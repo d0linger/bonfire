@@ -98,8 +98,10 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 	if err != nil {
 		return "", err
 	}
-	if err = validateCarry(ctx, tx, entries); err != nil {
-		return "", err
+	for event, eventRows := range byEvent {
+		if err = validateCarry(ctx, tx, event, eventRows); err != nil {
+			return "", err
+		}
 	}
 	if len(byEvent) == 0 {
 		return "", fail("No workspace balances in this period.")
@@ -134,8 +136,7 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 		// A wallet settlement spans its opening and closing counts. Load prior
 		// wallet movements only for validation, outside the frozen period snapshot.
 		earlier, err := tx.Query(ctx, `SELECT id,kind,device::text,revision,data FROM settlement_entries
-   WHERE event=$1 AND nullif(data->>'Date','')::date<$2 AND kind=ANY($3)`, event, start,
-			[]string{"count", "wallet-link", "supply", "skim", "return", "cashback", "transfer", "expense", "refund", "deposit-return", "income", "donation", "payment", "presale", "deposit"})
+   WHERE event=$1 AND nullif(data->>'Date','')::date<$2 AND kind=ANY($3)`, event, start, settlementKinds)
 		if err != nil {
 			return "", err
 		}
@@ -206,6 +207,9 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 	}
 	return true, tx.Commit(ctx)
 }
+
+// What a wallet settlement is checked against besides the wallets themselves.
+var settlementKinds = strings.Fields("count wallet-link supply skim return cashback transfer payout expense refund deposit-return reimbursement fee income donation payment presale deposit")
 
 // The kinds a balance counts; in total mode only those that change the total.
 var totalKinds = strings.Fields("actual opening income payment donation presale card deposit expense reimbursement fee deposit-return refund")
