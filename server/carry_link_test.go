@@ -475,6 +475,57 @@ func TestAddedAccountOfReplacedClosing(t *testing.T) {
 	c.stops("all carried", false)
 }
 
+// Workspaces that each took over the balances of all correct their openings to
+// their own, one after the other. Until then nothing else is carried.
+func TestCombinedOpeningsAreCorrected(t *testing.T) {
+	f := newTxFixture(t)
+	from, _, ledger, _ := f.carryLedgers("2751", "2752")
+	fair := func(name string) string {
+		return f.atomic(f.app.events, "/api/events", event{Name: name, Year: from.ID, Starts: from.Starts, Ends: from.Ends}).(event).ID
+	}
+	first, second := fair("Synthetic fair"), fair("Synthetic market")
+	for workspace, cents := range map[string]int64{ledger: 50000, first: 7000, second: 300} {
+		f.mustBook(workspace, balanceEntry("opening", "2751-01-01", cents), balanceEntry("actual", "2751-01-31", cents))
+	}
+	period := balanceEntry("period", "2751-01-01", 0)
+	period.Data.To = "2751-01-31"
+	f.mustBook(ledger, period)
+	f.event = ledger
+	closure, err := f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := map[string]op{}
+	for workspace, cents := range map[string]int64{ledger: 50000, first: 57300, second: 57300} {
+		opened[workspace] = balanceEntry("opening", "2751-02-01", cents)
+		f.mustBook(workspace, opened[workspace])
+		if workspace != ledger {
+			f.value(`UPDATE entries SET data=jsonb_set(data,'{Fields}',jsonb_build_object('previous',$3::text)) WHERE event=$1 AND id=$2 RETURNING id`, workspace, opened[workspace].Target, closure.(string))
+		}
+	}
+	carry := func(workspace string, cents int64) error {
+		o := opened[workspace]
+		o.ID, o.Base, o.Data.Amount, o.Data.Note = uuid(), 1, amount(cents), "Synthetic correction"
+		o.Data.Fields = map[string]string{"previous": closure.(string)}
+		return f.book(workspace, o)
+	}
+	// An opening entered by hand is carried only once both are corrected.
+	for _, workspace := range []string{first, second} {
+		if refused := (problem{}); !errors.As(carry(ledger, 50000), &refused) || !strings.Contains(refused.Error(), "Synthetic market") {
+			t.Fatalf("a balance was carried beside combined openings: %v", refused)
+		}
+		if err := carry(workspace, 57300); err == nil {
+			t.Fatal("a combined opening was saved again")
+		}
+		if err := carry(workspace, map[string]int64{first: 7000, second: 300}[workspace]); err != nil {
+			t.Fatalf("a combined opening cannot be corrected: %v", err)
+		}
+	}
+	if err := carry(ledger, 50000); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Before, an opening could take over the balances of all workspaces together.
 // Until such a one is corrected, no workspace carries its own out of that
 // closing, or the money would be counted twice.

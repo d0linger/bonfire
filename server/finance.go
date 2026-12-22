@@ -346,19 +346,24 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		// A balance is carried once. A closing holds one balance for each
 		// workspace, so another workspace's carry does not use up this one's;
 		// the general cashbooks share the one of the cashbook they follow.
-		var used bool
+		var used, carried bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$3
 			WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger)
-			AND (j.data->'Fields'->>'yearPeriod'=$1 OR j.data->'Fields'->>'previous'=$1 AND j.data->>'Account'=$2 AND (j.event<>$3 OR j.id<>$4)))`, p.ID, v.Account, d.Event, o.Target).Scan(&used)
+			AND (j.data->'Fields'->>'yearPeriod'=$1 OR j.data->'Fields'->>'previous'=$1 AND j.data->>'Account'=$2 AND (j.event<>$3 OR j.id<>$4))),
+			EXISTS(SELECT FROM entries WHERE event=$3 AND id=$4 AND data->'Fields'->>'previous'=$1)`, p.ID, v.Account, d.Event, o.Target).Scan(&used, &carried)
 		if err != nil || used {
 			return false, err
 		}
-		err = combinedCarry(ctx, tx, p.ID)
-		if refused := (problem{}); !d.Online && errors.As(err, &refused) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
+		// An opening that already names this closing is corrected to its own
+		// balance here, which carries nothing more out of it.
+		if !carried {
+			err = combinedCarry(ctx, tx, p.ID)
+			if refused := (problem{}); !d.Online && errors.As(err, &refused) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	if matter := v.Fields["matter"]; matter != "" {
