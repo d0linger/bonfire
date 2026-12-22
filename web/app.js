@@ -4939,9 +4939,11 @@ async function carriedOpening(record, data) {
   const sum = (list) => list.reduce((n, v) => n + v, 0);
   const total = sum(lines.map((l) => l.Amount)), matches = total === sum(carried.map((r) => r.Data.Amount));
   if (!record.isConnected || (matches && lines[0]?.Stamp === data.Fields.yearStamp)) return;
-  // Beside others, carried with it or of the same day, this one holds only a part of it.
-  const alone = rows().filter((r) => r.Kind === "opening" && (carried.includes(r) || r.Data.Date === data.Date)).length === 1;
-  const now = alone ? eur(total) : lines.map((l) => verbatim(l.Label) + " " + eur(l.Amount)).join(" · ");
+  // This one stands for the whole closing unless it is one of several, carried
+  // with it or of the same day, or that of one account beside others there.
+  const several = rows().filter((r) => r.Kind === "opening" && (carried.includes(r) || r.Data.Date === data.Date)).length > 1;
+  const whole = !several && (lines.length === 1 || !rows().some((r) => r.ID === data.Account));
+  const now = whole ? eur(total) : lines.map((l) => verbatim(l.Label) + " " + eur(l.Amount)).join(" · ");
   amount.insertAdjacentHTML(
     "afterend",
     '<small class="hint" role="status">' +
@@ -4951,7 +4953,7 @@ async function carriedOpening(record, data) {
           ? "The carried opening balances match the new prior-year closing. Saving with a reason confirms this one."
           : "The prior-year closing now shows " + now + ".") +
       "</small>" +
-      (lines.length && !matches && alone ? '<button type="button" class="secondary" data-prior-closing="' + total + '">Use this amount</button>' : ""),
+      (lines.length && !matches && whole ? '<button type="button" class="secondary" data-prior-closing="' + total + '">Use this amount</button>' : ""),
   );
 }
 function usePriorClosing(b) {

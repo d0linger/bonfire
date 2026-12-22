@@ -168,6 +168,38 @@ try {
   await page.locator("#fire-count").waitFor({ state: "detached" });
   now = await balances(after);
   assert.deepEqual(Object.values(accounts).map((id) => [now.get(id).Opening, now.get(id).OpeningStale]), [[12500, false], [2000, true], [3000, true]]);
+
+  // With account assignment an opening balance holds one account's part of the
+  // closing: the form names each account and never offers the total for one.
+  const fest = async (y) => (await call("events", { Year: y.ID, Name: "Übungsfest " + y.Name, Starts: y.Starts, Ends: y.Ends })).ID;
+  const from = await fest(before), to = await fest(after);
+  const at = (event) => ({ "X-Bonfire-Event": event });
+  const op = (Kind, Label, Data) => ({ ID: randomUUID(), Target: randomUUID(), Kind, Data: { Label, ...Data } });
+  const accountOf = async (event, name, y) => {
+    const entry = op("account", name, { Date: y.Starts });
+    await call("online?event=" + event, { Ops: [entry] });
+    return entry.Target;
+  };
+  const hold = (Account, Amount) => call("online?event=" + from, { Ops: [op("opening", "Übungsbestand", { Date: before.Starts, Account, Amount }),
+    op("actual", "Übungsbestand", { Date: before.Ends, Account, Amount })] });
+  for (const event of [from, to]) await call("manage", { Action: "accounts", Accounts: true }, 200, at(event));
+  const bank = await accountOf(from, "Übungsgiro", before), carriedTo = await accountOf(to, "Übungsgiro", after);
+  await hold(bank, 10000);
+  await call("online?event=" + from, { Action: "Abschluss" });
+  const [line] = await call("manage", { Action: "year-carry" }, 200, at(to));
+  await call("manage", { Action: "year-carry", Target: from, Stamp: line.Stamp, AccountMap: { [bank]: carriedTo } }, 200, at(to));
+  await call("manage", { Action: "reopen", Reason: "Übungsnachtrag" }, 200, at(from));
+  await hold(await accountOf(from, "Übungslade", before), 3000);
+  await call("online?event=" + from, { Action: "Abschluss" });
+  await page.goto(url + "/#Perioden/" + after.ID + "/" + to);
+  await page.reload();
+  await page.locator("#closing-records").getByRole("row").filter({ hasText: "Prior-year opening balance" })
+    .getByRole("button", { name: "Edit", exact: true }).click();
+  const hint = dialog.getByText("The prior-year closing now shows");
+  await hint.waitFor();
+  for (const part of [/Übungsgiro \S+ 100,00/, /Übungslade \S+ 30,00/]) assert.match((await hint.innerText()).replace(/\s/g, " "), part);
+  assert.equal(await button("Use this amount").count(), 0);
+  if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/accounts-hint.png" });
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
