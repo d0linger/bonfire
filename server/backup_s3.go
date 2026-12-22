@@ -139,7 +139,9 @@ func (b *backupWorker) openArchive(ctx context.Context, target, name string) (io
 }
 
 func (b *backupWorker) prune(ctx context.Context, target string, days int) error {
-	if days == 0 {
+	// 0 keeps every archive. A negative number, which only a damaged state file
+	// can hold, would put the limit into the future and remove all but one.
+	if days <= 0 {
 		return nil
 	}
 	cutoff := time.Now().AddDate(0, 0, -days)

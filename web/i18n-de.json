@@ -2976,5 +2976,14 @@
   "Delete this fiscal year?": "Dieses Geschäftsjahr löschen?",
   "Deleting cannot be undone. The deletion is recorded in the audit trail.": "Das Löschen lässt sich nicht rückgängig machen. Die Löschung wird im Prüfprotokoll festgehalten.",
   "Hand over and close": "Übergeben und abschließen",
-  "In the general cashbook: {}": "Im allgemeinen Kassenbuch: {}"
+  "In the general cashbook: {}": "Im allgemeinen Kassenbuch: {}",
+  "Done with a note": "Mit Hinweis beendet",
+  "Restore complete. Sign in again.": "Wiederherstellung abgeschlossen. Bitte neu anmelden.",
+  "Restore test passed: {} fiscal years, {} entries and {} original documents": "Wiederherstellungstest bestanden: {} Geschäftsjahre, {} Einträge und {} Originalbelege",
+  "The S3 bucket is reachable.": "Der S3-Bucket ist erreichbar.",
+  "The backup was written, but older backups could not be removed.": "Das Backup ist geschrieben, ältere Backups konnten aber nicht gelöscht werden.",
+  "The restore could not be confirmed. The restored database may already be in use; the worker checks again.": "Die Wiederherstellung ließ sich nicht bestätigen. Die wiederhergestellte Datenbank ist möglicherweise schon in Betrieb; der Backup-Dienst prüft es erneut.",
+  "Restored database is live. Audit or journal cleanup is pending.": "Die wiederhergestellte Datenbank ist in Betrieb. Protokolleintrag oder Aufräumen stehen noch aus.",
+  "Job completed but its completion record could not be saved.": "Der Auftrag ist erledigt, sein Abschluss konnte aber nicht vermerkt werden.",
+  "Backup job failed. Check the connection, encryption key and free disk space.": "Der Backup-Auftrag ist fehlgeschlagen. Verbindung, Schlüssel und freien Speicherplatz prüfen."
 }

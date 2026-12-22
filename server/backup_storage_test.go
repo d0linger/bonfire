@@ -57,8 +57,11 @@ func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(b.storageDir, subdir), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.prune(t.Context(), "local", 0); err != nil {
-		t.Fatal(err)
+	// A negative number, as in a damaged state file, keeps everything too.
+	for _, days := range []int{0, -1} {
+		if err := b.prune(t.Context(), "local", days); err != nil {
+			t.Fatal(err)
+		}
 	}
 	files, err := b.listFiles(t.Context(), "local")
 	if err != nil || len(files) != 2 || files[0].Name != second || files[1].Name != first {
@@ -290,9 +293,9 @@ func TestBackupUploadRefusesAnOccupiedSlotOrInvalidBody(t *testing.T) {
 	if code := send(50); code != http.StatusConflict {
 		t.Fatalf("active job allowed upload: %d", code)
 	}
-	entries, err := os.ReadDir(filepath.Join(b.storageDir, "uploads"))
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("failed uploads retained %v, %v", entries, err)
+	// Refused before the archive travels: nothing was stored on the way.
+	if _, err := os.Stat(filepath.Join(b.storageDir, "uploads")); !os.IsNotExist(err) {
+		t.Fatalf("an upload beside a job was received: %v", err)
 	}
 }
 

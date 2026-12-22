@@ -17,7 +17,7 @@ func TestMigrationWaitsForItsBackup(t *testing.T) {
 		{"succeeded", "", true},
 		{"failed", "The archive exceeds the storage limit.", false},
 		// The archive is written; only older ones were not removed.
-		{"failed", backupWrittenPruneFailed, true},
+		{"warning", "", true},
 	} {
 		b := &backupWorker{service: context.Background(), premigrationJob: "job-1"}
 		b.state.Recent = []backupResult{{Job: "job-0", Outcome: "failed"}}

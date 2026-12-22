@@ -50,15 +50,17 @@ function heading(text, side = "") {
 function stateText(h) {
   return h?.outcome === "failed"
     ? "Failed"
-    : h?.outcome === "running"
-      ? "Running"
-      : h?.due
-        ? "Due"
-        : h?.lastSuccess
-          ? "Successful"
-          : h?.enabled
-            ? "Scheduled"
-            : "Manual";
+    : h?.outcome === "warning"
+      ? "Done with a note"
+      : h?.outcome === "running"
+        ? "Running"
+        : h?.due
+          ? "Due"
+          : h?.lastSuccess
+            ? "Successful"
+            : h?.enabled
+              ? "Scheduled"
+              : "Manual";
 }
 
 export async function mountBackup(host, { api }) {
@@ -134,7 +136,7 @@ export async function mountBackup(host, { api }) {
           k === "s3" && !state.s3Configured
             ? "Not configured"
             : stateText(state[k]),
-          state[k]?.outcome === "failed",
+          ["failed", "warning"].includes(state[k]?.outcome),
         ),
       ) +
       "<dl><dt>Schedule</dt><dd>" +
@@ -275,21 +277,22 @@ export async function mountBackup(host, { api }) {
           : history()) +
       button("refresh", "Refresh");
   }
-  let scheduleDirty = false;
+  let scheduleDirty = false, refreshRevision = 0, outage = "";
   host.addEventListener("input", (e) => {
     if (e.target.closest('[data-bk-form="schedule"]')) scheduleDirty = true;
   });
-  let refreshRevision = 0;
   async function refresh(poll = false) {
     clearTimeout(timer);
     const revision = ++refreshRevision;
-    const again = (wait) => (timer = setTimeout(() => host.isConnected && refresh(true).catch((e) => message(e.message)), wait));
+    const again = (wait) => (timer = setTimeout(() => host.isConnected && refresh(true).catch((e) => message((outage = e.message))), wait));
     const latest = await api("admin/backup?files=all").catch((error) => {
       // A running job is asked about again until the server answers.
       if (poll && revision === refreshRevision && !(error.status < 500)) again(5000);
       throw error;
     });
     if (!host.isConnected || revision !== refreshRevision) return;
+    // The server answers again: its last failed answer is no longer news.
+    if (outage && notice === outage) message((outage = ""));
     const editing = poll && (dialog?.open || scheduleDirty);
     if (!editing) {
       state = latest;

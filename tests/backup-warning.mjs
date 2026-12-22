@@ -97,7 +97,6 @@ try {
     if (turn === 3) recovered.resolve();
   });
   await page.goto(origin + "/#Backup");
-  await page.reload();
   await page.getByText("Synthetic outage.").waitFor();
   await Promise.race([recovered.promise, page.waitForTimeout(15000).then(() => Promise.reject(Error("The backup page stopped asking about the job.")))]);
   await page.getByText("Synthetic outage.").waitFor({ state: "detached" });

@@ -1,3 +1,4 @@
+#Requires -Version 7.4
 param(
   [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$PostgresService,
   [Parameter(Mandatory)][string]$SignerKey,

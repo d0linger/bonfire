@@ -163,6 +163,42 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		}
 	})
 
+	t.Run("manifest binds every table from schema 67 on", func(t *testing.T) {
+		tx, err := f.owner.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		// Without the audit trigger, whose journal rows would change the hash.
+		if _, err = tx.Exec(ctx, "ALTER TABLE contact_merges DISABLE TRIGGER USER; CREATE TABLE later_records(id int)"); err != nil {
+			t.Fatal(err)
+		}
+		hash := func(schema int) string {
+			t.Helper()
+			m, err := stateManifest(ctx, tx, schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return m.DataHash
+		}
+		for _, change := range []string{
+			"INSERT INTO contact_merges(duplicate,kept) VALUES('contact:a','contact:b')",
+			"INSERT INTO later_records VALUES(1)",
+		} {
+			before, earlier := hash(67), hash(66)
+			if _, err = tx.Exec(ctx, change); err != nil {
+				t.Fatal(err)
+			}
+			if hash(67) == before {
+				t.Fatalf("preserved the hash: %s", change)
+			}
+			// Archives made before keep the checksum they were made with.
+			if hash(66) != earlier {
+				t.Fatalf("changed the hash of an earlier schema: %s", change)
+			}
+		}
+	})
+
 	t.Run("failed restore probe retains original archive and last successful verification", func(t *testing.T) {
 		t.Setenv("BONFIRE_BACKUP_SCRATCH", t.TempDir())
 		last := time.Now().UTC().Add(-time.Hour)

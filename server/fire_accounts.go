@@ -217,8 +217,10 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			return nil, err
 		}
 		var name, start string
-		if err = tx.QueryRow(ctx, "SELECT a.name,e.starts::text FROM fire_accounts a,events e WHERE a.id=$1 AND a.active AND e.id=$2", q.ID, q.Event).Scan(&name, &start); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT a.name,e.starts::text FROM fire_accounts a,events e WHERE a.id=$1 AND a.active AND e.id=$2", q.ID, q.Event).Scan(&name, &start); errors.Is(err, pgx.ErrNoRows) {
 			return nil, fail("Select an active account.")
+		} else if err != nil {
+			return nil, err
 		}
 		if q.Local == "" {
 			var exists bool
@@ -241,8 +243,11 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 		var ledger string
 		err = tx.QueryRow(ctx, `SELECT e.id::text FROM events e JOIN fiscal_years y ON e.fiscal_year=y.id WHERE y.id=$1 AND NOT y.closed AND NOT e.closed AND e.general_ledger ORDER BY e.id LIMIT 1`, q.Year).Scan(&ledger)
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fail("An open fiscal year is required.")
+		}
+		if err != nil {
+			return nil, err
 		}
 		count := yearCount{Year: q.Year, Account: q.ID, Opening: q.Opening, Actual: q.Actual, Revision: q.Revision, Unlink: q.Unlink}
 		if q.Action == "carry" {

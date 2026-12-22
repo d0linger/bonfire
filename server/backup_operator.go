@@ -120,21 +120,24 @@ func workerReady(status []byte) error {
 	return nil
 }
 
+// operatorRestoreMisses is how many polls in a row may bring neither the
+// result nor a running job, about two minutes.
+const operatorRestoreMisses = 60
+
 // waitForOperatorRestore polls the worker until the restore it accepted as
 // job has finished, and reports its outcome.
 func waitForOperatorRestore(transport http.RoundTripper, job string, interval, limit time.Duration) error {
 	deadline := time.Now().Add(limit)
+	misses := 0
 	for {
 		// Waiting for the result needs the job history, not the archives.
 		answer, err := operatorRequest(transport, http.MethodGet, "/?files=none", nil)
-		if err != nil {
-			return err
-		}
 		var status struct {
+			Active bool           `json:"active"`
 			Recent []backupResult `json:"recent"`
 		}
-		if err = json.Unmarshal(answer, &status); err != nil {
-			return err
+		if err == nil {
+			err = json.Unmarshal(answer, &status)
 		}
 		// The worker adds a job to Recent only when it has finished, so this
 		// restore's entry means it is done, even while another job (such as a
@@ -148,6 +151,18 @@ func waitForOperatorRestore(transport http.RoundTripper, job string, interval, l
 			}
 			_, err = fmt.Fprintln(os.Stdout, result.Message)
 			return err
+		}
+		// One lost answer says nothing about the restore, which goes on. A
+		// worker that stays silent, or that runs no job and has no result, as
+		// after a restart, will not report it any more.
+		if err == nil && !status.Active {
+			err = errors.New("the worker has no result for it")
+		}
+		if misses++; err == nil {
+			misses = 0
+		}
+		if misses >= operatorRestoreMisses {
+			return fmt.Errorf("the restore could not be followed to its end; check operator-backup status: %w", err)
 		}
 		if time.Now().After(deadline) {
 			return errors.New("the restore did not finish in time; check operator-backup status")

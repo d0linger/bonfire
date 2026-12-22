@@ -131,6 +131,23 @@ func TestWalletReceiptLinks(t *testing.T) {
 	q.CorrectPosted = true
 	q.Reason = "Confirmed second receipt"
 	f.atomic(a.saveWalletLink, path, q)
+	// The reason of a correction is for those who keep the books; an account
+	// that only reads sees that there is one.
+	reader := f.value("SELECT username FROM sessions LIMIT 1")
+	f.value("INSERT INTO grants_event(username,event) SELECT $1,unnest(ARRAY[$2,$3]::uuid[]) ON CONFLICT DO NOTHING RETURNING 'granted'", reader, e, ledger)
+	for role, want := range map[string]string{roleWrite: q.Reason, roleRead: auditWithheld} {
+		history, err := walletReceiptHistory(t.Context(), f.owner, e, role, reader)
+		if err != nil || len(history) == 0 {
+			t.Fatalf("%s: allocation history: %d rows, %v", role, len(history), err)
+		}
+		reasons := map[string]bool{}
+		for _, row := range history {
+			reasons[row["Reason"].(string)] = true
+		}
+		if len(reasons) != 2 || !reasons[""] || !reasons[want] {
+			t.Fatalf("%s sees the reasons %v, want %q", role, reasons, want)
+		}
+	}
 	if f.value("SELECT sum((data->>'Amount')::bigint)::text FROM entries WHERE event IN ($1,$2) AND kind='income'", e, ledger) != "20000" {
 		t.Fatal("attribution duplicated income")
 	}

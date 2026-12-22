@@ -777,7 +777,7 @@ func main() {
 	// stop; the review endpoint then answers 503.
 	pingCtx, cancelPing := context.WithTimeout(ctx, 5*time.Second)
 	if err = disclosure.Ping(pingCtx); err != nil {
-		log.Print("Decision explanations are unavailable: the bonfire_disclosure database role cannot connect. Run migrate with this version and allow that role in the database authentication.")
+		log.Print("Decision explanations are unavailable: the bonfire_disclosure database role cannot connect. Restart the backup worker of this version, which sets up the role, and allow the role in the database authentication.")
 	}
 	cancelPing()
 	a := &app{db: db, loginLimits: loginLimits, disclosure: disclosure, totp: totp, attempts: map[string]int{}, verificationSlots: make(chan struct{}, 8), lockSlots: make(chan struct{}, lockSlotCount(db.Config().MaxConns))}

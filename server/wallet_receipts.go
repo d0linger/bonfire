@@ -89,18 +89,20 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
 	return pgx.CollectRows(rows, pgx.RowToMap)
 }
 
+// walletReceiptHistory lists every allocation with its corrections. An account
+// that only reads learns that a reason was given, as with every other reason.
 func walletReceiptHistory(ctx context.Context, db interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }, event, role, user string) ([]map[string]any, error) {
 	rows, err := db.Query(ctx, `SELECT l.request::text AS "Request", e.name AS "Event",
         coalesce(w.data->>'Label','All wallets') AS "Wallet", g.name AS "Cashbook",
         l.receipt AS "Receipt", l.source_revision AS "ReceiptRevision", l.revision AS "Revision",
-        l.amount AS "Amount", l.counted_on::text AS "Date", l.reason AS "Reason"
+        l.amount AS "Amount", l.counted_on::text AS "Date", CASE WHEN $2='Read' AND l.reason<>'' THEN $4 ELSE l.reason END AS "Reason"
         FROM wallet_receipt_revisions l JOIN events e ON e.id=l.event JOIN events g ON g.id=l.source_event
         LEFT JOIN entries w ON w.event=e.id AND w.id=l.wallet
         WHERE $1 IN (l.event,l.source_event) AND ($2 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$3)
         AND EXISTS(SELECT FROM grants_event WHERE event=l.source_event AND username=$3)))
-        ORDER BY l.counted_on,e.name,l.wallet,l.receipt,l.revision`, event, role, user)
+        ORDER BY l.counted_on,e.name,l.wallet,l.receipt,l.revision`, event, role, user, auditWithheld)
 	if err != nil {
 		return nil, err
 	}

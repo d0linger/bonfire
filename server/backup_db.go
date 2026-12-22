@@ -85,7 +85,18 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 		// The contacts carry the identifiers a file is checked against.
 		tables = append(tables, "directory", "donation_reports", "donation_report_steps", "donation_refs", "donation_transmissions")
 	}
-	for _, table := range append(tables, "originals") {
+	tables = append(tables, "originals")
+	// From schema 67 on every table counts, so that a new one cannot be left out.
+	if schema >= 67 {
+		rows, err := tx.Query(ctx, "SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' ORDER BY relname")
+		if err != nil {
+			return m, err
+		}
+		if tables, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return m, err
+		}
+	}
+	for _, table := range tables {
 		rows, err := tx.Query(ctx, "SELECT sha256(convert_to(to_jsonb(r)::text,'UTF8')) FROM "+pgx.Identifier{table}.Sanitize()+" r ORDER BY 1")
 		if err != nil {
 			return m, err
@@ -463,63 +474,70 @@ func receiptActor(ctx context.Context, dest *pgx.Conn, actor string) (string, er
 }
 
 func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
+	_, err := b.settleSwap(ctx, c)
+	return err
+}
+
+// settleSwap finishes or drops the journaled switch and says whether the
+// restored database is the live one.
+func (b *backupWorker) settleSwap(ctx context.Context, c *pgx.Conn) (live bool, err error) {
 	// Startup and replacement connections must serialize journal recovery with live jobs.
 	var locked bool
 	if err := c.QueryRow(ctx, "SELECT pg_try_advisory_lock(751036)").Scan(&locked); err != nil {
-		return err
+		return false, err
 	}
 	if !locked {
-		return errors.New("another backup job holds the recovery lock")
+		return false, errors.New("another backup job holds the recovery lock")
 	}
 	path := filepath.Join(b.storageRoot(), ".swap.json")
 	data, err := os.ReadFile(path) // #nosec G304 -- fixed backupHome/.swap.json, never a request path.
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	var j swapJournal
 	if err = json.Unmarshal(data, &j); err != nil {
-		return err
+		return false, err
 	}
 	var oid uint32
 	if err = c.QueryRow(ctx, "SELECT oid FROM pg_database WHERE datname=$1", b.db.Database).Scan(&oid); err != nil {
-		return err
+		return false, err
 	}
 	if oid != j.Original && oid != j.Staged {
-		return errors.New("Could not verify the database identity after restore.")
+		return false, errors.New("Could not verify the database identity after restore.")
 	}
 	if _, err = c.Exec(ctx, "ALTER DATABASE "+dbIdent(b.db.Database)+" ALLOW_CONNECTIONS true"); err != nil {
-		return err
+		return false, err
 	}
 	if oid == j.Staged {
 		// The staged database is live: journal its effective schedules first,
 		// so neither a failed receipt below nor a stop loses them.
 		if err := b.adoptEffectiveSchedules(j.Effective); err != nil {
-			return errors.Join(errRestoredPending, err)
+			return true, errors.Join(errRestoredPending, err)
 		}
 		dest, err := b.connect(ctx, b.db.Database)
 		if err != nil {
-			return errors.Join(errRestoreUnconfirmed, err)
+			return true, errors.Join(errRestoreUnconfirmed, err)
 		}
 		defer dest.Close(ctx)
 		// The restored database may predate migration 041 or 038.
 		actor, err := receiptActor(ctx, dest, j.User)
 		if err != nil {
-			return errors.Join(errRestoredPending, err)
+			return true, errors.Join(errRestoredPending, err)
 		}
 		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", actor, j.FallbackDB); err != nil {
-			return errors.Join(errRestoredPending, err)
+			return true, errors.Join(errRestoredPending, err)
 		}
 	}
 	if oid == j.Staged {
 		if err := os.Remove(path); err != nil {
-			return errors.Join(errRestoredPending, err)
+			return true, errors.Join(errRestoredPending, err)
 		}
-		return nil
+		return true, nil
 	}
-	return os.Remove(path)
+	return false, os.Remove(path)
 }
 
 // promote makes the staged database the live one. An archive of another
@@ -581,6 +599,7 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if err = b.saveBackupJSON(".swap.json", j); err != nil {
 		return err
 	}
+	committing := false
 	// Crash recovery reopens the original or records the committed swap by OID.
 	defer func() {
 		clean, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -589,13 +608,14 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 		if control.IsClosed() {
 			fresh, err := b.connect(clean, "postgres")
 			if err != nil {
-				result = errors.Join(result, err)
+				result = switchResult(result, false, committing, err)
 				return
 			}
 			defer fresh.Close(clean)
 			control = fresh
 		}
-		result = errors.Join(result, b.recoverSwap(clean, control))
+		live, err := b.settleSwap(clean, control)
+		result = switchResult(result, live, committing, err)
 	}()
 	if _, err = c.Exec(ctx, "ALTER DATABASE "+dbIdent(live)+" ALLOW_CONNECTIONS false"); err != nil {
 		return err
@@ -644,7 +664,22 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if _, err = tx.Exec(ctx, "ALTER DATABASE "+dbIdent(live)+" CONNECTION LIMIT -1"); err != nil {
 		return err
 	}
+	committing = true
 	return tx.Commit(ctx)
+}
+
+// switchResult is the outcome of a promotion once its journal was looked at.
+// The commit's answer can be lost although the databases were switched, so the
+// database that is live decides, and without that knowledge the restore is
+// unconfirmed rather than failed.
+func switchResult(result error, live, committing bool, settled error) error {
+	switch {
+	case live:
+		return settled
+	case committing && settled != nil:
+		return errors.Join(errRestoreUnconfirmed, result, settled)
+	}
+	return errors.Join(result, settled)
 }
 
 // backupAllowedKeys are the only DATABASE_URL settings the backup worker
