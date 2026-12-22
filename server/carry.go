@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -69,34 +70,34 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 	return nil
 }
 
-// combinedCarry refuses to carry a balance out of a period closing while an
-// opening still names it with more than its own workspace's balance. Before,
-// one could take over those of all workspaces, so it may hold this one too.
-func combinedCarry(ctx context.Context, tx pgx.Tx, closure string) error {
-	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,j.id,j.kind,j.device::text,j.revision,j.data
-		FROM entries j JOIN events e ON e.id=j.event
-		WHERE j.kind='opening' AND j.data->'Fields'->>'previous'=$1 ORDER BY e.name,j.event`, closure)
+// combinedCarry refuses to carry a balance out of a closing while an opening
+// still holds more than its own workspace's balance of that day. Before, one
+// could take over those of all workspaces, so it may hold this one too. It is
+// measured against the period closing it names, also when that was reopened or
+// replaced since: the money it took over does not depend on that.
+func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
+	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,p.id::text,coalesce(j.data->>'Account',''),coalesce((j.data->>'Amount')::bigint,0)
+		FROM period_closures p JOIN entries j ON j.data->'Fields'->>'previous'=p.id::text JOIN events e ON e.id=j.event
+		WHERE j.kind='opening' AND p.ends=$1 ORDER BY e.name,j.event`, end)
 	if err != nil {
 		return err
 	}
 	type carried struct {
-		Name, Event string
-		row
+		Name, Event, Closure, Account string
+		Amount                        int64
 	}
-	found, err := pgx.CollectRows(rows, func(record pgx.CollectableRow) (c carried, err error) {
-		err = record.Scan(&c.Name, &c.Event, &c.ID, &c.Kind, &c.Device, &c.Revision, &c.Data)
-		return c, err
-	})
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[carried])
 	if err != nil {
 		return err
 	}
 	var combined []string
 	for _, c := range found {
-		var refused problem
-		if err := validateCarry(ctx, tx, c.Event, []row{c.row}); errors.As(err, &refused) {
-			combined = append(combined, c.Name)
-		} else if err != nil {
+		own, err := closureBalances(ctx, tx, c.Closure, c.Event)
+		if err != nil {
 			return err
+		}
+		if amount, ok := own[c.Account]; (!ok || amount != c.Amount) && !slices.Contains(combined, c.Name) {
+			combined = append(combined, c.Name)
 		}
 	}
 	if len(combined) > 0 {
@@ -139,6 +140,13 @@ func priorBalances(ctx context.Context, tx pgx.Tx, event, start string) (priorPe
 	if err != nil {
 		return p, err
 	}
+	p.Actuals, err = closureBalances(ctx, tx, p.ID, event)
+	return p, err
+}
+
+// closureBalances gives what a period closing holds for one workspace, by
+// account; prior tells which balances count as its own.
+func closureBalances(ctx context.Context, tx pgx.Tx, closure, event string) (map[string]int64, error) {
 	rows, err := tx.Query(ctx, `WITH counted AS (
 			SELECT e.id,e.general_ledger,(j->'Data'->>'Amount')::bigint AS amount,
 				coalesce(j->'Data'->>'Account','') AS account
@@ -148,16 +156,16 @@ func priorBalances(ctx context.Context, tx pgx.Tx, event, start string) (priorPe
 		SELECT account,sum(amount)::bigint FROM counted
 		WHERE id=$2 OR (general_ledger AND NOT EXISTS(SELECT FROM counted WHERE id=$2)
 			AND EXISTS(SELECT FROM events WHERE id=$2 AND general_ledger))
-		GROUP BY account`, p.ID, event)
+		GROUP BY account`, closure, event)
 	if err != nil {
-		return p, err
+		return nil, err
 	}
-	p.Actuals = map[string]int64{}
+	balances := map[string]int64{}
 	var account string
 	var amount int64
 	_, err = pgx.ForEachRow(rows, []any{&account, &amount}, func() error {
-		p.Actuals[account] = amount
+		balances[account] = amount
 		return nil
 	})
-	return p, err
+	return balances, err
 }

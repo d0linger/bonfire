@@ -310,10 +310,12 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		// no balance for it, as when it once took over another workspace's or
 		// that closing was replaced: then nothing can be carried, and it is
 		// corrected by hand, with the reason every correction needs. While its
-		// closing is open, the next one decides.
+		// closing is open, the next one decides, unless the workspace it was
+		// made in has been closed itself: then no other follows.
 		var source, end, account, start string
-		err := tx.QueryRow(ctx, `SELECT coalesce(j.data->'Fields'->>'previous',''),coalesce(p.ends::text,''),coalesce(j.data->>'Account',''),coalesce(j.data->>'Date','')
-			FROM entries j LEFT JOIN period_closures p ON p.id::text=j.data->'Fields'->>'previous' WHERE j.event=$1 AND j.id=$2`, d.Event, o.Target).Scan(&source, &end, &account, &start)
+		var final bool
+		err := tx.QueryRow(ctx, `SELECT coalesce(j.data->'Fields'->>'previous',''),coalesce(p.ends::text,''),coalesce(j.data->>'Account',''),coalesce(j.data->>'Date',''),coalesce(e.closed,false)
+			FROM entries j LEFT JOIN period_closures p ON p.id::text=j.data->'Fields'->>'previous' LEFT JOIN events e ON e.id=p.source_event WHERE j.event=$1 AND j.id=$2`, d.Event, o.Target).Scan(&source, &end, &account, &start, &final)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return false, err
 		}
@@ -322,7 +324,11 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 			if err != nil {
 				return false, err
 			}
-			if _, holds := p.Actuals[account]; holds || p.ID == "" || p.End < end {
+			_, keeps := p.Actuals[account]
+			if p.ID == "" || p.End < end {
+				keeps = !final
+			}
+			if keeps {
 				// A device's queued correction becomes a conflict, so its outbox moves on.
 				if !d.Online {
 					return false, nil
@@ -361,7 +367,7 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		// An opening that already names this closing is corrected to its own
 		// balance here, which carries nothing more out of it.
 		if !carried {
-			err = combinedCarry(ctx, tx, p.ID)
+			err = combinedCarry(ctx, tx, p.End)
 			if refused := (problem{}); !d.Online && errors.As(err, &refused) {
 				return false, nil
 			}
