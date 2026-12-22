@@ -448,3 +448,42 @@ func TestCarriedOpeningOfReplacedClosing(t *testing.T) {
 		t.Fatalf("an opening without a balance in the closing in force cannot be corrected: %v", err)
 	}
 }
+
+func TestCarriedBalance(t *testing.T) {
+	lines := []yearCarryLine{{Account: "a", Amount: 100}, {Account: "b", Amount: 20}, {Amount: 3}}
+	for _, c := range []struct {
+		name, recorded string
+		lines          []yearCarryLine
+		others, want   int64
+		known          bool
+	}{
+		{"one account", `["b"]`, lines, 0, 20, true},
+		{"joined accounts", `["a","b"]`, lines, 0, 120, true},
+		{"no account of a closing with accounts", `[""]`, lines, 0, 3, true},
+		{"no account, closed with accounts later", `[""]`, lines[:2], 0, 120, true},
+		{"the whole closing", `[]`, lines, 0, 123, true},
+		{"account no longer in the closing", `["c"]`, lines, 0, 0, false},
+		{"carried before accounts were recorded", "", lines, 23, 100, true},
+		{"prior year open", `[]`, nil, 0, 0, false},
+	} {
+		got, known, err := carriedBalance(c.lines, c.recorded, c.others)
+		if err != nil || got != c.want || known != c.known {
+			t.Errorf("%s: %d (%t, %v), want %d (%t)", c.name, got, known, err, c.want, c.known)
+		}
+	}
+}
+
+// A cashbook without account assignment takes over the whole closing. It lists
+// no accounts, so that their number has no limit.
+func TestYearCarryWithoutAccounts(t *testing.T) {
+	c := newTxFixture(t).accountCarry("2861", "2862")
+	c.manage(c.target, map[string]any{"Action": "accounts", "Accounts": false})
+	c.closeWith(1, 10000, 5000)
+	c.carry(nil)
+	if got := c.value("SELECT data->'Fields'->>'yearAccounts' FROM entries WHERE event=$1 AND kind='opening'", c.target); got != "[]" {
+		t.Fatalf("the opening lists accounts: %s", got)
+	}
+	c.closeWith(2, 11000, 5000)
+	c.expect("old total", c.edited("", 15000), "1")
+	c.expect("new total", c.edited("", 16000), "2")
+}

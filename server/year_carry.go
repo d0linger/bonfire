@@ -67,14 +67,16 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 		}
 		origin = l
 		to := ""
-		if d.Accounts {
+		if !d.Accounts {
+			from[to] = []string{}
+		} else {
 			to = accounts[l.Account]
 			if to == "" {
 				return nil, fail("Select a destination account for each prior-year balance.")
 			}
+			from[to] = append(from[to], l.Account)
 		}
 		totals[to] += l.Amount
-		from[to] = append(from[to], l.Account)
 	}
 	if len(totals) == 0 {
 		return nil, fail("The selected prior-year closing is no longer available.")
@@ -205,10 +207,10 @@ func keptYearSource(ctx context.Context, tx pgx.Tx, d device, o op) (map[string]
 var yearLink = []string{"yearSource", "yearStamp", "yearPeriod", "yearAccounts"}
 
 // carriedBalance is what a closing, given by its lines, holds for an opening
-// carried from the named accounts, and whether it holds any of them. A closing
-// without account assignment is one balance under no account; an opening
-// carried from such a one stands for the whole closing, also when a later one
-// names accounts. An opening carried before the accounts were recorded is what
+// carried from the named accounts, and whether it holds any of them. An opening
+// without account assignment names none and stands for the whole closing. So
+// does one carried from a closing without account assignment, which is one
+// balance under no account, also when a later one names accounts. An opening carried before the accounts were recorded is what
 // the other openings carried from the closing leave of its total.
 func carriedBalance(lines []yearCarryLine, recorded string, others int64) (int64, bool, error) {
 	var total, held int64
@@ -230,7 +232,7 @@ func carriedBalance(lines []yearCarryLine, recorded string, others int64) (int64
 		return held, true, nil
 	case recorded == "":
 		return total - others, len(lines) > 0, nil
-	case slices.Equal(accounts, []string{""}):
+	case len(accounts) == 0, slices.Equal(accounts, []string{""}):
 		return total, len(lines) > 0, nil
 	}
 	return 0, false, nil
