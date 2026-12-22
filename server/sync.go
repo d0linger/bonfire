@@ -628,6 +628,11 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			o.Data.Fields = hints
 		}
 	}
+	if o.Kind == "opening" && o.Base > 0 {
+		if o.Data.Fields, err = keptYearSource(ctx, tx, d, o); err != nil {
+			return "", err
+		}
+	}
 	if err = retainPrior(ctx, tx, d, o); err != nil {
 		return "", err
 	}
@@ -635,7 +640,7 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	return "Übernommen", err
 }
 func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
-	if !o.yearCarry && (o.Data.Fields["yearSource"] != "" || o.Data.Fields["yearPeriod"] != "" || o.Data.Fields["yearStamp"] != "") {
+	if !o.yearCarry && slices.ContainsFunc(yearLink, func(name string) bool { return o.Data.Fields[name] != "" }) {
 		return fail("Select the prior-year source through the confirmed carry-forward.")
 	}
 	var old []byte
@@ -1080,7 +1085,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			if err = checkOpenPayments(entries); err != nil {
 				return nil, err
 			}
-			if err = validateCarry(ctx, tx, entries); err != nil {
+			if err = validateCarry(ctx, tx, d.Event, entries); err != nil {
 				return nil, err
 			}
 		}
@@ -1378,7 +1383,7 @@ func closeWorkspace(ctx context.Context, tx pgx.Tx, d *device, entries []row, pe
 	if err := checkOpenPayments(entries); err != nil {
 		return err
 	}
-	if err := validateCarry(ctx, tx, entries); err != nil {
+	if err := validateCarry(ctx, tx, d.Event, entries); err != nil {
 		return err
 	}
 	if err := eventBalance(ctx, tx, *d, entries); err != nil {

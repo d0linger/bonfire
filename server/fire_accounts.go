@@ -43,6 +43,10 @@ type accountBalance struct {
 	ID, Name, Space, Part               string
 	Workspaces                          []string
 	Shared, Documented, Ledger, General bool
+	// OpeningStale marks an opening carried from a prior-year balance that is
+	// another amount by now or whose fiscal year is open again. A balance saved
+	// again with the same amount needs no review.
+	OpeningStale                        bool
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	OpeningElsewhere, ActualElsewhere   int64
@@ -106,6 +110,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		Active                               bool
 		Revision                             int
 		Opening, Actual                      *int64
+		Unlink                               bool
 	}
 	if err = read(r, &q); err != nil {
 		return nil, err
@@ -239,13 +244,17 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		if err != nil {
 			return nil, fail("An open fiscal year is required.")
 		}
-		count := yearCount{Year: q.Year, Account: q.ID, Opening: q.Opening, Actual: q.Actual, Revision: q.Revision}
+		count := yearCount{Year: q.Year, Account: q.ID, Opening: q.Opening, Actual: q.Actual, Revision: q.Revision, Unlink: q.Unlink}
 		if q.Action == "carry" {
 			if err = count.carry(ctx, tx); errors.Is(err, pgx.ErrNoRows) {
 				return nil, fail("The immediately preceding fiscal year has no confirmed closing balance.")
 			}
 			if err != nil {
 				return nil, err
+			}
+			// The dialog names the balance it takes over; another one by now needs a fresh look.
+			if q.Opening != nil && *q.Opening != *count.Opening {
+				return nil, problem{409, "The prior-year closing balance has changed. Open the account reconciliation again and review it."}
 			}
 		}
 		for _, v := range []*int64{count.Opening, count.Actual} {
@@ -289,12 +298,12 @@ func linkLocalAccount(ctx context.Context, tx pgx.Tx, event, local, device, acco
 
 // yearCount is one fire brigade account's opening and observed balance in a fiscal year. Revision
 // is the stored count's revision, 0 before the first one. A carried opening names the count it
-// was taken from.
+// was taken from until another amount is recorded or Unlink keeps this one as the account's own.
 type yearCount struct {
 	Year, Account   string
 	Opening, Actual *int64
 	Revision        int
-	Carried         bool
+	Carried, Unlink bool
 	SourceYear      *string
 	SourceRevision  *int
 }
@@ -324,9 +333,9 @@ func (c yearCount) save(ctx context.Context, tx pgx.Tx) error {
     AND ($5::integer=0 OR EXISTS(SELECT FROM fire_year_counts WHERE year=$1 AND account=$2 AND revision=$5))
    ON CONFLICT(year,account) DO UPDATE SET opening=excluded.opening,
       actual=CASE WHEN $6 AND excluded.actual IS NULL THEN fire_year_counts.actual ELSE excluded.actual END,
-      opening_source_year=CASE WHEN NOT $6 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_year ELSE excluded.opening_source_year END,
-      opening_source_revision=CASE WHEN NOT $6 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_revision ELSE excluded.opening_source_revision END,
-      revision=fire_year_counts.revision+1 WHERE fire_year_counts.revision=$5`, c.Year, c.Account, c.Opening, c.Actual, c.Revision, c.Carried, c.SourceYear, c.SourceRevision)
+      opening_source_year=CASE WHEN NOT $6 AND NOT $9 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_year ELSE excluded.opening_source_year END,
+      opening_source_revision=CASE WHEN NOT $6 AND NOT $9 AND excluded.opening IS NOT DISTINCT FROM fire_year_counts.opening THEN fire_year_counts.opening_source_revision ELSE excluded.opening_source_revision END,
+      revision=fire_year_counts.revision+1 WHERE fire_year_counts.revision=$5`, c.Year, c.Account, c.Opening, c.Actual, c.Revision, c.Carried, c.SourceYear, c.SourceRevision, c.Unlink)
 	if err != nil {
 		return err
 	}
@@ -465,7 +474,11 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		}
 		src.Lines = append(src.Lines, b.cashLine)
 	}
-	rows, err = tx.Query(ctx, "SELECT c.account::text,c.opening,c.actual,c.revision,a.name FROM fire_year_counts c JOIN fire_accounts a ON a.id=c.account WHERE c.year=$1", year)
+	rows, err = tx.Query(ctx, `SELECT c.account::text,c.opening,c.actual,c.revision,a.name,
+		c.opening_source_year IS NOT NULL AND (NOT y.closed OR src.actual IS DISTINCT FROM c.opening)
+		FROM fire_year_counts c JOIN fire_accounts a ON a.id=c.account
+		LEFT JOIN fiscal_years y ON y.id=c.opening_source_year
+		LEFT JOIN fire_year_counts src ON src.year=y.id AND src.account=c.account WHERE c.year=$1`, year)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +488,8 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		var opening, actual *int64
 		var rev int
 		var name string
-		if err = rows.Scan(&id, &opening, &actual, &rev, &name); err != nil {
+		var stale bool
+		if err = rows.Scan(&id, &opening, &actual, &rev, &name, &stale); err != nil {
 			return nil, err
 		}
 		if balances[id] == nil {
@@ -487,6 +501,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		}
 		v.Actual = actual
 		v.Revision = rev
+		v.OpeningStale = stale
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err

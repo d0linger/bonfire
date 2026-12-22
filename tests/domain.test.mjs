@@ -601,3 +601,26 @@ test("a quick filter is offered while the list has an entry for it, or while it 
   assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "bill" }), ["Incoming invoices"]);
   assert.deepEqual(offered([row("a", "income", { Date: "2031-02-01" })], { kind: "expense" }), []);
 });
+
+test("payments from a wallet named as the account lower its cash, with or without a method", () => {
+  const Date = "2026-07-01";
+  const rows = (Kind, Method, pooled) => [
+    { ID: "w", Kind: "wallet", Data: {} },
+    { Kind: "count", Data: { Wallet: "w", Phase: "Anfang", Date, PostingOrder: "1", Amount: 10000 } },
+    { ID: "x", Kind, Data: { Wallet: "", Account: "w", Method, Date, PostingOrder: "2", Amount: 1500 } },
+    { Kind: "count", Data: { Wallet: pooled ? "" : "w", Phase: "Ende", Date, PostingOrder: "3", Amount: 28500, ...(pooled ? { Fields: { countScope: "all" } } : {}) } },
+  ];
+  for (const [kind, method, want] of [
+    ["reimbursement", "", 20000], ["fee", "", 20000], ["expense", "", 20000], ["expense", "Bar", 20000],
+    ["income", "", 17000], ["expense", "Karte", 18500], ["outlay", "", 18500],
+  ]) {
+    assert.equal(counted(rows(kind, method, false), "w"), want, kind + " " + method);
+    assert.equal(pooledRevenue(rows(kind, method, true)), want, "pooled " + kind + " " + method);
+  }
+  const payout = rows("payout", "", false);
+  Object.assign(payout[2].Data, { Account: "terminal", To: "w" });
+  assert.equal(counted(payout, "w"), 17000);
+  const unnamed = rows("reimbursement", "", true);
+  unnamed[2].Data.Account = "";
+  assert.equal(pooledRevenue(unnamed), 18500);
+});

@@ -16,6 +16,7 @@ import {
 } from "docx";
 import { writeFile, mkdir, readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
+import sharp from "sharp";
 const browser = await chromium.launch({
   headless: true,
   executablePath: process.env.BONFIRE_BROWSER || undefined,
@@ -125,6 +126,27 @@ try {
   assert.ok(new Set(letters.slice(start, start + wrapped.length).map(l => l.y)).size >= 2,
     "Wrapped text must follow the actual rendered lines");
   assert.match(content, /3 Tr/, "Selectable text must preserve the rendered layout");
+  // The picture stands once, in its own size: the coloured part of the page is
+  // as large as that of the 32-pixel picture, at the scale the page is drawn in.
+  const coloured = (pixels, width, height) => {
+    assert.equal(pixels.length, width * height * 3);
+    let left = width, right = -1, top = height, bottom = -1;
+    for (let y = 0, i = 0; y < height; y++)
+      for (let x = 0; x < width; x++, i += 3)
+        if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) - Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) > 60) {
+          left = Math.min(left, x); right = Math.max(right, x);
+          top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+    return [right - left + 1, bottom - top + 1];
+  };
+  const images = pdf.getPage(0).node.normalizedEntries().XObject.entries().map(([, ref]) => pdf.context.lookup(ref));
+  assert.equal(images.length, 1);
+  const size = (name) => images[0].dict.lookup(PDFName.of(name)).asNumber();
+  const drawn = coloured(decodePDFRawStream(images[0]).decode(), size("Width"), size("Height"));
+  const icon = await sharp("dist/icon-32.png").flatten({ background: "#ffffff" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const wanted = coloured(icon.data, icon.info.width, icon.info.height).map((n) => (n * 32 * size("Width")) / 794 / icon.info.width);
+  assert.ok(wanted.every((n) => n > 5) && drawn.every((n, i) => Math.abs(n - wanted[i]) <= 4),
+    "The picture is drawn " + drawn.join(" × ") + " pixels large instead of " + wanted.map(Math.round).join(" × "));
   await mkdir("test-results/exports", { recursive: true });
   await writeFile("test-results/exports/Word-Pruefung.pdf", Buffer.from(bytes));
   const parts = unzipSync(file);

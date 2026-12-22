@@ -66,6 +66,8 @@ try {
   assert.deepEqual(links.map((l) => [l.EventName, l.Amount]), [["Synthetic punch stand", 84520]]);
   // Once the page shows the handover, nothing is left to hand over.
   await page.getByRole("button", { name: "Hand over to the cashbook", exact: true }).first().waitFor({ state: "detached" });
+  // Another address is not opened while the save still runs.
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   // The event's own overview counts the takings handed over, as the event list does.
   await page.evaluate((hash) => { location.hash = hash; }, "#Übersicht/" + year.ID + "/" + punch.ID);
   const income = page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Income$/ }) });

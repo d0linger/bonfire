@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -11,8 +14,10 @@ type priorPeriod struct {
 	Actuals map[string]int64
 }
 
-func validateCarry(ctx context.Context, tx pgx.Tx, rows []row) error {
-	sources := map[string]priorPeriod{}
+// validateCarry checks the carried openings among one workspace's records
+// against the closings they came from.
+func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) error {
+	sources, matched := map[string]priorPeriod{}, map[string]bool{}
 	for _, r := range rows {
 		v := r.Data
 		if r.Kind == "opening" && v.Fields["yearSource"] != "" && v.Fields["yearPeriod"] == "" {
@@ -35,13 +40,23 @@ func validateCarry(ctx context.Context, tx pgx.Tx, rows []row) error {
 				return fail("The source fiscal year has reopened. Verify the opening balance before approval.")
 			}
 		}
+		if source := v.Fields["yearSource"]; r.Kind == "opening" && source != "" && !matched[source] {
+			ok, err := matchesPriorYear(ctx, tx, event, source)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fail("The carried opening balances do not add up to the prior-year closing. Correct them, or unlink them from it when editing.")
+			}
+			matched[source] = true
+		}
 		if r.Kind != "opening" || v.Fields["previous"] == "" {
 			continue
 		}
 		src, ok := sources[v.Date]
 		if !ok {
 			var err error
-			src, err = prior(ctx, tx, v.Date)
+			src, err = prior(ctx, tx, event, v.Date)
 			if err != nil {
 				return err
 			}
@@ -54,24 +69,90 @@ func validateCarry(ctx context.Context, tx pgx.Tx, rows []row) error {
 	}
 	return nil
 }
-func prior(ctx context.Context, tx pgx.Tx, start string) (priorPeriod, error) {
-	var p priorPeriod
-	var rows []row
-	if !date(start) {
-		return p, fail("Invalid period start date.")
+
+// combinedCarry refuses to carry a balance out of a closing while an opening
+// still holds more than its own workspace's balance of that day. Before, one
+// could take over those of all workspaces, so it may hold this one too. It is
+// measured against the period closing it names, also when that was reopened or
+// replaced since: the money it took over does not depend on that.
+func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
+	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,p.id::text,coalesce(j.data->>'Account',''),coalesce((j.data->>'Amount')::bigint,0)
+		FROM period_closures p JOIN entries j ON j.data->'Fields'->>'previous'=p.id::text JOIN events e ON e.id=j.event
+		WHERE j.kind='opening' AND p.ends=$1 ORDER BY e.name,j.event`, end)
+	if err != nil {
+		return err
 	}
-	err := tx.QueryRow(ctx, "SELECT id::text,ends::text,snapshot FROM period_closures WHERE ends<$1 AND reopened_at IS NULL ORDER BY ends DESC,version DESC LIMIT 1", start).Scan(&p.ID, &p.End, &rows)
+	type carried struct {
+		Name, Event, Closure, Account string
+		Amount                        int64
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[carried])
+	if err != nil {
+		return err
+	}
+	var combined []string
+	for _, c := range found {
+		own, err := closureBalances(ctx, tx, c.Closure, c.Event)
+		if err != nil {
+			return err
+		}
+		if amount, ok := own[c.Account]; (!ok || amount != c.Amount) && !slices.Contains(combined, c.Name) {
+			combined = append(combined, c.Name)
+		}
+	}
+	if len(combined) > 0 {
+		return problem{409, "Correct the opening balances of these workspaces first; they still combine the balances of several: " + strings.Join(combined, ", ")}
+	}
+	return nil
+}
+
+// prior gives the balances a workspace carries out of the latest closing
+// before a day. A period closing holds every workspace of its fiscal year, so
+// only the workspace's own balances count, or, for a general cashbook that is
+// not among them, those of the general cashbook it follows. Each keeps the
+// account it was counted on, also once account assignment is switched off. A
+// workspace the closing holds no balance of has none to carry.
+func prior(ctx context.Context, tx pgx.Tx, event, start string) (priorPeriod, error) {
+	if !date(start) {
+		return priorPeriod{}, fail("Invalid period start date.")
+	}
+	var p priorPeriod
+	err := tx.QueryRow(ctx, "SELECT id::text,ends::text FROM period_closures WHERE ends<$1 AND reopened_at IS NULL ORDER BY ends DESC,version DESC LIMIT 1", start).Scan(&p.ID, &p.End)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, fail("No approved closing is available for the previous period.")
 	}
 	if err != nil {
 		return p, err
 	}
-	p.Actuals = map[string]int64{}
-	for _, r := range rows {
-		if r.Kind == "actual" && r.Data.Amount != nil {
-			p.Actuals[r.Data.Account] += *r.Data.Amount
-		}
+	p.Actuals, err = closureBalances(ctx, tx, p.ID, event)
+	if err == nil && len(p.Actuals) == 0 {
+		err = fail("The previous closing holds no balance of this workspace. Enter the opening balance by hand.")
 	}
-	return p, nil
+	return p, err
+}
+
+// closureBalances gives what a period closing holds for one workspace, by
+// account; prior tells which balances count as its own.
+func closureBalances(ctx context.Context, tx pgx.Tx, closure, event string) (map[string]int64, error) {
+	rows, err := tx.Query(ctx, `WITH counted AS (
+			SELECT e.id,e.general_ledger,(j->'Data'->>'Amount')::bigint AS amount,
+				coalesce(j->'Data'->>'Account','') AS account
+			FROM period_closures p CROSS JOIN LATERAL jsonb_array_elements(p.snapshot) j
+			JOIN devices d ON d.id::text=j->>'Device' JOIN events e ON e.id=d.event
+			WHERE p.id::text=$1 AND j->>'Kind'='actual' AND j->'Data'->>'Amount' IS NOT NULL)
+		SELECT account,sum(amount)::bigint FROM counted
+		WHERE id=$2 OR (general_ledger AND NOT EXISTS(SELECT FROM counted WHERE id=$2)
+			AND EXISTS(SELECT FROM events WHERE id=$2 AND general_ledger))
+		GROUP BY account`, closure, event)
+	if err != nil {
+		return nil, err
+	}
+	balances := map[string]int64{}
+	var account string
+	var amount int64
+	_, err = pgx.ForEachRow(rows, []any{&account, &amount}, func() error {
+		balances[account] = amount
+		return nil
+	})
+	return balances, err
 }

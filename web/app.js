@@ -4,7 +4,7 @@ import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
 import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
-import { fireDirectory, balanceTable, balanceLines, allBalancesForm } from "./fire-accounts.js";
+import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
@@ -440,8 +440,10 @@ entryDialog.addEventListener("close", () => {
   const kept = !!shared && suspendedRecord?.sharedReceipt === shared;
   if (shared && !kept) releaseTabReceipt(shared);
   const done = shared && !kept && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
-  // Removed before the next one is looked for, so it is not opened again.
-  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(offerSharedReceipt);
+  // Removed before the next one is looked for, so it is not opened again. The
+  // action that takes one holds back every click meanwhile, so it starts only
+  // when there is one.
+  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(sharedReceiptStored).then((stored) => stored && offerSharedReceipt());
   else void done;
 });
 entryDialog.addEventListener("cancel", (event) => {
@@ -2436,6 +2438,11 @@ const sharedReceiptLife = 15 * 60 * 1000;
 const heldReceiptLife = 24 * 60 * 60 * 1000;
 // Set while a shared receipt waits for the general cashbook to be opened.
 let receiptAwaitsCashbook = false;
+async function sharedReceiptStored() {
+  if (!("caches" in window)) return false;
+  const kept = await caches.open("share-pending").then((cache) => cache.keys()).catch(() => []);
+  return kept.length > 0;
+}
 // offerSharedReceipt looks for a shared receipt now, or after the action
 // under way, behind whatever already waits for it: a click dropped while busy
 // would leave the receipt until the next start.
@@ -4660,6 +4667,7 @@ function openRecord(trigger, item = null, copy = null) {
     updateCountOptions(record);
   }
   if (!item && kind === "opening") prepareOpening(record);
+  if (item && kind === "opening") carriedOpening(record, item.Data);
   if (!item) suggestDefaults(record);
   delete record.dataset.copiedContact;
   delete record.dataset.copied;
@@ -4916,6 +4924,54 @@ async function suggestOpeningTotal(fields) {
     '<small class="hint">Sum of the opening balances recorded for the treasury accounts. Check it before saving.</small>',
   );
 }
+// A carried opening stays linked to the closing it came from until the form
+// ends that link. Where those carried from the prior year no longer add up to
+// its closing, or it was replaced, the form names what it shows now; a single
+// opening takes that total over on request.
+async function carriedOpening(record, data) {
+  const source = data.Fields?.yearSource, amount = record.elements.amount;
+  if (!(source || data.Fields?.previous) || !amount) return;
+  amount.closest("label").insertAdjacentHTML(
+    "afterend",
+    '<div><label><input type="checkbox" name="field_unlinkClosing" value="ja"> ' +
+      (source ? "Unlink from the prior-year closing" : "Unlink from the period closing") +
+      '</label><small class="hint">The opening balance then no longer has to match it.</small></div>',
+  );
+  if (offlineEnabled || !source) return;
+  let lines;
+  try {
+    lines = await api("manage", { Action: "year-carry", Target: source });
+  } catch {
+    return;
+  }
+  const carried = rows().filter((r) => r.Kind === "opening" && r.Data.Fields?.yearSource === source);
+  const sum = (list) => list.reduce((n, v) => n + v, 0);
+  const total = sum(lines.map((l) => l.Amount)), matches = total === sum(carried.map((r) => r.Data.Amount));
+  if (!record.isConnected || (matches && lines[0]?.Stamp === data.Fields.yearStamp)) return;
+  // This one stands for the whole closing unless it is one of several, carried
+  // with it or of the same day, or that of one account beside others there.
+  const several = rows().filter((r) => r.Kind === "opening" && (carried.includes(r) || r.Data.Date === data.Date)).length > 1;
+  const whole = !several && (lines.length === 1 || !rows().some((r) => r.ID === data.Account));
+  // One value of the sentence: its middle dots join no statements of their own.
+  const now = whole ? eur(total) : verbatim(lines.map((l) => l.Label + " " + eur(l.Amount)).join(" · "));
+  amount.insertAdjacentHTML(
+    "afterend",
+    '<small class="hint" role="status">' +
+      esc(!lines.length
+        ? "No confirmed prior-year closing balance at the moment."
+        : matches
+          ? "The carried opening balances match the new prior-year closing. Saving with a reason confirms this one."
+          : "The prior-year closing now shows " + now + ".") +
+      "</small>" +
+      (lines.length && !matches && whole ? '<button type="button" class="secondary" data-prior-closing="' + total + '">Use this amount</button>' : ""),
+  );
+}
+function usePriorClosing(b) {
+  const { amount } = b.form.elements;
+  amount.value = amountInput(Number(b.dataset.priorClosing));
+  amount.dispatchEvent(new Event("input", { bubbles: true }));
+  amount.focus();
+}
 // A new opening balance starts on the first day of its period, named in the
 // interface language, and offers the carry-forward from the prior year
 // wherever it is entered: on the overview and on the closing page.
@@ -4966,13 +5022,14 @@ function addYearCarryChoice(manual) {
           : [],
       ]);
       sources = found;
-      const documented = balances.filter(
+      const known = balances.filter(
         (b) =>
           b.Documented &&
           b.Workspaces?.includes(workspace.ID) &&
-          b.PriorActual != null &&
-          b.Opening == null,
+          b.PriorActual != null,
       );
+      const documented = known.filter((b) => b.Opening == null);
+      const kept = known.filter((b) => b.Opening != null);
       if (!preview.isConnected) return;
       if (!sources.length) {
         preview.textContent =
@@ -5040,6 +5097,17 @@ function addYearCarryChoice(manual) {
                   documented
                     .map((b) => '<input type="hidden" name="documented:' + esc(b.ID) + '" value="1">')
                     .join("")
+                : "") +
+              (kept.length
+                ? "<p>These accounts already have an opening balance and keep it:</p><ul>" +
+                  kept
+                    .map((b) => "<li>" + own(b.Name) + " · " + eur(b.Opening) +
+                      (b.Opening === b.PriorActual ? "" : " · <span>Prior-year closing balance: " + eur(b.PriorActual) + "</span>") + "</li>")
+                    .join("") +
+                  "</ul>" +
+                  (kept.some((b) => b.Opening !== b.PriorActual)
+                    ? '<p class="hint">The account reconciliation offers to replace them afterwards.</p>'
+                    : "")
                 : ""),
             "Carry forward opening balance",
             button("cancel", "Cancel", true),
@@ -8480,6 +8548,40 @@ async function openBalances(trigger) {
   // Eight columns of figures need more room than a form.
   entryDialog.classList.add("wide-dialog");
 }
+// What the form of one account's balances asks the server for.
+function countRequest(f, { Action, Opening, Actual }) {
+  const carry = Action === "carry";
+  return {
+    Year: selectedYear,
+    ID: f.dataset.master,
+    Action: carry ? Action : "count",
+    Unlink: Action === "unlink",
+    Revision: Number(f.dataset.revision),
+    Opening: carry ? Number(f.dataset.prior) : Opening ? cents(Opening) : null,
+    Actual: Actual ? cents(Actual) : null,
+  };
+}
+function openBalanceForm(b) {
+  const [title, build] = b.dataset.act === "recordAllBalances"
+    ? ["Record all balances", allBalancesForm]
+    : ["Take over prior-year balances", priorBalancesForm];
+  openEditor(b, title + " · " + verbatim(fiscalYear().Name), build(balanceItems));
+  entryDialog.classList.add("wide-dialog");
+}
+// The ticked accounts take their prior-year closing balance, one after the other.
+async function takePriorBalances(f, vals) {
+  const chosen = balanceItems.filter((b) => vals["take:" + b.ID]);
+  // With every balance taken over, a retry only loads the figures again.
+  if (!chosen.length && !f.dataset.taken) throw Error("Select at least one account.");
+  for (const b of chosen) {
+    await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "carry", Revision: b.Revision, Opening: b.PriorActual });
+    // Taken over: a retry after a later account failed skips this one.
+    f.elements["take:" + b.ID].checked = false;
+    f.dataset.taken = "true";
+  }
+  await openBalances(null);
+  return false;
+}
 let closingReturn = null;
 // The closing checklist loads the workspace again once for these records.
 let closingReload = "";
@@ -9293,16 +9395,7 @@ async function submit(f) {
       body.Action = "link";
       body.ID = f.dataset.master;
     }
-    if (id === "fire-count") {
-      Object.assign(body, {
-        Year: selectedYear,
-        ID: f.dataset.master,
-        Action: vals.Action,
-        Revision: Number(f.dataset.revision),
-        Opening: vals.Opening ? cents(vals.Opening) : null,
-        Actual: vals.Actual ? cents(vals.Actual) : null,
-      });
-    }
+    if (id === "fire-count") Object.assign(body, countRequest(f, vals));
     await api("fire-accounts", body);
     // The reconciliation stays open with the new figures.
     if (id === "fire-count") {
@@ -9329,6 +9422,7 @@ async function submit(f) {
     await openBalances(null);
     return false;
   }
+  if (id === "prior-balances") return takePriorBalances(f, vals);
   if (id === "event-bookings" || id === "event-unassign") {
     if (f.dataset.event !== s.event.ID || !mayAssign()) throw Error("Reopen the event.");
     const reason = (vals.reason || "").trim();
@@ -10974,6 +11068,7 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
+  if (b.dataset.priorClosing) return usePriorClosing(b);
   if (b.dataset.balanceLines || b.dataset.yearCount) {
     const v = balanceItems.find(
       (x) => x.ID === (b.dataset.balanceLines || b.dataset.yearCount),
@@ -10999,6 +11094,7 @@ document.addEventListener("click", (e) => {
           ...(v.PriorActual != null
             ? [["carry", "Carry forward prior balance · " + eur(v.PriorActual)]]
             : []),
+          ...(v.OpeningStale ? [["unlink", "Manual, unlinked from the prior-year closing"]] : []),
         ]) +
           field("Opening", "Opening balance in EUR", "text", false, val(v.Opening)) +
           field(
@@ -11014,6 +11110,7 @@ document.addEventListener("click", (e) => {
     const f = entryDialog.querySelector("form");
     f.dataset.master = v.ID;
     f.dataset.revision = v.Revision;
+    f.dataset.prior = v.PriorActual ?? "";
     f.elements.Action.onchange = () => {
       f.elements.Opening.disabled = f.elements.Action.value === "carry";
     };
@@ -11256,7 +11353,7 @@ document.addEventListener("click", (e) => {
       const event = s.event, entries = rows();
       openEditor(b, "Bulk wallet entry",
         '<p class="booking-target">Event <strong>' + named(event) + '</strong></p>' +
-        form("bulk-wallets", bulkWalletFields(event, entries, defaultDay(event), select, field),
+        form("bulk-wallets", bulkWalletFields(event, entries, select, field),
           "Save wallet entries", button("cancel", "Cancel", true)));
       bindWalletBatch(entryDialog.querySelector("form"), event, entries, onlineUser.user);
       return;
@@ -11555,9 +11652,8 @@ document.addEventListener("click", (e) => {
         return;
       }
       case "recordAllBalances":
-        openEditor(b, "Record all balances · " + verbatim(fiscalYear().Name), allBalancesForm(balanceItems));
-        entryDialog.classList.add("wide-dialog");
-        return;
+      case "takePriorBalances":
+        return openBalanceForm(b);
       case "viewDonors":
         donorAccess = true;
         try {

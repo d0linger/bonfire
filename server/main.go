@@ -238,27 +238,42 @@ func trustedPeer(a netip.Addr) bool {
 // loginSource is the client identity for every per-source limiter. Forwarded
 // addresses count only from a configured trusted proxy, and only the rightmost
 // address that is not itself a trusted proxy is used. A client cannot rotate
-// the identity by sending its own X-Forwarded-For header.
+// the identity by sending its own X-Forwarded-For header, nor by moving within
+// its own IPv6 network (see clientNetwork).
 func loginSource(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	peer, err := netip.ParseAddr(host)
-	if err != nil || !trustedPeer(peer) {
+	if err != nil {
 		return host
+	}
+	if !trustedPeer(peer) {
+		return clientNetwork(peer)
 	}
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(hops) - 1; i >= 0; i-- {
 		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
 		if err != nil {
-			return host
+			return clientNetwork(peer)
 		}
 		if !trustedPeer(a) {
-			return a.Unmap().String()
+			return clientNetwork(a)
 		}
 	}
-	return host
+	return clientNetwork(peer)
+}
+
+// clientNetwork names a client for a limiter: an IPv4 address, also one written
+// as IPv6, by itself, and an IPv6 address by its /64, because one host may use
+// every address of it.
+func clientNetwork(a netip.Addr) string {
+	a = a.Unmap()
+	if a.Is6() {
+		return netip.PrefixFrom(a.WithZone(""), 64).Masked().String()
+	}
+	return a.String()
 }
 
 func loginIdentities(source, name string) (pair, host, account []byte) {

@@ -15,7 +15,7 @@ const eventCopiedAction = "Veranstaltungsstruktur kopiert"
 // The bookings and counts an event's financial statement is drawn from.
 var statementKinds = []string{"wallet", "count", "supply", "skim", "cashback", "transfer", "return",
 	"income", "presale", "payment", "sponsorship", "donation", "card", "deposit", "deposit-return",
-	"refund", "expense", "reimbursement", "outlay", "fee"}
+	"refund", "expense", "reimbursement", "outlay", "fee", "payout"}
 
 // previousEvent gives what last year's event needs for a comparison: its
 // name and fiscal year, the bookings and counts of its financial statement,
