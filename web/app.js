@@ -8493,6 +8493,11 @@ let restoringPlace = false;
 // Each address typed into the tab counts up, so one still waiting for a
 // running action, or still opening, gives way to a later one.
 let placeRequest = 0;
+// The place each typed address was read as once the action it waited for was
+// done, also for one a later address took over from, so Back and Forward to
+// its entry open the same place. Entries are told apart by a key of their
+// own, as the history outlasts a reload of the page.
+const typedPlaces = new Map();
 const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "" });
 // The address names a page in German, as the navigation does; the one page
 // with an English key gets its German name there.
@@ -12085,7 +12090,8 @@ window.addEventListener("popstate", (event) => {
   // it names, so Back and Forward later tell it from a new address.
   const typed = online && event.state === null;
   const requested = typed ? requestedPlace() : event.state?.address || null;
-  if (typed && requested) history.replaceState({ address: requested }, "", location.hash);
+  const key = typed ? crypto.randomUUID() : event.state?.key;
+  if (typed && requested) history.replaceState({ address: requested, key }, "", location.hash);
   // A dialog of the account, user or backup pages closes as Escape closes it.
   // An address typed while an action runs, such as a save in its dialog or a
   // workspace load from the menu, waits for that action instead, and only a
@@ -12105,7 +12111,8 @@ window.addEventListener("popstate", (event) => {
   }
   // The page an address names is opened in the fiscal year and workspace it
   // names, else in the current ones.
-  let target = requested ? typedPlace(requested) : event.state;
+  const placeOfAddress = () => typedPlaces.get(key) || typedPlace(requested);
+  let target = requested ? placeOfAddress() : event.state;
   if (!target?.page) {
     if (logged) history.back();
     return;
@@ -12129,12 +12136,15 @@ window.addEventListener("popstate", (event) => {
   const request = ++placeRequest,
     turn = endedSignIns;
   whenIdle().then(() => {
-    if (request !== placeRequest) return;
+    if (request !== placeRequest) {
+      if (requested && !typedPlaces.has(key)) typedPlaces.set(key, typedPlace(requested));
+      return;
+    }
     if (turn !== endedSignIns || !logged || offlineEnabled) {
       restoringPlace = false;
       return;
     }
-    if (requested) target = typedPlace(requested);
+    if (requested) target = placeOfAddress();
     return action(async () => {
       // A dialog the finished action left open, such as a refused save, stays.
       if (!target?.page || !knownPage(target.page) || document.querySelector("dialog[open]")) return;

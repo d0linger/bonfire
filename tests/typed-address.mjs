@@ -89,14 +89,16 @@ await page.goto(origin + "/#Kontakte");
 await page.goBack();
 await opened("Kontakte", yb.ID);
 // 5. Back pressed while two typed addresses wait leads to the earlier one,
-// but is not taken: the later one opens, and Back from there opens the
-// earlier one.
+// but is not taken: the later one opens. The earlier one keeps the fiscal
+// year the switch chose, also when Forward reaches it from another year.
 await slowSwitch(ya.ID);
 await page.goto(origin + "/#Kontakte");
 await page.goto(origin + "/#Spenden");
 await page.goBack();
 await opened("Spenden", ya.ID);
-await page.goBack();
+await page.evaluate(() => history.go(-2));
+await opened("Kontakte", yb.ID);
+await page.goForward();
 await opened("Kontakte", ya.ID);
 // 6. An address typed while a booking is saved in its dialog opens once the
 // save is done and the dialog closed.
