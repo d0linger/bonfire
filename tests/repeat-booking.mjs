@@ -84,13 +84,12 @@ try {
   await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
   await desk.page.locator("#record [name=field_provider]").waitFor();
   assert.equal(await desk.page.locator("#record [name=field_provider]").inputValue(), providers[0]);
+  // An address opened as soon as the dialog has closed is taken: an action that
+  // still ran then would drop it, as any click.
+  await desk.page.evaluate((next) => document.querySelector("#entry-dialog").addEventListener("close",
+    () => setTimeout(() => { location.href = next; }), { once: true }), origin + "/#Zahlungen/" + year.ID + "/" + fair.ID);
   await desk.page.keyboard.press("Escape");
-  await desk.page.waitForFunction(() => !document.querySelector("#entry-dialog[open]"));
-  // An address typed while an action still runs is not taken, so the next
-  // one is typed once none runs.
-  await desk.page.waitForFunction(() => document.querySelector('article[aria-busy="false"]'));
   // An event income used as a new one keeps its contact, unseen on the form.
-  await desk.page.goto(origin + "/#Zahlungen/" + year.ID + "/" + fair.ID);
   await desk.page.locator('[data-booking-detail="' + takings.Target + '"]').click();
   await dialog(desk.page).getByRole("button", { name: "Use as new booking" }).click();
   await desk.page.locator("#record [name=Label]").waitFor();

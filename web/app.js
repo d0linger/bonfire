@@ -440,8 +440,10 @@ entryDialog.addEventListener("close", () => {
   const kept = !!shared && suspendedRecord?.sharedReceipt === shared;
   if (shared && !kept) releaseTabReceipt(shared);
   const done = shared && !kept && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
-  // Removed before the next one is looked for, so it is not opened again.
-  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(offerSharedReceipt);
+  // Removed before the next one is looked for, so it is not opened again. The
+  // action that takes one holds back every click meanwhile, so it starts only
+  // when there is one.
+  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(sharedReceiptStored).then((stored) => stored && offerSharedReceipt());
   else void done;
 });
 entryDialog.addEventListener("cancel", (event) => {
@@ -2436,6 +2438,11 @@ const sharedReceiptLife = 15 * 60 * 1000;
 const heldReceiptLife = 24 * 60 * 60 * 1000;
 // Set while a shared receipt waits for the general cashbook to be opened.
 let receiptAwaitsCashbook = false;
+async function sharedReceiptStored() {
+  if (!("caches" in window)) return false;
+  const kept = await caches.open("share-pending").then((cache) => cache.keys()).catch(() => []);
+  return kept.length > 0;
+}
 // offerSharedReceipt looks for a shared receipt now, or after the action
 // under way, behind whatever already waits for it: a click dropped while busy
 // would leave the receipt until the next start.
