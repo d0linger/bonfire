@@ -450,8 +450,8 @@ function cashAdjustment({ Kind, Data: v }, includes, pooled = false) {
     return -v.Amount;
   return 0;
 }
-/** Whether a booking counts in the cash takings of one of the wallets. @param {any} row @param {Set<string>} wallets */
-export const movesCash = (row, wallets) => cashAdjustment(row, (id) => wallets.has(id), true) !== 0;
+/** Whether a booking counts in the cash takings of any of the wallets, also one between two of them. @param {any} row @param {string[]} wallets */
+export const movesCash = (row, wallets) => wallets.some((wallet) => cashAdjustment(row, (id) => id === wallet, true) !== 0);
 function withinCount(movement, closing) {
   if (!closing?.Date || movement.Date !== closing.Date)
     return !closing?.Date || movement.Date < closing.Date;

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -227,13 +228,13 @@ func TestPriorBalanceIsTheWorkspacesOwn(t *testing.T) {
 		return o
 	}
 	f.mustBook(first, carried("2844-02-01", 7000))
-	f.mustBook(second, carried("2844-02-01", 300))
 	if err := f.book(first, carried("2844-02-01", 7000)); err == nil {
 		t.Fatal("a workspace carried its balance twice")
 	}
 	if err := f.book(second, carried("2844-02-01", 7300)); err == nil {
 		t.Fatal("a workspace carried the balances of two")
 	}
+	f.mustBook(second, carried("2844-02-01", 300))
 	f.mustBook(ledger, carried("2844-02-01", 50000))
 	if err := f.book(next, carried("2845-01-01", 50000)); err == nil {
 		t.Fatal("the cashbook's balance was carried by two cashbooks")
@@ -444,6 +445,83 @@ func TestCarriedOpeningAcrossAddedYear(t *testing.T) {
 	c.stops("prior year closed again", true)
 	c.expect("reviewed", c.edited("", 15100), "")
 	c.stops("reviewed", false)
+}
+
+// An account the replaced closing holds in addition is carried by itself once
+// the openings carried before are reviewed.
+func TestAddedAccountOfReplacedClosing(t *testing.T) {
+	c := newTxFixture(t).accountCarry("2885", "2886")
+	c.closeWith(1, 10000, 5000)
+	bank, safe, added := c.account(c.target, "2886"), c.account(c.target, "2886"), c.account(c.target, "2886")
+	c.carry(map[string]string{c.bank: bank, c.safe: safe})
+	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
+	late := c.account(c.source, "2885")
+	for kind, day := range map[string]string{"opening": "2885-01-01", "actual": "2885-12-31"} {
+		o := balanceEntry(kind, day, 3000)
+		o.Data.Account = late
+		c.mustBook(c.source, o)
+	}
+	if _, err := c.request(t.Context(), c.app.syncEvent, "/api/online?event="+c.source, request{Action: "Abschluss"}); err != nil {
+		t.Fatal(err)
+	}
+	c.stops("closing replaced", true)
+	c.expect("first account", c.edited(bank, 10000), "2")
+	c.expect("second account", c.edited(safe, 5000), "2")
+	c.carry(map[string]string{c.bank: bank, c.safe: safe, late: added})
+	if got := c.value(`SELECT string_agg(data->>'Amount'||'@'||(data->'Fields'->>'yearStamp'),' ' ORDER BY (data->>'Amount')::bigint)
+		FROM entries WHERE event=$1 AND kind='opening'`, c.target); got != "3000@2 5000@2 10000@2" {
+		t.Fatalf("carried openings: %s", got)
+	}
+	c.stops("all carried", false)
+}
+
+// Before, an opening could take over the balances of all workspaces together.
+// Until such a one is corrected, no workspace carries its own out of that
+// closing, or the money would be counted twice.
+func TestCarryWaitsForCombinedOpening(t *testing.T) {
+	f := newTxFixture(t)
+	from, to, ledger, next := f.carryLedgers("2888", "2889")
+	event := func(name string, y fiscalYear) string {
+		return f.atomic(f.app.events, "/api/events", event{Name: name, Year: y.ID, Starts: y.Starts, Ends: y.Ends}).(event).ID
+	}
+	fair, guest := event("Synthetic fair", from), event("Synthetic guest fair", to)
+	for workspace, cents := range map[string]int64{ledger: 50000, fair: 7000} {
+		f.mustBook(workspace, balanceEntry("opening", from.Starts, cents), balanceEntry("actual", from.Ends, cents))
+	}
+	period := balanceEntry("period", from.Starts, 0)
+	period.Data.To = from.Ends
+	f.mustBook(ledger, period)
+	manage := func(workspace string, body map[string]string) (any, error) {
+		f.event = workspace
+		return f.request(t.Context(), f.app.manage, "/api/manage", body)
+	}
+	closure, err := manage(ledger, map[string]string{"Action": "period-close", "Target": period.Target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	combined := balanceEntry("opening", to.Starts, 57000)
+	f.mustBook(guest, combined)
+	f.value(`UPDATE entries SET data=jsonb_set(data,'{Fields}',jsonb_build_object('previous',$3::text)) WHERE event=$1 AND id=$2 RETURNING id`, guest, combined.Target, closure.(string))
+	lines, err := manage(next, map[string]string{"Action": "year-carry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	carryYear := func() error {
+		_, err := manage(next, map[string]string{"Action": "year-carry", "Target": ledger, "Stamp": lines.([]yearCarryLine)[0].Stamp})
+		return err
+	}
+	own := balanceEntry("opening", to.Starts, 50000)
+	own.Data.Fields = map[string]string{"previous": closure.(string)}
+	for name, err := range map[string]error{"year": carryYear(), "period": f.book(next, own)} {
+		if refused := (problem{}); !errors.As(err, &refused) || !strings.Contains(refused.Error(), "Synthetic guest fair") {
+			t.Errorf("%s carry beside a combined opening: %v", name, err)
+		}
+	}
+	combined.ID, combined.Base, combined.Data.Amount, combined.Data.Note = uuid(), 1, amount(0), "Synthetic correction"
+	f.mustBook(guest, combined)
+	if err := carryYear(); err != nil {
+		t.Fatalf("carry after the correction: %v", err)
+	}
 }
 
 // A period closing that is replaced by one without the workspace's balance

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -53,6 +55,42 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 		if !ok || src.ID != v.Fields["previous"] || v.Amount == nil || *v.Amount != amount {
 			return fail("The carry-forward refers to a superseded closing. Check the source and amount before approval.")
 		}
+	}
+	return nil
+}
+
+// combinedCarry refuses to carry a balance out of a period closing while an
+// opening still names it with more than its own workspace's balance. Before,
+// one could take over those of all workspaces, so it may hold this one too.
+func combinedCarry(ctx context.Context, tx pgx.Tx, closure string) error {
+	rows, err := tx.Query(ctx, `SELECT e.name,j.event::text,j.id,j.kind,j.device::text,j.revision,j.data
+		FROM entries j JOIN events e ON e.id=j.event
+		WHERE j.kind='opening' AND j.data->'Fields'->>'previous'=$1 ORDER BY e.name,j.event`, closure)
+	if err != nil {
+		return err
+	}
+	type carried struct {
+		Name, Event string
+		row
+	}
+	found, err := pgx.CollectRows(rows, func(record pgx.CollectableRow) (c carried, err error) {
+		err = record.Scan(&c.Name, &c.Event, &c.ID, &c.Kind, &c.Device, &c.Revision, &c.Data)
+		return c, err
+	})
+	if err != nil {
+		return err
+	}
+	var combined []string
+	for _, c := range found {
+		var refused problem
+		if err := validateCarry(ctx, tx, c.Event, []row{c.row}); errors.As(err, &refused) {
+			combined = append(combined, c.Name)
+		} else if err != nil {
+			return err
+		}
+	}
+	if len(combined) > 0 {
+		return problem{409, "Correct the opening balances of these workspaces first; they still combine the balances of several: " + strings.Join(combined, ", ")}
 	}
 	return nil
 }

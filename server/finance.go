@@ -353,6 +353,13 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		if err != nil || used {
 			return false, err
 		}
+		err = combinedCarry(ctx, tx, p.ID)
+		if refused := (problem{}); !d.Online && errors.As(err, &refused) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
 	}
 	if matter := v.Fields["matter"]; matter != "" {
 		var duplicate bool

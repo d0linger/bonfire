@@ -42,7 +42,7 @@ export function festivalStatement(rows) {
   const claims = new Map(by("sponsorship").map((r) => [r.ID, r]));
   const ordinary = (r) =>
     claims.get(r.Data.Reference)?.Data.Fields?.claimType === "invoice";
-  const walletIDs = new Set(wallets.map((w) => w.ID));
+  const walletIDs = wallets.map((w) => w.ID);
   const countedRows = rows.filter(
     (r) =>
       ["count", "supply", "skim", "cashback", "transfer"].includes(r.Kind) ||

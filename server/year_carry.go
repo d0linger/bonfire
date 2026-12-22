@@ -100,6 +100,17 @@ func carryYear(ctx context.Context, tx pgx.Tx, d device, source, stamp string, a
 	if used {
 		return nil, fail("This prior-year balance has already been carried forward.")
 	}
+	var closure string
+	err = tx.QueryRow(ctx, `SELECT coalesce(max(p.id::text),'') FROM events src JOIN fiscal_years y ON y.id=src.fiscal_year
+		JOIN period_closures p ON p.fiscal_year=y.id AND p.starts=y.starts AND p.ends=y.ends AND p.reopened_at IS NULL WHERE src.id=$1`, source).Scan(&closure)
+	if err != nil {
+		return nil, err
+	}
+	if closure != "" {
+		if err = combinedCarry(ctx, tx, closure); err != nil {
+			return nil, err
+		}
+	}
 	existing, err := tx.Query(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND kind='opening'", d.Event)
 	if err != nil {
 		return nil, err
