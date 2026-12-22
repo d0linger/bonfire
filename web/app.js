@@ -4660,7 +4660,7 @@ function openRecord(trigger, item = null, copy = null) {
     updateCountOptions(record);
   }
   if (!item && kind === "opening") prepareOpening(record);
-  if (item && kind === "opening") comparePriorClosing(record, item.Data);
+  if (item && kind === "opening") carriedOpening(record, item.Data);
   if (!item) suggestDefaults(record);
   delete record.dataset.copiedContact;
   delete record.dataset.copied;
@@ -4917,12 +4917,18 @@ async function suggestOpeningTotal(fields) {
     '<small class="hint">Sum of the opening balances recorded for the treasury accounts. Check it before saving.</small>',
   );
 }
-// The total of a carried opening whose prior-year closing has changed: the
-// form names what that closing shows now and offers it as the new amount.
-async function comparePriorClosing(record, data) {
+// A carried opening stays linked to the prior-year closing until the form ends
+// that link. Where the carried openings no longer add up to that closing, or it
+// was replaced, the form names what it shows now; the only opening takes that
+// total over on request.
+async function carriedOpening(record, data) {
   const source = data.Fields?.yearSource, amount = record.elements.amount;
-  // An opening of an account holds only a part of that total.
-  if (offlineEnabled || !source || !amount || rows().some((r) => r.ID === data.Account)) return;
+  if (!source || !amount) return;
+  amount.closest("label").insertAdjacentHTML(
+    "afterend",
+    '<div><label><input type="checkbox" name="field_unlinkYear" value="ja"> Unlink from the prior-year closing</label><small class="hint">The opening balance then no longer has to match it.</small></div>',
+  );
+  if (offlineEnabled) return;
   let closing;
   try {
     closing = await api("manage", { Action: "year-carry" });
@@ -4930,19 +4936,23 @@ async function comparePriorClosing(record, data) {
     return;
   }
   const lines = closing.filter((l) => l.Source === source);
+  const carried = rows().filter((r) => r.Kind === "opening" && r.Data.Fields?.yearSource === source);
+  const sum = (list) => list.reduce((n, v) => n + v, 0);
+  const total = sum(lines.map((l) => l.Amount)), matches = total === sum(carried.map((r) => r.Data.Amount));
   // A fiscal year added in between has a closing this opening was not carried from.
-  if (!record.isConnected || lines[0]?.Stamp === data.Fields.yearStamp || (closing.length && !lines.length)) return;
-  const total = lines.reduce((sum, l) => sum + l.Amount, 0);
+  if (!record.isConnected || (closing.length && !lines.length) || (matches && lines[0]?.Stamp === data.Fields.yearStamp)) return;
+  const alone = carried.length === 1;
+  const now = alone ? eur(total) : lines.map((l) => verbatim(l.Label) + " " + eur(l.Amount)).join(" · ");
   amount.insertAdjacentHTML(
     "afterend",
     '<small class="hint" role="status">' +
       esc(!lines.length
         ? "No confirmed prior-year closing balance at the moment."
-        : total === data.Amount
-          ? "The prior year was closed again with the same balance. Saving with a reason confirms this opening balance."
-          : "The prior-year closing now shows " + eur(total) + ".") +
+        : matches
+          ? "The carried opening balances match the new prior-year closing. Saving with a reason confirms this one."
+          : "The prior-year closing now shows " + now + ".") +
       "</small>" +
-      (lines.length && total !== data.Amount ? '<button type="button" class="secondary" data-prior-closing="' + total + '">Use this amount</button>' : ""),
+      (lines.length && !matches && alone ? '<button type="button" class="secondary" data-prior-closing="' + total + '">Use this amount</button>' : ""),
   );
 }
 function usePriorClosing(b) {

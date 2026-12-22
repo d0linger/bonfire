@@ -1,7 +1,8 @@
 // The way from one fiscal year to the next for a general cashbook kept without
 // account assignment: the carry names the accounts that keep the opening
 // balance entered by hand, and after the prior year was corrected the total and
-// the accounts take its new closing balances, each only on request. Synthetic data.
+// the accounts take its new closing balances, each only on request. An opening
+// balance that is to differ is unlinked from the prior year. Synthetic data.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
@@ -112,10 +113,34 @@ try {
   await dialog.getByLabel("Reason for correction").fill("Übungskorrektur");
   await page.locator("#record button:not([type=button]):not([data-next])").click();
   await page.locator("#record").waitFor({ state: "detached" });
-  const preview = await call("online?event=" + next, { ClosingPreview: true });
-  assert.ok(!JSON.stringify(preview).match(/prior-year closing has changed|carried opening balances/), JSON.stringify(preview));
+  const carryIssue = async () =>
+    /prior-year closing has changed|carried opening balances/.test(JSON.stringify(await call("online?event=" + next, { ClosingPreview: true })));
+  assert.equal(await carryIssue(), false);
+
+  // Another amount stops the closing until the opening balance is unlinked from the prior year.
+  const edit = async (unlink) => {
+    await page.locator("#closing-records").getByRole("row").filter({ hasText: "Prior-year opening balance" })
+      .getByRole("button", { name: "Edit", exact: true }).click();
+    await dialog.locator("[name=amount]").fill("170,00");
+    await dialog.getByLabel("Reason for correction").fill("Übungskorrektur");
+    if (unlink) {
+      await dialog.getByText("The prior-year closing now shows").waitFor();
+      await dialog.getByRole("checkbox", { name: "Unlink from the prior-year closing" }).check();
+      if (process.env.BONFIRE_SCREENSHOTS) await page.screenshot({ path: process.env.BONFIRE_SCREENSHOTS + "/unlink.png" });
+    }
+    await page.locator("#record button:not([type=button]):not([data-next])").click();
+    await page.locator("#record").waitFor({ state: "detached" });
+  };
+  await edit(false);
+  assert.equal(await carryIssue(), true);
+  await checks.getByText("do not add up to the prior-year closing").waitFor();
+  await edit(true);
+  assert.equal(await carryIssue(), false);
+  const opening = (await call("online?event=" + next, {})).entries.find((r) => r.Kind === "opening");
+  assert.equal(opening.Data.Amount, 17000);
+  for (const name of ["yearSource", "yearStamp", "yearPeriod", "unlinkYear"]) assert.ok(!opening.Data.Fields?.[name], name);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
 }
-console.log("PASS opening balances after the prior year: kept, taken over on request and named when they no longer match");
+console.log("PASS opening balances after the prior year: kept, taken over on request, named when they no longer match and unlinked on request");

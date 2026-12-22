@@ -16,7 +16,7 @@ type priorPeriod struct {
 // validateCarry checks the carried openings among one workspace's records
 // against the closings they came from.
 func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) error {
-	sources := map[string]priorPeriod{}
+	sources, matched := map[string]priorPeriod{}, map[string]bool{}
 	for _, r := range rows {
 		v := r.Data
 		if r.Kind == "opening" && v.Fields["yearSource"] != "" && v.Fields["yearPeriod"] == "" {
@@ -38,6 +38,16 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) err
 			if !active {
 				return fail("The source fiscal year has reopened. Verify the opening balance before approval.")
 			}
+		}
+		if source := v.Fields["yearSource"]; r.Kind == "opening" && source != "" && !matched[source] {
+			ok, err := matchesPriorYear(ctx, tx, event, source)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fail("The carried opening balances do not add up to the prior-year closing. Correct them, or unlink them from it when editing.")
+			}
+			matched[source] = true
 		}
 		if r.Kind != "opening" || v.Fields["previous"] == "" {
 			continue

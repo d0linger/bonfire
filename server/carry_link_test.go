@@ -54,8 +54,8 @@ func balanceEntry(kind, day string, cents int64) op {
 }
 
 // An opening carried from the prior year stays linked to that closing when it
-// is edited, so a later change there is still noticed. Reviewing it against a
-// new closing renews the link, and an amount of one's own ends it.
+// is edited, whatever the amount, so that a difference is noticed. Saving it
+// reviews it against the closing in force; only the edit itself ends the link.
 func TestEditedOpeningKeepsItsPriorYear(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
@@ -97,10 +97,10 @@ func TestEditedOpeningKeepsItsPriorYear(t *testing.T) {
 	id := f.value("SELECT id FROM entries WHERE event=$1 AND kind='opening'", target)
 	var revision int64 = 1
 	// The booking form sends the fields it shows; it knows nothing of the link.
-	edit := func(cents int64) {
+	edit := func(cents int64, fields map[string]string) {
 		t.Helper()
 		o := balanceEntry("opening", "2842-01-01", cents)
-		o.Target, o.Base, o.Data.Note = id, revision, "Synthetic correction"
+		o.Target, o.Base, o.Data.Note, o.Data.Fields = id, revision, "Synthetic correction", fields
 		f.mustBook(target, o)
 		revision++
 	}
@@ -125,31 +125,36 @@ func TestEditedOpeningKeepsItsPriorYear(t *testing.T) {
 			t.Fatalf("%s: carry check %v", step, err)
 		}
 	}
-	edit(10000)
+	edit(10000, nil)
 	expect("changed description", source+"@1", true)
 
-	// Closed again with the same balance: reviewing the opening renews the link.
+	// Closed again with the same balance, the opening is reviewed once.
 	reopenSource()
-	edit(10000)
+	edit(10000, nil)
 	expect("edited while the prior year is open", source+"@1", false)
 	closeSource()
 	expect("prior year closed again", source+"@1", false)
-	edit(10000)
+	edit(10000, nil)
 	expect("reviewed against the new closing", source+"@2", true)
 
-	// Closed again with another balance: an edit that leaves the old amount
-	// does not pass for a review, the new balance does.
+	// Closed again with another balance, only that balance passes. So does no
+	// amount the closing showed before it was replaced once more.
 	reopenSource()
 	recount(1, 12000)
 	closeSource()
-	edit(10000)
-	expect("old balance kept", source+"@2", false)
-	edit(12000)
+	edit(10000, nil)
+	expect("old balance kept", source+"@3", false)
+	edit(12000, nil)
 	expect("new balance taken over", source+"@3", true)
+	edit(11500, nil)
+	expect("another amount", source+"@3", false)
 
-	// An amount that is not the prior year's is entered by hand from then on.
-	edit(11500)
+	// Unlinked, the opening is one entered by hand.
+	edit(11500, map[string]string{unlinkYear: "ja"})
 	expect("own amount", "@", true)
+	if got := f.value("SELECT coalesce(data->'Fields' ? $3,false)::text FROM entries WHERE event=$1 AND id=$2", target, id, unlinkYear); got != "false" {
+		t.Fatal("the entry keeps the request to unlink it")
+	}
 
 	// The link still comes from the confirmed carry alone.
 	forged := balanceEntry("opening", "2842-01-01", 12000)
@@ -346,6 +351,11 @@ func (c *accountCarry) carry(accounts map[string]string) {
 // the closing it is linked to then.
 func (c *accountCarry) edited(account string, cents int64) string {
 	c.t.Helper()
+	return c.saved(account, cents, nil)
+}
+
+func (c *accountCarry) saved(account string, cents int64, fields map[string]string) string {
+	c.t.Helper()
 	const where = " FROM entries WHERE event=$1 AND kind='opening' AND data->>'Account'=$2"
 	o := balanceEntry("opening", c.value("SELECT data->>'Date'"+where, c.target, account), cents)
 	revision, err := strconv.ParseInt(c.value("SELECT revision::text"+where, c.target, account), 10, 64)
@@ -353,6 +363,7 @@ func (c *accountCarry) edited(account string, cents int64) string {
 		c.t.Fatal(err)
 	}
 	o.Target, o.Base, o.Data.Account, o.Data.Note = c.value("SELECT id"+where, c.target, account), revision, account, "Synthetic correction"
+	o.Data.Fields = fields
 	c.mustBook(c.target, o)
 	return c.value("SELECT coalesce(data->'Fields'->>'yearStamp','')"+where, c.target, account)
 }
@@ -380,48 +391,38 @@ func (c *accountCarry) expect(step, got, want string) {
 	}
 }
 
-// With account assignment an opening is reviewed by confirming its amount or
-// taking the closing's. A later change of that closing is noticed. Another
-// amount ends the link, so that a balance carried from the wrong workspace can
-// still be carried to the right one.
+// With account assignment the openings carried from a closing are reviewed one
+// by one and have to add up to it together, also once the assignment is
+// switched off. Those to differ are unlinked, all of them.
 func TestEditedOpeningWithAccounts(t *testing.T) {
 	c := newTxFixture(t).accountCarry("2854", "2855")
 	c.closeWith(1, 10000, 5000)
 	bank, safe := c.account(c.target, "2855"), c.account(c.target, "2855")
 	c.carry(map[string]string{c.bank: bank, c.safe: safe})
 	c.stops("carried", false)
-	c.closeWith(2, 12000, 5000)
+	// The safe now holds what the bank account held before.
+	c.closeWith(2, 12000, 10000)
 	c.stops("closing replaced", true)
-	c.expect("new balance", c.edited(bank, 12000), "2")
-	c.stops("one left to review", true)
-	c.expect("unchanged balance", c.edited(safe, 5000), "2")
-	c.stops("both reviewed", false)
-	c.closeWith(3, 12500, 5000)
-	c.stops("closing replaced again", true)
-	c.expect("reviewed again", c.edited(safe, 5000), "3")
-	c.expect("amount of one's own", c.edited(bank, 12400), "")
-	c.stops("both reviewed again", false)
-	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
-	c.expect("unchanged while the prior year is open", c.edited(safe, 5000), "3")
-	c.expect("amount of one's own while it is open", c.edited(safe, 4900), "")
-}
-
-// Openings keep their account when account assignment is switched off, and are
-// reviewed like before.
-func TestEditedOpeningAfterAccountAssignment(t *testing.T) {
-	c := newTxFixture(t).accountCarry("2878", "2879")
-	c.closeWith(1, 10000, 5000)
-	bank, safe := c.account(c.target, "2879"), c.account(c.target, "2879")
-	c.carry(map[string]string{c.bank: bank, c.safe: safe})
+	c.expect("old balance", c.edited(bank, 10000), "2")
+	c.expect("new balance", c.edited(safe, 10000), "2")
+	c.stops("one balance outdated", true)
+	c.expect("both new balances", c.edited(bank, 12000), "2")
+	c.stops("both new balances", false)
 	c.manage(c.target, map[string]any{"Action": "accounts", "Accounts": false})
-	c.closeWith(2, 12000, 5000)
-	c.expect("unchanged balance", c.edited(safe, 5000), "2")
-	c.expect("new balance", c.edited(bank, 12000), "2")
+	c.closeWith(3, 12500, 10000)
+	c.expect("reviewed without assignment", c.edited(bank, 12500), "3")
+	c.stops("one left to review", true)
+	c.expect("unchanged balance", c.edited(safe, 10000), "3")
 	c.stops("both reviewed", false)
+	own := map[string]string{unlinkYear: "ja"}
+	c.expect("own amount", c.saved(bank, 12400, own), "")
+	c.stops("one unlinked", true)
+	c.expect("other one", c.saved(safe, 10000, own), "")
+	c.stops("both unlinked", false)
 }
 
-// A fiscal year added between two others does not tie the later one to a
-// closing it can no longer be compared with.
+// A fiscal year added between two others leaves the opening linked to the
+// closing it was carried from.
 func TestCarriedOpeningAcrossAddedYear(t *testing.T) {
 	c := newTxFixture(t).accountCarry("2881", "2883")
 	c.manage(c.target, map[string]any{"Action": "accounts", "Accounts": false})
@@ -436,8 +437,10 @@ func TestCarriedOpeningAcrossAddedYear(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.stops("prior year closed again", true)
-	c.expect("reviewed", c.edited("", 15100), "")
-	c.stops("reviewed", false)
+	c.expect("own amount", c.edited("", 15100), "2")
+	c.stops("own amount", true)
+	c.expect("closing's amount", c.edited("", 15000), "2")
+	c.stops("closing's amount", false)
 }
 
 // An account the replaced closing holds in addition is carried by itself once
@@ -459,6 +462,7 @@ func TestAddedAccountOfReplacedClosing(t *testing.T) {
 	c.stops("closing replaced", true)
 	c.expect("first account", c.edited(bank, 10000), "2")
 	c.expect("second account", c.edited(safe, 5000), "2")
+	c.stops("added account missing", true)
 	c.carry(map[string]string{c.bank: bank, c.safe: safe, late: added})
 	if got := c.value(`SELECT string_agg(data->>'Amount'||'@'||(data->'Fields'->>'yearStamp'),' ' ORDER BY (data->>'Amount')::bigint)
 		FROM entries WHERE event=$1 AND kind='opening'`, c.target); got != "3000@2 5000@2 10000@2" {
@@ -623,15 +627,12 @@ func TestYearCarryWithoutAccounts(t *testing.T) {
 	c.closeWith(1, 10000, 5000)
 	c.carry(nil)
 	c.closeWith(2, 11000, 5000)
-	c.expect("old total", c.edited("", 15000), "1")
+	c.expect("old total", c.edited("", 15000), "2")
 	c.stops("old total", true)
-	// Free text in the account field names no account of the workspace.
-	c.value(`UPDATE entries SET data=jsonb_set(data,'{Account}','"Synthetic till"') WHERE event=$1 AND kind='opening' RETURNING id`, c.target)
-	c.expect("old total of a named till", c.edited("Synthetic till", 15000), "1")
-	c.expect("new total", c.edited("Synthetic till", 16000), "2")
+	c.expect("new total", c.edited("", 16000), "2")
 	c.stops("new total", false)
 	c.manage(c.source, map[string]any{"Action": "reopen", "Reason": "Synthetic late receipt"})
-	c.expect("expected total while the prior year is open", c.edited("Synthetic till", 16500), "2")
+	c.expect("expected total while the prior year is open", c.edited("", 16500), "2")
 	c.stops("prior year open", true)
 }
 
