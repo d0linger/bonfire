@@ -369,7 +369,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 	rows, err := tx.Query(ctx, `SELECT e.id::text,e.name,e.general_ledger,e.accounts,j.kind,j.id,coalesce(j.data->>'Account',''),coalesce(j.data->>'To',''),
  coalesce((j.data->>'Amount')::bigint,0),j.data->>'Date',j.data->>'Label',coalesce(l.account::text,''),coalesce(a.name,'')
  FROM events e JOIN entries j ON j.event=e.id LEFT JOIN fire_account_links l ON l.event=e.id AND l.local_id=j.id LEFT JOIN fire_accounts a ON a.id=l.account
- WHERE e.fiscal_year=$1 AND (j.kind IN ('account','wallet','opening','actual') OR j.kind=ANY($2)) ORDER BY j.data->>'Date',e.id,j.id`, year, journalKinds)
+ WHERE e.fiscal_year=$1 AND (j.kind IN ('account','wallet') OR j.kind IN ('opening','actual') AND j.data->>'Amount' IS NOT NULL OR j.kind=ANY($2)) ORDER BY j.data->>'Date',e.id,j.id`, year, journalKinds)
 	if err != nil {
 		return nil, err
 	}

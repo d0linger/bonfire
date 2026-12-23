@@ -122,10 +122,17 @@ try {
   // System status names a job that ended with a note, also one without a schedule.
   await page.route("**/api/admin/backup", async (route) => {
     const response = await route.fetch(), state = await response.json();
-    await route.fulfill({ response, json: { ...state, local: { ...state.local, outcome: "ok" }, recent: [{ job: "synthetic", action: "restore", outcome: "warning" }] } });
+    const last = { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" };
+    await route.fulfill({ response, json: { ...state, s3Configured: false, local: { ...last, outcome: "ok" }, s3: last, probe: last, recent: [{ job: "synthetic", action: "restore", outcome: "warning" }] } });
   });
   await page.goto(origin + "/#Systemstatus");
   await page.locator(".ops-warning").getByText("A backup job ended with a note.").waitFor();
+  // So does the row of its target; S3 without its settings runs no more.
+  assert.match(await page.locator(".ops-admin").innerText(), /Local backup\s+Schedule off[^]*S3 backup\s+Schedule off[^]*Restore test\s+Done with a note/);
+  await page.unroute("**/api/admin/backup");
+  await page.route("**/api/admin/backup", (route) => route.fulfill({ json: { local: { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" } } }));
+  await page.locator(".ops-admin").getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.waitForFunction(() => /Local backup\s+Done with a note/.test(document.querySelector(".ops-admin").innerText));
   await page.unroute("**/api/admin/backup");
   assert.deepEqual(errors, []);
   await context.close();

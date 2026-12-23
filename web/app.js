@@ -5632,8 +5632,11 @@ function defaultImportSheet(list) {
 const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
 const takenBookings = (account = "") => {
+  // A match keeps the account its line was read for; an imported booking may
+  // have been moved to another one since.
   const accounts = rows().filter((r) => ["account", "wallet"].includes(r.Kind)).map((r) => r.ID);
-  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark, accounts));
+  const readFor = (r) => (r.Kind === "source-question" ? [r.Data.Fields?.bankAccount || ""] : accounts);
+  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark, readFor(r)));
   return new Set([
     ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))

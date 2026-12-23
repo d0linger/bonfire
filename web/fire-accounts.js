@@ -86,10 +86,8 @@ const priorNote = (b) => {
 // An account is settled once every balance recorded within the year repeats the book balance of its
 // day. The server names the first that does not; until it is corrected the difference stays open.
 const differenceOf = (b) => (hasValue(b.Opening) && hasValue(b.Actual) && !b.Differing ? b.Actual - b.Soll : null);
-const differingNote = (b) =>
-  b.Differing
-    ? '<small class="hint">' + esc("Correct this recorded balance first; it differs from the book balance of its day: " + b.Differing) + "</small>"
-    : "";
+const correctFirst = (b) => esc("Correct this recorded balance first; it differs from the book balance of its day: " + b.Differing);
+const differingNote = (b) => (b.Differing ? '<small class="hint">' + correctFirst(b) + "</small>" : "");
 // Documented accounts belong to a general cashbook kept in total mode and get their own table:
 // the main table's total would count their money a second time next to the cashbook total. A year
 // with several general cashbooks shows one table for each group the server compares together:
@@ -219,7 +217,8 @@ function reconciliationTable(items, closed) {
 // The cashbook books without accounts, so these accounts have no expected balance. The status
 // follows the closing rule on the server: once balances are recorded, every account needs both,
 // and together they must give the cashbook's opening and observed balance plus what workspaces
-// with account assignment hold on these accounts.
+// with account assignment hold on these accounts. While one of them has a
+// balance to correct first, whether they add up stays open.
 function documentedTable(items, ledgers, closed) {
   const all = (key) =>
     items.every((b) => hasValue(b[key]))
@@ -243,13 +242,16 @@ function documentedTable(items, ledgers, closed) {
   const recorded = items.some(
     (b) => hasValue(b.Opening) || hasValue(b.Actual),
   );
-  const status = !recorded
-    ? "No account balances recorded yet. The fiscal year closes on the cashbook total."
-    : !hasValue(opening) || !hasValue(actual)
-      ? "Record the opening and observed balance of every documented account."
-      : opening === expectedOpening && actual === expectedActual
-        ? "The documented account balances add up to the cashbook's opening and observed balance."
-        : "The documented account balances do not add up to the cashbook's opening and observed balance.";
+  const differing = [...items, ...ledgers].find((b) => b.Differing);
+  const status = differing
+    ? correctFirst(differing)
+    : !recorded
+      ? "No account balances recorded yet. The fiscal year closes on the cashbook total."
+      : !hasValue(opening) || !hasValue(actual)
+        ? "Record the opening and observed balance of every documented account."
+        : opening === expectedOpening && actual === expectedActual
+          ? "The documented account balances add up to the cashbook's opening and observed balance."
+          : "The documented account balances do not add up to the cashbook's opening and observed balance.";
   const cells = (values) =>
     values
       .map((n) => "<td>" + (n === undefined ? "" : eur(n)) + "</td>")
@@ -303,8 +305,8 @@ function documentedTable(items, ledgers, closed) {
       : "") +
     "<tr><th>Difference</th>" +
     cells([
-      minus(opening, expectedOpening),
-      minus(actual, expectedActual),
+      differing ? null : minus(opening, expectedOpening),
+      differing ? null : minus(actual, expectedActual),
       undefined,
     ]) +
     "<td></td></tr></tfoot></table></div><p>" +

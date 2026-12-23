@@ -373,18 +373,22 @@ export function mountAudit(host, { api, identity, search = "" }) {
   });
 }
 
-function backupStatus(target, probe = false) {
+// How a target's last run ended counts with or without a schedule, as the
+// overview tells it. Only a target that runs no more, as S3 without its
+// settings, says nothing by it.
+function backupStatus(target, { probe = false, runs = true } = {}) {
   if (!target) return "Unknown";
-  if (!probe && !target.enabled)
+  const scheduled = probe || target.enabled;
+  if (runs && target.outcome === "failed")
+    return "Failed · " + when(target.lastAttempt);
+  if (scheduled && target.due)
+    return "Overdue · last success " + when(target.lastSuccess);
+  if (runs && target.outcome === "warning")
+    return "Done with a note · " + when(target.lastAttempt);
+  if (!scheduled)
     return target.lastSuccess
       ? "Schedule off · last success " + when(target.lastSuccess)
       : "Schedule disabled";
-  if (target.outcome === "failed")
-    return "Failed · " + when(target.lastAttempt);
-  if (target.due)
-    return "Overdue · last success " + when(target.lastSuccess);
-  if (target.outcome === "warning")
-    return "Done with a note · " + when(target.lastAttempt);
   if (target.lastSuccess) return "Successful · " + when(target.lastSuccess);
   return "No successful check recorded";
 }
@@ -473,8 +477,8 @@ export function mountStatus(host, { api }) {
         panel(
           "Operational checks",
           row("Local backup", backupStatus(backup?.local)) +
-            row("S3 backup", backupStatus(backup?.s3)) +
-            row("Restore test", backupStatus(backup?.probe, true)) +
+            row("S3 backup", backupStatus(backup?.s3, { runs: backup?.s3Configured !== false })) +
+            row("Restore test", backupStatus(backup?.probe, { probe: true })) +
             (s.chainsVerifiedAt
               ? integrity(s.chains, s.chainsVerifiedAt)
               : row("Integrity check", "No verification since startup")) +

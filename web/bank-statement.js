@@ -361,8 +361,8 @@ export const clipText = (text, most) => [...text].slice(0, most).join("");
  * Whether a recorded mark is only the word a bank writes for a missing
  * reference, as marks took it over before. It names no line, so its booking may
  * still be the one a line stands for. A bank's own reference may end in the
- * word, so nothing but the ID of one of the workspace's accounts may precede it.
- * @param {string | undefined} mark @param {string[]} [accounts] their IDs
+ * word, so nothing but the ID of an account the line was read for may precede it.
+ * @param {string | undefined} mark @param {string[]} [accounts] the IDs it may be
  */
 export const emptyMark = (mark, accounts = []) => {
   const before = /^ref:(?:(.+):)?NOTPROVIDED$/i.exec(mark || "");
