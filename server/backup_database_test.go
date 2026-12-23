@@ -163,7 +163,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		}
 	})
 
-	t.Run("manifest binds every table from schema 67 on", func(t *testing.T) {
+	t.Run("manifest binds every table beside the ones earlier releases name", func(t *testing.T) {
 		tx, err := f.owner.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 		if err != nil {
 			t.Fatal(err)
@@ -173,28 +173,29 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		if _, err = tx.Exec(ctx, "ALTER TABLE contact_merges DISABLE TRIGGER USER; CREATE TABLE later_records(id int)"); err != nil {
 			t.Fatal(err)
 		}
-		hash := func(schema int) string {
+		read := func() backupManifest {
 			t.Helper()
-			m, err := stateManifest(ctx, tx, schema)
+			m, err := stateManifest(ctx, tx, 66)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return m.DataHash
+			return m
 		}
 		for _, change := range []string{
 			"INSERT INTO contact_merges(duplicate,kept) VALUES('contact:a','contact:b')",
 			"INSERT INTO later_records VALUES(1)",
 		} {
-			before, earlier := hash(67), hash(66)
+			before := read()
 			if _, err = tx.Exec(ctx, change); err != nil {
 				t.Fatal(err)
 			}
-			if hash(67) == before {
+			after := read()
+			if after.AllHash == before.AllHash || before.describes(after) {
 				t.Fatalf("preserved the hash: %s", change)
 			}
-			// Archives made before keep the checksum they were made with.
-			if hash(66) != earlier {
-				t.Fatalf("changed the hash of an earlier schema: %s", change)
+			// The release before this one reads the archive by this checksum alone.
+			if after.DataHash != before.DataHash {
+				t.Fatalf("changed the hash earlier releases compute: %s", change)
 			}
 		}
 	})

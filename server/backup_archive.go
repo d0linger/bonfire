@@ -18,11 +18,28 @@ const backupMagic = "BONFIRE2"
 const archiveLimit int64 = 16 << 30
 const frameSize = 256 << 10
 
+// backupManifest describes the archived state. DataHash covers the tables each
+// schema version names, which is all that archives and releases before AllHash
+// know; AllHash covers every table. Both are written, so that a release and the
+// one before it can restore each other's archives.
 type backupManifest struct {
 	Installation                          string
 	Created                               string
 	Years, Workspaces, Entries, Originals int64
 	DataHash                              string
+	AllHash                               string `json:",omitempty"`
+}
+
+// describes tells whether the restored state is the archived one. AllHash alone
+// decides where there is one: a newer release may name other tables by version.
+func (m backupManifest) describes(state backupManifest) bool {
+	if m.AllHash != "" {
+		state.DataHash = m.DataHash
+	} else {
+		state.AllHash = ""
+	}
+	state.Created = m.Created
+	return m == state
 }
 
 // Derive a fresh key per archive; the position is an authenticated nonce within it.

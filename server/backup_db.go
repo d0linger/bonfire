@@ -39,7 +39,6 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	if err != nil {
 		return m, err
 	}
-	h := sha256.New()
 	// Stable ordering preserves associations, individual cent amounts and both original files.
 	eventTable := "events"
 	if schema >= 22 {
@@ -85,39 +84,48 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 		// The contacts carry the identifiers a file is checked against.
 		tables = append(tables, "directory", "donation_reports", "donation_report_steps", "donation_refs", "donation_transmissions")
 	}
-	tables = append(tables, "originals")
-	// From schema 67 on every table counts, so that a new one cannot be left out.
-	if schema >= 67 {
-		rows, err := tx.Query(ctx, "SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' ORDER BY relname")
-		if err != nil {
-			return m, err
-		}
-		if tables, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
-			return m, err
-		}
-	}
-	for _, table := range tables {
+	// Each table is read once; its rows go into its own checksum and, for the
+	// tables named above, into the one of earlier releases.
+	named, all, own := sha256.New(), sha256.New(), map[string][]byte{}
+	read := func(table string, into io.Writer) error {
 		rows, err := tx.Query(ctx, "SELECT sha256(convert_to(to_jsonb(r)::text,'UTF8')) FROM "+pgx.Identifier{table}.Sanitize()+" r ORDER BY 1")
 		if err != nil {
-			return m, err
+			return err
 		}
-		if _, err := io.WriteString(h, table); err != nil {
-			rows.Close()
-			return m, err
-		}
-		for rows.Next() {
-			var sum []byte
-			if err = rows.Scan(&sum); err != nil {
-				rows.Close()
-				return m, err
-			}
-			h.Write(sum)
-		}
-		if err = rows.Err(); err != nil {
+		var sum []byte
+		h := sha256.New()
+		_, err = pgx.ForEachRow(rows, []any{&sum}, func() error {
+			_, err := io.MultiWriter(h, into).Write(sum)
+			return err
+		})
+		own[table] = h.Sum(nil)
+		return err
+	}
+	for _, table := range append(tables, "originals") {
+		named.Write([]byte(table))
+		if err = read(table, named); err != nil {
 			return m, err
 		}
 	}
-	m.DataHash = hex.EncodeToString(h.Sum(nil))
+	// Every table counts here, so that a new one cannot be left out.
+	rows, err := tx.Query(ctx, "SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' ORDER BY relname")
+	if err != nil {
+		return m, err
+	}
+	every, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return m, err
+	}
+	for _, table := range every {
+		if own[table] == nil {
+			if err = read(table, io.Discard); err != nil {
+				return m, err
+			}
+		}
+		all.Write([]byte(table))
+		all.Write(own[table])
+	}
+	m.DataHash, m.AllHash = hex.EncodeToString(named.Sum(nil)), hex.EncodeToString(all.Sum(nil))
 	return m, nil
 }
 
@@ -148,17 +156,6 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 	return nil
 }
 
-// archivable refuses a database that a newer release has migrated: its
-// checksum may cover what this release does not know, so no release could
-// restore the archive.
-func archivable(schema int) error {
-	files, err := migrations.ReadDir(".")
-	if err == nil && schema > len(files) {
-		err = errNewerSchema
-	}
-	return err
-}
-
 func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (string, string, error) {
 	c, err := b.connect(ctx, db)
 	if err != nil {
@@ -172,9 +169,6 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 	defer tx.Rollback(ctx)
 	var schema int
 	if err = tx.QueryRow(ctx, "SELECT max(version) FROM migrations").Scan(&schema); err != nil {
-		return "", "", err
-	}
-	if err = archivable(schema); err != nil {
 		return "", "", err
 	}
 	m, err := stateManifest(ctx, tx, schema)
@@ -380,7 +374,7 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 	if err != nil {
 		return "", m, "", err
 	}
-	if m.Installation != "" && (m.Installation != check.Installation || m.DataHash != check.DataHash || m.Years != check.Years || m.Workspaces != check.Workspaces || m.Entries != check.Entries || m.Originals != check.Originals) {
+	if m.Installation != "" && !m.describes(check) {
 		return "", m, "", errors.New("The checksums or financial records differ from the backup manifest.")
 	}
 	if m.Installation == "" {
@@ -446,7 +440,6 @@ func retainIssuedNumbers(ctx context.Context, frozen *pgx.Conn, staged factorExe
 	return rows.Err()
 }
 
-var errNewerSchema = errors.New("A newer BONFIRE version has migrated the database. Back it up with that version.")
 var errRestoreUnconfirmed = errors.New("restored database connection unconfirmed")
 var errRestoredPending = errors.New("restore committed with pending recovery bookkeeping")
 

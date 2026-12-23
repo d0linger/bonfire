@@ -79,16 +79,30 @@ func TestRenderFailureNamesTheEndOnly(t *testing.T) {
 	}
 }
 
-// A worker of an older release does not archive a database it cannot describe.
-func TestNoArchiveOfANewerSchema(t *testing.T) {
-	files, err := migrations.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
+// An archive is compared by the checksum of every table where it has one, and
+// by that of the tables earlier releases name where it has not.
+func TestManifestDescribesRestoredState(t *testing.T) {
+	state := backupManifest{Installation: "i", Years: 1, Workspaces: 2, Entries: 3, Originals: 4, DataHash: "named", AllHash: "all"}
+	with := func(change func(m *backupManifest)) backupManifest {
+		m := state
+		m.Created = "2026-01-01T00:00:00Z"
+		change(&m)
+		return m
 	}
-	if err = archivable(len(files)); err != nil {
-		t.Errorf("this release's schema: %v", err)
-	}
-	if err = archivable(len(files) + 1); !errors.Is(err, errNewerSchema) || safeBackupError(err) != err.Error() {
-		t.Errorf("a newer schema: %v", err)
+	for name, tc := range map[string]struct {
+		archive backupManifest
+		want    bool
+	}{
+		"same":                          {with(func(*backupManifest) {}), true},
+		"tables named differently":      {with(func(m *backupManifest) { m.DataHash = "other" }), true},
+		"another table changed":         {with(func(m *backupManifest) { m.AllHash = "other" }), false},
+		"earlier archive":               {with(func(m *backupManifest) { m.AllHash = "" }), true},
+		"earlier archive, data changed": {with(func(m *backupManifest) { m.AllHash, m.DataHash = "", "other" }), false},
+		"another count":                 {with(func(m *backupManifest) { m.Originals++ }), false},
+		"another installation":          {with(func(m *backupManifest) { m.Installation = "j" }), false},
+	} {
+		if got := tc.archive.describes(state); got != tc.want {
+			t.Errorf("%s: %t, want %t", name, got, tc.want)
+		}
 	}
 }
