@@ -232,6 +232,7 @@ try {
   await dialog.waitFor({ state: "hidden" });
   await page.locator('article [data-handover="' + undoneTill + '"]').waitFor({ state: "detached" });
   await page.getByText(/Linked cashbook receipts\s+€\s*0,00\s+·\s+Posted here\s+€\s*60,00/).first().waitFor();
+  assert.equal((await cashier("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === typedIn)?.Data.Amount, 2000);
   assert.deepEqual(errors, []);
   console.log("PASS a till that paid for the event hands over the cash that is left, and the event closes at zero");
   console.log("PASS a refused close records no handover, keeps the dialog with its entries, and goes through once corrected");
