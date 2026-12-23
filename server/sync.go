@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -103,8 +104,12 @@ func chars(s string) int { return utf8.RuneCountInString(s) }
 // the browser let through must not be refused here, where it would hold up the
 // others waiting in its outbox.
 func short(s string, least int) bool {
-	return len(utf16.Encode([]rune(strings.TrimSpace(s)))) < least
+	return len(utf16.Encode([]rune(strings.TrimFunc(s, browserSpace)))) < least
 }
+
+// browserSpace tells what the browser's trim takes off a text. Go's own also
+// takes the next-line character, and keeps a byte order mark.
+func browserSpace(r rune) bool { return r == '\uFEFF' || r != '\u0085' && unicode.IsSpace(r) }
 
 // dropPieces removes the notes and coins counted for an amount the server now
 // changes, as they no longer add up to it.

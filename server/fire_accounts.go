@@ -50,7 +50,7 @@ type accountBalance struct {
 	// Differing names a balance recorded within the year that differs from the
 	// book balance of its day. The year cannot close before it is corrected, so
 	// the account has no settled difference.
-	Differing                           string
+	Differing                           *cashLine
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	OpeningElsewhere, ActualElsewhere   int64
@@ -462,8 +462,8 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			return balances[key]
 		}
 		src := balance(b.account)
-		if differs && src.Differing == "" {
-			src.Differing = b.Label + " · " + b.Date
+		if differs && src.Differing == nil {
+			src.Differing = &cashLine{Event: b.Event, Space: b.Space, Date: b.Date, Label: b.Label, Kind: b.Kind, Amount: b.Amount}
 		}
 		if skipped {
 			continue

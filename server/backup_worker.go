@@ -523,6 +523,13 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	default:
 		return "", errors.New("Unknown job.")
 	}
+	// An unconfirmed restore is settled before another one starts. So its entry
+	// in the audit log, if it is still written, comes before the later one's start.
+	if q.Action == "promote" || q.Action == "restore" {
+		if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); err == nil {
+			return "", errEarlierRestorePending
+		}
+	}
 	if err := b.audit(actor, "Gestartet "+q.Action, q.Target); err != nil {
 		return "", errors.New("Could not audit the backup job.")
 	}

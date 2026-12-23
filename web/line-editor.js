@@ -82,9 +82,10 @@ export function bindLineEditor(form) {
         body.insertAdjacentHTML("beforeend", rowHTML({ quantity: "1", description: "", price: "" }, body.rows.length));
         body.rows[body.rows.length - 1].querySelector('[data-line="description"]').focus();
       } else {
-        const row = remove.closest("tr"), next = row.nextElementSibling || row.previousElementSibling;
-        row.remove();
-        (next?.querySelector("input") || host.querySelector("[data-line-add]")).focus();
+        const at = remove.closest("tr").sectionRowIndex, left = [...body.rows].map(lineValue).filter((_, i) => i !== at);
+        // Written anew, the rows below take over their new numbers.
+        body.innerHTML = left.map(rowHTML).join("");
+        (body.rows[Math.min(at, left.length - 1)]?.querySelector("input") || host.querySelector("[data-line-add]")).focus();
       }
       write(form);
     });

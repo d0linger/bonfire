@@ -1204,6 +1204,7 @@
   "Move to {}": "Nach {} verschieben",
   "Multiple opening balances exist for the same account.": "Für dasselbe Konto bestehen mehrere Anfangsbestände.",
   "An observed balance of this day already exists. Correct that one instead.": "Für diesen Tag gibt es bereits einen festgestellten Bestand. Bitte diesen berichtigen.",
+  "Correct this recorded balance first; it differs from the book balance of its day:": "Bitte zuerst diesen erfassten Bestand berichtigen; er weicht vom Buchbestand seines Tages ab:",
   "Correct this recorded balance first; it differs from the book balance of its day: {}": "Bitte zuerst diesen erfassten Bestand berichtigen; er weicht vom Buchbestand seines Tages ab: {}",
   "Multiple observed balances exist for the same account.": "Für dasselbe Konto bestehen mehrere festgestellte Bestände.",
   "Multiple opening balances": "Mehrere Anfangsbestände",

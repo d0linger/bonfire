@@ -9,7 +9,7 @@ import (
 // A shortest text is counted as the browser counts it, without the space around
 // it, a longest one as it is stored.
 func TestTextLengths(t *testing.T) {
-	if short(" 😀a ", 3) || !short("  ab  ", 3) || !short("ää", 3) || !short(" ", 1) {
+	if short(" 😀a ", 3) || !short("  ab  ", 3) || !short("ää", 3) || !short(" ", 1) || short("\u0085ää", 3) || !short("\uFEFF\u00A0ää\u2028", 3) {
 		t.Error("a shortest text is counted differently than in the browser")
 	}
 	if chars("äö😀") != 3 || chars(" a ") != 3 {
@@ -134,13 +134,17 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 		}
 		for _, b := range found {
 			if b.ID == ledger {
-				return *b.Opening, *b.Actual, b.Soll, b.Differing
+				if b.Differing != nil {
+					differing = b.Differing.Kind + " · " + b.Differing.Label + " · " + b.Differing.Date
+				}
+				return *b.Opening, *b.Actual, b.Soll, differing
 			}
 		}
 		t.Fatal("the cashbook is missing")
 		return
 	}
-	for change, want := range map[string]string{"52500": "", "52600": carried.Data.Label + " · 2701-02-01", "0": carried.Data.Label + " · 2701-02-01"} {
+	named := "opening · " + carried.Data.Label + " · 2701-02-01"
+	for change, want := range map[string]string{"52500": "", "52600": named, "0": named} {
 		if opening, actual, book, differing := total(change); opening != 50000 || actual != 51700 || book != 51700 || differing != want {
 			t.Fatalf("with %s carried within the year: opening %d, observed %d, book %d, differing %q", change, opening, actual, book, differing)
 		}

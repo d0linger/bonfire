@@ -89,6 +89,22 @@ try {
   const kind = page.locator("dialog[open] select[name=type]");
   if ((await kind.inputValue()) !== "sponsorship") await kind.selectOption("sponsorship");
   await record.locator("[name=field_settlement]").waitFor();
+  // Invoice lines are numbered anew once one is removed, and keep what they hold.
+  await record.locator("details.line-items > summary").click();
+  const lines = record.locator(".line-editor"), add = lines.getByRole("button", { name: "Add line", exact: true });
+  for (const [i, price] of ["1,00", "2,00", "3,00"].entries()) {
+    await add.click();
+    await lines.getByLabel("Description, line " + (i + 1), { exact: true }).fill('Part "' + (i + 1) + '"');
+    await lines.getByLabel("Unit price, line " + (i + 1), { exact: true }).fill(price);
+  }
+  await lines.getByRole("button", { name: "Remove line 1", exact: true }).click();
+  assert.deepEqual(await lines.locator("[data-line-remove]").evaluateAll((all) => all.map((b) => b.title)), ["Remove line 1", "Remove line 2"]);
+  assert.ok(await lines.getByLabel("Quantity, line 1", { exact: true }).evaluate((input) => input === document.activeElement));
+  assert.equal(await record.locator("[name=positions]").inputValue(), '1 | Part "2" | 2,00\n1 | Part "3" | 3,00');
+  assert.equal(await record.locator("[name=amount]").inputValue(), "5,00");
+  for (const line of [2, 1]) await lines.getByRole("button", { name: "Remove line " + line, exact: true }).click();
+  assert.equal(await record.locator("[name=positions]").inputValue(), "");
+  assert.ok(await add.evaluate((button) => button === document.activeElement));
   // The description is optional and waits under More details.
   await record.locator("details.record-extra > summary").click();
   await record.locator("[name=Label]").fill("Cash banner " + tag);

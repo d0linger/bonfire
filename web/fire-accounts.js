@@ -1,4 +1,4 @@
-import { appNamed, esc, own } from "./workplace.js";
+import { appNamed, dat, described, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { eur, types } from "./domain.js";
 
@@ -86,7 +86,8 @@ const priorNote = (b) => {
 // An account is settled once every balance recorded within the year repeats the book balance of its
 // day. The server names the first that does not; until it is corrected the difference stays open.
 const differenceOf = (b) => (hasValue(b.Opening) && hasValue(b.Actual) && !b.Differing ? b.Actual - b.Soll : null);
-const correctFirst = (b) => esc("Correct this recorded balance first; it differs from the book balance of its day: " + verbatim(b.Differing));
+const correctFirst = ({ Differing: { Kind, Label, Date } }) =>
+  "Correct this recorded balance first; it differs from the book balance of its day: <span>" + described({ Kind, Data: { Label } }) + "</span> · " + esc(dat(Date));
 const differingNote = (b) => (b.Differing ? '<small class="hint">' + correctFirst(b) + "</small>" : "");
 // Documented accounts belong to a general cashbook kept in total mode and get their own table:
 // the main table's total would count their money a second time next to the cashbook total. A year
