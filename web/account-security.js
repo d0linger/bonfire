@@ -1,13 +1,9 @@
 import qrcode from "qrcode-generator";
+import { clockTime } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 
-const date = (value) =>
-  new Date(value).toLocaleString("en-GB", {
-    dateStyle: "short",
-    timeStyle: "short",
-  });
 const button = (action, label, id = "") =>
   '<button type="button" class="secondary" data-personal="' +
   action +
@@ -118,10 +114,10 @@ export async function mountAccountSecurity(host, { api }) {
               row(
                 k.name,
                 "Created " +
-                  date(k.created) +
+                  clockTime(k.created) +
                   " · " +
                   (k.lastUsed
-                    ? "Last used " + date(k.lastUsed)
+                    ? "Last used " + clockTime(k.lastUsed)
                     : "Never used"),
                 button("remove", "Remove", k.id),
               ),
@@ -137,9 +133,9 @@ export async function mountAccountSecurity(host, { api }) {
           row(
             s.agent,
             "Signed in " +
-              date(s.created) +
+              clockTime(s.created) +
               " · Expires " +
-              date(s.expires),
+              clockTime(s.expires),
             s.current
               ? "<strong>Current session</strong>"
               : button("revoke", "End session", s.id),

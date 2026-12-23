@@ -303,14 +303,14 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 	q.Login = loginName(q.Login)
 	q.Label = strings.TrimSpace(q.Label)
-	q.Reason = strings.TrimSpace(q.Reason)
-	if len(q.Reason) < 3 || len(q.Reason) > 320 {
+	q.Reason = trimmed(q.Reason)
+	if short(q.Reason, 3) || chars(q.Reason) > 320 {
 		return nil, fail("Enter a reason between 3 and 320 characters long.")
 	}
 	creating := q.Action == "create"
 	if creating || q.Action == "edit" {
 		q.Role = canonicalRole(q.Role)
-		if !validLoginName(q.Login) || (creating && reservedLogin(q.Login)) || len(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
+		if !validLoginName(q.Login) || (creating && reservedLogin(q.Login)) || chars(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
 			return nil, fail("Invalid sign-in name, display name or role.")
 		}
 		q.Until = strings.TrimSpace(q.Until)

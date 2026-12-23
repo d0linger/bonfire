@@ -2,6 +2,7 @@ function validatePassword(value) {
   const bytes = new TextEncoder().encode(value).length;
   if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
 }
+import { clockTime } from "./domain.js";
 import { esc, icon, keepsBooks, named, namedText, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
@@ -68,13 +69,7 @@ const field = (text, name, type, value = "", attrs = "") =>
   '" ' +
   attrs +
   "/></label>";
-const late = (time) =>
-  time
-    ? new Date(time).toLocaleString("en-GB", {
-        dateStyle: "short",
-        timeStyle: "short",
-      })
-    : "No recorded sign-in";
+const late = (time) => (time ? clockTime(time) : "No recorded sign-in");
 const editorActions = (user, self) =>
   [
     button("edit", "Edit account"),
@@ -317,7 +312,7 @@ export async function mountUsers(host, { api }) {
       const header =
         '<div class="panel-head"><h2 id="account-editor-title">' +
         title +
-        '</h2><button type="button" class="entry-close" data-account-close aria-label="Close">×</button></div>';
+        '</h2><button type="button" class="entry-close" data-account-close aria-label="Close" title="Close">×</button></div>';
       dialog.innerHTML = overview
         ? header + accountDetails(user)
         : "<form>" +
@@ -512,13 +507,14 @@ export function mountPasswordChange(host, ticket, onDone) {
     e.stopPropagation();
     const f = e.target,
       alert = f.querySelector("[role=alert]"),
-      button = f.querySelector("button");
+      [button, back] = f.querySelectorAll("button");
     if (button.disabled) return;
     if (f.elements.Password.value !== f.elements.Confirm.value) {
       alert.textContent = "The passwords do not match.";
       return;
     }
-    button.disabled = true;
+    // Leaving now would hide whether the new password was stored.
+    button.disabled = back.disabled = true;
     try {
       validatePassword(f.elements.Password.value);
       const res = await fetch("/api/password-change", {
@@ -534,7 +530,7 @@ export function mountPasswordChange(host, ticket, onDone) {
     } catch (err) {
       alert.textContent = err.message;
     } finally {
-      button.disabled = false;
+      button.disabled = back.disabled = false;
     }
   };
   root.querySelector("input").focus();

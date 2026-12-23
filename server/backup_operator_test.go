@@ -25,6 +25,9 @@ type statusSequence struct {
 func (s *statusSequence) RoundTrip(r *http.Request) (*http.Response, error) {
 	state := s.states[min(s.seen, len(s.states)-1)]
 	s.seen++
+	if state == nil {
+		return nil, errors.New("connection reset")
+	}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return nil, err
@@ -71,8 +74,13 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 		}, true, 2},
 		// A scheduled backup that starts right after the restore does not hide its result.
 		{"its result while another job runs", []map[string]any{
-			{"active": true, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+			{"active": true, "running": "LATER", "recent": []backupResult{result("ok", "Restore complete."), earlier}},
 		}, false, 1},
+		// What the history holds of this restore while it runs is not final.
+		{"its line before it has ended", []map[string]any{
+			{"active": true, "running": job, "recent": []backupResult{result("failed", "not switched"), earlier}},
+			{"active": false, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+		}, false, 2},
 		// A newer job pushes the result down the list without hiding it.
 		{"its result below a newer backup", []map[string]any{
 			{"active": false, "recent": []backupResult{
@@ -107,6 +115,32 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 	}
 }
 
+// A restore goes on when one answer is lost; only a worker that stays silent,
+// or that runs nothing and knows no result, ends the wait early.
+func TestOperatorRestoreOutlivesALostAnswer(t *testing.T) {
+	const job = "THISJOB"
+	running := map[string]any{"active": true, "recent": []backupResult{}}
+	idle := map[string]any{"active": false, "recent": []backupResult{}}
+	done := map[string]any{"active": false, "recent": []backupResult{{Job: job, Action: "restore", Outcome: "ok", Message: "Restore complete."}}}
+	lost := map[string]any(nil)
+	for _, tc := range []struct {
+		label  string
+		states []map[string]any
+		fails  bool
+		polls  int
+	}{
+		{"one answer lost", []map[string]any{running, lost, done}, false, 3},
+		{"silent from the start", []map[string]any{lost}, true, operatorRestoreMisses},
+		{"restarted without a result", []map[string]any{running, idle}, true, operatorRestoreMisses + 1},
+	} {
+		sequence := &statusSequence{states: tc.states}
+		err := waitForOperatorRestore(sequence, job, time.Microsecond, time.Minute)
+		if (err != nil) != tc.fails || sequence.seen != tc.polls {
+			t.Errorf("%s: %v after %d status requests, want %d", tc.label, err, sequence.seen, tc.polls)
+		}
+	}
+}
+
 func TestWorkerReadyReadsTheStatus(t *testing.T) {
 	for _, tc := range []struct {
 		status string
@@ -127,7 +161,8 @@ func TestWorkerReadyReadsTheStatus(t *testing.T) {
 // The health check reads one value: it answers while the archive directory
 // cannot be read, where the full status fails.
 func TestWorkerReadinessNeedsNoArchiveList(t *testing.T) {
-	b := &backupWorker{storageDir: filepath.Join(t.TempDir(), "missing"), ready: true}
+	b := &backupWorker{storageDir: filepath.Join(t.TempDir(), "missing")}
+	b.ready.Store(true)
 	serve := func(handler http.HandlerFunc, target string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		handler(w, httptest.NewRequest(http.MethodGet, target, nil))
@@ -139,10 +174,16 @@ func TestWorkerReadinessNeedsNoArchiveList(t *testing.T) {
 	if w := serve(b.readiness, "/ready"); w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"ready":true}` {
 		t.Fatalf("readiness answered %d %q", w.Code, w.Body.String())
 	}
+	// A job that holds the worker's state does not make it look unwell.
+	b.mu.Lock()
+	if w := serve(b.readiness, "/ready"); workerReady(w.Body.Bytes()) != nil {
+		t.Fatal("readiness failed beside a job")
+	}
+	b.mu.Unlock()
 	if w := serve(b.status, "/?files=none"); w.Code != http.StatusOK || workerReady(w.Body.Bytes()) != nil {
 		t.Fatalf("the status without archives answered %d %q", w.Code, w.Body.String())
 	}
-	b.ready = false
+	b.ready.Store(false)
 	if w := serve(b.readiness, "/ready"); workerReady(w.Body.Bytes()) == nil {
 		t.Fatal("a worker that has not migrated reported ready")
 	}

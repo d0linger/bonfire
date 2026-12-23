@@ -46,7 +46,11 @@ type accountBalance struct {
 	// OpeningStale marks an opening carried from a prior-year balance that is
 	// another amount by now or whose fiscal year is open again. A balance saved
 	// again with the same amount needs no review.
-	OpeningStale                        bool
+	OpeningStale bool
+	// Differing names a balance recorded within the year that differs from the
+	// book balance of its day. The year cannot close before it is corrected, so
+	// the account has no settled difference.
+	Differing                           *cashLine
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	OpeningElsewhere, ActualElsewhere   int64
@@ -120,7 +124,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 	switch q.Action {
 	case "create", "edit":
 		name := strings.TrimSpace(q.Name)
-		if name == "" || len(name) > 160 {
+		if name == "" || chars(name) > 160 {
 			return nil, fail("Enter an account name.")
 		}
 		if q.Action == "create" {
@@ -149,7 +153,7 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		// One step for a new account: it is created, kept in the general cashbook
 		// of the chosen fiscal year and, if given, takes its opening balance there.
 		name := strings.TrimSpace(q.Name)
-		if name == "" || len(name) > 160 {
+		if name == "" || chars(name) > 160 {
 			return nil, fail("Enter an account name.")
 		}
 		if !idPattern.MatchString(q.Year) {
@@ -217,8 +221,10 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 			return nil, err
 		}
 		var name, start string
-		if err = tx.QueryRow(ctx, "SELECT a.name,e.starts::text FROM fire_accounts a,events e WHERE a.id=$1 AND a.active AND e.id=$2", q.ID, q.Event).Scan(&name, &start); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT a.name,e.starts::text FROM fire_accounts a,events e WHERE a.id=$1 AND a.active AND e.id=$2", q.ID, q.Event).Scan(&name, &start); errors.Is(err, pgx.ErrNoRows) {
 			return nil, fail("Select an active account.")
+		} else if err != nil {
+			return nil, err
 		}
 		if q.Local == "" {
 			var exists bool
@@ -241,8 +247,11 @@ func (a *app) fireAccounts(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 		var ledger string
 		err = tx.QueryRow(ctx, `SELECT e.id::text FROM events e JOIN fiscal_years y ON e.fiscal_year=y.id WHERE y.id=$1 AND NOT y.closed AND NOT e.closed AND e.general_ledger ORDER BY e.id LIMIT 1`, q.Year).Scan(&ledger)
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fail("An open fiscal year is required.")
+		}
+		if err != nil {
+			return nil, err
 		}
 		count := yearCount{Year: q.Year, Account: q.ID, Opening: q.Opening, Actual: q.Actual, Revision: q.Revision, Unlink: q.Unlink}
 		if q.Action == "carry" {
@@ -360,7 +369,7 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 	rows, err := tx.Query(ctx, `SELECT e.id::text,e.name,e.general_ledger,e.accounts,j.kind,j.id,coalesce(j.data->>'Account',''),coalesce(j.data->>'To',''),
  coalesce((j.data->>'Amount')::bigint,0),j.data->>'Date',j.data->>'Label',coalesce(l.account::text,''),coalesce(a.name,'')
  FROM events e JOIN entries j ON j.event=e.id LEFT JOIN fire_account_links l ON l.event=e.id AND l.local_id=j.id LEFT JOIN fire_accounts a ON a.id=l.account
- WHERE e.fiscal_year=$1 AND (j.kind IN ('account','wallet','opening','actual') OR j.kind=ANY($2)) ORDER BY j.data->>'Date',e.id,j.id`, year, journalKinds)
+ WHERE e.fiscal_year=$1 AND (j.kind IN ('account','wallet') OR j.kind IN ('opening','actual') AND j.data->>'Amount' IS NOT NULL OR j.kind=ANY($2)) ORDER BY j.data->>'Date',e.id,j.id`, year, journalKinds)
 	if err != nil {
 		return nil, err
 	}
@@ -370,10 +379,12 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 	documents := map[string][]string{}
 	type booking struct {
 		cashLine
+		id            string
 		general, mode bool
 		account, to   string
 	}
 	var entries []booking
+	recorded, modes := map[string][]row{}, map[string]bool{}
 	for rows.Next() {
 		var b booking
 		var id, master, name string
@@ -405,13 +416,26 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			}
 			continue
 		}
+		b.id = id
 		entries = append(entries, b)
+		recorded[b.Event] = append(recorded[b.Event], row{ID: id, Kind: b.Kind, Data: data{Date: b.Date, Account: b.account, To: b.to, Amount: &b.Amount}})
+		modes[b.Event] = b.mode
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	// A balance an earlier period closed with only repeats the book balance of
+	// its day and adds nothing; one that differs from it is named.
+	inside := map[string]bool{}
+	for workspace, list := range recorded {
+		standing, within := standingBalances(list, modes[workspace])
+		for _, r := range within {
+			inside[workspace+"/"+r.ID] = !repeatsBook(standing, r, modes[workspace])
+		}
+	}
 	for _, b := range entries {
+		differs, skipped := inside[b.Event+"/"+b.id]
 		balance := func(id string) *accountBalance {
 			key := b.Event + "/" + id
 			name := names[key]
@@ -438,6 +462,12 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			return balances[key]
 		}
 		src := balance(b.account)
+		if differs && src.Differing == nil {
+			src.Differing = &cashLine{Event: b.Event, Space: b.Space, Date: b.Date, Label: b.Label, Kind: b.Kind, Amount: b.Amount}
+		}
+		if skipped {
+			continue
+		}
 		n := b.Amount
 		switch b.Kind {
 		case "opening":

@@ -59,7 +59,7 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return nil, fail("Select an event wallet.")
 	}
 	search := strings.TrimSpace(q.Get("search"))
-	if len(search) > 160 {
+	if chars(search) > 160 {
 		return nil, fail("Use a shorter receipt search.")
 	}
 	page := 0
@@ -89,18 +89,20 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
 	return pgx.CollectRows(rows, pgx.RowToMap)
 }
 
+// walletReceiptHistory lists every allocation with its corrections. An account
+// that only reads learns that a reason was given, as with every other reason.
 func walletReceiptHistory(ctx context.Context, db interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }, event, role, user string) ([]map[string]any, error) {
 	rows, err := db.Query(ctx, `SELECT l.request::text AS "Request", e.name AS "Event",
         coalesce(w.data->>'Label','All wallets') AS "Wallet", g.name AS "Cashbook",
         l.receipt AS "Receipt", l.source_revision AS "ReceiptRevision", l.revision AS "Revision",
-        l.amount AS "Amount", l.counted_on::text AS "Date", l.reason AS "Reason"
+        l.amount AS "Amount", l.counted_on::text AS "Date", CASE WHEN $2='Read' AND l.reason<>'' THEN $4 ELSE l.reason END AS "Reason"
         FROM wallet_receipt_revisions l JOIN events e ON e.id=l.event JOIN events g ON g.id=l.source_event
         LEFT JOIN entries w ON w.event=e.id AND w.id=l.wallet
         WHERE $1 IN (l.event,l.source_event) AND ($2 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$3)
         AND EXISTS(SELECT FROM grants_event WHERE event=l.source_event AND username=$3)))
-        ORDER BY l.counted_on,e.name,l.wallet,l.receipt,l.revision`, event, role, user)
+        ORDER BY l.counted_on,e.name,l.wallet,l.receipt,l.revision`, event, role, user, auditWithheld)
 	if err != nil {
 		return nil, err
 	}
@@ -117,9 +119,9 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason = strings.TrimSpace(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || !key.MatchString(q.Receipt) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
-		q.Amount < 0 || q.Amount > 999999999999 || q.SourceRevision < 1 || q.Revision < 0 || (q.Revision > 0 && len(q.Reason) < 3) || len(q.Reason) > 500 {
+		q.Amount < 0 || q.Amount > 999999999999 || q.SourceRevision < 1 || q.Revision < 0 || (q.Revision > 0 && short(q.Reason, 3)) || chars(q.Reason) > 500 {
 		return nil, fail("Select a receipt, enter the allocation and give a reason for corrections.")
 	}
 	tx, err := a.db.Begin(ctx)
@@ -167,6 +169,11 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	}
 	return true, tx.Commit(ctx)
 }
+
+// allocationNote is the note of a posted settlement that an allocation
+// corrected. The reason stays with the allocation: everyone who may open the
+// workspace reads the note.
+const allocationNote = "Zuordnung berichtigt"
 
 // linkWalletReceipt allocates a share of a cashbook receipt to an event's count
 // inside the caller's transaction, which holds the locks; a posted settlement
@@ -276,7 +283,7 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 	// A source may need to be released in several steps after a count correction.
 	// Only reduce a previous posting to a valid, non-negative remaining amount.
 	correct := newLinked <= counted && priorPost > counted-newLinked
-	if correct && (!q.CorrectPosted || len(q.Reason) < 3) {
+	if correct && (!q.CorrectPosted || short(q.Reason, 3)) {
 		return d, problem{409, "Confirm the correction to the previously posted income and give a reason."}
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO wallet_receipt_revisions(request,digest,event,wallet,source_event,receipt,source_revision,revision,amount,counted_on,actor,reason,handover)
@@ -292,9 +299,10 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 		n := counted - newLinked
 		v := prior.Data
 		v.Amount = &n
-		v.Note = q.Reason
+		v.Note = allocationNote
 		v.BalanceOrder = 0
 		v.PostingOrder = 0
+		v.dropPieces()
 		correction := op{ID: walletBatchOperationID(q.Request, target), Target: target, Kind: "income", Base: prior.Revision, Data: v}
 		if err = accept(ctx, tx, &d, correction); err != nil {
 			return d, err

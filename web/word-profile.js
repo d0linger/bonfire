@@ -1,5 +1,5 @@
 import { zipSync, strFromU8, strToU8 } from "fflate";
-import { officeFiles } from "./exchange.js";
+import { officeFiles, xmlText } from "./exchange.js";
 import registry from "./variables.json" with { type: "json" };
 import { eur } from "./domain.js";
 const fields = new Map(registry.map((v) => [v.token.slice(2, -2), v.type]));
@@ -93,7 +93,7 @@ export function mergeWord(input, values) {
         const formatted =
           key.endsWith("_cents") && typeof value === "number"
             ? eur(value)
-            : String(value);
+            : xmlText(value);
         const from = match.index,
           end = from + match[0].length;
         let inserted = false;

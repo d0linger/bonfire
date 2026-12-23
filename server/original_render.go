@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"os/exec"
 	"time"
@@ -128,12 +130,14 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 	cmd.Stdin = bytes.NewReader(input)
 	output, err := cmd.Output()
 	if err != nil {
+		log.Print("The original renderer failed: " + renderFailure(renderCtx, err))
 		return data{}, problem{http.StatusServiceUnavailable, "The original renderer is unavailable. No number was issued."}
 	}
 	var rendered struct {
 		PDF, DOCX, Note, Date, Label, Error string
 	}
 	if err := json.Unmarshal(output, &rendered); err != nil {
+		log.Print("The original renderer failed: its answer is not valid JSON")
 		return data{}, problem{http.StatusServiceUnavailable, "The original renderer returned an invalid response."}
 	}
 	if rendered.Error != "" {
@@ -141,6 +145,21 @@ func renderOriginal(ctx context.Context, tx pgx.Tx, d device, requested data, su
 	}
 	result.PDF, result.DOCX, result.Note, result.Date, result.Label = rendered.PDF, rendered.DOCX, rendered.Note, rendered.Date, rendered.Label
 	return result, nil
+}
+
+// renderFailure says how the renderer ended. What it printed stays out of the
+// log: an error of the script can quote the document's data.
+func renderFailure(ctx context.Context, err error) string {
+	var ended *exec.ExitError
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "it did not answer in time"
+	case ctx.Err() != nil:
+		return "the request ended first"
+	case errors.As(err, &ended):
+		return ended.String()
+	}
+	return "it could not be started"
 }
 
 // originalDays gives today's calendar day and the date of the workspace's

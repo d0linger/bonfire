@@ -521,10 +521,65 @@ export function closingCountTotal(rows) {
 const raising = ["opening", "income", "payment", "donation", "presale", "card", "deposit"];
 const lowering = ["expense", "reimbursement", "fee", "deposit-return", "refund"];
 const moving = ["transfer", "return", "skim", "supply", "payout", "cashback"];
+// A period closing needs an opening and an observed balance of its own, so a
+// year closed in parts holds several for the same account. The first opening
+// balance and the last observed one stand for the whole span; those within it
+// repeat the book balance of their day and add nothing. The server closes by
+// the same rule (balance_span.go). Two of the same day both stand.
+export function standingBalances(rows, accounts) {
+  const span = new Map(), key = (r) => (accounts ? r.Data.Account || "" : "");
+  const day = (r) => r.Data.Date || "";
+  const balances = rows.filter((r) => (r.Kind === "opening" || r.Kind === "actual") && r.Data.Amount != null);
+  for (const r of balances) {
+    const seen = span.get(key(r)) || {};
+    const first = r.Kind === "opening" ? "opening" : "observed";
+    if (seen[first] == null || day(r) < seen[first]) seen[first] = day(r);
+    if (r.Kind === "actual" && (seen.last == null || day(r) > seen.last)) seen.last = day(r);
+    span.set(key(r), seen);
+  }
+  const within = new Set(balances.filter((r) => {
+    const seen = span.get(key(r));
+    return r.Kind === "actual" ? day(r) < seen.last
+      : day(r) > seen.opening || (seen.observed != null && day(r) > seen.observed);
+  }));
+  return within.size ? rows.filter((r) => !within.has(r)) : rows;
+}
+// The balances within the span that differ from the book balance of their day.
+// The server closes nothing before they are corrected (repeatsBook), so no page
+// takes such a book for settled.
+export function differingBalances(rows, accounts) {
+  const standing = new Set(standingBalances(rows, accounts));
+  const key = (id) => (accounts ? id || "" : "");
+  return rows.filter((r) => {
+    if (standing.has(r)) return false;
+    let book = 0;
+    for (const { Kind, Data: v } of standing) {
+      if (v.Amount == null || !((v.Date || "") < r.Data.Date || (r.Kind === "actual" && v.Date === r.Data.Date))) continue;
+      const account = key(r.Data.Account);
+      if (raising.includes(Kind) && key(v.Account) === account) book += v.Amount;
+      if ((lowering.includes(Kind) || (accounts && moving.includes(Kind))) && key(v.Account) === account) book -= v.Amount;
+      if (accounts && moving.includes(Kind) && key(v.To) === account) book += v.Amount;
+    }
+    return book !== r.Data.Amount;
+  });
+}
+// What keeps a price from being approved, by the server's rule (price.go). The
+// browser says so first: an approval refused later would hold up the outbox of
+// a device that recorded it offline.
+export function priceIssue(price) {
+  const [a, b, reason] = ["unitA", "unitB", "unitReason"].map((name) => (price.Fields?.[name] || "").trim());
+  const unit = price.Unit?.trim();
+  if (!unit || !price.Category) return "Confirm the unit and product range before approval.";
+  const conflicting = /\b0[.,]02\s*cl\b/i.test(unit) || (a && b && a.toLowerCase() !== b.toLowerCase());
+  return conflicting && ((!a && !b) || reason.length < 5 || unit.includes("/"))
+    ? "Record the conflicting sources separately, select the unit to use and explain the decision."
+    : "";
+}
 // The postings an observed balance no longer covers: dated after it, or
 // recorded after it was confirmed. The server refuses to close while there are
 // any, with the same rule; the observed balance is then confirmed again.
 export function latePostings(rows, accounts) {
+  rows = standingBalances(rows, accounts);
   const order = (v) => Number(v.BalanceOrder) || 0;
   const actual = new Map();
   for (const r of rows)
@@ -549,10 +604,15 @@ export function latePostings(rows, accounts) {
   }
   return late.sort((a, b) => (a.row.Data.Date || "").localeCompare(b.row.Data.Date || ""));
 }
+// An observed balance of a period stays with it: postings after the period need
+// an observed balance of their own. Each period names its first and last day.
+export function staysInPeriod(observed, day, periods) {
+  return periods.some((p) => p.Starts <= observed.Data.Date && observed.Data.Date <= p.Ends && day > p.Ends);
+}
 // An observed balance recorded before the order of postings was traced. The
 // server asks for it to be confirmed again before the workspace closes.
-export function untracedObservation(rows) {
-  return rows.find((r) => r.Kind === "actual" && r.Data.Amount != null && !(Number(r.Data.BalanceOrder) > 0));
+export function untracedObservation(rows, accounts) {
+  return standingBalances(rows, accounts).find((r) => r.Kind === "actual" && r.Data.Amount != null && !(Number(r.Data.BalanceOrder) > 0));
 }
 export function poolCount(rows, phase) {
   return rows.find(
@@ -608,6 +668,18 @@ export function pooledRevenue(rows) {
   }
   return total;
 }
+// How a backup target stands, for the overview and the system status alike: its
+// last run failed, it is late by more than the 15 minutes the alert rules allow,
+// or its last run ended with a note; a schedule is not needed for the first and
+// the last. S3 without its settings runs no more, so its last run says nothing
+// now; it still shows when its schedule is overdue.
+export function backupState(answer, target) {
+  const health = answer?.[target];
+  const runs = target !== "s3" || answer?.s3Configured !== false;
+  if (runs && health?.outcome === "failed") return "failed";
+  if ((Number(health?.overdue) || 0) > 15 * 60) return "overdue";
+  return runs && health?.outcome === "warning" ? "warning" : "";
+}
 export async function countID(kind, wallet, phase) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",
@@ -649,11 +721,13 @@ export function denominationNeeds(rows) {
     };
   });
 }
-export function today() {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(
-    new Date(),
-  );
+export function today(moment = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(moment);
 }
+// A moment as the pages show it: on the clock of Vienna like the audit log, so
+// times can be compared wherever the browser is set.
+export const clockTime = (moment, seconds = false) =>
+  new Date(moment).toLocaleString("en-GB", { dateStyle: "short", timeStyle: seconds ? "medium" : "short", timeZone: "Europe/Vienna" });
 
 export function bookingDate(scope, kind, phase, day = today()) {
   if (!scope) return day;

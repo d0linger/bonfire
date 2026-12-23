@@ -5,6 +5,7 @@ import {
   documentedBookings,
   visible,
   cents,
+  clockTime,
   bookingDate,
   totalPieces,
   counted,
@@ -623,4 +624,33 @@ test("payments from a wallet named as the account lower its cash, with or withou
   const unnamed = rows("reimbursement", "", true);
   unnamed[2].Data.Account = "";
   assert.equal(pooledRevenue(unnamed), 18500);
+});
+
+test("the state of a backup target counts its last run with or without a schedule", async () => {
+  const { backupState } = await import("../web/domain.js");
+  const state = (health, more = {}, target = "s3") => backupState({ [target]: health, ...more }, target);
+  for (const enabled of [true, false]) {
+    assert.deepEqual(["failed", "warning", "ok", undefined].map((outcome) => state({ enabled, outcome })), ["failed", "warning", "", ""]);
+    // Late counts beyond the alert's 15 minutes, and before a note.
+    assert.deepEqual([900, 901].map((overdue) => state({ enabled, outcome: "warning", overdue })), ["warning", "overdue"]);
+  }
+  // S3 without its settings runs no more, but its schedule still falls overdue.
+  const removed = { s3Configured: false };
+  assert.deepEqual([{ outcome: "failed" }, { outcome: "warning" }, { outcome: "failed", overdue: 7200 }].map((health) => state(health, removed)), ["", "", "overdue"]);
+  assert.equal(state({ outcome: "failed" }, removed, "local"), "failed");
+  assert.deepEqual([backupState(null, "local"), backupState({}, "local")], ["", ""]);
+});
+
+test("a time of day is Vienna's wherever the browser is set", () => {
+  const zone = process.env.TZ;
+  try {
+    for (const TZ of ["America/New_York", "Asia/Tokyo", "Europe/Vienna"]) {
+      process.env.TZ = TZ;
+      assert.equal(clockTime("2026-07-01T22:30:05Z"), "02/07/2026, 00:30");
+      assert.equal(clockTime("2026-01-01T22:30:05Z", true), "01/01/2026, 23:30:05");
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

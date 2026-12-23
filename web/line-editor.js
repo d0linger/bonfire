@@ -33,16 +33,20 @@ function rowHTML(line, index) {
     '<td><input data-line="description" maxlength="200" aria-label="Description, line ' + (index + 1) + '" value="' + esc(line.description) + '"></td>' +
     '<td><input data-line="price" inputmode="decimal" aria-label="Unit price, line ' + (index + 1) + '" value="' + esc(line.price) + '"></td>' +
     '<td class="num" data-line-sum></td>' +
-    '<td><button type="button" class="secondary" data-line-remove aria-label="Remove line ' + (index + 1) + '">×</button></td>' +
+    '<td><button type="button" class="secondary" data-line-remove aria-label="Remove line ' + (index + 1) + '" title="Remove line ' + (index + 1) + '">×</button></td>' +
     "</tr>"
   );
 }
 
+// What the three fields of a row hold, as typed.
+function lineTyped(row) {
+  const typed = (part) => row.querySelector('[data-line="' + part + '"]').value;
+  return { quantity: typed("quantity"), description: typed("description"), price: typed("price") };
+}
+
 function lineValue(row) {
-  const quantity = row.querySelector('[data-line="quantity"]').value.trim();
-  const description = row.querySelector('[data-line="description"]').value.trim();
-  const price = row.querySelector('[data-line="price"]').value.trim();
-  return { quantity, description, price };
+  const { quantity, description, price } = lineTyped(row);
+  return { quantity: quantity.trim(), description: description.trim(), price: price.trim() };
 }
 
 function lineCentsOf({ quantity, price }) {
@@ -82,9 +86,10 @@ export function bindLineEditor(form) {
         body.insertAdjacentHTML("beforeend", rowHTML({ quantity: "1", description: "", price: "" }, body.rows.length));
         body.rows[body.rows.length - 1].querySelector('[data-line="description"]').focus();
       } else {
-        const row = remove.closest("tr"), next = row.nextElementSibling || row.previousElementSibling;
-        row.remove();
-        (next?.querySelector("input") || host.querySelector("[data-line-add]")).focus();
+        const at = remove.closest("tr").sectionRowIndex, left = [...body.rows].map(lineTyped).filter((_, i) => i !== at);
+        // Written anew, the rows below take over their new numbers.
+        body.innerHTML = left.map(rowHTML).join("");
+        (body.rows[Math.min(at, left.length - 1)]?.querySelector("input") || host.querySelector("[data-line-add]")).focus();
       }
       write(form);
     });

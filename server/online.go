@@ -138,6 +138,14 @@ func onlineDetails(ctx context.Context, tx pgx.Tx, d device, out map[string]any)
 		return err
 	}
 	out["yearClosed"] = yearClosed
+	// The days whose entries stay as they are (protectedPeriod).
+	rows, err := tx.Query(ctx, `SELECT p.starts::text AS "Starts",p.ends::text AS "Ends" FROM `+approvedPeriods+` ORDER BY p.starts`, d.Event)
+	if err != nil {
+		return err
+	}
+	if out["approved"], err = pgx.CollectRows(rows, pgx.RowToMap); err != nil {
+		return err
+	}
 	out["device"], out["donorAccess"] = d.ID, d.Donor
 	out["nextNumber"], out["first"] = next, d.Block*1000
 	out["limit"], out["paperLimit"] = d.Block*1000+d.DigitalCount-1, d.Block*1000+999

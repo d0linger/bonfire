@@ -7,7 +7,7 @@ import { closure, exportContext, invoiceReference, zeroStart } from "../web/cont
 import { denominationNeeds, eur, summary } from "../web/domain.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
 import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.js";
-import { closingCountTotal, latePostings, untracedObservation } from "../web/domain.js";
+import { closingCountTotal, latePostings, staysInPeriod, untracedObservation } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
 import { renderTables, tablesFor } from "../web/layouts.js";
@@ -93,12 +93,26 @@ test("a locked, balanced workspace can have an open evidence question and no ind
     row("expense", { Date: day, Label: "Cups", Amount: 520 }, "out-1"),
     row("income", { Date: day, Label: "Correction", Amount: -1250 }, "in-1"),
     row("income", { Date: day, Label: "Tickets", Amount: 5 }, "in-2"),
+    row("expense", { Date: day, Label: "Nothing paid", Amount: 0 }, "out-2"),
   ]).text();
-  for (const amount of ['"-5,20"', '"-12,50"', '"0,05"']) assert.ok(sheet.includes(amount), amount);
+  for (const amount of ['"-5,20"', '"-12,50"', '"0,05"', '"0,00"']) assert.ok(sheet.includes(amount), amount);
   const report = tablesFor(9, {event: "Practice event"}, records, "", {closed: true, closingNote: "Agreed with the reviewers"});
   assert.ok(report.after.includes("Closing note: Agreed with the reviewers"));
   assert.ok(report.after.includes("Independent review: not recorded"));
   assert.ok(report.after.includes("Confirm delivery · Sample note 3"));
+});
+test("a workbook holds no character XML does not allow", async () => {
+  const book = await workbook([row("income", { Date: "2042-01-09", Amount: 700, Label: "Col\u0001lect\u000bion \ud800🔥 & more" }, "in-1")], { event: "Practice\u0002 event" });
+  const files = unzipSync(book instanceof Uint8Array ? book : new Uint8Array(await book.arrayBuffer()));
+  const text = Object.entries(files).filter(([name]) => name.endsWith(".xml")).map(([, bytes]) => strFromU8(bytes)).join("");
+  assert.match(text, /Collection 🔥 &amp; more/);
+  // eslint-disable-next-line no-control-regex
+  assert.doesNotMatch(text, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffd]/);
+});
+test("a file is refused by its size before it is read", async () => {
+  const { checkSize } = await import("../web/files.js");
+  assert.doesNotThrow(() => checkSize({ size: 2 << 20 }, 2));
+  assert.throws(() => checkSize({ size: (2 << 20) + 1 }, 2), /The file exceeds 2 MiB\./);
 });
 test("a period's bookings keep the numbers they have in the whole journal", async () => {
   const january = row("income", { Date: "2042-01-09", Amount: 700, Label: "Collection" }, "in-1");
@@ -590,6 +604,65 @@ test("the closing check names each posting after the observed balance and offers
   const untraced = { Area: "balances", Message: "Reconfirm the observed balance before closing." };
   assert.match(closingIssues([untraced], { General: false }, [], "Write", [], true), /data-act="reconfirmActual"/);
   assert.doesNotMatch(closingIssues([untraced], { General: false }, [], "Read", [], false), /reconfirmActual/);
+});
+test("an observed balance within a period stays with it once later postings need one", () => {
+  const observed = row("actual", { Date: "2042-01-31", Amount: 100 }), january = [{ Starts: "2042-01-01", Ends: "2042-01-31" }];
+  assert.equal(staysInPeriod(observed, "2042-02-03", january), true);
+  assert.equal(staysInPeriod(observed, "2042-01-31", january), false);
+  assert.equal(staysInPeriod(observed, "2042-02-03", []), false);
+  assert.equal(staysInPeriod(observed, "2042-02-03", [{ Starts: "2042-02-01", Ends: "2042-02-28" }]), false);
+});
+test("a price is approved by the server's rule", async () => {
+  const { priceIssue } = await import("../web/domain.js");
+  const price = (Unit, Fields = {}, Category = "Getränke") => priceIssue({ Unit, Category, Fields });
+  const settle = "Record the conflicting sources separately, select the unit to use and explain the decision.";
+  assert.equal(price("0,5 l"), "");
+  assert.equal(price(" "), "Confirm the unit and product range before approval.");
+  assert.equal(price("0,5 l", {}, ""), "Confirm the unit and product range before approval.");
+  assert.equal(price("0,5 l", { unitA: "0,5 L", unitB: "0,5 l" }), "");
+  assert.equal(price("0,5 l", { unitA: "0,5 l", unitB: "0,3 l" }), settle);
+  assert.equal(price("0,5 l", { unitA: "0,5 l", unitB: "0,3 l", unitReason: " äää " }), settle);
+  assert.equal(price("0,5 l", { unitA: "0,5 l", unitB: "0,3 l", unitReason: "Preisliste" }), "");
+  assert.equal(price("0,5 l / 0,3 l", { unitA: "0,5 l", unitB: "0,3 l", unitReason: "Preisliste" }), settle);
+  assert.equal(price("0,02 cl", { unitReason: "Preisliste" }), settle);
+});
+test("a year closed in parts counts its first opening and its last observed balance", async () => {
+  const { differingBalances, standingBalances } = await import("../web/domain.js");
+  const { closure } = await import("../web/context.js");
+  const { openingState } = await import("../web/workplace.js");
+  let order = 0;
+  const entry = (kind, Date, Amount, more = {}) => row(kind, { Date, Amount, Label: kind, Account: "till", BalanceOrder: String(++order), ...more }, kind + Date);
+  const records = [
+    row("account", { Label: "Till" }, "till"),
+    entry("opening", "2042-01-01", 50000), entry("income", "2042-01-20", 2500), entry("actual", "2042-01-31", 52500),
+    entry("opening", "2042-02-01", 52500), entry("expense", "2042-02-01", 500), entry("actual", "2042-12-31", 52000),
+  ];
+  for (const accounts of [false, true]) {
+    assert.deepEqual(standingBalances(records, accounts).map((r) => r.ID), ["till", "opening2042-01-01", "income2042-01-20", "expense2042-02-01", "actual2042-12-31"]);
+    const report = closure(records, accounts, true)["report.closing"];
+    assert.deepEqual([report.book_balance_cents, report.actual_closing_cents, report.difference_cents], [52000, 52000, 0]);
+    const state = openingState({ Accounts: accounts, General: true }, records);
+    assert.deepEqual([state.start, state.duplicate], [50000, false]);
+    assert.deepEqual(latePostings(records, accounts), []);
+    // Two of the same day still keep the balance open.
+    const twice = openingState({ Accounts: accounts, General: true }, [...records, entry("opening", "2042-01-01", 100)]);
+    assert.deepEqual([twice.start, twice.duplicate], [null, true]);
+  }
+  // A balance within the year that differs from the book leaves it open.
+  for (const accounts of [false, true])
+    for (const [i, amount] of [[3, 52400], [4, 52600]]) {
+      const wrong = records.map((r, j) => (j === i ? { ...r, Data: { ...r.Data, Amount: amount } } : r));
+      const report = closure(wrong, accounts, true);
+      assert.deepEqual([report["report.closing"].actual_status, report["report.closing"].difference_cents, report["report.export_set"].completeness_status], ["partial", null, "incomplete"]);
+      assert.equal(openingState({ Accounts: accounts, General: true }, wrong).duplicate, i === 4);
+    }
+  // A move between accounts counts on both, and not at all for the total.
+  const moved = [...records, entry("transfer", "2042-01-10", 300, { To: "bank" })];
+  assert.deepEqual([differingBalances(moved, false), differingBalances(moved, true).map((r) => r.ID)], [[], ["actual2042-01-31", "opening2042-02-01"]]);
+  // Another account's balances are its own.
+  const bank = entry("opening", "2042-03-01", 700, { Account: "bank" });
+  assert.ok(standingBalances([...records, bank], true).includes(bank));
+  assert.ok(!standingBalances([...records, bank], false).includes(bank));
 });
 test("wallets are listed as people count them", async () => {
   const { walletDirectory } = await import("../web/wallet-catalog.js");

@@ -16,6 +16,10 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 
 BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschlüsselte Archive. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
 
+**Belege an Buchungen.** Einen hochgeladenen Beleg sieht jedes Konto, das den Arbeitsbereich öffnen darf, auch ein Konto mit der Rolle **Read**, denn die Kassenprüfung braucht ihn. Das gilt auch für Belege an Spenden. Der Zugriff auf Spendendaten schützt nur Geburtsdatum, Kennzeichen und ausgestellte Spendenbestätigungen, nicht den Inhalt hochgeladener Dateien. Deshalb nur hochladen, was die Buchung belegt, und Geburtsdatum oder Kontonummer auf einem Spendenformular vorher schwärzen, wenn nicht alle Lesenden sie sehen sollen.
+
+**Angefangene Eingaben.** Läuft die Anmeldung ab, während ein Buchungsformular offen ist, bewahrt der Browser die Eingaben in diesem Tab auf und bietet sie nach der nächsten Anmeldung desselben Kontos wieder an. Darunter können Name, Anschrift und Geburtsdatum eines Spenders sein. Sie verlassen den Rechner nicht und bleiben, bis die Buchung gespeichert oder verworfen, der Tab geschlossen oder darin ein anderes Konto angemeldet wird. Hat das Konto inzwischen eine andere Rolle oder ist der Arbeitsbereich abgeschlossen, verwirft BONFIRE sie bei der nächsten Anmeldung. Nimmt der Speicher des Browsers sie nicht auf, gehen sie schon beim Neuladen der Seite verloren. Wer sich selbst abmeldet, hinterlässt keine Eingaben. An einem gemeinsam genutzten Rechner deshalb nach der Arbeit abmelden. Den Tab zu schließen genügt nicht immer: Der Browser kann ihn mitsamt den Eingaben wieder öffnen.
+
 ## Aufbewahrungsfristen
 
 | Daten | Frist | Grundlage |

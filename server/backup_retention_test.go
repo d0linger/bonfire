@@ -2,10 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -159,6 +162,17 @@ func TestBackupCommandsRejectUnverifiedOperations(t *testing.T) {
 	b.state.Probe = &backupReceipt{At: time.Now().Add(-2 * time.Hour), Name: name, Target: "local", Manifest: backupManifest{Installation: "test"}}
 	if err := b.start(backupCommand{Action: "promote", Name: name, Target: "local", Confirmation: "RESTORE"}, "test"); err == nil {
 		t.Fatal("expired probe permitted restore")
+	}
+	// Neither way to restore starts while an earlier one is unsettled.
+	b.storageDir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(b.storageDir, ".swap.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.state.Probe.At = time.Now()
+	for command, actor := range map[backupCommand]string{restore: operatorActor, {Action: "promote", Name: name, Target: "local", Confirmation: "RESTORE"}: "test"} {
+		if err := b.start(command, actor); !errors.Is(err, errEarlierRestorePending) || b.active {
+			t.Fatalf("%s beside an unsettled restore: %v", command.Action, err)
+		}
 	}
 	b.active = true
 	if err := b.start(backupCommand{Action: "backup", Target: "local"}, "test"); err == nil {

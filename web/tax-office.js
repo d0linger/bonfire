@@ -7,6 +7,7 @@
 // register lookup is a CSV file the brigade uploads to the register; its
 // result file is read back here.
 import { strToU8, unzipSync, strFromU8, zipSync } from "fflate";
+import { XML } from "./exchange.js";
 
 /** @typedef {{ Vorname: string, Nachname: string, Geburtsdatum: string, PLZ?: string, Ort?: string, VBPK?: string }} Person */
 /** @typedef {{ Vorgang: string, Kontakt?: string, BetragCent: number, Person: Person }} Line */
@@ -39,10 +40,6 @@ export const excelDay = (day) => {
   const days = Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
   return day < "1900-03-01" ? days - 1 : days;
 };
-// Characters XML 1.0 does not allow are left out, so the sheet stays readable.
-// eslint-disable-next-line no-control-regex
-const forbidden = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
-const XML = (v) => String(v).replace(forbidden, "").replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[c]);
 const ss = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const rel = "http://schemas.openxmlformats.org/package/2006/relationships";
 const doc = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";

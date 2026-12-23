@@ -6,7 +6,7 @@
 //   - A CSV export reads with the columns the user names, as banks differ.
 // A line's amount is in cents, positive for money received and negative for
 // money paid; its date is the booking date as YYYY-MM-DD.
-import { outgoing } from "./domain.js";
+import { outgoing, today } from "./domain.js";
 
 // The bookings that move money and can stand on a bank statement: not claims,
 // openings, counted balances, prices or expenses paid privately.
@@ -40,13 +40,15 @@ export function camtDocument(text) {
 }
 
 /**
- * @typedef {{ n: number, date: string, cents: number, text: string, reference: string, party: string, iban: string, bankRef: string }} StatementLine
+ * @typedef {{ n: number, date: string, cents: number, text: string, reference: string, party: string, iban: string, bankRef: string, written?: string }} StatementLine
  * @typedef {{ ID: string, Kind: string, Data: { Date?: string, Amount?: number, Label?: string, Reference?: string, Method?: string, Account?: string, To?: string, Fields?: Record<string, string> } }} Booking
  * @typedef {{ date: number, amount: number, text?: number, reference?: number, party?: number, iban?: number, credit?: number, debit?: number, currency?: number }} Mapping
  */
 
 /** The most lines one statement may bring. */
 export const statementLimit = 2000;
+// The largest amount the cashbook takes.
+const maximumCents = 999999999999;
 
 /**
  * An amount as banks write it: "1.234,56", "-1234.56", "1 234,56 €", "(12,00)".
@@ -59,21 +61,26 @@ export function statementCents(raw) {
   if (!String(raw).trim()) throw Error("Missing amount");
   let text = String(raw).replace(/[\s\u00a0'€]|EUR/g, "");
   let sign = 1;
+  // One sign, before or after the number, or brackets: "(-5)" or "-5-" could
+  // mean either direction.
   if (/^\(.*\)$/.test(text)) [text, sign] = [text.slice(1, -1), -1];
-  if (/^[+-]/.test(text)) [text, sign] = [text.slice(1), text[0] === "-" ? -sign : sign];
-  if (/-$/.test(text)) [text, sign] = [text.slice(0, -1), -sign];
+  else if (/^[+-]/.test(text)) [text, sign] = [text.slice(1), text[0] === "-" ? -1 : 1];
+  else if (/-$/.test(text)) [text, sign] = [text.slice(0, -1), -1];
   const m = /^(\d{1,3}(?:([.,])\d{3})*|\d+)(?:([.,])(\d{1,2}))?$/.exec(text);
   if (!m || (m[2] && m[3] && m[2] === m[3])) throw Error("Unreadable amount: " + raw);
-  return sign * (Number(m[1].replace(/[.,]/g, "")) * 100 + Number((m[4] || "").padEnd(2, "0")));
+  const cents = Number(m[1].replace(/[.,]/g, "")) * 100 + Number((m[4] || "").padEnd(2, "0"));
+  if (cents > maximumCents) throw Error("Unreadable amount: " + raw);
+  return cents && sign * cents;
 }
 
 /**
  * A date as banks write it: 2026-12-31, 31.12.2026, 31.12.26 or 31/12/2026.
+ * A moment given with its time zone counts on the day it was in Vienna.
  * @param {string} raw @returns {string} YYYY-MM-DD
  */
 export function statementDate(raw) {
   const text = String(raw).trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(Z|[+-]\d{2}:?\d{2}|[T ]\d{2}:\d{2}.*)?$/.exec(text);
   const local = /^(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})$/.exec(text);
   const parts = iso
     ? [iso[1], iso[2], iso[3]]
@@ -81,10 +88,25 @@ export function statementDate(raw) {
       ? [local[3].length === 2 ? "20" + local[3] : local[3], local[2].padStart(2, "0"), local[1].padStart(2, "0")]
       : null;
   const date = parts ? parts.join("-") : "";
+  // The day itself is checked first: a browser reads 31 February as 3 March.
   const check = new Date(date + "T00:00:00Z");
   if (!parts || Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== date) throw Error("Unreadable date: " + raw);
-  return date;
+  if (!/[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(text)) return date;
+  const moment = new Date(text.replace(" ", "T").replace(",", ".").replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
+  if (Number.isNaN(moment.getTime())) throw Error("Unreadable date: " + raw);
+  return today(moment);
 }
+
+/**
+ * A line's booking date and, where a moment falls on another day in Vienna, the
+ * day the bank wrote. The line's mark keeps the written day, so that a line
+ * recorded before moments counted on the Vienna day is still recognised.
+ * @param {string} raw @returns {{ date: string, written?: string }}
+ */
+const bookedOn = (raw) => {
+  const date = statementDate(raw), written = String(raw).trim().slice(0, 10);
+  return /^\d{4}-/.test(written) && written !== date ? { date, written } : { date };
+};
 
 /**
  * The rows of a CSV export. The separator is whichever of ; , or tab the
@@ -147,7 +169,7 @@ export function csvLines(rows, map) {
         map.amount >= 0 ? statementCents(cell(r, map.amount)) : credit || debit ? side(credit) - side(debit) : statementCents("");
       return {
         n: i + 1,
-        date: statementDate(cell(r, map.date)),
+        ...bookedOn(cell(r, map.date)),
         cents,
         text: cell(r, map.text),
         reference: cell(r, map.reference),
@@ -197,8 +219,10 @@ export function camtLines(doc) {
       return !status || /^BOOK/.test(status);
     })
     .map(({ e, i }) => {
-      const credit = one(e, "CdtDbtInd") === "CRDT";
-      const amount = all(e, "Amt").find((a) => a.parentElement === e) || all(e, "Amt")[0];
+      // The entry's own amount and direction, not those of one transaction in it.
+      const direction = (child(e, "CdtDbtInd")?.textContent || "").trim(), credit = direction === "CRDT";
+      if (!credit && direction !== "DBIT") throw Error("Entry " + (i + 1) + " does not say whether money came in or went out.");
+      const amount = child(e, "Amt");
       const currency = amount?.getAttribute("Ccy");
       if (currency && currency !== "EUR") throw Error("Only statements in EUR can be read; entry " + (i + 1) + " is in " + currency + ".");
       const cents = statementCents((amount?.textContent || "").trim());
@@ -206,13 +230,14 @@ export function camtLines(doc) {
       const party = all(e, counter[0])[0];
       return {
         n: i + 1,
-        date: statementDate(one(e, "BookgDt", "Dt") || one(e, "BookgDt", "DtTm") || one(e, "ValDt", "Dt")),
+        ...bookedOn(one(e, "BookgDt", "Dt") || one(e, "BookgDt", "DtTm") || one(e, "ValDt", "Dt")),
         cents: credit ? Math.abs(cents) : -Math.abs(cents),
         text: [...all(e, "Ustrd").map((u) => (u.textContent || "").trim()), one(e, "AddtlNtryInf")].filter(Boolean).join(" ").slice(0, 300),
         reference: one(e, "CdtrRefInf", "Ref") || one(e, "EndToEndId").replace(/^NOTPROVIDED$/, ""),
         party: party ? one(party, "Nm") : "",
         iban: one(all(e, counter[1])[0], "IBAN").toUpperCase(),
-        bankRef: one(e, "AcctSvcrRef"),
+        // Banks write this word where they have no reference.
+        bankRef: one(e, "AcctSvcrRef").replace(/^NOTPROVIDED$/i, ""),
       };
     });
 }
@@ -327,18 +352,26 @@ export function readStatement(bytes, name, mapping = null) {
 }
 
 /**
- * Text cut to at most the given bytes in UTF-8, at a whole character.
- * @param {string} text @param {number} bytes @returns {string}
+ * Text cut to at most the given number of characters, as the server counts them.
+ * @param {string} text @param {number} most @returns {string}
  */
-export function clipBytes(text, bytes) {
-  const encoder = new TextEncoder();
-  let out = "";
-  for (const ch of text) {
-    if (encoder.encode(out + ch).length > bytes) break;
-    out += ch;
-  }
-  return out;
-}
+export const clipText = (text, most) => [...text].slice(0, most).join("");
+
+/**
+ * Whether a recorded mark is only the word a bank writes for a missing
+ * reference, as marks took it over before. It names no line, so its booking may
+ * still be the one a line stands for. A bank's own reference may end in the
+ * word, so nothing but the ID of the account its line was read for may precede
+ * it. A match names that account, as the server compares it. An imported booking
+ * may have moved and the account be deleted since, so there any ID may stand.
+ * @param {string | undefined} mark @param {string} [account]
+ */
+export const emptyMark = (mark, account) => {
+  const found = /^ref:(?:(.+):)?NOTPROVIDED$/i.exec(mark || "");
+  if (!found) return false;
+  const before = found[1] || "";
+  return account === undefined ? /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/i.test(before) : before === account;
+};
 
 /**
  * Each line's mark across statements: the bank's own reference, or else its
@@ -353,7 +386,7 @@ export async function lineMarks(lines, account = "") {
   return Promise.all(
     lines.map(async (l) => {
       if (l.bankRef) return "ref:" + (account ? account + ":" : "") + l.bankRef;
-      const fields = [l.date, l.cents, l.text, l.party, l.iban, l.reference];
+      const fields = [l.written || l.date, l.cents, l.text, l.party, l.iban, l.reference];
       const plain = JSON.stringify(account ? [account, ...fields] : fields);
       const k = (seen.get(plain) || 0) + 1;
       seen.set(plain, k);
@@ -396,7 +429,7 @@ export function statementRows(lines, marks, source, { from, to, recorded, legacy
     return {
       source,
       row: line.n,
-      label: clipBytes(said || "Bank statement line " + line.n, 200),
+      label: clipText(said || "Bank statement line " + line.n, 200),
       date: line.date,
       kind: line.cents > 0 ? "income" : "expense",
       amount: Math.abs(line.cents),

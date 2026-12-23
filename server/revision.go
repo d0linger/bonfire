@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"strconv"
-	"strings"
 )
 
 // archiveKey names an original by its booking and series: the confirmation
@@ -30,7 +29,7 @@ func predecessor(ctx context.Context, tx pgx.Tx, d device, v data) (*int64, bool
 		return nil, true, nil
 	}
 	number, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || number < 1 || strconv.FormatInt(number, 10) != text || len(strings.TrimSpace(v.Fields["reason"])) < 3 {
+	if err != nil || number < 1 || strconv.FormatInt(number, 10) != text || short(v.Fields["reason"], 3) {
 		return nil, false, fail("Enter the preceding document number and a reason for the correction.")
 	}
 	// A reminder's correction stays in the round of the reminder it corrects:

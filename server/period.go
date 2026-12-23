@@ -155,15 +155,21 @@ func closePeriod(ctx context.Context, tx pgx.Tx, d device, id string) (string, e
 	}
 	return closure, audit(ctx, tx, d.Event, d.User, "Periodenabschluss", closure)
 }
+
+// approvedPeriods are the period closings in force for the workspace $1.
+const approvedPeriods = `period_closures p WHERE p.reopened_at IS NULL
+	AND (p.fiscal_year IS NULL OR p.fiscal_year=(SELECT fiscal_year FROM events WHERE id=$1))`
+
+const inApprovedPeriod = "This entry belongs to a closed period."
+
 func protectedPeriod(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error) {
 	if !date(o.Data.Date) {
 		return false, nil
 	}
 	var frozen bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM period_closures p WHERE p.reopened_at IS NULL
-		AND (p.fiscal_year IS NULL OR p.fiscal_year=(SELECT fiscal_year FROM events WHERE id=$2))
-		AND ($1::date BETWEEN starts AND ends OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$2 AND j.id=$3
-			AND (j.data->>'Date')::date BETWEEN p.starts AND p.ends)))`, o.Data.Date, d.Event, o.Target).Scan(&frozen)
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+approvedPeriods+`
+		AND ($2::date BETWEEN starts AND ends OR EXISTS(SELECT 1 FROM entries j WHERE j.event=$1 AND j.id=$3
+			AND (j.data->>'Date')::date BETWEEN p.starts AND p.ends)))`, d.Event, o.Data.Date, o.Target).Scan(&frozen)
 	return frozen, err
 }
 func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason string) (any, error) {
@@ -174,8 +180,12 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 		}
 		return result, tx.Commit(ctx)
 	}
-	if !keepsBooks(d.Role) || len(strings.TrimSpace(reason)) < 5 {
+	reason = trimmed(reason)
+	if !keepsBooks(d.Role) || short(reason, 5) {
 		return nil, fail("Write access and a reason are required.")
+	}
+	if chars(reason) > 1000 {
+		return nil, fail("The reason has up to 1000 characters.")
 	}
 	var source string
 	err := tx.QueryRow(ctx, `SELECT p.id::text FROM period_closures p WHERE p.source_event=$1 AND p.period_id=$2 AND p.reopened_at IS NULL`, d.Event, id).Scan(&source)

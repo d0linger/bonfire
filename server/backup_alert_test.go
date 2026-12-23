@@ -65,7 +65,7 @@ func TestBackupAlertDelivery(t *testing.T) {
 	}))
 	defer server.Close()
 	at := time.Date(2026, 3, 4, 5, 6, 0, 0, time.UTC)
-	title, message := backupAlertText("backup", "s3", at)
+	title, message := backupAlertText("backup", "s3", "failed", at)
 	if !strings.Contains(message, "S3") || !strings.Contains(message, "04.03.2026 um 05:06") {
 		t.Fatalf("message: %q", message)
 	}
@@ -83,9 +83,15 @@ func TestBackupAlertDelivery(t *testing.T) {
 		{"promote", "upload", "Eine Wiederherstellung"},
 		{"other", "x", "Ein Sicherungsauftrag"},
 	} {
-		if _, text := backupAlertText(c[0], c[1], at); !strings.Contains(text, c[2]) {
+		if _, text := backupAlertText(c[0], c[1], "failed", at); !strings.Contains(text, c[2]) {
 			t.Errorf("%s %s: %q", c[0], c[1], text)
 		}
+	}
+
+	// A job that did its main work is not reported as failed.
+	noted, text := backupAlertText("backup", "local", "warning", at)
+	if noted == title || strings.Contains(noted+text, "fehlgeschlagen") || !strings.Contains(text, "mit einem Hinweis") {
+		t.Errorf("warning: %q %q", noted, text)
 	}
 
 	ntfy := &backupAlert{url: server.URL + "/backup", format: "ntfy", token: "tk_n", client: server.Client()}

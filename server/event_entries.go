@@ -157,7 +157,7 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		return err
 	}
 	if frozen {
-		return problem{409, "This entry belongs to a closed period."}
+		return problem{409, inApprovedPeriod}
 	}
 	var blocker string
 	err = tx.QueryRow(ctx, `SELECT CASE
@@ -239,10 +239,10 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if err = read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason = strings.TrimSpace(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	moving := q.Action == "move"
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || !key.MatchString(q.Target) || q.Revision < 1 ||
-		len(q.Reason) < 3 || len(q.Reason) > 500 || (!moving && q.Action != "remove") ||
+		short(q.Reason, 3) || chars(q.Reason) > 500 || (!moving && q.Action != "remove") ||
 		(moving && (!idPattern.MatchString(q.Destination) || q.Destination == q.Event)) || (!moving && q.Destination != "") || !withValid(q) {
 		return nil, fail("Select the transaction and destination and enter a reason (3–500 characters).")
 	}

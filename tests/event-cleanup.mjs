@@ -226,6 +226,28 @@ try {
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: updated.Name });
   assert.ok(await dialog.evaluate((d) => d.matches(":modal")));
+  // A server that fails is no refusal of an entry: removing all stops there,
+  // and the dialog no longer lists what was removed before.
+  const asked = [], entries = "**/api/events/entries*";
+  await page.route(entries, async (route) => {
+    if (route.request().method() === "POST") {
+      asked.push(route.request().postDataJSON().Target);
+      return asked.length === 1 ? route.fulfill({ json: true }) : route.fulfill({ status: 503, body: "Synthetic outage." });
+    }
+    const response = await route.fetch();
+    return route.fulfill({ response, json: (await response.json()).filter((r) => r.ID !== asked[0]) });
+  });
+  await dialog.getByLabel("Reason for removing all entries").fill("Fiktive Bereinigung");
+  await dialog.getByRole("button", { name: "Remove all and delete" }).click();
+  await page.locator("dialog.confirm-step").getByRole("button", { name: "Remove all and delete" }).click();
+  await dialog.getByText("Synthetic outage.").waitFor();
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  assert.equal(asked.length, 2);
+  const listed = await dialog.locator("select[name=Target] option").evaluateAll((all) => all.map((o) => o.value));
+  assert.ok(listed.includes(asked[1]) && !listed.includes(asked[0]), "The dialog lists what was removed.");
+  await page.unroute(entries);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await trigger.click();
   for (const [target, destination, button] of [
     [extra.Target, "remove", "Remove entry"],
     [donation.Target, ledger.ID, "Move entry"],

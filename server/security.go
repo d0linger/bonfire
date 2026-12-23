@@ -444,7 +444,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if !keepsBooks(d.Role) {
 			return nil, problem{403, "Write access is required."}
 		}
-		return prior(ctx, tx, d.Event, q.Target)
+		return prior(ctx, tx, d.Event, d.Accounts, q.Target)
 	case "conflict-originals", "conflict-file":
 		return conflictOriginals(ctx, tx, d, q.Action, q.Target)
 	case "numbers":
@@ -496,7 +496,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
 			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a
 			LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event `+auditPrintJoins+`
-			WHERE a.event=$1 ORDER BY a.id DESC LIMIT 1000`, d.Event)
+			WHERE a.event=$1 AND ($2='Admin' OR NOT `+auditGrant+`) ORDER BY a.id DESC LIMIT 1000`, d.Event, d.Role)
 		if err != nil {
 			return nil, err
 		}
@@ -544,8 +544,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if !keepsBooks(d.Role) {
 			return nil, problem{403, "Write access is required to reopen a closing."}
 		}
-		q.Reason = strings.TrimSpace(q.Reason)
-		if !d.Closed || len(q.Reason) < 5 || len(q.Reason) > 1000 {
+		q.Reason = trimmed(q.Reason)
+		if !d.Closed || short(q.Reason, 5) || chars(q.Reason) > 1000 {
 			return nil, fail("Select a closed workspace and enter a reason for reopening it (5–1000 characters).")
 		}
 		var downstream bool
@@ -601,7 +601,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	case "reprint":
 		// A reprint is a receipt, not a decision. Free text would let any
 		// granted reader append to the sealed decision evidence.
-		if strings.TrimSpace(q.Reason) != "" {
+		if trimmed(q.Reason) != "" {
 			return nil, fail("Reprints are recorded without an explanation.")
 		}
 		var exists bool

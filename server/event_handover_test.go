@@ -368,3 +368,42 @@ func TestEventHandover(t *testing.T) {
 		t.Fatalf("the retry closed the event %s times", got)
 	}
 }
+
+// An event over the end of an approved period keeps the balance observed
+// there; its handover records what is left as a balance of its own.
+func TestHandoverAfterApprovedPeriod(t *testing.T) {
+	f := newTxFixture(t)
+	// Also where the period covers the event's last day, or only a balance
+	// observed after it, and the counts and the handover came later.
+	for _, c := range []struct{ year, next, since, ends, handed, want string }{
+		{"2711", "2712", "-01-01", "-02-02", "-02-02", "-02-02"},
+		{"2761", "2762", "-01-01", "-01-31", "-02-01", "-02-02"},
+		{"2763", "2764", "-01-01", "-01-31", "-02-03", "-02-03"},
+		{"2767", "2768", "-01-31", "-01-30", "-02-01", "-02-02"},
+	} {
+		t.Run(c.year, func(t *testing.T) { f.handoverAfterPeriod(t, c.year, c.next, c.since, c.ends, c.handed, c.want) })
+	}
+}
+
+func (f *transactionFixture) handoverAfterPeriod(t *testing.T, year, next, since, ends, handed, want string) {
+	from, _, ledger, _ := f.carryLedgers(year, next)
+	fair := f.atomic(f.app.events, "/api/events", event{Name: "Synthetic fair", Year: from.ID, Starts: year + "-01-30", Ends: year + ends}).(event).ID
+	count := func(phase, day string, cents int64) op {
+		return op{ID: uuid(), Target: countKey("count", "till", phase), Kind: "count", Data: data{Label: phase, Date: day, Amount: amount(cents), Wallet: "till", Phase: phase,
+			Fields: map[string]string{"countMode": "amount", "countScope": "wallet"}}}
+	}
+	observed, period := balanceEntry("actual", year+"-01-31", 0), balanceEntry("period", year+since, 0)
+	period.Data.To = year + "-01-31"
+	f.mustBook(fair, op{ID: uuid(), Target: "till", Kind: "wallet", Data: data{Label: "Synthetic till", Date: year + "-01-30"}}, balanceEntry("opening", max(year+"-01-30", year+since), 0), observed)
+	f.mustBook(ledger, balanceEntry("opening", year+since, 0), balanceEntry("actual", year+"-01-31", 0), period)
+	f.event = ledger
+	f.atomic(f.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+	f.mustBook(fair, count("Anfang", year+"-02-01", 0), count("Ende", year+"-02-02", 6000))
+	f.event = fair
+	seen, _ := strconv.ParseInt(f.value("SELECT coalesce(max(balance_order),0)::text FROM entries WHERE event=$1", fair), 10, 64)
+	f.atomic(f.app.handOverEvent, "/api/events/handover", eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 6000,
+		Label: "Handover synthetic fair", Date: year + handed, Observe: true, ActualTarget: observed.Target, ActualRevision: 1, ActualLabel: "Synthetic observed after", Seen: seen})
+	if got := f.value("SELECT string_agg(data->>'Date'||' '||revision,',' ORDER BY data->>'Date') FROM entries WHERE event=$1 AND kind='actual'", fair); got != year+"-01-31 1,"+year+want+" 1" {
+		t.Fatalf("observed balances after the handover: %s", got)
+	}
+}

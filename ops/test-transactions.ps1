@@ -1,3 +1,4 @@
+#Requires -Version 7.4
 param([string]$CoverProfile)
 # The test uses a separate PostgreSQL server with the normal migration and runtime grants.
 $ErrorActionPreference = 'Stop'
@@ -12,7 +13,9 @@ try {
   npm run build
   if ($LASTEXITCODE -ne 0) { throw 'The document renderer build failed.' }
   $env:POSTGRES_PASSWORD = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
-  $null = docker run -d --name $name -e POSTGRES_PASSWORD -e POSTGRES_DB=bonfire_tx_tests --publish 127.0.0.1::5432 --health-cmd 'pg_isready -h 127.0.0.1' --health-interval 1s --health-retries 30 postgres:18-alpine
+  # The database release that production runs, pinned in the Dockerfile.
+  $image = (Select-String -LiteralPath Dockerfile -Pattern '^FROM (postgres:\S+) AS database$').Matches[0].Groups[1].Value
+  $null = docker run -d --name $name -e POSTGRES_PASSWORD -e POSTGRES_DB=bonfire_tx_tests --publish 127.0.0.1::5432 --health-cmd 'pg_isready -h 127.0.0.1' --health-interval 1s --health-retries 30 $image
   $started = $true
   for ($attempt=0; $attempt -lt 45; $attempt++) {
     if ((docker inspect --format '{{.State.Health.Status}}' $name) -eq 'healthy') { break }

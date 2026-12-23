@@ -40,9 +40,11 @@ const open = async (viewport, phone, login, password, answer) => {
 
 try {
   for (const [width, height, phone] of [[1360, 900, false], [390, 844, true]]) {
-    // A failed local backup and a restore test two hours late; S3 is off.
+    // A failed local backup without a schedule and a restore test two hours
+    // late; S3 has lost its settings.
     const failing = {
-      local: { enabled: true, outcome: "failed" },
+      s3Configured: false,
+      local: { enabled: false, outcome: "failed" },
       s3: { enabled: false, outcome: "failed" },
       probe: { enabled: true, outcome: "ok", overdue: 2 * 3600 + 120 },
     };
@@ -59,6 +61,22 @@ try {
     await page.locator("article .admin-console").getByRole("heading", { name: "Backup", exact: true, level: 1 }).waitFor();
     assert.ok(await box.isHidden(), "The warning stays on the backup page.");
     assert.deepEqual(errors, []);
+    await context.close();
+
+    // A backup that was written but left something undone is told as well.
+    ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
+      body: { local: { enabled: true, outcome: "warning" }, probe: { enabled: true, outcome: "warning", overdue: 3 * 3600 } },
+    }));
+    await page.locator("#backup-check").waitFor();
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["Local volume · The last run ended with a note.", "Restore test · Overdue for 3 hours."]);
+    await context.close();
+
+    // So is a restore the worker has not completed, whatever ran since.
+    ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
+      body: { local: { enabled: true, outcome: "ok" }, restorePending: true, recent: [{ action: "test", outcome: "failed" }, { action: "promote", outcome: "warning" }] },
+    }));
+    await page.locator("#backup-check").waitFor();
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["A restore is still being completed."]);
     await context.close();
 
     // On time, and late by less than the alert's 15 minutes: no warning.
@@ -86,6 +104,89 @@ try {
   await page.locator('#backup-check[aria-busy="false"]').waitFor({ state: "attached" });
   assert.equal(reads.length, 1, "The status was not read exactly once: " + reads.join(", "));
   assert.equal(await page.locator("#backup-check li").getByText("The backup service does not answer.").count(), 0);
+  // The backup page asks about a running job again after an answer that failed.
+  let asked = 0;
+  const recovered = Promise.withResolvers();
+  await page.route("**/api/admin/backup?files=all", async (route) => {
+    const turn = ++asked;
+    if (turn === 2) return route.fulfill({ status: 503, body: "Synthetic outage." });
+    const response = await route.fetch(), state = await response.json();
+    await route.fulfill({ response, json: { ...state, active: turn === 1 } });
+    if (turn === 3) recovered.resolve();
+  });
+  await page.goto(origin + "/#Backup");
+  await page.getByText("Synthetic outage.").waitFor();
+  await Promise.race([recovered.promise, page.waitForTimeout(15000).then(() => Promise.reject(Error("The backup page stopped asking about the job.")))]);
+  await page.getByText("Synthetic outage.").waitFor({ state: "detached" });
+  // So it does after a refresh by hand that failed, also without a job. What a
+  // failed save says stays until the next step, whatever the reading does.
+  let down = true, asks = 0;
+  const files = "**/api/admin/backup?files=all", save = "**/api/admin/backup";
+  await page.route(files, (route) => (asks++, down ? route.fulfill({ status: 503, body: "Second outage." }) : route.continue()));
+  await page.route(save, (route) => route.fulfill({ status: 503, body: "Not saved." }));
+  const readAgain = async () => { const seen = asks; while (asks === seen) await page.waitForTimeout(100); await page.waitForTimeout(500); };
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await page.getByRole("button", { name: "Schedules and destinations", exact: true }).click();
+  await refresh.click();
+  await page.getByText("Second outage.").waitFor();
+  await page.getByRole("button", { name: "Save schedule", exact: true }).first().click();
+  await page.getByText("Not saved.").waitFor();
+  await readAgain();
+  await page.getByText("Not saved.").waitFor();
+  down = false;
+  await readAgain();
+  await page.getByText("Not saved.").waitFor();
+  down = true;
+  await refresh.click();
+  await page.getByText("Second outage.").waitFor();
+  down = false;
+  await page.getByText("Second outage.").waitFor({ state: "detached" });
+  // A restore that is not settled is asked about until its result stands there.
+  let settled = false;
+  const restoring = async (route) => {
+    const response = await route.fetch(), state = await response.json();
+    const restore = { job: "synthetic", action: "promote", target: "local", at: "2854-05-20T10:00:00Z", actor: "leitung" };
+    await route.fulfill({ response, json: { ...state, active: false, restorePending: !settled,
+      recent: [{ ...restore, ...(settled ? { outcome: "ok", message: "Restore complete. Sign in again." } : { outcome: "warning", message: "The restore could not be confirmed. The restored database may already be in use; the worker checks again." }) }] } });
+  };
+  await page.route(files, restoring);
+  await page.getByRole("button", { name: "Restore tests and history", exact: true }).click();
+  await refresh.click();
+  await page.getByText("The restore could not be confirmed.").waitFor();
+  settled = true;
+  await page.getByText("Restore complete. Sign in again.").waitFor();
+  await page.unroute(files, restoring);
+  // A reading that fails after a later one answered says nothing any more.
+  const held = Promise.withResolvers(), late = async (route) => { await page.unroute(files, late); await held.promise; await route.fulfill({ status: 503, body: "Late outage." }); };
+  await page.route(files, late);
+  await refresh.click();
+  const answered = readAgain();
+  await refresh.click();
+  await answered;
+  held.resolve();
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByText("Late outage.").count(), 0);
+  await page.unroute(files);
+  await page.unroute(save);
+  await page.unroute("**/api/admin/backup?files=all");
+  // System status names a job that ended with a note, also one without a schedule.
+  await page.route("**/api/admin/backup", async (route) => {
+    const response = await route.fetch(), state = await response.json();
+    const last = { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" };
+    await route.fulfill({ response, json: { ...state, s3Configured: false, local: { ...last, outcome: "ok" }, s3: last, probe: last, restorePending: true } });
+  });
+  await page.goto(origin + "/#Systemstatus");
+  await page.locator(".ops-warning").getByText("A backup job ended with a note.").waitFor();
+  await page.locator(".ops-warning").getByText("A restore is still being completed.").waitFor();
+  // So does the row of its target; S3 without its settings runs no more.
+  assert.match(await page.locator(".ops-admin").innerText(), /Local backup\s+Schedule off[^]*S3 backup\s+Schedule off[^]*Restore test\s+Done with a note/);
+  await page.unroute("**/api/admin/backup");
+  await page.route("**/api/admin/backup", (route) => route.fulfill({ json: { s3Configured: false, s3: { enabled: false, outcome: "failed", overdue: 3 * 86400, lastSuccess: "2854-05-17T10:00:00Z" },
+    local: { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" } } }));
+  await page.locator(".ops-admin").getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.waitForFunction(() => /Local backup\s+Done with a note[^]*S3 backup\s+Overdue/.test(document.querySelector(".ops-admin").innerText));
+  assert.match(await page.locator(".ops-warning").first().innerText(), /^A backup job ended with a note\./);
+  await page.unroute("**/api/admin/backup");
   assert.deepEqual(errors, []);
   await context.close();
 

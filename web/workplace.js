@@ -60,6 +60,8 @@ import {
   openBills,
   documentedBookings,
   journalMatches,
+  differingBalances,
+  standingBalances,
 } from "./domain.js";
 
 const shapes = {
@@ -860,13 +862,14 @@ export function walletTable(rows, actions = "") {
   );
 }
 // One opening balance per account (or one in total) makes the book balance usable.
+// A later one repeats the book balance of its day; one that differs is a second.
 // An event without one starts at zero: its change money is counted in the
 // wallets and is never revenue.
 export function openingState(e, rows, whole = true) {
-  const opening = rows.filter((r) => r.Kind === "opening");
+  const opening = standingBalances(rows, e.Accounts).filter((r) => r.Kind === "opening");
   const duplicate =
     new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
-      .size < opening.length;
+      .size < opening.length || differingBalances(rows, e.Accounts).some((r) => r.Kind === "opening");
   const zero = whole && !e.General && !opening.length;
   return {
     opening,

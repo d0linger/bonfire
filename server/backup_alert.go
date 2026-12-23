@@ -73,8 +73,9 @@ func backupAlertFrom(get func(string) string) (*backupAlert, error) {
 	}, nil
 }
 
-// backupAlertText words a failed job for the operator; the brigade reads German.
-func backupAlertText(action, target string, at time.Time) (string, string) {
+// backupAlertText words a job that failed or ended with a warning for the
+// operator; the brigade reads German.
+func backupAlertText(action, target, outcome string, at time.Time) (string, string) {
 	what := map[string]string{
 		"backup local": "Die Sicherung auf den lokalen Speicher",
 		"backup s3":    "Die Kopie in den S3-Speicher",
@@ -93,8 +94,11 @@ func backupAlertText(action, target string, at time.Time) (string, string) {
 	if !ok {
 		subject = "Ein Sicherungsauftrag"
 	}
-	return "BONFIRE: Sicherung fehlgeschlagen",
-		subject + " ist am " + at.UTC().Format("02.01.2006 um 15:04") + " UTC fehlgeschlagen. Details unter Verwaltung › Systemstatus."
+	title, ended := "BONFIRE: Sicherung fehlgeschlagen", "fehlgeschlagen"
+	if outcome == "warning" {
+		title, ended = "BONFIRE: Hinweis zur Sicherung", "mit einem Hinweis zu Ende gegangen"
+	}
+	return title, subject + " ist am " + at.UTC().Format("02.01.2006 um 15:04") + " UTC " + ended + ". Details unter Verwaltung › Backup."
 }
 
 // alertInterrupted reports the jobs a stopped worker left running, which
@@ -116,7 +120,7 @@ func (b *backupWorker) alertInterrupted(keys []string) {
 		if attempt := b.state.Last[key].LastAttempt; attempt != nil {
 			at = *attempt
 		}
-		title, message := backupAlertText(action, target, at)
+		title, message := backupAlertText(action, target, "failed", at)
 		alert := b.alert
 		sends.Go(func() {
 			if err := alert.send(title, message); err != nil {
