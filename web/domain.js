@@ -680,11 +680,6 @@ export function backupState(answer, target) {
   if ((Number(health?.overdue) || 0) > 15 * 60) return "overdue";
   return runs && health?.outcome === "warning" ? "warning" : "";
 }
-// A restore has no target above to keep its outcome.
-export function restoreNoted(answer) {
-  const last = answer?.recent?.[0];
-  return last?.outcome === "warning" && ["promote", "restore"].includes(last.action);
-}
 export async function countID(kind, wallet, phase) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",

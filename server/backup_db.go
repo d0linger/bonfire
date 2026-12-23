@@ -408,6 +408,9 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 type swapJournal struct {
 	Original, Staged uint32
 	FallbackDB, User string
+	// Job is the restore this swap belongs to, whose line in the history says
+	// how it ended (recordRestore). Journals of earlier releases have none.
+	Job backupResult `json:"Job,omitzero"`
 	// Effective are the schedule receipts that recovery journals once the
 	// staged database is live (adoptEffectiveSchedules); an aborted swap
 	// drops them.
@@ -485,40 +488,65 @@ func receiptActor(ctx context.Context, dest *pgx.Conn, actor string) (string, er
 	return actor, nil
 }
 
+// recoverSwap settles what an earlier restore left open and reports how that
+// restore ended, which its own job could not.
 func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
-	_, err := b.settleSwap(ctx, c)
+	ended, _, err := b.settleSwap(ctx, c)
+	if err == nil && ended.Job != "" {
+		b.report(ended)
+	}
 	return err
 }
 
-// settleSwap finishes or drops the journaled switch and says whether the
-// restored database is the live one.
-func (b *backupWorker) settleSwap(ctx context.Context, c *pgx.Conn) (live bool, err error) {
+// settleSwap finishes or drops the journaled switch. It says whether the
+// restored database is the live one and returns the result of its restore.
+func (b *backupWorker) settleSwap(ctx context.Context, c *pgx.Conn) (ended backupResult, live bool, err error) {
+	var j swapJournal
+	if j, live, err = b.finishSwap(ctx, c); err != nil || j.FallbackDB == "" {
+		return j.Job, live, err
+	}
+	// The history names the result before the journal goes, so a stop between
+	// the two loses neither.
+	if ended, err = b.recordRestore(j.Job, live); err == nil {
+		err = os.Remove(filepath.Join(b.storageRoot(), ".swap.json"))
+	}
+	switch {
+	case err != nil && live:
+		err = errors.Join(errRestoredPending, err)
+	case err != nil:
+		err = errors.Join(errNotSwitched, err)
+	}
+	return ended, live, err
+}
+
+// finishSwap opens the database that is live after a journaled switch and,
+// where that is the restored one, completes its records. Without a journal the
+// one it returns is empty.
+func (b *backupWorker) finishSwap(ctx context.Context, c *pgx.Conn) (j swapJournal, live bool, err error) {
 	// Startup and replacement connections must serialize journal recovery with live jobs.
 	var locked bool
 	if err := c.QueryRow(ctx, "SELECT pg_try_advisory_lock(751036)").Scan(&locked); err != nil {
-		return false, err
+		return j, false, err
 	}
 	if !locked {
-		return false, errors.New("another backup job holds the recovery lock")
+		return j, false, errors.New("another backup job holds the recovery lock")
 	}
-	path := filepath.Join(b.storageRoot(), ".swap.json")
-	data, err := os.ReadFile(path) // #nosec G304 -- fixed backupHome/.swap.json, never a request path.
+	data, err := os.ReadFile(filepath.Join(b.storageRoot(), ".swap.json")) // #nosec G304 -- fixed backupHome/.swap.json, never a request path.
 	if os.IsNotExist(err) {
-		return false, nil
+		return j, false, nil
 	}
 	if err != nil {
-		return false, err
+		return j, false, err
 	}
-	var j swapJournal
 	if err = json.Unmarshal(data, &j); err != nil {
-		return false, err
+		return j, false, err
 	}
 	var oid uint32
 	if err = c.QueryRow(ctx, "SELECT oid FROM pg_database WHERE datname=$1", b.db.Database).Scan(&oid); err != nil {
-		return false, err
+		return j, false, err
 	}
 	if oid != j.Original && oid != j.Staged {
-		return false, errors.New("Could not verify the database identity after restore.")
+		return j, false, errors.New("Could not verify the database identity after restore.")
 	}
 	if oid == j.Original {
 		defer func() {
@@ -528,41 +556,35 @@ func (b *backupWorker) settleSwap(ctx context.Context, c *pgx.Conn) (live bool, 
 		}()
 	}
 	if _, err = c.Exec(ctx, "ALTER DATABASE "+dbIdent(b.db.Database)+" ALLOW_CONNECTIONS true"); err != nil {
-		return false, err
+		return j, false, err
 	}
 	if oid == j.Staged {
 		// The staged database is live: journal its effective schedules first,
 		// so neither a failed receipt below nor a stop loses them.
 		if err := b.adoptEffectiveSchedules(j.Effective); err != nil {
-			return true, errors.Join(errRestoredPending, err)
+			return j, true, errors.Join(errRestoredPending, err)
 		}
 		dest, err := b.connect(ctx, b.db.Database)
 		if err != nil {
-			return true, errors.Join(errRestoreUnconfirmed, err)
+			return j, true, errors.Join(errRestoreUnconfirmed, err)
 		}
 		defer dest.Close(ctx)
 		// The restored database may predate migration 041 or 038.
 		actor, err := receiptActor(ctx, dest, j.User)
 		if err != nil {
-			return true, errors.Join(errRestoredPending, err)
+			return j, true, errors.Join(errRestoredPending, err)
 		}
 		if _, err = dest.Exec(ctx, "INSERT INTO audit(username,action,subject) SELECT $1,'Wiederherstellung übernommen',$2 WHERE NOT EXISTS(SELECT FROM audit WHERE action='Wiederherstellung übernommen' AND subject=$2)", actor, j.FallbackDB); err != nil {
-			return true, errors.Join(errRestoredPending, err)
+			return j, true, errors.Join(errRestoredPending, err)
 		}
 	}
-	if oid == j.Staged {
-		if err := os.Remove(path); err != nil {
-			return true, errors.Join(errRestoredPending, err)
-		}
-		return true, nil
-	}
-	return false, os.Remove(path)
+	return j, oid == j.Staged, nil
 }
 
 // promote makes the staged database the live one. An archive of another
-// installation is admitted only for an operator's restore from the host
-// (anyInstallation): the browser path stays bound to this installation.
-func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user string, m backupManifest, anyInstallation bool) (result error) {
+// installation is admitted only for an operator's restore from the host: the
+// browser's job "promote" stays bound to this installation.
+func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage string, job backupResult, m backupManifest) (result error) {
 	// An earlier promotion's journal may hold the only copy of its receipts:
 	// finish it first, and refuse this promotion while that fails. Only an
 	// existing journal is reported as an earlier restore; any other failure
@@ -586,7 +608,7 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 	if err != nil {
 		return err
 	}
-	if m.Installation == "" || (!anyInstallation && m.Installation != lineage) {
+	if m.Installation == "" || (job.Action != "restore" && m.Installation != lineage) {
 		return errors.New("This backup belongs to another installation or uses a legacy format. Restore is blocked.")
 	}
 	dest, err := b.connect(ctx, stage)
@@ -594,7 +616,7 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 		return err
 	}
 	err = pgx.BeginFunc(ctx, dest, func(tx pgx.Tx) error {
-		if err := setAuditActor(ctx, tx, user); err != nil {
+		if err := setAuditActor(ctx, tx, job.Actor); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM sessions; DELETE FROM password_changes; DELETE FROM login_challenges; DELETE FROM mfa_enrollments; DELETE FROM passkey_challenges; UPDATE devices SET secret=sha256(uuid_send(gen_random_uuid())) WHERE NOT online_actor")
@@ -605,11 +627,11 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 		return err
 	}
 	prev := "bf_rollback_" + strings.ReplaceAll(uuid(), "-", "")
-	j := swapJournal{User: user, FallbackDB: prev}
+	j := swapJournal{User: job.Actor, FallbackDB: prev, Job: job}
 	// The command handler refuses schedule changes while promoting, so these
 	// are the schedules in effect after the cutover.
 	b.mu.Lock()
-	j.Effective = b.effectiveReceipts(user)
+	j.Effective = b.effectiveReceipts(job.Actor)
 	b.mu.Unlock()
 	err = c.QueryRow(ctx, "SELECT a.oid,b.oid FROM pg_database a,pg_database b WHERE a.datname=$1 AND b.datname=$2", live, stage).Scan(&j.Original, &j.Staged)
 	if err != nil {
@@ -633,7 +655,7 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 			defer fresh.Close(clean)
 			control = fresh
 		}
-		live, err := b.settleSwap(clean, control)
+		_, live, err := b.settleSwap(clean, control)
 		result = switchResult(result, live, committing, err)
 	}()
 	if _, err = c.Exec(ctx, "ALTER DATABASE "+dbIdent(live)+" ALLOW_CONNECTIONS false"); err != nil {
@@ -649,7 +671,7 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 		return err
 	}
 	err = pgx.BeginFunc(ctx, staged, func(tx pgx.Tx) error {
-		if err := setAuditActor(ctx, tx, user); err != nil {
+		if err := setAuditActor(ctx, tx, job.Actor); err != nil {
 			return err
 		}
 		return retainIssuedNumbers(ctx, before, tx)

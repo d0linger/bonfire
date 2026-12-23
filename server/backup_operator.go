@@ -133,17 +133,17 @@ func waitForOperatorRestore(transport http.RoundTripper, job string, interval, l
 		// Waiting for the result needs the job history, not the archives.
 		answer, err := operatorRequest(transport, http.MethodGet, "/?files=none", nil)
 		var status struct {
-			Active bool           `json:"active"`
-			Recent []backupResult `json:"recent"`
+			Active  bool           `json:"active"`
+			Running string         `json:"running"`
+			Recent  []backupResult `json:"recent"`
 		}
 		if err == nil {
 			err = json.Unmarshal(answer, &status)
 		}
-		// The worker adds a job to Recent only when it has finished, so this
-		// restore's entry means it is done, even while another job (such as a
-		// scheduled backup) is already running.
+		// This restore's entry in Recent is its result once it runs no more,
+		// even while another job (such as a scheduled backup) is already running.
 		for _, result := range status.Recent {
-			if result.Job != job {
+			if result.Job != job || status.Running == job {
 				continue
 			}
 			if result.Action != "restore" || result.Outcome != "ok" {

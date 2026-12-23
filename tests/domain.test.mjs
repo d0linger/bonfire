@@ -627,7 +627,7 @@ test("payments from a wallet named as the account lower its cash, with or withou
 });
 
 test("the state of a backup target counts its last run with or without a schedule", async () => {
-  const { backupState, restoreNoted } = await import("../web/domain.js");
+  const { backupState } = await import("../web/domain.js");
   const state = (health, more = {}, target = "s3") => backupState({ [target]: health, ...more }, target);
   for (const enabled of [true, false]) {
     assert.deepEqual(["failed", "warning", "ok", undefined].map((outcome) => state({ enabled, outcome })), ["failed", "warning", "", ""]);
@@ -639,8 +639,6 @@ test("the state of a backup target counts its last run with or without a schedul
   assert.deepEqual([{ outcome: "failed" }, { outcome: "warning" }, { outcome: "failed", overdue: 7200 }].map((health) => state(health, removed)), ["", "", "overdue"]);
   assert.equal(state({ outcome: "failed" }, removed, "local"), "failed");
   assert.deepEqual([backupState(null, "local"), backupState({}, "local")], ["", ""]);
-  assert.deepEqual([["restore", "warning"], ["promote", "warning"], ["backup", "warning"], ["restore", "ok"]].map(([action, outcome]) => restoreNoted({ recent: [{ action, outcome }] })), [true, true, false, false]);
-  assert.equal(restoreNoted(null), false);
 });
 
 test("a time of day is Vienna's wherever the browser is set", () => {

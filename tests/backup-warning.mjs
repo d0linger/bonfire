@@ -71,12 +71,12 @@ try {
     assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["Local volume · The last run ended with a note.", "Restore test · Overdue for 3 hours."]);
     await context.close();
 
-    // So is a restore whose confirmation is still missing.
+    // So is a restore the worker has not completed, whatever ran since.
     ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
-      body: { local: { enabled: true, outcome: "ok" }, recent: [{ action: "promote", outcome: "warning" }, { action: "backup", outcome: "ok" }] },
+      body: { local: { enabled: true, outcome: "ok" }, restorePending: true, recent: [{ action: "test", outcome: "failed" }, { action: "promote", outcome: "warning" }] },
     }));
     await page.locator("#backup-check").waitFor();
-    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["A backup job ended with a note."]);
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["A restore is still being completed."]);
     await context.close();
 
     // On time, and late by less than the alert's 15 minutes: no warning.
@@ -158,10 +158,11 @@ try {
   await page.route("**/api/admin/backup", async (route) => {
     const response = await route.fetch(), state = await response.json();
     const last = { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" };
-    await route.fulfill({ response, json: { ...state, s3Configured: false, local: { ...last, outcome: "ok" }, s3: last, probe: last, recent: [{ job: "synthetic", action: "restore", outcome: "warning" }] } });
+    await route.fulfill({ response, json: { ...state, s3Configured: false, local: { ...last, outcome: "ok" }, s3: last, probe: last, restorePending: true } });
   });
   await page.goto(origin + "/#Systemstatus");
   await page.locator(".ops-warning").getByText("A backup job ended with a note.").waitFor();
+  await page.locator(".ops-warning").getByText("A restore is still being completed.").waitFor();
   // So does the row of its target; S3 without its settings runs no more.
   assert.match(await page.locator(".ops-admin").innerText(), /Local backup\s+Schedule off[^]*S3 backup\s+Schedule off[^]*Restore test\s+Done with a note/);
   await page.unroute("**/api/admin/backup");

@@ -74,8 +74,13 @@ func TestOperatorRestoreWaitsForItsOwnResult(t *testing.T) {
 		}, true, 2},
 		// A scheduled backup that starts right after the restore does not hide its result.
 		{"its result while another job runs", []map[string]any{
-			{"active": true, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+			{"active": true, "running": "LATER", "recent": []backupResult{result("ok", "Restore complete."), earlier}},
 		}, false, 1},
+		// What the history holds of this restore while it runs is not final.
+		{"its line before it has ended", []map[string]any{
+			{"active": true, "running": job, "recent": []backupResult{result("failed", "not switched"), earlier}},
+			{"active": false, "recent": []backupResult{result("ok", "Restore complete."), earlier}},
+		}, false, 2},
 		// A newer job pushes the result down the list without hiding it.
 		{"its result below a newer backup", []map[string]any{
 			{"active": false, "recent": []backupResult{

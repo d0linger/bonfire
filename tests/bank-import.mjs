@@ -244,10 +244,10 @@ try {
   await settled(page);
   await page.getByText("1 line matched to bookings entered.").waitFor();
   assert.deepEqual(await shown(page), ["2"]);
-  // So is one imported under it before the cashbook kept accounts.
+  // So is one imported under it for an account that was deleted since.
   const file = createHash("sha256").update(unreferenced).digest("hex");
   const imported = { ...op("expense", { Label: "Practice fee", Date: A + "-04-08", Amount: 800, Method: "Überweisung", Account: giro.Target, Reference: "source:" + file, Note: "Imported before",
-    Fields: { cell: "9", sheet: "Bank", bankMark: "ref:NOTPROVIDED" } }), Target: "import:" + file + ":9" };
+    Fields: { cell: "9", sheet: "Bank", bankMark: "ref:" + randomUUID() + ":NOTPROVIDED" } }), Target: "import:" + file + ":9" };
   await call("online?event=" + accountsLedger.ID, { Ops: [imported] });
   await page.reload();
   await page.locator("#preview").waitFor();

@@ -416,6 +416,8 @@
   "Write access, an open workspace and a reason are required to resolve this issue.": "Für die Klärung dieses Falls sind Schreibzugriff, ein offener Arbeitsbereich und eine Begründung erforderlich.",
   "An approved reporting profile is required.": "Ein freigegebenes Meldeprofil ist erforderlich.",
   "An authenticator is already configured.": "Ein Authenticator ist bereits eingerichtet.",
+  "A restore is still being completed.": "Eine Wiederherstellung wird noch abgeschlossen.",
+  "The restore did not take effect. The previous database is still in use.": "Die Wiederherstellung wurde nicht wirksam. Die bisherige Datenbank ist weiter in Betrieb.",
   "An earlier restore is still being completed. Try again shortly.": "Eine frühere Wiederherstellung wird noch abgeschlossen. In Kürze erneut versuchen.",
   "An incident is open for this device. Ask an administrator to confirm its return.": "Für dieses Gerät ist ein Vorfall offen. Einen Administrator bitten, die Rückgabe zu bestätigen.",
   "An issued original cannot be changed.": "Ein ausgestelltes Original kann nicht geändert werden.",

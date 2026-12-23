@@ -103,7 +103,6 @@ import {
   staysInPeriod,
   standingBalances,
   backupState,
-  restoreNoted,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -5634,11 +5633,7 @@ function defaultImportSheet(list) {
 const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
 const takenBookings = (account = "") => {
-  // A match keeps the account its line was read for; an imported booking may
-  // have been moved to another one since.
-  const accounts = rows().filter((r) => ["account", "wallet"].includes(r.Kind)).map((r) => r.ID);
-  const readFor = (r) => (r.Kind === "source-question" ? [r.Data.Fields?.bankAccount || ""] : accounts);
-  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark, readFor(r)));
+  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark));
   return new Set([
     ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
@@ -8377,7 +8372,7 @@ function backupFindings(answer) {
             ? "Overdue for " + hours + " hours."
             : "Overdue for " + Math.floor(hours / 24) + " days."),
     ];
-  }).concat(restoreNoted(answer) ? ["A backup job ended with a note."] : []);
+  }).concat(answer?.restorePending ? ["A restore is still being completed."] : []);
 }
 function paintBackup() {
   const box = document.querySelector("#backup-check");

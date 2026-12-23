@@ -100,7 +100,9 @@ type backupWorker struct {
 	mu             sync.Mutex
 	state          backupState
 	active         bool
-	promoting      bool
+	// running is the job that active stands for, until its result is final.
+	running   string
+	promoting bool
 	// ready is set once the start-up migration has succeeded; until then
 	// the app does not start (operator-backup ready). The health check reads
 	// it without mu, which a job holds while it writes to the database.
@@ -377,7 +379,9 @@ func (b *backupWorker) status(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := backupNow()
-	writeBackupJSON(w, map[string]any{"active": b.active, "ready": b.ready.Load(), "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String()})
+	// A restore whose journal outlives its job is not settled yet.
+	_, journal := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
+	writeBackupJSON(w, map[string]any{"restorePending": journal == nil && !b.promoting, "active": b.active, "running": b.running, "ready": b.ready.Load(), "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String()})
 }
 
 func (b *backupWorker) audit(actor, action, subject string) error {
@@ -523,8 +527,7 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	default:
 		return "", errors.New("Unknown job.")
 	}
-	// An unconfirmed restore is settled before another one starts. So its entry
-	// in the audit log, if it is still written, comes before the later one's start.
+	// An unconfirmed restore is settled before another one starts.
 	if q.Action == "promote" || q.Action == "restore" {
 		if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); err == nil {
 			return "", errEarlierRestorePending
@@ -561,6 +564,7 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	b.promoting = q.Action == "promote" || q.Action == "restore"
 	days := b.state.Schedules[q.Target].Days
 	job := rand.Text()
+	b.running = job
 	b.jobs.Go(func() { b.run(q, actor, key, job, days, prev) })
 	return job, nil
 }
@@ -615,10 +619,10 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 				if q.Action == "promote" && pr.Hash != fingerprint {
 					return errors.New("The file has changed since verification.")
 				}
-				if err = b.promote(ctx, ctl, db, actor, m, q.Action == "restore"); err != nil {
+				if err = b.promote(ctx, ctl, db, result, m); err != nil {
 					return err
 				}
-				result.Message = "Restore complete. Sign in again."
+				result.Message = restoreComplete
 				return nil
 			}
 			receipt = &backupReceipt{q.Target, q.Name, fingerprint, m, backupNow()}
@@ -657,10 +661,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	if (q.Action == "promote" || q.Action == "restore") && result.Outcome == "ok" {
 		b.state.Probe = nil
 	}
-	b.state.Recent = append([]backupResult{result}, b.state.Recent...)
-	if len(b.state.Recent) > 100 {
-		b.state.Recent = b.state.Recent[:100]
-	}
+	b.noteResult(result)
 	err = b.persist()
 	if err == nil && archived {
 		err = b.recordArchive(actor, archiveDigest)
@@ -670,7 +671,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 		if result.Outcome == "ok" || archived {
 			result.Outcome = "warning"
 			result.Message = "Job completed but its completion record could not be saved."
-			b.state.Recent[0] = result
+			b.noteResult(result)
 			if q.Action == "backup" || q.Action == "probe" {
 				h := b.state.Last[key]
 				h.Outcome, h.LastSuccess = result.Outcome, previousSuccess
@@ -681,9 +682,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 			}
 		}
 	}
-	if err = b.audit(actor, q.Action+" "+result.Outcome, q.Target); err != nil {
-		log.Print("Could not record backup audit event")
-	}
+	b.report(result)
 	if q.Action == "backup" && result.Outcome != "failed" && b.beat != nil {
 		beat := b.beat
 		b.jobs.Go(func() {
@@ -692,19 +691,64 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 			}
 		})
 	}
-	if result.Outcome != "ok" && b.alert != nil {
-		title, message := backupAlertText(q.Action, q.Target, result.Outcome, at)
-		// Counted with the jobs, so a shutdown waits for the message; the send
-		// is bounded by its client's timeout and not tied to the job's context.
-		alert := b.alert
-		b.jobs.Go(func() {
-			if err := alert.send(title, message); err != nil {
-				log.Printf("Backup alert not delivered: %v", err)
-			}
-		})
-	}
-	b.active = false
+	b.active, b.running = false, ""
 	b.promoting = false
+}
+
+const (
+	restoreComplete    = "Restore complete. Sign in again."
+	restoreNotSwitched = "The restore did not take effect. The previous database is still in use."
+)
+
+// noteResult writes a job's result into the history, in place of an earlier one
+// of the same job. Call under mu.
+func (b *backupWorker) noteResult(result backupResult) {
+	at := slices.IndexFunc(b.state.Recent, func(r backupResult) bool { return r.Job != "" && r.Job == result.Job })
+	if at >= 0 {
+		b.state.Recent[at] = result
+		return
+	}
+	b.state.Recent = append([]backupResult{result}, b.state.Recent...)
+	if len(b.state.Recent) > 100 {
+		b.state.Recent = b.state.Recent[:100]
+	}
+}
+
+// recordRestore writes into the history how a restore ended, once it is known
+// which database is the live one. It takes mu.
+func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult, error) {
+	if job.Job == "" {
+		return job, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	job.Outcome, job.Message = "failed", restoreNotSwitched
+	if live {
+		job.Outcome, job.Message = "ok", restoreComplete
+		b.state.Probe = nil
+	}
+	b.noteResult(job)
+	return job, b.persist()
+}
+
+// report tells the audit log how a job ended and, unless all went well, the
+// alert address where the operator set one.
+func (b *backupWorker) report(result backupResult) {
+	if err := b.audit(result.Actor, result.Action+" "+result.Outcome, result.Target); err != nil {
+		log.Print("Could not record backup audit event")
+	}
+	if result.Outcome == "ok" || b.alert == nil {
+		return
+	}
+	title, message := backupAlertText(result.Action, result.Target, result.Outcome, backupNow())
+	// Counted with the jobs, so a shutdown waits for the message; the send
+	// is bounded by its client's timeout and not tied to the job's context.
+	alert := b.alert
+	b.jobs.Go(func() {
+		if err := alert.send(title, message); err != nil {
+			log.Printf("Backup alert not delivered: %v", err)
+		}
+	})
 }
 
 // unfinishedJob words a job that ended with an error. It is a warning when the

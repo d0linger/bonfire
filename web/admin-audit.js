@@ -1,4 +1,4 @@
-import { backupState, restoreNoted } from "./domain.js";
+import { backupState } from "./domain.js";
 import { appNamed, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { download } from "./files.js";
@@ -426,15 +426,17 @@ export function mountStatus(host, { api }) {
         '<button type="button" class="secondary" data-admin-route="Audit-Log">Open audit log</button></div>';
       const states = ["local", "s3", "probe"].map((target) => backupState(backup, target));
       const failed = states.includes("failed");
-      const noted = states.includes("warning") || restoreNoted(backup);
+      const noted = states.includes("warning");
       const warning = failed
         ? '<div class="ops-warning"><strong>Backup or restore test failed.</strong> <button type="button" class="secondary" data-admin-route="Audit-Log" data-admin-search="Backup">View backup events</button></div>'
         : noted
           ? '<div class="ops-warning"><strong>A backup job ended with a note.</strong> <button type="button" class="secondary" data-admin-route="Backup">Open backups</button></div>'
           : "";
+      const pending = backup?.restorePending ? '<div class="ops-warning"><strong>A restore is still being completed.</strong></div>' : "";
       root.innerHTML =
         intro +
         warning +
+        pending +
         '<div class="ops-pair">' +
         panel(
           "Application",

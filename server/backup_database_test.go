@@ -329,7 +329,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		if _, err := frozen.Exec(ctx, "SET ROLE pg_monitor"); err != nil {
 			t.Fatal(err)
 		}
-		live, stuck := w.settleSwap(ctx, frozen)
+		_, live, stuck := w.settleSwap(ctx, frozen)
 		if _, err := frozen.Exec(ctx, "RESET ROLE"); err != nil {
 			t.Fatal(err)
 		}
@@ -345,7 +345,8 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 			t.Fatal("a live swap whose restore receipt failed lost its schedule receipts")
 		}
 		// The receipt-actor checks below need no schedule receipts; with them,
-		// a host that cannot confirm directory syncs keeps every journal.
+		// or with a job for the history, a host that cannot confirm directory
+		// syncs keeps every journal.
 		j.Effective = nil
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("failed audit lost its journal: %v", err)
@@ -431,6 +432,60 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		if len(w.state.PendingEffective) != 1 || unconfirmed == os.IsNotExist(statErr) {
 			t.Fatalf("a tick did not finish the pending journal: %d receipts, %v", len(w.state.PendingEffective), statErr)
 		}
+		// The history says how each restore ended: in the line of one that
+		// ended with a note, and also for one whose worker stopped before it
+		// could write a line.
+		if _, err = frozen.Exec(ctx, "SELECT pg_advisory_unlock_all()"); err != nil {
+			t.Fatal(err)
+		}
+		job := func(id, outcome string) backupResult {
+			return backupResult{Job: id, Action: "promote", Target: "local", At: backupNow(), Outcome: outcome, Actor: "Synthetic admin"}
+		}
+		for _, tc := range []struct {
+			label, outcome, message string
+			journal                 swapJournal
+		}{
+			{"switched", "ok", restoreComplete, swapJournal{Staged: oid}},
+			{"not switched", "failed", restoreNotSwitched, swapJournal{Original: oid, Staged: oid + 1}},
+		} {
+			for _, noted := range []bool{true, false} {
+				tested, later := &backupReceipt{Name: "synthetic"}, backupResult{Job: "LATER", Action: "test", Outcome: "failed"}
+				w.state.Recent, w.state.Probe = []backupResult{later}, tested
+				if noted {
+					w.state.Recent = append(w.state.Recent, job("NOTED", "warning"))
+				}
+				tc.journal.User, tc.journal.FallbackDB, tc.journal.Job = "Synthetic admin", "old_test", job("NOTED", "ok")
+				if _, err = dest.Exec(ctx, "DELETE FROM audit"); err != nil {
+					t.Fatal(err)
+				}
+				writeJournal(tc.journal)
+				w.retryPendingSwap()
+				at := 0
+				if noted {
+					at = 1
+				}
+				if len(w.state.Recent) != 2 || w.state.Recent[1-at] != later {
+					t.Fatalf("%s: the history became %+v", tc.label, w.state.Recent)
+				}
+				if got := w.state.Recent[at]; got.Job != "NOTED" || got.Outcome != tc.outcome || got.Message != tc.message {
+					t.Fatalf("%s: the restore ended as %+v", tc.label, got)
+				}
+				// The tested file was taken over, or it still is the one to take over.
+				if (w.state.Probe == nil) != (tc.outcome == "ok") {
+					t.Fatalf("%s: the test receipt is %v", tc.label, w.state.Probe)
+				}
+				if unconfirmed {
+					continue
+				}
+				var told int
+				if err = dest.QueryRow(ctx, "SELECT count(*) FROM audit WHERE action=$1", "Backup · promote "+tc.outcome).Scan(&told); err != nil || told != 1 {
+					t.Fatalf("%s: %d audit entries (%v)", tc.label, told, err)
+				}
+				if _, err = os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("%s: the journal is still there: %v", tc.label, err)
+				}
+			}
+		}
 	})
 
 	// An unresolved journal of an earlier promotion is never replaced.
@@ -440,7 +495,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		t.Fatal(err)
 	}
 	// It is refused as blocked, never reported as the requested restore being live.
-	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}, false); !errors.Is(err, errEarlierRestorePending) ||
+	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "promote", Actor: "test"}, backupManifest{}); !errors.Is(err, errEarlierRestorePending) ||
 		errors.Is(err, errRestoredPending) || safeBackupError(err) != errEarlierRestorePending.Error() {
 		t.Fatalf("a promotion over an unresolved journal was not refused as blocked: %v", err)
 	}
@@ -451,7 +506,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 	b := backupWorker{db: cfg}
 	for _, manifest := range []backupManifest{{}, {Installation: "unrelated installation"}} {
 		// A nonexistent candidate must never even be opened for a different installation.
-		err := b.promote(ctx, frozen, "unselected_restore_candidate", "test", manifest, false)
+		err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "promote", Actor: "test"}, manifest)
 		if err == nil || !strings.Contains(err.Error(), "installation") {
 			t.Fatalf("foreign or legacy backup reached promotion: %v", err)
 		}
@@ -459,10 +514,10 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 	// An operator's restore from the host admits another installation's
 	// archive, but never one without an installation in its manifest. The
 	// candidate does not exist, so the admitted call stops at the next step.
-	if err := b.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{}, true); err == nil || !strings.Contains(err.Error(), "installation") {
+	if err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "restore", Actor: "test"}, backupManifest{}); err == nil || !strings.Contains(err.Error(), "installation") {
 		t.Fatalf("a legacy backup reached an operator restore: %v", err)
 	}
-	if err := b.promote(ctx, frozen, "unselected_restore_candidate", "test", backupManifest{Installation: "unrelated installation"}, true); err == nil || strings.Contains(err.Error(), "installation") {
+	if err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "restore", Actor: "test"}, backupManifest{Installation: "unrelated installation"}); err == nil || strings.Contains(err.Error(), "installation") {
 		t.Fatalf("an operator restore refused another installation's archive: %v", err)
 	}
 }
