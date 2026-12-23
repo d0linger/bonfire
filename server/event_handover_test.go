@@ -67,7 +67,7 @@ func TestEventHandover(t *testing.T) {
 	q.Seen = seen(stand)
 	wrong := q
 	wrong.Request, wrong.Receipt = uuid(), "other-amount"
-	if _, err := f.request(t.Context(), a.handOverEvent, path, wrong); err == nil || !strings.Contains(err.Error(), "another amount than the takings") {
+	if _, err := f.request(t.Context(), a.handOverEvent, path, wrong); err == nil || !strings.Contains(err.Error(), "another amount than the cash") {
 		t.Fatalf("a receipt of another amount was refused with %v", err)
 	}
 	f.atomic(a.handOverEvent, path, q)
@@ -311,7 +311,7 @@ func TestEventHandover(t *testing.T) {
 	f.atomic(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: partner, Wallet: "till", Receipt: "duo-cash", Request: uuid(), SourceRevision: 2, Amount: 2000, Counted: 2000})
 	countAt(duo, "Ende", 2500, 1)
 	edited := eventHandover{Linked: linked(duo), Event: duo, Wallet: "till", Request: uuid(), Reason: "Recounted", Counted: 2500, Receipt: "duo-cash", SourceRevision: 2, Revision: 1}
-	if _, err := f.request(t.Context(), a.handOverEvent, path, edited); err == nil || !strings.Contains(err.Error(), "another amount than the takings") {
+	if _, err := f.request(t.Context(), a.handOverEvent, path, edited); err == nil || !strings.Contains(err.Error(), "another amount than the cash") {
 		t.Fatalf("a receipt changed since its handover was refused with %v", err)
 	}
 	countAt(duo, "Ende", 0, 2)
@@ -375,17 +375,23 @@ func TestHandoverAfterApprovedPeriod(t *testing.T) {
 	f := newTxFixture(t)
 	// Also where the period covers the event's last day, or only a balance
 	// observed after it, and the counts and the handover came later.
-	for _, c := range []struct{ year, next, since, ends, handed, want string }{
-		{"2711", "2712", "-01-01", "-02-02", "-02-02", "-02-02"},
-		{"2761", "2762", "-01-01", "-01-31", "-02-01", "-02-02"},
-		{"2763", "2764", "-01-01", "-01-31", "-02-03", "-02-03"},
-		{"2767", "2768", "-01-31", "-01-30", "-02-01", "-02-02"},
+	// What the till paid stays posted in the event, dated on the closing count.
+	for _, c := range []struct {
+		year, next, since, ends, handed, want string
+		paid                                  int64
+	}{
+		{"2711", "2712", "-01-01", "-02-02", "-02-02", "-02-02", 0},
+		{"2761", "2762", "-01-01", "-01-31", "-02-01", "-02-02", 1500},
+		{"2763", "2764", "-01-01", "-01-31", "-02-03", "-02-03", 0},
+		{"2767", "2768", "-01-31", "-01-30", "-02-01", "-02-02", 0},
 	} {
-		t.Run(c.year, func(t *testing.T) { f.handoverAfterPeriod(t, c.year, c.next, c.since, c.ends, c.handed, c.want) })
+		t.Run(c.year, func(t *testing.T) {
+			f.handoverAfterPeriod(t, c.year, c.next, c.since, c.ends, c.handed, c.want, c.paid)
+		})
 	}
 }
 
-func (f *transactionFixture) handoverAfterPeriod(t *testing.T, year, next, since, ends, handed, want string) {
+func (f *transactionFixture) handoverAfterPeriod(t *testing.T, year, next, since, ends, handed, want string, paid int64) {
 	from, _, ledger, _ := f.carryLedgers(year, next)
 	fair := f.atomic(f.app.events, "/api/events", event{Name: "Synthetic fair", Year: from.ID, Starts: year + "-01-30", Ends: year + ends}).(event).ID
 	count := func(phase, day string, cents int64) op {
@@ -398,12 +404,228 @@ func (f *transactionFixture) handoverAfterPeriod(t *testing.T, year, next, since
 	f.mustBook(ledger, balanceEntry("opening", year+since, 0), balanceEntry("actual", year+"-01-31", 0), period)
 	f.event = ledger
 	f.atomic(f.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
-	f.mustBook(fair, count("Anfang", year+"-02-01", 0), count("Ende", year+"-02-02", 6000))
+	f.mustBook(fair, count("Anfang", year+"-02-01", 0))
+	if paid > 0 {
+		expense := balanceEntry("expense", year+"-02-01", paid)
+		expense.Data.Method, expense.Data.Wallet, expense.Data.Account = "Bar", "till", "till"
+		f.mustBook(fair, expense)
+	}
+	f.mustBook(fair, count("Ende", year+"-02-02", 6000-paid))
 	f.event = fair
 	seen, _ := strconv.ParseInt(f.value("SELECT coalesce(max(balance_order),0)::text FROM entries WHERE event=$1", fair), 10, 64)
-	f.atomic(f.app.handOverEvent, "/api/events/handover", eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 6000,
+	f.atomic(f.app.handOverEvent, "/api/events/handover", eventHandover{Event: fair, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: 6000, Kept: paid,
 		Label: "Handover synthetic fair", Date: year + handed, Observe: true, ActualTarget: observed.Target, ActualRevision: 1, ActualLabel: "Synthetic observed after", Seen: seen})
 	if got := f.value("SELECT string_agg(data->>'Date'||' '||revision,',' ORDER BY data->>'Date') FROM entries WHERE event=$1 AND kind='actual'", fair); got != year+"-01-31 1,"+year+want+" 1" {
 		t.Fatalf("observed balances after the handover: %s", got)
+	}
+	kept := "none"
+	if paid > 0 {
+		kept = strconv.FormatInt(paid, 10) + " " + year + "-02-02"
+	}
+	if got := f.value("SELECT coalesce((SELECT (data->>'Amount')||' '||(data->>'Date') FROM entries WHERE event=$1 AND id='settlement:till'),'none')", fair); got != kept {
+		t.Fatalf("the event keeps %q, want %q", got, kept)
+	}
+	f.event = fair
+	f.atomic(f.app.syncEvent, "/api/online?event="+fair, request{Action: "Abschluss"})
+}
+
+// A till that paid for the event holds less than its takings. Only the cash
+// that is left goes to the cashbook; what was paid stays posted in the event,
+// covers its expenses there, and the event closes at zero.
+func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	const day, path = "2088-12-19", "/api/events/handover"
+	number := func(n int64) *int64 { return &n }
+	// Only the first handover is interrupted at every statement; the others run once.
+	run := func(fn endpoint, path string, body any) any {
+		t.Helper()
+		result, err := f.request(t.Context(), fn, path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	year := run(a.years, "/api/years", fiscalYear{Name: "Synthetic till year", Starts: "2088-10-01", Ends: "2089-09-30"}).(fiscalYear)
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	post := func(event string, ops ...op) {
+		t.Helper()
+		f.event = event
+		run(a.syncEvent, "/api/online?event="+event, request{Ops: ops})
+	}
+	entry := func(kind string, n int64, v data) op {
+		v.Label, v.Amount = "Synthetic "+kind, number(n)
+		if v.Date == "" {
+			v.Date = day
+		}
+		return op{ID: uuid(), Target: uuid(), Kind: kind, Data: v}
+	}
+	count := func(phase, wallet string, n int64) op {
+		scope := "wallet"
+		if wallet == "" {
+			scope = "all"
+		}
+		return op{ID: uuid(), Target: countKey("count", wallet, phase), Kind: "count", Data: data{Label: phase, Date: day, Amount: number(n), Wallet: wallet, Phase: phase,
+			Fields: map[string]string{"countMode": "amount", "countScope": scope}}}
+	}
+	till := op{Target: "till", Kind: "wallet", Data: data{Label: "Synthetic till", Date: day}}
+	paid := func(n int64) op { return entry("expense", n, data{Method: "Bar", Wallet: "till", Account: "till"}) }
+	started := 0
+	start := func(ops ...op) string {
+		t.Helper()
+		started++
+		id := run(a.events, "/api/events", event{Name: "Synthetic till " + strconv.Itoa(started), Year: year.ID, Starts: day, Ends: day}).(event).ID
+		till.ID = uuid()
+		post(id, append([]op{till}, ops...)...)
+		return id
+	}
+	cents := func(query string, args ...any) int64 {
+		t.Helper()
+		n, err := strconv.ParseInt(f.value(query, args...), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	linked := func(event string) int64 {
+		return cents("SELECT coalesce(sum(amount),0)::text FROM wallet_receipt_links WHERE event=$1", event)
+	}
+	posting := func(event, target string) string {
+		return f.value("SELECT coalesce((SELECT (data->>'Amount')||' '||(data->>'Label')||' '||(data->>'Reference')||coalesce(' '||nullif(data->>'Note',''),'') FROM entries WHERE event=$1 AND id=$2),'none')", event, target)
+	}
+	balance := func(event string) int64 {
+		return cents(`SELECT coalesce(sum(CASE WHEN kind='income' THEN 1 WHEN kind='expense' THEN -1 ELSE 0 END*(data->>'Amount')::bigint),0)::text FROM entries WHERE event=$1`, event)
+	}
+	receiptAmount := func(id string) int64 {
+		return cents("SELECT data->>'Amount' FROM entries WHERE event=$1 AND id=$2", ledger, id)
+	}
+	fresh := func(event string, counted, kept int64) eventHandover {
+		return eventHandover{Event: event, Wallet: "till", Request: uuid(), Reason: "Handed over to the cashbook", Counted: counted, Kept: kept, Linked: linked(event),
+			Label: "Handover synthetic till", Date: day}
+	}
+	// The next handover with a receipt a former one booked.
+	adjust := func(event, receipt string, counted, kept int64) eventHandover {
+		q := fresh(event, counted, kept)
+		q.Label, q.Date, q.Receipt = "", "", receipt
+		q.SourceRevision = cents("SELECT revision::text FROM entries WHERE event=$1 AND id=$2", ledger, receipt)
+		q.Revision = cents("SELECT coalesce(max(revision),0)::text FROM wallet_receipt_links WHERE event=$1 AND receipt=$2", event, receipt)
+		q.PostRevision = cents("SELECT coalesce(max(revision),0)::text FROM entries WHERE event=$1 AND id='settlement:till'", event)
+		return q
+	}
+	refused := func(q eventHandover, reason string) {
+		t.Helper()
+		f.event = q.Event
+		if _, err := f.request(t.Context(), a.handOverEvent, path, q); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("the handover was refused with %v, want %q", err, reason)
+		}
+	}
+	hand := func(q eventHandover) string {
+		t.Helper()
+		f.event = q.Event
+		return run(a.handOverEvent, path, q).(map[string]string)["Receipt"]
+	}
+
+	// 200.00 taken, 50.00 of it paid out by the till: 150.00 is there to hand over, and the event closes with it.
+	stand := start(count("Anfang", "till", 10000), paid(5000), count("Ende", "till", 25000))
+	refused(fresh(stand, 20000, 0), "The event changed")
+	both := fresh(stand, 20000, 5000)
+	both.Observe, both.ActualLabel, both.Close = true, "Observed balance after the handover", true
+	both.Seen = cents("SELECT max(balance_order)::text FROM entries WHERE event=$1", stand)
+	f.event = stand
+	receipt := f.atomic(a.handOverEvent, path, both).(map[string]string)["Receipt"]
+	if hand(both) != receipt {
+		t.Fatal("the retried handover booked another receipt")
+	}
+	if got := receiptAmount(receipt); got != 15000 || linked(stand) != 15000 {
+		t.Fatalf("handed over %d, allocated %d, want 15000", got, linked(stand))
+	}
+	if got := posting(stand, "settlement:till"); got != "5000 Bar settlement Synthetic till wallet-settlement" {
+		t.Fatalf("the event keeps %q", got)
+	}
+	if balance(stand) != 0 || f.value("SELECT closed::text FROM events WHERE id=$1", stand) != "true" {
+		t.Fatalf("the event did not close at zero: %d", balance(stand))
+	}
+	listed, err := f.request(t.Context(), a.events, "/api/events?overview=1&year="+year.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totals := "missing"
+	for _, e := range listed.([]listedEvent) {
+		if e.ID == stand && e.ReceiptsCents != nil && e.PaidCents != nil {
+			totals = strconv.FormatInt(*e.ReceiptsCents, 10) + " taken, " + strconv.FormatInt(*e.PaidCents, 10) + " paid"
+		}
+	}
+	if totals != "20000 taken, 5000 paid" {
+		t.Fatalf("the event list counts %s", totals)
+	}
+
+	// Takings posted in full before are corrected to what stays. An expense by
+	// bank transfer or without a wallet did not come out of the till.
+	posted := entry("income", 20000, data{Method: "Bar", Wallet: "till", Account: "till", Reference: "wallet-settlement"})
+	posted.Target = "settlement:till"
+	fair := start(count("Anfang", "till", 10000), paid(5000), count("Ende", "till", 25000), posted,
+		entry("expense", 900, data{Method: "Überweisung"}), entry("expense", 700, data{Method: "Bar"}))
+	first := fresh(fair, 20000, 5000)
+	first.PostRevision = 1
+	receipt = hand(first)
+	// The reason stays with the allocation; the posting says only that it was corrected.
+	if got := posting(fair, "settlement:till"); receiptAmount(receipt) != 15000 || !strings.HasPrefix(got, "5000 ") || !strings.HasSuffix(got, " "+allocationNote) {
+		t.Fatalf("handed over %d beside %q", receiptAmount(receipt), posting(fair, "settlement:till"))
+	}
+	// A later expense out of the till leaves less cash: receipt and posting follow.
+	post(fair, paid(1000))
+	hand(adjust(fair, receipt, 20000, 6000))
+	if receiptAmount(receipt) != 14000 || linked(fair) != 14000 || !strings.HasPrefix(posting(fair, "settlement:till"), "6000 ") {
+		t.Fatalf("after a later expense: %d, %d, %q", receiptAmount(receipt), linked(fair), posting(fair, "settlement:till"))
+	}
+	// Cash booked into the till covers payments out of it first.
+	post(fair, entry("income", 2500, data{Method: "Bar", Wallet: "till", Account: "till"}))
+	hand(adjust(fair, receipt, 20000, 3500))
+	if receiptAmount(receipt) != 16500 || !strings.HasPrefix(posting(fair, "settlement:till"), "3500 ") {
+		t.Fatalf("after booked income: %d, %q", receiptAmount(receipt), posting(fair, "settlement:till"))
+	}
+	// A till that paid out all it took holds nothing to hand over: the handover is released.
+	post(fair, paid(30000))
+	hand(adjust(fair, receipt, 20000, 20000))
+	if linked(fair) != 0 || receiptAmount(receipt) != 16500 || !strings.HasPrefix(posting(fair, "settlement:till"), "20000 ") {
+		t.Fatalf("after the release: %d allocated, receipt %d, %q", linked(fair), receiptAmount(receipt), posting(fair, "settlement:till"))
+	}
+	nothing := fresh(fair, 20000, 20000)
+	nothing.PostRevision = cents("SELECT revision::text FROM entries WHERE event=$1 AND id='settlement:till'", fair)
+	refused(nothing, "Nothing is left to hand over")
+
+	// A receipt typed into the cashbook states the cash that was there; another allocated receipt counts towards it.
+	market := start(count("Anfang", "till", 0), paid(2000), count("Ende", "till", 10000))
+	share := entry("income", 3000, data{Method: "Bar"})
+	gross := entry("income", 9000, data{Method: "Bar"})
+	typed := entry("income", 7000, data{Method: "Bar"})
+	post(ledger, share, gross, typed)
+	f.event = market
+	run(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: market, Wallet: "till", Receipt: share.Target, Request: uuid(), SourceRevision: 1, Amount: 3000, Counted: 12000})
+	refused(adjust(market, gross.Target, 12000, 2000), "another amount than the cash")
+	hand(adjust(market, typed.Target, 12000, 2000))
+	if linked(market) != 10000 || !strings.HasPrefix(posting(market, "settlement:till"), "2000 ") || receiptAmount(typed.Target) != 7000 {
+		t.Fatalf("with another receipt: %d allocated, %q", linked(market), posting(market, "settlement:till"))
+	}
+
+	// All wallets counted together: a cash expense without a wallet came out of them.
+	fete := start(count("Anfang", "", 10000), entry("expense", 4000, data{Method: "Bar"}), count("Ende", "", 26000))
+	pooled := fresh(fete, 20000, 4000)
+	pooled.Wallet = ""
+	receipt = hand(pooled)
+	if got := posting(fete, pooledSettlement); receiptAmount(receipt) != 16000 || got != "4000 Cash settlement for all wallets wallet-settlement-total" || balance(fete) != 0 {
+		t.Fatalf("all wallets together: %d handed over, %q kept, balance %d", receiptAmount(receipt), got, balance(fete))
+	}
+
+	// An expense entered by mistake is corrected to nothing after the handover, and the handover follows it.
+	mistaken := paid(2000)
+	stall := start(count("Anfang", "till", 0), mistaken, count("Ende", "till", 10000))
+	receipt = hand(fresh(stall, 12000, 2000))
+	mistaken.ID, mistaken.Base = uuid(), 1
+	mistaken.Data.Amount, mistaken.Data.Note = number(0), "Entered by mistake"
+	post(stall, mistaken)
+	hand(adjust(stall, receipt, 10000, 0))
+	if receiptAmount(receipt) != 10000 || linked(stall) != 10000 || !strings.HasPrefix(posting(stall, "settlement:till"), "0 ") || balance(stall) != 0 {
+		t.Fatalf("after the corrected expense: %d, %q, balance %d", receiptAmount(receipt), posting(stall, "settlement:till"), balance(stall))
 	}
 }

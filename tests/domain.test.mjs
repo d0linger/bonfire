@@ -19,6 +19,7 @@ import {
   renewedSponsors,
   yearFigures,
   eur,
+  paidFromTakings,
 } from "../web/domain.js";
 import { overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
@@ -236,8 +237,27 @@ test("R03–R06 shared cash settlement vectors", async () => {
     const entries = [r("count",c.opening,"Anfang"), ...movements, r("count",c.closing,"Ende")];
     if (c.returned) entries.push(r("return",c.returned));
     assert.equal(counted(entries,"Nord"),c.unbooked,c.name);
+    for (const wallet of ["Nord", ""])
+      assert.equal(paidFromTakings([{ ID: "Nord", Kind: "wallet", Data: {} }, ...entries], wallet, c.unbooked), c.paid, c.name);
     assert.equal(summary([...entries,r("income",c.unbooked)]).receipts,c.net,c.name);
   }
+});
+
+test("a till's payments are found by wallet, by account and without either, and its own settlement offsets none", () => {
+  const paid = (Kind, Amount, more) => ({ ID: Kind + Amount, Kind, Data: { Amount, ...more } });
+  const rows = [
+    { ID: "a", Kind: "wallet", Data: {} }, { ID: "b", Kind: "wallet", Data: {} },
+    paid("expense", 100, { Method: "Bar", Wallet: "a", Account: "a" }),
+    paid("fee", 20, { Account: "a" }),
+    paid("expense", 3, { Method: "Bar" }),
+    paid("expense", 4000, { Method: "Überweisung" }),
+    paid("supply", 500, { Wallet: "a" }),
+    { ID: "settlement:a", Kind: "income", Data: { Amount: 120, Method: "Bar", Wallet: "a", Account: "a" } },
+  ];
+  assert.equal(paidFromTakings(rows, "a", 1000), 120);
+  assert.equal(paidFromTakings(rows, "a", 70), 70);
+  assert.equal(paidFromTakings(rows, "b", 1000), 0);
+  assert.equal(paidFromTakings(rows, "", 1000), 123);
 });
 
 test("same-day top-ups outside the count window are excluded at both scopes", () => {

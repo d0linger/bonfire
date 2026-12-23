@@ -1,4 +1,4 @@
-import { counted, pooledRevenue, eur, poolCount } from "./domain.js";
+import { counted, paidFromTakings, pooledRevenue, eur, poolCount } from "./domain.js";
 export function cashSettlement(rows, wallet) {
   const target = wallet ? "settlement:" + wallet : "settlement-total";
   const posted = rows.find(r => r.ID === target);
@@ -10,7 +10,11 @@ export function cashSettlement(rows, wallet) {
   const opening = phase("Anfang")?.Amount ?? (!wallet && countedCash != null
     ? counts.filter(r => r.Data.Phase === "Anfang").reduce((n,r) => n+r.Data.Amount,0) : null);
   const closing = phase("Ende");
-  return {target, posted, countedCash, linked, posting, opening, closing,
+  // What the till paid for the event stays there; the rest is the cash to hand over.
+  // Until the count is known, its takings may cover all of it.
+  const kept = paidFromTakings(rows, wallet, countedCash ?? Infinity);
+  return {target, posted, countedCash, linked, posting, opening, closing, kept,
+    due: countedCash==null ? null : countedCash-kept,
     remaining: countedCash==null ? null : countedCash-linked-posting};
 }
 export function allocationFields() {
@@ -76,17 +80,17 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
   display(initial);
 }
 
-// The counts whose takings are not, or no longer exactly, in the general
-// cashbook, or are there and still posted in the event too: all wallets together where they were counted together, else each
-// counted wallet.
+// The counts whose cash is not, or no longer exactly, in the general cashbook,
+// or whose posting in the event is not what stays there: all wallets together
+// where they were counted together, else each counted wallet.
 export function handoverTargets(rows) {
   const pooled = poolCount(rows, "Anfang") || poolCount(rows, "Ende");
   const wallets = pooled ? [""] : rows.filter(r => r.Kind === "wallet").map(r => r.ID);
   return wallets.filter(id => {
     const a = cashSettlement(rows, id);
-    // A posting left beside a full allocation still has to go.
-    // A recount to nothing releases what was handed over.
-    return a.countedCash != null && (a.countedCash > 0 ? a.countedCash !== a.linked || a.posting !== 0 : a.countedCash === 0 && a.linked > 0);
+    // A posting of more than what stays in the event still has to go.
+    // With nothing left to hand over, what was handed over is released.
+    return a.due != null && (a.due > 0 ? a.due !== a.linked || a.posting !== a.kept : a.due === 0 && a.linked > 0);
   });
 }
 // The handover dialog: a new receipt in the cashbook, or one entered there

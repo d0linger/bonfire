@@ -3845,14 +3845,14 @@ function handoverChange(receipt, amount) {
   const taken = receipt.Assigned > 0 && receipt.Handed != null;
   if (taken && amount > 0 && receipt.Handed === receipt.Total && receipt.Total - receipt.Available > 0)
     return "This receipt also counts for another event. Choose a receipt of this event alone.";
-  return taken && (amount === 0 || receipt.Handed === receipt.Total) ? "" : "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one.";
+  return taken && (amount === 0 || receipt.Handed === receipt.Total) ? "" : "This receipt states another amount than the cash to hand over. Choose the receipt of this handover, or book a new one.";
 }
 async function openHandover(b) {
   canWrite();
   const wallet = b.dataset.handover === "settlement-total" ? "" : b.dataset.handover;
   // From the closing page the event closes in the same step, or nothing is recorded.
   const closing = !!b.dataset.thenClose;
-  const ready = (state) => !(state.countedCash == null || state.countedCash < 0 || state.countedCash === 0 && !state.linked);
+  const ready = (state) => state.due > 0 || state.due === 0 && state.linked > 0;
   if (!ready(cashSettlement(rows(), wallet))) throw Error("Review the counts first.");
   const eventID = s.event.ID;
   const fetchReceipts = (search, page = 0) => api("events/wallet-links?" + new URLSearchParams({ event: eventID, wallet, search, page }));
@@ -3872,15 +3872,20 @@ async function openHandover(b) {
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
   const actuals = standingBalances(rows(), s.event.Accounts).filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
-  // What the event holds once the takings are in the cashbook; below zero the till also paid
-  // bookings of the event, which stay there, so no balance is suggested.
-  const left = s.event.Accounts || actuals.length > 1 || book == null ? null : book - state.posting;
+  // What the event holds once the cash is in the cashbook; below zero no balance is suggested.
+  const left = s.event.Accounts || actuals.length > 1 || book == null ? null : book - state.posting + state.kept;
   const observed = left != null && left >= 0 ? left : null;
+  // The other wallets' takings cover what they paid, also those of a wallet still to be counted.
+  // What is then still below zero no till covers, such as a payment by bank transfer.
+  const others = wallet ? rows().filter((r) => r.Kind === "wallet" && r.ID !== wallet).map((r) => cashSettlement(rows(), r.ID)) : [];
+  const uncovered = left != null && others.reduce((n, other) => n - other.posting + other.kept, left) < 0;
   const walletLabel = rows().find((r) => r.ID === wallet)?.Data.Label;
   openEditor(b, "Hand over to the cashbook", "<p>" + named(s.event) + " · " + (walletLabel ? own(walletLabel) : "All wallets") + "</p>" +
-    "<p>Counted takings " + eur(state.countedCash) + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
-    "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>" +
-    (left != null && left < 0 ? "<p>The till also paid bookings of the event. Move them to the cashbook, or record what the event holds afterwards on the closing page.</p>" : "") +
+    "<p>Counted takings " + eur(state.countedCash) + (state.kept ? " · Paid from the till " + eur(state.kept) : "") + " · Already in the cashbook " + eur(state.linked) + " · Posted here " + eur(state.posting) + "</p>" +
+    (state.kept
+      ? "<p>The cash that is left goes into the general cashbook as one cash receipt and counts there once. What the till paid stays in the event together with its expenses.</p>"
+      : "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>") +
+    (uncovered ? "<p>After the handover the event still has payments its tills do not cover. Choose the wallet that paid them, or move them to the cashbook; otherwise the event cannot be closed.</p>" : "") +
     form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? closingNoteField() : ""),
       closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
@@ -3896,10 +3901,10 @@ async function openHandover(b) {
     f.querySelector("[data-handover-existing]").hidden = !existing();
     f.elements.receipt.required = existing();
     if (f.elements.date) f.elements.date.required = !existing();
-    const amount = state.countedCash - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
+    const amount = state.due - state.linked + (existing() ? receipt?.Assigned || 0 : 0);
     f.elements.reason.required = !!(amount >= 0 && existing() && receipt && receipt.Total !== amount && handoverChange(receipt, amount) === "");
     f.querySelector("[data-handover-reason]").textContent = f.elements.reason.required ? "Reason for correction" : "Note (optional)";
-    f.querySelector("[data-handover-amount]").textContent = amount < 0 ? "Other receipts allocated to this count exceed the counted takings. Reduce them first."
+    f.querySelector("[data-handover-amount]").textContent = amount < 0 ? "Other receipts allocated to this count exceed the cash to hand over. Reduce them first."
       : !existing() && amount === 0 ? "Nothing is left to hand over. Review the wallet settlement again." : !existing() ? "Handed over " + eur(amount) : !receipt ? "" : handoverChange(receipt, amount) ||
       (amount === 0 ? receipt.Total - receipt.Available > 0
         ? "Nothing is handed over any more. The receipt stays unchanged in the cashbook, where it also counts for another event."
@@ -3919,13 +3924,13 @@ async function handOver(f, vals) {
   canWrite();
   if (f.dataset.event !== s.event.ID) throw Error("Reopen the event.");
   const wallet = f.dataset.wallet, state = cashSettlement(rows(), wallet);
-  if (state.countedCash !== f.settlement.countedCash || state.linked !== f.settlement.linked || state.posting !== f.settlement.posting) throw Error("The count changed. Review settlement again.");
+  if (state.countedCash !== f.settlement.countedCash || state.linked !== f.settlement.linked || state.posting !== f.settlement.posting || state.kept !== f.settlement.kept) throw Error("The count changed. Review settlement again.");
   const existing = !f.elements.source || vals.source === "existing";
   const receipt = existing ? f.receipts.find((r) => r.ID === vals.receipt) : null;
   if (existing && !receipt) throw Error("Select the actual cashbook receipt.");
   if (f.elements.reason?.required && !vals.reason.trim()) throw Error("Enter a reason.");
   const observe = !!f.elements.observe?.checked;
-  const body = { Event: s.event.ID, Wallet: wallet, Request: f.request, Counted: state.countedCash, Linked: f.settlement.linked, PostRevision: state.posted?.Revision || 0,
+  const body = { Event: s.event.ID, Wallet: wallet, Request: f.request, Counted: state.countedCash, Linked: f.settlement.linked, Kept: state.kept, PostRevision: state.posted?.Revision || 0,
     Reason: vals.reason.trim() || translatedIn(interfaceLanguage(), "Handed over to the cashbook"),
     ...(receipt ? { Receipt: receipt.ID, SourceRevision: receipt.SourceRevision, Revision: receipt.Revision }
       : { Label: "Handover " + s.event.Name, Date: vals.date, Revision: 0 }),

@@ -16,6 +16,8 @@ import (
 // eventHandover hands an event's counted takings over to the general cashbook
 // of its fiscal year: the cash goes into the cashbook as one receipt, which
 // counts once, in the event's result, through its allocation to the count.
+// What the till paid for the event is no longer there to hand over: that share
+// of the takings stays posted in the event, beside the payments it covered.
 // Receipt names a receipt already in the cashbook, such as one entered by hand;
 // without it a new receipt is booked from Label, Date and Account. Observe
 // records the event's observed balance after the handover in the same step, a
@@ -25,7 +27,10 @@ type eventHandover struct {
 	Counted, PostRevision          int64
 	// Linked is what the other receipts allocated to the count came to as the
 	// dialog showed it; the amount handed over follows from it.
-	Linked                    int64
+	Linked int64
+	// Kept is the share of the takings the till paid out for the event, as the
+	// dialog showed it.
+	Kept                      int64 `json:",omitempty"`
 	Receipt                   string
 	SourceRevision, Revision  int64
 	Label, Date, Account      string
@@ -63,7 +68,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		return nil, fail("Check the handover: the receipt, its date and a reason are needed.")
 	}
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
-		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 || q.Linked < 0 ||
+		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 || q.Linked < 0 || q.Kept < 0 ||
 		short(q.Reason, 3) || chars(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || chars(q.Label) > 200 || !date(q.Date))) ||
 		(q.Observe && (q.Actual < 0 || q.ActualRevision < 0 || (q.ActualTarget != "" && !key.MatchString(q.ActualTarget)) ||
 			(q.ActualTarget == "" && (q.ActualLabel == "" || chars(q.ActualLabel) > 200)))) {
@@ -147,16 +152,20 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if linkedReceipts(entries, q.Wallet) != q.Linked {
 		return nil, problem{409, "The count changed. Review settlement again."}
 	}
+	// So do the payments out of the till.
+	if paidFromTakings(entries, q.Wallet, q.Counted) != q.Kept {
+		return nil, problem{409, "The event changed. Review the handover again."}
+	}
 	var mine, revision int64
 	if q.Receipt != "" {
 		if err = tx.QueryRow(ctx, "SELECT coalesce(max(amount),0) FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND event=$3 AND wallet=$4", source, receipt, q.Event, q.Wallet).Scan(&mine); err != nil {
 			return nil, err
 		}
 	}
-	// A recount to nothing releases a handover made before; a new one needs takings.
-	needed := q.Counted - (linkedReceipts(entries, q.Wallet) - mine)
+	// With nothing left to hand over, a handover made before is released; a new one needs cash.
+	needed := q.Counted - q.Kept - (linkedReceipts(entries, q.Wallet) - mine)
 	if needed < 0 {
-		return nil, problem{409, "Other receipts allocated to this count exceed the counted takings. Reduce them first."}
+		return nil, problem{409, "Other receipts allocated to this count exceed the cash to hand over. Reduce them first."}
 	}
 	if needed == 0 && mine == 0 {
 		return nil, problem{409, "Nothing is left to hand over. Review the wallet settlement again."}
@@ -187,8 +196,8 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 			lower = &current
 		}
 	}
-	// An unchanged allocation is recorded again, so the count is checked, a
-	// posting left beside it is corrected and a retry finds the request.
+	// An unchanged allocation is recorded again, so the count is checked, the
+	// event's own posting is set to what stays there and a retry finds the request.
 	link := walletReceiptChange{Event: q.Event, Wallet: q.Wallet, Receipt: receipt, Request: q.Request, Reason: q.Reason,
 		Revision: q.Revision, SourceRevision: revision, PostRevision: q.PostRevision, Amount: needed, Counted: q.Counted, CorrectPosted: true, handover: true}
 	if d, err = linkWalletReceipt(ctx, tx, r, d, ledger, source, link, digest); err != nil {
@@ -303,7 +312,7 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	}
 	// A release leaves the receipt as it is; a correction needs it as handed over.
 	if mine == 0 || handed < 0 || needed > 0 && handed != *current.Data.Amount {
-		return current, problem{409, "This receipt states another amount than the takings. Choose the receipt of these takings, or book a new one."}
+		return current, problem{409, "This receipt states another amount than the cash to hand over. Choose the receipt of this handover, or book a new one."}
 	}
 	var shared bool
 	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND amount>0 AND NOT (event=$3 AND wallet=$4))", source, q.Receipt, q.Event, q.Wallet).Scan(&shared); err != nil {

@@ -450,6 +450,20 @@ function cashAdjustment({ Kind, Data: v }, includes, pooled = false) {
     return -v.Amount;
   return 0;
 }
+/**
+ * The share of a count's takings the event's own bookings used up: the cash its
+ * wallet paid out, less the cash booked into it. It stays in the event; a
+ * handover finds only the cash that is left. The server's paidFromTakings
+ * says why every payment counts, and decides the same.
+ * @param {any[]} rows @param {string} wallet empty for all wallets together @param {number} takings
+ */
+export function paidFromTakings(rows, wallet, takings) {
+  const wallets = new Set(rows.filter((r) => r.Kind === "wallet" && (!wallet || r.ID === wallet)).map((r) => r.ID));
+  const paid = rows
+    .filter((r) => !["supply", "skim", "transfer", "cashback", "payout"].includes(r.Kind) && r.ID !== "settlement-total" && !r.ID?.startsWith("settlement:"))
+    .reduce((n, r) => n + cashAdjustment(r, (id) => wallets.has(id), !wallet), 0);
+  return Math.max(0, Math.min(paid, takings));
+}
 /** Whether a booking counts in the cash takings of any of the wallets, also one between two of them. @param {any} row @param {string[]} wallets */
 export const movesCash = (row, wallets) => wallets.some((wallet) => cashAdjustment(row, (id) => id === wallet, true) !== 0);
 function withinCount(movement, closing) {

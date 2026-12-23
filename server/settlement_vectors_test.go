@@ -8,8 +8,8 @@ import (
 
 func TestSettlementVectors(t *testing.T) {
 	var cases []struct {
-		Name                                                                                                       string
-		Opening, Closing, Supply, Skim, Expense, Returned, Donation, Refund, Deposit, DepositReturn, Unbooked, Net int64
+		Name                                                                                                             string
+		Opening, Closing, Supply, Skim, Expense, Returned, Donation, Refund, Deposit, DepositReturn, Paid, Unbooked, Net int64
 	}
 	raw, err := os.ReadFile("../tests/settlement-vectors.json")
 	if err != nil {
@@ -35,6 +35,13 @@ func TestSettlementVectors(t *testing.T) {
 					got, ok = pooledRevenue(list)
 				} else {
 					got, ok = walletRevenue(list, "w")
+				}
+				scope := "w"
+				if pooled {
+					scope = ""
+				}
+				if paid := paidFromTakings(list, scope, got); paid != tc.Paid {
+					t.Fatalf("pooled=%v: the till paid %d, want %d", pooled, paid, tc.Paid)
 				}
 				if !ok || got != tc.Unbooked || got+tc.Donation-tc.Refund != tc.Net {
 					t.Fatalf("pooled=%v: unbooked %d, confirmed %v", pooled, got, ok)
