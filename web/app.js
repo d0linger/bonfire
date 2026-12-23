@@ -7663,9 +7663,14 @@ async function openEventCleanup(trigger, workspace, message = "") {
             });
             progress = true;
           } catch (err) {
-            // Only an entry the server refused waits for the next round.
-            if (!(err.status < 500) || err.signedOut) throw err;
+            if (err.signedOut) throw err;
             refused = err.message;
+            // Only an entry the server refused waits for the next round. A
+            // server that fails ends the removal, and what is left is shown.
+            if (!(err.status < 500)) {
+              progress = false;
+              break;
+            }
           }
         }
       }

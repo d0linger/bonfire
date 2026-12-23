@@ -84,8 +84,9 @@ export async function mountBackup(host, { api }) {
       b.disabled = count > 0;
   }
   host.classList.add("bk");
-  function message(value) {
+  function message(value, unread = false) {
     notice = value;
+    outage = unread ? value : "";
     const text = host.querySelector("[role=status]");
     if (text) text.textContent = value;
   }
@@ -281,18 +282,18 @@ export async function mountBackup(host, { api }) {
   host.addEventListener("input", (e) => {
     if (e.target.closest('[data-bk-form="schedule"]')) scheduleDirty = true;
   });
+  // Reading by itself leaves what a failed save or start said where it is.
+  const reread = (poll = false) => refresh(poll).catch((e) => (!poll || ["", "Job accepted.", outage].includes(notice)) && message(e.message, true));
   async function refresh(poll = false) {
     clearTimeout(timer);
-    const revision = ++refreshRevision;
-    const again = (wait) => (timer = setTimeout(() => host.isConnected && refresh(true).catch((e) => message((outage = e.message))), wait));
+    const revision = ++refreshRevision, again = (wait) => (timer = setTimeout(() => host.isConnected && reread(true), wait));
     const latest = await api("admin/backup?files=all").catch((error) => {
-      // A running job is asked about again until the server answers.
-      if (poll && revision === refreshRevision && !(error.status < 500)) again(5000);
+      if (state && revision === refreshRevision && !(error.status < 500)) again(5000); // until the server answers
       throw error;
     });
     if (!host.isConnected || revision !== refreshRevision) return;
     // The server answers again: its last failed answer is no longer news.
-    if (outage && notice === outage) message((outage = ""));
+    if (outage && notice === outage) message("");
     const editing = poll && (dialog?.open || scheduleDirty);
     if (!editing) {
       state = latest;
@@ -371,7 +372,7 @@ export async function mountBackup(host, { api }) {
     await api("admin/backup", body);
     dialog?.close();
     notice = "Job accepted.";
-    await refresh();
+    await reread();
   }
   host.onclick = async (e) => {
     const b = e.target.closest("button");
@@ -394,8 +395,7 @@ export async function mountBackup(host, { api }) {
           return;
         case "refresh":
           notice = "";
-          await refresh();
-          return;
+          return void (await reread());
         case "restore":
           restoreDialog();
           return;
@@ -448,7 +448,7 @@ export async function mountBackup(host, { api }) {
           });
           scheduleDirty = false;
           notice = "Schedule saved.";
-          await refresh();
+          await reread();
           break;
         case "backup":
           await post({ action: "backup", target: v.target });

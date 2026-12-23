@@ -118,6 +118,31 @@ try {
   await page.getByText("Synthetic outage.").waitFor();
   await Promise.race([recovered.promise, page.waitForTimeout(15000).then(() => Promise.reject(Error("The backup page stopped asking about the job.")))]);
   await page.getByText("Synthetic outage.").waitFor({ state: "detached" });
+  // So it does after a refresh by hand that failed, also without a job. What a
+  // failed save says stays until the next step, whatever the reading does.
+  let down = true, asks = 0;
+  const files = "**/api/admin/backup?files=all", save = "**/api/admin/backup";
+  await page.route(files, (route) => (asks++, down ? route.fulfill({ status: 503, body: "Second outage." }) : route.continue()));
+  await page.route(save, (route) => route.fulfill({ status: 503, body: "Not saved." }));
+  const readAgain = async () => { const seen = asks; while (asks === seen) await page.waitForTimeout(100); await page.waitForTimeout(500); };
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await page.getByRole("button", { name: "Schedules and destinations", exact: true }).click();
+  await refresh.click();
+  await page.getByText("Second outage.").waitFor();
+  await page.getByRole("button", { name: "Save schedule", exact: true }).first().click();
+  await page.getByText("Not saved.").waitFor();
+  await readAgain();
+  await page.getByText("Not saved.").waitFor();
+  down = false;
+  await readAgain();
+  await page.getByText("Not saved.").waitFor();
+  down = true;
+  await refresh.click();
+  await page.getByText("Second outage.").waitFor();
+  down = false;
+  await page.getByText("Second outage.").waitFor({ state: "detached" });
+  await page.unroute(files);
+  await page.unroute(save);
   await page.unroute("**/api/admin/backup?files=all");
   // System status names a job that ended with a note, also one without a schedule.
   await page.route("**/api/admin/backup", async (route) => {

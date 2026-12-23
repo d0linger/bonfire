@@ -333,11 +333,12 @@ func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHando
 // observeAfterHandover records what is left in the event once its cash went to
 // the cashbook: its observed balance, corrected or new. One in an approved
 // period stays with it, and what followed gets a balance of its own: on the
-// event's last day or, where the period covers that as well, on the day of the
-// last count or of the receipt, whichever is later.
+// event's last day or, where the period covers that as well or its balance is
+// of that day or later, on the day of the last count or of the receipt,
+// whichever is later.
 func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover, source, receipt string) error {
 	target, base := q.ActualTarget, q.ActualRevision
-	v := data{Label: q.ActualLabel, Note: q.Reason}
+	v, stays := data{Label: q.ActualLabel, Note: q.Reason}, ""
 	if target == "" {
 		// An event keeps one observed balance; one recorded since the dialog opened is corrected, not doubled.
 		var held bool
@@ -364,7 +365,7 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 		v.Note = q.Reason
 		v.BalanceOrder, v.PostingOrder = 0, 0
 		if approved {
-			target, base = "", 0
+			target, base, stays = "", 0, v.Date
 		}
 	}
 	if target == "" {
@@ -378,7 +379,7 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 		if err != nil {
 			return err
 		}
-		if approved {
+		if approved || stays >= v.Date {
 			v.Date = after
 		}
 	}
