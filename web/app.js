@@ -9862,17 +9862,17 @@ async function submit(f) {
     );
     for (const [account, amount] of Object.entries(prior.Actuals)) {
       // The period may hold this balance under another ID: entered by hand, or
-      // carried when its closing still named another account, or none.
-      const own = await countID("opening", period.ID, account);
+      // carried when its closing still named another account, or none. An
+      // opening that stands for another account of this closing stays with it.
+      const own = await countID("opening", period.ID, account), taken = rows().find((r) => r.ID === own);
       const there = rows().filter((r) => r.Kind === "opening" && r.Data.Date === period.Data.Date);
-      const old = rows().find((r) => r.ID === own) ||
-        there.find((r) => !s.event.Accounts || (r.Data.Account || "") === account) ||
+      const here = (r) => !s.event.Accounts || (r?.Data.Account || "") === account;
+      const old = (taken && here(taken) && taken) || there.find(here) ||
         there.find((r) => r.Data.Fields?.previous && !Object.hasOwn(prior.Actuals, r.Data.Account || ""));
-      const target = old?.ID || own;
+      const target = old?.ID || (taken ? crypto.randomUUID() : own);
       if (
-        old &&
+        old && here(old) &&
         old.Data.Fields?.previous === prior.ID &&
-        (!s.event.Accounts || (old.Data.Account || "") === account) &&
         old.Data.Amount === amount
       )
         continue;
@@ -11691,12 +11691,12 @@ document.addEventListener("click", (e) => {
         canWrite();
         const drafts = draftPrices(),
           ready = drafts.filter((r) => !priceIssue(r.Data));
-        if (!ready.length) throw Error("Confirm the unit and product range before approval.");
+        if (!ready.length) throw Error(priceIssue(drafts[0]?.Data || {}));
         openReasonEditor(
           b,
           "Approve draft prices",
           ready.length + " of " + drafts.length + " draft prices have unit and product range and are approved together." +
-            (ready.length < drafts.length ? " · The others stay drafts until their unit and range are set." : ""),
+            (ready.length < drafts.length ? " · The others stay drafts until their unit, range and conflicting sources are settled." : ""),
           async (reason) => {
             // Each price is approved as with Edit: the same record, one version each.
             // A retry after a failure approves the rest at their current version.

@@ -1,5 +1,10 @@
 package main
 
+import (
+	"cmp"
+	"slices"
+)
+
 // A period closing needs an opening and an observed balance of its own, so a
 // year or an event closed in parts holds several for the same account. The
 // first opening balance and the last observed one stand for the whole span.
@@ -61,8 +66,8 @@ func balanceAccount(v data, accounts bool) string {
 	return "Gesamt"
 }
 
-// standingBalances sets the balances recorded within the span apart from the
-// records that make up the book balance.
+// standingBalances sets the balances recorded within the span, the earliest
+// first, apart from the records that make up the book balance.
 func standingBalances(entries []row, accounts bool) (standing, within []row) {
 	span := balanceSpan{}
 	for _, r := range entries {
@@ -77,6 +82,7 @@ func standingBalances(entries []row, accounts bool) (standing, within []row) {
 			standing = append(standing, r)
 		}
 	}
+	slices.SortStableFunc(within, func(a, b row) int { return cmp.Compare(a.Data.Date, b.Data.Date) })
 	return standing, within
 }
 

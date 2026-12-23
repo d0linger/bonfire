@@ -554,7 +554,7 @@ export function differingBalances(rows, accounts) {
     if (standing.has(r)) return false;
     let book = 0;
     for (const { Kind, Data: v } of standing) {
-      if (v.Amount == null || !(v.Date < r.Data.Date || (r.Kind === "actual" && v.Date === r.Data.Date))) continue;
+      if (v.Amount == null || !((v.Date || "") < r.Data.Date || (r.Kind === "actual" && v.Date === r.Data.Date))) continue;
       const account = key(r.Data.Account);
       if (raising.includes(Kind) && key(v.Account) === account) book += v.Amount;
       if ((lowering.includes(Kind) || (accounts && moving.includes(Kind))) && key(v.Account) === account) book -= v.Amount;

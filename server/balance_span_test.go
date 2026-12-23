@@ -53,7 +53,14 @@ func TestBalancesOfAnEarlierPeriod(t *testing.T) {
 				t.Errorf("%s (account mode %t): %v", name, accounts, err)
 			}
 		}
+		// Of several the earliest is named, whatever order they are kept in.
 		rows := book()
+		rows[2].Data.Amount = amount(2400)
+		rows[3], rows[4] = rows[4], rows[3]
+		if err := checkBalance(rows, accounts, false); err == nil || !strings.HasSuffix(err.Error(), "Synthetic actual · 2026-01-31") {
+			t.Errorf("of several differing balances (account mode %t): %v", accounts, err)
+		}
+		rows = book()
 		rows[6].Data.Amount = amount(52500)
 		if checkBalance(rows, accounts, false) == nil {
 			t.Errorf("a difference at the end of the year was accepted (account mode %t)", accounts)
@@ -109,15 +116,15 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 	approve("2701-02-01", "2701-06-30")
 	// The rest of the year has no period of its own.
 	f.mustBook(ledger, balanceEntry("income", "2701-11-01", 700), balanceEntry("actual", from.Ends, 51700))
-	// The year's accounts show a balance within it that differs from the book.
-	total := func() (opening, actual, book int64) {
+	// The year's accounts name a balance within it that differs from the book.
+	total := func(change string) (opening, actual, book int64, differing string) {
 		t.Helper()
 		tx, err := f.owner.Begin(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(t.Context())
-		if _, err = tx.Exec(t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}','52600') WHERE event=$1 AND id=$2", ledger, carried.Target); err != nil {
+		if _, err = tx.Exec(t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}',$3::jsonb) WHERE event=$1 AND id=$2", ledger, carried.Target, change); err != nil {
 			t.Fatal(err)
 		}
 		found, err := yearAccountBalances(t.Context(), tx, from.ID)
@@ -126,14 +133,16 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 		}
 		for _, b := range found {
 			if b.ID == ledger {
-				return *b.Opening, *b.Actual, b.Soll
+				return *b.Opening, *b.Actual, b.Soll, b.Differing
 			}
 		}
 		t.Fatal("the cashbook is missing")
 		return
 	}
-	if opening, actual, book := total(); opening != 102600 || actual != 51700 || book != 104300 {
-		t.Fatalf("a differing balance within the year: opening %d, observed %d, book %d", opening, actual, book)
+	for change, want := range map[string]string{"52500": "", "52600": carried.Data.Label + " · 2701-02-01", "0": carried.Data.Label + " · 2701-02-01"} {
+		if opening, actual, book, differing := total(change); opening != 50000 || actual != 51700 || book != 51700 || differing != want {
+			t.Fatalf("with %s carried within the year: opening %d, observed %d, book %d, differing %q", change, opening, actual, book, differing)
+		}
 	}
 	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"}); err != nil {
 		t.Fatal("the year does not close after its periods:", err)

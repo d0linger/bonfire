@@ -9,6 +9,7 @@ import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { chooseFiscalYear, openPage } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { countID } from "../web/domain.js";
 
 const url = disposableURL();
 const call = await onlineClient();
@@ -280,14 +281,15 @@ try {
   };
   assert.deepEqual(await carriedInto(rest), parts);
   // The account that holds all of a total takes it over as well: the amount
-  // alone does not make the opening its own.
+  // alone does not make the opening its own. The account the form named it for
+  // at first gets one of its own.
   const [all, ...empty] = Object.keys(parts).sort(), last = op("period", "Übungsende", { Date: on("21"), To: on("25") });
   const collected = Object.fromEntries([[all, 4000], ...empty.map((id) => [id, 0])]);
   await book2(last, ...empty.filter((id) => parts[id]).map((id) => op("transfer", "Übungsumbuchung", { Date: on("12"), Amount: parts[id], Account: id, To: all })));
   await book2(...Object.entries(collected).map(([id, Amount]) => op("actual", "Übungsbestand", { Date: on("20"), Account: id, Amount })));
   const kept = await call("manage", { Action: "period-close", Target: rest.Target }, 200, at(cash));
   await call("manage", { Action: "accounts", Accounts: false }, 200, at(cash));
-  await book2(op("opening", "Übungsübertrag", { Date: on("21"), Amount: 4000, Fields: { previous: kept } }));
+  await book2({ ...op("opening", "Übungsübertrag", { Date: on("21"), Amount: 4000, Fields: { previous: kept } }), Target: await countID("opening", last.Target, empty[0]) });
   await call("manage", { Action: "accounts", Accounts: true }, 200, at(cash));
   assert.deepEqual(await carriedInto(last), collected);
 

@@ -2189,6 +2189,10 @@ td > .hint {
   display: block;
   white-space: nowrap;
 }
+th[scope="row"] > .hint {
+  display: block;
+  font-weight: normal;
+}
 th > label > input[type="checkbox"] {
   flex: none;
 }

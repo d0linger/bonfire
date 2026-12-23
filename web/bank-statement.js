@@ -40,7 +40,7 @@ export function camtDocument(text) {
 }
 
 /**
- * @typedef {{ n: number, date: string, cents: number, text: string, reference: string, party: string, iban: string, bankRef: string }} StatementLine
+ * @typedef {{ n: number, date: string, cents: number, text: string, reference: string, party: string, iban: string, bankRef: string, written?: string }} StatementLine
  * @typedef {{ ID: string, Kind: string, Data: { Date?: string, Amount?: number, Label?: string, Reference?: string, Method?: string, Account?: string, To?: string, Fields?: Record<string, string> } }} Booking
  * @typedef {{ date: number, amount: number, text?: number, reference?: number, party?: number, iban?: number, credit?: number, debit?: number, currency?: number }} Mapping
  */
@@ -96,6 +96,17 @@ export function statementDate(raw) {
   if (Number.isNaN(moment.getTime())) throw Error("Unreadable date: " + raw);
   return today(moment);
 }
+
+/**
+ * A line's booking date and, where a moment falls on another day in Vienna, the
+ * day the bank wrote. The line's mark keeps the written day, so that a line
+ * recorded before moments counted on the Vienna day is still recognised.
+ * @param {string} raw @returns {{ date: string, written?: string }}
+ */
+const bookedOn = (raw) => {
+  const date = statementDate(raw), written = String(raw).trim().slice(0, 10);
+  return /^\d{4}-/.test(written) && written !== date ? { date, written } : { date };
+};
 
 /**
  * The rows of a CSV export. The separator is whichever of ; , or tab the
@@ -158,7 +169,7 @@ export function csvLines(rows, map) {
         map.amount >= 0 ? statementCents(cell(r, map.amount)) : credit || debit ? side(credit) - side(debit) : statementCents("");
       return {
         n: i + 1,
-        date: statementDate(cell(r, map.date)),
+        ...bookedOn(cell(r, map.date)),
         cents,
         text: cell(r, map.text),
         reference: cell(r, map.reference),
@@ -199,8 +210,6 @@ export function camtLines(doc) {
     }),
   );
   if (accounts.size > 1) throw Error("The file holds statements of several accounts. Export one account per file.");
-  // Banks write this word where they have no reference.
-  const given = (/** @type {string} */ ref) => ref.replace(/^NOTPROVIDED$/i, "");
   const entries = all(doc, "Ntry");
   if (entries.length > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
   return entries
@@ -221,13 +230,14 @@ export function camtLines(doc) {
       const party = all(e, counter[0])[0];
       return {
         n: i + 1,
-        date: statementDate(one(e, "BookgDt", "Dt") || one(e, "BookgDt", "DtTm") || one(e, "ValDt", "Dt")),
+        ...bookedOn(one(e, "BookgDt", "Dt") || one(e, "BookgDt", "DtTm") || one(e, "ValDt", "Dt")),
         cents: credit ? Math.abs(cents) : -Math.abs(cents),
         text: [...all(e, "Ustrd").map((u) => (u.textContent || "").trim()), one(e, "AddtlNtryInf")].filter(Boolean).join(" ").slice(0, 300),
-        reference: one(e, "CdtrRefInf", "Ref") || given(one(e, "EndToEndId")),
+        reference: one(e, "CdtrRefInf", "Ref") || one(e, "EndToEndId").replace(/^NOTPROVIDED$/, ""),
         party: party ? one(party, "Nm") : "",
         iban: one(all(e, counter[1])[0], "IBAN").toUpperCase(),
-        bankRef: given(one(e, "AcctSvcrRef")),
+        // Banks write this word where they have no reference.
+        bankRef: one(e, "AcctSvcrRef").replace(/^NOTPROVIDED$/i, ""),
       };
     });
 }
@@ -368,7 +378,7 @@ export async function lineMarks(lines, account = "") {
   return Promise.all(
     lines.map(async (l) => {
       if (l.bankRef) return "ref:" + (account ? account + ":" : "") + l.bankRef;
-      const fields = [l.date, l.cents, l.text, l.party, l.iban, l.reference];
+      const fields = [l.written || l.date, l.cents, l.text, l.party, l.iban, l.reference];
       const plain = JSON.stringify(account ? [account, ...fields] : fields);
       const k = (seen.get(plain) || 0) + 1;
       seen.set(plain, k);

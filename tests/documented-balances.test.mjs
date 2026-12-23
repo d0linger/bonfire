@@ -22,6 +22,16 @@ test("documented accounts get their own table and stay out of the main total", (
   assert.ok(!balanceTable([ledger], false).includes("Documented account balances"), "A cashbook without accounts shows an empty documented table.");
 });
 
+test("a balance within the year that differs from the book leaves the difference open", () => {
+  const cells = (html) => [...html.matchAll(/<td>(.*?)<\/td>/g)].map((m) => m[1]);
+  const settled = balanceTable([ledger], false), open = balanceTable([{ ...ledger, Differing: "Q1 <b> · 2042-03-31" }], false);
+  assert.ok(open.includes("Correct this recorded balance first; it differs from the book balance of its day: Q1 &lt;b&gt; · 2042-03-31"));
+  assert.ok(!settled.includes("Correct this recorded balance first"));
+  // The amounts stay; the difference is open in the row and in the total.
+  assert.deepEqual(cells(open), cells(settled).map((text, i) => ([6, 14].includes(i) ? eur(null) : text)));
+  assert.deepEqual([6, 14].map((i) => cells(settled)[i]), [eur(0), eur(0)]);
+});
+
 test("the documented status follows the closing rule", () => {
   const status = (...accounts) => balanceTable([ledger, ...accounts], false);
   assert.ok(status(account("Savings", null, null), account("Till", null, null)).includes("No account balances recorded yet."));

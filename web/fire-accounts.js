@@ -83,6 +83,13 @@ const priorNote = (b) => {
       : "";
   return text ? '<small class="hint">' + esc(text) + "</small>" : "";
 };
+// An account is settled once every balance recorded within the year repeats the book balance of its
+// day. The server names the first that does not; until it is corrected the difference stays open.
+const differenceOf = (b) => (hasValue(b.Opening) && hasValue(b.Actual) && !b.Differing ? b.Actual - b.Soll : null);
+const differingNote = (b) =>
+  b.Differing
+    ? '<small class="hint">' + esc("Correct this recorded balance first; it differs from the book balance of its day: " + b.Differing) + "</small>"
+    : "";
 // Documented accounts belong to a general cashbook kept in total mode and get their own table:
 // the main table's total would count their money a second time next to the cashbook total. A year
 // with several general cashbooks shows one table for each group the server compares together:
@@ -153,7 +160,7 @@ function reconciliationTable(items, closed) {
       .map(
         (b) =>
           '<tr><th scope="row">' +
-          accountName(b) +
+          accountName(b) + differingNote(b) +
           "</th>" +
           [
             b.Opening,
@@ -162,9 +169,7 @@ function reconciliationTable(items, closed) {
             b.Transfers,
             hasValue(b.Opening) ? b.Soll : null,
             b.Actual,
-            hasValue(b.Opening) && hasValue(b.Actual)
-              ? b.Actual - b.Soll
-              : null,
+            differenceOf(b),
           ]
             .map((n, i) => "<td>" + eur(n) + (i ? "" : priorNote(b)) + "</td>")
             .join("") +
@@ -192,9 +197,7 @@ function reconciliationTable(items, closed) {
       .map((key) => {
         const values = items.map((b) =>
           key === "Difference"
-            ? b.Actual != null && b.Opening != null
-              ? b.Actual - b.Soll
-              : null
+            ? differenceOf(b)
             : key === "Soll" && b.Opening == null
               ? null
               : b[key],

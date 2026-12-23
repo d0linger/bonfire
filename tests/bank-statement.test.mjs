@@ -215,6 +215,14 @@ test("a statement line's error reads German with its line number", async () => {
   }
 });
 
+test("a line keeps its mark when its moment counts on the day in Vienna", async () => {
+  const read = (date) => readStatement(new TextEncoder().encode("Datum;Betrag;Text\n" + date + ";5,00;Synthetic\n"), "export.csv").lines;
+  const [late] = read("2026-06-30T22:30:00Z"), [plain] = read("2026-06-30");
+  assert.deepEqual([late.date, plain.date, "written" in plain], ["2026-07-01", "2026-06-30", false]);
+  assert.deepEqual(await lineMarks([late]), await lineMarks([plain]));
+  assert.equal("written" in read("30.06.2026")[0], false);
+});
+
 test("a mark made of the word for a missing reference names no line", () => {
   assert.deepEqual(["ref:NOTPROVIDED", "ref:account-a:NotProvided"].map(emptyMark), [true, true]);
   assert.deepEqual([undefined, "ref:SYN-1", "ref:NOTPROVIDED:SYN-1", "line:NOTPROVIDED"].map(emptyMark), [false, false, false, false]);

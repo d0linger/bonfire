@@ -378,7 +378,11 @@ func (c *accountCarry) stops(step string, want bool) {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	err = validateCarry(c.t.Context(), tx, c.target, true, c.entriesOf(c.target))
+	var accounts bool
+	if err = tx.QueryRow(c.t.Context(), "SELECT accounts FROM events WHERE id=$1", c.target).Scan(&accounts); err != nil {
+		c.t.Fatal(err)
+	}
+	err = validateCarry(c.t.Context(), tx, c.target, accounts, c.entriesOf(c.target))
 	if rollback := tx.Rollback(c.t.Context()); rollback != nil {
 		c.t.Fatal(rollback)
 	}

@@ -2644,7 +2644,7 @@
   "Approve {} draft prices": "{} Preisentwürfe freigeben",
   "Approve draft prices": "Preisentwürfe freigeben",
   "{} of {} draft prices have unit and product range and are approved together.": "{} von {} Preisentwürfen haben Einheit und Sortiment und werden gemeinsam freigegeben.",
-  "The others stay drafts until their unit and range are set.": "Die übrigen bleiben Entwürfe, bis Einheit und Sortiment gesetzt sind.",
+  "The others stay drafts until their unit, range and conflicting sources are settled.": "Die übrigen bleiben Entwürfe, bis Einheit, Sortiment und widersprüchliche Quellen geklärt sind.",
   "Reopen the account reconciliation.": "Den Kontenabgleich erneut öffnen.",
   "Assigned to an event in a closed fiscal year": "Veranstaltung zugeordnet im abgeschlossenen Geschäftsjahr",
   "Event assignment removed in a closed fiscal year": "Veranstaltungszuordnung aufgehoben im abgeschlossenen Geschäftsjahr",

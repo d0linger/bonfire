@@ -133,15 +133,23 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 	return nil
 }
 
-// sameCarry tells whether an edit leaves a carried opening balance as it is,
-// such as one that only words it anew. It carries nothing again, whatever became
-// of the closing or the account assignment.
+// sameCarry tells whether an edit leaves an opening balance as it was carried for
+// its account, such as one that only words it anew. It carries nothing again,
+// whatever became of the closing or the account assignment.
 func sameCarry(ctx context.Context, tx pgx.Tx, event string, o op) (same bool, err error) {
 	v := o.Data
+	if v.Amount == nil {
+		return false, nil
+	}
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND id=$2 AND data->'Fields'->>'previous'=$3
 		AND data->>'Date'=$4 AND coalesce(data->>'Account','')=$5 AND (data->>'Amount')::bigint=$6)`,
 		event, o.Target, v.Fields["previous"], v.Date, v.Account, v.Amount).Scan(&same)
-	return same, err
+	if err != nil || !same {
+		return false, err
+	}
+	held, err := closureBalances(ctx, tx, v.Fields["previous"], event, true)
+	amount, ok := held[v.Account]
+	return ok && amount == *v.Amount, err
 }
 
 // carryTotal takes the account off an opening balance carried without account

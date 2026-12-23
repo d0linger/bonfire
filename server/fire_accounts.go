@@ -46,7 +46,11 @@ type accountBalance struct {
 	// OpeningStale marks an opening carried from a prior-year balance that is
 	// another amount by now or whose fiscal year is open again. A balance saved
 	// again with the same amount needs no review.
-	OpeningStale                        bool
+	OpeningStale bool
+	// Differing names a balance recorded within the year that differs from the
+	// book balance of its day. The year cannot close before it is corrected, so
+	// the account has no settled difference.
+	Differing                           string
 	Opening, Actual, PriorActual        *int64
 	Incoming, Outgoing, Transfers, Soll int64
 	OpeningElsewhere, ActualElsewhere   int64
@@ -422,20 +426,16 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 		return nil, err
 	}
 	// A balance an earlier period closed with only repeats the book balance of
-	// its day. One that differs counts, so that the difference shows.
-	repeated := map[string]bool{}
+	// its day and adds nothing; one that differs from it is named.
+	inside := map[string]bool{}
 	for workspace, list := range recorded {
 		standing, within := standingBalances(list, modes[workspace])
 		for _, r := range within {
-			if repeatsBook(standing, r, modes[workspace]) {
-				repeated[workspace+"/"+r.ID] = true
-			}
+			inside[workspace+"/"+r.ID] = !repeatsBook(standing, r, modes[workspace])
 		}
 	}
 	for _, b := range entries {
-		if repeated[b.Event+"/"+b.id] {
-			continue
-		}
+		differs, skipped := inside[b.Event+"/"+b.id]
 		balance := func(id string) *accountBalance {
 			key := b.Event + "/" + id
 			name := names[key]
@@ -462,6 +462,12 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			return balances[key]
 		}
 		src := balance(b.account)
+		if differs && src.Differing == "" {
+			src.Differing = b.Label + " · " + b.Date
+		}
+		if skipped {
+			continue
+		}
 		n := b.Amount
 		switch b.Kind {
 		case "opening":
