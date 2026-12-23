@@ -220,12 +220,12 @@ func TestSnapshotSeesAChangedField(t *testing.T) {
 		f.atomic(f.app.events, "/api/events", event{Name: name, Year: year.ID, Starts: year.Starts, Ends: year.Ends})
 	}
 	const swap = `UPDATE events SET name=CASE name WHEN 'Synthetic A' THEN 'Synthetic B' ELSE 'Synthetic A' END WHERE fiscal_year=$1 AND name LIKE 'Synthetic _'`
-	before := f.snapshot()["events"]
+	before := f.snapshot()["event_records"]
 	for _, changed := range []bool{true, false} {
 		if _, err := f.owner.Exec(t.Context(), swap, year.ID); err != nil {
 			t.Fatal(err)
 		}
-		if got := f.snapshot()["events"]; (got != before) != changed {
+		if got := f.snapshot()["event_records"]; (got != before) != changed {
 			t.Fatalf("fingerprint %s after %s, changed want %t", got, before, changed)
 		}
 	}
