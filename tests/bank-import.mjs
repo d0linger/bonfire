@@ -81,6 +81,13 @@ const twoDays = camtOf("SYN-" + tag + "-7",
   stmtOf("SYN-" + tag + "-7a", [{ amount: "3.00", date: A + "-04-06", ref: tag + "-14", party: "Sample bank", text: "Fee" }], other("1234567", "Sample bank A")),
   stmtOf("SYN-" + tag + "-7b", [{ amount: "4.00", date: A + "-04-07", ref: tag + "-15", party: "Sample bank", text: "Fee" }], other("1234567", "Sample bank A")));
 
+// Two lines without a reference of the bank's own are two lines.
+const unreferenced = camt("SYN-" + tag + "-8", ["6.00", "8.00"].map((amount) => ({ amount, date: A + "-04-08", ref: "NotProvided", party: "Sample bank", text: "Fee" })));
+// An entry that does not say its direction cannot be booked, whatever a
+// transaction within it says.
+const undirected = Buffer.from(String(camt("SYN-" + tag + "-9", [{ amount: "5.00", date: A + "-04-09", ref: tag + "-16", party: "Sample bank", text: "Fee" }]))
+  .replace("<CdtDbtInd>DBIT</CdtDbtInd>", "").replace("<TxDtls>", "<TxDtls><CdtDbtInd>DBIT</CdtDbtInd>"));
+
 // A cashbook without accounts reads a CSV in the encoding many banks still write.
 const plainYear = await yearOf(P + "-01-01", "Bank practice plain " + tag);
 const plainLedger = (await call("events?year=" + plainYear.ID)).find((e) => e.General);
@@ -95,7 +102,7 @@ const may = latin("Buchungsdatum;Betrag;Auftraggeber/Empfänger;IBAN;Verwendungs
 const mayAgain = latin("Buchungsdatum;Betrag;Auftraggeber/Empfänger;IBAN;Verwendungszweck\r\n" +
   "02.05." + P + ";-30,00;Druckerei Müller;XX00SYNTHETIC1;Flyer\r\n03.05." + P + ";150,00;Sample sponsor;XX00SYNTHETIC2;Banner\r\n" +
   "06.05." + P + ";20,00;Sample guest;XX00SYNTHETIC3;Entry\r\n");
-const unnamed = latin("A;B;C\r\n04.05." + P + ";12,00;Sample stall\r\n");
+const unnamed = latin("A;B;C;D\r\n04.05." + P + ";12,00;Sample stall;CHF\r\n");
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -218,6 +225,38 @@ try {
   await read(page, "two-days.xml", twoDays);
   assert.deepEqual(await shown(page), ["1", "2"]);
   assert.equal(await several.count(), 0);
+  await read(page, "unreferenced.xml", unreferenced);
+  assert.deepEqual(await shown(page), ["1", "2"]);
+  // A booking matched before under that word is still offered for its line,
+  // instead of being imported a second time.
+  const once = op("expense", { Label: "Practice charge", Date: A + "-04-08", Amount: 600, Method: "Überweisung", Account: giro.Target });
+  await call("online?event=" + accountsLedger.ID, { Ops: [once] });
+  const former = op("source-question", { Label: "Matched", Date: A + "-04-08", Reference: once.Target, Status: "Resolved", Note: "Matched before",
+    Fields: { sheet: "Bank", bankMark: "ref:" + giro.Target + ":NOTPROVIDED", bankAccount: giro.Target } });
+  await call("online?event=" + accountsLedger.ID, { Ops: [{ ...former, Target: "match:" + randomUUID() }] });
+  await page.reload();
+  await page.locator("#preview").waitFor();
+  await read(page, "unreferenced.xml", unreferenced);
+  await page.locator("[name=bankAccount]").selectOption(giro.Target);
+  await settled(page);
+  assert.equal(await page.getByRole("combobox", { name: "Booking for line 1", exact: true }).inputValue(), once.Target);
+  await page.locator("#bankMatch").getByRole("button", { name: "Record matches" }).click();
+  await settled(page);
+  await page.getByText("1 line matched to bookings entered.").waitFor();
+  assert.deepEqual(await shown(page), ["2"]);
+  // So is one imported under it for an account that was deleted since.
+  const file = createHash("sha256").update(unreferenced).digest("hex");
+  const imported = { ...op("expense", { Label: "Practice fee", Date: A + "-04-08", Amount: 800, Method: "Überweisung", Account: giro.Target, Reference: "source:" + file, Note: "Imported before",
+    Fields: { cell: "9", sheet: "Bank", bankMark: "ref:" + randomUUID() + ":NOTPROVIDED" } }), Target: "import:" + file + ":9" };
+  await call("online?event=" + accountsLedger.ID, { Ops: [imported] });
+  await page.reload();
+  await page.locator("#preview").waitFor();
+  await read(page, "unreferenced.xml", unreferenced);
+  await page.locator("[name=bankAccount]").selectOption(giro.Target);
+  await settled(page);
+  assert.equal(await page.getByRole("combobox", { name: "Booking for line 2", exact: true }).inputValue(), imported.Target);
+  await read(page, "undirected.xml", undirected);
+  await page.getByText("Entry 1 does not say whether money came in or went out.").waitFor();
   await read(page, "two-issuers.xml", twoIssuers);
   await several.waitFor();
   await desk.context.close();
@@ -258,6 +297,11 @@ try {
   await columns.locator("[name=date]").selectOption("0");
   await columns.locator("[name=amount]").selectOption("1");
   await columns.locator("[name=party]").selectOption("2");
+  // A column named as the currency is read: another one is not booked as euros.
+  await columns.locator("[name=currency]").selectOption("3");
+  await columns.locator("button:not([type=button])").click();
+  await page.getByText("Only amounts in EUR can be read: CHF in line 2").first().waitFor();
+  await columns.locator("[name=currency]").selectOption("-1");
   await columns.locator("button:not([type=button])").click();
   await settled(page);
   assert.deepEqual(await shown(page), ["1"]);

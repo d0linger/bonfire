@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -94,6 +96,34 @@ func checkCashAmount(v data) error {
 	return nil
 }
 
+// chars counts a text's characters, as the browser limits them.
+func chars(s string) int { return utf8.RuneCountInString(s) }
+
+// short tells whether a text has fewer than least characters besides the space
+// around it. It counts them as the browser does, in UTF-16: a device's entry
+// the browser let through must not be refused here, where it would hold up the
+// others waiting in its outbox.
+func short(s string, least int) bool {
+	return len(utf16.Encode([]rune(trimmed(s)))) < least
+}
+
+// trimmed is a text without the space around it, as the browser sees it. Every
+// reason goes through it, so that what is checked is what is kept.
+func trimmed(s string) string { return strings.TrimFunc(s, browserSpace) }
+
+// browserSpace tells what the browser's trim takes off a text. Go's own also
+// takes the next-line character, and keeps a byte order mark.
+func browserSpace(r rune) bool { return r == '\uFEFF' || r != '\u0085' && unicode.IsSpace(r) }
+
+// dropPieces removes the notes and coins counted for an amount the server now
+// changes, as they no longer add up to it.
+func (v *data) dropPieces() {
+	v.Pieces = nil
+	if _, ok := v.Fields["countMode"]; ok {
+		v.Fields = maps.Clone(v.Fields)
+		delete(v.Fields, "countMode")
+	}
+}
 func validate(o op, accounts bool) error {
 	if o.Data.FileAvailable {
 		return fail("File availability is set by the server.")
@@ -106,7 +136,7 @@ func validate(o op, accounts bool) error {
 		return fail("The original import note is set by the server.")
 	}
 	if o.Kind == "source-question" && (v.Amount != nil || !slices.Contains([]string{"Open", "Resolved"}, v.Status) ||
-		strings.TrimSpace(v.Reference) == "" || (v.Status == "Resolved" && len(strings.TrimSpace(v.Note)) < 3)) {
+		strings.TrimSpace(v.Reference) == "" || (v.Status == "Resolved" && short(v.Note, 3))) {
 		return fail("Identify the source and record a decision when resolving a question.")
 	}
 	if (v.PDF != "" || v.DOCX != "") && o.Kind != "original" {
@@ -202,13 +232,13 @@ func validate(o op, accounts bool) error {
 		return fail("Invalid pledge status.")
 	}
 	if o.Kind == "dispatch" && (!strings.HasPrefix(v.Reference, "original:") || o.Target != "dispatch:"+v.Reference ||
-		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || len(strings.TrimSpace(v.Note)) < 3) {
+		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || short(v.Note, 3)) {
 		return fail("Select the original document and enter the handover status and evidence.")
 	}
 	if o.Kind == "organization" && o.Target != "organization" {
 		return fail("Invalid organization profile.")
 	}
-	if !key.MatchString(o.Target) || !idPattern.MatchString(o.ID) || o.Seq < 1 || o.Base < 0 || !slices.Contains(kinds, o.Kind) || len(strings.TrimSpace(v.Label)) == 0 || len(v.Label) > 200 || !date(v.Date) {
+	if !key.MatchString(o.Target) || !idPattern.MatchString(o.ID) || o.Seq < 1 || o.Base < 0 || !slices.Contains(kinds, o.Kind) || short(v.Label, 1) || chars(v.Label) > 200 || !date(v.Date) {
 		return fail("Invalid transaction type, description, date or ID.")
 	}
 	if slices.Contains(money, o.Kind) && (v.Amount == nil || *v.Amount < 0 || *v.Amount > 999999999999) {
@@ -216,7 +246,7 @@ func validate(o op, accounts bool) error {
 	}
 	// A template's note is the wording it prints, which may be empty, so a new
 	// version of a template is not asked for a reason there.
-	if o.Base > 0 && o.Kind != "template" && len(strings.TrimSpace(v.Note)) < 3 && !((o.Kind == "price" || o.Kind == "contact") && len(strings.TrimSpace(v.Fields["lifecycleReason"])) >= 3) {
+	if o.Base > 0 && o.Kind != "template" && short(v.Note, 3) && !((o.Kind == "price" || o.Kind == "contact") && !short(v.Fields["lifecycleReason"], 3)) {
 		return failField("Note", "reason_missing", "Give a reason for the change.")
 	}
 	if accounts && slices.Contains(strings.Fields("income expense refund deposit deposit-return reimbursement fee card payout donation payment presale"), o.Kind) && v.Account == "" {
@@ -423,6 +453,9 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if frozen && d.Online {
+		return "", problem{409, inApprovedPeriod}
+	}
 	if frozen {
 		return "Konflikt", nil
 	}
@@ -487,6 +520,9 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !ok {
 			return "Konflikt", nil
 		}
+	}
+	if err := carryTotal(ctx, tx, d, &o); err != nil {
+		return "", err
 	}
 	assigned, err := allocationValid(ctx, tx, d, o)
 	if err != nil {
@@ -592,8 +628,21 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	if o.Kind == "payment" {
 		parent := "sponsorship"
 		var limit, paid int64
-		err = tx.QueryRow(ctx, "SELECT (data->>'Amount')::bigint FROM entries WHERE event=$1 AND id=$2 AND kind=$3", d.Event, o.Data.Reference, parent).Scan(&limit)
+		// A withdrawn pledge keeps the payments it has and takes no other.
+		var withdrawn bool
+		err = tx.QueryRow(ctx, `SELECT (data->>'Amount')::bigint,coalesce(data->'Fields'->>'pledge','')='Zurückgezogen' AND NOT EXISTS(
+			SELECT FROM entries p WHERE p.event=$1 AND p.id=$4 AND p.kind='payment' AND p.data->>'Reference'=$2)
+			FROM entries WHERE event=$1 AND id=$2 AND kind=$3`, d.Event, o.Data.Reference, parent, o.Target).Scan(&limit, &withdrawn)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "Konflikt", nil
+		}
 		if err != nil {
+			return "", err
+		}
+		if withdrawn && d.Online {
+			return "", fail("A withdrawn pledge receives no payment.")
+		}
+		if withdrawn {
 			return "Konflikt", nil
 		}
 		err = tx.QueryRow(ctx, "SELECT coalesce(sum((data->>'Amount')::bigint),0)::bigint FROM entries WHERE event=$1 AND kind=$2 AND data->>'Reference'=$3 AND id<>$4", d.Event, o.Kind, o.Data.Reference, o.Target).Scan(&paid)
@@ -679,7 +728,7 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	}
 	// A booking of one's own that could still be deleted is corrected without
 	// a typed reason; the history keeps both versions under a fixed note.
-	if d.Online && o.Base > 0 && len(strings.TrimSpace(o.Data.Note)) < 3 && slices.Contains(journalKinds, o.Kind) {
+	if d.Online && o.Base > 0 && short(o.Data.Note, 3) && slices.Contains(journalKinds, o.Kind) {
 		free, err := ownOpenBooking(ctx, tx, *d, o.Target)
 		if err != nil {
 			return err
@@ -688,7 +737,7 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 			o.Data.Note = ownCorrectionNote
 		}
 	}
-	if err = validate(o, false); err != nil {
+	if err = validate(o, d.Online && d.Accounts); err != nil {
 		return err
 	}
 	if d.Online && o.Kind == "original" && (o.Data.PDF != "" || o.Data.DOCX != "") {
@@ -851,7 +900,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return nil, err
 	}
 	if q.Resolve != "" {
-		if !keepsBooks(d.Role) || d.Closed || len(strings.TrimSpace(q.Reason)) < 3 {
+		if !keepsBooks(d.Role) || d.Closed || short(q.Reason, 3) {
 			return nil, fail("Write access, an open workspace and a reason are required to resolve this issue.")
 		}
 		var o op
@@ -915,7 +964,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 					return nil, err
 				}
 			}
-			if current > 0 && len(strings.TrimSpace(o.Data.Note)) < 3 {
+			if current > 0 && short(o.Data.Note, 3) {
 				// The entry note is shared data; the explanation stays in the
 				// protected decision record written below.
 				o.Data.Note = "Konflikt übernommen"
@@ -1153,36 +1202,17 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 // confirmed. The web's latePostings follows the same rule. Each is named with
 // its revision, so a posting corrected meanwhile is named anew.
 func latePostingIDs(entries []row, accounts bool) []string {
+	standing, _ := standingBalances(entries, accounts)
 	observed := map[string]data{}
-	for _, r := range entries {
+	for _, r := range standing {
 		if r.Kind == "actual" && r.Data.Amount != nil {
-			key := ""
-			if accounts {
-				key = r.Data.Account
-			}
-			observed[key] = r.Data
+			observed[balanceAccount(r.Data, accounts)] = r.Data
 		}
 	}
 	late := []string{}
-	for _, r := range entries {
+	for _, r := range standing {
 		v := r.Data
-		if v.Amount == nil {
-			continue
-		}
-		var keys []string
-		switch r.Kind {
-		case "opening", "income", "payment", "donation", "presale", "card", "deposit",
-			"expense", "reimbursement", "fee", "deposit-return", "refund":
-			keys = []string{""}
-			if accounts {
-				keys = []string{v.Account}
-			}
-		case "transfer", "return", "skim", "supply", "payout", "cashback":
-			if accounts {
-				keys = []string{v.Account, v.To}
-			}
-		}
-		for _, key := range keys {
+		for key := range balanceEffect(r, accounts) {
 			balance, ok := observed[key]
 			if !ok || balance.BalanceOrder <= 0 {
 				continue
@@ -1226,35 +1256,29 @@ func eventBalance(ctx context.Context, tx pgx.Tx, d device, entries []row) error
 }
 
 // checkBalance compares the book balance with the observed balances. With
-// zeroOpening a workspace without any opening balance starts at zero.
+// zeroOpening a workspace without any opening balance starts at zero. Balances
+// recorded within the span, as for an earlier period, are checked on their day.
 func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	configured := map[string]bool{}
+	balances := map[string]int64{}
 	if accounts {
 		for _, r := range entries {
 			if r.Kind == "account" || r.Kind == "wallet" {
 				configured[r.ID] = true
-			}
-		}
-	}
-	balances := map[string]int64{}
-	actual := map[string]data{}
-	postings := map[string][]data{}
-	opened := map[string]bool{}
-	for _, r := range entries {
-		if accounts && (r.Kind == "account" || r.Kind == "wallet") {
-			if _, exists := balances[r.ID]; !exists {
 				balances[r.ID] = 0
 			}
 		}
+	}
+	actual := map[string]data{}
+	postings := map[string][]data{}
+	opened := map[string]bool{}
+	standing, within := standingBalances(entries, accounts)
+	for _, r := range standing {
 		v := r.Data
 		if v.Amount == nil {
 			continue
 		}
-		account := v.Account
-		if !accounts {
-			account = "Gesamt"
-		}
-		n := *v.Amount
+		account := balanceAccount(v, accounts)
 		switch r.Kind {
 		case "actual":
 			if _, ok := actual[account]; ok {
@@ -1266,20 +1290,20 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 				return fail("Multiple opening balances exist for the same account.")
 			}
 			opened[account] = true
-			balances[account] += n
-			postings[account] = append(postings[account], v)
-		case "income", "payment", "donation", "presale", "card", "deposit":
-			balances[account] += n
-			postings[account] = append(postings[account], v)
-		case "expense", "reimbursement", "fee", "deposit-return", "refund":
-			balances[account] -= n
-			postings[account] = append(postings[account], v)
-		case "transfer", "return", "skim", "supply", "payout", "cashback":
-			if accounts {
-				balances[account] -= n
-				postings[account] = append(postings[account], v)
-				balances[v.To] += n
-				postings[v.To] = append(postings[v.To], v)
+		}
+		for key, n := range balanceEffect(r, accounts) {
+			balances[key] += n
+			postings[key] = append(postings[key], v)
+		}
+	}
+	if err := checkRepeatedBalances(standing, within, accounts); err != nil {
+		return err
+	}
+	// A record without an account is named as that, not as a missing balance.
+	if accounts {
+		for k := range balances {
+			if !configured[k] {
+				return fail("The balance differs or an account assignment is missing.")
 			}
 		}
 	}
@@ -1296,7 +1320,7 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	}
 	for k, n := range balances {
 		v, ok := actual[k]
-		if !ok || *v.Amount != n || k == "" || accounts && !configured[k] {
+		if !ok || *v.Amount != n {
 			return fail("The balance differs or an account assignment is missing.")
 		}
 		if v.BalanceOrder <= 0 {

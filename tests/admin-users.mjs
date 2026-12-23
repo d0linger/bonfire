@@ -295,7 +295,16 @@ try {
   const newSecret = randomUUID();
   await changed.getByLabel("New password", { exact: true }).fill(newSecret);
   await changed.getByLabel("Confirm new password").fill(newSecret);
+  // While the password is being stored, neither button leaves the page.
+  let store;
+  const stored = new Promise((resolve) => (store = resolve));
+  await changed.route("**/api/password-change", async (route) => {
+    await stored;
+    await route.continue();
+  });
   await changed.getByRole("button", { name: "Save password" }).click();
+  assert.ok(await changed.getByRole("button", { name: "Back to sign-in" }).isDisabled());
+  store();
   await changed.locator("#login").waitFor();
   await edit(loginID, {
     Action: "edit",

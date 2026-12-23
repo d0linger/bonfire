@@ -44,9 +44,8 @@ func (a *app) saveEventResult(ctx context.Context, w http.ResponseWriter, r *htt
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason, q.Source = strings.TrimSpace(q.Reason), strings.TrimSpace(q.Source)
-	reason := utf8.RuneCountInString(q.Reason)
-	if !idPattern.MatchString(q.Request) || !idPattern.MatchString(q.Event) || q.Revision < 0 || reason < 3 || reason > 500 {
+	q.Reason, q.Source = trimmed(q.Reason), strings.TrimSpace(q.Source)
+	if !idPattern.MatchString(q.Request) || !idPattern.MatchString(q.Event) || q.Revision < 0 || short(q.Reason, 3) || chars(q.Reason) > 500 {
 		return nil, fail("Give a reason (3–500 characters).")
 	}
 	removing := q.Receipts == nil && q.Costs == nil

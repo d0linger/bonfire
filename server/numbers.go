@@ -12,7 +12,7 @@ func paperReference(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error
 		return false, fail("The paper number is outside your reserved P series or has already been registered.")
 	}
 	if v.Status == "Verworfen" {
-		return v.Reference == "" && len(v.Note) >= 3, nil
+		return v.Reference == "" && !short(v.Note, 3), nil
 	}
 	if v.Status != "Ausgegeben" || v.Reference == "" {
 		return false, fail("Link the paper receipt to an existing payment.")

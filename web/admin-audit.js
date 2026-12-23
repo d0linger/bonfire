@@ -1,5 +1,7 @@
+import { backupState } from "./domain.js";
 import { appNamed, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
+import { download } from "./files.js";
 
 const money = new Intl.NumberFormat("en-GB", {
   style: "currency",
@@ -87,7 +89,7 @@ const badge = (label, tone = "ok") =>
 
 const outcomeLabel = (value) => ({
   Übernommen: "Accepted", Konflikt: "Conflict", Geklärt: "Resolved",
-  Abgewiesen: "Rejected", Erfolgreich: "Successful", Fehlgeschlagen: "Failed",
+  Abgewiesen: "Rejected", Erfolgreich: "Successful", Fehlgeschlagen: "Failed", "Mit Hinweis": "Done with a note",
 }[value] || value);
 
 function integrity(checks, at) {
@@ -155,6 +157,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
         "Geklärt",
         "Abgewiesen",
         "Erfolgreich",
+        "Mit Hinweis",
         "Fehlgeschlagen",
       ]
         .map((value) => option(value, outcomeLabel(value), filters.outcome))
@@ -356,14 +359,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
           return;
         case "csv": {
           const { csv } = await api("admin/audit/export?" + query(), {});
-          const target = URL.createObjectURL(
-            new Blob([csv], { type: "text/csv;charset=utf-8" }),
-          );
-          const a = document.createElement("a");
-          a.href = target;
-          a.download = "bonfire-audit.csv";
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(target), 1000);
+          download(new Blob([csv], { type: "text/csv;charset=utf-8" }), "bonfire-audit.csv");
           return;
         }
         default:
@@ -378,17 +374,22 @@ export function mountAudit(host, { api, identity, search = "" }) {
   });
 }
 
-function backupStatus(target, probe = false) {
-  if (!target) return "Unknown";
-  if (!probe && !target.enabled)
-    return target.lastSuccess
-      ? "Schedule off · last success " + when(target.lastSuccess)
+function backupStatus(answer, target) {
+  const health = answer?.[target];
+  if (!health) return "Unknown";
+  switch (backupState(answer, target)) {
+    case "failed":
+      return "Failed · " + when(health.lastAttempt);
+    case "overdue":
+      return "Overdue · last success " + when(health.lastSuccess);
+    case "warning":
+      return "Done with a note · " + when(health.lastAttempt);
+  }
+  if (target !== "probe" && !health.enabled)
+    return health.lastSuccess
+      ? "Schedule off · last success " + when(health.lastSuccess)
       : "Schedule disabled";
-  if (target.outcome === "failed")
-    return "Failed · " + when(target.lastAttempt);
-  if (target.due)
-    return "Overdue · last success " + when(target.lastSuccess);
-  if (target.lastSuccess) return "Successful · " + when(target.lastSuccess);
+  if (health.lastSuccess) return "Successful · " + when(health.lastSuccess);
   return "No successful check recorded";
 }
 
@@ -423,15 +424,19 @@ export function mountStatus(host, { api }) {
       const links =
         '<div class="actions"><button type="button" class="secondary" data-admin-route="Backup">Open backups</button>' +
         '<button type="button" class="secondary" data-admin-route="Audit-Log">Open audit log</button></div>';
-      const failed = [backup?.local, backup?.s3, backup?.probe].some(
-        (x) => x?.outcome === "failed",
-      );
+      const states = ["local", "s3", "probe"].map((target) => backupState(backup, target));
+      const failed = states.includes("failed");
+      const noted = states.includes("warning");
       const warning = failed
         ? '<div class="ops-warning"><strong>Backup or restore test failed.</strong> <button type="button" class="secondary" data-admin-route="Audit-Log" data-admin-search="Backup">View backup events</button></div>'
-        : "";
+        : noted
+          ? '<div class="ops-warning"><strong>A backup job ended with a note.</strong> <button type="button" class="secondary" data-admin-route="Backup">Open backups</button></div>'
+          : "";
+      const pending = backup?.restorePending ? '<div class="ops-warning"><strong>A restore is still being completed.</strong></div>' : "";
       root.innerHTML =
         intro +
         warning +
+        pending +
         '<div class="ops-pair">' +
         panel(
           "Application",
@@ -473,15 +478,16 @@ export function mountStatus(host, { api }) {
         "</div>" +
         panel(
           "Operational checks",
-          row("Local backup", backupStatus(backup?.local)) +
-            row("S3 backup", backupStatus(backup?.s3)) +
-            row("Restore test", backupStatus(backup?.probe, true)) +
+          row("Local backup", backupStatus(backup, "local")) +
+            row("S3 backup", backupStatus(backup, "s3")) +
+            row("Restore test", backupStatus(backup, "probe")) +
             (s.chainsVerifiedAt
               ? integrity(s.chains, s.chainsVerifiedAt)
               : row("Integrity check", "No verification since startup")) +
             row("Unresolved financial conflicts", num(s.conflicts)) +
             links,
         ) +
+        (!failures ? panel("Recent failed jobs", "<p>The failed jobs could not be read. Refresh to try again.</p>") : "") +
         (failures?.rows.length
           ? panel(
               "Recent failed jobs",

@@ -54,7 +54,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, yearFigures } from "./domain.js";
+import { byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, yearFigures } from "./domain.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -64,7 +64,7 @@ import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers } from "./exchange.js";
-import { clipBytes, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
+import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
@@ -74,7 +74,7 @@ import {
   slots,
   recoverReadOnly,
 } from "./store.js";
-import { download, b64, from64 } from "./files.js";
+import { download, b64, checkSize, from64 } from "./files.js";
 import { offlineScreens, readinessNotes } from "./offline.js";
 import {
   types,
@@ -98,7 +98,11 @@ import {
   eventResultRows,
   closingCountTotal,
   latePostings,
+  priceIssue,
   untracedObservation,
+  staysInPeriod,
+  standingBalances,
+  backupState,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -252,7 +256,7 @@ function openEditor(trigger, title, content, selector = "") {
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
-    '</h2><button type="button" class="entry-close" data-act="cancel" aria-label="Close">×</button></div>' +
+    '</h2><button type="button" class="entry-close" data-act="cancel" aria-label="Close" title="Close">×</button></div>' +
     selector +
     content +
     '<div class="entry-status" role="status"></div><div class="entry-error" id="entry-error" role="alert"></div>';
@@ -2102,7 +2106,7 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
     const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
     const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
     const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
-    const opened = until.filter((r) => r.Kind === "opening");
+    const opened = standingBalances(until, true).filter((r) => r.Kind === "opening");
     const openingOf = (id) => {
       const own = opened.filter((r) => (r.Data.Account || "") === (id || ""));
       return own.length ? own.reduce((n, r) => n + r.Data.Amount, 0) : null;
@@ -2796,7 +2800,7 @@ function devicePage() {
         " · " +
         esc(s.role) +
         " · Device access expires " +
-        esc(new Date(s.expires).toLocaleString("en-GB")) +
+        esc(clockTime(s.expires, true)) +
         "</p>" +
         (!s.sealed && !s.recovery
           ? panel(
@@ -2821,7 +2825,7 @@ function devicePage() {
             esc(
               s.synced
                 ? "Last confirmed sync " +
-                    new Date(s.synced).toLocaleString("en-GB")
+                    clockTime(s.synced, true)
                 : "First sync pending",
             ) +
             '</p><div class="actions">' +
@@ -3866,7 +3870,7 @@ async function openHandover(b) {
   // Allocations of another sum than the event shows mean one changed meanwhile.
   if (assigned !== state.linked) throw Error("The count changed. Review settlement again.");
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
-  const actuals = rows().filter((r) => r.Kind === "actual");
+  const actuals = standingBalances(rows(), s.event.Accounts).filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
   // What the event holds once the takings are in the cashbook; below zero the till also paid
   // bookings of the event, which stay there, so no balance is suggested.
@@ -4687,6 +4691,42 @@ function openRecord(trigger, item = null, copy = null) {
   updateChoices(record);
   recordBaseline = recordValues(record);
 }
+// The observed balance is confirmed again, dated no earlier than the last
+// posting it has to cover, from what the closing counts found. One within an
+// approved or recorded period stays with it: what followed gets its own.
+function reconfirmActual(trigger) {
+  const late = latePostings(rows(), s.event.Accounts);
+  const observed = late[0]?.actual || untracedObservation(rows(), s.event.Accounts);
+  if (!observed || !writableWorkspace()) return;
+  const last = late
+    .filter((l) => l.actual === observed)
+    .map((l) => l.row.Data.Date)
+    .sort()
+    .at(-1);
+  const day = last || s.event.Ends;
+  const recorded = rows().filter((r) => r.Kind === "period").map((r) => ({ Starts: r.Data.Date, Ends: r.Data.To }));
+  const separate = staysInPeriod(observed, day, [...(s.approved || []), ...recorded]);
+  kind = "actual";
+  openRecord(separate ? trigger : article.querySelector('[data-act="focusEntry"]'), separate ? null : observed);
+  const form = entryDialog.querySelector("#record");
+  if (!form) return;
+  if (separate) {
+    // An amount from the closing counts is already suggested.
+    form.elements.Date.value = day;
+    if (s.event.Accounts) form.elements.Account.value = observed.Data.Account;
+    recordBaseline = recordValues(form);
+    return;
+  }
+  if (last && last > form.elements.Date.value) form.elements.Date.value = last;
+  const counted = s.event.Accounts ? null : closingCountTotal(rows());
+  if (counted == null || counted === observed.Data.Amount) return;
+  form.elements.amount.value = amountInput(counted);
+  form.elements.amount.insertAdjacentHTML(
+    "afterend",
+    '<small class="field-hint">Prefilled from the closing counts; confirmed before: ' + esc(eur(observed.Data.Amount)) +
+      ". Check it against the cash before saving.</small>",
+  );
+}
 // The card providers this workspace has used, the most recent first.
 function knownProviders() {
   const seen = recent(rows())
@@ -5190,10 +5230,10 @@ function openDonorLink(b) {
   });
 }
 // A time the database wrote, such as "2026-03-01 09:30:12.5+00", as a date and
-// a time of day in the browser's zone; one it cannot read stays as written.
+// a time of day; one it cannot read stays as written.
 const when = (text) => {
   const time = new Date(String(text || "").replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"));
-  return Number.isNaN(time.getTime()) ? String(text || "") : time.toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" });
+  return Number.isNaN(time.getTime()) ? String(text || "") : clockTime(time);
 };
 const donorRequest = (body) => api("donation-reports", body, bearer());
 // After the server records were read again for a save whose answer was lost.
@@ -5418,6 +5458,7 @@ async function taxOfficeAction(form) {
     return;
   }
   if (form.id === "registerResult") {
+    checkSize(values.file, 16);
     const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
     let stored = 0, changed = 0, failed = true, stale = false, error = null;
@@ -5455,6 +5496,7 @@ async function taxOfficeAction(form) {
     return;
   }
   if (form.id === "taxProtocol") {
+    checkSize(values.file, 8);
     const result = await donorRequest({ Action: "Protokoll", File: await values.file.text() });
     // With a protocol read, the run's transmission is settled.
     donorReview.files = await donorRequest({ Action: "Dateien", Period: period }).catch(() => donorReview.files);
@@ -5590,13 +5632,16 @@ function defaultImportSheet(list) {
 // recorded before matches named their account counts on every account.
 const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
-const takenBookings = (account = "") =>
-  new Set([
-    ...rows()
+const takenBookings = (account = "") => {
+  const readFor = (r) => (r.Kind === "source-question" ? r.Data.Fields?.bankAccount || "" : undefined);
+  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark, readFor(r)));
+  return new Set([
+    ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
       .map((r) => r.Data.Reference),
-    ...rows().filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
+    ...recorded.filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
   ]);
+};
 // A bank statement as review rows. A CSV whose header does not name its
 // columns waits for the user to name them.
 async function readBankStatement(file, mapping = null) {
@@ -5639,7 +5684,8 @@ function bankColumns() {
         pick("debit", "And: money paid") +
         pick("text", "Purpose") +
         pick("party", "Counterparty") +
-        pick("reference", "Payment reference"),
+        pick("reference", "Payment reference") +
+        pick("currency", "Currency"),
       "Read the statement",
     ) +
     "</details>"
@@ -7218,6 +7264,7 @@ async function useTemplateFile(input) {
       if (file.type !== "image/png" || file.size > 300000) throw Error("Choose a PNG logo of up to 300 kB.");
       encoded = await b64(file);
     } else if (input.name === "wordFile") {
+      checkSize(file, 2);
       const verified = mergeWord(new Uint8Array(await file.arrayBuffer()));
       const supported = [...contracts[6].required, ...contracts[6].optional];
       for (const token of verified.tokens)
@@ -7612,7 +7659,14 @@ async function openEventCleanup(trigger, workspace, message = "") {
             });
             progress = true;
           } catch (err) {
+            if (err.signedOut) throw err;
             refused = err.message;
+            // Only an entry the server refused waits for the next round. A
+            // server that fails ends the removal, and what is left is shown.
+            if (!(err.status < 500)) {
+              progress = false;
+              break;
+            }
           }
         }
       }
@@ -8003,7 +8057,10 @@ async function selectFiscalWorkspace(yearID, eventID) {
     : defaultLedger(spaces);
   if (eventID && !chosen)
     throw Error("This workspace is unavailable in the selected fiscal year.");
+  const turn = endedSignIns;
   const out = chosen ? await workspaceRequest(chosen.ID, {}) : null;
+  // An answer for a sign-in that has ended opens nothing for the next one.
+  if (turn !== endedSignIns) throw signInEnded();
   bookingReturn = null;
   lastBookingRow = "";
   selectedYear = yearID;
@@ -8292,7 +8349,8 @@ document.querySelector("#release-check").addEventListener("click", (event) => {
   if (event.target.closest("button")) location.reload();
 });
 // An administrator sees on the overview when a backup or restore test failed,
-// or is overdue by more than the 15 minutes the alert rules allow. The status
+// scheduled or not, is overdue by more than the 15 minutes the alert rules
+// allow, or when a job, also a restore, ended with a note. The status
 // is read again after five minutes at the earliest.
 const backupTargets = { local: "Local volume", s3: "S3 storage", probe: "Restore test" };
 let backupProblems = [],
@@ -8301,14 +8359,11 @@ let backupProblems = [],
   backupTimer = 0;
 function backupFindings(answer) {
   return Object.entries(backupTargets).flatMap(([target, label]) => {
-    const health = answer?.[target];
-    if (!health) return [];
-    // A target that can no longer run, such as S3 without its settings, still
-    // shows when its schedule is overdue.
-    if (health.enabled && health.outcome === "failed") return [label + " · The last run failed."];
-    const late = Number(health.overdue) || 0;
-    if (late <= 15 * 60) return [];
-    const hours = Math.floor(late / 3600);
+    const state = backupState(answer, target);
+    if (state === "failed") return [label + " · The last run failed."];
+    if (state === "warning") return [label + " · The last run ended with a note."];
+    if (state !== "overdue") return [];
+    const hours = Math.floor(answer[target].overdue / 3600);
     return [
       label +
         " · " +
@@ -8318,7 +8373,7 @@ function backupFindings(answer) {
             ? "Overdue for " + hours + " hours."
             : "Overdue for " + Math.floor(hours / 24) + " days."),
     ];
-  });
+  }).concat(answer?.restorePending ? ["A restore is still being completed."] : []);
 }
 function paintBackup() {
   const box = document.querySelector("#backup-check");
@@ -8924,7 +8979,7 @@ function show() {
           ? "Recording still open"
           : "Local working copy") +
     (s.synced
-      ? " · Last sync " + new Date(s.synced).toLocaleString("en-GB")
+      ? " · Last sync " + clockTime(s.synced, true)
       : " · First sync pending") +
     (s.conflicts.length ? " · " + s.conflicts.length + " Cases to resolve" : "") +
     "   ·   " +
@@ -9302,6 +9357,7 @@ async function action(fn, waitIfBusy = false) {
     return;
   }
   busy = true;
+  const turn = endedSignIns;
   article.setAttribute("aria-busy", "true");
   try {
     await fn();
@@ -9319,7 +9375,7 @@ async function action(fn, waitIfBusy = false) {
           "beforeend",
           button("sync", "Refresh entries", true),
         );
-      else if (e.status === 409 && edit && entryDialog.querySelector("#record")) {
+      else if (e.status === 409 && edit && message !== "This entry belongs to a closed period." && entryDialog.querySelector("#record")) {
         entryDialog.querySelector("#record button:not([type=button])").disabled = true;
         alert.insertAdjacentHTML("beforeend", button("reviewLatestRecord", "Compare current entry", true));
       }
@@ -9336,7 +9392,8 @@ async function action(fn, waitIfBusy = false) {
     const next = afterBusy;
     afterBusy = null;
     // A save that failed keeps its dialog and message open; the waiting click is dropped.
-    if (next && !entryDialog.open) action(next);
+    // So is one that waited for a sign-in that has ended: what it pointed at is gone.
+    if (next && !entryDialog.open && turn === endedSignIns) action(next);
   }
 }
 async function submit(f) {
@@ -9804,10 +9861,18 @@ async function submit(f) {
       bearer(),
     );
     for (const [account, amount] of Object.entries(prior.Actuals)) {
-      const target = await countID("opening", period.ID, account);
-      const old = rows().find((r) => r.ID === target);
+      // The period may hold this balance already: entered by hand, or carried
+      // when its closing still named another account, or none. An opening that
+      // stands for another account of this closing stays with it, and no ID is
+      // used again: the opening it belonged to may have been removed.
+      const own = await countID("opening", period.ID, account);
+      const openings = rows().filter((r) => r.Kind === "opening"), there = openings.filter((r) => r.Data.Date === period.Data.Date);
+      const here = (r) => !s.event.Accounts || (r.Data.Account || "") === account;
+      const old = openings.find((r) => r.ID === own && here(r)) || there.find(here) ||
+        there.find((r) => (r.Data.Fields?.previous || !r.Data.Account) && !Object.hasOwn(prior.Actuals, r.Data.Account || ""));
+      const target = old?.ID || crypto.randomUUID();
       if (
-        old &&
+        old && here(old) &&
         old.Data.Fields?.previous === prior.ID &&
         old.Data.Amount === amount
       )
@@ -9942,9 +10007,8 @@ async function submit(f) {
     // The IBAN column found in the header stays: it is part of a line's mark,
     // which must not differ from that of the same file read without naming columns.
     await readBankStatement(importFile, {
-      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference"].map((k) => [k, column(k)])),
+      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference", "currency"].map((k) => [k, column(k)])),
       iban: importView.mapping?.iban ?? -1,
-      currency: importView.mapping?.currency ?? -1,
     });
     if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
   }
@@ -9960,7 +10024,7 @@ async function submit(f) {
     const pending = await importSource(picked[0][0].source);
     for (const [r, booking] of picked)
       pending.push(["source-question", {
-        Label: clipBytes("Matched: line " + r.row + " · " + r.label, 200),
+        Label: clipText("Matched: line " + r.row + " · " + r.label, 200),
         Date: today(),
         Reference: booking,
         Status: "Resolved",
@@ -10051,7 +10115,7 @@ async function submit(f) {
     await queue(
       "source-question",
       {
-        Label: clipBytes("Not imported: " + importPlace(r) + " · " + r.label, 200),
+        Label: clipText("Not imported: " + importPlace(r) + " · " + r.label, 200),
         Date: today(),
         Reference: (importPlace(r) + " · " + importFile.name).slice(0, 500),
         Status: "Resolved",
@@ -10263,12 +10327,7 @@ async function submit(f) {
       )
         throw Error("Select the cash payment or explain why the number was voided.");
     }
-    if (
-      kind === "price" &&
-      d.Status === "Freigegeben" &&
-      (!d.Unit?.trim() || !d.Category)
-    )
-      throw Error("Confirm the unit and product range before approval.");
+    if (kind === "price" && d.Status === "Freigegeben" && priceIssue(d)) throw Error(priceIssue(d));
     if (kind === "cashback" && !d.Fields?.provider?.trim())
       throw Error("Specify the terminal.");
     if (kind === "count" && d.Status === "Bestätigt")
@@ -11632,13 +11691,13 @@ document.addEventListener("click", (e) => {
       case "approvePrices": {
         canWrite();
         const drafts = draftPrices(),
-          ready = drafts.filter((r) => r.Data.Unit?.trim() && r.Data.Category);
-        if (!ready.length) throw Error("Confirm the unit and product range before approval.");
+          ready = drafts.filter((r) => !priceIssue(r.Data));
+        if (!ready.length) throw Error(priceIssue(drafts[0]?.Data || {}));
         openReasonEditor(
           b,
           "Approve draft prices",
           ready.length + " of " + drafts.length + " draft prices have unit and product range and are approved together." +
-            (ready.length < drafts.length ? " · The others stay drafts until their unit and range are set." : ""),
+            (ready.length < drafts.length ? " · The others stay drafts until their unit, range and conflicting sources are settled." : ""),
           async (reason) => {
             // Each price is approved as with Edit: the same record, one version each.
             // A retry after a failure approves the rest at their current version.
@@ -11682,33 +11741,9 @@ document.addEventListener("click", (e) => {
           article
         ).focus();
         return;
-      case "reconfirmActual": {
-        // The observed balance is confirmed again, dated no earlier than the
-        // last posting it has to cover, from what the closing counts found.
-        const late = latePostings(rows(), s.event.Accounts);
-        const observed = late[0]?.actual || untracedObservation(rows());
-        if (!observed || !writableWorkspace()) return;
-        kind = "actual";
-        openRecord(article.querySelector('[data-act="focusEntry"]'), observed);
-        const form = entryDialog.querySelector("#record");
-        if (!form) return;
-        const last = late
-          .filter((l) => l.actual === observed)
-          .map((l) => l.row.Data.Date)
-          .sort()
-          .at(-1);
-        if (last && last > form.elements.Date.value) form.elements.Date.value = last;
-        const counted = s.event.Accounts ? null : closingCountTotal(rows());
-        if (counted != null && counted !== observed.Data.Amount) {
-          form.elements.amount.value = amountInput(counted);
-          form.elements.amount.insertAdjacentHTML(
-            "afterend",
-            '<small class="field-hint">Prefilled from the closing counts; confirmed before: ' + esc(eur(observed.Data.Amount)) +
-              ". Check it against the cash before saving.</small>",
-          );
-        }
+      case "reconfirmActual":
+        reconfirmActual(b);
         return;
-      }
       case "focusEntry":
         // The organization profile is one record: the button changes it.
         openRecord(

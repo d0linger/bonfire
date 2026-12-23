@@ -1,4 +1,4 @@
-import { priceCategoryLabel, financialLabel, types, denom, today } from "./domain.js";
+import { priceCategoryLabel, financialLabel, types, denom, today, differingBalances, standingBalances } from "./domain.js";
 import { lineCents } from "./positions.js";
 import registry from "./variables.json" with { type: "json" };
 
@@ -27,6 +27,8 @@ export function zeroStart(general, rows, start, accounts) {
 // zeroOpening: an event without a recorded opening balance starts at zero;
 // its change money lives in the wallets and is never revenue.
 export function closure(rows, accounts, closed, definitions = rows, periodEnd, zeroOpening = false) {
+  const differing = differingBalances(rows, accounts);
+  rows = standingBalances(rows, accounts);
   const expected = new Map(),
     observed = new Map();
   const ambiguous = new Set(), openings = new Set(), lastPosting = new Map(), observedOn = new Map();
@@ -98,6 +100,8 @@ export function closure(rows, accounts, closed, definitions = rows, periodEnd, z
       return posting.Date > actual.Date || posted <= 0n || posted >= order;
     })) ambiguous.add(id);
   }
+  // A balance within the year that differs from the book leaves its account open.
+  for (const { Data: d } of differing) ambiguous.add(accounts ? d.Account || "" : "Gesamt");
   const complete =
     accounts &&
     ids.size > 0 &&

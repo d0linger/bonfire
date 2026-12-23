@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -55,7 +54,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason, q.Label, q.ActualLabel = strings.TrimSpace(q.Reason), strings.TrimSpace(q.Label), strings.TrimSpace(q.ActualLabel)
+	q.Reason, q.Label, q.ActualLabel = trimmed(q.Reason), strings.TrimSpace(q.Label), strings.TrimSpace(q.ActualLabel)
 	q.ClosingNote = strings.TrimSpace(q.ClosingNote)
 	if q.ClosingNote != "" && (!q.Close || utf8.RuneCountInString(q.ClosingNote) > 500) {
 		return nil, fail("A closing note goes with a closing and has up to 500 characters.")
@@ -65,9 +64,9 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
 		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 || q.Linked < 0 ||
-		len(q.Reason) < 3 || len(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || len(q.Label) > 200 || !date(q.Date))) ||
+		short(q.Reason, 3) || chars(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || chars(q.Label) > 200 || !date(q.Date))) ||
 		(q.Observe && (q.Actual < 0 || q.ActualRevision < 0 || (q.ActualTarget != "" && !key.MatchString(q.ActualTarget)) ||
-			(q.ActualTarget == "" && (q.ActualLabel == "" || len(q.ActualLabel) > 200)))) {
+			(q.ActualTarget == "" && (q.ActualLabel == "" || chars(q.ActualLabel) > 200)))) {
 		return nil, fail("Check the handover: the receipt, its date and a reason are needed.")
 	}
 	tx, err := a.db.Begin(ctx)
@@ -201,7 +200,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 	}
 	if q.Observe {
-		if err = observeAfterHandover(ctx, tx, &d, q); err != nil {
+		if err = observeAfterHandover(ctx, tx, &d, q, source, receipt); err != nil {
 			return nil, err
 		}
 	}
@@ -324,12 +323,7 @@ func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHando
 	v.Amount = &needed
 	v.Note = q.Reason
 	v.BalanceOrder, v.PostingOrder = 0, 0
-	// Notes and coins counted for the old amount no longer add up to the new one.
-	v.Pieces = nil
-	if _, ok := v.Fields["countMode"]; ok {
-		v.Fields = maps.Clone(v.Fields)
-		delete(v.Fields, "countMode")
-	}
+	v.dropPieces()
 	if err := acceptOn(ctx, tx, ledger, op{ID: walletBatchOperationID(q.Request, "handover-receipt-amount"), Target: current.ID, Kind: "income", Base: current.Revision, Data: v}); err != nil {
 		return 0, err
 	}
@@ -337,10 +331,14 @@ func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHando
 }
 
 // observeAfterHandover records what is left in the event once its cash went to
-// the cashbook: its observed balance, corrected or new.
-func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover) error {
+// the cashbook: its observed balance, corrected or new. One in an approved
+// period stays with it, and what followed gets a balance of its own: on the
+// event's last day or, where the period covers that as well or its balance is
+// of that day or later, on the day of the last count or of the receipt,
+// whichever is later.
+func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover, source, receipt string) error {
 	target, base := q.ActualTarget, q.ActualRevision
-	v := data{Label: q.ActualLabel, Note: q.Reason}
+	v, stays := data{Label: q.ActualLabel, Note: q.Reason}, ""
 	if target == "" {
 		// An event keeps one observed balance; one recorded since the dialog opened is corrected, not doubled.
 		var held bool
@@ -349,10 +347,6 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 		}
 		if held {
 			return problem{409, "The event changed. Review the handover again."}
-		}
-		target = walletBatchOperationID(q.Request, "handover-actual")
-		if err := tx.QueryRow(ctx, "SELECT ends::text FROM events WHERE id=$1", d.Event).Scan(&v.Date); err != nil {
-			return err
 		}
 	} else {
 		var current row
@@ -363,9 +357,31 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 		if err != nil {
 			return err
 		}
+		approved, err := protectedPeriod(ctx, tx, *d, op{Target: target, Data: current.Data})
+		if err != nil {
+			return err
+		}
 		v = current.Data
 		v.Note = q.Reason
 		v.BalanceOrder, v.PostingOrder = 0, 0
+		if approved {
+			target, base, stays = "", 0, v.Date
+		}
+	}
+	if target == "" {
+		target = walletBatchOperationID(q.Request, "handover-actual")
+		var after string
+		if err := tx.QueryRow(ctx, `SELECT ends::text,greatest(ends::text,(SELECT max(data->>'Date') FROM entries WHERE event=$1 AND kind='count'),
+ (SELECT data->>'Date' FROM entries WHERE event=$2 AND id=$3)) FROM events WHERE id=$1`, d.Event, source, receipt).Scan(&v.Date, &after); err != nil {
+			return err
+		}
+		approved, err := protectedPeriod(ctx, tx, *d, op{Target: target, Data: v})
+		if err != nil {
+			return err
+		}
+		if approved || stays >= v.Date {
+			v.Date = after
+		}
 	}
 	// A balance dated before a posting it covers is not taken at closing.
 	var latest string

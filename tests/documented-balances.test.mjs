@@ -22,6 +22,29 @@ test("documented accounts get their own table and stay out of the main total", (
   assert.ok(!balanceTable([ledger], false).includes("Documented account balances"), "A cashbook without accounts shows an empty documented table.");
 });
 
+test("a balance within the year that differs from the book leaves the difference open", () => {
+  const cells = (html) => [...html.matchAll(/<td>(.*?)<\/td>/g)].map((m) => m[1]);
+  const first = "Correct this recorded balance first; it differs from the book balance of its day: ";
+  const balance = (Label) => ({ Differing: { Kind: "actual", Label, Date: "2042-03-31" } });
+  const settled = balanceTable([ledger], false), open = balanceTable([{ ...ledger, ...balance("Q1 <b>") }], false);
+  // The user's label stays as recorded, one the application wrote is translated.
+  assert.ok(open.includes(first + '<span><span translate="no">Q1 &lt;b&gt;</span></span> · 31/03/2042'));
+  assert.ok(balanceTable([{ ...ledger, ...balance("Observed balance after the handover") }], false).includes(first + "<span>Observed balance after the handover</span> · 31/03/2042"));
+  assert.ok(!settled.includes("Correct this recorded balance first"));
+  // The amounts stay; the difference is open in the row and in the total.
+  assert.deepEqual(cells(open), cells(settled).map((text, i) => ([6, 14].includes(i) ? eur(null) : text)));
+  assert.deepEqual([6, 14].map((i) => cells(settled)[i]), [eur(0), eur(0)]);
+  // An account that only documents the cashbook's money names it as well.
+  // Until it is corrected, whether the accounts add up stays open.
+  const documented = (differing, held = {}) => balanceTable([{ ...ledger, ...held }, { ...account("Savings", 10000, 10300), ...differing }], false).split("<h3>Documented account balances</h3>")[1];
+  const difference = (value) => "<tr><th>Difference</th><td>" + eur(value) + "</td><td>" + eur(value) + "</td>";
+  assert.ok(documented({}).includes(difference(0)) && documented({}).includes("The documented account balances add up"));
+  for (const below of [documented(balance("Q2")), documented({}, balance("Q2"))]) {
+    assert.ok(below.includes(first + '<span><span translate="no">Q2</span></span> · 31/03/2042'));
+    assert.ok(below.includes(difference(null)) && !below.includes("The documented account balances add up"));
+  }
+});
+
 test("the documented status follows the closing rule", () => {
   const status = (...accounts) => balanceTable([ledger, ...accounts], false);
   assert.ok(status(account("Savings", null, null), account("Till", null, null)).includes("No account balances recorded yet."));

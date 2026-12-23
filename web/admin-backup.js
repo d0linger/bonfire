@@ -1,13 +1,8 @@
+import { clockTime } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
-const stamp = (time) =>
-  time
-    ? new Date(time).toLocaleString("en-GB", {
-        dateStyle: "short",
-        timeStyle: "short",
-      })
-    : "No runs yet";
+const stamp = (time) => (time ? clockTime(time) : "No runs yet");
 const size = (bytes) =>
   bytes >= 1048576
     ? (bytes / 1048576).toLocaleString("en-GB", { maximumFractionDigits: 1 }) +
@@ -50,15 +45,17 @@ function heading(text, side = "") {
 function stateText(h) {
   return h?.outcome === "failed"
     ? "Failed"
-    : h?.outcome === "running"
-      ? "Running"
-      : h?.due
-        ? "Due"
-        : h?.lastSuccess
-          ? "Successful"
-          : h?.enabled
-            ? "Scheduled"
-            : "Manual";
+    : h?.outcome === "warning"
+      ? "Done with a note"
+      : h?.outcome === "running"
+        ? "Running"
+        : h?.due
+          ? "Due"
+          : h?.lastSuccess
+            ? "Successful"
+            : h?.enabled
+              ? "Scheduled"
+              : "Manual";
 }
 
 export async function mountBackup(host, { api }) {
@@ -82,8 +79,9 @@ export async function mountBackup(host, { api }) {
       b.disabled = count > 0;
   }
   host.classList.add("bk");
-  function message(value) {
+  function message(value, unread = false) {
     notice = value;
+    outage = unread ? value : "";
     const text = host.querySelector("[role=status]");
     if (text) text.textContent = value;
   }
@@ -134,7 +132,7 @@ export async function mountBackup(host, { api }) {
           k === "s3" && !state.s3Configured
             ? "Not configured"
             : stateText(state[k]),
-          state[k]?.outcome === "failed",
+          ["failed", "warning"].includes(state[k]?.outcome),
         ),
       ) +
       "<dl><dt>Schedule</dt><dd>" +
@@ -230,7 +228,7 @@ export async function mountBackup(host, { api }) {
             .map(
               (j) =>
                 "<tr><td>" +
-                esc(stamp(j.at)) +
+                esc(clockTime(j.at, true)) +
                 "</td><td>" +
                 esc(actions[j.action] || j.action) +
                 "<small>" +
@@ -275,26 +273,28 @@ export async function mountBackup(host, { api }) {
           : history()) +
       button("refresh", "Refresh");
   }
-  let scheduleDirty = false;
+  let scheduleDirty = false, refreshRevision = 0, outage = "";
   host.addEventListener("input", (e) => {
     if (e.target.closest('[data-bk-form="schedule"]')) scheduleDirty = true;
   });
-  let refreshRevision = 0;
+  // A failed reading leaves what a failed save or start said where it is.
+  const reread = (poll = false) => refresh(poll).catch((e) => ["", "Job accepted.", "Schedule saved.", outage].includes(notice) && message(e.message, true));
   async function refresh(poll = false) {
     clearTimeout(timer);
-    const revision = ++refreshRevision;
-    const latest = await api("admin/backup?files=all");
+    const revision = ++refreshRevision, again = (wait) => (timer = setTimeout(() => host.isConnected && reread(true), wait));
+    const latest = await api("admin/backup?files=all").catch((error) => {
+      if (state && revision === refreshRevision && !(error.status < 500)) again(5000); // until the server answers
+      if (revision === refreshRevision) throw error; // a later reading gives its own answer
+    });
     if (!host.isConnected || revision !== refreshRevision) return;
+    // The server answers again: its last failed answer is no longer news.
+    if (outage && notice === outage) message("");
     const editing = poll && (dialog?.open || scheduleDirty);
     if (!editing) {
       state = latest;
       render();
     }
-    if (editing || latest.active) {
-      timer = setTimeout(() => {
-        if (host.isConnected) refresh(true).catch((e) => message(e.message));
-      }, 1500);
-    }
+    if (editing || latest.active || latest.restorePending) again(latest.restorePending ? 5000 : 1500);
   }
   function open(title, body) {
     dialog?.close();
@@ -367,7 +367,7 @@ export async function mountBackup(host, { api }) {
     await api("admin/backup", body);
     dialog?.close();
     notice = "Job accepted.";
-    await refresh();
+    await reread();
   }
   host.onclick = async (e) => {
     const b = e.target.closest("button");
@@ -390,8 +390,7 @@ export async function mountBackup(host, { api }) {
           return;
         case "refresh":
           notice = "";
-          await refresh();
-          return;
+          return void (await reread());
         case "restore":
           restoreDialog();
           return;
@@ -444,7 +443,7 @@ export async function mountBackup(host, { api }) {
           });
           scheduleDirty = false;
           notice = "Schedule saved.";
-          await refresh();
+          await reread();
           break;
         case "backup":
           await post({ action: "backup", target: v.target });

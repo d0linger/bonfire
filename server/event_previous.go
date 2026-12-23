@@ -178,6 +178,7 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 			SELECT d.id,d.data FROM chain JOIN directory d ON d.id=chain.id WHERE NOT coalesce((d.data->>'Retired')::boolean,false)
 			ORDER BY chain.depth LIMIT 1) m ON true
 		WHERE e.event=$1 AND e.kind='sponsorship' AND NOT coalesce((e.data->>'Retired')::boolean,false)
+			AND coalesce(e.data->'Fields'->>'pledge','')<>'Zurückgezogen'
 		ORDER BY lower(coalesce(c.data->>'Label',e.data->>'Label')),e.id`, previous)
 	if err != nil {
 		return nil, err

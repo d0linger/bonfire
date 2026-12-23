@@ -9,10 +9,11 @@ import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { chooseFiscalYear, openPage } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { countID } from "../web/domain.js";
 
 const url = disposableURL();
 const call = await onlineClient();
-const [first, second, third] = await unusedYears(call, 1810, 1890, 3);
+const [first, second, third, fourth] = await unusedYears(call, 1810, 1890, 4);
 const year = (n) => call("years", { Name: "Übertrag " + n, Starts: n + "-01-01", Ends: n + "-12-31" });
 const ledgerOf = async (y) => (await call("events?year=" + y.ID)).find((e) => e.General).ID;
 const balances = async (y) => new Map((await call("year-balances?year=" + y.ID)).map((b) => [b.ID, b]));
@@ -211,9 +212,28 @@ try {
   const own = await year(third), book = await ledgerOf(own);
   const day = (n) => own.Starts.slice(0, 8) + n;
   const period = op("period", "Übungszeitraum", { Date: day("01"), To: day("10") });
+  const fair = (await call("events", { Name: "Übungsmarkt", Year: own.ID, Starts: own.Starts, Ends: own.Ends })).ID;
+  await call("online?event=" + fair, { Ops: [op("opening", "Übungsbestand", { Date: day("01"), Amount: 700 }), op("actual", "Übungsbestand", { Date: day("10"), Amount: 700 })] });
   await call("online?event=" + book, { Ops: [period, op("opening", "Übungsbestand", { Date: day("01"), Amount: 4000 }), op("actual", "Übungsbestand", { Date: day("10"), Amount: 4000 })] });
   const previous = await call("manage", { Action: "period-close", Target: period.Target }, 200, at(book));
-  await call("online?event=" + book, { Ops: [op("opening", "Übungsübertrag", { Date: day("11"), Amount: 4000, Fields: { previous } })] });
+  await call("online?event=" + book, { Ops: [op("opening", "Übungsübertrag", { Date: day("11"), Amount: 4000, Fields: { previous } }), op("expense", "Übungsausgabe", { Date: day("15"), Amount: 500 })] });
+  // The balance observed in the approved period stays with it: confirming the
+  // balance for the later posting records one of its own.
+  await page.goto("about:blank");
+  await page.goto(url + "/#Perioden/" + own.ID + "/" + book);
+  await page.locator('[data-act="reconfirmActual"]').first().click();
+  await dialog.locator("#record").waitFor();
+  assert.equal(await dialog.locator("[name=Date]").inputValue(), day("15"));
+  assert.equal(await dialog.locator("[name=type]").inputValue(), "actual");
+  assert.equal(await dialog.getByLabel("Reason for correction").count(), 0);
+  await dialog.locator("[name=amount]").fill("35,00");
+  if (await dialog.locator("[name=Label]").inputValue() === "") await dialog.locator("[name=Label]").fill("Übungsbestand danach");
+  await dialog.locator("#record button:not([type=button])").click();
+  await page.locator("#record").waitFor({ state: "detached" });
+  assert.deepEqual((await call("online?event=" + book, {})).entries.filter((r) => r.Kind === "actual").map((r) => [r.Data.Date, r.Data.Amount, r.Revision]).sort(),
+    [[day("10"), 4000, 1], [day("15"), 3500, 1]]);
+  await page.locator("#closing-verdict:not([hidden])").waitFor();
+  assert.equal(await page.locator('[data-act="reconfirmActual"]').count(), 0);
   await page.goto("about:blank");
   await page.goto(url + "/#Perioden/" + own.ID + "/" + book);
   await page.locator("#closing-records").getByRole("row").filter({ hasText: "Übungsübertrag" }).getByRole("button", { name: "Edit", exact: true }).click();
@@ -228,6 +248,76 @@ try {
   await page.locator("#record").waitFor({ state: "detached" });
   const freed = (await call("online?event=" + book, {})).entries.find((r) => r.Kind === "opening" && r.Data.Label === "Übungsübertrag");
   assert.deepEqual([freed.Data.Amount, freed.Data.Fields?.previous, freed.Data.Fields?.unlinkClosing], [4100, undefined, undefined]);
+  // The carry form, filled in as a user would; gives the openings of that day.
+  const carryInto = async (fiscal, space, period) => {
+    await page.goto("about:blank");
+    await page.goto(url + "/#Perioden/" + fiscal.ID + "/" + space);
+    await page.getByRole("button", { name: "Carry forward prior balance", exact: true }).click();
+    await dialog.locator("[name=period]").selectOption(period.Target);
+    await dialog.locator("[name=reason]").fill("Übungskonten");
+    await button("Carry forward the confirmed prior balance").click();
+    await page.locator("#carry").waitFor({ state: "detached" });
+    return (await call("online?event=" + space, {})).entries.filter((r) => r.Kind === "opening" && r.Data.Date === period.Data.Date);
+  };
+  // An event's balance is carried again after its opening was unlinked and removed.
+  const market = op("period", "Übungsmarkttage", { Date: day("11"), To: day("20") });
+  await call("online?event=" + fair, { Ops: [market] });
+  const [taken] = await carryInto(own, fair, market);
+  await call("online?event=" + fair, { Ops: [{ ID: randomUUID(), Target: taken.ID, Kind: "opening", Base: taken.Revision, Data: { ...taken.Data, Fields: { unlinkClosing: "yes" }, Note: "Übungslösung" } }] });
+  await call("events/entries", { Event: fair, Target: taken.ID, Revision: taken.Revision + 1, Action: "remove", Destination: "", Reason: "Übungsentfernung", Request: randomUUID() });
+  const again = await carryInto(own, fair, market);
+  assert.deepEqual(again.map((r) => [r.Data.Amount, r.Data.Fields.previous]), [[700, previous]]);
+  assert.notEqual(again[0].ID, taken.ID);
+
+  // A total carried before the cashbook kept accounts, whose closing was
+  // replaced since, becomes the first account's carry; the others are added.
+  const split = await year(fourth), cash = await ledgerOf(split);
+  const on = (n) => split.Starts.slice(0, 8) + n;
+  const early = op("period", "Übungsbeginn", { Date: on("01"), To: on("10") }), rest = op("period", "Übungsrest", { Date: on("11"), To: on("20") });
+  const [start, end] = [op("opening", "Übungsbestand", { Date: on("01"), Amount: 4000 }), op("actual", "Übungsbestand", { Date: on("10"), Amount: 4000 })];
+  const book2 = (...Ops) => call("online?event=" + cash, { Ops });
+  await book2(early, rest, start, end);
+  const whole = await call("manage", { Action: "period-close", Target: early.Target }, 200, at(cash));
+  await book2(op("opening", "Übungsübertrag", { Date: on("11"), Amount: 4000, Fields: { previous: whole } }));
+  await call("manage", { Action: "period-open", Target: early.Target, Reason: "Übungskonten" }, 200, at(cash));
+  await call("manage", { Action: "accounts", Accounts: true }, 200, at(cash));
+  await book2(op("account", "Übungskonto 1", { Date: on("01") }), op("account", "Übungskonto 2", { Date: on("01") }));
+  // The shared accounts of the cashbook hold nothing.
+  const parts = Object.fromEntries((await call("online?event=" + cash, {})).entries.filter((r) => ["account", "wallet"].includes(r.Kind))
+    .map((r) => [r.ID, { "Übungskonto 1": 1500, "Übungskonto 2": 2500 }[r.Data.Label] || 0]));
+  const [[one, held], ...others] = Object.entries(parts);
+  for (const entry of [start, end])
+    await book2({ ...entry, ID: randomUUID(), Base: 1, Data: { ...entry.Data, Account: one, Amount: held, Note: "Übungskonten" } },
+      ...others.map(([id, Amount]) => op(entry.Kind, "Übungsbestand", { Date: entry.Data.Date, Account: id, Amount })));
+  await call("manage", { Action: "period-close", Target: early.Target }, 200, at(cash));
+  const carriedInto = async (period) => Object.fromEntries((await carryInto(split, cash, period)).map((r) => [r.Data.Account, r.Data.Amount]));
+  assert.deepEqual(await carriedInto(rest), parts);
+  // The account that holds all of a total takes it over as well: the amount
+  // alone does not make the opening its own. The account the form named it for
+  // at first gets one of its own.
+  const [all, ...empty] = Object.keys(parts).sort(), last = op("period", "Übungsende", { Date: on("21"), To: on("25") });
+  const collected = Object.fromEntries([[all, 4000], ...empty.map((id) => [id, 0])]);
+  await book2(last, ...empty.filter((id) => parts[id]).map((id) => op("transfer", "Übungsumbuchung", { Date: on("12"), Amount: parts[id], Account: id, To: all })));
+  await book2(...Object.entries(collected).map(([id, Amount]) => op("actual", "Übungsbestand", { Date: on("20"), Account: id, Amount })));
+  const kept = await call("manage", { Action: "period-close", Target: rest.Target }, 200, at(cash));
+  await call("manage", { Action: "accounts", Accounts: false }, 200, at(cash));
+  await book2({ ...op("opening", "Übungsübertrag", { Date: on("21"), Amount: 4000, Fields: { previous: kept } }), Target: await countID("opening", last.Target, empty[0]) });
+  await call("manage", { Action: "accounts", Accounts: true }, 200, at(cash));
+  assert.deepEqual(await carriedInto(last), collected);
+  // A total entered by hand is settled first, before any account is carried.
+  const close = op("period", "Übungsschluss", { Date: on("26"), To: on("28") });
+  await book2(close, ...Object.entries(collected).map(([id, Amount]) => op("actual", "Übungsbestand", { Date: on("25"), Account: id, Amount })));
+  await call("manage", { Action: "period-close", Target: last.Target }, 200, at(cash));
+  await call("manage", { Action: "accounts", Accounts: false }, 200, at(cash));
+  await book2(op("opening", "Übungsbestand", { Date: on("26"), Amount: 4000 }));
+  await call("manage", { Action: "accounts", Accounts: true }, 200, at(cash));
+  await page.goto("about:blank");
+  await page.goto(url + "/#Perioden/" + split.ID + "/" + cash);
+  await page.getByRole("button", { name: "Carry forward prior balance", exact: true }).click();
+  await dialog.locator("[name=period]").selectOption(close.Target);
+  await button("Carry forward the confirmed prior balance").click();
+  await dialog.getByText("Resolve the existing manual opening balance first.").waitFor();
+  assert.equal((await call("online?event=" + cash, {})).entries.filter((r) => r.Kind === "opening" && r.Data.Date === on("26")).length, 1);
 
   // The sentence with several accounts stays one in German as well.
   await page.goto("about:blank");

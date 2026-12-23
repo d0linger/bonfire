@@ -30,7 +30,7 @@ import {
   HeightRule,
   AlignmentType,
 } from "docx";
-import { financialLabel, denom, eur, summary, types, today } from "./domain.js";
+import { financialLabel, denom, eur, standingBalances, summary, types, today } from "./domain.js";
 import contracts from "./contracts.json" with { type: "json" };
 import { logoProfiles, profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
@@ -310,9 +310,9 @@ function build(index, s, rows, opts) {
     add(tr("Workspace"), tr(s.closed ? "Closed" : "Open"));
     if (s.closed && s.closingNote) add(tr("Closing note"), s.closingNote);
     add(tr("Independent review"), tr("Not recorded"));
-    add(tr("Opening balance"), eur(rows.find((r) => r.Kind === "opening")?.Data.Amount));
+    const balances = standingBalances(rows, s.event.Accounts), actuals = balances.filter((r) => r.Kind === "actual");
+    add(tr("Opening balance"), eur(balances.find((r) => r.Kind === "opening")?.Data.Amount));
     add(tr("Result after paid costs"), eur(money.ear));
-    const actuals = rows.filter((r) => r.Kind === "actual");
     if (!actuals.length) add(tr("Actual balance"), tr("Outstanding"));
     for (const a of actuals)
       add(a.Data.Account || tr("Total balance"), eur(a.Data.Amount));

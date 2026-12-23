@@ -4,8 +4,13 @@ import { closure, zeroStart } from "./context.js";
 import { types, cents, financialLabel, outgoing, summary } from "./domain.js";
 import { inLanguage, interfaceLanguage, tr } from "./document-text.js";
 import { evidenceMime, evidenceName } from "./evidence.js";
-const XML = (s) =>
-  String(s ?? "").replace(
+// XML 1.0 has no place for these characters, not even escaped: a file with one
+// does not open. A text pasted from elsewhere may hold them, so they are left out.
+// eslint-disable-next-line no-control-regex
+const forbidden = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+export const xmlText = (s) => String(s ?? "").replace(forbidden, "");
+export const XML = (s) =>
+  xmlText(s).replace(
     /[&<>"']/g,
     (c) =>
       ({
@@ -77,7 +82,7 @@ export function readableJournal(rows, all = rows) {
   // negative amount such as a correction, is written with a minus.
   const amount = (r) => {
     const value = Math.abs(r.Data.Amount);
-    return (outgoing(r) !== r.Data.Amount < 0 ? "-" : "") + Math.floor(value / 100) + "," + String(value % 100).padStart(2, "0");
+    return (value && outgoing(r) !== r.Data.Amount < 0 ? "-" : "") + Math.floor(value / 100) + "," + String(value % 100).padStart(2, "0");
   };
   const lines = journalNumbers(rows, all).map(({ row: r, number }) => [
     String(number),

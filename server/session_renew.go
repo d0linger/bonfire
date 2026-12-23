@@ -42,7 +42,15 @@ func (a *app) sessionState(ctx context.Context, w http.ResponseWriter, r *http.R
 		// The session is locked before its end is read, in the order
 		// lockLiveSession takes, so a wait for it cannot renew a sign-in that
 		// ended meanwhile.
-		if _, err = tx.Exec(ctx, "SELECT 1 FROM users u JOIN sessions s ON s.username=u.name WHERE s.token=$1 FOR KEY SHARE OF u", args[0]); err != nil {
+		var actor string
+		err = tx.QueryRow(ctx, "SELECT u.name FROM users u JOIN sessions s ON s.username=u.name WHERE s.token=$1 FOR KEY SHARE OF u", args[0]).Scan(&actor)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, problem{401, "Sign in again."}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err = setAuditActor(ctx, tx, actor); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "SELECT 1 FROM sessions WHERE token=$1 FOR NO KEY UPDATE", args[0]); err != nil {

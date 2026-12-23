@@ -190,6 +190,28 @@ try {
   await button(timedDialog,"Resume entry").click();
   assert.equal(await timed.locator("#record [name=Label]").inputValue(),"Kept at the end " + run);
   await button(timedDialog,"Cancel").click();
+  // A workspace still loading when the sign-in ends opens nothing: its figures
+  // are not shown beside the sign-in form.
+  let arrive, asked;
+  const late = new Promise(resolve => {arrive = resolve;}), requested = new Promise(resolve => {asked = resolve;});
+  await timed.route("**/api/online?*", async route => {
+    const response = await route.fetch();
+    asked();
+    await late;
+    await route.fulfill({response});
+  }, {times:1});
+  await openSidebar(timed);
+  await timed.locator("#fiscal-switch summary").click();
+  await timed.locator('[data-fiscal="' + year.ID + '"]').click();
+  await requested;
+  await timed.route("**/api/session", route => route.fulfill({status:401, body:"Sign in again."}));
+  await timed.clock.runFor(await left() * 1000 + 1000);
+  await ended.getByText("Your sign-in has ended.").waitFor();
+  arrive();
+  await timed.waitForFunction(() => document.querySelector("article")?.getAttribute("aria-busy") === "false");
+  assert.ok(await timed.locator("#login").isVisible());
+  assert.equal(await timed.getByRole("heading",{name:"Financial overview",exact:true}).count(), 0);
+  assert.equal(await timed.locator("#fiscal-switch").count(), 0);
   await timed.close();
 
   const event = await call("events",{Name:"Float recovery " + run,Year:year.ID,Starts:date,Ends:date});

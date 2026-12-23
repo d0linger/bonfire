@@ -9,6 +9,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var approvedWordPart = regexp.MustCompile(`(?i)^(\[Content_Types\]\.xml|_rels/\.rels|docProps/(app|core|custom)\.xml|word/(document|footnotes|endnotes|styles|settings|webSettings|fontTable|numbering|header[0-9]+|footer[0-9]+)\.xml|word/theme/theme[0-9]+\.xml|word/_rels/(document|header[0-9]+|footer[0-9]+|footnotes|endnotes|fontTable|settings|numbering)\.xml\.rels|word/media/[\w.-]+\.(png|jpe?g))$`)
@@ -100,8 +101,11 @@ func safeTemplateXML(decoder *xml.Decoder) bool {
 				continue
 			}
 			for _, attribute := range value.Attr {
-				if (attribute.Name.Local == "TargetMode" && strings.EqualFold(attribute.Value, "external")) ||
-					(attribute.Name.Local == "Target" && unsafeRelationshipTarget.MatchString(attribute.Value)) {
+				// Readers of the file drop blanks around a value, and some drop
+				// control characters within an address.
+				text := strings.TrimSpace(attribute.Value)
+				if (attribute.Name.Local == "TargetMode" && strings.EqualFold(text, "external")) ||
+					(attribute.Name.Local == "Target" && (strings.ContainsFunc(text, unicode.IsControl) || unsafeRelationshipTarget.MatchString(text))) {
 					return false
 				}
 			}

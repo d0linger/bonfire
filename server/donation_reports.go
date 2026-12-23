@@ -116,7 +116,7 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	}
 	space := o.Data.Fields["workspace"]
 	if !idPattern.MatchString(space) || o.Data.Reference == "" || o.Target != donorLinkKey(space, o.Data.Reference) ||
-		o.Data.Contact == "" || len(strings.TrimSpace(o.Data.Note)) < 3 {
+		o.Data.Contact == "" || short(o.Data.Note, 3) {
 		return fail("Select the donation and the donor, and give a reason.")
 	}
 	// The label is read without donor access: it names no donation or donor.
@@ -323,7 +323,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return readTaxProtocol(ctx, tx, d, q.File)
 	}
 	q.Period = strings.TrimSpace(q.Period)
-	q.Reason = strings.TrimSpace(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	if len(q.Period) > 100 {
 		// Legacy periods remain accessible only within the event that owns them.
 		var exists bool
@@ -377,7 +377,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, err
 	}
 	if q.Action != "Datei" && q.Action != "FinanzOnline" {
-		if !idPattern.MatchString(q.Request) || len(q.Reason) < 5 || len(q.Reason) > 500 {
+		if !idPattern.MatchString(q.Request) || short(q.Reason, 5) || chars(q.Reason) > 500 {
 			return nil, fail("Enter a reason or provide external evidence.")
 		}
 		var same bool
