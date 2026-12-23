@@ -9854,10 +9854,12 @@ async function submit(f) {
     );
     for (const [account, amount] of Object.entries(prior.Actuals)) {
       // The period may hold this balance under another ID: entered by hand, or
-      // carried when its closing still named another account.
+      // carried when its closing still named another account, or none.
       const own = await countID("opening", period.ID, account);
+      const there = rows().filter((r) => r.Kind === "opening" && r.Data.Date === period.Data.Date);
       const old = rows().find((r) => r.ID === own) ||
-        rows().find((r) => r.Kind === "opening" && r.Data.Date === period.Data.Date && (!s.event.Accounts || (r.Data.Account || "") === account));
+        there.find((r) => !s.event.Accounts || (r.Data.Account || "") === account) ||
+        there.find((r) => r.Data.Fields?.previous && !Object.hasOwn(prior.Actuals, r.Data.Account || ""));
       const target = old?.ID || own;
       if (
         old &&

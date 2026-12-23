@@ -143,7 +143,7 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 		return o
 	}
 	for i, id := range accounts {
-		held := op{ID: uuid(), Target: id, Kind: "account", Data: data{Label: "Synthetic account " + id, Date: from.Starts}}
+		held := op{ID: uuid(), Target: id, Kind: "account", Data: data{Label: "Synthetic purse " + id, Date: from.Starts}}
 		f.mustBook(ledger, held, at("opening", from.Starts, id, int64(1000*(i+1))), at("actual", "2709-01-31", id, int64(1000*(i+1))))
 	}
 	f.mustBook(fair, op{ID: uuid(), Target: box, Kind: "account", Data: data{Label: "Synthetic box", Date: from.Starts}},
@@ -189,6 +189,57 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 	}
 }
 
+// A closing replaced by one with accounts leaves the total carried before under
+// none of them. It stays used until it is corrected to one of the accounts.
+func TestCarriedTotalOfReplacedClosing(t *testing.T) {
+	f := newTxFixture(t)
+	from, _, ledger, _ := f.carryLedgers("2713", "2714")
+	manage := func(body map[string]any) any {
+		t.Helper()
+		f.event = ledger
+		return f.atomic(f.app.manage, "/api/manage", body)
+	}
+	first, last, period := balanceEntry("opening", from.Starts, 3000), balanceEntry("actual", "2713-01-31", 3000), balanceEntry("period", from.Starts, 0)
+	period.Data.To = "2713-01-31"
+	f.mustBook(ledger, first, last, period)
+	total := balanceEntry("opening", "2713-02-01", 3000)
+	total.Data.Fields = map[string]string{"previous": manage(map[string]any{"Action": "period-close", "Target": period.Target}).(string)}
+	f.mustBook(ledger, total)
+	manage(map[string]any{"Action": "period-open", "Target": period.Target, "Reason": "Synthetic switch to accounts"})
+	manage(map[string]any{"Action": "accounts", "Accounts": true})
+	till, bank := uuid(), uuid()
+	for _, id := range []string{till, bank} {
+		f.mustBook(ledger, op{ID: uuid(), Target: id, Kind: "account", Data: data{Label: "Synthetic purse " + id, Date: from.Starts}})
+	}
+	split := func(o op, account string, cents int64) op {
+		o.ID, o.Data.Account, o.Data.Amount, o.Data.Note = uuid(), account, amount(cents), "Synthetic split"
+		return o
+	}
+	for _, o := range []op{first, last} {
+		other := balanceEntry(o.Kind, o.Data.Date, 0)
+		o.Base = 1
+		f.mustBook(ledger, split(o, till, 1000), split(other, bank, 2000))
+	}
+	closure := map[string]string{"previous": manage(map[string]any{"Action": "period-close", "Target": period.Target}).(string)}
+	carry := func(o op, account string, cents int64) error {
+		o = split(o, account, cents)
+		o.Data.Fields = closure
+		return f.book(ledger, o)
+	}
+	for account, cents := range map[string]int64{till: 1000, bank: 2000} {
+		if err := carry(balanceEntry("opening", "2713-02-01", 0), account, cents); err == nil || !strings.Contains(err.Error(), "already been carried forward") {
+			t.Fatalf("carried beside the total: %v", err)
+		}
+	}
+	total.Base = 1
+	if err := carry(total, till, 1000); err != nil {
+		t.Fatal("the total corrected to an account:", err)
+	}
+	if err := carry(balanceEntry("opening", "2713-02-01", 0), bank, 2000); err != nil {
+		t.Fatal("the other account after it:", err)
+	}
+}
+
 // Without account assignment a workspace holds one balance. What its records
 // name as the account does not let the same balance be carried twice.
 func TestCarryIgnoresTheAccountText(t *testing.T) {
@@ -196,7 +247,7 @@ func TestCarryIgnoresTheAccountText(t *testing.T) {
 	from, _, ledger, _ := f.carryLedgers("2707", "2708")
 	manage := func(action, target string) (any, error) {
 		f.event = ledger
-		return f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": action, "Target": target, "Reason": "Synthetic correction"})
+		return f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": action, "Target": target, "Reason": "Synthetic reopening"})
 	}
 	must := func(out any, err error) any {
 		t.Helper()

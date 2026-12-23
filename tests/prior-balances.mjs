@@ -12,7 +12,7 @@ import { disposableURL, testPassword } from "./test-password.mjs";
 
 const url = disposableURL();
 const call = await onlineClient();
-const [first, second, third] = await unusedYears(call, 1810, 1890, 3);
+const [first, second, third, fourth] = await unusedYears(call, 1810, 1890, 4);
 const year = (n) => call("years", { Name: "Übertrag " + n, Starts: n + "-01-01", Ends: n + "-12-31" });
 const ledgerOf = async (y) => (await call("events?year=" + y.ID)).find((e) => e.General).ID;
 const balances = async (y) => new Map((await call("year-balances?year=" + y.ID)).map((b) => [b.ID, b]));
@@ -245,6 +245,37 @@ try {
   await page.locator("#record").waitFor({ state: "detached" });
   const freed = (await call("online?event=" + book, {})).entries.find((r) => r.Kind === "opening" && r.Data.Label === "Übungsübertrag");
   assert.deepEqual([freed.Data.Amount, freed.Data.Fields?.previous, freed.Data.Fields?.unlinkClosing], [4100, undefined, undefined]);
+
+  // A total carried before the cashbook kept accounts, whose closing was
+  // replaced since, becomes the first account's carry; the others are added.
+  const split = await year(fourth), cash = await ledgerOf(split);
+  const on = (n) => split.Starts.slice(0, 8) + n;
+  const early = op("period", "Übungsbeginn", { Date: on("01"), To: on("10") }), rest = op("period", "Übungsrest", { Date: on("11"), To: on("20") });
+  const [start, end] = [op("opening", "Übungsbestand", { Date: on("01"), Amount: 4000 }), op("actual", "Übungsbestand", { Date: on("10"), Amount: 4000 })];
+  const book2 = (...Ops) => call("online?event=" + cash, { Ops });
+  await book2(early, rest, start, end);
+  const whole = await call("manage", { Action: "period-close", Target: early.Target }, 200, at(cash));
+  await book2(op("opening", "Übungsübertrag", { Date: on("11"), Amount: 4000, Fields: { previous: whole } }));
+  await call("manage", { Action: "period-open", Target: early.Target, Reason: "Übungskonten" }, 200, at(cash));
+  await call("manage", { Action: "accounts", Accounts: true }, 200, at(cash));
+  await book2(op("account", "Übungskonto 1", { Date: on("01") }), op("account", "Übungskonto 2", { Date: on("01") }));
+  // The shared accounts of the cashbook hold nothing.
+  const parts = Object.fromEntries((await call("online?event=" + cash, {})).entries.filter((r) => ["account", "wallet"].includes(r.Kind))
+    .map((r) => [r.ID, { "Übungskonto 1": 1500, "Übungskonto 2": 2500 }[r.Data.Label] || 0]));
+  const [[one, held], ...others] = Object.entries(parts);
+  for (const entry of [start, end])
+    await book2({ ...entry, ID: randomUUID(), Base: 1, Data: { ...entry.Data, Account: one, Amount: held, Note: "Übungskonten" } },
+      ...others.map(([id, Amount]) => op(entry.Kind, "Übungsbestand", { Date: entry.Data.Date, Account: id, Amount })));
+  await call("manage", { Action: "period-close", Target: early.Target }, 200, at(cash));
+  await page.goto("about:blank");
+  await page.goto(url + "/#Perioden/" + split.ID + "/" + cash);
+  await page.getByRole("button", { name: "Carry forward prior balance", exact: true }).click();
+  await dialog.locator("[name=period]").selectOption(rest.Target);
+  await dialog.locator("[name=reason]").fill("Übungskonten");
+  await button("Carry forward the confirmed prior balance").click();
+  await page.locator("#carry").waitFor({ state: "detached" });
+  assert.deepEqual(Object.fromEntries((await call("online?event=" + cash, {})).entries.filter((r) => r.Kind === "opening" && r.Data.Date === on("11"))
+    .map((r) => [r.Data.Account, r.Data.Amount])), parts);
 
   // The sentence with several accounts stays one in German as well.
   await page.goto("about:blank");
