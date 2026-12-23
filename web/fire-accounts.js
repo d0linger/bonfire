@@ -279,7 +279,7 @@ function documentedTable(items, ledgers, closed) {
       .map(
         (b) =>
           '<tr><th scope="row">' +
-          own(b.Name) +
+          own(b.Name) + differingNote(b) +
           "</th>" +
           "<td>" +
           eur(b.Opening) +

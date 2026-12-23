@@ -30,6 +30,9 @@ test("a balance within the year that differs from the book leaves the difference
   // The amounts stay; the difference is open in the row and in the total.
   assert.deepEqual(cells(open), cells(settled).map((text, i) => ([6, 14].includes(i) ? eur(null) : text)));
   assert.deepEqual([6, 14].map((i) => cells(settled)[i]), [eur(0), eur(0)]);
+  // An account that only documents the cashbook's money names it as well.
+  const [, below] = balanceTable([ledger, { ...account("Savings", 10000, 10300), Differing: "Q2 · 2042-06-30" }], false).split("<h3>Documented account balances</h3>");
+  assert.ok(below.includes("Correct this recorded balance first; it differs from the book balance of its day: Q2 · 2042-06-30"));
 });
 
 test("the documented status follows the closing rule", () => {

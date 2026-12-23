@@ -200,7 +200,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 	}
 	if q.Observe {
-		if err = observeAfterHandover(ctx, tx, &d, q); err != nil {
+		if err = observeAfterHandover(ctx, tx, &d, q, source, receipt); err != nil {
 			return nil, err
 		}
 	}
@@ -332,8 +332,10 @@ func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHando
 
 // observeAfterHandover records what is left in the event once its cash went to
 // the cashbook: its observed balance, corrected or new. One in an approved
-// period stays with it, and what followed gets a balance of its own.
-func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover) error {
+// period stays with it, and what followed gets a balance of its own: on the
+// event's last day or, where the period covers that as well, on the day of the
+// last count or of the receipt, whichever is later.
+func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover, source, receipt string) error {
 	target, base := q.ActualTarget, q.ActualRevision
 	v := data{Label: q.ActualLabel, Note: q.Reason}
 	if target == "" {
@@ -367,8 +369,17 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 	}
 	if target == "" {
 		target = walletBatchOperationID(q.Request, "handover-actual")
-		if err := tx.QueryRow(ctx, "SELECT ends::text FROM events WHERE id=$1", d.Event).Scan(&v.Date); err != nil {
+		var after string
+		if err := tx.QueryRow(ctx, `SELECT ends::text,greatest(ends::text,(SELECT max(data->>'Date') FROM entries WHERE event=$1 AND kind='count'),
+ (SELECT data->>'Date' FROM entries WHERE event=$2 AND id=$3)) FROM events WHERE id=$1`, d.Event, source, receipt).Scan(&v.Date, &after); err != nil {
 			return err
+		}
+		approved, err := protectedPeriod(ctx, tx, *d, op{Target: target, Data: v})
+		if err != nil {
+			return err
+		}
+		if approved {
+			v.Date = after
 		}
 	}
 	// A balance dated before a posting it covers is not taken at closing.

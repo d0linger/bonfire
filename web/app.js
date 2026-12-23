@@ -5632,7 +5632,7 @@ function defaultImportSheet(list) {
 const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
 const takenBookings = (account = "") => {
-  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark));
+  const recorded = rows().filter((r) => !emptyMark(r.Data));
   return new Set([
     ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
@@ -9861,15 +9861,16 @@ async function submit(f) {
       bearer(),
     );
     for (const [account, amount] of Object.entries(prior.Actuals)) {
-      // The period may hold this balance under another ID: entered by hand, or
-      // carried when its closing still named another account, or none. An
-      // opening that stands for another account of this closing stays with it.
-      const own = await countID("opening", period.ID, account), taken = rows().find((r) => r.ID === own);
-      const there = rows().filter((r) => r.Kind === "opening" && r.Data.Date === period.Data.Date);
-      const here = (r) => !s.event.Accounts || (r?.Data.Account || "") === account;
-      const old = (taken && here(taken) && taken) || there.find(here) ||
-        there.find((r) => r.Data.Fields?.previous && !Object.hasOwn(prior.Actuals, r.Data.Account || ""));
-      const target = old?.ID || (taken ? crypto.randomUUID() : own);
+      // The period may hold this balance already: entered by hand, or carried
+      // when its closing still named another account, or none. An opening that
+      // stands for another account of this closing stays with it, and no ID is
+      // used again: the opening it belonged to may have been removed.
+      const own = await countID("opening", period.ID, account);
+      const openings = rows().filter((r) => r.Kind === "opening"), there = openings.filter((r) => r.Data.Date === period.Data.Date);
+      const here = (r) => !s.event.Accounts || (r.Data.Account || "") === account;
+      const old = openings.find((r) => r.ID === own && here(r)) || there.find(here) ||
+        there.find((r) => (r.Data.Fields?.previous || !r.Data.Account) && !Object.hasOwn(prior.Actuals, r.Data.Account || ""));
+      const target = old?.ID || crypto.randomUUID();
       if (
         old && here(old) &&
         old.Data.Fields?.previous === prior.ID &&

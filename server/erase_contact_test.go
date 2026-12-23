@@ -99,3 +99,19 @@ func TestEraseContactAfterRetention(t *testing.T) {
 		t.Fatal("an unknown contact was erased")
 	}
 }
+
+// A contact of a name already taken needs a detail that tells the two apart.
+// Any will do, as the browser asks for no certain length.
+func TestContactOfTheSameName(t *testing.T) {
+	f := newTxFixture(t)
+	_, _, ledger, _ := f.carryLedgers("2765", "2766")
+	for _, c := range []struct {
+		detail string
+		taken  bool
+	}{{"", false}, {" ", true}, {"ää", false}, {"2", false}} {
+		contact := op{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: "Synthetic namesake", Date: "2765-01-01", Fields: map[string]string{"distinct": c.detail}}}
+		if err := f.book(ledger, contact); (err != nil) != c.taken {
+			t.Fatalf("a contact told apart by %q: %v", c.detail, err)
+		}
+	}
+}

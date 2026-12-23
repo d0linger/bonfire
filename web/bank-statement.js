@@ -360,10 +360,15 @@ export const clipText = (text, most) => [...text].slice(0, most).join("");
 /**
  * Whether a recorded mark is only the word a bank writes for a missing
  * reference, as marks took it over before. It names no line, so its booking may
- * still be the one a line stands for.
- * @param {string | undefined} mark
+ * still be the one a line stands for. A bank's own reference may end in the
+ * word, so what stands before it must be the account the line was read for: a
+ * match names it in its fields, an imported booking is on it.
+ * @param {{ Account?: string, Fields?: Record<string, string> }} data
  */
-export const emptyMark = (mark) => /^ref:(.+:)?NOTPROVIDED$/i.test(mark || "");
+export const emptyMark = ({ Account = "", Fields = {} }) => {
+  const account = Fields.bankAccount || Account, word = /^ref:NOTPROVIDED$/i, mark = Fields.bankMark || "";
+  return word.test(mark) || (!!account && mark.startsWith("ref:" + account + ":") && word.test(mark.replace(account + ":", "")));
+};
 
 /**
  * Each line's mark across statements: the bank's own reference, or else its

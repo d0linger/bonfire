@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -163,17 +164,25 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 	}
 }
 
-// carries checks that no opening holds back what a closing leaves to carry.
-func (f *transactionFixture) carries(end string) {
+// carries checks that no opening holds back what a closing leaves to carry,
+// with the amounts of a workspace's carried openings changed first if named.
+func (f *transactionFixture) carries(end string, held ...any) (refused bool) {
 	f.t.Helper()
 	tx, err := f.owner.Begin(f.t.Context())
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	defer tx.Rollback(f.t.Context())
-	if err = combinedCarry(f.t.Context(), tx, end); err != nil {
-		f.t.Error(err)
+	if len(held) > 0 {
+		if _, err = tx.Exec(f.t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE event=$1 AND kind='opening' AND data->'Fields'->>'previous' IS NOT NULL", held...); err != nil {
+			f.t.Fatal(err)
+		}
 	}
+	err = combinedCarry(f.t.Context(), tx, end)
+	if refusal := (problem{}); err != nil && !errors.As(err, &refusal) {
+		f.t.Fatal(err)
+	}
+	return err != nil
 }
 
 // Balances carried per account are one total once account assignment is off,
@@ -212,9 +221,16 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 		carried := at("opening", "2709-02-01", id, int64(1000*(i+1)))
 		carried.Data.Fields = map[string]string{"previous": closure}
 		f.mustBook(ledger, carried)
-		f.carries("2709-01-31")
-		manage(ledger, map[string]any{"Action": "accounts", "Accounts": false})
-		f.carries("2709-01-31")
+		for _, on := range []bool{true, false} {
+			manage(ledger, map[string]any{"Action": "accounts", "Accounts": on})
+			if f.carries("2709-01-31") {
+				t.Fatalf("%d of two balances carried hold back others (account assignment %t)", i+1, on)
+			}
+		}
+		// One account that took both balances does, although the sum agrees.
+		if i == 0 && !f.carries("2709-01-31", ledger, 3000) {
+			t.Fatal("an account holding the balance of both does not hold back others")
+		}
 	}
 	// Those carried stay editable: a new label carries nothing again.
 	kept := at("opening", "2709-02-01", accounts[1], 2000)
@@ -225,6 +241,21 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 	if got := f.value("SELECT data->>'Account' FROM entries WHERE event=$1 AND id=$2", ledger, kept.Target); got != accounts[1] {
 		t.Fatalf("a new label moved the balance to %q", got)
 	}
+	// Each still takes over its account's balance, so a closing names what it
+	// lacks: without account assignment, one opening for the total.
+	next := balanceEntry("period", "2709-02-01", 0)
+	next.Data.To = "2709-02-28"
+	f.mustBook(ledger, balanceEntry("actual", "2709-02-28", 3000), next)
+	passing := at("opening", "2709-02-01", box, 700)
+	passing.Data.Fields = kept.Data.Fields
+	f.mustBook(fair, passing, at("actual", "2709-02-28", box, 700))
+	manage(fair, map[string]any{"Action": "accounts", "Accounts": false})
+	f.event = ledger
+	if _, err := f.request(t.Context(), f.app.manage, "/api/manage", map[string]any{"Action": "period-close", "Target": next.Target}); err == nil || err.Error() != "Multiple opening balances exist for the same account." {
+		t.Fatalf("closing on balances carried by account, without account assignment: %v", err)
+	}
+	manage(fair, map[string]any{"Action": "accounts", "Accounts": true})
+	f.value("DELETE FROM entries WHERE event=$1 AND id=$2 RETURNING id", fair, passing.Target)
 	// Carried as one total, a balance stays used once assignment is on again,
 	// also if it was sent under another account: the total names none.
 	other := uuid()
@@ -272,6 +303,9 @@ func TestCarriedTotalOfReplacedClosing(t *testing.T) {
 	total.Data.Fields = map[string]string{"previous": manage(map[string]any{"Action": "period-close", "Target": period.Target}).(string)}
 	f.mustBook(ledger, total)
 	manage(map[string]any{"Action": "period-open", "Target": period.Target, "Reason": "Synthetic switch to accounts"})
+	// Wording the total anew stays possible while its closing is open.
+	total.ID, total.Base, total.Data.Label, total.Data.Note = uuid(), 1, "Synthetic new label", "Synthetic wording"
+	f.mustBook(ledger, total)
 	manage(map[string]any{"Action": "accounts", "Accounts": true})
 	till, bank := uuid(), uuid()
 	for _, id := range []string{till, bank} {
@@ -297,7 +331,7 @@ func TestCarriedTotalOfReplacedClosing(t *testing.T) {
 			t.Fatalf("carried beside the total: %v", err)
 		}
 	}
-	total.Base = 1
+	total.Base = 2
 	if err := carry(total, till, 1000); err != nil {
 		t.Fatal("the total corrected to an account:", err)
 	}

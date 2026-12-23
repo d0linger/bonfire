@@ -171,8 +171,8 @@ func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 	booking := func() op {
 		return op{ID: uuid(), Kind: "income", Target: uuid(), Data: data{Date: day, Label: "Sample transfer", Amount: amount(1000), Method: "Überweisung"}}
 	}
-	transfer, earlier, charge := booking(), booking(), booking()
-	if err := post(transfer, earlier, charge); err != nil {
+	transfer, earlier, charge, order := booking(), booking(), booking(), booking()
+	if err := post(transfer, earlier, charge, order); err != nil {
 		t.Fatal(err)
 	}
 	match := func(to op, mark, account string) op {
@@ -185,7 +185,7 @@ func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 		}}
 	}
 	var p problem
-	held := match(earlier, "ref:SYN-12", "")
+	held, unnamed := match(earlier, "ref:SYN-12", ""), match(charge, "ref:account-a:NOTPROVIDED", "account-a")
 	for _, c := range []struct {
 		match op
 		taken bool
@@ -197,9 +197,12 @@ func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 		{held, false},
 		{match(earlier, "ref:account-a:SYN-11", "account-a"), true},
 		// The word for a missing reference names no line and holds no booking.
-		{match(charge, "ref:account-a:NOTPROVIDED", "account-a"), false},
+		{unnamed, false},
 		{match(charge, "line:synthetic-1", "account-a"), false},
 		{match(charge, "line:synthetic-2", "account-a"), true},
+		// A bank's own reference that ends in the word holds it.
+		{match(order, "ref:account-a:SYN:NOTPROVIDED", "account-a"), false},
+		{match(order, "line:synthetic-3", "account-a"), true},
 	} {
 		err := post(c.match)
 		if refused := errors.As(err, &p) && p.code == 409; refused != c.taken || (!c.taken && err != nil) {
@@ -216,10 +219,12 @@ func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 	if err := post(moved); !errors.As(err, &p) || p.code != 409 {
 		t.Fatalf("a correction moved a match onto a booking another line holds: %v", err)
 	}
-	kept := held
-	kept.ID, kept.Base = uuid(), revision
-	kept.Data.Note = "Matched to the booking, noted again"
-	if err := post(kept); err != nil {
-		t.Fatalf("a correction of the match note was refused: %v", err)
+	// Also one whose booking another line has taken since.
+	for _, kept := range []op{held, unnamed} {
+		kept.ID, kept.Base = uuid(), revision
+		kept.Data.Note = "Matched to the booking, noted again"
+		if err := post(kept); err != nil {
+			t.Fatalf("a correction of the match note was refused: %v", err)
+		}
 	}
 }

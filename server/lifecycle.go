@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -31,7 +32,7 @@ func authorizeContactWrite(ctx context.Context, tx pgx.Tx, d device, id string) 
 
 // Serialize independent offline creations even when the devices generated different IDs.
 func contactNameAvailable(ctx context.Context, tx pgx.Tx, o op) (bool, error) {
-	if o.Base != 0 || !short(o.Data.Fields["distinct"], 3) {
+	if o.Base != 0 || strings.TrimSpace(o.Data.Fields["distinct"]) != "" {
 		return true, nil
 	}
 	var name string
