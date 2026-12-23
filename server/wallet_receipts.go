@@ -170,6 +170,11 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	return true, tx.Commit(ctx)
 }
 
+// allocationNote is the note of a posted settlement that an allocation
+// corrected. The reason stays with the allocation: everyone who may open the
+// workspace reads the note.
+const allocationNote = "Zuordnung berichtigt"
+
 // linkWalletReceipt allocates a share of a cashbook receipt to an event's count
 // inside the caller's transaction, which holds the locks; a posted settlement
 // the receipt now covers is corrected with it. It returns the event's device
@@ -294,7 +299,7 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 		n := counted - newLinked
 		v := prior.Data
 		v.Amount = &n
-		v.Note = q.Reason
+		v.Note = allocationNote
 		v.BalanceOrder = 0
 		v.PostingOrder = 0
 		v.dropPieces()

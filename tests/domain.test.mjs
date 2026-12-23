@@ -5,6 +5,7 @@ import {
   documentedBookings,
   visible,
   cents,
+  clockTime,
   bookingDate,
   totalPieces,
   counted,
@@ -640,4 +641,18 @@ test("the state of a backup target counts its last run with or without a schedul
   assert.deepEqual([backupState(null, "local"), backupState({}, "local")], ["", ""]);
   assert.deepEqual([["restore", "warning"], ["promote", "warning"], ["backup", "warning"], ["restore", "ok"]].map(([action, outcome]) => restoreNoted({ recent: [{ action, outcome }] })), [true, true, false, false]);
   assert.equal(restoreNoted(null), false);
+});
+
+test("a time of day is Vienna's wherever the browser is set", () => {
+  const zone = process.env.TZ;
+  try {
+    for (const TZ of ["America/New_York", "Asia/Tokyo", "Europe/Vienna"]) {
+      process.env.TZ = TZ;
+      assert.equal(clockTime("2026-07-01T22:30:05Z"), "02/07/2026, 00:30");
+      assert.equal(clockTime("2026-01-01T22:30:05Z", true), "01/01/2026, 23:30:05");
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

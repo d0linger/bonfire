@@ -148,10 +148,11 @@ const journalActorLabel = `coalesce((SELECT ` + accountLabel + ` FROM users u WH
 // administrators see them, although they belong to the workspace.
 const auditGrant = `(coalesce(a.entity_type,'')='grants_event' OR a.action ~ '^(grant|revoke|Zugriff zugewiesen|Zugriff entzogen|Benutzer zugewiesen)( |$)')`
 
-// auditOpenReason tells the parts of a recorded reason (f.seg) that the
-// server wrote itself; any other part is somebody's text and is withheld.
-const auditOpenReason = `(f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert')
- OR f.seg ~ '^Rolle (Admin|Write|Read)( → (Admin|Write|Read))?$' OR f.seg ~ '^Zugriff bis (unbefristet|[0-9]{4}-[0-9]{2}-[0-9]{2})$')`
+// auditOpenReason tells the parts of a recorded reason (f.seg) that the server
+// wrote itself; any other part is somebody's text and is withheld. The server
+// adds such parts only to the rows about accounts, which administrators see.
+const auditOpenReason = `($1='Admin' AND (f.seg IN ('Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert')
+ OR f.seg ~ '^Rolle (Admin|Write|Read)( → (Admin|Write|Read))?$' OR f.seg ~ '^Zugriff bis (unbefristet|[0-9]{4}-[0-9]{2}-[0-9]{2})$'))`
 
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.

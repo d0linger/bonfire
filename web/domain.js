@@ -729,6 +729,10 @@ export function denominationNeeds(rows) {
 export function today(moment = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(moment);
 }
+// A moment as the pages show it: on the clock of Vienna like the audit log, so
+// times can be compared wherever the browser is set.
+export const clockTime = (moment, seconds = false) =>
+  new Date(moment).toLocaleString("en-GB", { dateStyle: "short", timeStyle: seconds ? "medium" : "short", timeZone: "Europe/Vienna" });
 
 export function bookingDate(scope, kind, phase, day = today()) {
   if (!scope) return day;

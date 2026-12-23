@@ -2,6 +2,7 @@ function validatePassword(value) {
   const bytes = new TextEncoder().encode(value).length;
   if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
 }
+import { clockTime } from "./domain.js";
 import { esc, icon, keepsBooks, named, namedText, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
@@ -68,13 +69,7 @@ const field = (text, name, type, value = "", attrs = "") =>
   '" ' +
   attrs +
   "/></label>";
-const late = (time) =>
-  time
-    ? new Date(time).toLocaleString("en-GB", {
-        dateStyle: "short",
-        timeStyle: "short",
-      })
-    : "No recorded sign-in";
+const late = (time) => (time ? clockTime(time) : "No recorded sign-in");
 const editorActions = (user, self) =>
   [
     button("edit", "Edit account"),

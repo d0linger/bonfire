@@ -94,12 +94,13 @@ try {
   const lines = record.locator(".line-editor"), add = lines.getByRole("button", { name: "Add line", exact: true });
   for (const [i, price] of ["1,00", "2,00", "3,00"].entries()) {
     await add.click();
-    await lines.getByLabel("Description, line " + (i + 1), { exact: true }).fill('Part "' + (i + 1) + '"');
+    await lines.getByLabel("Description, line " + (i + 1), { exact: true }).fill('Part "' + (i + 1) + '" ');
     await lines.getByLabel("Unit price, line " + (i + 1), { exact: true }).fill(price);
   }
   await lines.getByRole("button", { name: "Remove line 1", exact: true }).click();
   assert.deepEqual(await lines.locator("[data-line-remove]").evaluateAll((all) => all.map((b) => b.title)), ["Remove line 1", "Remove line 2"]);
   assert.ok(await lines.getByLabel("Quantity, line 1", { exact: true }).evaluate((input) => input === document.activeElement));
+  assert.equal(await lines.getByLabel("Description, line 1", { exact: true }).inputValue(), 'Part "2" ');
   assert.equal(await record.locator("[name=positions]").inputValue(), '1 | Part "2" | 2,00\n1 | Part "3" | 3,00');
   assert.equal(await record.locator("[name=amount]").inputValue(), "5,00");
   for (const line of [2, 1]) await lines.getByRole("button", { name: "Remove line " + line, exact: true }).click();

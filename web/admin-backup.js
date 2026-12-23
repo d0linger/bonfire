@@ -1,13 +1,8 @@
+import { clockTime } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
-const stamp = (time) =>
-  time
-    ? new Date(time).toLocaleString("en-GB", {
-        dateStyle: "short",
-        timeStyle: "short",
-      })
-    : "No runs yet";
+const stamp = (time) => (time ? clockTime(time) : "No runs yet");
 const size = (bytes) =>
   bytes >= 1048576
     ? (bytes / 1048576).toLocaleString("en-GB", { maximumFractionDigits: 1 }) +
@@ -233,7 +228,7 @@ export async function mountBackup(host, { api }) {
             .map(
               (j) =>
                 "<tr><td>" +
-                esc(stamp(j.at)) +
+                esc(clockTime(j.at, true)) +
                 "</td><td>" +
                 esc(actions[j.action] || j.action) +
                 "<small>" +

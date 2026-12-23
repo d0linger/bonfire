@@ -54,7 +54,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, yearFigures } from "./domain.js";
+import { byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, yearFigures } from "./domain.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -2801,7 +2801,7 @@ function devicePage() {
         " · " +
         esc(s.role) +
         " · Device access expires " +
-        esc(new Date(s.expires).toLocaleString("en-GB")) +
+        esc(clockTime(s.expires, true)) +
         "</p>" +
         (!s.sealed && !s.recovery
           ? panel(
@@ -2826,7 +2826,7 @@ function devicePage() {
             esc(
               s.synced
                 ? "Last confirmed sync " +
-                    new Date(s.synced).toLocaleString("en-GB")
+                    clockTime(s.synced, true)
                 : "First sync pending",
             ) +
             '</p><div class="actions">' +
@@ -5231,10 +5231,10 @@ function openDonorLink(b) {
   });
 }
 // A time the database wrote, such as "2026-03-01 09:30:12.5+00", as a date and
-// a time of day in the browser's zone; one it cannot read stays as written.
+// a time of day; one it cannot read stays as written.
 const when = (text) => {
   const time = new Date(String(text || "").replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"));
-  return Number.isNaN(time.getTime()) ? String(text || "") : time.toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" });
+  return Number.isNaN(time.getTime()) ? String(text || "") : clockTime(time);
 };
 const donorRequest = (body) => api("donation-reports", body, bearer());
 // After the server records were read again for a save whose answer was lost.
@@ -8983,7 +8983,7 @@ function show() {
           ? "Recording still open"
           : "Local working copy") +
     (s.synced
-      ? " · Last sync " + new Date(s.synced).toLocaleString("en-GB")
+      ? " · Last sync " + clockTime(s.synced, true)
       : " · First sync pending") +
     (s.conflicts.length ? " · " + s.conflicts.length + " Cases to resolve" : "") +
     "   ·   " +

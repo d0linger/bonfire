@@ -38,11 +38,15 @@ function rowHTML(line, index) {
   );
 }
 
+// What the three fields of a row hold, as typed.
+function lineTyped(row) {
+  const typed = (part) => row.querySelector('[data-line="' + part + '"]').value;
+  return { quantity: typed("quantity"), description: typed("description"), price: typed("price") };
+}
+
 function lineValue(row) {
-  const quantity = row.querySelector('[data-line="quantity"]').value.trim();
-  const description = row.querySelector('[data-line="description"]').value.trim();
-  const price = row.querySelector('[data-line="price"]').value.trim();
-  return { quantity, description, price };
+  const { quantity, description, price } = lineTyped(row);
+  return { quantity: quantity.trim(), description: description.trim(), price: price.trim() };
 }
 
 function lineCentsOf({ quantity, price }) {
@@ -82,7 +86,7 @@ export function bindLineEditor(form) {
         body.insertAdjacentHTML("beforeend", rowHTML({ quantity: "1", description: "", price: "" }, body.rows.length));
         body.rows[body.rows.length - 1].querySelector('[data-line="description"]').focus();
       } else {
-        const at = remove.closest("tr").sectionRowIndex, left = [...body.rows].map(lineValue).filter((_, i) => i !== at);
+        const at = remove.closest("tr").sectionRowIndex, left = [...body.rows].map(lineTyped).filter((_, i) => i !== at);
         // Written anew, the rows below take over their new numbers.
         body.innerHTML = left.map(rowHTML).join("");
         (body.rows[Math.min(at, left.length - 1)]?.querySelector("input") || host.querySelector("[data-line-add]")).focus();

@@ -132,7 +132,10 @@ func TestWalletReceiptLinks(t *testing.T) {
 	q.Reason = "Confirmed second receipt"
 	f.atomic(a.saveWalletLink, path, q)
 	// The reason of a correction is for those who keep the books; an account
-	// that only reads sees that there is one.
+	// that only reads sees that there is one, also at the settlement it corrected.
+	if got := f.value("SELECT string_agg(data->>'Note',', ') FROM entries WHERE event=$1 AND kind='income' AND data->>'Reference' LIKE 'wallet-settlement%'", e); got != allocationNote {
+		t.Fatalf("the corrected settlement's note is %q", got)
+	}
 	reader := f.value("SELECT username FROM sessions LIMIT 1")
 	f.value("INSERT INTO grants_event(username,event) SELECT $1,unnest(ARRAY[$2,$3]::uuid[]) ON CONFLICT DO NOTHING RETURNING 'granted'", reader, e, ledger)
 	for role, want := range map[string]string{roleWrite: q.Reason, roleRead: auditWithheld} {

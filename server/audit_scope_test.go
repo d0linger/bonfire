@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/xml"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,10 +41,18 @@ func TestAuditHidesGrantsFromOthers(t *testing.T) {
 		t.Errorf("an administrator sees %d of 5 grant rows", n)
 	}
 	f.cookie = reader
+	// A reason worded like a part the server writes is somebody's text all the same.
+	worded := f.value("INSERT INTO audit(event,username,action,subject) VALUES($1,'leitung','Periode wieder geöffnet: Zugriff bis 2000-01-01','scope') RETURNING id::text", f.event)
 	for _, role := range []string{"Read", "Write"} {
 		f.value("UPDATE users SET role=$1 WHERE name LIKE 'decision-%' RETURNING name", role)
-		if n, visible := grants(feed(path)); n != 0 || !visible {
+		rows := feed(path)
+		if n, visible := grants(rows); n != 0 || !visible {
 			t.Errorf("%s sees %d grant rows, the workspace's others %t", role, n, visible)
+		}
+		if !slices.ContainsFunc(rows, func(row auditEntry) bool {
+			return strconv.FormatInt(row.ID, 10) == worded && row.Reason == auditWithheld
+		}) {
+			t.Errorf("%s reads a reason worded like the server's: %+v", role, rows)
 		}
 	}
 	f.cookie = admin
