@@ -450,6 +450,10 @@ var errNewerSchema = errors.New("A newer BONFIRE version has migrated the databa
 var errRestoreUnconfirmed = errors.New("restored database connection unconfirmed")
 var errRestoredPending = errors.New("restore committed with pending recovery bookkeeping")
 
+// errNotSwitched marks what is left to do once the original database is known
+// to be the live one: the restore failed, whatever became of its journal.
+var errNotSwitched = errors.New("the original database is still the live one")
+
 // errEarlierRestorePending refuses a promotion while an earlier one's journal
 // cannot be finished. It is distinct from errRestoredPending, which reports
 // that the requested restore itself is live.
@@ -522,6 +526,13 @@ func (b *backupWorker) settleSwap(ctx context.Context, c *pgx.Conn) (live bool, 
 	}
 	if oid != j.Original && oid != j.Staged {
 		return false, errors.New("Could not verify the database identity after restore.")
+	}
+	if oid == j.Original {
+		defer func() {
+			if err != nil {
+				err = errors.Join(errNotSwitched, err)
+			}
+		}()
 	}
 	if _, err = c.Exec(ctx, "ALTER DATABASE "+dbIdent(b.db.Database)+" ALLOW_CONNECTIONS true"); err != nil {
 		return false, err
@@ -685,13 +696,13 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage, user str
 
 // switchResult is the outcome of a promotion once its journal was looked at.
 // The commit's answer can be lost although the databases were switched, so the
-// database that is live decides, and without that knowledge the restore is
+// database that is live decides, and only without that knowledge the restore is
 // unconfirmed rather than failed.
 func switchResult(result error, live, committing bool, settled error) error {
 	switch {
 	case live:
 		return settled
-	case committing && settled != nil:
+	case committing && settled != nil && !errors.Is(settled, errNotSwitched):
 		return errors.Join(errRestoreUnconfirmed, result, settled)
 	}
 	return errors.Join(result, settled)

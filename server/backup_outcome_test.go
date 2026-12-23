@@ -25,6 +25,7 @@ func TestSwitchedDatabaseDecidesTheRestore(t *testing.T) {
 		{label: "committed, then no connection to look", committing: true, settled: lost, unconfirmed: true},
 		{label: "neither the commit nor the look was answered", result: lost, committing: true, settled: lost, unconfirmed: true},
 		{label: "the commit failed", result: lost, committing: true},
+		{label: "the commit failed and its journal stays", result: lost, committing: true, settled: errors.Join(errNotSwitched, lost)},
 		{label: "refused before the switch", result: lost, settled: lost},
 	} {
 		err := switchResult(tc.result, tc.live, tc.committing, tc.settled)

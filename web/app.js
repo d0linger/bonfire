@@ -102,6 +102,8 @@ import {
   untracedObservation,
   staysInPeriod,
   standingBalances,
+  backupState,
+  restoreNoted,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -8355,19 +8357,12 @@ let backupProblems = [],
   backupReading = false,
   backupTimer = 0;
 function backupFindings(answer) {
-  // A restore has no target below to keep its outcome.
-  const last = answer?.recent?.[0];
-  const noted = last?.outcome === "warning" && ["promote", "restore"].includes(last.action);
   return Object.entries(backupTargets).flatMap(([target, label]) => {
-    const health = answer?.[target];
-    if (!health) return [];
-    // S3 without its settings runs no more, so its last run says nothing now;
-    // it still shows when its schedule is overdue.
-    const runs = target !== "s3" || answer.s3Configured !== false;
-    if (runs && health.outcome === "failed") return [label + " · The last run failed."];
-    const late = Number(health.overdue) || 0;
-    if (late <= 15 * 60) return runs && health.outcome === "warning" ? [label + " · The last run ended with a note."] : [];
-    const hours = Math.floor(late / 3600);
+    const state = backupState(answer, target);
+    if (state === "failed") return [label + " · The last run failed."];
+    if (state === "warning") return [label + " · The last run ended with a note."];
+    if (state !== "overdue") return [];
+    const hours = Math.floor(answer[target].overdue / 3600);
     return [
       label +
         " · " +
@@ -8377,7 +8372,7 @@ function backupFindings(answer) {
             ? "Overdue for " + hours + " hours."
             : "Overdue for " + Math.floor(hours / 24) + " days."),
     ];
-  }).concat(noted ? ["A backup job ended with a note."] : []);
+  }).concat(restoreNoted(answer) ? ["A backup job ended with a note."] : []);
 }
 function paintBackup() {
   const box = document.querySelector("#backup-check");

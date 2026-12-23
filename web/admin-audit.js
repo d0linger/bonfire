@@ -1,3 +1,4 @@
+import { backupState, restoreNoted } from "./domain.js";
 import { appNamed, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { download } from "./files.js";
@@ -373,23 +374,22 @@ export function mountAudit(host, { api, identity, search = "" }) {
   });
 }
 
-// How a target's last run ended counts with or without a schedule, as the
-// overview tells it. Only a target that runs no more, as S3 without its
-// settings, says nothing by it.
-function backupStatus(target, { probe = false, runs = true } = {}) {
-  if (!target) return "Unknown";
-  const scheduled = probe || target.enabled;
-  if (runs && target.outcome === "failed")
-    return "Failed · " + when(target.lastAttempt);
-  if (scheduled && target.due)
-    return "Overdue · last success " + when(target.lastSuccess);
-  if (runs && target.outcome === "warning")
-    return "Done with a note · " + when(target.lastAttempt);
-  if (!scheduled)
-    return target.lastSuccess
-      ? "Schedule off · last success " + when(target.lastSuccess)
+function backupStatus(answer, target) {
+  const health = answer?.[target];
+  if (!health) return "Unknown";
+  switch (backupState(answer, target)) {
+    case "failed":
+      return "Failed · " + when(health.lastAttempt);
+    case "overdue":
+      return "Overdue · last success " + when(health.lastSuccess);
+    case "warning":
+      return "Done with a note · " + when(health.lastAttempt);
+  }
+  if (target !== "probe" && !health.enabled)
+    return health.lastSuccess
+      ? "Schedule off · last success " + when(health.lastSuccess)
       : "Schedule disabled";
-  if (target.lastSuccess) return "Successful · " + when(target.lastSuccess);
+  if (health.lastSuccess) return "Successful · " + when(health.lastSuccess);
   return "No successful check recorded";
 }
 
@@ -424,9 +424,9 @@ export function mountStatus(host, { api }) {
       const links =
         '<div class="actions"><button type="button" class="secondary" data-admin-route="Backup">Open backups</button>' +
         '<button type="button" class="secondary" data-admin-route="Audit-Log">Open audit log</button></div>';
-      const jobs = [backup?.local, backup?.s3, backup?.probe, backup?.recent?.[0]];
-      const failed = jobs.slice(0, 3).some((x) => x?.outcome === "failed");
-      const noted = jobs.some((x) => x?.outcome === "warning");
+      const states = ["local", "s3", "probe"].map((target) => backupState(backup, target));
+      const failed = states.includes("failed");
+      const noted = states.includes("warning") || restoreNoted(backup);
       const warning = failed
         ? '<div class="ops-warning"><strong>Backup or restore test failed.</strong> <button type="button" class="secondary" data-admin-route="Audit-Log" data-admin-search="Backup">View backup events</button></div>'
         : noted
@@ -476,9 +476,9 @@ export function mountStatus(host, { api }) {
         "</div>" +
         panel(
           "Operational checks",
-          row("Local backup", backupStatus(backup?.local)) +
-            row("S3 backup", backupStatus(backup?.s3, { runs: backup?.s3Configured !== false })) +
-            row("Restore test", backupStatus(backup?.probe, { probe: true })) +
+          row("Local backup", backupStatus(backup, "local")) +
+            row("S3 backup", backupStatus(backup, "s3")) +
+            row("Restore test", backupStatus(backup, "probe")) +
             (s.chainsVerifiedAt
               ? integrity(s.chains, s.chainsVerifiedAt)
               : row("Integrity check", "No verification since startup")) +

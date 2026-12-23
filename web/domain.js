@@ -668,6 +668,23 @@ export function pooledRevenue(rows) {
   }
   return total;
 }
+// How a backup target stands, for the overview and the system status alike: its
+// last run failed, it is late by more than the 15 minutes the alert rules allow,
+// or its last run ended with a note; a schedule is not needed for the first and
+// the last. S3 without its settings runs no more, so its last run says nothing
+// now; it still shows when its schedule is overdue.
+export function backupState(answer, target) {
+  const health = answer?.[target];
+  const runs = target !== "s3" || answer?.s3Configured !== false;
+  if (runs && health?.outcome === "failed") return "failed";
+  if ((Number(health?.overdue) || 0) > 15 * 60) return "overdue";
+  return runs && health?.outcome === "warning" ? "warning" : "";
+}
+// A restore has no target above to keep its outcome.
+export function restoreNoted(answer) {
+  const last = answer?.recent?.[0];
+  return last?.outcome === "warning" && ["promote", "restore"].includes(last.action);
+}
 export async function countID(kind, wallet, phase) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",

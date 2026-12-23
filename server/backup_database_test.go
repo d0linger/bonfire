@@ -322,6 +322,19 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		if err := w.recoverSwap(ctx, frozen); err != nil || len(w.state.PendingEffective) != 0 {
 			t.Fatalf("an aborted swap journaled its schedule receipts: %v", err)
 		}
+		// With the original database live nothing was switched, also while its
+		// journal cannot be finished.
+		writeJournal(swapJournal{Original: oid, Staged: oid + 1, User: "exercise", FallbackDB: "old_test"})
+		if _, err := frozen.Exec(ctx, "SET ROLE pg_monitor"); err != nil {
+			t.Fatal(err)
+		}
+		live, stuck := w.settleSwap(ctx, frozen)
+		if _, err := frozen.Exec(ctx, "RESET ROLE"); err != nil {
+			t.Fatal(err)
+		}
+		if live || !errors.Is(stuck, errNotSwitched) {
+			t.Fatalf("the original database stayed live: %v %v", live, stuck)
+		}
 		j := swapJournal{Staged: oid, User: "exercise", FallbackDB: "old_test", Effective: []scheduleChange{receipt}}
 		writeJournal(j)
 		if err := w.recoverSwap(ctx, frozen); !errors.Is(err, errRestoredPending) {

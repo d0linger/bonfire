@@ -130,9 +130,11 @@ try {
   // So does the row of its target; S3 without its settings runs no more.
   assert.match(await page.locator(".ops-admin").innerText(), /Local backup\s+Schedule off[^]*S3 backup\s+Schedule off[^]*Restore test\s+Done with a note/);
   await page.unroute("**/api/admin/backup");
-  await page.route("**/api/admin/backup", (route) => route.fulfill({ json: { local: { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" } } }));
+  await page.route("**/api/admin/backup", (route) => route.fulfill({ json: { s3Configured: false, s3: { enabled: false, outcome: "failed", overdue: 3 * 86400, lastSuccess: "2854-05-17T10:00:00Z" },
+    local: { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" } } }));
   await page.locator(".ops-admin").getByRole("button", { name: "Refresh", exact: true }).click();
-  await page.waitForFunction(() => /Local backup\s+Done with a note/.test(document.querySelector(".ops-admin").innerText));
+  await page.waitForFunction(() => /Local backup\s+Done with a note[^]*S3 backup\s+Overdue/.test(document.querySelector(".ops-admin").innerText));
+  assert.match(await page.locator(".ops-warning").first().innerText(), /^A backup job ended with a note\./);
   await page.unroute("**/api/admin/backup");
   assert.deepEqual(errors, []);
   await context.close();
