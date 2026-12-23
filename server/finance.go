@@ -55,6 +55,44 @@ func cashAdjustment(r row, includes func(string) bool, pooled bool) int64 {
 	return adjustment
 }
 
+// movingKinds only move cash between tills, or between a till and elsewhere.
+var movingKinds = strings.Fields("supply skim transfer cashback payout")
+
+// settledTill names the wallet whose takings a booking counts in: the one it
+// names, else for cash the one it has as its account. Cash without either came
+// out of all wallets together, so only their combined settlement covers it.
+func settledTill(r row) (wallet string, together bool) {
+	if r.Data.Wallet != "" || slices.Contains(movingKinds, r.Kind) ||
+		cashAdjustment(r, func(id string) bool { return id != "" }, true) == 0 {
+		return r.Data.Wallet, false
+	}
+	return r.Data.Account, r.Data.Account == ""
+}
+
+// paidFromTakings is the share of a count's takings that the event's own
+// bookings used up: the cash its wallet paid out, less the cash booked into it.
+// The takings are counted before those payments, but a handover finds only the
+// cash that is left. The share stays in the event as its income, so the
+// payments are covered there. A payment counts whenever it was made: one from
+// before the opening count, or after the closing count, came out of the same
+// cash. Top-ups, collections and transfers only move cash.
+func paidFromTakings(rows []row, wallet string, counted int64) int64 {
+	wallets := map[string]bool{}
+	for _, r := range rows {
+		if r.Kind == "wallet" && (wallet == "" || r.ID == wallet) {
+			wallets[r.ID] = true
+		}
+	}
+	var paid int64
+	for _, r := range rows {
+		if slices.Contains(movingKinds, r.Kind) || r.ID == pooledSettlement || strings.HasPrefix(r.ID, "settlement:") {
+			continue
+		}
+		paid += cashAdjustment(r, func(id string) bool { return wallets[id] }, wallet == "")
+	}
+	return max(0, min(paid, counted))
+}
+
 func withinCount(movement, closing data) bool {
 	if closing.Date == "" || movement.Date != closing.Date {
 		return closing.Date == "" || movement.Date < closing.Date

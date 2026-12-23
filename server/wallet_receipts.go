@@ -16,8 +16,8 @@ type walletReceiptChange struct {
 	Revision, SourceRevision, PostRevision, Amount, Counted int64
 	CorrectPosted                                           bool
 	// handover marks an allocation made by the handover to the cashbook; it
-	// records the same amount again to confirm it against the current count
-	// and correct the posting.
+	// records the same amount again to confirm it against the current count,
+	// and posts in the event exactly what the cashbook does not hold.
 	handover bool
 }
 
@@ -215,6 +215,7 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 		return d, err
 	}
 	var countDate string
+	var wallet data
 	var priorPost int64
 	var prior row
 	var pooled bool
@@ -237,6 +238,9 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 		}
 		if v.Kind == "count" && v.Data.Phase == "Ende" && v.Data.Wallet == q.Wallet {
 			countDate = v.Data.Date
+		}
+		if v.Kind == "wallet" && v.ID == q.Wallet {
+			wallet = v.Data
 		}
 	}
 	counted, known := walletRevenue(relevant, q.Wallet)
@@ -282,7 +286,10 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 	}
 	// A source may need to be released in several steps after a count correction.
 	// Only reduce a previous posting to a valid, non-negative remaining amount.
-	correct := newLinked <= counted && priorPost > counted-newLinked
+	correct := newLinked <= counted && (priorPost > counted-newLinked || q.handover && priorPost != counted-newLinked)
+	if correct && prior.Revision == 0 && q.Wallet == "" && d.Accounts {
+		return d, problem{409, "Post the income of all wallets to an account first, then hand over."}
+	}
 	if correct && (!q.CorrectPosted || short(q.Reason, 3)) {
 		return d, problem{409, "Confirm the correction to the previously posted income and give a reason."}
 	}
@@ -298,8 +305,11 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 		}
 		n := counted - newLinked
 		v := prior.Data
-		v.Amount = &n
 		v.Note = allocationNote
+		if prior.Revision == 0 {
+			v = newSettlement(q.Wallet, wallet, countDate)
+		}
+		v.Amount = &n
 		v.BalanceOrder = 0
 		v.PostingOrder = 0
 		v.dropPieces()
@@ -321,4 +331,16 @@ func linkWalletReceipt(ctx context.Context, tx pgx.Tx, r *http.Request, d, ledge
 		}
 	}
 	return d, nil
+}
+
+// newSettlement is the posting of a count's takings in the event, as the
+// settlement dialog books it: dated on the closing count it settles, without a
+// note. The reason stays with the allocation.
+func newSettlement(id string, wallet data, day string) data {
+	if id == "" {
+		return data{Label: "Cash settlement for all wallets", Date: day, Method: "Bar", Reference: "wallet-settlement-total"}
+	}
+	// A long wallet name is cut to what a description holds.
+	label := []rune("Bar settlement " + wallet.Label)
+	return data{Label: string(label[:min(len(label), 200)]), Date: day, Account: id, Wallet: id, Bar: wallet.Bar, Method: "Bar", Reference: "wallet-settlement"}
 }

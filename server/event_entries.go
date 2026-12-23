@@ -159,6 +159,7 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 	if frozen {
 		return problem{409, inApprovedPeriod}
 	}
+	till, together := settledTill(current)
 	var blocker string
 	err = tx.QueryRow(ctx, `SELECT CASE
 		WHEN EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND amount>0) THEN 'Release the wallet allocation before moving or removing this receipt.'
@@ -170,11 +171,11 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		  THEN 'Other entries or original documents reference this entry. Review the linked records first.'
 		WHEN EXISTS(SELECT FROM fire_account_links WHERE event=$1 AND local_id=$2) THEN 'This account is linked to a fire brigade account.'
 		WHEN $6 AND EXISTS(SELECT FROM event_catalog_wallets WHERE event=$1 AND local_id=$2) THEN 'Add this physical wallet from the catalogue in the destination event.'
-        WHEN $3<>'' AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement:' || $3) THEN 'This wallet has already been settled.'
-		WHEN ($3<>'' OR $4='count') AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement-total') THEN 'The wallets have been settled together.'
+		WHEN $7<>'' AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement:' || $7) THEN 'This wallet has already been settled.'
+		WHEN ($8 OR $4='count' OR EXISTS(SELECT FROM entries WHERE event=$1 AND id=$7 AND kind='wallet')) AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement-total') THEN 'The wallets have been settled together.'
 		WHEN $4='period' AND EXISTS(SELECT FROM period_closures WHERE period_id=$2) THEN 'A closing record already exists for this period.'
 		WHEN $4='donation' AND EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2') AND r.period=$5) THEN 'A donation review already exists for this reporting period.'
-		ELSE '' END`, source.Event, current.ID, v.Wallet, current.Kind, donationPeriod(v), moving).Scan(&blocker)
+		ELSE '' END`, source.Event, current.ID, v.Wallet, current.Kind, donationPeriod(v), moving, till, together).Scan(&blocker)
 	if err != nil {
 		return err
 	}
