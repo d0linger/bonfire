@@ -1,3 +1,4 @@
+import { settlementLabel } from "../web/wallet-receipts.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fiscalRange } from "../web/fiscal-picker.js";
@@ -241,6 +242,11 @@ test("R03–R06 shared cash settlement vectors", async () => {
       assert.equal(paidFromTakings([{ ID: "Nord", Kind: "wallet", Data: {} }, ...entries], wallet, c.unbooked), c.paid, c.name);
     assert.equal(summary([...entries,r("income",c.unbooked)]).receipts,c.net,c.name);
   }
+});
+
+test("the description of a settlement holds a wallet name of any length", () => {
+  assert.equal(settlementLabel("Nord"), "Bar settlement Nord");
+  assert.equal([...settlementLabel("🔥".repeat(200))].length, 200);
 });
 
 test("a till's payments are found by wallet, by account and without either, and its own settlement offsets none", () => {

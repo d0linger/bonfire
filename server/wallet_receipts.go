@@ -340,5 +340,7 @@ func newSettlement(id string, wallet data, day string) data {
 	if id == "" {
 		return data{Label: "Cash settlement for all wallets", Date: day, Method: "Bar", Reference: "wallet-settlement-total"}
 	}
-	return data{Label: "Bar settlement " + wallet.Label, Date: day, Account: id, Wallet: id, Bar: wallet.Bar, Method: "Bar", Reference: "wallet-settlement"}
+	// A long wallet name is cut to what a description holds.
+	label := []rune("Bar settlement " + wallet.Label)
+	return data{Label: string(label[:min(len(label), 200)]), Date: day, Account: id, Wallet: id, Bar: wallet.Bar, Method: "Bar", Reference: "wallet-settlement"}
 }

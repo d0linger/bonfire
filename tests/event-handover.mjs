@@ -43,6 +43,14 @@ await cashier("online?event=" + uncounted.ID, { Ops: [...stand(countedTill, 0, 4
 const banked = await cashier("events", { Name: "Synthetic banked", Starts: day, Ends: day, Year: year.ID }), bankedTill = randomUUID();
 await cashier("online?event=" + banked.ID, { Ops: stand(bankedTill, 0, 8000, spend("", 3000)) });
 
+// A till that paid out all it took, once with a receipt assigned to it by hand.
+const spent = await cashier("events", { Name: "Synthetic spent", Starts: day, Ends: day, Year: year.ID }), spentTill = randomUUID();
+await cashier("online?event=" + spent.ID, { Ops: stand(spentTill, 0, 0, spend(spentTill, 6000)) });
+const undone = await cashier("events", { Name: "Synthetic undone", Starts: day, Ends: day, Year: year.ID }), undoneTill = randomUUID(), typedIn = randomUUID();
+await cashier("online?event=" + undone.ID, { Ops: stand(undoneTill, 0, 0, spend(undoneTill, 6000)) });
+await cashier("online?event=" + ledger.ID, { Ops: [make(typedIn, "income", { Label: "Synthetic assigned by hand", Amount: 2000, Method: "Bar" })] });
+await cashier("events/wallet-links", { Event: undone.ID, Wallet: undoneTill, Receipt: typedIn, Request: randomUUID(), SourceRevision: 1, Revision: 0, PostRevision: 0, Amount: 2000, Counted: 6000, Reason: "" });
+
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -197,6 +205,22 @@ try {
   assert.equal(await observe.count(), 0);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+  // Nothing is left to hand over from a till that paid out all it took; its takings are posted in the event.
+  await open(spent);
+  await page.locator('.tabs [data-page="Geldtaschen"]').click();
+  await page.locator('article [data-settle="' + spentTill + '"]').waitFor();
+  assert.equal(await page.locator('article [data-handover="' + spentTill + '"]').count(), 0);
+  // The receipt assigned by hand is released in the same dialog and stays as it is.
+  await open(undone);
+  await page.locator('.tabs [data-page="Geldtaschen"]').click();
+  await page.locator('article [data-handover="' + undoneTill + '"]').first().click();
+  await dialog.getByText("Nothing is handed over any more. The receipt stays in the cashbook; delete it there with a reason.").waitFor();
+  assert.equal(await dialog.locator("form").evaluate((form) => form.checkValidity()), false, "A release asks for its reason.");
+  await dialog.locator('[name="reason"]').fill("Synthetic release");
+  await dialog.getByRole("button", { name: "Hand over", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator('article [data-handover="' + undoneTill + '"]').waitFor({ state: "detached" });
+  await page.getByText(/Linked cashbook receipts\s+€\s*0,00\s+·\s+Posted here\s+€\s*60,00/).first().waitFor();
   assert.deepEqual(errors, []);
   console.log("PASS a till that paid for the event hands over the cash that is left, and the event closes at zero");
   console.log("PASS a refused close records no handover, keeps the dialog with its entries, and goes through once corrected");

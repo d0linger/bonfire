@@ -17,6 +17,8 @@ export function cashSettlement(rows, wallet) {
     due: countedCash==null ? null : countedCash-kept,
     remaining: countedCash==null ? null : countedCash-linked-posting};
 }
+/** The description of a wallet's settlement; a long name is cut to the 200 characters one holds, as the server does. @param {string} wallet its name */
+export const settlementLabel = (wallet) => [..."Bar settlement " + wallet].slice(0, 200).join("");
 export function allocationFields() {
   return '<label>Cashbook receipt<select name="receipt" aria-label="Cashbook receipt" required></select></label>'+
    '<div class="actions"><button type="button" data-receipt-prev>Previous receipts</button><button type="button" data-receipt-next>More receipts</button></div>'+

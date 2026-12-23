@@ -1,4 +1,4 @@
-import { cashSettlement, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
+import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
@@ -3836,16 +3836,17 @@ function unpostedSettlements(entries) {
 // Why the server would refuse to hand over this receipt for the amount, as it
 // checks it; empty when it takes it. Only a receipt a handover took follows a
 // recount, while it still states what was handed over and counts for no other
-// event; a release only needs that handover.
+// event; a release leaves the receipt as it is and only needs its allocation.
 function handoverChange(receipt, amount) {
   if (amount > 0 && receipt.Method && receipt.Method !== "Bar") return "Choose a cash receipt for the handover.";
   // A receipt assigned to an event as a whole counts there already.
   if (amount > 0 && receipt.EventAssigned) return "This receipt is assigned to an event. Remove that assignment first.";
   if (receipt.Total === amount) return amount > receipt.Available ? "The receipt has insufficient unallocated funds for this allocation." : "";
-  const taken = receipt.Assigned > 0 && receipt.Handed != null;
-  if (taken && amount > 0 && receipt.Handed === receipt.Total && receipt.Total - receipt.Available > 0)
+  if (amount === 0 && receipt.Assigned > 0) return "";
+  const taken = receipt.Assigned > 0 && receipt.Handed === receipt.Total;
+  if (taken && receipt.Total - receipt.Available > 0)
     return "This receipt also counts for another event. Choose a receipt of this event alone.";
-  return taken && (amount === 0 || receipt.Handed === receipt.Total) ? "" : "This receipt states another amount than the cash to hand over. Choose the receipt of this handover, or book a new one.";
+  return taken ? "" : "This receipt states another amount than the cash to hand over. Choose the receipt of this handover, or book a new one.";
 }
 async function openHandover(b) {
   canWrite();
@@ -9542,7 +9543,7 @@ async function submit(f) {
     await queueBatch(ready.map(({ wallet, state, end, amount }) => [
       "income",
       {
-        Label: "Bar settlement " + wallet.Data.Label,
+        Label: settlementLabel(wallet.Data.Label),
         Date: end.Data.Date,
         Account: wallet.ID,
         Wallet: wallet.ID,
@@ -9565,7 +9566,7 @@ async function submit(f) {
     if(!end || state.countedCash==null || amount<0 || amount!==Number(f.dataset.amount))throw Error("The count changed. Review settlement again.");
     const account=id || vals.Account || "";
     if(s.event.Accounts && !account)throw Error("Select a posting account.");
-    await queue("income",{Label:wallet?"Bar settlement "+wallet.Data.Label:"Cash settlement for all wallets",
+    await queue("income",{Label:wallet?settlementLabel(wallet.Data.Label):"Cash settlement for all wallets",
       Date:state.posted?.Data.Date || end.Data.Date,Account:account,Wallet:id,Bar:wallet?.Data.Bar || "",
       Amount:amount,Method:"Bar",Reference:id?"wallet-settlement":"wallet-settlement-total",Note:vals.reason || ""},
       state.target,state.posted?.Revision || 0);

@@ -299,7 +299,8 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	if needed > 0 && current.Data.Method != "" && current.Data.Method != "Bar" {
 		return current, problem{409, "Choose a cash receipt for the handover."}
 	}
-	if *current.Data.Amount == needed {
+	// A release, as on the allocation page, leaves the receipt as it is.
+	if *current.Data.Amount == needed || needed == 0 {
 		return current, nil
 	}
 	// Only a receipt a handover took follows a recount, and only while it still
@@ -310,16 +311,14 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
  ORDER BY revision DESC LIMIT 1),-1)`, source, q.Receipt, q.Event, q.Wallet).Scan(&handed); err != nil {
 		return current, err
 	}
-	// A release leaves the receipt as it is; a correction needs it as handed over.
-	if mine == 0 || handed < 0 || needed > 0 && handed != *current.Data.Amount {
+	if mine == 0 || handed != *current.Data.Amount {
 		return current, problem{409, "This receipt states another amount than the cash to hand over. Choose the receipt of this handover, or book a new one."}
 	}
 	var shared bool
 	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM wallet_receipt_links WHERE source_event=$1 AND receipt=$2 AND amount>0 AND NOT (event=$3 AND wallet=$4))", source, q.Receipt, q.Event, q.Wallet).Scan(&shared); err != nil {
 		return current, err
 	}
-	// Releasing this count leaves the receipt as it is, so another event's share does not matter then.
-	if shared && needed > 0 {
+	if shared {
 		return current, problem{409, "This receipt also counts for another event. Choose a receipt of this event alone."}
 	}
 	return current, nil

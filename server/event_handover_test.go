@@ -435,7 +435,7 @@ func (f *transactionFixture) handoverAfterPeriod(t *testing.T, year, next, since
 func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	const day, path = "2088-12-19", "/api/events/handover"
+	const day, path = "2731-12-19", "/api/events/handover"
 	number := func(n int64) *int64 { return &n }
 	// Only the first handover is interrupted at every statement; the others run once.
 	run := func(fn endpoint, path string, body any) any {
@@ -446,7 +446,7 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 		}
 		return result
 	}
-	year := run(a.years, "/api/years", fiscalYear{Name: "Synthetic till year", Starts: "2088-10-01", Ends: "2089-09-30"}).(fiscalYear)
+	year := run(a.years, "/api/years", fiscalYear{Name: "Synthetic till year", Starts: "2731-10-01", Ends: "2732-09-30"}).(fiscalYear)
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	post := func(event string, ops ...op) {
 		t.Helper()
@@ -593,6 +593,23 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 	nothing := fresh(fair, 20000, 20000)
 	nothing.PostRevision = cents("SELECT revision::text FROM entries WHERE event=$1 AND id='settlement:till'", fair)
 	refused(nothing, "Nothing is left to hand over")
+	// Its takings are posted in the event as with any settlement, and it closes.
+	empty := start(count("Anfang", "till", 0), paid(9000), count("Ende", "till", 0))
+	refused(fresh(empty, 9000, 9000), "Nothing is left to hand over")
+	all := entry("income", 9000, data{Method: "Bar", Wallet: "till", Account: "till", Reference: "wallet-settlement"})
+	all.Target = "settlement:till"
+	post(empty, all, entry("actual", 0, data{}))
+	run(a.syncEvent, "/api/online?event="+empty, request{Action: "Abschluss"})
+	// A receipt assigned by hand is released like one a handover booked.
+	kiosk := start(count("Anfang", "till", 0), paid(9000), count("Ende", "till", 0))
+	byHand := entry("income", 4000, data{Method: "Bar"})
+	post(ledger, byHand)
+	f.event = kiosk
+	run(a.saveWalletLink, "/api/events/wallet-links", walletReceiptChange{Event: kiosk, Wallet: "till", Receipt: byHand.Target, Request: uuid(), SourceRevision: 1, Amount: 4000, Counted: 9000})
+	hand(adjust(kiosk, byHand.Target, 9000, 9000))
+	if linked(kiosk) != 0 || receiptAmount(byHand.Target) != 4000 || !strings.HasPrefix(posting(kiosk, "settlement:till"), "9000 ") {
+		t.Fatalf("after releasing a typed receipt: %d allocated, receipt %d, %q", linked(kiosk), receiptAmount(byHand.Target), posting(kiosk, "settlement:till"))
+	}
 
 	// A receipt typed into the cashbook states the cash that was there; another allocated receipt counts towards it.
 	market := start(count("Anfang", "till", 0), paid(2000), count("Ende", "till", 10000))
@@ -609,12 +626,34 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 	}
 
 	// All wallets counted together: a cash expense without a wallet came out of them.
-	fete := start(count("Anfang", "", 10000), entry("expense", 4000, data{Method: "Bar"}), count("Ende", "", 26000))
+	loose := entry("expense", 4000, data{Method: "Bar"})
+	fete := start(count("Anfang", "", 10000), loose, count("Ende", "", 26000))
 	pooled := fresh(fete, 20000, 4000)
 	pooled.Wallet = ""
 	receipt = hand(pooled)
 	if got := posting(fete, pooledSettlement); receiptAmount(receipt) != 16000 || got != "4000 Cash settlement for all wallets wallet-settlement-total" || balance(fete) != 0 {
 		t.Fatalf("all wallets together: %d handed over, %q kept, balance %d", receiptAmount(receipt), got, balance(fete))
+	}
+	// It is settled with them, so it is corrected instead of removed.
+	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": fete, "Target": loose.Target,
+		"Request": uuid(), "Revision": 1, "Reason": "Synthetic removal"}); err == nil || !strings.Contains(err.Error(), "settled together") {
+		t.Fatalf("a settled expense was removed: %v", err)
+	}
+	// Neither a transfer nor cash of another account is part of the takings.
+	for _, v := range []data{{Method: "Überweisung"}, {Method: "Bar", Account: "office"}} {
+		other := entry("expense", 500, v)
+		post(fete, other)
+		run(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": fete, "Target": other.Target, "Request": uuid(), "Revision": 1, "Reason": "Synthetic removal"})
+	}
+
+	// A wallet name as long as allowed is cut in the description of its settlement.
+	long := till.Data.Label
+	till.Data.Label = strings.Repeat("ü", 200)
+	parade := start(count("Anfang", "till", 0), paid(1000), count("Ende", "till", 2000))
+	till.Data.Label = long
+	hand(fresh(parade, 3000, 1000))
+	if got := f.value("SELECT data->>'Label' FROM entries WHERE event=$1 AND id='settlement:till'", parade); chars(got) != 200 || !strings.HasPrefix(got, "Bar settlement ü") {
+		t.Fatalf("the settlement is described as %q", got)
 	}
 
 	// An expense entered by mistake is corrected to nothing after the handover, and the handover follows it.
@@ -622,7 +661,7 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 	stall := start(count("Anfang", "till", 0), mistaken, count("Ende", "till", 10000))
 	receipt = hand(fresh(stall, 12000, 2000))
 	mistaken.ID, mistaken.Base = uuid(), 1
-	mistaken.Data.Amount, mistaken.Data.Note = number(0), "Entered by mistake"
+	mistaken.Data.Amount, mistaken.Data.Note = number(0), "Synthetic wrong purchase"
 	post(stall, mistaken)
 	hand(adjust(stall, receipt, 10000, 0))
 	if receiptAmount(receipt) != 10000 || linked(stall) != 10000 || !strings.HasPrefix(posting(stall, "settlement:till"), "0 ") || balance(stall) != 0 {
