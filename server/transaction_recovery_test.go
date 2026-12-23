@@ -59,10 +59,11 @@ func (f *transactionFixture) snapshot() map[string]string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	// Collect the small fixture in one query to keep failure tests inexpensive.
+	// All tests share this database, and every interrupted statement compares
+	// it: one query gives each table's row count and a checksum of its rows.
 	parts := make([]string, 0, len(names))
 	for i, name := range names {
-		parts = append(parts, fmt.Sprintf("SELECT %d AS table_index, coalesce(string_agg(to_jsonb(r)::text, E'\\n' ORDER BY to_jsonb(r)::text),'') AS state FROM %s AS r", i, pgx.Identifier{name}.Sanitize()))
+		parts = append(parts, fmt.Sprintf("SELECT %d AS table_index, count(*)::text||' '||coalesce(sum(hashtextextended(r::text,0)),0) AS state FROM %s AS r", i, pgx.Identifier{name}.Sanitize()))
 	}
 	result, err := f.owner.Query(f.t.Context(), strings.Join(parts, " UNION ALL "))
 	if err != nil {
@@ -208,6 +209,26 @@ func (f *transactionFixture) value(query string, args ...any) string {
 		f.t.Fatal(err)
 	}
 	return s
+}
+
+// The fingerprint sees a single changed field, also where two rows only swap it,
+// and is the same again once the change is taken back.
+func TestSnapshotSeesAChangedField(t *testing.T) {
+	f := newTxFixture(t)
+	year := f.atomic(f.app.years, "/api/years", fiscalYear{Name: "Synthetic snapshot", Starts: "2769-01-01", Ends: "2769-12-31"}).(fiscalYear)
+	for _, name := range []string{"Synthetic A", "Synthetic B"} {
+		f.atomic(f.app.events, "/api/events", event{Name: name, Year: year.ID, Starts: year.Starts, Ends: year.Ends})
+	}
+	const swap = `UPDATE events SET name=CASE name WHEN 'Synthetic A' THEN 'Synthetic B' ELSE 'Synthetic A' END WHERE fiscal_year=$1 AND name LIKE 'Synthetic _'`
+	before := f.snapshot()["events"]
+	for _, changed := range []bool{true, false} {
+		if _, err := f.owner.Exec(t.Context(), swap, year.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.snapshot()["events"]; (got != before) != changed {
+			t.Fatalf("fingerprint %s after %s, changed want %t", got, before, changed)
+		}
+	}
 }
 
 func TestTransactionalRecovery(t *testing.T) {

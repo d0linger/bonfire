@@ -141,6 +141,16 @@ try {
   await page.getByText("Second outage.").waitFor();
   down = false;
   await page.getByText("Second outage.").waitFor({ state: "detached" });
+  // A reading that fails after a later one answered says nothing any more.
+  const held = Promise.withResolvers(), late = async (route) => { await page.unroute(files, late); await held.promise; await route.fulfill({ status: 503, body: "Late outage." }); };
+  await page.route(files, late);
+  await refresh.click();
+  const answered = readAgain();
+  await refresh.click();
+  await answered;
+  held.resolve();
+  await page.waitForTimeout(500);
+  assert.equal(await page.getByText("Late outage.").count(), 0);
   await page.unroute(files);
   await page.unroute(save);
   await page.unroute("**/api/admin/backup?files=all");

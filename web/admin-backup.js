@@ -282,14 +282,14 @@ export async function mountBackup(host, { api }) {
   host.addEventListener("input", (e) => {
     if (e.target.closest('[data-bk-form="schedule"]')) scheduleDirty = true;
   });
-  // Reading by itself leaves what a failed save or start said where it is.
-  const reread = (poll = false) => refresh(poll).catch((e) => (!poll || ["", "Job accepted.", outage].includes(notice)) && message(e.message, true));
+  // A failed reading leaves what a failed save or start said where it is.
+  const reread = (poll = false) => refresh(poll).catch((e) => ["", "Job accepted.", "Schedule saved.", outage].includes(notice) && message(e.message, true));
   async function refresh(poll = false) {
     clearTimeout(timer);
     const revision = ++refreshRevision, again = (wait) => (timer = setTimeout(() => host.isConnected && reread(true), wait));
     const latest = await api("admin/backup?files=all").catch((error) => {
       if (state && revision === refreshRevision && !(error.status < 500)) again(5000); // until the server answers
-      throw error;
+      if (revision === refreshRevision) throw error; // a later reading gives its own answer
     });
     if (!host.isConnected || revision !== refreshRevision) return;
     // The server answers again: its last failed answer is no longer news.
