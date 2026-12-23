@@ -43,6 +43,10 @@ await cashier("online?event=" + uncounted.ID, { Ops: [...stand(countedTill, 0, 4
 const banked = await cashier("events", { Name: "Synthetic banked", Starts: day, Ends: day, Year: year.ID }), bankedTill = randomUUID();
 await cashier("online?event=" + banked.ID, { Ops: stand(bankedTill, 0, 8000, spend("", 3000)) });
 
+// The same with account assignment, where the event keeps a balance per account.
+const accounted = await cashier("events", { Name: "Synthetic accounted", Starts: day, Ends: day, Year: year.ID, Accounts: true }), accountedTill = randomUUID(), bank = randomUUID();
+await cashier("online?event=" + accounted.ID, { Ops: [make(bank, "account", { Label: "Synthetic bank" }), ...stand(accountedTill, 0, 8000,
+  make(randomUUID(), "expense", { Label: "Synthetic invoice", Amount: 3000, Method: "Überweisung", Account: bank }))] });
 // A till that paid out all it took, once with a receipt assigned to it by hand.
 const spent = await cashier("events", { Name: "Synthetic spent", Starts: day, Ends: day, Year: year.ID }), spentTill = randomUUID();
 await cashier("online?event=" + spent.ID, { Ops: stand(spentTill, 0, 0, spend(spentTill, 6000)) });
@@ -201,6 +205,13 @@ try {
   await page.locator('.tabs [data-page="Geldtaschen"]').click();
   await page.locator('article [data-handover="' + bankedTill + '"]').first().click();
   await dialog.getByText(/Handed over\s+€\s*80,00/).waitFor();
+  await shortfall.waitFor();
+  assert.equal(await observe.count(), 0);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await open(accounted);
+  await page.locator('.tabs [data-page="Geldtaschen"]').click();
+  await page.locator('article [data-handover="' + accountedTill + '"]').first().click();
   await shortfall.waitFor();
   assert.equal(await observe.count(), 0);
   await page.keyboard.press("Escape");

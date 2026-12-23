@@ -367,6 +367,20 @@ func TestEventHandover(t *testing.T) {
 	if got := f.value("SELECT count(*)::text FROM event_closures WHERE event=$1", booth); got != "1" {
 		t.Fatalf("the retry closed the event %s times", got)
 	}
+	f.reasonStaysWithAllocation()
+}
+
+// reasonStaysWithAllocation checks that a handover wrote its reason into no
+// note: everyone who may open a workspace reads those.
+func (f *transactionFixture) reasonStaysWithAllocation() {
+	f.t.Helper()
+	if f.value("SELECT (count(*)>0)::text FROM wallet_receipt_revisions WHERE handover AND reason<>''") != "true" {
+		f.t.Fatal("no handover kept its reason")
+	}
+	if got := f.value(`SELECT coalesce(string_agg(DISTINCT j.kind||' '||w.reason,', '),'') FROM journal_history j
+		JOIN wallet_receipt_revisions w ON w.handover AND w.reason<>'' AND w.reason=j.data->>'Note'`); got != "" {
+		f.t.Fatalf("the reason of a handover is a note of: %s", got)
+	}
 }
 
 // An event over the end of an approved period keeps the balance observed
@@ -667,4 +681,5 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 	if receiptAmount(receipt) != 10000 || linked(stall) != 10000 || !strings.HasPrefix(posting(stall, "settlement:till"), "0 ") || balance(stall) != 0 {
 		t.Fatalf("after the corrected expense: %d, %q, balance %d", receiptAmount(receipt), posting(stall, "settlement:till"), balance(stall))
 	}
+	f.reasonStaysWithAllocation()
 }

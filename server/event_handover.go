@@ -324,12 +324,16 @@ func handoverReceipt(ctx context.Context, tx pgx.Tx, q eventHandover, source str
 	return current, nil
 }
 
-// correctReceipt sets the receipt to the amount handed over, as a correction
-// with the reason given, and returns its new revision.
+// handoverNote is the note of a receipt or an observed balance a handover
+// wrote. The reason stays with the allocation, as with allocationNote.
+const handoverNote = "Übergabe ans Kassenbuch"
+
+// correctReceipt sets the receipt to the amount handed over and returns its
+// new revision.
 func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHandover, current row, needed int64) (int64, error) {
 	v := current.Data
 	v.Amount = &needed
-	v.Note = q.Reason
+	v.Note = handoverNote
 	v.BalanceOrder, v.PostingOrder = 0, 0
 	v.dropPieces()
 	if err := acceptOn(ctx, tx, ledger, op{ID: walletBatchOperationID(q.Request, "handover-receipt-amount"), Target: current.ID, Kind: "income", Base: current.Revision, Data: v}); err != nil {
@@ -346,7 +350,7 @@ func correctReceipt(ctx context.Context, tx pgx.Tx, ledger *device, q eventHando
 // whichever is later.
 func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHandover, source, receipt string) error {
 	target, base := q.ActualTarget, q.ActualRevision
-	v, stays := data{Label: q.ActualLabel, Note: q.Reason}, ""
+	v, stays := data{Label: q.ActualLabel, Note: handoverNote}, ""
 	if target == "" {
 		// An event keeps one observed balance; one recorded since the dialog opened is corrected, not doubled.
 		var held bool
@@ -370,7 +374,7 @@ func observeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, q eventHand
 			return err
 		}
 		v = current.Data
-		v.Note = q.Reason
+		v.Note = handoverNote
 		v.BalanceOrder, v.PostingOrder = 0, 0
 		if approved {
 			target, base, stays = "", 0, v.Date

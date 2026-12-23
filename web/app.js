@@ -3873,9 +3873,10 @@ async function openHandover(b) {
   const ledgerAccounts = !!allSpaces.find((w) => w.General && w.Year === s.event.Year)?.Accounts;
   const actuals = standingBalances(rows(), s.event.Accounts).filter((r) => r.Kind === "actual");
   const book = closure(rows(), false, false, rows(), undefined, true)["report.closing"].book_balance_cents;
-  // What the event holds once the cash is in the cashbook; below zero no balance is suggested.
-  const left = s.event.Accounts || actuals.length > 1 || book == null ? null : book - state.posting + state.kept;
-  const observed = left != null && left >= 0 ? left : null;
+  // What the event holds once the cash is in the cashbook, on all accounts together. A balance is
+  // suggested only where the event keeps a single one, and none below zero.
+  const left = book == null ? null : book - state.posting + state.kept;
+  const observed = left != null && left >= 0 && !s.event.Accounts && actuals.length <= 1 ? left : null;
   // The other wallets' takings cover what they paid, also those of a wallet still to be counted.
   // What is then still below zero no till covers, such as a payment by bank transfer.
   const others = wallet ? rows().filter((r) => r.Kind === "wallet" && r.ID !== wallet).map((r) => cashSettlement(rows(), r.ID)) : [];
