@@ -141,6 +141,21 @@ try {
   await page.getByText("Second outage.").waitFor();
   down = false;
   await page.getByText("Second outage.").waitFor({ state: "detached" });
+  // A restore that is not settled is asked about until its result stands there.
+  let settled = false;
+  const restoring = async (route) => {
+    const response = await route.fetch(), state = await response.json();
+    const restore = { job: "synthetic", action: "promote", target: "local", at: "2854-05-20T10:00:00Z", actor: "leitung" };
+    await route.fulfill({ response, json: { ...state, active: false, restorePending: !settled,
+      recent: [{ ...restore, ...(settled ? { outcome: "ok", message: "Restore complete. Sign in again." } : { outcome: "warning", message: "The restore could not be confirmed. The restored database may already be in use; the worker checks again." }) }] } });
+  };
+  await page.route(files, restoring);
+  await page.getByRole("button", { name: "Restore tests and history", exact: true }).click();
+  await refresh.click();
+  await page.getByText("The restore could not be confirmed.").waitFor();
+  settled = true;
+  await page.getByText("Restore complete. Sign in again.").waitFor();
+  await page.unroute(files, restoring);
   // A reading that fails after a later one answered says nothing any more.
   const held = Promise.withResolvers(), late = async (route) => { await page.unroute(files, late); await held.promise; await route.fulfill({ status: 503, body: "Late outage." }); };
   await page.route(files, late);

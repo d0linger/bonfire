@@ -361,11 +361,17 @@ export const clipText = (text, most) => [...text].slice(0, most).join("");
  * Whether a recorded mark is only the word a bank writes for a missing
  * reference, as marks took it over before. It names no line, so its booking may
  * still be the one a line stands for. A bank's own reference may end in the
- * word, so nothing but an account's ID may precede it. The ID is known by its
- * shape: the booking may have moved and the account be deleted since.
- * @param {string | undefined} mark
+ * word, so nothing but the ID of the account its line was read for may precede
+ * it. A match names that account, as the server compares it. An imported booking
+ * may have moved and the account be deleted since, so there any ID may stand.
+ * @param {string | undefined} mark @param {string} [account]
  */
-export const emptyMark = (mark) => /^ref:(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:)?NOTPROVIDED$/i.test(mark || "");
+export const emptyMark = (mark, account) => {
+  const found = /^ref:(?:(.+):)?NOTPROVIDED$/i.exec(mark || "");
+  if (!found) return false;
+  const before = found[1] || "";
+  return account === undefined ? /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/i.test(before) : before === account;
+};
 
 /**
  * Each line's mark across statements: the bank's own reference, or else its

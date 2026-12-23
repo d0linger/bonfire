@@ -64,6 +64,21 @@ func TestAuditHidesGrantsFromOthers(t *testing.T) {
 	}) || !slices.ContainsFunc(rows, func(row auditEntry) bool { return row.Action == "Second factor locked for a while" }) {
 		t.Errorf("the account rows read %+v", rows[:2])
 	}
+	// A reason that counted as one is kept, also where Go's own trim would
+	// leave nothing of it.
+	const given = "\u0085\u0085\u0085"
+	tx, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	var kept string
+	if err = auditDecision(t.Context(), tx, f.event, "leitung", "Synthetic decision", "synthetic", " "+given); err == nil {
+		err = tx.QueryRow(t.Context(), "SELECT e.explanation FROM decision_evidence e JOIN audit a ON a.id=e.audit_id WHERE a.action='Synthetic decision' AND a.event=$1", f.event).Scan(&kept)
+	}
+	if err != nil || short(given, 3) || kept != given {
+		t.Errorf("the reason %q was kept as %q: %v", given, kept, err)
+	}
 }
 
 func TestTemplateRelationships(t *testing.T) {

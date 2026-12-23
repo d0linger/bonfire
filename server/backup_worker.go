@@ -668,7 +668,8 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 	}
 	if err != nil {
 		log.Print("Could not record backup job completion")
-		if result.Outcome == "ok" || archived {
+		// How a restore ended was saved before its journal went (recordRestore).
+		if archived || result.Outcome == "ok" && q.Action != "promote" && q.Action != "restore" {
 			result.Outcome = "warning"
 			result.Message = "Job completed but its completion record could not be saved."
 			b.noteResult(result)

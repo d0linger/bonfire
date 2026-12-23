@@ -294,7 +294,7 @@ export async function mountBackup(host, { api }) {
       state = latest;
       render();
     }
-    if (editing || latest.active) again(1500);
+    if (editing || latest.active || latest.restorePending) again(latest.restorePending ? 5000 : 1500);
   }
   function open(title, body) {
     dialog?.close();

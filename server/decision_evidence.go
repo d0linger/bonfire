@@ -14,7 +14,7 @@ import (
 // Only the fixed action and object reference enter the shared audit feed.
 // The database appends the explanation and its parent in one statement.
 func auditDecision(ctx context.Context, tx pgx.Tx, event, user, action, subject, reason string) error {
-	reason = strings.TrimSpace(reason)
+	reason = strings.TrimFunc(reason, browserSpace) // as short counted it
 	if reason == "" {
 		_, err := tx.Exec(ctx, "INSERT INTO audit(event,username,action,subject) VALUES(nullif($1,'')::uuid,$2,$3,$4)", event, user, action, subject)
 		return err

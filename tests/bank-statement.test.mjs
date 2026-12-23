@@ -229,4 +229,7 @@ test("a mark made of the word for a missing reference names no line", () => {
   // A bank's own reference may begin or end with the word.
   for (const mark of [undefined, "ref:SYN-1", "ref:NOTPROVIDED:SYN-1", "ref:SYN:NOTPROVIDED", "ref:" + account + ":SYN:NOTPROVIDED", "ref:SYN:" + account + ":NOTPROVIDED", "line:NOTPROVIDED"])
     assert.equal(emptyMark(mark), false, mark);
+  // A match names the account its line was read for, or none.
+  const word = "ref:NOTPROVIDED", named = "ref:" + account + ":NOTPROVIDED";
+  assert.deepEqual([[word, ""], [named, account], [named, ""], [word, account]].map(([mark, readFor]) => emptyMark(mark, readFor)), [true, true, false, false]);
 });
