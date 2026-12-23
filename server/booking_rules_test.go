@@ -45,7 +45,8 @@ func TestBookingRules(t *testing.T) {
 		return o
 	}
 
-	// A withdrawn pledge keeps its payment and takes no other.
+	// A withdrawn pledge keeps its payment and takes no other; next year does
+	// not offer it again.
 	pledge, kept := balanceEntry("sponsorship", day, 50000), balanceEntry("payment", day, 10000)
 	kept.Data.Reference = pledge.Target
 	f.mustBook(workspace, pledge, kept)
@@ -64,6 +65,19 @@ func TestBookingRules(t *testing.T) {
 	}
 	if err = tx.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	standing := balanceEntry("sponsorship", day, 70000)
+	standing.Data.Label = "Synthetic standing pledge"
+	f.mustBook(workspace, standing)
+	const nextDay = "2703-05-03"
+	nextYear := f.atomic(a.years, "/api/years", fiscalYear{Name: "Booking rules after", Starts: nextDay, Ends: nextDay}).(fiscalYear)
+	again := f.atomic(a.events, "/api/events", event{Name: "Synthetic rules", Year: nextYear.ID, Starts: nextDay, Ends: nextDay}).(event).ID
+	offer, err := f.request(t.Context(), a.sponsorRenewals, "/api/events/renewals?event="+again, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list := offer.(map[string]any)["sponsors"].([]renewal); len(list) != 1 || list[0].Label != standing.Data.Label {
+		t.Errorf("next year is offered %+v", list)
 	}
 
 	// A settlement keeps the date it has, or takes that of its closing count.

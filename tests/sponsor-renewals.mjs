@@ -27,14 +27,12 @@ const claim = (Label, Amount, Data = {}) => ({
   Data: { Date: E + "-05-02", Label, Amount, ...Data },
 });
 await call("online?event=" + source.ID, {
-  Ops: [claim("Banner at the stage", 25000, { Contact: contact, Fields: { claimType: "invoice" } }), claim("Programme advert " + tag, 12000),
-    claim("Withdrawn advert " + tag, 8000, { Fields: { pledge: "Zurückgezogen" } })],
+  Ops: [claim("Banner at the stage", 25000, { Contact: contact, Fields: { claimType: "invoice" } }), claim("Programme advert " + tag, 12000)],
 });
 const copied = await call("manage", { Action: "copy", Target: name, Start: L + "-06-19", End: L + "-06-20", Year: later.year.ID, CopyKinds: ["wallet"] },
   200, { "X-Bonfire-Event": source.ID });
 
-// The list is for accounts that keep the books; a cashbook has none, and a
-// withdrawn pledge is not offered again.
+// The list is for accounts that keep the books; a cashbook has none.
 const answer = await call("events/renewals?event=" + copied);
 assert.equal(answer.event, name);
 assert.deepEqual(answer.sponsors.map((s) => [s.ContactLabel, s.Label, s.Amount, s.ClaimType || ""]).sort(), [

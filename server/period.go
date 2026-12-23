@@ -180,6 +180,7 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 		}
 		return result, tx.Commit(ctx)
 	}
+	reason = trimmed(reason)
 	if !keepsBooks(d.Role) || short(reason, 5) {
 		return nil, fail("Write access and a reason are required.")
 	}
