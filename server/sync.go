@@ -104,8 +104,12 @@ func chars(s string) int { return utf8.RuneCountInString(s) }
 // the browser let through must not be refused here, where it would hold up the
 // others waiting in its outbox.
 func short(s string, least int) bool {
-	return len(utf16.Encode([]rune(strings.TrimFunc(s, browserSpace)))) < least
+	return len(utf16.Encode([]rune(trimmed(s)))) < least
 }
+
+// trimmed is a text without the space around it, as the browser sees it. Every
+// reason goes through it, so that what is checked is what is kept.
+func trimmed(s string) string { return strings.TrimFunc(s, browserSpace) }
 
 // browserSpace tells what the browser's trim takes off a text. Go's own also
 // takes the next-line character, and keeps a byte order mark.

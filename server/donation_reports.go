@@ -323,7 +323,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return readTaxProtocol(ctx, tx, d, q.File)
 	}
 	q.Period = strings.TrimSpace(q.Period)
-	q.Reason = strings.TrimSpace(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	if len(q.Period) > 100 {
 		// Legacy periods remain accessible only within the event that owns them.
 		var exists bool

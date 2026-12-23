@@ -239,7 +239,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if err = read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason = strings.TrimSpace(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	moving := q.Action == "move"
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || !key.MatchString(q.Target) || q.Revision < 1 ||
 		short(q.Reason, 3) || chars(q.Reason) > 500 || (!moving && q.Action != "remove") ||

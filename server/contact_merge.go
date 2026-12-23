@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -148,11 +147,11 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	if err := read(r, &in); err != nil {
 		return nil, err
 	}
-	in.Reason = strings.TrimSpace(in.Reason)
+	in.Reason = trimmed(in.Reason)
 	if !idPattern.MatchString(in.From) || !idPattern.MatchString(in.To) || in.From == in.To {
 		return nil, fail("Select a contact.")
 	}
-	if len(in.Reason) < 3 {
+	if short(in.Reason, 3) {
 		return nil, fail("Enter a reason.")
 	}
 	// The reason goes into each booking moved, which keeps it as its note.

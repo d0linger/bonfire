@@ -79,6 +79,16 @@ func TestAuditHidesGrantsFromOthers(t *testing.T) {
 	if err != nil || short(given, 3) || kept != given {
 		t.Errorf("the reason %q was kept as %q: %v", given, kept, err)
 	}
+	if err = tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Whoever judges a reason before that reads it alike.
+	if _, err = f.request(t.Context(), f.app.manage, "/api/manage", map[string]string{"Action": "reprint", "Target": "synthetic", "Reason": given}); err == nil || err.Error() != "Reprints are recorded without an explanation." {
+		t.Errorf("a reprint took an explanation: %v", err)
+	}
+	if _, err = f.request(t.Context(), f.app.saveEventResult, "/api/events/results", map[string]any{"Request": uuid(), "Event": f.event, "Reason": "\uFEFF\uFEFF\uFEFF"}); err == nil || err.Error() != "Give a reason (3–500 characters)." {
+		t.Errorf("a result was changed for no reason: %v", err)
+	}
 }
 
 func TestTemplateRelationships(t *testing.T) {

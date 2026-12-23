@@ -54,7 +54,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason, q.Label, q.ActualLabel = strings.TrimSpace(q.Reason), strings.TrimSpace(q.Label), strings.TrimSpace(q.ActualLabel)
+	q.Reason, q.Label, q.ActualLabel = trimmed(q.Reason), strings.TrimSpace(q.Label), strings.TrimSpace(q.ActualLabel)
 	q.ClosingNote = strings.TrimSpace(q.ClosingNote)
 	if q.ClosingNote != "" && (!q.Close || utf8.RuneCountInString(q.ClosingNote) > 500) {
 		return nil, fail("A closing note goes with a closing and has up to 500 characters.")

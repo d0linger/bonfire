@@ -544,7 +544,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if !keepsBooks(d.Role) {
 			return nil, problem{403, "Write access is required to reopen a closing."}
 		}
-		q.Reason = strings.TrimSpace(q.Reason)
+		q.Reason = trimmed(q.Reason)
 		if !d.Closed || short(q.Reason, 5) || chars(q.Reason) > 1000 {
 			return nil, fail("Select a closed workspace and enter a reason for reopening it (5–1000 characters).")
 		}
@@ -601,7 +601,7 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 	case "reprint":
 		// A reprint is a receipt, not a decision. Free text would let any
 		// granted reader append to the sealed decision evidence.
-		if strings.TrimSpace(q.Reason) != "" {
+		if trimmed(q.Reason) != "" {
 			return nil, fail("Reprints are recorded without an explanation.")
 		}
 		var exists bool

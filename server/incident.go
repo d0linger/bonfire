@@ -3,12 +3,11 @@ package main
 import (
 	"context"
 	"github.com/jackc/pgx/v5"
-	"strings"
 )
 
 // The partial assessment records a known gap. Only the device can seal its own sequence.
 func incidentAction(ctx context.Context, tx pgx.Tx, d device, action, target, reason string) (any, error) {
-	reason = strings.TrimSpace(reason)
+	reason = trimmed(reason)
 	if !idPattern.MatchString(target) || target == d.ID || short(reason, 5) || chars(reason) > 1000 {
 		return nil, fail("Select a different device and explain your decision.")
 	}

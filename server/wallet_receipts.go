@@ -119,7 +119,7 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason = strings.TrimSpace(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || !key.MatchString(q.Receipt) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
 		q.Amount < 0 || q.Amount > 999999999999 || q.SourceRevision < 1 || q.Revision < 0 || (q.Revision > 0 && short(q.Reason, 3)) || chars(q.Reason) > 500 {
 		return nil, fail("Select a receipt, enter the allocation and give a reason for corrections.")

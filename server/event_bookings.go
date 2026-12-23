@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -134,11 +133,9 @@ func (a *app) saveEventBookings(ctx context.Context, w http.ResponseWriter, r *h
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason = strings.TrimSpace(q.Reason)
-	// The limits count characters, so a German reason has the same room as any other.
-	reason := utf8.RuneCountInString(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	if !idPattern.MatchString(q.Request) || !idPattern.MatchString(q.Ledger) || (q.Event != "" && !idPattern.MatchString(q.Event)) ||
-		len(q.Entries) == 0 || len(q.Entries) > 500 || reason < 3 || reason > 500 {
+		len(q.Entries) == 0 || len(q.Entries) > 500 || short(q.Reason, 3) || chars(q.Reason) > 500 {
 		return nil, fail("Select bookings and give a reason (3–500 characters).")
 	}
 	seen := map[string]bool{}
