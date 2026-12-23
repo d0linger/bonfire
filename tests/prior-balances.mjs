@@ -267,15 +267,29 @@ try {
     await book2({ ...entry, ID: randomUUID(), Base: 1, Data: { ...entry.Data, Account: one, Amount: held, Note: "Übungskonten" } },
       ...others.map(([id, Amount]) => op(entry.Kind, "Übungsbestand", { Date: entry.Data.Date, Account: id, Amount })));
   await call("manage", { Action: "period-close", Target: early.Target }, 200, at(cash));
-  await page.goto("about:blank");
-  await page.goto(url + "/#Perioden/" + split.ID + "/" + cash);
-  await page.getByRole("button", { name: "Carry forward prior balance", exact: true }).click();
-  await dialog.locator("[name=period]").selectOption(rest.Target);
-  await dialog.locator("[name=reason]").fill("Übungskonten");
-  await button("Carry forward the confirmed prior balance").click();
-  await page.locator("#carry").waitFor({ state: "detached" });
-  assert.deepEqual(Object.fromEntries((await call("online?event=" + cash, {})).entries.filter((r) => r.Kind === "opening" && r.Data.Date === on("11"))
-    .map((r) => [r.Data.Account, r.Data.Amount])), parts);
+  const carriedInto = async (period) => {
+    await page.goto("about:blank");
+    await page.goto(url + "/#Perioden/" + split.ID + "/" + cash);
+    await page.getByRole("button", { name: "Carry forward prior balance", exact: true }).click();
+    await dialog.locator("[name=period]").selectOption(period.Target);
+    await dialog.locator("[name=reason]").fill("Übungskonten");
+    await button("Carry forward the confirmed prior balance").click();
+    await page.locator("#carry").waitFor({ state: "detached" });
+    return Object.fromEntries((await call("online?event=" + cash, {})).entries.filter((r) => r.Kind === "opening" && r.Data.Date === period.Data.Date)
+      .map((r) => [r.Data.Account, r.Data.Amount]));
+  };
+  assert.deepEqual(await carriedInto(rest), parts);
+  // The account that holds all of a total takes it over as well: the amount
+  // alone does not make the opening its own.
+  const [all, ...empty] = Object.keys(parts).sort(), last = op("period", "Übungsende", { Date: on("21"), To: on("25") });
+  const collected = Object.fromEntries([[all, 4000], ...empty.map((id) => [id, 0])]);
+  await book2(last, ...empty.filter((id) => parts[id]).map((id) => op("transfer", "Übungsumbuchung", { Date: on("12"), Amount: parts[id], Account: id, To: all })));
+  await book2(...Object.entries(collected).map(([id, Amount]) => op("actual", "Übungsbestand", { Date: on("20"), Account: id, Amount })));
+  const kept = await call("manage", { Action: "period-close", Target: rest.Target }, 200, at(cash));
+  await call("manage", { Action: "accounts", Accounts: false }, 200, at(cash));
+  await book2(op("opening", "Übungsübertrag", { Date: on("21"), Amount: 4000, Fields: { previous: kept } }));
+  await call("manage", { Action: "accounts", Accounts: true }, 200, at(cash));
+  assert.deepEqual(await carriedInto(last), collected);
 
   // The sentence with several accounts stays one in German as well.
   await page.goto("about:blank");

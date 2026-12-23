@@ -64,7 +64,7 @@ import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers } from "./exchange.js";
-import { clipText, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
+import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
   createVault,
@@ -98,6 +98,7 @@ import {
   eventResultRows,
   closingCountTotal,
   latePostings,
+  priceIssue,
   untracedObservation,
   staysInPeriod,
   standingBalances,
@@ -5630,13 +5631,15 @@ function defaultImportSheet(list) {
 // recorded before matches named their account counts on every account.
 const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
-const takenBookings = (account = "") =>
-  new Set([
-    ...rows()
+const takenBookings = (account = "") => {
+  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark));
+  return new Set([
+    ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
       .map((r) => r.Data.Reference),
-    ...rows().filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
+    ...recorded.filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
   ]);
+};
 // A bank statement as review rows. A CSV whose header does not name its
 // columns waits for the user to name them.
 async function readBankStatement(file, mapping = null) {
@@ -8339,7 +8342,8 @@ document.querySelector("#release-check").addEventListener("click", (event) => {
   if (event.target.closest("button")) location.reload();
 });
 // An administrator sees on the overview when a backup or restore test failed,
-// or is overdue by more than the 15 minutes the alert rules allow. The status
+// scheduled or not, is overdue by more than the 15 minutes the alert rules
+// allow, or when a job, also a restore, ended with a note. The status
 // is read again after five minutes at the earliest.
 const backupTargets = { local: "Local volume", s3: "S3 storage", probe: "Restore test" };
 let backupProblems = [],
@@ -8347,14 +8351,18 @@ let backupProblems = [],
   backupReading = false,
   backupTimer = 0;
 function backupFindings(answer) {
+  // A restore has no target below to keep its outcome.
+  const last = answer?.recent?.[0];
+  const noted = last?.outcome === "warning" && ["promote", "restore"].includes(last.action);
   return Object.entries(backupTargets).flatMap(([target, label]) => {
     const health = answer?.[target];
     if (!health) return [];
-    // A target that can no longer run, such as S3 without its settings, still
-    // shows when its schedule is overdue.
-    if (health.enabled && health.outcome === "failed") return [label + " · The last run failed."];
+    // S3 without its settings runs no more, so its last run says nothing now;
+    // it still shows when its schedule is overdue.
+    const runs = target !== "s3" || answer.s3Configured !== false;
+    if (runs && health.outcome === "failed") return [label + " · The last run failed."];
     const late = Number(health.overdue) || 0;
-    if (late <= 15 * 60) return health.enabled && health.outcome === "warning" ? [label + " · The last run ended with a note."] : [];
+    if (late <= 15 * 60) return runs && health.outcome === "warning" ? [label + " · The last run ended with a note."] : [];
     const hours = Math.floor(late / 3600);
     return [
       label +
@@ -8365,7 +8373,7 @@ function backupFindings(answer) {
             ? "Overdue for " + hours + " hours."
             : "Overdue for " + Math.floor(hours / 24) + " days."),
     ];
-  });
+  }).concat(noted ? ["A backup job ended with a note."] : []);
 }
 function paintBackup() {
   const box = document.querySelector("#backup-check");
@@ -9864,6 +9872,7 @@ async function submit(f) {
       if (
         old &&
         old.Data.Fields?.previous === prior.ID &&
+        (!s.event.Accounts || (old.Data.Account || "") === account) &&
         old.Data.Amount === amount
       )
         continue;
@@ -10317,12 +10326,7 @@ async function submit(f) {
       )
         throw Error("Select the cash payment or explain why the number was voided.");
     }
-    if (
-      kind === "price" &&
-      d.Status === "Freigegeben" &&
-      (!d.Unit?.trim() || !d.Category)
-    )
-      throw Error("Confirm the unit and product range before approval.");
+    if (kind === "price" && d.Status === "Freigegeben" && priceIssue(d)) throw Error(priceIssue(d));
     if (kind === "cashback" && !d.Fields?.provider?.trim())
       throw Error("Specify the terminal.");
     if (kind === "count" && d.Status === "Bestätigt")
@@ -11686,7 +11690,7 @@ document.addEventListener("click", (e) => {
       case "approvePrices": {
         canWrite();
         const drafts = draftPrices(),
-          ready = drafts.filter((r) => r.Data.Unit?.trim() && r.Data.Category);
+          ready = drafts.filter((r) => !priceIssue(r.Data));
         if (!ready.length) throw Error("Confirm the unit and product range before approval.");
         openReasonEditor(
           b,

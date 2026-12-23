@@ -612,8 +612,22 @@ test("an observed balance within a period stays with it once later postings need
   assert.equal(staysInPeriod(observed, "2042-02-03", []), false);
   assert.equal(staysInPeriod(observed, "2042-02-03", [{ Starts: "2042-02-01", Ends: "2042-02-28" }]), false);
 });
+test("a price is approved by the server's rule", async () => {
+  const { priceIssue } = await import("../web/domain.js");
+  const price = (Unit, Fields = {}, Category = "Getränke") => priceIssue({ Unit, Category, Fields });
+  const settle = "Record the conflicting sources separately, select the unit to use and explain the decision.";
+  assert.equal(price("0,5 l"), "");
+  assert.equal(price(" "), "Confirm the unit and product range before approval.");
+  assert.equal(price("0,5 l", {}, ""), "Confirm the unit and product range before approval.");
+  assert.equal(price("0,5 l", { unitA: "0,5 L", unitB: "0,5 l" }), "");
+  assert.equal(price("0,5 l", { unitA: "0,5 l", unitB: "0,3 l" }), settle);
+  assert.equal(price("0,5 l", { unitA: "0,5 l", unitB: "0,3 l", unitReason: " äää " }), settle);
+  assert.equal(price("0,5 l", { unitA: "0,5 l", unitB: "0,3 l", unitReason: "Preisliste" }), "");
+  assert.equal(price("0,5 l / 0,3 l", { unitA: "0,5 l", unitB: "0,3 l", unitReason: "Preisliste" }), settle);
+  assert.equal(price("0,02 cl", { unitReason: "Preisliste" }), settle);
+});
 test("a year closed in parts counts its first opening and its last observed balance", async () => {
-  const { standingBalances } = await import("../web/domain.js");
+  const { differingBalances, standingBalances } = await import("../web/domain.js");
   const { closure } = await import("../web/context.js");
   const { openingState } = await import("../web/workplace.js");
   let order = 0;
@@ -634,6 +648,17 @@ test("a year closed in parts counts its first opening and its last observed bala
     const twice = openingState({ Accounts: accounts, General: true }, [...records, entry("opening", "2042-01-01", 100)]);
     assert.deepEqual([twice.start, twice.duplicate], [null, true]);
   }
+  // A balance within the year that differs from the book leaves it open.
+  for (const accounts of [false, true])
+    for (const [i, amount] of [[3, 52400], [4, 52600]]) {
+      const wrong = records.map((r, j) => (j === i ? { ...r, Data: { ...r.Data, Amount: amount } } : r));
+      const report = closure(wrong, accounts, true);
+      assert.deepEqual([report["report.closing"].actual_status, report["report.closing"].difference_cents, report["report.export_set"].completeness_status], ["partial", null, "incomplete"]);
+      assert.equal(openingState({ Accounts: accounts, General: true }, wrong).duplicate, i === 4);
+    }
+  // A move between accounts counts on both, and not at all for the total.
+  const moved = [...records, entry("transfer", "2042-01-10", 300, { To: "bank" })];
+  assert.deepEqual([differingBalances(moved, false), differingBalances(moved, true).map((r) => r.ID)], [[], ["actual2042-01-31", "opening2042-02-01"]]);
   // Another account's balances are its own.
   const bank = entry("opening", "2042-03-01", 700, { Account: "bank" });
   assert.ok(standingBalances([...records, bank], true).includes(bank));

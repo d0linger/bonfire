@@ -242,7 +242,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	q.Reason = strings.TrimSpace(q.Reason)
 	moving := q.Action == "move"
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || !key.MatchString(q.Target) || q.Revision < 1 ||
-		chars(q.Reason) < 3 || chars(q.Reason) > 500 || (!moving && q.Action != "remove") ||
+		short(q.Reason, 3) || chars(q.Reason) > 500 || (!moving && q.Action != "remove") ||
 		(moving && (!idPattern.MatchString(q.Destination) || q.Destination == q.Event)) || (!moving && q.Destination != "") || !withValid(q) {
 		return nil, fail("Select the transaction and destination and enter a reason (3–500 characters).")
 	}

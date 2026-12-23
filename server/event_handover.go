@@ -64,7 +64,7 @@ func (a *app) handOverEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	}
 	if !idPattern.MatchString(q.Event) || !idPattern.MatchString(q.Request) || (q.Wallet != "" && !key.MatchString(q.Wallet)) ||
 		(q.Receipt != "" && (!key.MatchString(q.Receipt) || q.SourceRevision < 1)) || q.Revision < 0 || q.PostRevision < 0 || q.Counted < 0 || q.Linked < 0 ||
-		chars(q.Reason) < 3 || chars(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || chars(q.Label) > 200 || !date(q.Date))) ||
+		short(q.Reason, 3) || chars(q.Reason) > 500 || (q.Receipt == "" && (q.Label == "" || chars(q.Label) > 200 || !date(q.Date))) ||
 		(q.Observe && (q.Actual < 0 || q.ActualRevision < 0 || (q.ActualTarget != "" && !key.MatchString(q.ActualTarget)) ||
 			(q.ActualTarget == "" && (q.ActualLabel == "" || chars(q.ActualLabel) > 200)))) {
 		return nil, fail("Check the handover: the receipt, its date and a reason are needed.")

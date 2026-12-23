@@ -102,20 +102,26 @@ func balanceEffect(r row, accounts bool) map[string]int64 {
 	return nil
 }
 
-// checkRepeatedBalances compares the balances recorded within the span with the
-// book balance of their day: an opening with the one before that day, an
-// observed balance with the one at its end. Two that agree with it on one day
-// add nothing either, and the cashbook could not remove one of them.
+// repeatsBook compares a balance recorded within the span with the book balance
+// of its day: an opening with the one before that day, an observed balance with
+// the one at its end. Two that agree with it on one day add nothing either, and
+// the cashbook could not remove one of them.
+func repeatsBook(standing []row, r row, accounts bool) bool {
+	account := balanceAccount(r.Data, accounts)
+	var book int64
+	for _, posting := range standing {
+		if posting.Data.Date < r.Data.Date || r.Kind == "actual" && posting.Data.Date == r.Data.Date {
+			book += balanceEffect(posting, accounts)[account]
+		}
+	}
+	return book == *r.Data.Amount
+}
+
+// checkRepeatedBalances names the first balance within the span that differs
+// from the book balance of its day.
 func checkRepeatedBalances(standing, within []row, accounts bool) error {
 	for _, r := range within {
-		account := balanceAccount(r.Data, accounts)
-		var book int64
-		for _, posting := range standing {
-			if posting.Data.Date < r.Data.Date || r.Kind == "actual" && posting.Data.Date == r.Data.Date {
-				book += balanceEffect(posting, accounts)[account]
-			}
-		}
-		if book != *r.Data.Amount {
+		if !repeatsBook(standing, r, accounts) {
 			return fail("Correct this recorded balance first; it differs from the book balance of its day: " + r.Data.Label + " · " + r.Data.Date)
 		}
 	}

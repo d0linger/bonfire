@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bankInflow, clipText, csvLines, csvRows, guessMapping, lineMarks, matchLines, readStatement, statementCents, statementDate, statementRows } from "../web/bank-statement.js";
+import { bankInflow, clipText, csvLines, csvRows, emptyMark, guessMapping, lineMarks, matchLines, readStatement, statementCents, statementDate, statementRows } from "../web/bank-statement.js";
 
 test("bank amounts read in the ways banks write them", () => {
   const cases = {
@@ -213,4 +213,9 @@ test("a statement line's error reads German with its line number", async () => {
     }
     assert.equal(translate(message), wording);
   }
+});
+
+test("a mark made of the word for a missing reference names no line", () => {
+  assert.deepEqual(["ref:NOTPROVIDED", "ref:account-a:NotProvided"].map(emptyMark), [true, true]);
+  assert.deepEqual([undefined, "ref:SYN-1", "ref:NOTPROVIDED:SYN-1", "line:NOTPROVIDED"].map(emptyMark), [false, false, false, false]);
 });

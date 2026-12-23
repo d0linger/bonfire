@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+// A shortest text is counted as the browser counts it, without the space around
+// it, a longest one as it is stored.
+func TestTextLengths(t *testing.T) {
+	if short(" 😀a ", 3) || !short("  ab  ", 3) || !short("ää", 3) || !short(" ", 1) {
+		t.Error("a shortest text is counted differently than in the browser")
+	}
+	if chars("äö😀") != 3 || chars(" a ") != 3 {
+		t.Error("a longest text is not counted in the characters stored")
+	}
+	line := position{Description: strings.Repeat(" ", 201) + "x", QuantityMilli: 1000, UnitCents: 100}
+	if _, err := amountPositions([]position{line}); err == nil {
+		t.Error("the space before a description does not count towards its limit")
+	}
+	price := data{Status: "Freigegeben", Unit: "0,5 l", Category: "Getränke", Fields: map[string]string{"unitA": "0,5 l", "unitB": "0,3 l", "unitReason": "äää"}}
+	if err := validatePrice(price); err != nil {
+		t.Error("an approval a device already holds is refused:", err)
+	}
+}
+
 // The first opening and the last observed balance stand for a span closed in
 // parts; those within it must match the book balance of their day.
 func TestBalancesOfAnEarlierPeriod(t *testing.T) {
@@ -90,6 +109,32 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 	approve("2701-02-01", "2701-06-30")
 	// The rest of the year has no period of its own.
 	f.mustBook(ledger, balanceEntry("income", "2701-11-01", 700), balanceEntry("actual", from.Ends, 51700))
+	// The year's accounts show a balance within it that differs from the book.
+	total := func() (opening, actual, book int64) {
+		t.Helper()
+		tx, err := f.owner.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(t.Context())
+		if _, err = tx.Exec(t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}','52600') WHERE event=$1 AND id=$2", ledger, carried.Target); err != nil {
+			t.Fatal(err)
+		}
+		found, err := yearAccountBalances(t.Context(), tx, from.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range found {
+			if b.ID == ledger {
+				return *b.Opening, *b.Actual, b.Soll
+			}
+		}
+		t.Fatal("the cashbook is missing")
+		return
+	}
+	if opening, actual, book := total(); opening != 102600 || actual != 51700 || book != 104300 {
+		t.Fatalf("a differing balance within the year: opening %d, observed %d, book %d", opening, actual, book)
+	}
 	if _, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+ledger, request{Action: "Geschäftsjahr abschließen"}); err != nil {
 		t.Fatal("the year does not close after its periods:", err)
 	}
@@ -162,9 +207,21 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 		manage(ledger, map[string]any{"Action": "accounts", "Accounts": false})
 		f.carries("2709-01-31")
 	}
-	// Carried as one total, a balance stays used once assignment is on again.
+	// Those carried stay editable: a new label carries nothing again.
+	kept := at("opening", "2709-02-01", accounts[1], 2000)
+	kept.Target = f.value("SELECT id FROM entries WHERE event=$1 AND kind='opening' AND data->>'Date'=$2 AND data->>'Account'=$3", ledger, kept.Data.Date, accounts[1])
+	kept.Base, kept.Data.Label, kept.Data.Note = 1, "Synthetic new label", "Synthetic wording"
+	kept.Data.Fields = map[string]string{"previous": closure}
+	f.mustBook(ledger, kept)
+	if got := f.value("SELECT data->>'Account' FROM entries WHERE event=$1 AND id=$2", ledger, kept.Target); got != accounts[1] {
+		t.Fatalf("a new label moved the balance to %q", got)
+	}
+	// Carried as one total, a balance stays used once assignment is on again,
+	// also if it was sent under another account: the total names none.
+	other := uuid()
+	f.mustBook(fair, op{ID: uuid(), Target: other, Kind: "account", Data: data{Label: "Synthetic drawer", Date: "2709-02-01"}})
 	manage(fair, map[string]any{"Action": "accounts", "Accounts": false})
-	own := balanceEntry("opening", "2709-02-01", 700)
+	own := at("opening", "2709-02-01", other, 700)
 	own.Data.Fields = map[string]string{"previous": closure}
 	if err := f.book(fair, own); err != nil {
 		t.Fatal("beside a workspace whose account assignment is off:", err)

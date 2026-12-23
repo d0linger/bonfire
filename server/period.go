@@ -180,7 +180,7 @@ func periodAction(ctx context.Context, tx pgx.Tx, d device, action, id, reason s
 		}
 		return result, tx.Commit(ctx)
 	}
-	if !keepsBooks(d.Role) || chars(reason) < 5 {
+	if !keepsBooks(d.Role) || short(reason, 5) {
 		return nil, fail("Write access and a reason are required.")
 	}
 	if chars(reason) > 1000 {

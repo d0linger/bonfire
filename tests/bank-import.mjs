@@ -227,6 +227,23 @@ try {
   assert.equal(await several.count(), 0);
   await read(page, "unreferenced.xml", unreferenced);
   assert.deepEqual(await shown(page), ["1", "2"]);
+  // A booking matched before under that word is still offered for its line,
+  // instead of being imported a second time.
+  const once = op("expense", { Label: "Practice charge", Date: A + "-04-08", Amount: 600, Method: "Überweisung", Account: giro.Target });
+  await call("online?event=" + accountsLedger.ID, { Ops: [once] });
+  const former = op("source-question", { Label: "Matched", Date: A + "-04-08", Reference: once.Target, Status: "Resolved", Note: "Matched before",
+    Fields: { sheet: "Bank", bankMark: "ref:" + giro.Target + ":NOTPROVIDED", bankAccount: giro.Target } });
+  await call("online?event=" + accountsLedger.ID, { Ops: [{ ...former, Target: "match:" + randomUUID() }] });
+  await page.reload();
+  await page.locator("#preview").waitFor();
+  await read(page, "unreferenced.xml", unreferenced);
+  await page.locator("[name=bankAccount]").selectOption(giro.Target);
+  await settled(page);
+  assert.equal(await page.getByRole("combobox", { name: "Booking for line 1", exact: true }).inputValue(), once.Target);
+  await page.locator("#bankMatch").getByRole("button", { name: "Record matches" }).click();
+  await settled(page);
+  await page.getByText("1 line matched to bookings entered.").waitFor();
+  assert.deepEqual(await shown(page), ["2"]);
   await read(page, "undirected.xml", undirected);
   await page.getByText("Entry 1 does not say whether money came in or went out.").waitFor();
   await read(page, "two-issuers.xml", twoIssuers);

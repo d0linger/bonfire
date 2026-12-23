@@ -13,7 +13,7 @@ func (a *app) access(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	q.Name = loginName(q.Name)
-	if !validLoginName(q.Name) || !idPattern.MatchString(q.Event) || chars(q.Reason) < 3 {
+	if !validLoginName(q.Name) || !idPattern.MatchString(q.Event) || short(q.Reason, 3) {
 		return nil, fail("Enter a name, event and reason.")
 	}
 	basic, err := a.basicAdministrator(ctx, r)

@@ -319,57 +319,8 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 		}
 	}
 	if o.Kind == "opening" && v.Fields["previous"] != "" {
-		p, err := prior(ctx, tx, d.Event, d.Accounts, v.Date)
-		// A device's queued carry becomes a conflict, so its outbox moves on.
-		if refused := (problem{}); !d.Online && errors.As(err, &refused) {
-			return false, nil
-		}
-		if err != nil {
+		if ok, err := checkCarry(ctx, tx, d, o); err != nil || !ok {
 			return false, err
-		}
-		account := carryAccount(v.Account, d.Accounts)
-		n, ok := p.Actuals[account]
-		if !ok || p.ID != v.Fields["previous"] || v.Amount == nil || n != *v.Amount {
-			return false, nil
-		}
-		// One carry at a time out of the closings of a day, as the check below
-		// covers all of them, whether kept by account or as one total.
-		if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "opening:"+p.End); err != nil {
-			return false, err
-		}
-		// A balance is carried once, also if that closing was replaced or the
-		// fiscal year ending that day was carried from. A closing holds one for
-		// each workspace, so another workspace's carry does not use up this
-		// one's; the general cashbooks share the one of the cashbook they follow.
-		// Without account assignment either workspace holds one balance only.
-		// An opening that names none of its workspace's accounts took over the
-		// total before account assignment was switched on.
-		var used, carried bool
-		err = tx.QueryRow(ctx, `WITH day AS (SELECT id::text FROM period_closures WHERE ends=$1
-				UNION ALL SELECT src.id::text FROM events src JOIN fiscal_years y ON y.id=src.fiscal_year WHERE y.ends=$1)
-			SELECT EXISTS(SELECT FROM entries j JOIN events e ON e.id=j.event JOIN events own ON own.id=$2
-				WHERE j.kind='opening' AND (e.id=own.id OR e.general_ledger AND own.general_ledger) AND (j.event<>$2 OR j.id<>$3)
-				AND (j.data->'Fields'->>'yearPeriod' IN (SELECT id FROM day) OR j.data->'Fields'->>'yearSource' IN (SELECT id FROM day) OR j.data->'Fields'->>'previous' IN (SELECT id FROM day) AND (NOT e.accounts OR NOT own.accounts OR coalesce(j.data->>'Account','')=$4
-					OR NOT EXISTS(SELECT FROM entries a WHERE a.event=j.event AND a.id=j.data->>'Account' AND a.kind IN ('account','wallet'))))),
-			EXISTS(SELECT FROM entries WHERE event=$2 AND id=$3 AND data->'Fields'->>'previous' IN (SELECT id FROM day))`,
-			p.End, d.Event, o.Target, v.Account).Scan(&used, &carried)
-		if err != nil || used && !d.Online {
-			return false, err
-		}
-		if used {
-			return false, fail("This balance has already been carried forward.")
-		}
-		// An opening that already names this closing, or one of that day it
-		// replaced, is corrected to its own balance here, which carries
-		// nothing more out of it.
-		if !carried {
-			err = combinedCarry(ctx, tx, p.End)
-			if refused := (problem{}); !d.Online && errors.As(err, &refused) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
 		}
 	}
 	// An account has one balance of a kind on a day. A second one would keep the

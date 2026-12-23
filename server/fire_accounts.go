@@ -375,18 +375,12 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 	documents := map[string][]string{}
 	type booking struct {
 		cashLine
+		id            string
 		general, mode bool
 		account, to   string
 	}
 	var entries []booking
-	span := balanceSpan{}
-	// Balances an earlier period closed with only repeat the book balance.
-	spanAccount := func(b booking) string {
-		if b.mode {
-			return b.Event + "/" + b.account
-		}
-		return b.Event
-	}
+	recorded, modes := map[string][]row{}, map[string]bool{}
 	for rows.Next() {
 		var b booking
 		var id, master, name string
@@ -418,15 +412,28 @@ func yearAccountBalances(ctx context.Context, tx pgx.Tx, year string) ([]account
 			}
 			continue
 		}
+		b.id = id
 		entries = append(entries, b)
-		span.add(b.Kind, spanAccount(b), b.Date)
+		recorded[b.Event] = append(recorded[b.Event], row{ID: id, Kind: b.Kind, Data: data{Date: b.Date, Account: b.account, To: b.to, Amount: &b.Amount}})
+		modes[b.Event] = b.mode
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	// A balance an earlier period closed with only repeats the book balance of
+	// its day. One that differs counts, so that the difference shows.
+	repeated := map[string]bool{}
+	for workspace, list := range recorded {
+		standing, within := standingBalances(list, modes[workspace])
+		for _, r := range within {
+			if repeatsBook(standing, r, modes[workspace]) {
+				repeated[workspace+"/"+r.ID] = true
+			}
+		}
+	}
 	for _, b := range entries {
-		if span.within(b.Kind, spanAccount(b), b.Date) {
+		if repeated[b.Event+"/"+b.id] {
 			continue
 		}
 		balance := func(id string) *accountBalance {

@@ -348,6 +348,14 @@ export function readStatement(bytes, name, mapping = null) {
 export const clipText = (text, most) => [...text].slice(0, most).join("");
 
 /**
+ * Whether a recorded mark is only the word a bank writes for a missing
+ * reference, as marks took it over before. It names no line, so its booking may
+ * still be the one a line stands for.
+ * @param {string | undefined} mark
+ */
+export const emptyMark = (mark) => /^ref:(.+:)?NOTPROVIDED$/i.test(mark || "");
+
+/**
  * Each line's mark across statements: the bank's own reference, or else its
  * date, amount, texts and how often the same line came before it in the
  * file, so that a later statement covering the same days marks it alike.

@@ -40,9 +40,11 @@ const open = async (viewport, phone, login, password, answer) => {
 
 try {
   for (const [width, height, phone] of [[1360, 900, false], [390, 844, true]]) {
-    // A failed local backup and a restore test two hours late; S3 is off.
+    // A failed local backup without a schedule and a restore test two hours
+    // late; S3 has lost its settings.
     const failing = {
-      local: { enabled: true, outcome: "failed" },
+      s3Configured: false,
+      local: { enabled: false, outcome: "failed" },
       s3: { enabled: false, outcome: "failed" },
       probe: { enabled: true, outcome: "ok", overdue: 2 * 3600 + 120 },
     };
@@ -67,6 +69,14 @@ try {
     }));
     await page.locator("#backup-check").waitFor();
     assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["Local volume · The last run ended with a note.", "Restore test · Overdue for 3 hours."]);
+    await context.close();
+
+    // So is a restore whose confirmation is still missing.
+    ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
+      body: { local: { enabled: true, outcome: "ok" }, recent: [{ action: "promote", outcome: "warning" }, { action: "backup", outcome: "ok" }] },
+    }));
+    await page.locator("#backup-check").waitFor();
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["A backup job ended with a note."]);
     await context.close();
 
     // On time, and late by less than the alert's 15 minutes: no warning.

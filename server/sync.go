@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -94,9 +95,16 @@ func checkCashAmount(v data) error {
 	return nil
 }
 
-// chars is the length of a text as people count it: characters, not bytes, so
-// an umlaut or a typographic quote takes one place of a limit.
-func chars(s string) int { return utf8.RuneCountInString(strings.TrimSpace(s)) }
+// chars counts a text's characters, as the browser limits them.
+func chars(s string) int { return utf8.RuneCountInString(s) }
+
+// short tells whether a text has fewer than least characters besides the space
+// around it. It counts them as the browser does, in UTF-16: a device's entry
+// the browser let through must not be refused here, where it would hold up the
+// others waiting in its outbox.
+func short(s string, least int) bool {
+	return len(utf16.Encode([]rune(strings.TrimSpace(s)))) < least
+}
 
 // dropPieces removes the notes and coins counted for an amount the server now
 // changes, as they no longer add up to it.
@@ -119,7 +127,7 @@ func validate(o op, accounts bool) error {
 		return fail("The original import note is set by the server.")
 	}
 	if o.Kind == "source-question" && (v.Amount != nil || !slices.Contains([]string{"Open", "Resolved"}, v.Status) ||
-		strings.TrimSpace(v.Reference) == "" || (v.Status == "Resolved" && chars(v.Note) < 3)) {
+		strings.TrimSpace(v.Reference) == "" || (v.Status == "Resolved" && short(v.Note, 3))) {
 		return fail("Identify the source and record a decision when resolving a question.")
 	}
 	if (v.PDF != "" || v.DOCX != "") && o.Kind != "original" {
@@ -215,13 +223,13 @@ func validate(o op, accounts bool) error {
 		return fail("Invalid pledge status.")
 	}
 	if o.Kind == "dispatch" && (!strings.HasPrefix(v.Reference, "original:") || o.Target != "dispatch:"+v.Reference ||
-		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || chars(v.Note) < 3) {
+		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || short(v.Note, 3)) {
 		return fail("Select the original document and enter the handover status and evidence.")
 	}
 	if o.Kind == "organization" && o.Target != "organization" {
 		return fail("Invalid organization profile.")
 	}
-	if !key.MatchString(o.Target) || !idPattern.MatchString(o.ID) || o.Seq < 1 || o.Base < 0 || !slices.Contains(kinds, o.Kind) || chars(v.Label) == 0 || chars(v.Label) > 200 || !date(v.Date) {
+	if !key.MatchString(o.Target) || !idPattern.MatchString(o.ID) || o.Seq < 1 || o.Base < 0 || !slices.Contains(kinds, o.Kind) || short(v.Label, 1) || chars(v.Label) > 200 || !date(v.Date) {
 		return fail("Invalid transaction type, description, date or ID.")
 	}
 	if slices.Contains(money, o.Kind) && (v.Amount == nil || *v.Amount < 0 || *v.Amount > 999999999999) {
@@ -229,7 +237,7 @@ func validate(o op, accounts bool) error {
 	}
 	// A template's note is the wording it prints, which may be empty, so a new
 	// version of a template is not asked for a reason there.
-	if o.Base > 0 && o.Kind != "template" && chars(v.Note) < 3 && !((o.Kind == "price" || o.Kind == "contact") && chars(v.Fields["lifecycleReason"]) >= 3) {
+	if o.Base > 0 && o.Kind != "template" && short(v.Note, 3) && !((o.Kind == "price" || o.Kind == "contact") && !short(v.Fields["lifecycleReason"], 3)) {
 		return failField("Note", "reason_missing", "Give a reason for the change.")
 	}
 	if accounts && slices.Contains(strings.Fields("income expense refund deposit deposit-return reimbursement fee card payout donation payment presale"), o.Kind) && v.Account == "" {
@@ -504,6 +512,9 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 			return "Konflikt", nil
 		}
 	}
+	if err := carryTotal(ctx, tx, d, &o); err != nil {
+		return "", err
+	}
 	assigned, err := allocationValid(ctx, tx, d, o)
 	if err != nil {
 		return "", err
@@ -708,7 +719,7 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	}
 	// A booking of one's own that could still be deleted is corrected without
 	// a typed reason; the history keeps both versions under a fixed note.
-	if d.Online && o.Base > 0 && chars(o.Data.Note) < 3 && slices.Contains(journalKinds, o.Kind) {
+	if d.Online && o.Base > 0 && short(o.Data.Note, 3) && slices.Contains(journalKinds, o.Kind) {
 		free, err := ownOpenBooking(ctx, tx, *d, o.Target)
 		if err != nil {
 			return err
@@ -880,7 +891,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		return nil, err
 	}
 	if q.Resolve != "" {
-		if !keepsBooks(d.Role) || d.Closed || chars(q.Reason) < 3 {
+		if !keepsBooks(d.Role) || d.Closed || short(q.Reason, 3) {
 			return nil, fail("Write access, an open workspace and a reason are required to resolve this issue.")
 		}
 		var o op
@@ -944,7 +955,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 					return nil, err
 				}
 			}
-			if current > 0 && chars(o.Data.Note) < 3 {
+			if current > 0 && short(o.Data.Note, 3) {
 				// The entry note is shared data; the explanation stays in the
 				// protected decision record written below.
 				o.Data.Note = "Konflikt übernommen"

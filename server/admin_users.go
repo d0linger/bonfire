@@ -304,7 +304,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	q.Login = loginName(q.Login)
 	q.Label = strings.TrimSpace(q.Label)
 	q.Reason = strings.TrimSpace(q.Reason)
-	if chars(q.Reason) < 3 || chars(q.Reason) > 320 {
+	if short(q.Reason, 3) || chars(q.Reason) > 320 {
 		return nil, fail("Enter a reason between 3 and 320 characters long.")
 	}
 	creating := q.Action == "create"

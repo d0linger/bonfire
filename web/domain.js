@@ -544,6 +544,37 @@ export function standingBalances(rows, accounts) {
   }));
   return within.size ? rows.filter((r) => !within.has(r)) : rows;
 }
+// The balances within the span that differ from the book balance of their day.
+// The server closes nothing before they are corrected (repeatsBook), so no page
+// takes such a book for settled.
+export function differingBalances(rows, accounts) {
+  const standing = new Set(standingBalances(rows, accounts));
+  const key = (id) => (accounts ? id || "" : "");
+  return rows.filter((r) => {
+    if (standing.has(r)) return false;
+    let book = 0;
+    for (const { Kind, Data: v } of standing) {
+      if (v.Amount == null || !(v.Date < r.Data.Date || (r.Kind === "actual" && v.Date === r.Data.Date))) continue;
+      const account = key(r.Data.Account);
+      if (raising.includes(Kind) && key(v.Account) === account) book += v.Amount;
+      if ((lowering.includes(Kind) || (accounts && moving.includes(Kind))) && key(v.Account) === account) book -= v.Amount;
+      if (accounts && moving.includes(Kind) && key(v.To) === account) book += v.Amount;
+    }
+    return book !== r.Data.Amount;
+  });
+}
+// What keeps a price from being approved, by the server's rule (price.go). The
+// browser says so first: an approval refused later would hold up the outbox of
+// a device that recorded it offline.
+export function priceIssue(price) {
+  const [a, b, reason] = ["unitA", "unitB", "unitReason"].map((name) => (price.Fields?.[name] || "").trim());
+  const unit = price.Unit?.trim();
+  if (!unit || !price.Category) return "Confirm the unit and product range before approval.";
+  const conflicting = /\b0[.,]02\s*cl\b/i.test(unit) || (a && b && a.toLowerCase() !== b.toLowerCase());
+  return conflicting && ((!a && !b) || reason.length < 5 || unit.includes("/"))
+    ? "Record the conflicting sources separately, select the unit to use and explain the decision."
+    : "";
+}
 // The postings an observed balance no longer covers: dated after it, or
 // recorded after it was confirmed. The server refuses to close while there are
 // any, with the same rule; the observed balance is then confirmed again.

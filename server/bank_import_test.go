@@ -171,8 +171,8 @@ func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 	booking := func() op {
 		return op{ID: uuid(), Kind: "income", Target: uuid(), Data: data{Date: day, Label: "Sample transfer", Amount: amount(1000), Method: "Überweisung"}}
 	}
-	transfer, earlier := booking(), booking()
-	if err := post(transfer, earlier); err != nil {
+	transfer, earlier, charge := booking(), booking(), booking()
+	if err := post(transfer, earlier, charge); err != nil {
 		t.Fatal(err)
 	}
 	match := func(to op, mark, account string) op {
@@ -196,6 +196,10 @@ func TestBankMatchOncePerBookingAndAccount(t *testing.T) {
 		{match(transfer, "ref:SYN-10", ""), true},
 		{held, false},
 		{match(earlier, "ref:account-a:SYN-11", "account-a"), true},
+		// The word for a missing reference names no line and holds no booking.
+		{match(charge, "ref:account-a:NOTPROVIDED", "account-a"), false},
+		{match(charge, "line:synthetic-1", "account-a"), false},
+		{match(charge, "line:synthetic-2", "account-a"), true},
 	} {
 		err := post(c.match)
 		if refused := errors.As(err, &p) && p.code == 409; refused != c.taken || (!c.taken && err != nil) {

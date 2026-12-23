@@ -140,8 +140,9 @@ func bankLineFree(ctx context.Context, tx pgx.Tx, event string, o op) (bool, err
 // to one booking; the second is refused here, under a lock per booking. The
 // other account of a transfer still matches its own side; a match recorded
 // without an account, before the cashbook kept them, holds the booking on
-// every account, as the browser counts it. A correction cannot move a match
-// onto a booking another line holds.
+// every account, as the browser counts it. A match recorded under the word a
+// bank writes for a missing reference names no line and holds no booking. A
+// correction cannot move a match onto a booking another line holds.
 func bookingUnmatched(ctx context.Context, tx pgx.Tx, event string, o op) (bool, error) {
 	account := o.Data.Fields["bankAccount"]
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "bank-match:"+event+":"+o.Data.Reference); err != nil {
@@ -150,7 +151,7 @@ func bookingUnmatched(ctx context.Context, tx pgx.Tx, event string, o op) (bool,
 	var taken bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries b WHERE b.event=$1 AND b.id=$3 AND b.kind<>'source-question')
  AND EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id<>$2 AND kind='source-question' AND data->>'Reference'=$3
- AND coalesce(data->'Fields'->>'bankMark','')<>'' AND ($4='' OR coalesce(data->'Fields'->>'bankAccount','') IN ('',$4))
+ AND coalesce(data->'Fields'->>'bankMark','')<>'' AND data->'Fields'->>'bankMark' !~* '^ref:(.+:)?NOTPROVIDED$' AND ($4='' OR coalesce(data->'Fields'->>'bankAccount','') IN ('',$4))
  AND NOT coalesce((data->>'Retired')::boolean,false))`, event, o.Target, o.Data.Reference, account).Scan(&taken)
 	return !taken, err
 }
