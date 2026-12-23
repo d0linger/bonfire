@@ -1125,7 +1125,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			if err = checkOpenPayments(entries); err != nil {
 				return nil, err
 			}
-			if err = validateCarry(ctx, tx, d.Event, d.Accounts, entries); err != nil {
+			if err = validateCarry(ctx, tx, d.Event, entries); err != nil {
 				return nil, err
 			}
 		}
@@ -1290,6 +1290,14 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	if err := checkRepeatedBalances(standing, within, accounts); err != nil {
 		return err
 	}
+	// A record without an account is named as that, not as a missing balance.
+	if accounts {
+		for k := range balances {
+			if !configured[k] {
+				return fail("The balance differs or an account assignment is missing.")
+			}
+		}
+	}
 	// Starting from zero, the workspace still needs its observed balance: in
 	// total, or with account assignment for the accounts it defines.
 	if zeroOpening && len(opened) == 0 && len(balances) == 0 {
@@ -1303,7 +1311,7 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	}
 	for k, n := range balances {
 		v, ok := actual[k]
-		if !ok || *v.Amount != n || k == "" || accounts && !configured[k] {
+		if !ok || *v.Amount != n {
 			return fail("The balance differs or an account assignment is missing.")
 		}
 		if v.BalanceOrder <= 0 {
@@ -1390,7 +1398,7 @@ func closeWorkspace(ctx context.Context, tx pgx.Tx, d *device, entries []row, pe
 	if err := checkOpenPayments(entries); err != nil {
 		return err
 	}
-	if err := validateCarry(ctx, tx, d.Event, d.Accounts, entries); err != nil {
+	if err := validateCarry(ctx, tx, d.Event, entries); err != nil {
 		return err
 	}
 	if err := eventBalance(ctx, tx, *d, entries); err != nil {

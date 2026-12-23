@@ -279,6 +279,21 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 	if err := f.book(fair, again); err == nil || !strings.Contains(err.Error(), "already been carried forward") {
 		t.Fatalf("the total was carried again under an account: %v", err)
 	}
+	// It is still that closing's balance. What it lacks is its account.
+	tx, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := f.entriesOf(fair)
+	if err = validateCarry(t.Context(), tx, fair, total); err != nil {
+		t.Errorf("a carried total once account assignment is on again: %v", err)
+	}
+	if err = tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkBalance(total, true, true); err == nil || !strings.Contains(err.Error(), "an account assignment is missing") {
+		t.Errorf("a total without its account: %v", err)
+	}
 	// An approved balance names why it stays; the browser knows its days.
 	late := at("actual", "2709-01-30", box, 800)
 	if err := f.book(fair, late); err == nil || err.Error() != inApprovedPeriod {

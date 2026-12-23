@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { accountName, balanceTable, priorBalancesForm } from "../web/fire-accounts.js";
 import { eur } from "../web/domain.js";
+import { unframed, verbatim } from "../web/i18n.js";
 
 // A general cashbook kept in total mode: one total row and two accounts that only document how
 // the money is held. Synthetic amounts in cents.
@@ -25,14 +26,15 @@ test("documented accounts get their own table and stay out of the main total", (
 test("a balance within the year that differs from the book leaves the difference open", () => {
   const cells = (html) => [...html.matchAll(/<td>(.*?)<\/td>/g)].map((m) => m[1]);
   const settled = balanceTable([ledger], false), open = balanceTable([{ ...ledger, Differing: "Q1 <b> · 2042-03-31" }], false);
-  assert.ok(open.includes("Correct this recorded balance first; it differs from the book balance of its day: Q1 &lt;b&gt; · 2042-03-31"));
+  // The label stays as recorded, also where it is a word the page translates.
+  assert.ok(open.includes("Correct this recorded balance first; it differs from the book balance of its day: " + verbatim("Q1 &lt;b&gt; · 2042-03-31")));
   assert.ok(!settled.includes("Correct this recorded balance first"));
   // The amounts stay; the difference is open in the row and in the total.
   assert.deepEqual(cells(open), cells(settled).map((text, i) => ([6, 14].includes(i) ? eur(null) : text)));
   assert.deepEqual([6, 14].map((i) => cells(settled)[i]), [eur(0), eur(0)]);
   // An account that only documents the cashbook's money names it as well.
   // Until it is corrected, whether the accounts add up stays open.
-  const documented = (differing, held = {}) => balanceTable([{ ...ledger, ...held }, { ...account("Savings", 10000, 10300), ...differing }], false).split("<h3>Documented account balances</h3>")[1];
+  const documented = (differing, held = {}) => balanceTable([{ ...ledger, ...held }, { ...account("Savings", 10000, 10300), ...differing }], false).split("<h3>Documented account balances</h3>").map(unframed)[1];
   const difference = (value) => "<tr><th>Difference</th><td>" + eur(value) + "</td><td>" + eur(value) + "</td>";
   assert.ok(documented({}).includes(difference(0)) && documented({}).includes("The documented account balances add up"));
   for (const below of [documented({ Differing: "Q2 · 2042-06-30" }), documented({}, { Differing: "Q2 · 2042-06-30" })]) {

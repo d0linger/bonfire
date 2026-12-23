@@ -15,11 +15,11 @@ type priorPeriod struct {
 }
 
 // carriedBalance gives what a closing, held by account, has for an opening: the
-// balance of the account it names, or the total for one that names none. With
-// account assignment every opening names its account, but one carried by account
-// or as the total stays right when the assignment is switched afterwards.
-func carriedBalance(held map[string]int64, account string, accounts bool) (int64, bool) {
-	if accounts || account != "" {
+// balance of the account it names, or the total for one that names none. Either
+// stays right when account assignment is switched afterwards; that an opening
+// then lacks its account is for checkBalance to say.
+func carriedBalance(held map[string]int64, account string) (int64, bool) {
+	if account != "" {
 		amount, ok := held[account]
 		return amount, ok
 	}
@@ -32,7 +32,7 @@ func carriedBalance(held map[string]int64, account string, accounts bool) (int64
 
 // validateCarry checks the carried openings among one workspace's records
 // against the closings they came from.
-func validateCarry(ctx context.Context, tx pgx.Tx, event string, accounts bool, rows []row) error {
+func validateCarry(ctx context.Context, tx pgx.Tx, event string, rows []row) error {
 	sources, matched := map[string]priorPeriod{}, map[string]bool{}
 	for _, r := range rows {
 		v := r.Data
@@ -78,7 +78,7 @@ func validateCarry(ctx context.Context, tx pgx.Tx, event string, accounts bool, 
 			}
 			sources[v.Date] = src
 		}
-		amount, ok := carriedBalance(src.Actuals, v.Account, accounts)
+		amount, ok := carriedBalance(src.Actuals, v.Account)
 		if !ok || src.ID != v.Fields["previous"] || v.Amount == nil || *v.Amount != amount {
 			return fail("The carry-forward refers to a superseded closing. Check the source and amount before approval.")
 		}
@@ -130,7 +130,7 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 			count++
 		}
 		found = found[count:]
-		total, holds := carriedBalance(held, "", false)
+		total, holds := carriedBalance(held, "")
 		if !each && (!holds || differs || sum != total) && !slices.Contains(combined, first.Name) {
 			combined = append(combined, first.Name)
 		}
@@ -157,7 +157,7 @@ func sameCarry(ctx context.Context, tx pgx.Tx, event string, o op) (same bool, e
 		return false, err
 	}
 	held, err := closureBalances(ctx, tx, v.Fields["previous"], event, true)
-	amount, ok := carriedBalance(held, v.Account, false)
+	amount, ok := carriedBalance(held, v.Account)
 	return ok && amount == *v.Amount, err
 }
 
