@@ -224,12 +224,9 @@ test("a line keeps its mark when its moment counts on the day in Vienna", async 
 });
 
 test("a mark made of the word for a missing reference names no line", () => {
-  const empty = (bankMark, bankAccount) => emptyMark({ Fields: { bankMark, bankAccount } });
-  assert.deepEqual([empty("ref:NOTPROVIDED"), empty("ref:account-a:NotProvided", "account-a")], [true, true]);
+  const accounts = ["account-a", "account-b"];
+  for (const mark of ["ref:NOTPROVIDED", "ref:account-a:NotProvided", "ref:account-b:NOTPROVIDED"]) assert.equal(emptyMark(mark, accounts), true, mark);
   // A bank's own reference may begin or end with the word.
-  for (const mark of [undefined, "ref:SYN-1", "ref:NOTPROVIDED:SYN-1", "ref:SYN:NOTPROVIDED", "line:NOTPROVIDED"]) assert.equal(empty(mark), false, mark);
-  assert.equal(empty("ref:account-a:SYN:NOTPROVIDED", "account-a"), false);
-  // An imported booking names the account itself.
-  assert.deepEqual(["ref:account-a:NOTPROVIDED", "ref:account-b:NOTPROVIDED"].map((bankMark) => emptyMark({ Account: "account-a", Fields: { bankMark } })), [true, false]);
-  assert.equal(emptyMark({}), false);
+  for (const mark of [undefined, "ref:SYN-1", "ref:NOTPROVIDED:SYN-1", "ref:SYN:NOTPROVIDED", "ref:account-a:SYN:NOTPROVIDED", "line:NOTPROVIDED"])
+    assert.equal(emptyMark(mark, accounts), false, mark);
 });

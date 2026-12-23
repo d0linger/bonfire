@@ -165,16 +165,16 @@ func TestYearClosesAfterPeriods(t *testing.T) {
 }
 
 // carries checks that no opening holds back what a closing leaves to carry,
-// with the amounts of a workspace's carried openings changed first if named.
-func (f *transactionFixture) carries(end string, held ...any) (refused bool) {
+// with a change made to the records first if one is given.
+func (f *transactionFixture) carries(end, change string, args ...any) (refused bool) {
 	f.t.Helper()
 	tx, err := f.owner.Begin(f.t.Context())
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	defer tx.Rollback(f.t.Context())
-	if len(held) > 0 {
-		if _, err = tx.Exec(f.t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE event=$1 AND kind='opening' AND data->'Fields'->>'previous' IS NOT NULL", held...); err != nil {
+	if change != "" {
+		if _, err = tx.Exec(f.t.Context(), change, args...); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -223,13 +223,20 @@ func TestCarryBesideAccountsSwitchedOff(t *testing.T) {
 		f.mustBook(ledger, carried)
 		for _, on := range []bool{true, false} {
 			manage(ledger, map[string]any{"Action": "accounts", "Accounts": on})
-			if f.carries("2709-01-31") {
+			if f.carries("2709-01-31", "") {
 				t.Fatalf("%d of two balances carried hold back others (account assignment %t)", i+1, on)
 			}
 		}
 		// One account that took both balances does, although the sum agrees.
-		if i == 0 && !f.carries("2709-01-31", ledger, 3000) {
+		const both = "UPDATE entries SET data=jsonb_set(data,'{Amount}','3000') WHERE event=$1 AND kind='opening' AND data->'Fields'->>'previous' IS NOT NULL"
+		if i == 0 && !f.carries("2709-01-31", both, ledger) {
 			t.Fatal("an account holding the balance of both does not hold back others")
+		}
+		// The total does not, also if the closing holds one of them without an account.
+		const total = `WITH closing AS (UPDATE period_closures SET snapshot=replace(snapshot::text,$2,'')::jsonb WHERE ends='2709-01-31' RETURNING id)
+			UPDATE entries SET data=data||'{"Account":"","Amount":3000}' WHERE event=$1 AND kind='opening' AND data->'Fields'->>'previous'=(SELECT id::text FROM closing)`
+		if i == 0 && f.carries("2709-01-31", total, ledger, id) {
+			t.Fatal("a carried total holds back others")
 		}
 	}
 	// Those carried stay editable: a new label carries nothing again.
@@ -390,7 +397,9 @@ func TestCarryIgnoresTheAccountText(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		f.event = ledger
 		f.atomic(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": on})
-		f.carries("2707-01-31")
+		if f.carries("2707-01-31", "") {
+			t.Fatal("a carried opening holds back others")
+		}
 	}
 	// Nor does an account hold two balances of a kind on one day.
 	for _, kind := range []string{"opening", "actual"} {

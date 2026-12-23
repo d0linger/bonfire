@@ -5632,7 +5632,8 @@ function defaultImportSheet(list) {
 const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
 const takenBookings = (account = "") => {
-  const recorded = rows().filter((r) => !emptyMark(r.Data));
+  const accounts = rows().filter((r) => ["account", "wallet"].includes(r.Kind)).map((r) => r.ID);
+  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark, accounts));
   return new Set([
     ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))

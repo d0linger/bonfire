@@ -124,7 +124,8 @@ func combinedCarry(ctx context.Context, tx pgx.Tx, end string) error {
 				break
 			}
 			amount, ok := held[c.Account]
-			each, differs = each && ok && amount == c.Amount, differs || ok && amount != c.Amount
+			each = each && ok && amount == c.Amount
+			differs = differs || c.Account != "" && ok && amount != c.Amount
 			sum += c.Amount
 			count++
 		}

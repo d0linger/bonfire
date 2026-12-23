@@ -244,6 +244,17 @@ try {
   await settled(page);
   await page.getByText("1 line matched to bookings entered.").waitFor();
   assert.deepEqual(await shown(page), ["2"]);
+  // So is one imported under it before the cashbook kept accounts.
+  const file = createHash("sha256").update(unreferenced).digest("hex");
+  const imported = { ...op("expense", { Label: "Practice fee", Date: A + "-04-08", Amount: 800, Method: "Überweisung", Account: giro.Target, Reference: "source:" + file, Note: "Imported before",
+    Fields: { cell: "9", sheet: "Bank", bankMark: "ref:NOTPROVIDED" } }), Target: "import:" + file + ":9" };
+  await call("online?event=" + accountsLedger.ID, { Ops: [imported] });
+  await page.reload();
+  await page.locator("#preview").waitFor();
+  await read(page, "unreferenced.xml", unreferenced);
+  await page.locator("[name=bankAccount]").selectOption(giro.Target);
+  await settled(page);
+  assert.equal(await page.getByRole("combobox", { name: "Booking for line 2", exact: true }).inputValue(), imported.Target);
   await read(page, "undirected.xml", undirected);
   await page.getByText("Entry 1 does not say whether money came in or went out.").waitFor();
   await read(page, "two-issuers.xml", twoIssuers);
