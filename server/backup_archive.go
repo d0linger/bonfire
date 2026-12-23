@@ -20,8 +20,8 @@ const frameSize = 256 << 10
 
 // backupManifest describes the archived state. DataHash covers the tables each
 // schema version names, which is all that archives and releases before AllHash
-// know; AllHash covers every table. Both are written, so that a release and the
-// one before it can restore each other's archives.
+// know; AllHash covers every table. Both are written, so that releases of the
+// same schema can restore each other's archives.
 type backupManifest struct {
 	Installation                          string
 	Created                               string
