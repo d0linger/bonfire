@@ -488,14 +488,21 @@ func receiptActor(ctx context.Context, dest *pgx.Conn, actor string) (string, er
 	return actor, nil
 }
 
-// recoverSwap settles what an earlier restore left open and reports how that
-// restore ended, which its own job could not.
+// recoverSwap settles what an earlier restore left open and tells how that
+// restore ended. An alert its own job has sent is not repeated.
 func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
+	b.mu.Lock()
+	before := slices.Clone(b.state.Recent)
+	b.mu.Unlock()
 	ended, _, err := b.settleSwap(ctx, c)
-	if err == nil && ended.Job != "" {
-		b.report(ended)
+	if err != nil || ended.Job == "" {
+		return err
 	}
-	return err
+	b.auditResult(ended)
+	if !slices.ContainsFunc(before, func(r backupResult) bool { return r.Job == ended.Job && r.Outcome == ended.Outcome }) {
+		b.alertResult(ended)
+	}
+	return nil
 }
 
 // settleSwap finishes or drops the journaled switch. It says whether the

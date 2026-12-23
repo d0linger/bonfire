@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -432,9 +433,13 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		if len(w.state.PendingEffective) != 1 || unconfirmed == os.IsNotExist(statErr) {
 			t.Fatalf("a tick did not finish the pending journal: %d receipts, %v", len(w.state.PendingEffective), statErr)
 		}
-		// The history says how each restore ended: in the line of one that
-		// ended with a note, and also for one whose worker stopped before it
-		// could write a line.
+		// The history says how each restore ended: in the line of one whose
+		// job ended with a note or as failed, and also for one whose worker
+		// stopped before it could write a line. Only news is an alert.
+		var alerts atomic.Int32
+		phone := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { alerts.Add(1) }))
+		defer phone.Close()
+		w.alert = &backupAlert{url: phone.URL, format: "ntfy", client: phone.Client()}
 		if _, err = frozen.Exec(ctx, "SELECT pg_advisory_unlock_all()"); err != nil {
 			t.Fatal(err)
 		}
@@ -444,24 +449,33 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		for _, tc := range []struct {
 			label, outcome, message string
 			journal                 swapJournal
+			// alerts by what the restore's own job wrote before.
+			alerts map[string]int32
 		}{
-			{"switched", "ok", restoreComplete, swapJournal{Staged: oid}},
-			{"not switched", "failed", restoreNotSwitched, swapJournal{Original: oid, Staged: oid + 1}},
+			{"switched", "ok", restoreComplete, swapJournal{Staged: oid}, map[string]int32{"warning": 0, "": 0}},
+			{"not switched", "failed", restoreNotSwitched, swapJournal{Original: oid, Staged: oid + 1}, map[string]int32{"warning": 1, "failed": 0, "": 1}},
 		} {
-			for _, noted := range []bool{true, false} {
+			for before, news := range tc.alerts {
 				tested, later := &backupReceipt{Name: "synthetic"}, backupResult{Job: "LATER", Action: "test", Outcome: "failed"}
 				w.state.Recent, w.state.Probe = []backupResult{later}, tested
-				if noted {
-					w.state.Recent = append(w.state.Recent, job("NOTED", "warning"))
+				if before != "" {
+					w.state.Recent = append(w.state.Recent, job("NOTED", before))
 				}
+				alerts.Store(0)
 				tc.journal.User, tc.journal.FallbackDB, tc.journal.Job = "Synthetic admin", "old_test", job("NOTED", "ok")
 				if _, err = dest.Exec(ctx, "DELETE FROM audit"); err != nil {
 					t.Fatal(err)
 				}
 				writeJournal(tc.journal)
 				w.retryPendingSwap()
+				if unconfirmed {
+					if _, err = os.Stat(path); err != nil {
+						t.Fatalf("%s: a result that is not safely saved lost its journal: %v", tc.label, err)
+					}
+					continue
+				}
 				at := 0
-				if noted {
+				if before != "" {
 					at = 1
 				}
 				if len(w.state.Recent) != 2 || w.state.Recent[1-at] != later {
@@ -474,8 +488,9 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 				if (w.state.Probe == nil) != (tc.outcome == "ok") {
 					t.Fatalf("%s: the test receipt is %v", tc.label, w.state.Probe)
 				}
-				if unconfirmed {
-					continue
+				w.jobs.Wait()
+				if got := alerts.Load(); got != news {
+					t.Fatalf("%s after %q: %d alerts, want %d", tc.label, before, got, news)
 				}
 				var told int
 				if err = dest.QueryRow(ctx, "SELECT count(*) FROM audit WHERE action=$1", "Backup · promote "+tc.outcome).Scan(&told); err != nil || told != 1 {

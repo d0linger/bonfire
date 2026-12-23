@@ -682,7 +682,8 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, pr
 			}
 		}
 	}
-	b.report(result)
+	b.auditResult(result)
+	b.alertResult(result)
 	if q.Action == "backup" && result.Outcome != "failed" && b.beat != nil {
 		beat := b.beat
 		b.jobs.Go(func() {
@@ -715,7 +716,8 @@ func (b *backupWorker) noteResult(result backupResult) {
 }
 
 // recordRestore writes into the history how a restore ended, once it is known
-// which database is the live one. It takes mu.
+// which database is the live one. What could not be saved is not kept, so that
+// recoverSwap still sees what was told before. It takes mu.
 func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult, error) {
 	if job.Job == "" {
 		return job, nil
@@ -727,16 +729,24 @@ func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult,
 		job.Outcome, job.Message = "ok", restoreComplete
 		b.state.Probe = nil
 	}
+	before := slices.Clone(b.state.Recent)
 	b.noteResult(job)
-	return job, b.persist()
+	err := b.persist()
+	if err != nil {
+		b.state.Recent = before
+	}
+	return job, err
 }
 
-// report tells the audit log how a job ended and, unless all went well, the
-// alert address where the operator set one.
-func (b *backupWorker) report(result backupResult) {
+func (b *backupWorker) auditResult(result backupResult) {
 	if err := b.audit(result.Actor, result.Action+" "+result.Outcome, result.Target); err != nil {
 		log.Print("Could not record backup audit event")
 	}
+}
+
+// alertResult tells the alert address, where the operator set one, of a job
+// that did not end well.
+func (b *backupWorker) alertResult(result backupResult) {
 	if result.Outcome == "ok" || b.alert == nil {
 		return
 	}

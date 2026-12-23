@@ -45,8 +45,7 @@ func TestBookingRules(t *testing.T) {
 		return o
 	}
 
-	// A withdrawn pledge keeps its payment and takes no other; next year does
-	// not offer it again.
+	// A withdrawn pledge keeps its payment and takes no other.
 	pledge, kept := balanceEntry("sponsorship", day, 50000), balanceEntry("payment", day, 10000)
 	kept.Data.Reference = pledge.Target
 	f.mustBook(workspace, pledge, kept)
