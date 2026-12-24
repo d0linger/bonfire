@@ -3974,31 +3974,38 @@ details.trend-table {
   .journal tfoot {
     display: none;
   }
-  /* Wallets and the reconciliation become labelled blocks, one per row. */
-  :is(.wallet-table, .recon) thead {
+  /* Wallets, the reconciliation and the administration's lists become
+     labelled blocks, one per row. */
+  :is(.wallet-table, .recon, .card-list) thead {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
-  :is(.wallet-table, .recon) tr {
+  :is(.wallet-table, .recon, .card-list) tr {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px 12px;
     padding: 10px 12px;
     border-bottom: 1px solid var(--line);
   }
-  :is(.wallet-table, .recon) tr:last-child {
+  :is(.wallet-table, .recon, .card-list) tr:last-child {
     border-bottom: 0;
   }
-  :is(.wallet-table, .recon) tr > * {
+  .card-list tr {
+    padding-inline: 0;
+  }
+  :is(.wallet-table, .recon, .card-list) tr > * {
     padding: 0;
     border: 0;
     background: transparent;
   }
-  :is(.wallet-table, .recon) th[scope="row"] {
+  :is(.wallet-table, .recon, .card-list) th[scope="row"],
+  .card-list .card-actions {
     grid-column: 1 / -1;
+  }
+  :is(.wallet-table, .recon, .card-list) th[scope="row"] {
     font-size: var(--text-base);
     font-weight: 600;
   }
@@ -4010,8 +4017,9 @@ details.trend-table {
     white-space: normal;
     font-weight: 500;
   }
-  :is(.wallet-table, .recon) td[data-label]::before {
+  :is(.wallet-table, .recon, .card-list) td[data-label]::before {
     content: attr(data-label);
+    display: block;
     color: var(--muted);
     font-size: var(--text-sm);
     font-weight: 400;
@@ -4125,16 +4133,19 @@ details.trend-table {
     box-sizing: border-box;
   }
   /* The other toggles, a checkbox's row, an event's name, the link to a
-     closing check and the audit log's entries are as tall as a finger. */
+     closing check, a backup's download and the audit log's entries are as
+     tall as a finger. */
   :is(main, dialog) summary {
     min-height: 44px;
     align-content: center;
   }
   label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)),
   .event-name,
+  .bk .bk-actions > a,
   #closing-checks li .actions > a {
     min-height: 44px;
   }
+  .bk .bk-actions > a,
   #closing-checks li .actions > a {
     display: inline-flex;
     align-items: center;

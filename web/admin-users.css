@@ -36,6 +36,12 @@
 .account-console tbody tr:has(.account-person):is(:hover, :focus-within) {
   background: var(--soft);
 }
+/* As a card on a phone the name starts where its captions do. */
+@media (max-width: 600px) {
+  .account-console .account-person {
+    padding-inline: 0;
+  }
+}
 .account-editor .account-summary {
   display: flex;
   flex-wrap: wrap;

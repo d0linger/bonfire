@@ -62,6 +62,26 @@
   background: var(--warnbg);
   color: var(--warn);
 }
+/* The name of an archive is one long word: it alone may break anywhere. Where
+   there is room, the figures and buttons beside it stay on one line. */
+.bk .bk-name {
+  overflow-wrap: anywhere;
+}
+.bk b.bk-name {
+  display: block;
+  min-width: 10em;
+}
+@media (min-width: 1100px) {
+  .bk .card-list td {
+    white-space: nowrap;
+  }
+  .bk .card-list .bk-actions {
+    flex-wrap: nowrap;
+  }
+  .bk .bk-name {
+    white-space: normal;
+  }
+}
 .bk dl {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -116,9 +136,6 @@
   .bk .bk-stats > div {
     border: 0;
     padding: 0.4rem 0;
-  }
-  .bk td {
-    overflow-wrap: anywhere;
   }
   .bk .bk-heading {
     align-items: flex-start;
