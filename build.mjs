@@ -138,12 +138,12 @@ await writeFile("dist/share-sw.js", shareWorker.code);
 // has to be unambiguous.
 {
   const german = JSON.parse(await readFile("web/i18n-de.json", "utf8"));
-  const { markupSource } = await import("./web/i18n.js");
+  const { markupSource, sourceWordings } = await import("./web/i18n.js"), sources = sourceWordings(german);
   const word = (text) => {
     const [, lead, body, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
     const shown = body.split(" · ").map((part) => german[part] ?? part).join(" · ");
     const result = lead + shown + trail;
-    if (result !== text && markupSource(result, german) !== text)
+    if (result !== text && markupSource(result, sources) !== text)
       throw Error("The German page cannot be read back to English: " + body);
     return result;
   };

@@ -270,19 +270,26 @@ function storedLanguage() {
   }
 }
 
+// The German wordings with the English each is built from; none where two
+// share it. Built once for all texts of a page: it covers the whole dictionary.
+export function sourceWordings(dictionary = german) {
+  const sources = new Map();
+  for (const [source, target] of Object.entries(dictionary)) sources.set(target, sources.has(target) ? null : source);
+  return sources;
+}
 // The page arrives in German, so a reader and a screen reader get German from
 // the first byte. Its wording is taken back to the English it was built from,
 // so English can still be chosen. Only the markup present at start passes
 // here; everything the application writes later is English at the source.
-export function markupSource(text, dictionary = german) {
-  const back = new Map();
-  for (const [source, target] of Object.entries(dictionary)) back.set(target, back.has(target) ? null : source);
+export function markupSource(text, sources) {
   const [, lead, body, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
-  const parts = body.split(" · ").map((part) => back.get(part) ?? part);
+  if (!body) return null;
+  const parts = body.split(" · ").map((part) => sources.get(part) ?? part);
   const source = lead + parts.join(" · ") + trail;
   return source === text ? null : source;
 }
 function adoptMarkup(root) {
+  const sources = sourceWordings();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (candidate) =>
       candidate.nodeType === Node.ELEMENT_NODE && candidate.matches(untranslated)
@@ -291,13 +298,13 @@ function adoptMarkup(root) {
   });
   for (let current = root; current; current = walker.nextNode()) {
     if (current.nodeType === Node.TEXT_NODE) {
-      const source = markupSource(current.data);
+      const source = markupSource(current.data, sources);
       if (source) texts.set(current, { source, shown: current.data });
       continue;
     }
     for (const name of readable) {
       const value = current.getAttribute(name);
-      const source = value && markupSource(value);
+      const source = value && markupSource(value, sources);
       if (source) attributes.set(current, new Map([...(attributes.get(current) || []), [name, { source, shown: value }]]));
     }
   }

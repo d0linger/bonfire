@@ -262,9 +262,14 @@ test("the text read back from the page drops name frames unless they are asked f
 });
 
 test("the German page is read back to the English it was built from", async () => {
-  const { markupSource } = await import("../web/i18n.js");
-  assert.equal(markupSource("\n  Zum Inhalt springen\n"), "\n  Skip to content\n");
-  assert.equal(markupSource("BONFIRE · Feuerwehrfinanzen"), "BONFIRE · Fire Brigade Finance");
-  assert.equal(markupSource("Übersicht"), "Overview");
-  assert.equal(markupSource("BONFIRE"), null);
+  const { markupSource, sourceWordings } = await import("../web/i18n.js");
+  // One lookup serves every text: it is built from the whole dictionary.
+  const sources = sourceWordings(), read = (text) => markupSource(text, sources);
+  assert.equal(read("\n  Zum Inhalt springen\n"), "\n  Skip to content\n");
+  assert.equal(read("BONFIRE · Feuerwehrfinanzen"), "BONFIRE · Fire Brigade Finance");
+  assert.equal(read("Übersicht"), "Overview");
+  assert.equal(read("BONFIRE"), null);
+  assert.equal(read("\n    \n"), null);
+  // A German wording two English ones share cannot say which it came from.
+  assert.equal(markupSource("Speichern", sourceWordings({ Save: "Speichern", Store: "Speichern" })), null);
 });
