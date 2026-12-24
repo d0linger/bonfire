@@ -1722,7 +1722,7 @@
   "Schema version mismatch. Test the restore with a matching BONFIRE version.": "Die Schemaversion stimmt nicht überein. Die Wiederherstellung mit einer passenden BONFIRE-Version testen.",
   "Scope": "Umfang",
   "Search": "Suche",
-  "Search by description or category": "Nach Bezeichnung oder Kategorie suchen",
+  "Search by text, amount or date": "Nach Text, Betrag oder Datum suchen",
   "Search contacts": "Kontakte durchsuchen",
   "Search failed. Change the search to retry.": "Suche fehlgeschlagen. Die Suche ändern, um es erneut zu versuchen.",
   "Search number, recipient or document": "Nummer, Empfänger oder Dokument suchen",
@@ -2993,5 +2993,16 @@
   "The restore could not be confirmed. The restored database may already be in use; the worker checks again.": "Die Wiederherstellung ließ sich nicht bestätigen. Die wiederhergestellte Datenbank ist möglicherweise schon in Betrieb; der Backup-Dienst prüft es erneut.",
   "Restored database is live. Audit or journal cleanup is pending.": "Die wiederhergestellte Datenbank ist in Betrieb. Protokolleintrag oder Aufräumen stehen noch aus.",
   "Job completed but its completion record could not be saved.": "Der Auftrag ist erledigt, sein Abschluss konnte aber nicht vermerkt werden.",
-  "Backup job failed. Check the connection, encryption key and free disk space.": "Der Backup-Auftrag ist fehlgeschlagen. Verbindung, Schlüssel und freien Speicherplatz prüfen."
+  "Backup job failed. Check the connection, encryption key and free disk space.": "Der Backup-Auftrag ist fehlgeschlagen. Verbindung, Schlüssel und freien Speicherplatz prüfen.",
+  "Drinks 87,50 · 12.3. · >500": "Getränke 87,50 · 12.3. · >500",
+  "Category: {}": "Kategorie: {}",
+  "Payer: {}": "Zahler: {}",
+  "Invoice issuer: {}": "Rechnungssteller: {}",
+  "Contact: {}": "Kontakt: {}",
+  "Bar: {}": "Bar: {}",
+  "Reference: {}": "Bezug: {}",
+  "Receipt number: {}": "Belegnummer: {}",
+  "Note: {}": "Notiz: {}",
+  "\"{}\" can be read in two ways. Write {} for whole euros, or an amount with two decimal places.": "„{}“ lässt sich auf zwei Arten lesen. Für ganze Euro {} schreiben, sonst einen Betrag mit zwei Nachkommastellen eingeben.",
+  "The amount comes out below zero. Check the signs.": "Der Betrag ergibt weniger als null. Die Vorzeichen prüfen."
 }

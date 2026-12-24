@@ -3,13 +3,12 @@
 // description | unit price" per line), so saving, checking and storing the
 // lines stay exactly as they were; the editor only spares the typing of that
 // syntax, sums the lines and fills the amount with the total.
-import { cents } from "./domain.js";
+import { amountInput, typedCents } from "./domain.js";
 import { lineCents } from "./positions.js";
 import { interfaceLanguage, translatedIn } from "./document-text.js";
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const euro = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(2, "0");
 
 // A line is quantity | description | unit price. The quantity ends at the
 // first bar and the price starts after the last, so a description holding a
@@ -22,7 +21,8 @@ export function parsedLines(text) {
       const first = row.indexOf("|"), last = row.lastIndexOf("|");
       const [quantity, description, price] =
         first < 0 ? [row, "", ""] : first === last ? [row.slice(0, first), row.slice(first + 1), ""] : [row.slice(0, first), row.slice(first + 1, last), row.slice(last + 1)];
-      return { quantity: quantity.trim().replace(".", ","), description: description.trim(), price: price.trim().replace(".", ",") };
+      const decimal = (number) => number.trim().replace(/^(\d+)\.(\d+)$/, "$1,$2");
+      return { quantity: decimal(quantity), description: description.trim(), price: decimal(price) };
     });
 }
 
@@ -31,7 +31,7 @@ function rowHTML(line, index) {
     "<tr>" +
     '<td><input data-line="quantity" inputmode="decimal" aria-label="Quantity, line ' + (index + 1) + '" value="' + esc(line.quantity) + '"></td>' +
     '<td><input data-line="description" maxlength="200" aria-label="Description, line ' + (index + 1) + '" value="' + esc(line.description) + '"></td>' +
-    '<td><input data-line="price" inputmode="decimal" aria-label="Unit price, line ' + (index + 1) + '" value="' + esc(line.price) + '"></td>' +
+    '<td><input data-line="price" data-amount inputmode="decimal" aria-label="Unit price, line ' + (index + 1) + '" value="' + esc(line.price) + '"></td>' +
     '<td class="num" data-line-sum></td>' +
     '<td><button type="button" class="secondary" data-line-remove aria-label="Remove line ' + (index + 1) + '" title="Remove line ' + (index + 1) + '">×</button></td>' +
     "</tr>"
@@ -54,7 +54,7 @@ function lineCentsOf({ quantity, price }) {
   if (!matched || !price) return null;
   try {
     const QuantityMilli = Number(matched[1]) * 1000 + Number((matched[2] || "").padEnd(3, "0"));
-    return lineCents({ QuantityMilli, UnitCents: cents(price) });
+    return lineCents({ QuantityMilli, UnitCents: typedCents(price) });
   } catch {
     return null;
   }
@@ -123,12 +123,12 @@ function sums(form) {
   let total = 0, complete = true;
   for (const row of host.querySelectorAll("tbody tr")) {
     const value = lineCentsOf(lineValue(row));
-    row.querySelector("[data-line-sum]").textContent = value == null ? "—" : "€ " + euro(value);
+    row.querySelector("[data-line-sum]").textContent = value == null ? "—" : "€ " + amountInput(value);
     if (value == null) complete = false;
     else total += value;
   }
   const count = host.querySelectorAll("tbody tr").length;
-  host.querySelector("[data-line-total]").textContent = count ? "€ " + euro(total) : "—";
+  host.querySelector("[data-line-total]").textContent = count ? "€ " + amountInput(total) : "—";
   return count && complete ? total : null;
 }
 
@@ -139,5 +139,5 @@ function write(form) {
   form.elements.positions.value = lines.map((l) => l.quantity + " | " + l.description + " | " + l.price).join("\n");
   const total = sums(form);
   // The amount follows the lines once every line is complete.
-  if (total != null && form.elements.amount) form.elements.amount.value = euro(total);
+  if (total != null && form.elements.amount) form.elements.amount.value = amountInput(total);
 }

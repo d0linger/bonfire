@@ -1,4 +1,4 @@
-import { cents } from "./domain.js";
+import { typedCents } from "./domain.js";
 export function positions(input) {
   return input
     .trim()
@@ -13,7 +13,7 @@ export function positions(input) {
         throw Error("Enter each line as quantity | description | unit price.");
       const QuantityMilli =
         Number(matched[1]) * 1000 + Number((matched[2] || "").padEnd(3, "0"));
-      const UnitCents = cents(price);
+      const UnitCents = typedCents(price);
       if (
         QuantityMilli < 1 ||
         QuantityMilli > 10000000 ||

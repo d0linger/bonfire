@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "strict": false
   },
-  "files": ["web/domain.js", "web/bank-statement.js", "web/exchange.js", "web/export.js", "types/bonfire-validators.d.ts"]
+  "files": ["web/domain.js", "web/booking-search.js", "web/amount-field.js", "web/bank-statement.js", "web/exchange.js", "web/export.js", "types/bonfire-validators.d.ts"]
 }

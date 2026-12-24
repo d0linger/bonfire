@@ -54,11 +54,13 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, yearFigures } from "./domain.js";
+import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, typedCents, yearFigures } from "./domain.js";
+import { amountBox, refusedAmount, watchAmounts } from "./amount-field.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
+import { bookingSearch } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
@@ -80,7 +82,6 @@ import {
   types,
   denom,
   monetary,
-  cents,
   totalPieces,
   visible,
   poolCount,
@@ -178,7 +179,7 @@ const option = (v, t, mine) =>
 // A required control marks its label with a star drawn by the style sheet, so
 // the label's text and name stay as they are; the control tells assistive
 // technology itself.
-const requiredControl = /^<(?:input|select|textarea)\b[^>]*\s(?:aria-)?required\b/;
+const requiredControl = /^(?:<span class="amount-box">)?<(?:input|select|textarea)\b[^>]*\s(?:aria-)?required\b/;
 const label = (t, c) =>
   "<label>" + (requiredControl.test(c) ? '<span class="required-label">' + esc(t) + "</span>" : esc(t)) + c + "</label>";
 const field = (n, t, type = "text", req = false, value = "") =>
@@ -194,6 +195,9 @@ const field = (n, t, type = "text", req = false, value = "") =>
       (req ? "required" : "") +
       ">",
   );
+const amountField = (n, t, req = false, value = "") =>
+  label(t, amountBox('name="' + n + '" placeholder="0,00" value="' + esc(value) + '"' + (req ? " required" : "")));
+watchAmounts();
 // A required choice keeps its empty entry, so the form names what is missing
 // instead of the browser; aria-required marks it like a required input.
 const select = (n, t, choices, selected, required = false) =>
@@ -2066,7 +2070,7 @@ async function openCashReport(trigger, audit) {
           field("place", "Place of the audit", "text", false, org.Fields?.place || "") +
           (documented.length
             ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
-              documented.map((b) => label("Balance · " + verbatim(b.Name), '<input name="balance-' + esc(b.ID) + '" inputmode="decimal" placeholder="0,00">')).join("") +
+              documented.map((b) => amountField("balance-" + esc(b.ID), "Balance · " + verbatim(b.Name))).join("") +
               "</div></fieldset>"
             : "")
         : ""),
@@ -2079,7 +2083,7 @@ async function openCashReport(trigger, audit) {
     event.stopPropagation();
     action(async () => {
       const values = Object.fromEntries(new FormData(f));
-      values.balances = new Map(documented.filter((b) => String(values["balance-" + b.ID] || "").trim()).map((b) => [b.ID, cents(values["balance-" + b.ID])]));
+      values.balances = new Map(documented.filter((b) => String(values["balance-" + b.ID] || "").trim()).map((b) => [b.ID, typedCents(values["balance-" + b.ID])]));
       if (!values.asOf || (s.event.Starts && values.asOf < s.event.Starts) || (s.event.Ends && values.asOf > s.event.Ends))
         throw Error("Choose a day of the fiscal year.");
       const blob = await cashReportFile(values, audit, org);
@@ -2261,7 +2265,7 @@ function openBudgetEditor(trigger) {
       .map((name, i) => [name, i < names.length])
       .map(([name, saved], i) =>
         '<div class="budget-line"><input name="' + key + "-name-" + i + '" aria-label="Category" placeholder="Category" value="' + esc(name) + '"><input name="' + key + "-amount-" + i +
-        '" inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (saved && Object.hasOwn(plan[key], name) && plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
+        '" data-amount inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (saved && Object.hasOwn(plan[key], name) && plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
       .join("");
   };
   openEditor(
@@ -2286,7 +2290,7 @@ function openBudgetEditor(trigger) {
         for (const input of f.querySelectorAll('[name^="' + key + '-name-"]')) {
           const amount = f.elements[input.name.replace("-name-", "-amount-")].value.trim();
           if (!amount) continue;
-          const value = cents(amount);
+          const value = typedCents(amount);
           if (!Number.isSafeInteger(value) || value < 0) throw Error("Enter each planned amount as a category of up to 100 characters and a valid amount.");
           out[input.value.trim()] = (out[input.value.trim()] || 0) + value;
         }
@@ -2989,10 +2993,7 @@ function formFields(k, countPhase = "") {
   // A payment names the claim it pays first: the claim fills in the rest.
   if (k === "payment" && quickLabel) f += refs("Reference", "For which receivable?", ["sponsorship"]);
   if (monetary.has(k) && k !== "supply" && !(k === "presale" && quickLabel))
-    f += label(
-      "Amount in EUR",
-      '<input name="amount" inputmode="decimal" required placeholder="0,00">',
-    );
+    f += amountField("amount", "Amount in EUR", true);
   // Cash counted at the table, such as a collection, is entered note by note
   // and coin by coin when asked; the total is the booking's amount.
   if (pieceKinds.has(k))
@@ -3168,13 +3169,13 @@ function formFields(k, countPhase = "") {
     // The proceeds are the tickets times their price, worked out as typed.
     f +=
       field("field_saleQuantity", "Advance tickets sold", "number", true) +
-      field("unitSale", "Unit price in EUR", "text", true) +
+      amountField("unitSale", "Unit price in EUR", true) +
       label("Amount (tickets × unit price)", '<input name="amount" inputmode="decimal" readonly tabindex="-1" data-computed="sale" placeholder="0,00">');
     extra += field("field_paymentEvidence", "Proof of payment / receipt number");
   } else if (k === "presale")
     f +=
       field("field_saleQuantity", "Advance tickets sold", "number", true) +
-      field("unitSale", "Unit price in EUR", "text", true) +
+      amountField("unitSale", "Unit price in EUR", true) +
       field("field_paymentEvidence", "Proof of payment / receipt number");
   if (k === "expense")
     extra += refs("field_sale", "Related advance sale (production costs)", [
@@ -3380,7 +3381,7 @@ function formFields(k, countPhase = "") {
         "<details><summary>Allocate grouped reimbursement</summary>" +
         debts
           .map((r) =>
-            field(
+            amountField(
               "alloc_" + r.ID,
               describedText(r) + " · maximum " + eur(r.Data.Amount),
             ),
@@ -3487,10 +3488,7 @@ function formFields(k, countPhase = "") {
           ["amount", "Enter total amount"],
           ["pieces", "Count coins and notes"],
         ]) +
-        label(
-          k === "supply" ? "Amount in EUR" : "Counted amount in EUR",
-          '<input name="amount" inputmode="decimal" placeholder="0,00">',
-        );
+        amountField("amount", k === "supply" ? "Amount in EUR" : "Counted amount in EUR");
     f +=
       '</div>' + denominationFields() + '<div class="form">';
   }
@@ -3982,29 +3980,35 @@ function walletSettlementSummary(entries) {
         : "") + wallets.map(actionRow).join("");
   return walletTable(entries, actions);
 }
+// The search of a list, by the rules of the search across workspaces: each
+// entry with the texts its details show, a booking also with its journal
+// number, a contact with its address.
+function listSearch(query) {
+  const byID = new Map(rows().map((r) => [r.ID, r])), numbers = isBookingList() ? journalNumberOf() : new Map(), find = bookingSearch(query);
+  const text = (id) => byID.get(id)?.Data.Label;
+  return (r) => {
+    const v = r.Data, imported = isImportedBooking(r), linked = byID.get(v.Reference);
+    return find({
+      Label: v.Label, Date: v.Date, Amount: v.Amount, Number: numbers.get(r.ID), Category: v.Category, Address: v.Address,
+      Payer: v.Fields?.payer, Issuer: v.Fields?.issuer, Receipt: v.Fields?.receipt,
+      // A payment names no contact: it is that of the receivable it pays.
+      Contact: text(v.Contact || (linked?.Kind === "sponsorship" ? linked.Data.Contact : "")), Bar: text(v.Bar),
+      Reference: imported ? "" : linked ? linked.Data.Label : v.Reference,
+      Note: imported && r.Revision === 1 ? "" : v.Note,
+    });
+  };
+}
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
   const documented = isBookingList() && journalFilters.document ? documentedBookings(rows()) : undefined;
+  const searched = filter.trim() ? listSearch(filter) : null;
   const set = rows().filter(
     (r) =>
       kinds.includes(r.Kind) &&
       (!isBookingList() || journalMatches(r, journalFilters, documented)) &&
       (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
-      (!filter ||
-        (
-          r.Data.Label +
-          " " +
-          (r.Data.Bar || "") +
-          " " +
-          (r.Data.Category || "") +
-          " " +
-          (r.Data.Fields?.issuer || "") +
-          " " +
-          (r.Data.Fields?.payer || "")
-        )
-          .toLowerCase()
-          .includes(filter.toLowerCase())),
+      (!searched || searched(r)),
   );
   // Donations are listed by date, the newest first, under their number and sum.
   if (page === "Spenden")
@@ -4257,9 +4261,9 @@ function records() {
     ) +
     // A booking list shows its applied search as a chip, which also prints.
     '<form id="filter" class="tools' + (isBookingList() ? " search-chips" : "") + '" role="search">' +
-    '<label class="search">Search by description or category<input name="filter" type="search" value="' +
+    '<label class="search">' + (isBookingList() ? "Search by text, amount or date" : "Search") + '<input name="filter" type="search" value="' +
     esc(filter) +
-    '"></label>' +
+    '"' + (isBookingList() ? ' placeholder="' + searchExample + '"' : "") + "></label>" +
     '<div class="actions"><button class="strong">Filter</button></div>' +
     (isBookingList()
       ? '<details class="filter-box"' +
@@ -4783,7 +4787,6 @@ function suggestActual(form) {
     '<small class="field-hint">Prefilled from the closing counts. Check it against the cash before saving.</small>',
   );
 }
-const amountInput = (v) => Math.floor(v / 100) + "," + String(v % 100).padStart(2, "0");
 
 async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
@@ -8619,8 +8622,8 @@ function countRequest(f, { Action, Opening, Actual }) {
     Action: carry ? Action : "count",
     Unlink: Action === "unlink",
     Revision: Number(f.dataset.revision),
-    Opening: carry ? Number(f.dataset.prior) : Opening ? cents(Opening) : null,
-    Actual: Actual ? cents(Actual) : null,
+    Opening: carry ? Number(f.dataset.prior) : Opening ? typedCents(Opening) : null,
+    Actual: Actual ? typedCents(Actual) : null,
   };
 }
 function openBalanceForm(b) {
@@ -9218,13 +9221,13 @@ function fillRecord(f, from = edit) {
             " | " +
             l.Description +
             " | " +
-            (l.UnitCents / 100).toFixed(2),
+            amountInput(l.UnitCents),
         )
         .join("\n");
     if (k === "Allocations")
       for (const [src, n] of Object.entries(v || {})) {
         if (f.elements["alloc_" + src])
-          f.elements["alloc_" + src].value = (n / 100).toFixed(2).replace(".", ",");
+          f.elements["alloc_" + src].value = amountInput(n);
       }
     if (k === "Fields")
       for (const [name, value] of Object.entries(v || {})) {
@@ -9335,7 +9338,7 @@ function focusFieldInError(message, field = "") {
   const form = entryDialog.querySelector("form");
   if (!form) return;
   clearFieldError(form);
-  let input = field ? usableInput(form, fieldInputs[field] || field) : null;
+  let input = field ? usableInput(form, fieldInputs[field] || field) : refusedAmount(form, message);
   for (const [pattern, name] of errorFields) {
     if (input) break;
     if (pattern.test(message)) input = usableInput(form, name);
@@ -9452,7 +9455,7 @@ async function submit(f) {
       body.Action = body.ID ? "edit" : vals.Year ? "create-in-year" : "create";
       if (vals.Amount && body.Action === "create")
         throw Error("Select the fiscal year of the opening balance, or leave the amount empty.");
-      body.Opening = body.Action === "create-in-year" && vals.Amount ? cents(vals.Amount) : null;
+      body.Opening = body.Action === "create-in-year" && vals.Amount ? typedCents(vals.Amount) : null;
       delete body.Amount;
     }
     if (id === "fire-link") {
@@ -9474,7 +9477,7 @@ async function submit(f) {
       const b = items.get(row.dataset.account);
       if (!b) throw Error("Reopen the account reconciliation.");
       const opening = vals["opening:" + b.ID].trim(), actual = vals["actual:" + b.ID].trim();
-      const Opening = opening ? cents(opening) : null, Actual = actual ? cents(actual) : null;
+      const Opening = opening ? typedCents(opening) : null, Actual = actual ? typedCents(actual) : null;
       if (Opening === (b.Opening ?? null) && Actual === (b.Actual ?? null)) continue;
       await api("fire-accounts", { Year: selectedYear, ID: b.ID, Action: "count", Revision: Number(row.dataset.revision), Opening, Actual });
       // Saved, one version on: a retry after a later account failed skips
@@ -9517,7 +9520,7 @@ async function submit(f) {
     if (id === "event-sheet") {
       const source = (vals.source || "").trim();
       if (!source) throw Error("Enter the settlement sheet the figures come from.");
-      Object.assign(body, { Receipts: cents(vals.receipts), Costs: cents(vals.costs), Source: source });
+      Object.assign(body, { Receipts: typedCents(vals.receipts), Costs: typedCents(vals.costs), Source: source });
     }
     await api("events/result", body);
     await sync();
@@ -9526,7 +9529,7 @@ async function submit(f) {
   if (id === "wallet-receipt") {
     canWrite();
     if(f.dataset.event!==s.event.ID)throw Error("Reopen the event.");
-    const receipt=f.receipts.find(i=>i.ID===vals.receipt), amount=cents(vals.allocation);
+    const receipt=f.receipts.find(i=>i.ID===vals.receipt), amount=typedCents(vals.allocation);
     if(!receipt)throw Error("Select the actual cashbook receipt.");
     if(amount==null || amount<0 || amount>receipt.Available)throw Error("Check the amount available on this receipt.");
     const body={Event:s.event.ID,Wallet:f.dataset.wallet,Receipt:receipt.ID,Amount:amount,SourceRevision:receipt.SourceRevision,
@@ -10285,7 +10288,7 @@ async function submit(f) {
     delete d.positions;
     if (kind === "presale") {
       const qty = Number(d.field_saleQuantity),
-        unit = cents(d.unitSale);
+        unit = typedCents(d.unitSale);
       if (
         !Number.isSafeInteger(qty) ||
         qty < 1 ||
@@ -10300,7 +10303,7 @@ async function submit(f) {
     }
     for (const k of Object.keys(d)) {
       if (k.startsWith("alloc_")) {
-        if (d[k]) (d.Allocations ??= {})[k.slice(5)] = cents(d[k]);
+        if (d[k]) (d.Allocations ??= {})[k.slice(5)] = typedCents(d[k]);
         delete d[k];
       }
       if (k.startsWith("field_")) {
@@ -10344,7 +10347,7 @@ async function submit(f) {
         confirmedAt: new Date().toISOString(),
       };
     if (["plan", "count", "reserve", "supply"].includes(kind)) {
-      if (d.Fields?.countMode === "amount") d.Amount = cents(vals.amount);
+      if (d.Fields?.countMode === "amount") d.Amount = typedCents(vals.amount);
       else {
         d.Pieces = {};
         for (const n of denom) {
@@ -10744,7 +10747,7 @@ function saleProceeds(form) {
   let value = "";
   try {
     const qty = Number(f.field_saleQuantity.value);
-    if (Number.isSafeInteger(qty) && qty > 0 && f.unitSale.value.trim()) value = amountInput(qty * cents(f.unitSale.value));
+    if (Number.isSafeInteger(qty) && qty > 0 && f.unitSale.value.trim()) value = amountInput(qty * typedCents(f.unitSale.value));
   } catch {
     value = "";
   }
@@ -10753,7 +10756,7 @@ function saleProceeds(form) {
 // A booking's amount as typed, or as counted by denominations: then it keeps
 // them; one entered as an amount has none.
 function bookedAmount(kind, d, typed) {
-  d.Amount = cents(typed);
+  d.Amount = typedCents(typed);
   if (!pieceKinds.has(kind)) return;
   if (d.withPieces) {
     if (d.Method && d.Method !== "Bar") throw Error("Denominations belong to a cash count or a cash booking.");
@@ -11120,7 +11123,7 @@ document.addEventListener("click", (e) => {
                   ...open.map((y) => [y.ID, y.Name, true]),
                   ["", "Not in a fiscal year yet"],
                 ]) +
-                label("Opening balance in EUR (optional)", '<input name="Amount" inputmode="decimal" placeholder="0,00">') +
+                amountField("Amount", "Opening balance in EUR (optional)") +
                 '<p class="hint">The account is kept in the general cashbook of the fiscal year, with its opening balance there. An event uses it through "Use in workspace".</p>'),
           "Save",
           button("cancel", "Cancel", true),
@@ -11149,7 +11152,7 @@ document.addEventListener("click", (e) => {
       );
       return;
     }
-    const val = (n) => (n == null ? "" : (n / 100).toFixed(2).replace(".", ","));
+    const val = (n) => (n == null ? "" : amountInput(n));
     openEditor(
       b,
       "Fiscal year balances · " + verbatim(v.Name),
@@ -11162,14 +11165,8 @@ document.addEventListener("click", (e) => {
             : []),
           ...(v.OpeningStale ? [["unlink", "Manual, unlinked from the prior-year closing"]] : []),
         ]) +
-          field("Opening", "Opening balance in EUR", "text", false, val(v.Opening)) +
-          field(
-            "Actual",
-            "Observed balance or bank statement balance in EUR",
-            "text",
-            false,
-            val(v.Actual),
-          ),
+          amountField("Opening", "Opening balance in EUR", false, val(v.Opening)) +
+          amountField("Actual", "Observed balance or bank statement balance in EUR", false, val(v.Actual)),
         "Save balances",
       ),
     );
@@ -11553,7 +11550,7 @@ document.addEventListener("click", (e) => {
       const removing = "sheetRemove" in b.dataset,
         d = s.documented;
       if (removing && !d) throw Error("Refresh the workspace.");
-      const val = (n) => (n == null ? "" : (n / 100).toFixed(2).replace(".", ","));
+      const val = (n) => (n == null ? "" : amountInput(n));
       openEditor(
         b,
         removing ? "Remove the result of the settlement sheet" : "Result according to the settlement sheet",
@@ -11569,8 +11566,8 @@ document.addEventListener("click", (e) => {
           : "<p>The income and expenses its settlement sheet states become the result of this event. No cashbook booking can be assigned to it then.</p>" +
               form(
                 "event-sheet",
-                field("receipts", "Income in EUR", "text", true, val(d?.Receipts)) +
-                  field("costs", "Expenses in EUR", "text", true, val(d?.Costs)) +
+                amountField("receipts", "Income in EUR", true, val(d?.Receipts)) +
+                  amountField("costs", "Expenses in EUR", true, val(d?.Costs)) +
                   field("source", "Settlement sheet", "text", true, d?.Source || "") +
                   field("reason", "Reason", "text", true),
                 "Save result",
@@ -12341,13 +12338,25 @@ document.addEventListener("input", (e) => {
 // contacts and original numbers, each with its fiscal year and workspace. A
 // hit opens its workspace on the page that lists it.
 let searchHits = [], searchSequence = 0;
+const searchExample = "Drinks 87,50 · 12.3. · >500";
+// The field a hit was found in, where its line does not show it.
+const foundIn = {
+  Category: (text) => "Category: " + text,
+  Payer: (text) => "Payer: " + text,
+  Issuer: (text) => "Invoice issuer: " + text,
+  Contact: (text) => "Contact: " + text,
+  Bar: (text) => "Bar: " + text,
+  Reference: (text) => "Reference: " + text,
+  Receipt: (text) => "Receipt number: " + text,
+  Note: (text) => "Note: " + text,
+};
 function openGlobalSearch(trigger) {
   searchHits = [];
   openEditor(
     trigger,
     "Search everywhere",
     '<form id="global-search" role="search"><label>Bookings, contacts and original numbers' +
-      '<input type="search" name="query" autocomplete="off" maxlength="100" enterkeyhint="search"></label></form>' +
+      '<input type="search" name="query" autocomplete="off" maxlength="100" enterkeyhint="search" placeholder="' + searchExample + '"></label></form>' +
       '<p class="search-summary" aria-live="polite"></p><ul class="search-hits"></ul>' +
       '<div class="actions"><button type="button" class="secondary" data-act="shortcuts">Keyboard shortcuts</button></div>',
   );
@@ -12375,7 +12384,9 @@ function searchHitItem(h, i) {
     esc(verbatim(h.Label || "—")) +
     '</span><span class="hit-meta">' +
     [what, h.Date ? dat(h.Date) : "", h.Amount != null ? eur(h.Amount) : ""].filter(Boolean).map(esc).join(" · ") +
-    '</span><span class="hit-place">' +
+    "</span>" +
+    (h.Found || []).map((f) => '<span class="hit-found">' + esc(foundIn[f.Field](verbatim(f.Text))) + "</span>").join("") +
+    '<span class="hit-place">' +
     // The application names the general cashbook, so that name follows the language.
     [h.YearName && verbatim(h.YearName), h.EventName && namedText({ General: h.General, Name: h.EventName })]
       .filter(Boolean)

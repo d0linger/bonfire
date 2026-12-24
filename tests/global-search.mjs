@@ -19,11 +19,12 @@ const spring = await yearOf("Search spring", springDay), autumn = await yearOf("
 const ledger = (await call("events?year=" + spring.ID)).find((e) => e.General);
 const fair = await call("events", { Year: autumn.ID, Name: "Search fair " + randomUUID().slice(0, 6), Starts: autumnDay, Ends: autumnDay });
 const mark = "Glowworm" + randomUUID().slice(0, 6);
-const income = (Label, Date) => ({
-  ID: randomUUID(), Kind: "income", Target: randomUUID(), Base: 0, Data: { Label, Date, Amount: 4250, Method: "Bar" },
+const payer = "Ferncliff" + randomUUID().slice(0, 6);
+const income = (Label, Date, Data = {}) => ({
+  ID: randomUUID(), Kind: "income", Target: randomUUID(), Base: 0, Data: { Label, Date, Amount: 4250, Method: "Bar", ...Data },
 });
 await call("online?event=" + ledger.ID, { Ops: [income(mark + " rent", springDay)] });
-await call("online?event=" + fair.ID, { Ops: [income(mark + " tickets", autumnDay)] });
+await call("online?event=" + fair.ID, { Ops: [income(mark + " tickets", autumnDay, { Fields: { payer } })] });
 
 // A Read account granted the fair finds the fair's booking and nothing else.
 const reader = "search-reader-" + randomUUID().slice(0, 8), readerPassword = randomUUID();
@@ -102,6 +103,29 @@ try {
   assert.match(await page.locator("#entry-dialog").innerText(), new RegExp(mark + " tickets"));
   await page.keyboard.press("Escape");
   await noDialog(page);
+
+  // Words, an amount and a date find a booking together, in any order; the hit
+  // names the field its line does not show. The list on the page searches alike.
+  await page.keyboard.press("Control+K");
+  await dialog.waitFor();
+  await dialog.getByRole("searchbox").fill("3.10. 42,50 " + payer.toLowerCase());
+  await dialog.getByText("1 hit", { exact: true }).waitFor();
+  assert.equal(await dialog.locator(".hit-found").innerText(), "Payer: " + payer);
+  await checkView(page, "A hit found by its payer");
+  await dialog.getByRole("searchbox").fill(payer + " >42,50");
+  await dialog.getByText("Nothing found.", { exact: true }).waitFor();
+  // Escape would first empty the search field.
+  await dialog.locator(".entry-close").click();
+  await noDialog(page);
+  const listed = async (query) => {
+    await page.locator("#filter [name=filter]").fill(query);
+    await page.keyboard.press("Enter");
+    await page.locator(".chips .chip").filter({ hasText: query }).waitFor();
+    return page.locator("article [data-booking-detail]").evaluateAll((all) => new Set(all.map((b) => b.dataset.bookingDetail)).size);
+  };
+  assert.equal(await listed(payer + " 42,50 3.10.2872"), 1);
+  assert.equal(await listed(payer + " <42,50"), 0);
+  await page.getByRole("button", { name: "Clear all filters", exact: true }).first().click();
 
   // N records with the page's Record button, / goes to the page's search, and
   // in a field the same keys are typed.
@@ -210,9 +234,11 @@ try {
   const places = await deutsch.locator(".search-hit .hit-place").allInnerTexts();
   assert.ok(places.includes("Search spring · Allgemeines Kassenbuch"), JSON.stringify(places));
   assert.ok(places.includes("Search autumn · " + fair.Name), JSON.stringify(places));
+  await deutsch.locator("#global-search [name=query]").fill(payer);
+  assert.equal(await deutsch.locator(".search-hit .hit-found").innerText(), "Zahler: " + payer);
   await german.close();
   assert.deepEqual(errors, []);
-  console.log("PASS search across workspaces and years on a computer and a phone, Read access limits, keyboard shortcuts N, / and ? and their switch, Ctrl+K, the general cashbook named in German");
+  console.log("PASS search across workspaces and years on a computer and a phone, by words, amount and date with the field a hit was found in, Read access limits, keyboard shortcuts N, / and ? and their switch, Ctrl+K, the general cashbook named in German");
 } finally {
   await browser.close();
 }

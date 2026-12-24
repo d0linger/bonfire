@@ -358,6 +358,46 @@ label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):firs
   align-items: center;
   gap: 8px;
 }
+/* An amount field: its key for a plus, on touch screens only, and the line
+   below it with the result of a sum or a question. */
+.amount-box {
+  position: relative;
+  display: grid;
+}
+.amount-plus {
+  display: none;
+}
+.amount-note {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+:is(label, .form) .amount-note.wrong,
+.amount-note.wrong {
+  color: var(--red);
+}
+@media (pointer: coarse) {
+  .amount-box input {
+    padding-right: 52px;
+  }
+  .amount-plus {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    border-color: transparent;
+    color: var(--ink);
+    font-size: var(--text-lg);
+  }
+  .amount-box input:is([readonly], [disabled]) + .amount-plus {
+    display: none;
+  }
+}
 input:user-invalid,
 select:user-invalid,
 textarea:user-invalid {
@@ -4294,6 +4334,9 @@ dialog.entry-modal.wide-dialog {
   gap: 0.5rem;
   margin-bottom: 0.4rem;
 }
+.budget-line .amount-note {
+  grid-column: 2;
+}
 .budget-head {
   margin-bottom: 0.2rem;
   color: var(--muted);
@@ -4476,7 +4519,7 @@ nav .nav-search kbd {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.search-hit :is(.hit-meta, .hit-place) {
+.search-hit :is(.hit-meta, .hit-found, .hit-place) {
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: 400;

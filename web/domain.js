@@ -133,12 +133,64 @@ export const eur = (n) =>
         currency: "EUR",
         // A zero reached by subtraction is no negative amount.
       }).format(n / 100 || 0);
-/** @param {string | number} s an amount in euros as entered @returns {number} cents */
+/** @param {number} n cents @returns {string} as an amount field holds it */
+export const amountInput = (n) => (n / 100).toFixed(2).replace(".", ",");
+const noAmount = "Enter an amount in EUR with up to two decimal places.";
+/**
+ * One plain amount, as an import file or an invoice line holds it. A field a
+ * person types into is read by typedCents().
+ * @param {string | number} s @returns {number} cents
+ */
 export function cents(s) {
   const m = /^(\d{1,10})(?:[,.](\d{1,2}))?$/.exec(String(s).trim());
-  if (!m)
-    throw Error("Enter an amount in EUR with up to two decimal places.");
+  if (!m) throw Error(noAmount);
   return Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0"));
+}
+/**
+ * One amount as people write it: plain, with its thousands set apart by dots,
+ * commas or spaces, or in whole euros as "12,-". With nothing after it, a
+ * single dot or comma before three digits, as in "1.234", is unclear: it may
+ * set thousands apart or be a slip in the decimals.
+ * @param {string} text @returns {{ cents: number, unclear: boolean } | null} null for anything else
+ */
+export function writtenAmount(text) {
+  const [, whole, part = ""] =
+    /^(\d{1,10}|[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+)(?:[,.](\d{1,2}|[-–—]{1,2}))?$/.exec(text) ||
+    /^([1-9]\d{0,2}(?:\.\d{3})+)(?:,(\d{1,2}|[-–—]{1,2}))?$/.exec(text) ||
+    /^([1-9]\d{0,2}(?:,\d{3})+)(?:\.(\d{1,2}|[-–—]{1,2}))?$/.exec(text) ||
+    [];
+  const digits = (whole || "").replace(/\D/g, "");
+  if (!digits || digits.length > 10) return null;
+  return {
+    cents: Number(digits) * 100 + Number(/\d/.test(part) ? part.padEnd(2, "0") : 0),
+    unclear: /^\d+[.,]\d{3}$/.test(text),
+  };
+}
+/**
+ * An amount as typed into a field: one as people write it, with or without the
+ * currency, or several added and subtracted, as "12,50+7,90-2". What can be
+ * read in two ways is asked about, never guessed.
+ * @param {string | number} s @returns {number} cents
+ */
+export function typedCents(s) {
+  const typed = String(s).trim();
+  if (typed.length > 200) throw Error(noAmount);
+  // The dash of "12,-" belongs to its amount; any other one subtracts.
+  const terms = typed.replace(/[.,][-–—]{1,2}(?!\s*\d)/g, ",00").split(/([+\-−–])/);
+  let total = 0;
+  for (let i = 0; i < terms.length; i += 2) {
+    const text = terms[i].trim().replace(/^(?:€|EURO?)\s*|\s*(?:€|EURO?)$/gi, "");
+    // The first amount may bring its sign, as one copied from a bank does.
+    if (!i && !text && terms.length > 1) continue;
+    const amount = writtenAmount(text);
+    if (!amount) throw Error(noAmount);
+    if (amount.unclear)
+      throw Error('"' + text + '" can be read in two ways. Write ' + text.replace(/\D/g, "") + " for whole euros, or an amount with two decimal places.");
+    total += i && terms[i - 1] !== "+" ? -amount.cents : amount.cents;
+  }
+  if (total < 0) throw Error("The amount comes out below zero. Check the signs.");
+  if (total > 999999999999) throw Error(noAmount);
+  return total;
 }
 /** @param {Record<string, number>} p pieces per denomination in cents @returns {number} cents */
 export function totalPieces(p) {
