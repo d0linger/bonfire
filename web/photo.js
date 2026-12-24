@@ -1,15 +1,115 @@
-// A receipt photo larger than the server takes is reduced in the browser to a
-// JPEG of at most 2400 pixels on its long side, which keeps a receipt
-// readable. The reduced picture is the one stored, fingerprinted and archived;
-// the original stays on the device. A PDF, or a JPEG or PNG within the limit,
-// is sent exactly as it is. Another picture the browser can open, such as a
-// WebP screenshot, becomes a JPEG as well.
+// @ts-check
+// A receipt's photo is stored no larger than reading it needs, and without
+// what a phone writes into it beside the picture, such as the place it was
+// taken. A JPEG or PNG above 700 kB becomes a JPEG of at most 2400 pixels on
+// its long side, unless that is no smaller or full resolution is asked for;
+// another picture the browser can open, such as a WebP screenshot, becomes a
+// JPEG as well. The stored picture is the one fingerprinted and archived. A
+// PDF is sent as it is.
 export const attachmentLimit = 4 << 20;
+const ample = 700_000;
 
 const pdf = [37, 80, 68, 70, 45];
 const jpeg = [255, 216, 255];
 const png = [137, 80, 78, 71, 13, 10, 26, 10];
+/** @param {Uint8Array} bytes @param {number[]} mark */
 const starts = (bytes, mark) => mark.every((n, i) => bytes[i] === n);
+/** @param {Uint8Array} bytes @param {number} from @param {number} to */
+const ascii = (bytes, from, to) => String.fromCharCode(...bytes.subarray(from, to));
+
+// How far a phone's sensor stands from upright, as its Exif block says it: a
+// number from 1 to 8 in its first directory.
+/** @param {Uint8Array} segment an APP1 segment with its marker */
+function orientationIn(segment) {
+  const tiff = new DataView(segment.buffer, segment.byteOffset + 10, segment.byteLength - 10);
+  if (tiff.byteLength < 8) return 1;
+  const little = tiff.getUint16(0) === 0x4949, directory = tiff.getUint32(4, little);
+  if (directory + 2 > tiff.byteLength) return 1;
+  for (let i = 0, count = tiff.getUint16(directory, little); i < count; i++) {
+    const entry = directory + 2 + i * 12;
+    if (entry + 12 > tiff.byteLength) return 1;
+    if (tiff.getUint16(entry, little) === 0x0112) return tiff.getUint16(entry + 8, little);
+  }
+  return 1;
+}
+// An Exif block that says how the picture stands, and nothing else.
+/** @param {number} orientation */
+const orientationSegment = (orientation) =>
+  new Uint8Array([
+    0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8,
+    0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0,
+  ]);
+
+/** @param {Uint8Array} b */
+function bareJPEG(b) {
+  const parts = [b.subarray(0, 2)];
+  let at = 2;
+  while (at + 4 <= b.length) {
+    const marker = b[at + 1];
+    if (b[at] !== 0xff) return null;
+    if (marker === 0xff) {
+      at++;
+      continue;
+    }
+    // What follows the end of the picture, such as a second one or a video, is left out.
+    if (marker === 0xd9) break;
+    const end = at + 2 + b[at + 2] * 256 + b[at + 3];
+    if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8) || end < at + 4 || end > b.length) return null;
+    const segment = b.subarray(at, end);
+    if (marker === 0xe1 && ascii(segment, 4, 10) === "Exif\0\0") {
+      const orientation = orientationIn(segment);
+      if (orientation > 1 && orientation < 9) parts.push(orientationSegment(orientation));
+    } else if (
+      // Tables and the picture itself; of the additions its colours and format only.
+      (marker < 0xe0 || marker > 0xef) && marker !== 0xfe ||
+      marker === 0xe0 && ascii(segment, 4, 9) === "JFIF\0" ||
+      marker === 0xe2 && ascii(segment, 4, 16) === "ICC_PROFILE\0" ||
+      marker === 0xee && ascii(segment, 4, 9) === "Adobe"
+    )
+      parts.push(segment);
+    at = end;
+    if (marker === 0xda) {
+      // The picture's data runs to the next marker that is neither escaped nor a restart.
+      let to = at;
+      do to = b.indexOf(0xff, to) + 1;
+      while (to && to < b.length && (b[to] === 0 || (b[to] >= 0xd0 && b[to] <= 0xd7)));
+      const stop = to && to < b.length ? to - 1 : b.length;
+      parts.push(b.subarray(at, stop));
+      at = stop;
+    }
+  }
+  if (parts.length < 3) return null;
+  parts.push(new Uint8Array([0xff, 0xd9]));
+  return parts;
+}
+
+// The chunks that make up the picture and its colours; texts, times and Exif are left out.
+const pictureChunks = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "cICP", "bKGD", "pHYs", "acTL", "fcTL", "fdAT"]);
+/** @param {Uint8Array} b */
+function barePNG(b) {
+  const parts = [b.subarray(0, 8)], view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let at = 8; at + 12 <= b.length; ) {
+    const type = ascii(b, at + 4, at + 8), end = at + 12 + view.getUint32(at);
+    if (end > b.length) return null;
+    if (pictureChunks.has(type)) parts.push(b.subarray(at, end));
+    if (type === "IEND") return parts;
+    at = end;
+  }
+  return null;
+}
+
+/**
+ * The parts of a JPEG or PNG without what is written into it beside the picture.
+ * @param {Uint8Array} bytes @returns {Uint8Array[] | null} null for a file that is neither, or not whole
+ */
+export const barePicture = (bytes) => (starts(bytes, jpeg) ? bareJPEG(bytes) : starts(bytes, png) ? barePNG(bytes) : null);
+
+/** @param {Blob} blob @param {string} name @returns {Promise<File | null>} */
+async function bareFile(blob, name) {
+  const parts = barePicture(new Uint8Array(await blob.arrayBuffer()));
+  return parts && new File(/** @type {BlobPart[]} */ (parts), name, { type: starts(parts[0], [255]) ? "image/jpeg" : "image/png" });
+}
+
 // Smaller steps only when a picture does not fit at the first one.
 const steps = [
   [2400, 0.85],
@@ -17,23 +117,36 @@ const steps = [
   [1600, 0.75],
 ];
 
-// What became of the file: "reduced" when it was over the limit, "converted"
-// when a picture within it was stored as a JPEG, "" when it is kept as chosen.
-export async function fitPhoto(file) {
-  const kept = { file, change: "" };
+/** @type {WeakMap<File, Map<boolean, ReturnType<typeof fit>>>} */
+const fitted = new WeakMap();
+/**
+ * The file as it is stored, worked out once per file and choice: change says
+ * "reduced" for a JPEG or PNG made smaller, "converted" for another picture
+ * stored as a JPEG, "" for a file kept in its size.
+ * @param {File} file @param {boolean} [full] in full resolution, as far as the server takes it
+ */
+export function fitPhoto(file, full = false) {
+  const known = fitted.get(file) || new Map();
+  fitted.set(file, known);
+  if (!known.has(full)) known.set(full, fit(file, full));
+  return known.get(full);
+}
+/** @param {File} file @param {boolean} full @returns {Promise<{ file: File, change: "" | "reduced" | "converted" }>} */
+async function fit(file, full) {
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
-  if (starts(head, pdf)) return kept;
   const known = starts(head, jpeg) || starts(head, png);
-  if (known ? file.size <= attachmentLimit : !file.type.startsWith("image/")) return kept;
+  if (starts(head, pdf) || (!known && !file.type.startsWith("image/"))) return { file, change: "" };
+  const bare = known ? await bareFile(file, file.name) : null;
+  if (bare && bare.size <= (full ? attachmentLimit : ample)) return { file: bare, change: "" };
   let bitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
-    // Not a picture this browser can open: the usual check refuses it.
-    return kept;
+    // Not a picture this browser can open: the usual check takes or refuses it.
+    return { file: bare || file, change: "" };
   }
   try {
-    for (const [edge, quality] of steps) {
+    for (const [edge, quality] of full ? [[Infinity, 0.85], ...steps] : steps) {
       const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -43,14 +156,16 @@ export async function fitPhoto(file) {
       context.fillStyle = "#fff";
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      /** @type {Blob | null} */
       const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", quality));
-      if (blob && blob.size <= attachmentLimit) {
-        const name = file.name.replace(/\.[^./\\]*$/, "") + ".jpg";
-        return { file: new File([blob], name, { type: "image/jpeg" }), change: file.size > attachmentLimit ? "reduced" : "converted" };
-      }
+      if (!blob || blob.size > attachmentLimit) continue;
+      if (bare && bare.size <= blob.size) break;
+      // Some browsers write an Exif block of their own.
+      const small = await bareFile(blob, file.name.replace(/\.[^./\\]*$/, "") + ".jpg");
+      if (small) return { file: small, change: known ? "reduced" : "converted" };
     }
   } finally {
     bitmap.close();
   }
-  return kept;
+  return { file: bare || file, change: "" };
 }

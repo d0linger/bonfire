@@ -166,8 +166,8 @@ function confirmStep(title, body, act) {
     d.querySelector('[data-confirm="no"]').focus();
   });
 }
-// What became of the photo of the entry being saved: "" when kept as chosen,
-// "reduced" to fit the server's limit, or "converted" to a JPEG within it.
+// What became of the photo of the entry being saved: "" when kept in its size,
+// "reduced", or "converted" to a JPEG.
 let photoReduced = "";
 // A list entry may say whose wording it is: true for a name the user chose,
 // which no language rewords, "lead" when only the statement before the first
@@ -2580,6 +2580,39 @@ function putFile(input, file) {
   input.files = files.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
+async function fileDigest(file) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+// The file a save went out with, found again from the one chosen: reduced, in
+// full resolution, or as it was, the way earlier releases sent it.
+async function photoSent(chosen, digest) {
+  for (const variant of [() => fitPhoto(chosen), () => fitPhoto(chosen, true), () => ({ file: chosen, change: "" })]) {
+    const { file, change } = await variant();
+    if (file.size <= attachmentLimit && (await fileDigest(file)) === digest) return { file, change };
+  }
+  return null;
+}
+// Says beside a chosen photo how large it will be saved, and offers full
+// resolution where that makes a difference.
+async function showPhotoSize(form) {
+  const box = form.querySelector(".photo-size"), { file, fullPhoto } = form.elements;
+  const chosen = file.files[0], full = fullPhoto.checked;
+  const usual = chosen && (await fitPhoto(chosen)), saved = full && chosen ? await fitPhoto(chosen, true) : usual;
+  // Another choice was made meanwhile.
+  if (file.files[0] !== chosen || fullPhoto.checked !== full) return;
+  box.hidden = !usual?.change;
+  if (box.hidden) return;
+  const size = (n) => (n < 1e6 ? Math.ceil(n / 1000) + " kB" : new Intl.NumberFormat("de-AT", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n / 1e6) + " MB");
+  box.querySelector("p").textContent = saved.change === "converted"
+    ? "Will be saved as a JPEG with " + size(saved.file.size) + "."
+    : saved.change
+      ? "Will be reduced from " + size(chosen.size) + " to " + size(saved.file.size) + "."
+      : "Will be saved in full resolution with " + size(saved.file.size) + ".";
+}
+document.addEventListener("change", (e) => {
+  const form = e.target.form;
+  if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) showPhotoSize(form);
+});
 // The shared receipt this tab holds, by its key: the tab's storage outlasts
 // a reload, and another tab never opens it.
 const tabReceiptKey = "bonfire-shared-receipt";
@@ -3399,7 +3432,8 @@ function formFields(k, countPhase = "") {
         "PDF, JPEG or PNG",
         '<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" required>',
       ) +
-      '<p class="hint muted">A photo larger than 4 MiB is reduced before it is saved; the reduced picture is the one archived.</p>';
+      '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived.</p>' +
+      '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>';
   else if (k === "template")
     f += select(
       "Reference",
@@ -4949,8 +4983,8 @@ async function checkRecordSave(retry = false) {
   show();
   confirmDone(
     {
-      reduced: "Saved. The server confirmed this entry. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived.",
-      converted: "Saved. The server confirmed this entry. The picture was stored as a JPEG of at most 2400 pixels; that picture is the one archived.",
+      reduced: "Saved. The server confirmed this entry. The photo was reduced; the reduced picture is the one archived.",
+      converted: "Saved. The server confirmed this entry. The picture was stored as a JPEG; that picture is the one archived.",
     }[change] || "Saved. The server confirmed this entry.",
   );
 }
@@ -10240,13 +10274,26 @@ async function submit(f) {
       delete d.logo;
     }
     if (kind === "attachment") {
-      const fitted = await fitPhoto(vals.file);
-      const file = fitted.file;
-      photoReduced = fitted.change;
+      delete d.fullPhoto;
+      const chosen = f.elements.file.files[0] || vals.file;
+      // An unconfirmed save kept without its file goes out again as it was
+      // sent, with that file: a late first request is then the same save.
+      const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
+      if (sent) {
+        const same = await photoSent(chosen, sent.Data.Fields.sha256);
+        if (!same) throw Error("Choose the file this entry was sent with. To record another one, discard this entry first.");
+        photoReduced = same.change;
+        const original = { ...recordAttempt }, File = await b64(same.file);
+        delete original.Trimmed;
+        recordAttempt = { ...original, Ops: original.Ops.map((o) => (o === sent ? { ...o, Data: { ...o.Data, File } } : o)) };
+        await checkRecordSave(true);
+        return false;
+      }
+      const { file, change } = await fitPhoto(chosen, !!vals.fullPhoto);
+      photoReduced = change;
       if (!file.size || file.size > attachmentLimit)
         throw Error("Maximum file size is 4 MiB.");
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const signature = [...bytes.slice(0, 8)];
+      const signature = [...new Uint8Array(await file.slice(0, 8).arrayBuffer())];
       if (
         ![
           [37, 80, 68, 70, 45],
@@ -10255,30 +10302,11 @@ async function submit(f) {
         ].some((m) => m.every((n, i) => signature[i] === n))
       )
         throw Error("Select a PDF, JPEG or PNG file.");
-      d.Fields = {
-        ...d.Fields,
-        sha256: Array.from(
-          new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-          (x) => x.toString(16).padStart(2, "0"),
-        ).join(""),
-        size: String(bytes.length),
-      };
+      d.Fields = { ...d.Fields, sha256: await fileDigest(file), size: String(file.size) };
       if (!attachmentNameFits(file.name))
         throw Error("The file name is too long (255 characters at most).");
       d.File = await b64(file);
       d.Filename = file.name;
-      // An unconfirmed save kept without its file goes out again as it was
-      // sent, with that file: a late first request is then the same save.
-      const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
-      if (sent) {
-        if (sent.Data.Fields.sha256 !== d.Fields.sha256)
-          throw Error("Choose the file this entry was sent with. To record another one, discard this entry first.");
-        const original = { ...recordAttempt };
-        delete original.Trimmed;
-        recordAttempt = { ...original, Ops: original.Ops.map((o) => (o === sent ? { ...o, Data: { ...o.Data, File: d.File } } : o)) };
-        await checkRecordSave(true);
-        return false;
-      }
     }
     if (d.positions) {
       d.Lines = positions(d.positions);
@@ -10598,8 +10626,8 @@ document.addEventListener("submit", (e) => {
       if (change)
         confirmDone(
           change === "reduced"
-            ? "Saved. The photo was reduced to stay within 4 MiB; the reduced picture is the one archived."
-            : "Saved. The picture was stored as a JPEG of at most 2400 pixels; that picture is the one archived.",
+            ? "Saved. The photo was reduced; the reduced picture is the one archived."
+            : "Saved. The picture was stored as a JPEG; that picture is the one archived.",
         );
       const invoice = invoiceAfterSave;
       invoiceAfterSave = null;
