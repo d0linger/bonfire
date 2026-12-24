@@ -812,6 +812,7 @@ export function bookingDate(scope, kind, phase, day = today()) {
 // its text; one whose contact was archived without a merge, only with a
 // receivable without a contact. The pairing takes back an earlier choice when
 // that lets one more sponsor count as renewed, trying the same text first.
+// The result names the receivable that renewed each sponsor.
 export function renewedSponsors(sponsors, current) {
   const perContact = new Map();
   for (const x of sponsors) perContact.set(x.Contact, (perContact.get(x.Contact) || 0) + 1);
@@ -839,5 +840,5 @@ export function renewedSponsors(sponsors, current) {
   // Sponsors with a contact first, so a receivable of theirs goes to them.
   const order = sponsors.map((_, i) => i).sort((a, b) => Number(!sponsors[a].Contact) - Number(!sponsors[b].Contact));
   for (const i of order) assign(i, new Set());
-  return new Set([...holder.values()].map((i) => sponsors[i]));
+  return new Map(current.filter((r) => holder.has(r.ID)).map((r) => [sponsors[holder.get(r.ID)], r]));
 }

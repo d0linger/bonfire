@@ -3008,5 +3008,20 @@
   "Keep full resolution, for a receipt that is hard to read": "Volle Auflösung behalten, für einen schwer lesbaren Beleg",
   "Will be reduced from {} to {}.": "Wird von {} auf {} verkleinert.",
   "Will be saved as a JPEG with {}.": "Wird als JPEG mit {} gespeichert.",
-  "Will be saved in full resolution with {}.": "Wird in voller Auflösung mit {} gespeichert."
+  "Will be saved in full resolution with {}.": "Wird in voller Auflösung mit {} gespeichert.",
+  "Last year's sponsors ({})": "Sponsoren des Vorjahres ({})",
+  "Sponsors": "Sponsoren",
+  "Create receivable · {}": "Forderung anlegen · {}",
+  "Create selected receivables": "Ausgewählte Forderungen anlegen",
+  "Create selected receivables ({})": "Ausgewählte Forderungen anlegen ({})",
+  "Select all": "Alle auswählen",
+  "Create receivables": "Forderungen anlegen",
+  "Create 1 receivable": "1 Forderung anlegen",
+  "Create {} receivables": "{} Forderungen anlegen",
+  "1 receivable created.": "1 Forderung angelegt.",
+  "{} receivables created.": "{} Forderungen angelegt.",
+  "Amounts": "Beträge",
+  "The amount of its line items. To change it, create this receivable on its own.": "Der Betrag ergibt sich aus den Rechnungspositionen. Zum Ändern diese Forderung einzeln anlegen.",
+  "Select the sponsors first.": "Zuerst die Sponsoren auswählen.",
+  "{} has a receivable this year by now. Close this form and check the list.": "Für {} gibt es dieses Jahr inzwischen eine Forderung. Dieses Formular schließen und die Liste prüfen."
 }

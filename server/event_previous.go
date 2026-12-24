@@ -120,18 +120,36 @@ func previousEventOf(ctx context.Context, tx pgx.Tx, current, role, user string)
 	return found, general, previous, err
 }
 
-// renewal is one of last year's sponsorship receivables, as a new one starts.
+// renewal is a sponsorship receivable: one of last year, as a new one starts
+// from it, or one of this year in another workspace, which may have renewed it.
 type renewal struct {
-	Contact, ContactLabel, Label, ClaimType string
-	Amount                                  int64
+	ID, Contact, ContactLabel, Label, ClaimType string
+	Amount                                      int64
+	Lines                                       []position `json:",omitempty"`
 	// Archived: its contact is archived and was merged into none.
 	Archived bool
+	// Event: the event it was for. Named: its document names that event;
+	// otherwise a payment of it is assigned to the event.
+	Event string
+	Named bool
+	// Here: it stands in the list of the workspace asking.
+	Here bool
+	// Space: the workspace that holds it, General when that is a cashbook.
+	Space   string
+	General bool
+	earlier bool
 }
 
-// sponsorRenewals lists last year's sponsorship receivables of an event for
-// the accounts that keep the books, so this year's can start from them. A
-// removed or retired receivable is left out; a contact is named only while it
-// is not archived.
+// sponsorRenewals lists last year's sponsorship receivables for the accounts
+// that keep the books, so this year's can start from them: a general cashbook
+// has those of the cashbook of the fiscal year before; an event has those of
+// last year's event and those of that year's cashbook that were for it.
+//   - All receivables of both fiscal years are given, those of last year with a
+//     mark on the ones listed here: whether a sponsor was asked again is judged
+//     over the whole year, wherever the receivable was entered. The accounts
+//     that keep the books see every workspace.
+//   - A withdrawn pledge is not offered again. A contact is named only while
+//     it is not archived.
 func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	user, role, err := a.auth(ctx, r)
 	if err != nil {
@@ -156,37 +174,69 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	if !found {
 		return nil, problem{http.StatusForbidden, "You have no access to this workspace."}
 	}
-	out := map[string]any{"sponsors": []renewal{}}
-	if general || previous == "" {
+	// Last year: that of last year's event, or of the cashbook before this one.
+	out := map[string]any{"sponsors": []renewal{}, "others": []renewal{}}
+	var from, last, this string
+	err = tx.QueryRow(ctx, `SELECT CASE WHEN $3 THEN y.name ELSE p.name END,y.id::text,c.fiscal_year::text
+		FROM events c LEFT JOIN fiscal_years cy ON cy.id=c.fiscal_year LEFT JOIN events p ON p.id::text=$2
+		JOIN fiscal_years y ON y.id=CASE WHEN $3 THEN (SELECT b.id FROM fiscal_years b WHERE b.ends<cy.starts ORDER BY b.ends DESC LIMIT 1) ELSE p.fiscal_year END
+		WHERE c.id=$1`, current, previous, general).Scan(&from, &last, &this)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
-	var name string
-	if err = tx.QueryRow(ctx, "SELECT name FROM events WHERE id=$1", previous).Scan(&name); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	// An archived contact cannot be chosen again. One merged into another
 	// contact renews as the contact the merges led to, through each merge of
 	// a merge; any other renews by its text alone.
-	rows, err := tx.Query(ctx, `SELECT coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.id WHEN m.id IS NOT NULL THEN m.id END,''),
+	rows, err := tx.Query(ctx, `WITH spaces AS (SELECT id,name,general_ledger,fiscal_year::text=$2 AS earlier FROM events
+			WHERE fiscal_year::text IN ($2,$3) AND id<>$1),
+		assigned AS (SELECT p.event,p.data->>'Reference' AS claim,min(x.name) AS name,bool_or(x.id::text=$4) AS previous
+			FROM spaces w JOIN entries p ON p.event=w.id AND p.kind='payment'
+			JOIN event_bookings b ON b.ledger=p.event AND b.entry=p.id JOIN events x ON x.id=b.event
+			WHERE w.earlier AND w.general_ledger GROUP BY 1,2)
+		SELECT w.id::text||'/'||e.id,
+			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.id WHEN m.id IS NOT NULL THEN m.id END,''),
 			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.data->>'Label' WHEN m.id IS NOT NULL THEN m.data->>'Label' END,''),
 			coalesce(e.data->>'Label',''),coalesce(e.data->'Fields'->>'claimType',''),coalesce((e.data->>'Amount')::bigint,0),
-			coalesce((c.data->>'Retired')::boolean,false) AND m.id IS NULL
-		FROM entries e LEFT JOIN directory c ON c.id=e.data->>'Contact'
+			CASE WHEN jsonb_typeof(e.data->'Lines')='array' THEN e.data->'Lines' END,
+			coalesce((c.data->>'Retired')::boolean,false) AND m.id IS NULL,
+			CASE WHEN NOT w.general_ledger THEN w.name ELSE coalesce(nullif(btrim(e.data->'Fields'->>'event'),''),a.name,'') END,
+			w.general_ledger AND coalesce(btrim(e.data->'Fields'->>'event'),'')<>'',
+			w.earlier AND CASE WHEN $4='' THEN w.general_ledger ELSE w.id::text=$4 OR w.general_ledger
+				AND (coalesce(a.previous,false) OR lower(btrim(coalesce(e.data->'Fields'->>'event','')))=lower(btrim($5))) END,
+			w.name,w.general_ledger,w.earlier
+		FROM spaces w JOIN entries e ON e.event=w.id AND e.kind='sponsorship'
+		LEFT JOIN assigned a ON a.event=e.event AND a.claim=e.id
+		LEFT JOIN directory c ON c.id=e.data->>'Contact'
 		LEFT JOIN LATERAL (WITH RECURSIVE chain(id,depth) AS (SELECT c.data->'Fields'->>'mergedInto',1
 				UNION ALL SELECT d.data->'Fields'->>'mergedInto',chain.depth+1 FROM chain JOIN directory d ON d.id=chain.id
 				WHERE coalesce((d.data->>'Retired')::boolean,false) AND chain.depth<32)
 			SELECT d.id,d.data FROM chain JOIN directory d ON d.id=chain.id WHERE NOT coalesce((d.data->>'Retired')::boolean,false)
 			ORDER BY chain.depth LIMIT 1) m ON true
-		WHERE e.event=$1 AND e.kind='sponsorship' AND NOT coalesce((e.data->>'Retired')::boolean,false)
-			AND coalesce(e.data->'Fields'->>'pledge','')<>'Zurückgezogen'
-		ORDER BY lower(coalesce(c.data->>'Label',e.data->>'Label')),e.id`, previous)
+		WHERE NOT coalesce((e.data->>'Retired')::boolean,false)
+			AND NOT (w.earlier AND coalesce(e.data->'Fields'->>'pledge','')='Zurückgezogen')
+		ORDER BY lower(coalesce(c.data->>'Label',e.data->>'Label')),w.id,e.id`, current, last, this, previous, from)
 	if err != nil {
 		return nil, err
 	}
-	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[renewal])
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (v renewal, err error) {
+		err = row.Scan(&v.ID, &v.Contact, &v.ContactLabel, &v.Label, &v.ClaimType, &v.Amount, &v.Lines, &v.Archived,
+			&v.Event, &v.Named, &v.Here, &v.Space, &v.General, &v.earlier)
+		return v, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	out["event"], out["sponsors"] = name, list
+	sponsors, others := []renewal{}, []renewal{}
+	for _, v := range all {
+		if v.earlier {
+			sponsors = append(sponsors, v)
+		} else {
+			others = append(others, v)
+		}
+	}
+	out["from"], out["sponsors"], out["others"] = from, sponsors, others
 	return out, nil
 }

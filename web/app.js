@@ -54,7 +54,8 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, renewedSponsors, typedCents, yearFigures } from "./domain.js";
+import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, typedCents, yearFigures } from "./domain.js";
+import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, refusedAmount, watchAmounts } from "./amount-field.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
@@ -346,7 +347,9 @@ function closeEditor() {
             '.originals tr:not([hidden]) [data-file="' + CSS.escape(entryTrigger.dataset.original) + '"]',
           ) ||
             article.querySelector("#original-search"))));
-  (target || article).focus({ preventScroll: true });
+  // A sponsor just renewed has no button any more, and nothing is ticked: the list keeps the focus.
+  const place = target && !target.disabled ? target : (entryTrigger?.matches("#renewals *") && article.querySelector("#renewals h2")) || article;
+  place.focus({ preventScroll: true });
   entryTrigger = null;
 }
 function dismissEditor() {
@@ -4142,7 +4145,7 @@ function records() {
     }
   }
   // Last year's sponsors are filled in once the server has answered.
-  if (page === "Sponsoring" && keepsBooks(s.role) && !s.closed && !s.event.General) detail += '<section id="renewals" hidden></section>';
+  if (page === (s.event.General ? "Journal" : "Zahlungen") && !offlineEnabled && writableWorkspace()) detail += '<section id="renewals" hidden></section>';
   if (page === "Perioden") {
     detail =
       form(
@@ -8793,9 +8796,9 @@ async function fillEventResults() {
 // Last year's event beside the event's statement on the closing page: asked
 // for once each time the page is opened, and kept for the sign-in that asked,
 // since another account may not be allowed to see it.
-// Last year's sponsorship receivables, for the Sponsoring page of an event
-// that has a last year's event. Asked once per visit of the page and kept
-// for its redraws, per sign-in.
+// Last year's sponsors, under the entries of the cashbook or of an event's
+// payments and costs. Asked once per visit of the page and kept for its
+// redraws, per sign-in, with the ones ticked so far.
 let renewals = null;
 async function fillRenewals() {
   const host = article.querySelector("#renewals");
@@ -8804,7 +8807,7 @@ async function fillRenewals() {
   const event = s.event.ID, who = onlineUser;
   if (renewals?.event !== event || renewals.who !== who) {
     // A request answers only for the state it started; another may have replaced it.
-    const mine = { event, who, out: null };
+    const mine = { event, who, out: null, ticked: new Set() };
     renewals = mine;
     try {
       mine.out = await api("events/renewals?event=" + encodeURIComponent(event));
@@ -8813,38 +8816,72 @@ async function fillRenewals() {
       return;
     }
   }
-  const out = renewals?.out;
-  const target = article.querySelector("#renewals");
-  if (!out?.sponsors?.length || !target || s?.event.ID !== event) return;
-  target.outerHTML = renewalPanel(out);
+  if (renewals?.out && s?.event.ID === event) showRenewals();
 }
-function renewalPanel(out) {
-  const current = rows().filter((r) => r.Kind === "sponsorship" && !r.Data.Retired);
-  const done = renewedSponsors(out.sponsors, current);
-  const renewed = (sponsor) => done.has(sponsor);
-  const open = out.sponsors.filter((sponsor) => !renewed(sponsor)).length;
-  return (
-    '<section id="renewals"><h2>Last year\'s sponsors</h2><p class="muted">' +
-    esc("From " + verbatim(out.event) + ": " + open + " of " + out.sponsors.length + " not renewed yet.") +
-    '</p><div class="list"><table><thead><tr><th scope="col">Sponsor</th><th scope="col">Receivable</th><th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
-    out.sponsors
-      .map(
-        (sponsor, i) =>
-          "<tr><td>" +
-          (sponsor.ContactLabel ? own(sponsor.ContactLabel) : "—") +
-          "</td><td>" +
-          own(sponsor.Label) +
-          '</td><td class="num">' +
-          eur(sponsor.Amount) +
-          "</td><td>" +
-          (renewed(sponsor)
-            ? '<span class="st">Renewed</span>'
-            : '<button type="button" class="secondary" data-repeat-booking="renewal:' + i + '" aria-haspopup="dialog">Create receivable</button>') +
-          "</td></tr>",
-      )
-      .join("") +
-    "</tbody></table></div></section>"
-  );
+// The list with its head button, which leads to it while someone is left to
+// ask. Closed by hand, the list stays closed on this device and needs none.
+const renewalsKey = () => "bonfire-renewals:" + s.event.ID;
+function showRenewals() {
+  const place = article.querySelector("#renewals"), list = renewalList(renewals.out, rows());
+  if (!place || !list.length) return;
+  let folded = false;
+  try {
+    folded = localStorage.getItem(renewalsKey()) === "closed";
+  } catch {
+    /* Without storage the list opens again on the next visit. */
+  }
+  place.outerHTML = renewalPanel(renewals.out.from, list, renewals.ticked, folded);
+  const section = article.querySelector("#renewals"), rowsOf = section.querySelector("details"), left = list.filter((x) => !x.renewed);
+  article.querySelector('[data-act="showRenewals"]')?.remove();
+  if (left.length && !folded)
+    article.querySelector(".page-head")?.insertAdjacentHTML("beforeend", button("showRenewals", "Last year's sponsors (" + left.length + ")", true));
+  rowsOf.querySelector("summary").addEventListener("click", () => {
+    try {
+      // The click is about to close an open list, and the other way round.
+      if (rowsOf.open) localStorage.setItem(renewalsKey(), "closed");
+      else localStorage.removeItem(renewalsKey());
+    } catch {
+      /* As above. */
+    }
+  });
+  const choose = section.querySelector('[data-act="renewSelected"]');
+  const count = () => {
+    if (!choose) return;
+    for (const box of section.querySelectorAll("[data-renew]")) renewals.ticked[box.checked ? "add" : "delete"](box.dataset.renew);
+    const chosen = left.filter((x) => renewals.ticked.has(x.sponsor.ID)).length;
+    choose.disabled = !chosen;
+    choose.textContent = "Create selected receivables" + (chosen ? " (" + chosen + ")" : "");
+  };
+  section.addEventListener("change", count);
+  count();
+}
+// Selected sponsors get their receivables together: one date, each amount to change.
+function openRenewals(trigger) {
+  canWrite();
+  const chosen = renewalList(renewals.out, rows()).filter((x) => !x.renewed && renewals.ticked.has(x.sponsor.ID)).map((x) => x.sponsor);
+  if (!chosen.length) throw Error("Select the sponsors first.");
+  openEditor(trigger, "Create receivables",
+    '<p class="booking-target">Booking destination <strong>' + esc(workspaceLabel()) + "</strong></p>" +
+      form("renew-sponsors", renewalFields(chosen, field("Date", "Date", "date", true, bookingDate(s.event, "sponsorship"))),
+        chosen.length === 1 ? "Create 1 receivable" : "Create " + chosen.length + " receivables", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form");
+  // Each keeps its reference, so a second try cannot enter it twice.
+  Object.assign(f, { event: s.event.ID, chosen, targets: chosen.map(() => crypto.randomUUID()) });
+  f.addEventListener("input", () => showRenewalTotal(f, chosen.length));
+  showRenewalTotal(f, chosen.length);
+}
+async function saveRenewals(f) {
+  canWrite();
+  if (f.event !== s.event.ID || !renewals) throw Error("The selected workspace has changed.");
+  const list = renewedReceivables(f, f.chosen, s.event, events);
+  // Asked again before saving: someone else may have been faster.
+  renewals.out = await api("events/renewals?event=" + encodeURIComponent(f.event));
+  await sync();
+  const taken = renewalList(renewals.out, rows()).find((x) => x.renewed && f.chosen.some((c) => c.ID === x.sponsor.ID));
+  if (taken) throw Error(verbatim(taken.sponsor.ContactLabel || taken.sponsor.Label) + " has a receivable this year by now. Close this form and check the list.");
+  await queueBatch(list.map((data, i) => ["sponsorship", data, f.targets[i]]));
+  renewals.ticked.clear();
+  return list.length;
 }
 let previousStatement = null, previousAsked = 0;
 async function fillPreviousEvent() {
@@ -8882,6 +8919,11 @@ function show() {
   // Last year's figures are asked for again on the next visit of the closing
   // page, also when a page drawn meanwhile returned before asking.
   if (page !== "Perioden") previousStatement = null;
+  // Online an event's sponsors stand under its payments and costs, and the
+  // cashbook's among its entries; an address kept from before leads there.
+  if (page === "Sponsoring" && !offlineEnabled && s) page = s.event.General ? "Journal" : "Zahlungen";
+  // The offline device's page shows online what the audit log shows.
+  if (page === "Gerät & Sync" && !offlineEnabled) page = "Prüfprotokoll";
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   rememberPlace();
@@ -9289,12 +9331,13 @@ function fillRecord(f, from = edit) {
     updateChoices(f);
   }
 }
-// A new sponsorship receivable as last year's was: sponsor, text, amount and
-// type. Its key is "renewal:" and its place in last year's list.
+// A new sponsorship receivable as last year's was. Its key is "renewal:" and
+// the receivable of last year.
 function renewalSource(key) {
-  const sponsor = key.startsWith("renewal:") && renewals?.out?.sponsors?.[Number(key.slice(8))];
+  const sponsor = renewals?.out?.sponsors.find((x) => "renewal:" + x.ID === key);
   if (!sponsor) throw Error("This entry is no longer available.");
-  return { Kind: "sponsorship", Data: { Label: sponsor.Label, Amount: sponsor.Amount, Contact: sponsor.Contact, Fields: sponsor.ClaimType ? { claimType: sponsor.ClaimType } : {} } };
+  const Data = renewedReceivable(sponsor, s.event, events);
+  return { Kind: "sponsorship", Data, fields: Object.keys(Data.Fields) };
 }
 // A booking used as a new one: its text, amount, method, category, contact,
 // account and positions, under the date the new form suggests, without its
@@ -9305,7 +9348,9 @@ const copiedData = ["Label", "Amount", "Method", "Category", "Contact", "Account
 const copiedFields = ["issuer", "payer", "claimType", "provider"];
 function fillCopy(f, source) {
   const pick = (data, names) => Object.fromEntries(Object.entries(data || {}).filter(([name]) => names.includes(name)));
-  fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, copiedFields) } });
+  fillRecord(f, { ...source, Data: { ...pick(source.Data, copiedData), Fields: pick(source.Data.Fields, source.fields || copiedFields) } });
+  // Line items set the amount, so they are in view.
+  if (source.Data.Lines?.length) f.querySelector("details.line-items")?.setAttribute("open", "");
   // An event's form has no contact field: a contact still in use goes along
   // unseen. The form keeps it also where the field shows it, for a type change.
   f.dataset.copied = "true";
@@ -9560,6 +9605,12 @@ async function submit(f) {
     await sync();
   }
   if (id === "event-handover") await handOver(f, vals);
+  if (id === "renew-sponsors") {
+    const created = await saveRenewals(f);
+    show();
+    confirmDone(created === 1 ? "1 receivable created." : created + " receivables created.");
+    return;
+  }
   if (id === "wallet-receipt") {
     canWrite();
     if(f.dataset.event!==s.event.ID)throw Error("Reopen the event.");
@@ -11700,6 +11751,20 @@ document.addEventListener("click", (e) => {
       case "removeWallet":
         canWrite();
         openWalletRemoval(b);
+        return;
+      case "showRenewals": {
+        const list = article.querySelector("#renewals");
+        list.querySelector("details").open = true;
+        list.scrollIntoView({ block: "start" });
+        list.querySelector("h2").focus({ preventScroll: true });
+        return;
+      }
+      case "renewAll":
+        for (const box of article.querySelectorAll("#renewals [data-renew]")) box.checked = true;
+        article.querySelector("#renewals").dispatchEvent(new Event("change"));
+        return;
+      case "renewSelected":
+        openRenewals(b);
         return;
       case "settleAll": {
         canWrite();

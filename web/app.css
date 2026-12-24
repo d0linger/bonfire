@@ -4580,6 +4580,89 @@ nav .nav-search kbd {
     min-width: 0;
   }
 }
+/* Last year's sponsors under the entries, and the amounts of the ones chosen. */
+.renewals h2 {
+  scroll-margin-top: 80px;
+}
+.renewals :is(td, th) {
+  vertical-align: middle;
+}
+.renewals .renewal-tick {
+  width: 1px;
+  padding-inline: 0;
+}
+.renewal-amounts {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.renewal-amounts label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10rem;
+  align-items: center;
+  gap: 4px 16px;
+}
+.renewal-amounts label > :is(span, small) {
+  overflow-wrap: anywhere;
+}
+.renewal-amounts small {
+  grid-column: 1 / -1;
+}
+.renewal-total {
+  grid-column: 1 / -1;
+  margin: 0;
+  text-align: end;
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .renewal-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .renewal-list tr {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    gap: 3px 8px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .renewal-list td {
+    grid-column: 2 / -1;
+    width: auto;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .renewals .renewal-tick {
+    grid-area: 1 / 1 / span 4;
+    width: auto;
+  }
+  .renewal-list .renewal-name {
+    grid-area: 1 / 2;
+    font-weight: 600;
+  }
+  .renewal-list .renewal-amount {
+    grid-area: 1 / 3;
+    font-weight: 600;
+  }
+  .renewal-list :is(.renewal-text, .renewal-event) {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .renewal-list .renewal-action {
+    margin-top: 6px;
+  }
+  .renewal-amounts label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* Receipt slips for the paper cashbook, above the journal. */
 .slip-actions {
   margin: 8px 0 0;

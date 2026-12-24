@@ -547,7 +547,8 @@ test("renewals pair each receivable with one sponsor, the same text first", () =
   // Acme has both: the programme still renews the contactless one.
   const acme = { Contact: "acme", Label: "Banner" }, programme = { Contact: "", Label: "Programme" };
   const pairs = renewedSponsors([programme, acme], [claim("p", "Programme", "acme"), claim("b", "Banner", "acme")]);
-  assert.deepEqual([...pairs].map((x) => x.Label).sort(), ["Banner", "Programme"]);
+  // Each names the receivable that renewed it.
+  assert.deepEqual([...pairs].map(([x, r]) => x.Label + " " + r.ID).sort(), ["Banner b", "Programme p"]);
   // Row order does not leave a renewal open: the first pairing is taken back.
   const two = renewedSponsors([programme, acme], [claim("b", "Banner", "acme"), claim("p", "Programme", "acme")]);
   assert.equal(two.size, 2);
@@ -557,7 +558,47 @@ test("renewals pair each receivable with one sponsor, the same text first", () =
   assert.equal(renewedSponsors([archived], [claim("y", "Banner")]).size, 1);
   // A sponsor with several receivables renews each by its text.
   const tent = { Contact: "acme", Label: "Tent" };
-  assert.deepEqual([...renewedSponsors([acme, tent], [claim("t", "Tent", "acme")])], [tent]);
+  assert.deepEqual([...renewedSponsors([acme, tent], [claim("t", "Tent", "acme")]).keys()], [tent]);
+});
+
+test("a renewed receivable is last year's, with the amount entered and an event of this year", async () => {
+  const { renewalList, renewalPanel, renewedReceivable, renewedReceivables } = await import("../web/sponsor-renewals.js");
+  const line = (Description, QuantityMilli, UnitCents) => ({ Description, QuantityMilli, UnitCents });
+  const sponsor = (ID, Label, Amount, more = {}) => ({ ID, Label, Amount, Contact: "c-" + ID, ContactLabel: "Sponsor " + ID, ClaimType: "", Here: true, Event: "", ...more });
+  const board = sponsor("a", "Board", 10000, { ClaimType: "invoice", Lines: [line("Board", 1000, 10000)] });
+  const many = sponsor("b", "Tyres", 7000, { Lines: [line("Tyres", 2000, 2500), line("Page", 1000, 2000)] });
+  const pack = sponsor("c", "Crates", 6000, { Lines: [line("Crate", 3000, 2000)] });
+  const prizes = sponsor("d", "Prizes", 4000, { General: true, Named: true, Event: "Summer  Fete" });
+  const form = { elements: Object.fromEntries([["Date", { value: "2041-02-01" }], ...["112,50", "70,00", "60,00", "15+5"].map((value, i) => ["amount-" + i, { value }])]) };
+  const cashbook = { General: true }, events = [{ Name: "Books", General: true }, { Name: "summer fete" }];
+  const made = renewedReceivables(form, [board, many, pack, prizes], cashbook, events);
+  assert.deepEqual(made.map((d) => [d.Label, d.Amount, d.Contact, d.Date, d.Fields.claimType, d.Fields.pledge, d.Fields.event]), [
+    ["Board", 11250, "c-a", "2041-02-01", "invoice", "Offen", undefined],
+    ["Tyres", 7000, "c-b", "2041-02-01", "sponsor", "Offen", undefined],
+    ["Crates", 6000, "c-c", "2041-02-01", "sponsor", "Offen", undefined],
+    // The event is named as it is called this year.
+    ["Prizes", 2000, "c-d", "2041-02-01", "sponsor", "Offen", "summer fete"],
+  ]);
+  // The one line item of a single piece takes the amount; others keep theirs,
+  // so that the items always add up to the amount.
+  assert.deepEqual(made[0].Lines, [line("Board", 1000, 11250)]);
+  assert.deepEqual([made[1].Lines, made[2].Lines, made[3].Lines], [many.Lines, pack.Lines, undefined]);
+  for (const d of made.slice(0, 3)) assert.equal(d.Lines.reduce((n, l) => n + (l.QuantityMilli * l.UnitCents) / 1000, 0), d.Amount);
+  // Without an event of that name this year, and within an event, none is named.
+  assert.equal(renewedReceivable(prizes, cashbook, []).Fields.event, undefined);
+  assert.equal(renewedReceivable(prizes, { General: false }, events).Fields.event, undefined);
+
+  // One renewed in another workspace names it, and only the open ones can be ticked.
+  const other = { ID: "z", Label: "Board", Contact: "c-a", Space: "Autumn <fete>", General: false };
+  const away = sponsor("e", "Elsewhere", 1, { Here: false });
+  const list = renewalList({ sponsors: [board, many, away], others: [other] }, [{ ID: "y", Kind: "sponsorship", Data: { Label: "Old", Contact: "c-b", Retired: true } }]);
+  assert.deepEqual(list.map((x) => [x.sponsor.ID, x.renewed?.ID]), [["a", "z"], ["b", undefined]]);
+  const html = renewalPanel("2040", list, new Set(["b"]), false);
+  assert.match(html, /Renewed<\/span> <small>.*Autumn &lt;fete&gt;/);
+  assert.deepEqual([...html.matchAll(/data-renew="(\w)"( checked)?/g)].map((m) => m[1] + (m[2] || "")), ["b checked"]);
+  // With all renewed the list folds, as nothing is left to do.
+  assert.match(html, /<details open>/);
+  assert.match(renewalPanel("2040", list.slice(0, 1), new Set(), false), /<details>/);
 });
 
 test("an issued original suggests an email only while its recorded recipient matches", async () => {

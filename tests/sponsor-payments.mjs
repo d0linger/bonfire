@@ -81,8 +81,8 @@ try {
 
   // A new sponsorship received in cash: one save records the claim and its
   // payment, into the purse chosen, and the pledge counts as given.
-  await page.goto(origin + "/#Sponsoring/" + year.ID + "/" + fair.ID);
-  await page.getByRole("button", { name: "Add entry" }).first().click();
+  await page.goto(origin + "/#Zahlungen/" + year.ID + "/" + fair.ID);
+  await page.getByRole("button", { name: "Record event transaction" }).first().click();
   const record = page.locator("dialog[open] #record");
   await record.waitFor();
   // The dialog opens on the kind saved last, the payment above.
@@ -160,7 +160,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#documents [name=method]")?.value === "transfer");
 
   // An existing claim is not turned into cash here: its cash is a payment of its own.
-  await page.goto(origin + "/#Sponsoring/" + year.ID + "/" + fair.ID);
+  await page.goto(origin + "/#Zahlungen/" + year.ID + "/" + fair.ID);
   await page.locator("tr", { hasText: "Open banner" }).first().getByRole("button", { name: "Edit", exact: true }).click();
   const editor = page.locator("dialog[open] #record");
   await editor.waitFor();

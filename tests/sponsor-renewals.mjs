@@ -1,10 +1,14 @@
-// Last year's sponsors stand on this year's Sponsoring page, so a receivable
-// can start from each: with its sponsor, text, amount and type. One already
-// renewed says so. Every name and amount here is invented.
+// Last year's sponsors stand where this year's receivables are entered: under
+// an event's payments and costs, and among the entries of the general cashbook.
+// A receivable starts from each with its sponsor, text, amount, type and line
+// items, one at a time or several together. One renewed says so, wherever its
+// receivable was entered. Every name and amount here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
+import { chooseFiscalYear, openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
@@ -16,58 +20,176 @@ const yearOf = async (starts, Name) => {
   return { year, ledger };
 };
 const earlier = await yearOf(E + "-01-01", "Renewal year " + E), later = await yearOf(L + "-01-01", "Renewal year " + L);
-const contact = randomUUID(), sponsorName = "Synthetic Bakery " + tag;
-await call("online?event=" + earlier.ledger.ID, {
-  Ops: [{ ID: randomUUID(), Kind: "contact", Target: contact, Base: 0, Data: { Date: E + "-01-02", Label: sponsorName } }],
-});
+const post = (workspace, ...Ops) => call("online?event=" + workspace, { Ops: Ops.map((o) => ({ ID: randomUUID(), Target: randomUUID(), Base: 0, ...o })) });
+const [bakery, garage, butcher] = [randomUUID(), randomUUID(), randomUUID()], sponsorName = "Synthetic Bakery " + tag;
+await post(earlier.ledger.ID, ...[[bakery, sponsorName], [garage, "Synthetic Garage " + tag], [butcher, "Synthetic Butcher " + tag]].map(([Target, Label]) => ({ Kind: "contact", Target, Data: { Date: E + "-01-02", Label } })));
 const name = "Renewal fete " + tag;
 const source = await call("events", { Year: earlier.year.ID, Name: name, Starts: E + "-06-20", Ends: E + "-06-21" });
-const claim = (Label, Amount, Data = {}) => ({
-  ID: randomUUID(), Kind: "sponsorship", Target: randomUUID(), Base: 0,
-  Data: { Date: E + "-05-02", Label, Amount, ...Data },
-});
-await call("online?event=" + source.ID, {
-  Ops: [claim("Banner at the stage", 25000, { Contact: contact, Fields: { claimType: "invoice" } }), claim("Programme advert " + tag, 12000)],
-});
+const claim = (Label, Amount, Data = {}) => ({ Kind: "sponsorship", Data: { Date: E + "-05-02", Label, Amount, ...Data } });
+await post(source.ID, claim("Banner at the stage", 25000, { Contact: bakery, Fields: { claimType: "invoice" } }), claim("Programme advert " + tag, 12000));
+await post(earlier.ledger.ID,
+  claim("Yearly board", 10000, { Contact: bakery, Fields: { claimType: "invoice" }, Lines: [{ Description: "Board at the station", QuantityMilli: 1000, UnitCents: 10000 }] }),
+  claim("Tyres and calendar", 7000, { Contact: garage, Lines: [{ Description: "Tyres", QuantityMilli: 2000, UnitCents: 2500 }, { Description: "Calendar page", QuantityMilli: 1000, UnitCents: 2000 }] }),
+  claim("Sausages", 5000, { Contact: butcher }),
+  claim("Raffle prizes " + tag, 4000, { Fields: { event: name } }));
 const copied = await call("manage", { Action: "copy", Target: name, Start: L + "-06-19", End: L + "-06-20", Year: later.year.ID, CopyKinds: ["wallet"] },
   200, { "X-Bonfire-Event": source.ID });
 
-// The list is for accounts that keep the books; a cashbook has none.
-const answer = await call("events/renewals?event=" + copied);
-assert.equal(answer.event, name);
-assert.deepEqual(answer.sponsors.map((s) => [s.ContactLabel, s.Label, s.Amount, s.ClaimType || ""]).sort(), [
-  ["", "Programme advert " + tag, 12000, ""],
-  [sponsorName, "Banner at the stage", 25000, "invoice"],
-]);
-assert.deepEqual((await call("events/renewals?event=" + later.ledger.ID)).sponsors, []);
+// The event's list has last year's event and what the cashbook kept for it,
+// the cashbook's list has last year's cashbook.
+const offered = async (workspace) => {
+  const answer = await call("events/renewals?event=" + workspace);
+  return [answer.from, answer.sponsors.filter((s) => s.Here).map((s) => [s.ContactLabel, s.Label, s.Amount, s.ClaimType, s.Event]).sort()];
+};
+assert.deepEqual(await offered(copied), [name, [
+  ["", "Programme advert " + tag, 12000, "", name],
+  ["", "Raffle prizes " + tag, 4000, "", name],
+  [sponsorName, "Banner at the stage", 25000, "invoice", name],
+]]);
+assert.deepEqual((await offered(later.ledger.ID))[1].map((s) => s[1]).sort(), ["Raffle prizes " + tag, "Sausages", "Tyres and calendar", "Yearly board"]);
+const claims = async (workspace) => (await call("online?event=" + workspace, {})).entries.filter((r) => r.Kind === "sponsorship").map((r) => r.Data);
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
 try {
-  const page = await browser.newPage();
+  const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(origin + "/#Sponsoring/" + later.year.ID + "/" + copied);
+  const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  await page.goto(origin);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
-  const panel = page.locator("#renewals");
-  await panel.getByRole("heading", { name: "Last year's sponsors" }).waitFor();
-  await panel.getByText("From " + name + ": 2 of 2 not renewed yet.").waitFor();
-  const row = panel.locator("tr", { hasText: sponsorName });
-  await row.getByRole("button", { name: "Create receivable" }).click();
-  const form = page.locator("dialog[open] #record");
+  await page.locator("#fiscal-switch").waitFor({ state: "attached" });
+  await openSidebar(page);
+  await chooseFiscalYear(page, later.year.ID);
+  const panel = page.locator("#renewals"), form = page.locator("dialog[open] #record");
+  const row = (text) => panel.locator("tr", { hasText: text });
+  const left = (from, n, of) => panel.getByText("From " + from + ": " + n + " of " + of + " not renewed yet.", { exact: true }).waitFor();
+
+  // From the list of events to the first receivable in four clicks.
+  await openPage(page, "Events");
+  let clicks = 0;
+  const click = async (target) => {
+    await target.click();
+    clicks++;
+  };
+  await click(page.locator('[data-space="' + copied + '"]'));
+  await click(page.getByRole("link", { name: "Payments and costs", exact: true }));
+  await left(name, 3, 3);
+  await click(row("Banner at the stage").getByRole("button", { name: /^Create receivable/ }));
   await form.waitFor();
   assert.equal(await form.locator("[name=Label]").inputValue(), "Banner at the stage");
   assert.equal(await form.locator("[name=amount]").inputValue(), "250,00");
-  assert.equal(await form.locator("[name=Contact]").inputValue(), contact);
+  assert.equal(await form.locator("[name=Contact]").inputValue(), bakery);
   // The type goes along: an outgoing invoice stays one.
   assert.equal(await form.locator("[name=field_claimType]").inputValue(), "invoice");
-  await form.locator("[name=Date]").fill(L + "-05-03");
-  await form.locator("button:not([type=button]):not([data-next])").click();
+  await click(form.locator("button:not([type=button]):not([data-next])"));
   await form.waitFor({ state: "detached" });
-  await panel.getByText("From " + name + ": 1 of 2 not renewed yet.").waitFor();
-  await row.getByText("Renewed").waitFor();
+  assert.ok(clicks <= 4, clicks + " clicks");
+  await left(name, 2, 3);
+  // The button that opened the form is gone; the next one is a Tab away.
+  const heading = panel.getByRole("heading", { name: "Last year's sponsors" });
+  assert.ok(await heading.evaluate((h) => h === document.activeElement));
+  await row("Banner at the stage").getByText("Renewed", { exact: true }).waitFor();
+  assert.equal((await claims(copied)).length, 1);
+
+  // An address kept from the earlier page of sponsors leads to the list.
+  await page.goto(origin + "/#Sponsoring/" + later.year.ID + "/" + copied);
+  await left(name, 2, 3);
+  assert.match(new URL(page.url()).hash, /^#Zahlungen\//);
+
+  // The cashbook says how many are left and leads to them. The bakery's
+  // banner was for the event, so its yearly board is still open.
+  await openPage(page, "Cashbook");
+  await left(earlier.year.Name, 4, 4);
+  await page.getByRole("button", { name: "Last year's sponsors (4)", exact: true }).click();
+  assert.ok(await heading.evaluate((h) => h === document.activeElement && h.getBoundingClientRect().top < innerHeight));
+  const report = await new AxeBuilder({ page }).include("#renewals").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), []);
+
+  // One receivable takes its line items along; they set its amount.
+  await row("Tyres and calendar").getByRole("button", { name: /^Create receivable/ }).click();
+  await form.waitFor();
+  assert.ok(await form.getByLabel("Description, line 1", { exact: true }).isVisible());
+  assert.equal(await form.locator("[name=positions]").inputValue(), "2 | Tyres | 25,00\n1 | Calendar page | 20,00");
+  await page.keyboard.press("Escape");
+  await form.waitFor({ state: "detached" });
+
+  // Several together: nobody is ticked before, all left are with one click.
+  const create = panel.locator('[data-act="renewSelected"]'), dialog = page.locator("dialog[open]");
+  assert.equal(await panel.locator("[data-renew]:checked").count(), 0);
+  assert.equal(await create.isDisabled(), true);
+  await panel.getByRole("button", { name: "Select all", exact: true }).click();
+  await row("Sausages").getByRole("checkbox").uncheck();
+  assert.equal(await create.innerText(), "Create selected receivables (3)");
+  await create.click();
+  const amount = (text) => dialog.locator("label", { hasText: text }).locator("[data-amount], input[readonly]");
+  const total = async () => (await dialog.locator(".renewal-total").innerText()).replace("\u00a0", " ");
+  assert.deepEqual(await dialog.locator(".renewal-amounts label > span:first-child").allInnerTexts(),
+    ["Raffle prizes " + tag, sponsorName + " · Yearly board", "Synthetic Garage " + tag + " · Tyres and calendar"]);
+  assert.equal(await total(), "Total € 210,00");
+  // Two line items set the garage's amount; the bakery's one item follows it.
+  assert.equal(await amount("Tyres and calendar").getAttribute("readonly"), "");
+  await amount("Yearly board").fill("100+12,50");
+  await amount("Yearly board").blur();
+  assert.equal(await total(), "Total € 222,50");
+  // Today is not in this year, so the date is the person's to give.
+  assert.equal(await dialog.locator("[name=Date]").inputValue(), "");
+  await dialog.getByRole("button", { name: "Create 3 receivables", exact: true }).click();
+  assert.ok(await dialog.isVisible());
+  await dialog.locator("[name=Date]").fill(L + "-02-01");
+
+  // Someone else asks the garage first: nothing is entered twice.
+  const rival = { Kind: "sponsorship", Data: { Date: L + "-01-20", Label: "Tyres and calendar", Amount: 7000, Contact: garage } };
+  await post(copied, rival);
+  await dialog.getByRole("button", { name: "Create 3 receivables", exact: true }).click();
+  await dialog.getByText("Synthetic Garage " + tag + " has a receivable this year by now. Close this form and check the list.", { exact: true }).waitFor();
+  assert.equal((await claims(later.ledger.ID)).length, 0);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await openPage(page, "Overview");
+  await openPage(page, "Cashbook");
+  // Renewed in the event, the list of the cashbook names the place.
+  await left(earlier.year.Name, 3, 4);
+  assert.match(await row("Tyres and calendar").innerText(), new RegExp("Renewed\\s+" + name));
+  await panel.getByRole("button", { name: "Select all", exact: true }).click();
+  await row("Sausages").getByRole("checkbox").uncheck();
+  await create.click();
+  await amount("Yearly board").fill("112,50");
+  await dialog.locator("[name=Date]").fill(L + "-02-01");
+  await dialog.getByRole("button", { name: "Create 2 receivables", exact: true }).click();
+  await page.locator("#confirmation").getByText("2 receivables created.", { exact: true }).waitFor();
+  await dialog.waitFor({ state: "detached" });
+  await left(earlier.year.Name, 1, 4);
+  assert.ok(await heading.evaluate((h) => h === document.activeElement));
+  const saved = await claims(later.ledger.ID), of = (label) => saved.find((c) => c.Label.startsWith(label));
+  assert.equal(saved.length, 2);
+  assert.deepEqual([of("Yearly").Amount, of("Yearly").Contact, of("Yearly").Date, of("Yearly").Fields.claimType, of("Yearly").Fields.pledge, of("Yearly").Lines],
+    [11250, bakery, L + "-02-01", "invoice", "Offen", [{ Description: "Board at the station", QuantityMilli: 1000, UnitCents: 11250 }]]);
+  // The document names the event again, as this year has one of that name.
+  assert.deepEqual([of("Raffle").Amount, of("Raffle").Fields.event], [4000, name]);
+  await settled();
+
+  // Closed by hand, the list stays closed on this device, and no button leads to it.
+  await panel.locator("summary").click();
+  await page.reload();
+  await heading.waitFor();
+  assert.equal(await panel.locator("details").evaluate((d) => d.open), false);
+  assert.equal(await page.locator('[data-act="showRenewals"]').count(), 0);
+  await panel.locator("summary").click();
+
+  // On a phone, in German, each sponsor is a card within the screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => localStorage.setItem("bonfire-language", "de"));
+  await page.reload();
+  await panel.getByText("Aus " + earlier.year.Name + ": 1 von 4 noch nicht erneuert.", { exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the phone.");
+  assert.ok(await panel.locator(".list").evaluate((list) => list.scrollWidth <= list.clientWidth), "The list scrolls sideways.");
+  const tick = await row("Sausages").locator(".renewal-tick label").boundingBox();
+  assert.ok(tick.height >= 44, "The tick is " + tick.height + " pixels high.");
+  assert.match(await row("Tyres and calendar").innerText(), /Erneuert/);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
@@ -75,15 +197,13 @@ try {
 // A sponsor merged into another contact, which was merged in turn, renews as
 // the contact the merges led to.
 const [middle, last] = [randomUUID(), randomUUID()];
-await call("online?event=" + earlier.ledger.ID, {
-  Ops: [middle, last].map((Target, i) => ({ ID: randomUUID(), Kind: "contact", Target, Base: 0, Data: { Date: E + "-01-03", Label: "Synthetic Bakery " + ["middle", "last"][i] + " " + tag } })),
-});
+await post(earlier.ledger.ID, ...[middle, last].map((Target, i) => ({ Kind: "contact", Target, Data: { Date: E + "-01-03", Label: "Synthetic Bakery " + ["middle", "last"][i] + " " + tag } })));
 const mergeAway = async (From, To) => {
   const Seen = (await call("contacts/usage?contact=" + From)).bookings.map((u) => ({ Event: u.Event, ID: u.ID, Revision: u.Revision }));
   return call("contacts/merge", { From, To, Reason: "Invented merge", Seen }, 200, {});
 };
-await mergeAway(contact, middle);
+await mergeAway(bakery, middle);
 await mergeAway(middle, last);
 const banner = (await call("events/renewals?event=" + copied)).sponsors.find((s) => s.Label === "Banner at the stage");
 assert.deepEqual([banner.Contact, banner.ContactLabel], [last, "Synthetic Bakery last " + tag]);
-console.log("PASS last year's sponsors can be renewed from the Sponsoring page, also after a merge of a merge");
+console.log("PASS last year's sponsors are renewed from the event and the cashbook, one at a time or together, once a year, also after a merge of a merge");

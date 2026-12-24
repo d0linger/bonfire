@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -131,5 +133,100 @@ func TestPreviousEvent(t *testing.T) {
 	}
 	if _, err := previous("", copied); err == nil {
 		t.Fatal("a request without a session was answered")
+	}
+}
+
+// The cashbook is offered the sponsors of last year's cashbook, an event those
+// of last year's event and the ones the cashbook kept for it. Both are given
+// every receivable of the two years, so the page can tell who was asked again.
+func TestSponsorRenewals(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	earlier := f.atomic(a.years, "/api/years", fiscalYear{Name: "Sponsor year one", Starts: "2393-01-01", Ends: "2393-12-31"}).(fiscalYear)
+	later := f.atomic(a.years, "/api/years", fiscalYear{Name: "Sponsor year two", Starts: "2394-01-01", Ends: "2394-12-31"}).(fiscalYear)
+	ledger := func(y fiscalYear) string {
+		return f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", y.ID)
+	}
+	fair := func(name string, y fiscalYear, day string) string {
+		return f.atomic(a.events, "/api/events", event{Name: name, Year: y.ID, Starts: day, Ends: day}).(event).ID
+	}
+	bakery := op{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: "Synthetic bakery", Date: "2393-01-02"}}
+	f.mustBook(ledger(earlier), bakery)
+	claim := func(day, label string, cents int64, change func(*data)) op {
+		o := balanceEntry("sponsorship", day, cents)
+		o.Data.Label = label
+		if change != nil {
+			change(&o.Data)
+		}
+		return o
+	}
+	harbour, other := fair("Synthetic harbour fair", earlier, "2393-06-01"), fair("Synthetic other fair", earlier, "2393-07-01")
+	paid := claim("2393-03-01", "Paid for the fair", 3000, nil)
+	payment := balanceEntry("payment", "2393-06-01", 3000)
+	payment.Data.Reference = paid.Target
+	f.mustBook(ledger(earlier),
+		claim("2393-02-01", "Board", 10000, func(v *data) {
+			v.Contact, v.Fields = bakery.Target, map[string]string{"claimType": "invoice"}
+			v.Lines = []position{{Description: "Board at the station", QuantityMilli: 1000, UnitCents: 10000}}
+		}),
+		claim("2393-02-02", "Named for the fair", 5000, func(v *data) { v.Fields = map[string]string{"event": " synthetic HARBOUR fair "} }),
+		claim("2393-02-03", "Withdrawn", 100, func(v *data) { v.Fields = map[string]string{"pledge": "Zurückgezogen"} }),
+		paid, payment)
+	f.atomic(a.saveEventBookings, "/api/events/bookings", eventBookingChange{Request: uuid(), Ledger: ledger(earlier), Event: harbour,
+		Reason: "Synthetic assignment", Entries: []eventBookingTarget{{ID: payment.Target, SourceRevision: 1}}})
+	f.mustBook(harbour, claim("2393-05-01", "Banner", 2500, func(v *data) { v.Contact = bakery.Target }))
+	f.mustBook(other, claim("2393-05-02", "Elsewhere", 700, nil))
+	harbourNow := fair("Synthetic harbour fair", later, "2394-06-01")
+	f.mustBook(ledger(later), claim("2394-02-01", "Board again", 9000, func(v *data) { v.Contact = bakery.Target }))
+	f.mustBook(harbourNow, claim("2394-05-01", "Banner again", 2600, func(v *data) { v.Contact = bakery.Target }))
+
+	// Each receivable as label, event and marks: listed here, event named on the document.
+	offered := func(workspace string) (from string, sponsors, others []string) {
+		t.Helper()
+		v, err := f.request(t.Context(), a.sponsorRenewals, "/api/events/renewals?event="+workspace, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := v.(map[string]any)
+		from, _ = out["from"].(string)
+		for _, r := range out["sponsors"].([]renewal) {
+			line := r.Label + "|" + strings.TrimSpace(r.Event)
+			if r.Named {
+				line += "|named"
+			}
+			if r.Here {
+				line += "|here"
+			}
+			sponsors = append(sponsors, line)
+			if r.Label == "Board" && (r.Contact != bakery.Target || r.ContactLabel != "Synthetic bakery" || r.ClaimType != "invoice" || r.Amount != 10000 ||
+				len(r.Lines) != 1 || r.Lines[0].Description != "Board at the station" || !r.General) {
+				t.Errorf("the receivable lost what a new one starts from: %+v", r)
+			}
+		}
+		for _, r := range out["others"].([]renewal) {
+			others = append(others, r.Label+"|"+r.Space)
+		}
+		slices.Sort(sponsors)
+		return from, sponsors, others
+	}
+	for _, c := range []struct {
+		workspace, from  string
+		sponsors, others []string
+	}{
+		{ledger(later), "Sponsor year one", []string{"Banner|Synthetic harbour fair", "Board||here", "Elsewhere|Synthetic other fair",
+			"Named for the fair|synthetic HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Banner again|Synthetic harbour fair"}},
+		{harbourNow, "Synthetic harbour fair", []string{"Banner|Synthetic harbour fair|here", "Board|", "Elsewhere|Synthetic other fair",
+			"Named for the fair|synthetic HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Board again|General cashbook"}},
+		// An event without one last year is offered nothing.
+		{fair("Synthetic new fair", later, "2394-08-01"), "", nil, nil},
+	} {
+		if from, sponsors, others := offered(c.workspace); from != c.from || !slices.Equal(sponsors, c.sponsors) || !slices.Equal(others, c.others) {
+			t.Errorf("%s offers %q %q, others %q", c.workspace, from, sponsors, others)
+		}
+	}
+	// An account that only reads is not offered them.
+	f.value("UPDATE users SET role='Read' WHERE name=(SELECT username FROM sessions WHERE token=$1) RETURNING name", hash(f.cookie))
+	if _, err := f.request(t.Context(), a.sponsorRenewals, "/api/events/renewals?event="+harbourNow, nil); err == nil {
+		t.Error("an account that only reads was offered the sponsors")
 	}
 }
