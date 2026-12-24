@@ -1,5 +1,6 @@
 import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
+import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
 import { closure } from "./context.js";
@@ -37,6 +38,8 @@ import {
   recordKinds,
   overview,
   walletTable,
+  uncountedWallets,
+  walletsByBar,
   dat,
   balanceStrip,
   own,
@@ -3991,10 +3994,11 @@ async function handOver(f, vals) {
 }
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
+  const missing = (names) => '<section><p class="settle-line">Opening and closing counts are needed to settle ' + esc(names) + ".</p></section>";
   function actionRow(wallet) {
     const id = wallet?.ID || "";
     const a = cashSettlement(entries,id);
-    if (a.countedCash==null) return "<p>Opening and closing counts are needed to settle "+esc(wallet?.Data.Label ? verbatim(wallet.Data.Label) : "all wallets")+".</p>";
+    if (a.countedCash==null) return wallet ? "" : missing("all wallets");
     const name=wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets";
     const key=esc(id || "settlement-total");
     const writable=writableWorkspace();
@@ -4007,15 +4011,17 @@ function walletSettlementSummary(entries) {
       eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
     return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+handover+link+post+'</div></section>';
   }
-  const wallets = entries.filter((r) => r.Kind === "wallet");
+  const wallets = [...walletsByBar(entries).values()].flat();
   const ready = pooled ? [] : unpostedSettlements(entries);
+  const open = pooled ? [] : wallets.filter((w) => cashSettlement(entries, w.ID).countedCash == null);
   const actions = pooled
     ? actionRow(null)
     : (ready.length > 1 && writableWorkspace()
         ? '<div class="actions"><button type="button" class="strong" data-act="settleAll" aria-haspopup="dialog">Post income of all ' +
           ready.length + " counted wallets</button></div>"
-        : "") + wallets.map(actionRow).join("");
-  return walletTable(entries, actions);
+        : "") + wallets.map(actionRow).join("") +
+      (open.length ? missing(open.map((w) => verbatim(w.Data.Label)).join(", ")) : "");
+  return walletTable(entries, actions, page === "Geldtaschen" && writableWorkspace());
 }
 // The search of a list, by the rules of the search across workspaces: each
 // entry with the texts its details show, a booking also with its journal
@@ -4373,6 +4379,9 @@ function recordForm(countPhase = "") {
     (!edit && !offlineEnabled && nextKinds.has(kind) && isBookingList()
       ? '<button class="secondary" data-next="1">Save and next</button>'
       : "") +
+    (!edit && countPhase === "Ende" && uncountedWallets(rows()).length > 1
+      ? '<button class="secondary" data-next="wallet">Save and next wallet</button>'
+      : "") +
     button("cancel", "Cancel", true) +
     "</div></form>"
   );
@@ -4725,19 +4734,50 @@ function openRecord(trigger, item = null, copy = null) {
   delete record.dataset.copied;
   if (copy) fillCopy(record, copy);
   markPriceApproval(record);
-  // A count of the event's only wallet needs no choice.
+  // A count of the event's only wallet needs no choice, nor one opened from
+  // the wallet itself.
   const walletChoice = record.elements.Wallet;
   if (!item && ["count", "plan", "supply"].includes(kind) && walletChoice instanceof HTMLSelectElement && !walletChoice.value) {
     const wallets = [...walletChoice.options].filter((o) => o.value && !o.disabled);
-    if (wallets.length === 1) {
-      walletChoice.value = wallets[0].value;
+    const wallet = wallets.length === 1 ? wallets[0] : wallets.find((o) => o.value === trigger?.dataset.countWallet);
+    if (wallet) {
+      walletChoice.value = wallet.value;
       // The hints, such as the suggested opening float, follow the wallet.
       if (kind === "count") updateCountOptions(record);
     }
+    if (trigger?.dataset.countWallet) focusCount(record);
   }
   bindLineEditor(record);
   updateChoices(record);
   recordBaseline = recordValues(record);
+}
+// What is left to enter for a count, in view on a phone too, where the form is
+// longer than the screen; the German wording has settled a frame later.
+function focusCount(form) {
+  const field = form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount;
+  field.focus({ preventScroll: true });
+  requestAnimationFrame(() => field.scrollIntoView({ block: "center" }));
+}
+// After the closing count of one wallet the next one's form follows, with the
+// same day, status and way of counting. The last count shows the takings of all.
+function followClosingCount({ wallet, ...values }, again) {
+  const next = nextWallet(rows(), wallet);
+  if (!next) {
+    const summary = countSummary(rows());
+    if (summary)
+      openEditor(article.querySelector('[data-wallet-action="count:Ende"]'), "All wallets are counted",
+        summary + '<div class="actions">' + button("cancel", "Close", true) + "</div>");
+    return;
+  }
+  if (!again) return;
+  openRecord(article.querySelector('[data-count-wallet="' + CSS.escape(next.ID) + '"]'));
+  const form = entryDialog.querySelector("#record");
+  if (!form) return;
+  for (const [name, value] of Object.entries(values)) form.elements[name].value = value;
+  updateCountOptions(form);
+  recordBaseline = recordValues(form);
+  entryDialog.querySelector(".panel-head").insertAdjacentHTML("afterend", '<p class="note" role="status">' + icon("CircleCheck") + "<span>" + esc(savedCount(rows(), wallet)) + "</span></p>");
+  focusCount(form);
 }
 // The observed balance is confirmed again, dated no earlier than the last
 // posting it has to cover, from what the closing counts found. One within an
@@ -10667,6 +10707,9 @@ document.addEventListener("submit", (e) => {
       entryDialog.querySelector(".entry-status").textContent = "Saving…";
     }
     const again = saveButton?.dataset.next && !edit;
+    const { Phase, field_countScope: scope, Wallet, Date: day, Status, field_countMode } = e.target.elements;
+    const counted = saveButton && !edit && Phase?.value === "Ende" && scope?.value === "wallet" &&
+      { wallet: Wallet.value, Date: day.value, Status: Status.value, field_countMode: field_countMode.value };
     // Set while the entry's photo is reduced; a retry after an uncertain save keeps it.
     if (e.target.id === "record") photoReduced = "";
     try {
@@ -10685,6 +10728,8 @@ document.addEventListener("submit", (e) => {
       if (invoice && close !== false && rows().some((r) => r.ID === invoice.subject)) {
         const trigger = article.querySelector('[data-record-document="' + CSS.escape(invoice.subject) + '"]') || article.querySelector('[data-act="focusEntry"]') || document.body;
         await openRecordDocument(trigger, invoice.subject, invoice.profile);
+      } else if (counted && close !== false) {
+        followClosingCount(counted, again);
       } else if (again && close !== false) {
         const add = article.querySelector('[data-act="focusEntry"]');
         if (add) openRecord(add);
@@ -10856,6 +10901,10 @@ function updateCountOptions(form) {
   const manual = e.field_countMode.value === "amount";
   // Without wallets the form has no wallet to choose.
   if (e.Wallet) e.Wallet.closest("label").hidden = e.Wallet.disabled = pooled;
+  const next = form.querySelector('[data-next="wallet"]');
+  if (next) next.hidden = pooled;
+  if (!edit && e.Phase?.value === "Ende")
+    entryDialog.querySelector("#entry-title").textContent = pooled ? "Count closing balance" : countTitle(rows(), e.Wallet?.value);
   const hint = form.querySelector(".catalog-hint");
   if (hint) {
     const fields = rows().find((r) => r.Kind === "wallet" && r.ID === e.Wallet?.value)?.Data.Fields;

@@ -722,11 +722,35 @@ export function moduleList(page, all) {
     "</tbody></table></div>"
   );
 }
-export function walletTable(rows, actions = "") {
-  const wallets = rows.filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label));
+// An event's wallets by name, those of a bar together, as its wallet table
+// lists them.
+export function walletsByBar(rows) {
+  const groups = new Map();
+  for (const w of rows.filter((r) => r.Kind === "wallet").sort((a, b) => byName(a.Data.Label, b.Data.Label))) {
+    const bar = w.Data.Bar || "";
+    if (!groups.has(bar)) groups.set(bar, []);
+    groups.get(bar).push(w);
+  }
+  return groups;
+}
+// The wallets whose closing count is missing, in the order of the table. Where
+// all wallets are counted together, none is counted on its own.
+export function uncountedWallets(rows) {
+  if (poolCount(rows, "Anfang") || poolCount(rows, "Ende")) return [];
+  const closed = new Set(rows.filter((r) => r.Kind === "count" && r.Data.Phase === "Ende").map((r) => r.Data.Wallet));
+  return [...walletsByBar(rows).values()].flat().filter((w) => !closed.has(w.ID));
+}
+// countable: a pending closing count opens its form.
+export function walletTable(rows, actions = "", countable = false) {
+  const groupsByBar = walletsByBar(rows), wallets = [...groupsByBar.values()].flat();
+  const uncounted = uncountedWallets(rows);
+  const countButton = (w, text, about) =>
+    countable
+      ? '<button type="button" class="text-button" aria-haspopup="dialog" data-wallet-action="count:Ende" data-count-wallet="' + esc(w.ID) +
+        '" aria-label="' + esc(about + verbatim(w.Data.Label)) + '">' + text + "</button>"
+      : text;
   const allStart = poolCount(rows, "Anfang"),
     allEnd = poolCount(rows, "Ende");
-  const groupsByBar = new Map();
   const rowsByWallet = new Map(wallets.map((wallet) => [wallet.ID, []]));
   for (const row of rows) {
     const { Wallet, Account, To } = row.Data;
@@ -737,11 +761,6 @@ export function walletTable(rows, actions = "") {
   const individualRevenue = new Map(allStart || allEnd ? [] :
     wallets.map((wallet) => [wallet.ID, counted(rowsByWallet.get(wallet.ID), wallet.ID)]));
   const combinedRevenue = allStart || allEnd ? pooledRevenue(rows) : null;
-  for (const w of wallets) {
-    const bar = w.Data.Bar || "";
-    if (!groupsByBar.has(bar)) groupsByBar.set(bar, []);
-    groupsByBar.get(bar).push(w);
-  }
   // A value that is not known yet must not read like an amount.
   const open = (text) => '<span class="unknown">' + text + "</span>";
   // The heading is markup: interface wording, or a name marked as the user's.
@@ -762,7 +781,10 @@ export function walletTable(rows, actions = "") {
             r.Data.Phase === phase,
         ),
       );
-      if (!counts.length || !counts.every(Boolean)) return open("Pending");
+      if (!counts.length || !counts.every(Boolean))
+        return phase === "Ende" && !overall && !level && uncounted.includes(group[0])
+          ? countButton(group[0], open("Pending"), "Pending · Count closing balance · ")
+          : open("Pending");
       return (
         eur(counts.reduce((sum, r) => sum + r.Data.Amount, 0)) +
         (counts.length === 1 ? status(counts[0]) : "")
@@ -810,14 +832,6 @@ export function walletTable(rows, actions = "") {
     );
   }
   // While a settlement is in progress, name the wallets whose closing count is still missing.
-  const uncounted = allEnd
-    ? []
-    : wallets.filter(
-        (w) =>
-          !rowsByWallet
-            .get(w.ID)
-            .some((r) => r.Kind === "count" && r.Data.Wallet === w.ID && r.Data.Phase === "Ende"),
-      );
   const pendingNote =
     uncounted.length && uncounted.length < wallets.length
       ? '<p class="note warn">' +
@@ -827,7 +841,7 @@ export function walletTable(rows, actions = "") {
         " of " +
         wallets.length +
         " wallets:</strong> " +
-        uncounted.map((w) => own(w.Data.Label)).join(", ") +
+        uncounted.map((w) => countButton(w, own(w.Data.Label), "Count closing balance · ")).join(", ") +
         ". <span>Cash takings stay open until every closing count is recorded.</span></span></p>"
       : "";
   return (

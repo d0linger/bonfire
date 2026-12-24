@@ -591,7 +591,8 @@ try {
         ["Count closing balance", "Ende"],
       ]) {
         await actions.getByRole("button", { name, exact: true }).click();
-        await dialog.getByRole("heading", { name, exact: true }).waitFor();
+        // A closing count goes on to name its wallet and how far the count is.
+        await dialog.getByRole("heading", { name: new RegExp("^" + name + "($| · )") }).waitFor();
         assert.equal(await dialog.locator("[name=Phase]").inputValue(), phase);
         assert.equal(
           await dialog.getByLabel("Transaction", { exact: true }).count(),

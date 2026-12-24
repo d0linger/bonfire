@@ -84,6 +84,10 @@ test("texts are translated as phrases, templates and joined statements", () => {
   assert.equal(translate(verbatim("2026") + " · " + verbatim("General cashbook")), "2026 · General cashbook");
 });
 
+test("an amount within a translated line keeps its euro sign and figure together", () => {
+  assert.equal(translate("Saved: " + verbatim("Till") + " · Closing\n   count: €\u00a05,00"), "Gespeichert: Till · Endzählung: €\u00a05,00");
+});
+
 test("the user's own words and plain figures stay as written", () => {
   for (const text of ["Sommerfest 2026", "Getränkeeinkauf Müller", "€ 1.250,00", "09.03.2026", ""])
     assert.equal(translate(text), text);

@@ -1708,6 +1708,16 @@ tbody tr:last-child > * {
   font-size: var(--text-sm);
   font-weight: 600;
 }
+/* A pending closing count opens its form; it stands where the amount will. */
+:where(.wallet-table, .note) .text-button {
+  min-height: 0;
+  padding: 0;
+  font: inherit;
+}
+.text-button > .unknown {
+  border: 0;
+  color: inherit;
+}
 .settle-line {
   max-width: none;
   color: var(--muted);
