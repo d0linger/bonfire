@@ -128,7 +128,8 @@ export function createTranslator(dictionary) {
   function piece(part) {
     const body = part.trim();
     if (!body) return part;
-    const found = phrase(body.replace(/\s+/g, " "));
+    // The fixed space within an amount stays, so no line ends after the "€".
+    const found = phrase(body.replace(/[^\S\u00a0]+/g, " "));
     if (found === null) return dated(part);
     return /^\s*/.exec(part)[0] + found + /\s*$/.exec(part)[0];
   }

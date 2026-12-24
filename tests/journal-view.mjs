@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import AxeBuilder from "@axe-core/playwright";
-import { admin, onlineClient } from "./local-api.mjs";
+import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 import { balanceTable } from "../web/fire-accounts.js";
 
 // The cashbook and the closing view show totals, filters and details from the records the API returns.
-const first = "2817-03-09",
-  second = "2817-03-10";
 const call = await onlineClient();
-const year = await call("years", { Name: "Journal view exercise", Starts: first, Ends: second });
+const [Y] = await unusedYears(call, 2800, 2899);
+const first = Y + "-03-09",
+  second = Y + "-03-10";
+const year = await call("years", { Name: "Journal view exercise " + Y, Starts: first, Ends: second });
 const ledger = (await call("events")).find((e) => e.Year === year.ID && e.General);
 assert.ok(ledger, "The fiscal year needs its general cashbook.");
 const route = "online?event=" + ledger.ID;
@@ -97,11 +98,11 @@ try {
   // Newest first by default. The date header reverses the order.
   const sort = page.locator('[data-act="journalSort"]');
   assert.equal(await page.locator(".journal thead th").first().getAttribute("aria-sort"), "descending");
-  assert.match(await bodyRows.first().innerText(), /10\/03\/2817/);
+  assert.ok((await bodyRows.first().innerText()).includes("10/03/" + Y));
   await sort.click();
   assert.equal(await page.locator(".journal thead th").first().getAttribute("aria-sort"), "ascending");
-  assert.match(await bodyRows.first().innerText(), /09\/03\/2817/);
-  assert.match(await bodyRows.last().innerText(), /10\/03\/2817/);
+  assert.ok((await bodyRows.first().innerText()).includes("09/03/" + Y));
+  assert.ok((await bodyRows.last().innerText()).includes("10/03/" + Y));
   assert.ok(await sort.evaluate((el) => el === document.activeElement));
   await sort.click();
 
@@ -294,7 +295,8 @@ try {
   await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
   await page.locator("#release-check").waitFor();
   assert.equal(await page.locator("#release").textContent(), "Release abc1234 · 2099-01-01");
-  await page.unroute("**/api/**");
+  // Requests still under way finish first.
+  await page.unrouteAll({ behavior: "wait" });
   await page.getByRole("button", { name: "Refresh entries", exact: true }).click();
   await page.locator("#release-check").waitFor({ state: "hidden" });
 
@@ -365,6 +367,14 @@ try {
   await contactSearch.press("Enter");
   await page.waitForFunction(() => document.querySelector("#filter [name=filter]")?.getAttribute("value") === "Journal view exercise");
   assert.notEqual(await printedSearch(), "none");
+  await page.locator('nav [data-page="Perioden"]').click();
+  await recon.getByText("Balanced", { exact: true }).waitFor();
+  // Opened straight from its address, as after a reload, the search shows its example too.
+  await page.locator('nav [data-page="Journal"]').click();
+  await page.locator("#journal-count, #filter").first().waitFor();
+  await page.reload();
+  await page.locator("#filter [name=filter]").waitFor();
+  assert.equal(await page.locator("#filter [name=filter]").getAttribute("placeholder"), "Drinks 87,50 · 12.3. · >500");
   await page.locator('nav [data-page="Perioden"]').click();
   await recon.getByText("Balanced", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });

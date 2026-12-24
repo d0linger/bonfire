@@ -132,7 +132,7 @@ try {
     (await table.locator("thead th").allInnerTexts()).map((text) => text.trim()).filter(Boolean),
     ["Datum", "Vorgang", "Bezeichnung", "Zahlweg", "Eingang", "Ausgang"],
   );
-  assert.equal(await page.getByLabel("Nach Bezeichnung oder Kategorie suchen").count(), 1);
+  assert.equal(await page.getByLabel("Nach Text, Betrag oder Datum suchen").getAttribute("placeholder"), "Getränke 87,50 · 12.3. · >500");
   const row = (label) => table.locator("tbody tr").filter({ has: page.getByRole("button", { name: label, exact: true }) });
   assert.match(await row(ownWords[0]).innerText(), /Einnahme[\s\S]*Bar/);
   assert.match(await row(ownWords[1]).innerText(), /Ausgabe[\s\S]*Überweisung/);
@@ -231,7 +231,7 @@ try {
   await settled();
   await page.locator('nav [data-page="Journal"]').click();
   await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
-  const search = page.getByLabel("Nach Bezeichnung oder Kategorie suchen");
+  const search = page.getByLabel("Nach Text, Betrag oder Datum suchen");
   await search.fill("Miete");
   await search.press("Enter");
   await page.getByText("In diesem Arbeitsbereich passt nichts zu Suche und Filtern.", { exact: true }).waitFor();

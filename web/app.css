@@ -367,6 +367,9 @@ label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):firs
 .amount-plus {
   display: none;
 }
+.amount-plus::before {
+  content: "+";
+}
 .amount-note {
   color: var(--muted);
   font-size: var(--text-sm);
@@ -4595,6 +4598,11 @@ nav .nav-search kbd {
 .renewals h2 {
   scroll-margin-top: 80px;
 }
+.renewals details {
+  padding: 0;
+  border: 0;
+  background: none;
+}
 .renewals :is(td, th) {
   vertical-align: middle;
 }
@@ -4611,6 +4619,11 @@ nav .nav-search kbd {
   padding: 0;
   border: 0;
 }
+.renewal-amounts legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
 .renewal-amounts label {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 10rem;
@@ -4625,6 +4638,7 @@ nav .nav-search kbd {
 }
 .renewal-total {
   grid-column: 1 / -1;
+  max-width: none;
   margin: 0;
   text-align: end;
   font-weight: 600;
@@ -4654,6 +4668,8 @@ nav .nav-search kbd {
   .renewals .renewal-tick {
     grid-area: 1 / 1 / span 4;
     width: auto;
+    /* The box stands beside the name, in a target as tall as a finger. */
+    margin-top: -10px;
   }
   .renewal-list .renewal-name {
     grid-area: 1 / 2;

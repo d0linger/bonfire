@@ -7,13 +7,13 @@ import { amountInput, eur, typedCents } from "./domain.js";
 
 /**
  * An amount field for a label. The number pad of a touch screen has no plus,
- * so there the field has a key for it; screen readers skip the key, which
- * would otherwise become part of the field's name.
+ * so there the field has a key for it. Screen readers skip the key, and its
+ * sign comes from the style sheet: as text it would join the field's label.
  * @param {string} attributes of the input @returns {string}
  */
 export const amountBox = (attributes) =>
   '<span class="amount-box"><input data-amount inputmode="decimal" ' + attributes + ">" +
-  '<button type="button" class="amount-plus" tabindex="-1" aria-hidden="true">+</button></span>';
+  '<button type="button" class="amount-plus" tabindex="-1" aria-hidden="true"></button></span>';
 
 // One plain amount stays as it was typed.
 const plain = /^\d{1,10}(?:[,.]\d{1,2})?$/;

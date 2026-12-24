@@ -14,6 +14,9 @@
 // tests/search-vectors.json holds both to them.
 import { writtenAmount } from "./domain.js";
 
+/** What a search field shows as an example of what it takes. */
+export const searchExample = "Drinks 87,50 · 12.3. · >500";
+
 /**
  * A booking as the search reads it: its texts resolved to what its details show.
  * @typedef {{Label?: string, Date?: string, Amount?: number | null, Category?: string, Payer?: string, Issuer?: string,

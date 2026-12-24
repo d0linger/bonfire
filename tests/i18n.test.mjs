@@ -35,6 +35,13 @@ test("every interface text has a German wording or is listed as internal", async
   assert.deepEqual(internal.filter((key) => Object.hasOwn(german, key)), []);
 });
 
+test("every German wording is found by the text it stands for", () => {
+  // Statements joined by "·" are looked up one by one, so a wording of the
+  // whole would never show.
+  assert.deepEqual(Object.keys(german).filter((source) => source.includes("·")), []);
+  assert.deepEqual(Object.keys(german).filter((source) => !source.includes("{}") && translate(source) !== german[source]), []);
+});
+
 test("German wordings keep every inserted value and are never empty", () => {
   for (const [source, target] of Object.entries(german)) {
     assert.equal(values(target), values(source), source);

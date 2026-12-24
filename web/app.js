@@ -61,7 +61,7 @@ import { federationSheet, readRegisterResult, registerLookup } from "./tax-offic
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
-import { bookingSearch } from "./booking-search.js";
+import { bookingSearch, searchExample } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
@@ -12431,7 +12431,6 @@ document.addEventListener("input", (e) => {
 // contacts and original numbers, each with its fiscal year and workspace. A
 // hit opens its workspace on the page that lists it.
 let searchHits = [], searchSequence = 0;
-const searchExample = "Drinks 87,50 · 12.3. · >500";
 // The field a hit was found in, where its line does not show it.
 const foundIn = {
   Category: (text) => "Category: " + text,

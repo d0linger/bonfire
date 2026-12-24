@@ -37,6 +37,9 @@ try {
     if ($LASTEXITCODE) { throw "Test failed in tests/$suite.mjs" }
   }
   if (!(Test-Path -LiteralPath $textAudit)) { throw 'The suites collected no screen texts.' }
+  # A value the program failed to fill in shows as one of these words.
+  $unfilled = @(Get-Content -LiteralPath $textAudit -Encoding utf8 | Where-Object { $_ -cmatch '\bundefined\b|\bNaN\b|\[object ' })
+  if ($unfilled) { throw ('The screen showed a value that was not filled in: ' + ($unfilled -join ', ')) }
   $untranslated = @(node ops/i18n-catalogue.mjs --untranslated $textAudit | Where-Object { $_ })
   if ($LASTEXITCODE) { throw 'The screen texts could not be checked.' }
   $dir = New-Item -ItemType Directory -Path (Join-Path 'test-results' $project) -Force
