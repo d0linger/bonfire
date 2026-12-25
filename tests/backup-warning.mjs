@@ -10,7 +10,7 @@ import { admin, createUser, onlineClient } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), day = "2854-05-20", call = await onlineClient();
-const noKey = "The backup key is missing or damaged. Backups and restores wait until its copy is back in place.";
+const noKey = "The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.";
 const year =
   (await call("years")).find((y) => y.Starts === day) ||
   (await call("years", { Name: "Backup warning practice", Starts: day, Ends: day }));

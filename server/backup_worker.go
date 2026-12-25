@@ -94,10 +94,12 @@ type backupWorker struct {
 	// decided once at start (runBackupWorker).
 	toolTLS []string
 	// key opens and seals the archives; keyMissing holds jobs back that need
-	// it. Both are set at start (loadKey) and before each job (haveKey).
+	// it, and keyTold says that the alert for it was sent. The first two are
+	// set at start (loadKey) and before each job (haveKey).
 	key            []byte
 	keyDir         string
 	keyMissing     bool
+	keyTold        bool
 	s3             *minio.Client
 	bucket, prefix string
 	uploadSlot     sync.Mutex
@@ -1080,6 +1082,7 @@ func (b *backupWorker) dueTargets(now time.Time) []string {
 func (b *backupWorker) tick() {
 	b.retryPendingSwap()
 	b.mu.Lock()
+	b.tellKey()
 	err := b.deliverScheduleAudit(b.service)
 	due := b.dueTargets(backupNow())
 	b.mu.Unlock()
@@ -1364,10 +1367,6 @@ func runBackupWorker() error {
 				stop()
 			}
 		}()
-	}
-	// Sent once nothing can end the start any more without waiting for it.
-	if b.keyMissing {
-		b.notify(backupKeyAlert())
 	}
 	drained := make(chan struct{})
 	go func() {

@@ -767,7 +767,7 @@ test("the state of a backup target counts its last run with or without a schedul
 
 test("a missing key and a restore not settled hold for all backup targets", async () => {
   const { backupNotices } = await import("../web/domain.js");
-  const key = "The backup key is missing or damaged. Backups and restores wait until its copy is back in place.";
+  const key = "The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.";
   const restore = "A restore is still being completed.";
   assert.deepEqual(backupNotices({ keyMissing: true, restorePending: true }), [key, restore]);
   assert.deepEqual([{ keyMissing: true }, { restorePending: true }].map(backupNotices), [[key], [restore]]);

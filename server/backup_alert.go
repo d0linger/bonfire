@@ -101,9 +101,9 @@ func backupAlertText(action, target, outcome string, at time.Time) (string, stri
 	return title, subject + " ist am " + at.UTC().Format("02.01.2006 um 15:04") + " UTC " + ended + ". Details unter Verwaltung › Backup."
 }
 
-// backupKeyAlert words a start without the archives' key (loadKey).
+// backupKeyAlert says that jobs wait for the archives' key (tellKey).
 func backupKeyAlert() (string, string) {
-	return "BONFIRE: Sicherungen angehalten", "Der Schlüssel der Sicherungen fehlt oder ist beschädigt. Bis seine Kopie wieder eingespielt ist, laufen keine Sicherungen und keine Wiederherstellung. Details unter Verwaltung › Backup."
+	return "BONFIRE: Sicherungen angehalten", "Der Schlüssel der Sicherungen fehlt, ist beschädigt oder gehört nicht zu den vorhandenen Archiven. Bis die richtige Kopie eingespielt ist, laufen keine Sicherungen und keine Wiederherstellung. Details unter Verwaltung › Backup."
 }
 
 // alertInterrupted reports the jobs a stopped worker left running, which

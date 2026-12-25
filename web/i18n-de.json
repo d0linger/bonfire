@@ -2699,7 +2699,7 @@
   "Overdue for {} hours.": "Seit {} Stunden überfällig.",
   "Overdue for {} days.": "Seit {} Tagen überfällig.",
   "The backup service does not answer.": "Der Sicherungsdienst antwortet nicht.",
-  "The backup key is missing or damaged. Backups and restores wait until its copy is back in place.": "Der Sicherungsschlüssel fehlt oder ist beschädigt. Sicherungen und Wiederherstellungen warten, bis seine Kopie wieder eingespielt ist.",
+  "The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.": "Der Sicherungsschlüssel fehlt, ist beschädigt oder gehört nicht zu den vorhandenen Archiven. Sicherungen und Wiederherstellungen warten, bis die richtige Kopie eingespielt ist.",
   "Open backup": "Sicherung öffnen",
   "Saved. The server confirmed this entry. The picture was stored as a JPEG; that picture is the one archived.": "Gespeichert. Der Server hat diesen Eintrag bestätigt. Das Bild wurde als JPEG gespeichert; archiviert wird dieses Bild.",
   "Saved. The picture was stored as a JPEG; that picture is the one archived.": "Gespeichert. Das Bild wurde als JPEG gespeichert; archiviert wird dieses Bild.",

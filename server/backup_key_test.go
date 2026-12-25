@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,6 +116,96 @@ func TestLostBackupKeyHoldsJobsBack(t *testing.T) {
 			t.Fatalf("%s: a damaged key was replaced: %v", left, err)
 		}
 	}
+}
+
+// The copy of another key, put in place by mistake, would seal archives that
+// the right one does not open. It holds jobs back like a missing one, at the
+// start and while the worker runs, as long as an archive here tells the two
+// apart, and the alert address hears of it once.
+func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
+	var alerts atomic.Int32
+	address := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { alerts.Add(1) }))
+	defer address.Close()
+	right, wrong := bytes.Repeat([]byte{7}, backupKeySize), bytes.Repeat([]byte{8}, backupKeySize)
+	b := &backupWorker{storageDir: t.TempDir(), keyDir: t.TempDir(), alert: &backupAlert{url: address.URL, format: "ntfy", client: address.Client()}}
+	put := func(content []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(b.keyDir, backupKeyName), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := func(day string, content []byte) string {
+		t.Helper()
+		name := filepath.Join(b.storageDir, "bonfire-"+day+"T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dump.enc")
+		if err := os.WriteFile(name, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	sealed := func(key []byte) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		if err := sealBackup(strings.NewReader("PGDMP synthetic"), &out, key, backupManifest{Installation: "test", DataHash: "test"}); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	started := func(want bool) {
+		t.Helper()
+		again := &backupWorker{storageDir: b.storageDir, keyDir: b.keyDir}
+		if err := again.loadKey(t.Context()); err != nil || again.keyMissing == want {
+			t.Fatalf("a start with this key: %v, held back %v", err, again.keyMissing)
+		}
+	}
+
+	// Neither the earlier format nor a file cut off before its manifest tells.
+	put(wrong)
+	started(true)
+	keep("20260101", append([]byte("BONFIRE1"), make([]byte, 64)...))
+	keep("20260102", nil)
+	started(true)
+
+	// One of another installation lies among the archives of this one.
+	own := keep("20260103", sealed(right))
+	keep("20260104", sealed(bytes.Repeat([]byte{9}, backupKeySize)))
+	started(false)
+	if err := b.loadKey(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for turn := int32(1); turn <= 2; turn++ {
+		// From the start on, then while the right one is in use.
+		for range 2 {
+			b.tellKey()
+		}
+		b.jobs.Wait()
+		if b.haveKey() || bytes.Equal(b.key, wrong) || alerts.Load() != turn {
+			t.Fatalf("turn %d: a key that opens none of the archives is in use, or was told %d times", turn, alerts.Load())
+		}
+		put(right)
+		started(true)
+		b.tellKey()
+		if !b.haveKey() || !bytes.Equal(b.key, right) {
+			t.Fatalf("turn %d: the right copy is not in use", turn)
+		}
+		put(wrong)
+	}
+
+	// Without a copy the operator puts the sealed archives aside and makes a
+	// new key on purpose. The next archive is sealed with it.
+	aside := filepath.Join(b.storageDir, "verschlossen")
+	if err := os.Mkdir(aside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{own, strings.Replace(own, "20260103", "20260104", 1)} {
+		if err := os.Rename(name, filepath.Join(aside, filepath.Base(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !b.haveKey() || !bytes.Equal(b.key, wrong) {
+		t.Fatal("a new key made on purpose is not in use")
+	}
+	keep("20260105", sealed(wrong))
+	started(true)
 }
 
 // Only an installation that never took a backup gets a key: the database

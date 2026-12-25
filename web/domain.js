@@ -762,11 +762,11 @@ export function backupState(answer, target) {
   if ((Number(health?.overdue) || 0) > 15 * 60) return "overdue";
   return runs && health?.outcome === "warning" ? "warning" : "";
 }
-// What holds for all targets at once: the key of the backups is gone, or a
-// restore is not settled yet.
+// What holds for all targets at once: no key that fits the backups is there, or
+// a restore is not settled yet.
 export function backupNotices(answer) {
   const notices = [];
-  if (answer?.keyMissing) notices.push("The backup key is missing or damaged. Backups and restores wait until its copy is back in place.");
+  if (answer?.keyMissing) notices.push("The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.");
   if (answer?.restorePending) notices.push("A restore is still being completed.");
   return notices;
 }

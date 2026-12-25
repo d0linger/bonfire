@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,14 +17,16 @@ import (
 // the operator keeps elsewhere would open none of the later ones. The worker
 // then holds back backups, restore tests and restores, and says so, until the
 // copy is back or the operator makes a new key on purpose
-// (docs/VERWALTUNG-BACKUP.md).
+// (docs/VERWALTUNG-BACKUP.md). So it does with a key that opens none of the
+// archives kept here, such as the copy of another installation's.
 const (
 	backupKeyDirectory = "/var/lib/bonfire-key"
 	backupKeyName      = "backup.key"
 	backupKeySize      = 32
 )
 
-var errBackupKeyMissing = errors.New("The backup key is missing or damaged. Backups and restores wait until its copy is back in place.")
+var errForeignBackupKey = errors.New("the key opens none of the archives here")
+var errBackupKeyMissing = errors.New("The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.")
 
 func (b *backupWorker) keyRoot() string {
 	if b.keyDir != "" {
@@ -58,7 +61,7 @@ func (b *backupWorker) loadKey(ctx context.Context) error {
 }
 
 // takeKey uses the key in place. A file still being written, or of another
-// kind, holds none.
+// kind, holds none, and a key foreign to the archives here is not used.
 func (b *backupWorker) takeKey() error {
 	key, err := os.ReadFile(filepath.Join(b.keyRoot(), backupKeyName))
 	if err != nil {
@@ -67,23 +70,73 @@ func (b *backupWorker) takeKey() error {
 	if len(key) != backupKeySize {
 		return errors.New("the key file does not hold 32 bytes")
 	}
+	if !bytes.Equal(key, b.key) && b.foreignKey(key) {
+		return errForeignBackupKey
+	}
 	b.key, b.keyMissing = key, false
 	return nil
 }
 
+// foreignKey: archives are kept here, and the key opens none of them. The next
+// ones would be sealed with it, and the others deleted as they age. One that
+// opens is enough: an archive of another installation may lie among them. A
+// file of the earlier format, or one that cannot be read, says nothing.
+func (b *backupWorker) foreignKey(key []byte) bool {
+	files, err := b.listFiles(context.Background(), "local")
+	if err != nil {
+		return false
+	}
+	foreign := false
+	for _, f := range files {
+		start, err := b.archiveStart(f.Name)
+		if err != nil || !bytes.HasPrefix(start, []byte(backupMagic)) {
+			continue
+		}
+		// The manifest comes first, and is there once the key has opened it.
+		if m, _ := unsealBackup(bytes.NewReader(start), io.Discard, key); m.Installation != "" {
+			return false
+		}
+		foreign = true
+	}
+	return foreign
+}
+
+// archiveStart reads enough of an archive to hold its manifest.
+func (b *backupWorker) archiveStart(name string) ([]byte, error) {
+	file, err := b.openArchive(context.Background(), "local", name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, 64<<10))
+}
+
 // haveKey takes the key in place anew each time: a missing one put back, or a
 // wrong one replaced, needs no restart. While none can be read there, the one
-// in use stays. Call under mu.
+// in use stays. A foreign one holds jobs back at once, as it would after the
+// next start. Call under mu.
 func (b *backupWorker) haveKey() bool {
 	used, missing := b.key, b.keyMissing
-	if b.takeKey() == nil {
-		if missing {
-			log.Print("The backup key is back in place. Backups and restores run again.")
-		} else if !bytes.Equal(used, b.key) {
-			log.Print("Another backup key was put in place. It seals and opens the archives from now on.")
-		}
+	switch err := b.takeKey(); {
+	case errors.Is(err, errForeignBackupKey) && !missing:
+		b.keyMissing = true
+		log.Printf("%v (%v)", errBackupKeyMissing, err)
+	case err == nil && missing:
+		log.Print("The backup key is back in place. Backups and restores run again.")
+	case err == nil && !bytes.Equal(used, b.key):
+		log.Print("Another backup key was put in place. It seals and opens the archives from now on.")
 	}
 	return !b.keyMissing
+}
+
+// tellKey sends the alert once each time jobs come to wait for a key: soon
+// after such a start, or while the worker runs. Call under mu.
+func (b *backupWorker) tellKey() {
+	held := !b.haveKey()
+	if held && !b.keyTold {
+		b.notify(backupKeyAlert())
+	}
+	b.keyTold = held
 }
 
 // archiveKey is the key a job seals or opens an archive with.
