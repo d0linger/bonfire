@@ -36,7 +36,7 @@ export async function reach(url, options = {}, saving = false) {
   try {
     return await fetch(url, options);
   } catch (error) {
-    if (!(error instanceof TypeError) || !sendable(url, options)) throw error;
+    if (options.signal?.aborted || !(error instanceof TypeError) || !sendable(url, options)) throw error;
     throw new TypeError(unanswered(saving), { cause: error });
   }
 }

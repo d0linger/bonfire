@@ -32,6 +32,9 @@ test("a request without an answer fails in the page's words and keeps its cause"
 test("a request stopped on purpose, or one the browser cannot send, keeps its own reason", async () => {
   const stopped = new DOMException("Stopped.", "AbortError"), late = new DOMException("Timed out.", "TimeoutError");
   for (const reason of [stopped, late]) await answering(failing(reason), () => assert.rejects(reach(url), (e) => e === reason));
+  // One of the kind a lost connection has is told apart by its signal.
+  const given = new TypeError("Another request took its place");
+  await answering(failing(given), () => assert.rejects(reach(url, { signal: AbortSignal.abort(given) }), (e) => e === given));
   // A character no header takes: the connection is not at fault.
   const refused = new TypeError("Cannot convert argument to a ByteString");
   await answering(failing(refused), () => assert.rejects(reach(url, { headers: { Authorization: "Basic \u20ac" } }), (e) => e === refused));

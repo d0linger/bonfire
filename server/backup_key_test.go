@@ -158,12 +158,14 @@ func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
 		}
 	}
 
-	// Neither the earlier format nor a file cut off before its manifest tells.
+	// Neither the earlier format nor a file cut off in its manifest tells.
 	put(wrong)
 	started(true)
 	keep("20260101", append([]byte("BONFIRE1"), make([]byte, 64)...))
-	keep("20260102", nil)
-	started(true)
+	for _, length := range []int{0, len(backupMagic), 44, 60} {
+		keep("20260102", sealed(right)[:length])
+		started(true)
+	}
 
 	// One of another installation lies among the archives of this one.
 	own := keep("20260103", sealed(right))

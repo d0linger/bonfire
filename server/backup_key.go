@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log"
@@ -80,7 +81,7 @@ func (b *backupWorker) takeKey() error {
 // foreignKey: archives are kept here, and the key opens none of them. The next
 // ones would be sealed with it, and the others deleted as they age. One that
 // opens is enough: an archive of another installation may lie among them. A
-// file of the earlier format, or one that cannot be read, says nothing.
+// file without a manifest to try the key on says nothing.
 func (b *backupWorker) foreignKey(key []byte) bool {
 	files, err := b.listFiles(context.Background(), "local")
 	if err != nil {
@@ -89,10 +90,10 @@ func (b *backupWorker) foreignKey(key []byte) bool {
 	foreign := false
 	for _, f := range files {
 		start, err := b.archiveStart(f.Name)
-		if err != nil || !bytes.HasPrefix(start, []byte(backupMagic)) {
+		if err != nil {
 			continue
 		}
-		// The manifest comes first, and is there once the key has opened it.
+		// The manifest is there once the key has opened it.
 		if m, _ := unsealBackup(bytes.NewReader(start), io.Discard, key); m.Installation != "" {
 			return false
 		}
@@ -101,14 +102,26 @@ func (b *backupWorker) foreignKey(key []byte) bool {
 	return foreign
 }
 
-// archiveStart reads enough of an archive to hold its manifest.
+// archiveStart reads an archive to the end of its first frame, which holds the
+// manifest alone (sealBackup). One of the earlier format has none, nor has one
+// cut off before, such as a copy still being written.
 func (b *backupWorker) archiveStart(name string) ([]byte, error) {
 	file, err := b.openArchive(context.Background(), "local", name)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, 64<<10))
+	start := make([]byte, len(backupMagic)+32+4)
+	if _, err = io.ReadFull(file, start); err != nil {
+		return nil, err
+	}
+	size := binary.BigEndian.Uint32(start[len(start)-4:])
+	if !bytes.HasPrefix(start, []byte(backupMagic)) || size > frameSize+16 {
+		return nil, errors.New("the archive has no manifest of its own")
+	}
+	frame := make([]byte, size)
+	_, err = io.ReadFull(file, frame)
+	return append(start, frame...), err
 }
 
 // haveKey takes the key in place anew each time: a missing one put back, or a
