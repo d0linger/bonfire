@@ -16,6 +16,7 @@ import {
   monthCount, monthlySummary,
   journalMatches,
   offeredPresets,
+  openAdvances,
   openBills,
   renewedSponsors,
   yearFigures,
@@ -771,6 +772,22 @@ test("a missing key and a restore not settled hold for all backup targets", asyn
   assert.deepEqual(backupNotices({ keyMissing: true, restorePending: true }), [key, restore]);
   assert.deepEqual([{ keyMissing: true }, { restorePending: true }].map(backupNotices), [[key], [restore]]);
   assert.deepEqual([null, undefined, {}, { keyMissing: false, restorePending: false }].flatMap(backupNotices), []);
+});
+
+test("an advance stays open until it is repaid, alone or as a share", () => {
+  const row = (Kind, ID, Data) => ({ ID, Kind, Data });
+  const advances = [row("outlay", "a", { Amount: 1000 }), row("outlay", "b", { Amount: 2000 }), row("outlay", "c", { Amount: 3000 })];
+  const alone = row("reimbursement", "r1", { Reference: "a", Amount: 1000 });
+  const shared = row("reimbursement", "r2", { Amount: 2500, Allocations: { b: 500, c: 2000 } });
+  const open = (rows, correcting) => openAdvances(rows, correcting).map((x) => [x.advance.ID, x.open]);
+  assert.deepEqual(open(advances), [["a", 1000], ["b", 2000], ["c", 3000]]);
+  assert.deepEqual(open([...advances, alone, shared]), [["b", 1500], ["c", 1000]]);
+  // Correcting one, its own share is open again; what others repaid stays out.
+  assert.deepEqual(open([...advances, alone, shared], shared), [["b", 2000], ["c", 3000]]);
+  assert.deepEqual(open([...advances, alone, shared], alone), [["a", 1000], ["b", 1500], ["c", 1000]]);
+  // An advance the corrected entry names stays listed, also with nothing open.
+  const twice = row("reimbursement", "r3", { Reference: "a", Amount: 500 });
+  assert.deepEqual(open([advances[0], alone, twice], twice), [["a", 0]]);
 });
 
 test("a time of day is Vienna's wherever the browser is set", () => {

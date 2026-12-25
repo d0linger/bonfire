@@ -57,7 +57,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, typedCents, yearFigures } from "./domain.js";
+import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
@@ -436,12 +436,12 @@ function keepDraft() {
   if (!uncertain && !recordChanged()) return dropDraft();
   storeDraft(recordDraft(form, uncertain));
 }
-// A payment's contact or amount changed by hand, cleared included, is the
-// user's: no receivable chosen afterwards replaces it. Registered first, so
-// the draft keeps that too.
+// A payment's contact or amount changed by hand, or a repayment's amount,
+// cleared included, is the user's: no receivable or advance chosen afterwards
+// replaces it. Registered first, so the draft keeps that too.
 entryDialog.addEventListener("input", (e) => {
   const form = e.target.form, name = e.target.name;
-  if (form?.id !== "record" || kind !== "payment" || edit || !["Contact", "amount"].includes(name)) return;
+  if (form?.id !== "record" || !["payment", "reimbursement"].includes(kind) || edit || !["Contact", "amount"].includes(name)) return;
   form.dataset.claimFilled = JSON.stringify({ ...JSON.parse(form.dataset.claimFilled || "{}"), [name]: null });
 });
 entryDialog.addEventListener("input", keepDraft);
@@ -1283,8 +1283,9 @@ function choices(kinds, name) {
             ["opening", "actual"].includes(kind) ||
             edit?.Data?.[name] === r.ID) &&
           (!r.Data.Retired || edit?.Data?.Contact === r.ID) &&
-          // A payment is recorded against a claim that is still open.
-          (name !== "Reference" || r.Kind !== "sponsorship" || edit?.Data?.Reference === r.ID ||
+          // A payment is recorded against a claim that is still open; a
+          // document belongs to a paid one just as well.
+          (name !== "Reference" || kind !== "payment" || r.Kind !== "sponsorship" || edit?.Data?.Reference === r.ID ||
             r.Data.Amount - paidOn(rows(), r.ID) > 0),
       ))
       .map((r) => [
@@ -3426,20 +3427,18 @@ function formFields(k, countPhase = "") {
     extra += field("field_matter", "External transaction ID");
   if (k === "payment" && !quickLabel) f += refs("Reference", "Receivable", ["sponsorship"]);
   else if (k === "reimbursement") {
-    f += refs("Reference", "Individual personal advance", ["outlay"]);
-    const debts = rows().filter((r) => r.Kind === "outlay");
-    if (debts.length)
-      f +=
-        "<details><summary>Allocate grouped reimbursement</summary>" +
-        debts
-          .map((r) =>
-            amountField(
-              "alloc_" + r.ID,
-              describedText(r) + " · maximum " + eur(r.Data.Amount),
-            ),
-          )
+    const advances = openAdvances(rows(), edit);
+    f += select("Reference", "Individual personal advance", [
+      ["", "—"],
+      ...advances.map(({ advance, open }) => [advance.ID, describedText(advance) + " · open " + eur(open)]),
+    ]);
+    f += advances.length
+      ? "<details" + (edit?.Data.Allocations ? " open" : "") + "><summary>Allocate grouped reimbursement</summary>" +
+        advances
+          .map(({ advance, open }) => amountField("alloc_" + advance.ID, describedText(advance) + " · maximum " + eur(open)))
           .join("") +
-        "</details>";
+        "</details>"
+      : '<p class="hint">Every personal advance recorded here has been repaid.</p>';
   } else if (k === "attachment")
     f +=
       refs(
@@ -9635,6 +9634,18 @@ async function action(fn, waitIfBusy = false) {
     if (next && !entryDialog.open && turn === endedSignIns) action(next);
   }
 }
+// The server refuses a repayment of more than is open without saying which
+// advance it means; the form does.
+function checkRepayment(d) {
+  for (const { advance, open } of openAdvances(rows(), edit)) {
+    const amount = d.Allocations ? d.Allocations[advance.ID] : d.Reference === advance.ID ? d.Amount : 0;
+    if (amount > open)
+      throw Object.assign(
+        Error("The repayment is larger than what is still open of the advance: " + describedText(advance) + " · open " + eur(open)),
+        { field: d.Allocations ? "alloc_" + advance.ID : "Amount" },
+      );
+  }
+}
 async function submit(f) {
   const vals = Object.fromEntries(new FormData(f));
   const id = f.id;
@@ -10533,7 +10544,7 @@ async function submit(f) {
     }
     for (const k of Object.keys(d)) {
       if (k.startsWith("alloc_")) {
-        if (d[k]) (d.Allocations ??= {})[k.slice(5)] = typedCents(d[k]);
+        if (d[k]) (d.Allocations ??= {})[k.slice(6)] = typedCents(d[k]);
         delete d[k];
       }
       if (k.startsWith("field_")) {
@@ -10668,6 +10679,7 @@ async function submit(f) {
       !d.Allocations
     )
       throw Error("Select the associated transaction.");
+    if (kind === "reimbursement") checkRepayment(d);
     // A new claim received in cash is saved together with its payment.
     const settled = [];
     if (kind === "sponsorship") {
@@ -10903,6 +10915,7 @@ function donorContact(d) {
 function fillFromClaim(form) {
   const f = form.elements, list = rows();
   const claim = list.find((r) => r.ID === f.Reference.value && r.Kind === "sponsorship");
+  const advance = openAdvances(list).find((a) => a.advance.ID === f.Reference.value);
   // A field the previously chosen receivable filled takes the new one's
   // value, empty when it has none; one the user typed or cleared (null) stays.
   const filled = JSON.parse(form.dataset.claimFilled || "{}");
@@ -10914,7 +10927,7 @@ function fillFromClaim(form) {
   };
   const contact = claim?.Data.Contact && f.Contact && [...f.Contact.options].some((o) => o.value === claim.Data.Contact) ? claim.Data.Contact : "";
   set(f.Contact, contact);
-  const open = claim ? claim.Data.Amount - paidOn(list, claim.ID) : 0;
+  const open = claim ? claim.Data.Amount - paidOn(list, claim.ID) : advance?.open || 0;
   // Counted notes and coins decide the amount while they are entered.
   if (!f.withPieces?.checked) set(f.amount, open > 0 ? amountInput(open) : "");
   form.dataset.claimFilled = JSON.stringify(now);
@@ -11036,8 +11049,9 @@ function updateChangeSource(form) {
 document.addEventListener("change", (e) => {
   if (e.target.name === "withPieces") updateBookingPieces(e.target.form);
   if (e.target.name && e.target.form?.querySelector('[data-choice-of="' + CSS.escape(e.target.name) + '"]')) updateChoices(e.target.form);
-  // A payment's claim names the sponsor and what is still open on it.
-  if (e.target.name === "Reference" && e.target.form?.id === "record" && kind === "payment" && !edit) {
+  // A payment's claim names the sponsor and what is still open on it, a
+  // repayment's advance what is still open of it.
+  if (e.target.name === "Reference" && e.target.form?.id === "record" && ["payment", "reimbursement"].includes(kind) && !edit) {
     fillFromClaim(e.target.form);
     keepDraft();
   }

@@ -408,6 +408,22 @@ export function openBills(rows) {
     .filter((b) => b.open > 0)
     .sort((a, b) => (a.bill.Data.Fields?.due || a.bill.Data.Date || "").localeCompare(b.bill.Data.Fields?.due || b.bill.Data.Date || ""));
 }
+// Personal advances not yet repaid in full and what is open of each, counted
+// as the server does when it takes a repayment. Correcting one, its own share
+// is open again, and what it names stays listed.
+/** @param {Row[]} rows @param {Row | null} [correcting] */
+export function openAdvances(rows, correcting = null) {
+  const shares = (r) => r.Data.Allocations || (r.Data.Reference ? { [r.Data.Reference]: r.Data.Amount ?? 0 } : {});
+  const repaid = new Map();
+  for (const r of rows)
+    if (r.Kind === "reimbursement" && r.ID !== correcting?.ID)
+      for (const [id, amount] of Object.entries(shares(r))) repaid.set(id, (repaid.get(id) || 0) + amount);
+  const named = correcting ? shares(correcting) : {};
+  return rows
+    .filter((r) => r.Kind === "outlay")
+    .map((advance) => ({ advance, open: (advance.Data.Amount ?? 0) - (repaid.get(advance.ID) || 0) }))
+    .filter((a) => a.open > 0 || Object.hasOwn(named, a.advance.ID));
+}
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
 // The email address an issued original may be sent to: the contact's, only
