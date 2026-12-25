@@ -72,8 +72,8 @@
   display: block;
   min-width: 10em;
 }
-/* As a card on a phone, a person has half of its width. */
-@media (max-width: 600px) {
+/* As a card, a person has half of its width. */
+@container (max-width: 640px) {
   .bk span.bk-name {
     min-width: 0;
   }

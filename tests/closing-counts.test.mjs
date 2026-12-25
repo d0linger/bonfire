@@ -12,8 +12,9 @@ const wallet = (ID, Label, Bar = "") => row("wallet", { Label, Bar }, ID);
 const count = (Wallet, Phase, Amount, Date = day) => row("count", { Wallet, Phase, Amount, Date, Fields: { countScope: Wallet ? "wallet" : "all" } });
 // Names are framed so that the German interface leaves them as written.
 const said = (text) => sourceText({ nodeType: 3, data: text }).replaceAll("\u00a0", " ");
-// Each row as its texts, one to a cell.
-const cells = (html) => [...html.matchAll(/<tr>(.*?)<\/tr>/g)].map(([, tr]) => [...tr.matchAll(/>([^<]+)</g)].map(([, text]) => said(text)));
+// Each row as the text of each of its cells, an empty one too.
+const text = (html) => [...html.matchAll(/(?:^|>)([^<]+)/g)].map(([, part]) => said(part)).join("");
+const cells = (html) => [...html.matchAll(/<tr>(.*?)<\/tr>/g)].map(([, tr]) => [...tr.matchAll(/<t[hd]\b[^>]*>(.*?)<\/t[hd]>/g)].map(([, cell]) => text(cell)));
 
 // By name, "Till 10" comes after "Till 9"; a bar's wallets stand together.
 const tills = [wallet("c", "Till 10", "north"), wallet("a", "Till 2", "north"), wallet("d", "Desk"), wallet("b", "Till 9", "south")];

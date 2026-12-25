@@ -1,8 +1,7 @@
-// The administration's lists on a phone, in German: a word is never cut in
-// two, no page is wider than the screen, and each archive's buttons are there
-// without scrolling sideways. Only the name of an archive and an address, one
-// long word each, may go on in the next line. The job history needs no
-// sideways scrolling at any width.
+// The administration's lists on a phone, a tablet held upright and a computer,
+// in German: a word is never cut in two, and no list needs scrolling sideways,
+// so each archive's buttons are in view. Only the name of an archive and an
+// address, one long word each, may go on in the next line.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
@@ -67,12 +66,22 @@ try {
     return { cut, out, wide: document.documentElement.scrollWidth > innerWidth };
   });
   const fine = { cut: [], out: [], wide: false };
+  // At 768 and 930 pixels the navigation stands beside the list: there it is
+  // narrower than on a window of 700, and just wide enough for a table.
+  const fits = async (list, what) => {
+    for (const width of [360, 390, 700, 768, 930, 1360]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.deepEqual(await faults(), fine, what + " at " + width);
+      assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth), what + " scroll sideways at " + width + " pixels.");
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+  };
 
   await page.goto(origin + "/#Backup");
   const list = page.locator(".bk .list");
   await list.locator("tbody tr").first().waitFor();
   const archive = list.locator("tbody tr").filter({ hasText: archiveName });
-  assert.deepEqual(await faults(), fine, "backup files");
+  await fits(list, "backup files");
   // Each figure of the card says what it is, as the hidden headings do.
   assert.deepEqual(await archive.locator("td[data-label]").evaluateAll((cells) => cells.map((c) => c.dataset.label)), ["Ziel", "Größe"]);
   for (const name of ["Herunterladen", "Wiederherstellung testen"]) {
@@ -80,33 +89,30 @@ try {
     assert.ok(box.height >= 44, name);
   }
 
-  // The jobs were run by someone with a long address that nowhere offers a
-  // break, and by one with a long name.
+  // A backup and a restore test that failed, each run by someone with a long
+  // address that nowhere offers a break, and by one with a long name.
   const names = [login.replaceAll("-", ""), "Kassierin " + "Musterfrau-Beispielhuber ".repeat(5).trim()];
   await page.route("**/api/admin/backup*", async (route) => {
-    const response = await route.fetch(), answer = await response.json();
-    answer.recent = names.map((actor) => ({ ...answer.recent[0], actor }));
+    const response = await route.fetch(), answer = await response.json(), done = answer.recent[0];
+    const failed = { ...done, action: "probe", target: "probe", outcome: "failed", message: "Backup or restore test failed." };
+    answer.recent = names.flatMap((actor) => [{ ...done, actor }, { ...failed, actor }]);
     await route.fulfill({ response, json: answer });
   });
-  for (const width of [360, 900, 1360]) {
-    await page.setViewportSize({ width, height: 844 });
-    await page.reload();
-    await page.locator('[data-backup-tab="jobs"]').click();
-    await page.getByRole("heading", { name: "Auftragsverlauf", exact: true }).waitFor();
-    for (const name of names) await list.getByText(name, { exact: true }).waitFor();
-    assert.deepEqual(await faults(), fine, "job history at " + width);
-    assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth), "The job history scrolls sideways at " + width + " pixels.");
-  }
+  await page.reload();
+  await page.locator('[data-backup-tab="jobs"]').click();
+  await page.getByRole("heading", { name: "Auftragsverlauf", exact: true }).waitFor();
+  for (const name of names) await list.getByText(name, { exact: true }).first().waitFor();
+  await list.getByText("Fehlgeschlagen", { exact: true }).first().waitFor();
+  await fits(list, "jobs");
   await page.unroute("**/api/admin/backup*");
-  await page.setViewportSize({ width: 390, height: 844 });
 
   await page.goto(origin + "/#Benutzer");
   const person = page.locator(".account-console tbody tr").filter({ hasText: login });
   await person.waitFor();
-  assert.deepEqual(await faults(), fine, "user accounts");
+  await fits(page.locator(".account-console .list"), "user accounts");
   assert.deepEqual(await person.locator("td").evaluateAll((cells) => cells.map((c) => c.dataset.label)), ["Rolle", "Anmeldeverfahren", "Zugriff"]);
   assert.deepEqual(errors, []);
-  console.log("PASS on a phone every archive, job and user account shows whole words and its buttons");
+  console.log("PASS on a phone, a tablet and a computer every archive, job and user account shows whole words and its buttons");
 } finally {
   await browser.close();
 }
