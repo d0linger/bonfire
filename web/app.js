@@ -8923,19 +8923,25 @@ async function saveRenewals(f) {
   canWrite();
   if (f.event !== s.event.ID || !renewals) throw Error("The selected workspace has changed.");
   const list = renewedReceivables(f, f.chosen, s.event, events);
-  // Asked again before saving: someone else may have been faster. Of two who
-  // save in the same moment both succeed, and the cashbook shows both.
-  renewals.out = await api("events/renewals?event=" + encodeURIComponent(f.event));
-  await sync();
-  const taken = renewalsNow().find((x) => x.renewed && f.chosen.some((c) => c.ID === x.sponsor.ID));
-  if (taken) {
-    // The page behind the form shows what came in meanwhile.
-    show();
-    throw Error(verbatim(taken.sponsor.ContactLabel || taken.sponsor.Label) + " has a receivable this year by now. Close this form and check the list.");
-  }
+  await stillToRenew(f.chosen);
   await queueBatch(list.map((data, i) => ["sponsorship", data, f.targets[i]]));
   renewals.ticked.clear();
   return list.length;
+}
+// Right before it saves, each form the list opens asks for the list once more
+// and saves only what is still open there: not what was renewed, withdrawn or
+// deleted meanwhile. Nothing is checked after that, so of two who save in the
+// same moment both succeed, and the cashbook shows both.
+async function stillToRenew(chosen) {
+  const event = s.event.ID, out = await api("events/renewals?event=" + encodeURIComponent(event));
+  await sync();
+  if (renewals?.event === event) renewals.out = out;
+  const open = new Set(renewalList(out, rows(), s.event, s.assignments).filter((x) => !x.renewed).map((x) => x.sponsor.ID));
+  const lost = chosen.find((x) => !open.has(x.ID));
+  if (!lost) return;
+  // The page behind the form shows what came in meanwhile.
+  show();
+  throw Error(verbatim(lost.ContactLabel || lost.Label) + " is no longer open in the list of last year's sponsors. Close this form and check the list.");
 }
 let previousStatement = null, previousAsked = 0;
 async function fillPreviousEvent() {
@@ -10593,6 +10599,7 @@ async function submit(f) {
       delete corrected.PostingOrder;
       delete corrected.BalanceOrder;
     }
+    if (!edit && d.Fields?.renews) await stillToRenew([{ ID: d.Fields.renews, Label: d.Label }]);
     await queue(kind, corrected, target, edit?.Revision || 0, settled, kind === "donation" ? donorContact(corrected) : []);
     if (kind === "sponsorship" && !edit) invoiceAfterSave = sponsorshipInvoice(target, settled.length > 0, corrected);
     // Opening balances, counts and the like have their own days.

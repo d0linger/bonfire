@@ -160,11 +160,13 @@ try {
   assert.ok(await dialog.isVisible());
   await dialog.locator("[name=Date]").fill(L + "-02-01");
 
-  // Someone else asks the garage first: nothing is entered twice.
+  // Someone else asks the garage first: nothing is entered twice. Both forms
+  // the list opens save only what is still open in it.
+  const refused = (text) => dialog.getByText(text + " " + tag + " is no longer open in the list of last year's sponsors. Close this form and check the list.", { exact: true }).waitFor();
   const rival = { Kind: "sponsorship", Data: { Date: L + "-01-20", Label: "Tyres and calendar", Amount: 7000, Contact: garage } };
   await post(copied, rival);
   await dialog.getByRole("button", { name: "Create 3 receivables", exact: true }).click();
-  await dialog.getByText("Synthetic Garage " + tag + " has a receivable this year by now. Close this form and check the list.", { exact: true }).waitFor();
+  await refused("Synthetic Garage");
   assert.equal((await claims(later.ledger.ID)).length, 0);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
@@ -188,15 +190,31 @@ try {
   // The document names the event again, as this year has one of that name.
   assert.deepEqual([of("Raffle").Amount, of("Raffle").Fields.event], [4000, name]);
   await settled();
-  // Entered by someone else in this cashbook, one is not entered twice either.
+  // Withdrawn in last year's cashbook meanwhile, a pledge is asked for no
+  // more, and what was chosen with it is not saved without it.
   await panel.getByRole("button", { name: "Select all", exact: true }).click();
   await create.click();
   await dialog.locator("[name=Date]").fill(L + "-02-01");
-  await post(later.ledger.ID, { Kind: "sponsorship", Data: { Date: L + "-01-21", Label: "Leaflet " + tag, Amount: 3000 } });
+  const pledge = (await call("online?event=" + earlier.ledger.ID, {})).entries.find((r) => r.Data.Label === "Sausages");
+  const correct = (Base, Note, state) => post(earlier.ledger.ID, { Kind: "sponsorship", Target: pledge.ID, Base, Data: { ...pledge.Data, Note, Fields: { ...pledge.Data.Fields, pledge: state } } });
+  await correct(pledge.Revision, "Invented withdrawal", "Zurückgezogen");
   await dialog.getByRole("button", { name: "Create 2 receivables", exact: true }).click();
-  await dialog.getByText("Leaflet " + tag + " has a receivable this year by now. Close this form and check the list.", { exact: true }).waitFor();
-  assert.equal((await claims(later.ledger.ID)).length, 3);
+  await refused("Synthetic Butcher");
+  assert.equal((await claims(later.ledger.ID)).length, 2);
   await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await left(earlier.year.Name, 1, 4);
+  await correct(pledge.Revision + 1, "Invented second thought", "Offen");
+  // A row's own form asks as well. It stays open with what was typed.
+  await row("Leaflet").getByRole("button", { name: /^Create receivable/ }).click();
+  await form.locator("[name=Date]").fill(L + "-02-01");
+  await post(later.ledger.ID, { Kind: "sponsorship", Data: { Date: L + "-01-21", Label: "Leaflet " + tag, Amount: 3000 } });
+  await form.locator("button:not([type=button]):not([data-next])").click();
+  await refused("Leaflet");
+  assert.equal((await claims(later.ledger.ID)).length, 3);
+  assert.equal(await form.locator("[name=Date]").inputValue(), L + "-02-01");
+  assert.ok(await form.locator("[name=Date]").isEditable());
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   await left(earlier.year.Name, 1, 5);
 
