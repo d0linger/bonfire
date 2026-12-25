@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -185,7 +186,7 @@ func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
 		}
 		put(right)
 		started(true)
-		b.tellKey()
+		// Seen by a question for the status alone, before the next tick.
 		if !b.haveKey() || !bytes.Equal(b.key, right) {
 			t.Fatalf("turn %d: the right copy is not in use", turn)
 		}
@@ -256,6 +257,23 @@ func TestBackupKeyOfANewInstallation(t *testing.T) {
 		if b := start(); b.keyMissing != step.lost {
 			t.Fatalf("after %s: key missing %v, want %v", step.sql, b.keyMissing, step.lost)
 		}
+	}
+	// An update waits for the key, as the worker backs the database up before
+	// it. One the operator has covered with a backup made outside it does not.
+	if _, err = c.Exec(t.Context(), "CREATE TABLE migrations AS SELECT 66 AS version"); err != nil {
+		t.Fatal(err)
+	}
+	waiting := &backupWorker{db: cfg, service: t.Context(), storageDir: t.TempDir(), keyDir: t.TempDir(), keyMissing: true}
+	if err = waiting.backupBeforeMigration(); !errors.Is(err, errBackupKeyMissing) {
+		t.Fatalf("an update without a key and without a backup: %v", err)
+	}
+	steps, err := migrations.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BONFIRE_EXTERNAL_BACKUP_SCHEMA", strconv.Itoa(len(steps)))
+	if err = waiting.backupBeforeMigration(); err != nil || !waiting.premigrated {
+		t.Fatalf("an update covered from outside waits for the key: %v", err)
 	}
 	// A database that does not answer decides nothing: the start fails and is repeated.
 	gone := cfg.Copy()

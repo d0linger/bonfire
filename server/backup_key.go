@@ -74,7 +74,7 @@ func (b *backupWorker) takeKey() error {
 	if !bytes.Equal(key, b.key) && b.foreignKey(key) {
 		return errForeignBackupKey
 	}
-	b.key, b.keyMissing = key, false
+	b.key, b.keyMissing, b.keyTold = key, false, false
 	return nil
 }
 
@@ -145,11 +145,10 @@ func (b *backupWorker) haveKey() bool {
 // tellKey sends the alert once each time jobs come to wait for a key: soon
 // after such a start, or while the worker runs. Call under mu.
 func (b *backupWorker) tellKey() {
-	held := !b.haveKey()
-	if held && !b.keyTold {
+	if !b.haveKey() && !b.keyTold {
+		b.keyTold = true
 		b.notify(backupKeyAlert())
 	}
-	b.keyTold = held
 }
 
 // archiveKey is the key a job seals or opens an archive with.
