@@ -149,17 +149,18 @@ func searchWords(query string) []searchWord {
 	return out
 }
 
-// holdsNumber tells whether a text holds the number as a whole.
-func holdsNumber(text, number string) bool {
+// in gives where a text in lower case holds the word, a number only as a
+// whole; -1 when it does not.
+func (w searchWord) in(text string) int {
 	digit := func(i int) bool { return i >= 0 && i < len(text) && text[i] >= '0' && text[i] <= '9' }
 	for from := 0; ; {
-		at := strings.Index(text[from:], number)
+		at := strings.Index(text[from:], w.text)
 		if at < 0 {
-			return false
+			return -1
 		}
 		at += from
-		if !digit(at-1) && !digit(at+len(number)) {
-			return true
+		if !w.number || !digit(at-1) && !digit(at+len(w.text)) {
+			return at
 		}
 		from = at + 1
 	}
@@ -202,8 +203,8 @@ next:
 			continue
 		}
 		for i, text := range lower {
-			at := strings.Index(text, word.text)
-			if at < 0 || word.number && !holdsNumber(text, word.text) {
+			at := word.in(text)
+			if at < 0 {
 				continue
 			}
 			if i > 0 && !named[i] {

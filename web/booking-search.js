@@ -48,6 +48,12 @@ function dateRule(word) {
   const rest = "-" + month.padStart(2, "0") + (day && "-" + day.padStart(2, "0"));
   return (date) => date.startsWith(start) && date.slice(4).startsWith(rest);
 }
+/**
+ * A text in lower case as the server has it, one letter at a time: JavaScript
+ * would give "İ" a second dot and a "Σ" ending a word another form.
+ * @param {unknown} text @returns {string}
+ */
+const lower = (text) => String(text ?? "").replace(/İ/g, "i").replace(/Σ/g, "σ").toLowerCase();
 /** Whether a text holds the number as a whole. @param {string} text @param {string} number */
 const holdsNumber = (text, number) => new RegExp("(^|\\D)" + number + "(\\D|$)").test(text);
 
@@ -58,7 +64,7 @@ const holdsNumber = (text, number) => new RegExp("(^|\\D)" + number + "(\\D|$)")
  *   the date nor the amount
  */
 export function bookingSearch(query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = lower(query).split(/\s+/).filter(Boolean);
   // The sign of a copied amount stands for itself: "€ 87,50" is one amount.
   const said = words.filter((word) => word !== "€" && word !== "eur");
   const rules = (said.length ? said : words).map((word, _, all) => {
@@ -69,7 +75,7 @@ export function bookingSearch(query) {
       if (booking.Date && (date?.(booking.Date) || (year && booking.Date.startsWith(word + "-")))) return "";
       if (number && String(booking.Number ?? "") === word) return "";
       const field = texts.find((name) => {
-        const text = String(booking[name] ?? "").toLowerCase();
+        const text = lower(booking[name]);
         return number ? holdsNumber(text, word) : text.includes(word);
       });
       return field === "Label" ? "" : (field ?? null);

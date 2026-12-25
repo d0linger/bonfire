@@ -3,7 +3,7 @@
     "rent": { "Label": "Hall rent March", "Date": "2041-03-12", "Amount": 8750, "Category": "Rental", "Payer": "Huber GmbH", "Receipt": "57" },
     "banner": { "Label": "Banner at the stage", "Date": "2041-03-02", "Amount": 123456, "Contact": "Bäckerei Ödl", "Reference": "RE-1042", "Note": "Paid after the second letter" },
     "drinks": { "Label": "Drinks 3,50 each", "Date": "2040-12-03", "Amount": 50000, "Issuer": "Getränke Huber", "Receipt": "157" },
-    "fee": { "Label": "Account fee 112", "Date": "2042-05-31", "Amount": 1200, "Bar": "North bar" }
+    "fee": { "Label": "Account fee 112", "Date": "2042-05-31", "Amount": 1200, "Payer": "İpek ΟΔΟΣ", "Bar": "North bar" }
   },
   "queries": [
     { "query": "87,50", "finds": { "rent": [] } },
@@ -66,6 +66,9 @@
     { "query": "huber nobody", "finds": {} },
     { "query": "ödl", "finds": { "banner": ["Contact"] } },
     { "query": "ÖDL", "finds": { "banner": ["Contact"] } },
+    { "query": "ipek", "finds": { "fee": ["Payer"] } },
+    { "query": "İPEK", "finds": { "fee": ["Payer"] } },
+    { "query": "οδοσ", "finds": { "fee": ["Payer"] } },
     { "query": "second letter", "finds": { "banner": ["Note"] } },
     { "query": "bäckerei letter", "finds": { "banner": ["Contact", "Note"] } },
     { "query": "north", "finds": { "fee": ["Bar"] } },

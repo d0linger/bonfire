@@ -187,6 +187,11 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
+	// A document names its event by hand: compared as sameWords in
+	// web/domain.js, in any case and with any run of spaces as one.
+	words := func(text string) string {
+		return "lower(btrim(regexp_replace(coalesce(" + text + ",''),'[[:space:]\u00a0]+',' ','g')))"
+	}
 	// An archived contact cannot be chosen again. One merged into another
 	// contact renews as the contact the merges led to, through each merge of
 	// a merge; any other renews by its text alone.
@@ -205,7 +210,7 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 			CASE WHEN NOT w.general_ledger THEN w.name ELSE coalesce(nullif(btrim(e.data->'Fields'->>'event'),''),a.name,'') END,
 			w.general_ledger AND coalesce(btrim(e.data->'Fields'->>'event'),'')<>'',
 			w.earlier AND CASE WHEN $4='' THEN w.general_ledger ELSE w.id::text=$4 OR w.general_ledger
-				AND (coalesce(a.previous,false) OR lower(btrim(coalesce(e.data->'Fields'->>'event','')))=lower(btrim($5))) END,
+				AND (coalesce(a.previous,false) OR `+words("e.data->'Fields'->>'event'")+"="+words("$5::text")+`) END,
 			w.name,w.general_ledger,w.earlier
 		FROM spaces w JOIN entries e ON e.event=w.id AND e.kind='sponsorship'
 		LEFT JOIN assigned a ON a.event=e.event AND a.claim=e.id

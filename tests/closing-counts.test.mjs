@@ -61,6 +61,9 @@ test("the summary adds up, and stays open where an opening count is missing", ()
     ["€ 80,00", "€ 90,00", "-€ 10,00"],
   ]);
   assert.equal(countSummary([wallet("only", "Till"), count("only", "Ende", 100)]), "");
+  // Nor is there one before every wallet is counted on its own.
+  assert.equal(countSummary(two.filter((r) => r.Data.Wallet !== "b")), "");
+  assert.equal(countSummary([...tills, count("", "Ende", 100)]), "");
 });
 
 test("a pending closing count opens its form where counts can be entered", () => {

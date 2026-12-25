@@ -17,11 +17,11 @@ const starts = (bytes, mark) => mark.every((n, i) => bytes[i] === n);
 /** @param {Uint8Array} bytes @param {number} from @param {number} to */
 const ascii = (bytes, from, to) => String.fromCharCode(...bytes.subarray(from, to));
 
-// How far a phone's sensor stands from upright, as its Exif block says it: a
-// number from 1 to 8 in its first directory.
-/** @param {Uint8Array} segment an APP1 segment with its marker */
-function orientationIn(segment) {
-  const tiff = new DataView(segment.buffer, segment.byteOffset + 10, segment.byteLength - 10);
+// How far a phone's sensor stands from upright, as its Exif data say it: a
+// number from 1 to 8 in their first directory.
+/** @param {Uint8Array} exif the data alone, without marker and name */
+function orientationIn(exif) {
+  const tiff = new DataView(exif.buffer, exif.byteOffset, exif.byteLength);
   if (tiff.byteLength < 8) return 1;
   const little = tiff.getUint16(0) === 0x4949, directory = tiff.getUint32(4, little);
   if (directory + 2 > tiff.byteLength) return 1;
@@ -32,13 +32,32 @@ function orientationIn(segment) {
   }
   return 1;
 }
-// An Exif block that says how the picture stands, and nothing else.
+// Exif data that say how the picture stands, and nothing else: none for one
+// that stands upright. In a JPEG they are a segment, in a PNG a chunk with
+// its checksum.
 /** @param {number} orientation */
-const orientationSegment = (orientation) =>
-  new Uint8Array([
-    0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8,
-    0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0,
-  ]);
+const standing = (orientation) =>
+  orientation > 1 && orientation < 9
+    ? [0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]
+    : null;
+/** @param {Uint8Array} exif @returns {Uint8Array[]} */
+function orientationSegment(exif) {
+  const data = standing(orientationIn(exif));
+  return data ? [new Uint8Array([0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, ...data])] : [];
+}
+/** @param {Uint8Array} exif @returns {Uint8Array[]} */
+function orientationChunk(exif) {
+  const data = standing(orientationIn(exif));
+  if (!data) return [];
+  const chunk = new Uint8Array([0, 0, 0, data.length, 101, 88, 73, 102, ...data, 0, 0, 0, 0]);
+  let crc = -1;
+  for (const byte of chunk.subarray(4, -4)) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  new DataView(chunk.buffer).setUint32(chunk.length - 4, ~crc);
+  return [chunk];
+}
 
 /** @param {Uint8Array} b */
 function bareJPEG(b) {
@@ -56,10 +75,8 @@ function bareJPEG(b) {
     const end = at + 2 + b[at + 2] * 256 + b[at + 3];
     if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8) || end < at + 4 || end > b.length) return null;
     const segment = b.subarray(at, end);
-    if (marker === 0xe1 && ascii(segment, 4, 10) === "Exif\0\0") {
-      const orientation = orientationIn(segment);
-      if (orientation > 1 && orientation < 9) parts.push(orientationSegment(orientation));
-    } else if (
+    if (marker === 0xe1 && ascii(segment, 4, 10) === "Exif\0\0") parts.push(...orientationSegment(segment.subarray(10)));
+    else if (
       // Tables and the picture itself; of the additions its colours and format only.
       (marker < 0xe0 || marker > 0xef) && marker !== 0xfe ||
       marker === 0xe0 && ascii(segment, 4, 9) === "JFIF\0" ||
@@ -83,7 +100,7 @@ function bareJPEG(b) {
   return parts;
 }
 
-// The chunks that make up the picture and its colours; texts, times and Exif are left out.
+// The chunks that make up the picture and its colours; texts and times are left out.
 const pictureChunks = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "cICP", "bKGD", "pHYs", "acTL", "fcTL", "fdAT"]);
 /** @param {Uint8Array} b */
 function barePNG(b) {
@@ -92,6 +109,7 @@ function barePNG(b) {
     const type = ascii(b, at + 4, at + 8), end = at + 12 + view.getUint32(at);
     if (end > b.length) return null;
     if (pictureChunks.has(type)) parts.push(b.subarray(at, end));
+    else if (type === "eXIf") parts.push(...orientationChunk(b.subarray(at + 8, end - 4)));
     if (type === "IEND") return parts;
     at = end;
   }

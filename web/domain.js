@@ -176,7 +176,7 @@ export function typedCents(s) {
   const typed = String(s).trim();
   if (typed.length > 200) throw Error(noAmount);
   // The dash of "12,-" belongs to its amount; any other one subtracts.
-  const terms = typed.replace(/[.,][-–—]{1,2}(?!\s*\d)/g, ",00").split(/([+\-−–])/);
+  const terms = typed.replace(/([.,])[-–—]{1,2}(?!\s*\d)/g, (_, mark) => mark + "00").split(/([+\-−–])/);
   let total = 0;
   for (let i = 0; i < terms.length; i += 2) {
     const text = terms[i].trim().replace(/^(?:€|EURO?)\s*|\s*(?:€|EURO?)$/gi, "");

@@ -169,7 +169,7 @@ func TestSponsorRenewals(t *testing.T) {
 			v.Contact, v.Fields = bakery.Target, map[string]string{"claimType": "invoice"}
 			v.Lines = []position{{Description: "Board at the station", QuantityMilli: 1000, UnitCents: 10000}}
 		}),
-		claim("2393-02-02", "Named for the fair", 5000, func(v *data) { v.Fields = map[string]string{"event": " synthetic HARBOUR fair "} }),
+		claim("2393-02-02", "Named for the fair", 5000, func(v *data) { v.Fields = map[string]string{"event": " synthetic  HARBOUR fair "} }),
 		claim("2393-02-03", "Withdrawn", 100, func(v *data) { v.Fields = map[string]string{"pledge": "Zurückgezogen"} }),
 		paid, payment)
 	f.atomic(a.saveEventBookings, "/api/events/bookings", eventBookingChange{Request: uuid(), Ledger: ledger(earlier), Event: harbour,
@@ -214,9 +214,9 @@ func TestSponsorRenewals(t *testing.T) {
 		sponsors, others []string
 	}{
 		{ledger(later), "Sponsor year one", []string{"Banner|Synthetic harbour fair", "Board||here", "Elsewhere|Synthetic other fair",
-			"Named for the fair|synthetic HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Banner again|Synthetic harbour fair"}},
+			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Banner again|Synthetic harbour fair"}},
 		{harbourNow, "Synthetic harbour fair", []string{"Banner|Synthetic harbour fair|here", "Board|", "Elsewhere|Synthetic other fair",
-			"Named for the fair|synthetic HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Board again|General cashbook"}},
+			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Board again|General cashbook"}},
 		// An event without one last year is offered nothing.
 		{fair("Synthetic new fair", later, "2394-08-01"), "", nil, nil},
 	} {
@@ -224,9 +224,13 @@ func TestSponsorRenewals(t *testing.T) {
 			t.Errorf("%s offers %q %q, others %q", c.workspace, from, sponsors, others)
 		}
 	}
-	// An account that only reads is not offered them.
-	f.value("UPDATE users SET role='Read' WHERE name=(SELECT username FROM sessions WHERE token=$1) RETURNING name", hash(f.cookie))
-	if _, err := f.request(t.Context(), a.sponsorRenewals, "/api/events/renewals?event="+harbourNow, nil); err == nil {
-		t.Error("an account that only reads was offered the sponsors")
+	// An account that only reads is not offered them, even for an event it may open.
+	reader := "renewal-reader-" + uuid()[:8]
+	f.value("INSERT INTO users(name,password,role) VALUES($1,'unused','Read') RETURNING name", reader)
+	f.value("INSERT INTO grants_event(username,event) VALUES($1,$2) RETURNING username", reader, harbourNow)
+	f.cookie = secret()
+	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(f.cookie), reader)
+	if _, err := f.request(t.Context(), a.sponsorRenewals, "/api/events/renewals?event="+harbourNow, nil); err == nil || !strings.Contains(err.Error(), "keep the books") {
+		t.Errorf("an account that only reads was offered the sponsors: %v", err)
 	}
 }

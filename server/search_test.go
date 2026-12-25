@@ -59,6 +59,11 @@ func TestSearchExcerpt(t *testing.T) {
 		!strings.HasPrefix(found[0].Text, "… ") || !strings.HasSuffix(found[0].Text, " …") {
 		t.Fatalf("%v, %+v", ok, found)
 	}
+	// A number is shown where it stands, not where a longer one holds it.
+	note = "Rechnung 157. " + strings.Repeat("Öfen und Bänke. ", 20) + "Beleg 57. " + note
+	if found, ok = (searchBooking{Note: note}).find(searchWords("57")); !ok || len(found) != 1 || !strings.Contains(found[0].Text, "Beleg 57.") {
+		t.Fatalf("%v, %+v", ok, found)
+	}
 	for _, at := range []int{0, 5, utf8.RuneCountInString(note) - 1} {
 		if got := utf8.RuneCountInString(excerpt(note, at)); got < 110 || got > 124 {
 			t.Errorf("the excerpt at %d has %d characters", at, got)

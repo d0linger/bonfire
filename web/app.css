@@ -4646,6 +4646,9 @@ nav .nav-search kbd {
 .renewal-amounts small {
   grid-column: 1 / -1;
 }
+.renewal-amounts .amount-note {
+  justify-self: end;
+}
 .renewal-total {
   grid-column: 1 / -1;
   max-width: none;
@@ -4698,6 +4701,9 @@ nav .nav-search kbd {
   }
   .renewal-amounts label {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .renewal-amounts .amount-note {
+    justify-self: start;
   }
 }
 /* Receipt slips for the paper cashbook, above the journal. */

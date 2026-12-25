@@ -2,6 +2,7 @@
 // was taken, is left out of a stored receipt; the picture stays bit for bit.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { crc32 } from "node:zlib";
 import sharp from "sharp";
 import { barePicture } from "../web/photo.js";
 
@@ -70,6 +71,23 @@ test("a PNG keeps its picture and transparency, and loses its texts", async () =
   const out = bare(file);
   assert.equal(out.includes("Invented") || out.includes("after the end") || out.includes("eXIf"), false);
   assert.deepEqual(await sharp(out).ensureAlpha().raw().toBuffer(), await sharp(taken).ensureAlpha().raw().toBuffer());
+});
+
+test("a PNG says how it stands, and nothing else of its Exif data", async () => {
+  for (const orientation of [1, 3, 6, 8]) {
+    const taken = await picture().withExif(place).withMetadata({ orientation }).png().toBuffer();
+    assert.ok(taken.includes("Kitchen table"), "The sample carries no metadata.");
+    const out = bare(taken), at = out.indexOf("eXIf"), after = await sharp(out).metadata();
+    assert.equal(after.orientation ?? 1, orientation);
+    assert.equal(at < 0, orientation === 1);
+    assert.equal(out.includes("Kitchen table") || out.includes("Invented"), false);
+    if (at > 0) {
+      assert.equal(out.readUInt32BE(at - 4), 26);
+      assert.equal(out.readUInt32BE(at + 30), crc32(out.subarray(at, at + 30)), "The chunk's checksum is wrong.");
+    }
+    assert.deepEqual(await pixels(out), await pixels(taken));
+    assert.deepEqual(bare(out), out);
+  }
 });
 
 test("a file that is no whole JPEG or PNG is left to the usual check", () => {

@@ -27,9 +27,10 @@ const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROW
 const errors = [];
 try {
   const context = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+  context.setDefaultTimeout(15000);
+  // Also those of the tabs the addresses are opened in.
+  context.on("weberror", (event) => errors.push(event.page()?.url() + ": " + event.error().message));
   const page = await context.newPage();
-  page.setDefaultTimeout(15000);
-  page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(origin);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());

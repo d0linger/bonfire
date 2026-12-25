@@ -21,7 +21,7 @@ const nameOf = (x) => [x.ContactLabel, x.Label].filter(Boolean).map((t) => verba
 export function renewalPanel(from, list, ticked, folded) {
   const open = list.filter((x) => !x.renewed);
   // In the cashbook some were for an event; under an event they all were.
-  const events = list.some((x) => x.sponsor.Event && x.sponsor.Event !== from);
+  const events = list.some((x) => x.sponsor.Event && sameWords(x.sponsor.Event) !== sameWords(from));
   const row = ({ sponsor: x, renewed }) =>
     '<tr><td class="renewal-tick">' +
     (renewed ? "" : '<label><input type="checkbox" data-renew="' + esc(x.ID) + '"' + (ticked.has(x.ID) ? " checked" : "") + ' aria-label="' + esc(nameOf(x)) + '"></label>') +

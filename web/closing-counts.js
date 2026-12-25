@@ -30,10 +30,11 @@ export function savedCount(rows, wallet) {
 }
 
 // Each wallet's count, what it would have held without takings, and the
-// takings; empty for an event with a single wallet, which has no more to add.
+// takings; empty while one is not counted on its own, and for an event with a
+// single wallet, which has no more to add.
 export function countSummary(rows) {
   const list = inOrder(rows).map((w) => [own(w.Data.Label), cashSettlement(rows, w.ID)]);
-  if (list.length < 2) return "";
+  if (list.length < 2 || list.some(([, a]) => !a.closing)) return "";
   const cell = (label, value, total) =>
     '<td class="num' + (total ? " total-row" : "") + '" data-label="' + label + '">' + (value == null ? '<span class="unknown">Pending</span>' : eur(value)) + "</td>";
   const line = (name, closing, taken, total = false) =>
