@@ -1,6 +1,8 @@
 // An administrator sees on the overview, on a computer and on a phone, when a
 // backup or restore test failed or is overdue, and reaches the backup page
-// from there. An account that is not an administrator never reads the status.
+// from there. So it is with a missing backup key, which holds every backup and
+// restore until its copy is back. An account that is not an administrator never
+// reads the status.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
@@ -8,6 +10,7 @@ import { admin, createUser, onlineClient } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), day = "2854-05-20", call = await onlineClient();
+const noKey = "The backup key is missing or damaged. Backups and restores wait until its copy is back in place.";
 const year =
   (await call("years")).find((y) => y.Starts === day) ||
   (await call("years", { Name: "Backup warning practice", Starts: day, Ends: day }));
@@ -71,12 +74,12 @@ try {
     assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["Local volume · The last run ended with a note.", "Restore test · Overdue for 3 hours."]);
     await context.close();
 
-    // So is a restore the worker has not completed, whatever ran since.
+    // So are a missing key and a restore the worker has not completed, whatever ran since.
     ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
-      body: { local: { enabled: true, outcome: "ok" }, restorePending: true, recent: [{ action: "test", outcome: "failed" }, { action: "promote", outcome: "warning" }] },
+      body: { local: { enabled: true, outcome: "ok" }, keyMissing: true, restorePending: true, recent: [{ action: "test", outcome: "failed" }, { action: "promote", outcome: "warning" }] },
     }));
     await page.locator("#backup-check").waitFor();
-    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), ["A restore is still being completed."]);
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), [noKey, "A restore is still being completed."]);
     await context.close();
 
     // On time, and late by less than the alert's 15 minutes: no warning.
@@ -141,20 +144,23 @@ try {
   await page.getByText("Second outage.").waitFor();
   down = false;
   await page.getByText("Second outage.").waitFor({ state: "detached" });
-  // A restore that is not settled is asked about until its result stands there.
+  // A restore that is not settled is asked about until its result stands there,
+  // and what holds for all destinations stands above the page's tabs.
   let settled = false;
   const restoring = async (route) => {
     const response = await route.fetch(), state = await response.json();
     const restore = { job: "synthetic", action: "promote", target: "local", at: "2854-05-20T10:00:00Z", actor: "leitung" };
-    await route.fulfill({ response, json: { ...state, active: false, restorePending: !settled,
+    await route.fulfill({ response, json: { ...state, active: false, keyMissing: !settled, restorePending: !settled,
       recent: [{ ...restore, ...(settled ? { outcome: "ok", message: "Restore complete. Sign in again." } : { outcome: "warning", message: "The restore could not be confirmed. The restored database may already be in use; the worker checks again." }) }] } });
   };
   await page.route(files, restoring);
   await page.getByRole("button", { name: "Restore tests and history", exact: true }).click();
   await refresh.click();
   await page.getByText("The restore could not be confirmed.").waitFor();
+  assert.deepEqual(await page.locator(".ops-warning").allInnerTexts(), [noKey, "A restore is still being completed."]);
   settled = true;
   await page.getByText("Restore complete. Sign in again.").waitFor();
+  assert.equal(await page.locator(".ops-warning").count(), 0);
   await page.unroute(files, restoring);
   // A reading that fails after a later one answered says nothing any more.
   const held = Promise.withResolvers(), late = async (route) => { await page.unroute(files, late); await held.promise; await route.fulfill({ status: 503, body: "Late outage." }); };
@@ -173,11 +179,12 @@ try {
   await page.route("**/api/admin/backup", async (route) => {
     const response = await route.fetch(), state = await response.json();
     const last = { enabled: false, outcome: "warning", lastAttempt: "2854-05-20T10:00:00Z", lastSuccess: "2854-05-20T10:00:00Z" };
-    await route.fulfill({ response, json: { ...state, s3Configured: false, local: { ...last, outcome: "ok" }, s3: last, probe: last, restorePending: true } });
+    await route.fulfill({ response, json: { ...state, s3Configured: false, local: { ...last, outcome: "ok" }, s3: last, probe: last, keyMissing: true, restorePending: true } });
   });
   await page.goto(origin + "/#Systemstatus");
   await page.locator(".ops-warning").getByText("A backup job ended with a note.").waitFor();
   await page.locator(".ops-warning").getByText("A restore is still being completed.").waitFor();
+  assert.equal(await page.locator(".ops-warning").first().innerText(), noKey);
   // So does the row of its target; S3 without its settings runs no more.
   assert.match(await page.locator(".ops-admin").innerText(), /Local backup\s+Schedule off[^]*S3 backup\s+Schedule off[^]*Restore test\s+Done with a note/);
   await page.unroute("**/api/admin/backup");

@@ -1,4 +1,4 @@
-import { clockTime } from "./domain.js";
+import { backupNotices, clockTime } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
@@ -30,6 +30,7 @@ const button = (act, label, primary = false) =>
   label +
   "</button>";
 const note = (t) => '<p class="muted">' + esc(t) + "</p>";
+const notices = (state) => backupNotices(state).map((text) => '<div class="ops-warning"><strong>' + text + "</strong></div>").join("");
 function badge(text, warn = false) {
   return (
     '<span class="bk-badge' +
@@ -258,7 +259,7 @@ export async function mountBackup(host, { api }) {
       '<div class="page-head"><div><h1>Backup</h1><p>Back up and restore the entire installation.</p></div><div class="bk-actions">' +
       button("restore", "Restore") +
       button("new", "Back up now", true) +
-      '</div></div><div class="tabs">' +
+      "</div></div>" + notices(state) + '<div class="tabs">' +
       tabButton("files", "Backups") +
       tabButton("schedule", "Schedules and destinations") +
       tabButton("jobs", "Restore tests and history") +

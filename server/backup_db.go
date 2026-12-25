@@ -23,8 +23,6 @@ import (
 )
 
 const backupHome = "/var/lib/bonfire-backup"
-const backupKeyDirectory = "/var/lib/bonfire-key"
-const backupKeyPath = backupKeyDirectory + "/backup.key"
 
 func (b *backupWorker) connect(ctx context.Context, name string) (*pgx.Conn, error) {
 	cfg := b.db.Copy()
@@ -211,7 +209,7 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 	}
 	fingerprint := sha256.New()
 	// Sealing ends with the job's time limit, as the dump before it does.
-	if err = sealBackup(contextReader{ctx, input}, io.MultiWriter(out, fingerprint), b.key, m); err == nil {
+	if err = sealBackup(contextReader{ctx, input}, io.MultiWriter(out, fingerprint), b.archiveKey(), m); err == nil {
 		err = out.Sync()
 	}
 	cerr := out.Close()
@@ -283,7 +281,7 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		return "", m, "", err
 	}
 	fingerprint := sha256.New()
-	m, err = unsealBackup(io.TeeReader(src, fingerprint), file, b.key)
+	m, err = unsealBackup(io.TeeReader(src, fingerprint), file, b.archiveKey())
 	cerr := file.Close()
 	if err != nil {
 		return "", m, "", err

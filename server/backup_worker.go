@@ -92,8 +92,12 @@ type backupWorker struct {
 	db        *pgx.ConnConfig
 	// toolTLS is what pg_dump and pg_restore receive besides the target,
 	// decided once at start (runBackupWorker).
-	toolTLS        []string
+	toolTLS []string
+	// key opens and seals the archives; keyMissing holds jobs back that need
+	// it. Both are set at start (loadKey) and before each job (haveKey).
 	key            []byte
+	keyDir         string
+	keyMissing     bool
 	s3             *minio.Client
 	bucket, prefix string
 	uploadSlot     sync.Mutex
@@ -381,7 +385,7 @@ func (b *backupWorker) status(w http.ResponseWriter, r *http.Request) {
 	now := backupNow()
 	// A restore whose journal outlives its job is not settled yet.
 	_, journal := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
-	writeBackupJSON(w, map[string]any{"restorePending": journal == nil && !b.promoting, "active": b.active, "running": b.running, "ready": b.ready.Load(), "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String()})
+	writeBackupJSON(w, map[string]any{"restorePending": journal == nil && !b.promoting, "keyMissing": !b.haveKey(), "active": b.active, "running": b.running, "ready": b.ready.Load(), "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String()})
 }
 
 func (b *backupWorker) audit(actor, action, subject string) error {
@@ -526,6 +530,9 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 		}
 	default:
 		return "", errors.New("Unknown job.")
+	}
+	if q.Action != "test" && !b.haveKey() {
+		return "", errBackupKeyMissing
 	}
 	// An unconfirmed restore is settled before another one starts.
 	if q.Action == "promote" || q.Action == "restore" {
@@ -748,12 +755,18 @@ func (b *backupWorker) auditResult(result backupResult) {
 // alertResult tells the alert address, where the operator set one, of a job
 // that did not end well.
 func (b *backupWorker) alertResult(result backupResult) {
-	if result.Outcome == "ok" || b.alert == nil {
+	if result.Outcome != "ok" {
+		b.notify(backupAlertText(result.Action, result.Target, result.Outcome, backupNow()))
+	}
+}
+
+// notify sends a message to the alert address, where the operator set one.
+// Counted with the jobs, so a shutdown waits for the message; the send is
+// bounded by its client's timeout and not tied to a job's context.
+func (b *backupWorker) notify(title, message string) {
+	if b.alert == nil {
 		return
 	}
-	title, message := backupAlertText(result.Action, result.Target, result.Outcome, backupNow())
-	// Counted with the jobs, so a shutdown waits for the message; the send
-	// is bounded by its client's timeout and not tied to the job's context.
 	alert := b.alert
 	b.jobs.Go(func() {
 		if err := alert.send(title, message); err != nil {
@@ -1256,48 +1269,6 @@ func runBackupWorker() error {
 	// checkSettings has refused a wrong alert setting already.
 	b.alert, _ = backupAlertFrom(os.Getenv)
 	b.beat, _ = backupHeartbeatFrom(os.Getenv)
-	b.key, err = os.ReadFile(backupKeyPath)
-	if os.IsNotExist(err) {
-		data := make([]byte, 32)
-		if _, err = rand.Read(data); err != nil {
-			return err
-		}
-		f, err := os.CreateTemp(backupKeyDirectory, ".key-")
-		if err != nil {
-			return err
-		}
-		tmp := f.Name()
-		if _, err = f.Write(data); err == nil {
-			err = f.Sync()
-		}
-		err = errors.Join(err, f.Close())
-		if err == nil {
-			err = os.Link(tmp, backupKeyPath)
-		}
-		removeErr := os.Remove(tmp)
-		if err != nil && !errors.Is(err, os.ErrExist) {
-			return errors.Join(err, removeErr)
-		}
-		if removeErr != nil {
-			return removeErr
-		}
-		b.key, err = os.ReadFile(backupKeyPath)
-		if err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	directory, err := os.Open(backupKeyDirectory)
-	if err != nil {
-		return err
-	}
-	if err = errors.Join(directory.Sync(), directory.Close()); err != nil {
-		return err
-	}
-	if len(b.key) != 32 {
-		return errors.New("Invalid backup key.")
-	}
 	b.s3, b.bucket, b.prefix, err = newS3()
 	if err != nil {
 		return errors.New("Invalid S3 configuration.")
@@ -1342,6 +1313,17 @@ func runBackupWorker() error {
 	if err != nil {
 		return errors.New("Check the backup journal for an incomplete restore.")
 	}
+	// Before the state is saved, which is what a later start knows this one by.
+	if err = b.loadKey(ctx); err != nil {
+		return err
+	}
+	directory, err := os.Open(b.keyRoot())
+	if err != nil {
+		return err
+	}
+	if err = errors.Join(directory.Sync(), directory.Close()); err != nil {
+		return err
+	}
 	if err = b.persist(); err != nil {
 		return err
 	}
@@ -1382,6 +1364,10 @@ func runBackupWorker() error {
 				stop()
 			}
 		}()
+	}
+	// Sent once nothing can end the start any more without waiting for it.
+	if b.keyMissing {
+		b.notify(backupKeyAlert())
 	}
 	drained := make(chan struct{})
 	go func() {

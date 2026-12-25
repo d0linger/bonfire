@@ -107,6 +107,7 @@ import {
   untracedObservation,
   staysInPeriod,
   standingBalances,
+  backupNotices,
   backupState,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
@@ -8451,7 +8452,7 @@ let backupProblems = [],
   backupReading = false,
   backupTimer = 0;
 function backupFindings(answer) {
-  return Object.entries(backupTargets).flatMap(([target, label]) => {
+  return backupNotices(answer).concat(Object.entries(backupTargets).flatMap(([target, label]) => {
     const state = backupState(answer, target);
     if (state === "failed") return [label + " · The last run failed."];
     if (state === "warning") return [label + " · The last run ended with a note."];
@@ -8466,7 +8467,7 @@ function backupFindings(answer) {
             ? "Overdue for " + hours + " hours."
             : "Overdue for " + Math.floor(hours / 24) + " days."),
     ];
-  }).concat(answer?.restorePending ? ["A restore is still being completed."] : []);
+  }));
 }
 function paintBackup() {
   const box = document.querySelector("#backup-check");
