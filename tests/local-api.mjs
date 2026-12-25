@@ -72,6 +72,18 @@ export async function unusedYears(call, low, high, count = 1) {
   throw Error("No " + count + " unused fiscal years between " + low + " and " + high + ".");
 }
 
+// Waits for something the page under test does. If it never does, the run
+// fails and tidies up, instead of standing still.
+export async function within(promise, what, time = 15000) {
+  let late;
+  const given = new Promise((_, refuse) => (late = setTimeout(refuse, time, Error(what))));
+  try {
+    return await Promise.race([promise, given]);
+  } finally {
+    clearTimeout(late);
+  }
+}
+
 export async function practiceEvent(call, name, day) {
   const year = await call("years", { Name: name, Starts: day, Ends: day });
   return call("events", { Name: name, Year: year.ID, Starts: day, Ends: day });

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, createUser, onlineClient } from "./local-api.mjs";
+import { admin, createUser, onlineClient, within } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), day = "2854-05-20", call = await onlineClient();
@@ -119,7 +119,7 @@ try {
   });
   await page.goto(origin + "/#Backup");
   await page.getByText("Synthetic outage.").waitFor();
-  await Promise.race([recovered.promise, page.waitForTimeout(15000).then(() => Promise.reject(Error("The backup page stopped asking about the job.")))]);
+  await within(recovered.promise, "The backup page stopped asking about the job.");
   await page.getByText("Synthetic outage.").waitFor({ state: "detached" });
   // So it does after a refresh by hand that failed, also without a job. What a
   // failed save says stays until the next step, whatever the reading does.

@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { chromium } from "./english-browser.mjs";
-import { onlineClient, unusedYears } from "./local-api.mjs";
+import { onlineClient, unusedYears, within } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
@@ -138,7 +138,7 @@ try {
       if (held !== start) down = null;
       const known = lasting;
       await button(page, "Try again now").click();
-      await arrived.promise;
+      await within(arrived.promise, "The start never came to " + held + at);
       await page.waitForTimeout(200);
       assert.equal(lasting, known, "The session was asked about before the page was open" + at);
       await button(page, "Go to sign-in").click();
@@ -248,7 +248,7 @@ try {
         return route.continue({ url: "http://127.0.0.1:" + halting.address().port + "/" });
       }, { times: 1 });
       await page.reload();
-      await taken.promise;
+      await within(taken.promise, "The start never asked for the years" + at);
       // Time for what the server does send to arrive.
       await page.waitForTimeout(300);
       await page.clock.runFor(20001);
