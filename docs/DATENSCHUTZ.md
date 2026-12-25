@@ -107,14 +107,14 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 
    Eine wiederhergestellte Dublette ist wieder ein eigener Kontakt und gehört nicht dazu.
 
-4. Im Löschverzeichnis des Vereins außerhalb von BONFIRE jede dieser Kennungen mit Datum und Uhrzeit als „ausstehend“ eintragen, bevor die Löschung läuft.
+4. Im Löschverzeichnis des Vereins außerhalb von BONFIRE die Löschung mit allen diesen Kennungen, Datum und Uhrzeit als „ausstehend“ eintragen, bevor sie läuft.
 5. Löschen, mit der Kennung des Kontakts aus Schritt 3. Nennt eine Buchung der letzten 7 Kalenderjahre ihn oder eine seiner Dubletten, bricht die Löschung ab, nennt die Kennung und ändert nichts:
 
    ```sh
    docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact('<id>')"
    ```
 
-6. Die Einträge im Löschverzeichnis mit Datum und Uhrzeit des Abschlusses als „erledigt“ oder, wenn die Löschung abbrach, als „abgebrochen“ markieren.
+6. Den Eintrag im Löschverzeichnis mit Datum und Uhrzeit des Abschlusses als „erledigt“ oder, wenn die Löschung abbrach, als „abgebrochen“ markieren.
 7. Die Anwendung wieder starten: `docker start bonfire-app`.
 8. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
 
@@ -132,17 +132,17 @@ Der Grund nennt den Kontakt, in den die Dublette zusammengeführt wurde. Ist die
 
 **Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen.
 
-**Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung angehalten lassen und zuerst jede Löschung aus dem Löschverzeichnis wiederholen, die nicht sicher vor der Erstellung der Sicherung abgeschlossen war: jeden „erledigten“ Eintrag, dessen Abschluss am selben Tag wie die Sicherung oder später liegt, und jeden „ausstehenden“ Eintrag. Das Schema einer älteren Sicherung hat die Wiederherstellung dann schon auf den Stand des Programms gebracht. Dabei jede eingetragene Kennung für sich löschen:
+**Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung angehalten lassen und zuerst jede Löschung aus dem Löschverzeichnis wiederholen, die nicht sicher vor der Erstellung der Sicherung abgeschlossen war: jeden „erledigten“ Eintrag, dessen Abschluss am selben Tag wie die Sicherung oder später liegt, und jeden „ausstehenden“ Eintrag. Das Schema einer älteren Sicherung hat die Wiederherstellung dann schon auf den Stand des Programms gebracht. Dabei alle Kennungen eines Eintrags in einem Befehl löschen, durch Kommas getrennt. Wie beim ersten Mal gelingt das für alle oder, wenn eine Buchung der letzten 7 Kalenderjahre einen der Kontakte nennt, für keinen:
 
 ```sh
-docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact('<id>', only_this => true)"
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact(id, only_this => true) FROM unnest('{<id>,<id>}'::text[]) AS id"
 ```
 
 Eine Dublette, die nicht im Löschverzeichnis steht, war bei der Löschung schon wieder ein eigener Kontakt. In der älteren Sicherung hängt sie noch am gelöschten; ohne den Zusatz würde sie mitgelöscht. So bleibt sie archiviert und lässt sich nach dem Start in BONFIRE wiederherstellen.
 
-Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun. Erst danach die Anwendung starten.
+Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den genannten Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun: den Befehl ohne sie wiederholen. Erst danach die Anwendung starten.
 
-Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Jahre den Kontakt nennt:
+Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Jahre einen der Kontakte nennt:
 
-- Ist der Eintrag „ausstehend“, lief die ursprüngliche Löschung nie durch. Den Eintrag als „abgebrochen“ markieren; der Kontakt bleibt, solange die Buchung ihn nennt.
-- Ist der Eintrag „erledigt“, wurde die Buchung erst nach der Sicherung umgebucht oder entfernt, und die Wiederherstellung hat das rückgängig gemacht. Die Anwendung noch im Wartungsfenster starten: Die Wiederherstellung hat alle Sitzungen beendet, und bis zu dessen Ende meldet sich nur der Admin an. Er archiviert den Kontakt sofort, erfasst die Umbuchung oder Entfernung erneut, hält die Anwendung wieder an und wiederholt die Löschung. Erst danach endet das Wartungsfenster. Bei einer Wiederherstellung auf demselben Host nennt zusätzlich die abgelöste Datenbank `bf_rollback_…` diese Löschungen in ihrem Prüfprotokoll (Aktion „Kontakt nach Ablauf der Aufbewahrung gelöscht“, Betreff ist die Kennung). Auf einem neu aufgebauten Host gibt es sie nicht; dort gilt allein das Löschverzeichnis.
+- Ist der Eintrag „ausstehend“, ist nicht belegt, dass die ursprüngliche Löschung durchlief. Ihn als „abgebrochen“ markieren; alle seine Kontakte bleiben, solange die Buchung einen davon nennt.
+- Ist der Eintrag „erledigt“, wurde die Buchung erst nach der Sicherung umgebucht oder entfernt, und die Wiederherstellung hat das rückgängig gemacht. Die Anwendung noch im Wartungsfenster starten: Die Wiederherstellung hat alle Sitzungen beendet, und bis zu dessen Ende meldet sich nur der Admin an. Er archiviert die Kontakte des Eintrags sofort, erfasst die Umbuchung oder Entfernung erneut, hält die Anwendung wieder an und wiederholt die Löschung. Erst danach endet das Wartungsfenster. Bei einer Wiederherstellung auf demselben Host nennt zusätzlich die abgelöste Datenbank `bf_rollback_…` diese Löschungen in ihrem Prüfprotokoll (Aktion „Kontakt nach Ablauf der Aufbewahrung gelöscht“, Betreff ist die Kennung). Auf einem neu aufgebauten Host gibt es sie nicht; dort gilt allein das Löschverzeichnis.

@@ -135,7 +135,7 @@ func TestEraseContactTakesItsDuplicates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	births := map[string]string{"Anna": "1903-01-01", "Annamaria": "1903-02-02", "Ann": "1903-03-03", "Restored": "1903-04-04", "Rearchived": "1903-05-05"}
+	births := map[string]string{"Anna": "1903-01-01", "Annamaria": "1903-02-02", "Ann": "1903-03-03", "Restored": "1903-04-04", "Rearchived": "1903-05-05", "Again": "1903-06-06"}
 	details := func(name string) data {
 		return data{Label: "Synthetic " + name, Address: "Lane of " + name, Fields: map[string]string{"given": name, "family": "Duplicate", "birth": births[name]}}
 	}
@@ -177,6 +177,15 @@ func TestEraseContactTakesItsDuplicates(t *testing.T) {
 		save(state(name, false, "Wiederhergestellt", "Another person"))
 	}
 	save(state("Rearchived", true, "Archiviert", "Zusammengeführt mit another file of ours"))
+	// One merged again after its restore is a duplicate, also when that merge
+	// began first and waited for the restore: the times of the two mislead.
+	add("Again")
+	merge("Again", "Anna")
+	save(state("Again", false, "Wiederhergestellt", "Parted by mistake"))
+	merge("Again", "Anna")
+	if _, err := f.owner.Exec(t.Context(), "UPDATE operations SET recorded_at=recorded_at+interval '1 hour' WHERE target=$1 AND base>0", contacts["Again"]); err != nil {
+		t.Fatal(err)
+	}
 	// Any save ends the link, so an archived duplicate must take none but a restore.
 	if try(state("Ann", true, "Archiviert", "Another address")) == nil {
 		t.Fatal("an archived duplicate took a change")
@@ -184,8 +193,8 @@ func TestEraseContactTakesItsDuplicates(t *testing.T) {
 	links := func() string {
 		return f.value("SELECT string_agg(data->'Fields'->>'given',',' ORDER BY data->'Fields'->>'given') FROM directory WHERE data->'Fields'->>'mergedInto'=$1", contacts["Anna"])
 	}
-	if got := links(); got != "Annamaria" {
-		t.Fatalf("after two restores, linked as duplicates: %s", got)
+	if got := links(); got != "Again,Annamaria" {
+		t.Fatalf("after three restores and a second merge, linked as duplicates: %s", got)
 	}
 	// A restore before schema 67 kept the link: the migration ends it.
 	source, err := migrations.ReadFile("067.sql")
@@ -200,32 +209,32 @@ func TestEraseContactTakesItsDuplicates(t *testing.T) {
 	if _, err = f.owner.Exec(t.Context(), "UPDATE directory SET data=jsonb_set(data,'{Fields,mergedInto}',to_jsonb($1::text)) WHERE id=ANY($2)", contacts["Anna"], []string{contacts["Restored"], contacts["Rearchived"]}); err != nil {
 		t.Fatal(err)
 	}
-	if got := links(); got != "Annamaria,Rearchived,Restored" {
+	if got := links(); got != "Again,Annamaria,Rearchived,Restored" {
 		t.Fatalf("before the migration's step, linked: %s", got)
 	}
 	if _, err = f.owner.Exec(t.Context(), "DO $$"+step+"\n$$"); err != nil {
 		t.Fatal(err)
 	}
-	if got := links(); got != "Annamaria" {
+	if got := links(); got != "Again,Annamaria" {
 		t.Fatalf("after the migration's step, linked: %s", got)
 	}
 	listed := "SELECT string_agg(data->'Fields'->>'given',',' ORDER BY data->'Fields'->>'given') FROM directory WHERE id IN (SELECT contact_with_duplicates($1))"
-	if got := f.value(listed, contacts["Anna"]); got != "Ann,Anna,Annamaria" {
+	if got := f.value(listed, contacts["Anna"]); got != "Again,Ann,Anna,Annamaria" {
 		t.Fatalf("the operator is told of %s", got)
 	}
 	if f.value("SELECT (has_function_privilege('bonfire_runtime','public.erase_contact(text,boolean)','EXECUTE') OR has_function_privilege('bonfire_runtime','public.contact_with_duplicates(text)','EXECUTE'))::text") != "false" {
 		t.Fatal("the application can call what the operator erases with")
 	}
 	others := []string{holders("Restored"), holders("Rearchived")}
-	if got := f.value("SELECT erase_contact($1)::text", contacts["Anna"]); got != "6" {
-		t.Fatalf("erasure changed %s rows, want three current rows and a revision of each", got)
+	if got := f.value("SELECT erase_contact($1)::text", contacts["Anna"]); got != "9" {
+		t.Fatalf("erasure changed %s rows, want four current rows, a revision of each and one more of the contact merged twice", got)
 	}
-	for _, held := range []string{"Ann", births["Anna"], births["Annamaria"], births["Ann"]} {
+	for _, held := range []string{"Ann", births["Anna"], births["Annamaria"], births["Ann"], births["Again"]} {
 		if got := holders(held); got != "0" {
 			t.Errorf("%s rows still hold %q", got, held)
 		}
 	}
-	for _, name := range []string{"Anna", "Annamaria", "Ann"} {
+	for _, name := range []string{"Anna", "Annamaria", "Ann", "Again"} {
 		if f.value("SELECT count(*)::text FROM audit WHERE action='Kontakt nach Ablauf der Aufbewahrung gelöscht' AND subject=$1", contacts[name]) != "1" {
 			t.Errorf("the erasure of %s is not in the audit log", name)
 		}
@@ -256,8 +265,19 @@ func TestEraseContactTakesItsDuplicates(t *testing.T) {
 	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", contacts["Kept"]); err == nil || !strings.Contains(err.Error(), contacts["Held"]) {
 		t.Fatalf("a duplicate named by a booking of the retention period: %v", err)
 	}
+	// Repeated after a restore, all contacts recorded for one erasure go into
+	// one statement: refused for one of them, it changes none either.
+	const repeat = "SELECT erase_contact(id, only_this => true) FROM unnest($1::text[]) AS id"
+	if _, err := f.owner.Exec(t.Context(), repeat, []string{contacts["Kept"], contacts["Held"]}); err == nil || !strings.Contains(err.Error(), contacts["Held"]) {
+		t.Fatalf("a repeated erasure of a contact named by a booking: %v", err)
+	}
 	if now := []string{holders("Kept"), holders("Held")}; !slices.Equal(now, before) {
-		t.Fatalf("the refused erasure changed something: %v, before %v", now, before)
+		t.Fatalf("the refused erasures changed something: %v, before %v", now, before)
+	}
+	add("Both", "Twofold")
+	merge("Twofold", "Both")
+	if _, err := f.owner.Exec(t.Context(), repeat, []string{contacts["Both"], contacts["Twofold"]}); err != nil || holders("Both") != "0" || holders("Twofold") != "0" {
+		t.Fatalf("a repeated erasure left %s and %s: %v", holders("Both"), holders("Twofold"), err)
 	}
 	for _, chain := range call(a.adminIntegrity, "/api/admin/audit/integrity", nil).(map[string]any)["chains"].([]auditChainCheck) {
 		if !chain.OK {

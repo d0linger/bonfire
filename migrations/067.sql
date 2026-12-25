@@ -7,14 +7,17 @@
 
 -- A duplicate restored since is a contact of its own again. Its link to the
 -- contact kept ends with the restore from now on (server/sync.go); here it
--- ends for those restored after their last merge, archived again or not.
+-- ends for those restored after their last merge, archived again or not. Both
+-- write the audit log while they hold the contact, so its numbers say which
+-- came later; the times are only those at which their transactions began.
 DO $$
 BEGIN
     PERFORM set_config('bonfire.actor','service/operator',true);
     UPDATE directory d SET revision=revision+1,data=data #- '{Fields,mergedInto}'
     WHERE d.data->'Fields' ? 'mergedInto' AND EXISTS(SELECT FROM operations o
-        WHERE o.kind='contact' AND o.target=d.id AND o.outcome='Übernommen' AND o.data->'Fields'->>'lifecycle'='Wiederhergestellt'
-          AND o.recorded_at>(SELECT max(a.at) FROM audit a WHERE a.action='Kontakt zusammengeführt' AND a.subject=d.id));
+        JOIN audit r ON r.action='Wiederhergestellt' AND r.subject=o.id::text
+        WHERE o.kind='contact' AND o.target=d.id
+          AND r.id>(SELECT max(a.id) FROM audit a WHERE a.action='Kontakt zusammengeführt' AND a.subject=d.id));
 END
 $$;
 
@@ -31,8 +34,10 @@ $$;
 REVOKE ALL ON FUNCTION contact_with_duplicates(text) FROM PUBLIC;
 
 -- After a restore from an older backup the operator repeats the recorded
--- erasures, each for the one contact recorded (only_this): a duplicate that is
--- not recorded had been restored by then, which that backup does not know.
+-- erasures, each for the contacts recorded and no other (only_this): a
+-- duplicate that is not recorded had been restored by then, which that backup
+-- does not know. All contacts of one erasure go into one statement, so that it
+-- erases all of them or, refused for one, none, as it did the first time.
 DROP FUNCTION erase_contact(text);
 CREATE FUNCTION erase_contact(contact text, only_this boolean DEFAULT false) RETURNS bigint
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
