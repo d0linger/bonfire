@@ -565,8 +565,8 @@ test("of the same text for two events, the event asked for counts as renewed, in
   const { renewalList } = await import("../web/sponsor-renewals.js");
   const names = ["Fair", "Ball"], sponsors = names.map((Event) => ({ ID: Event, Here: true, Contact: "acme", Label: "Banner", Event }));
   const claim = (ID, Data) => ({ ID, Kind: "sponsorship", Data: { Contact: "acme", Label: "Banner", ...Data } });
-  const renewed = (others, entries, scope) =>
-    renewalList({ sponsors, others }, entries, scope).filter((x) => x.renewed).map((x) => x.sponsor.Event + " " + x.renewed.ID);
+  const renewed = (others, entries, scope, assignments) =>
+    renewalList({ sponsors, others }, entries, scope, assignments).filter((x) => x.renewed).map((x) => x.sponsor.Event + " " + x.renewed.ID);
   const books = { General: true, Name: "Books" };
   // Here in the cashbook, here in the event, and in another workspace.
   assert.deepEqual(renewed([], [claim("r", { Fields: { event: " ball" } })], books), ["Ball r"]);
@@ -575,6 +575,13 @@ test("of the same text for two events, the event asked for counts as renewed, in
   // Both asked: each by its own, in any order. One for no event renews one of them.
   assert.deepEqual(renewed([], [claim("b", { Fields: { event: "Ball" } }), claim("f", { Fields: { event: "Fair" } })], books), ["Fair f", "Ball b"]);
   assert.equal(renewed([], [claim("r", {}), claim("b", { Fields: { event: "Ball" } })], books).join(), "Fair r,Ball b");
+  // The fair keeps its own where the ball can take one for another event.
+  for (const order of [["f", "x"], ["x", "f"]])
+    assert.deepEqual(renewed([], order.map((ID) => claim(ID, { Fields: { event: ID === "f" ? "Fair" : "Market" } })), books), ["Fair f", "Ball x"]);
+  // One naming no event was for the event a payment of it is assigned to.
+  const payment = { ID: "p", Kind: "payment", Data: { Reference: "r" } };
+  assert.deepEqual(renewed([], [claim("r", {}), payment], books, { p: { Event: "e", Name: "Ball" } }), ["Ball r"]);
+  assert.deepEqual(renewed([], [claim("r", { Fields: { event: "Fair" } }), payment], books, { p: { Event: "e", Name: "Ball" } }), ["Fair r"]);
   // A receivable left with a duplicate counts for the contact kept, as the
   // server says it for other workspaces; one of an archived contact for none.
   const contact = (ID, Data) => ({ ID, Kind: "contact", Data });

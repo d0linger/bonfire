@@ -8861,8 +8861,9 @@ async function fillRenewals() {
 // The list with its head button, which leads to it while someone is left to
 // ask. Closed by hand, the list stays closed on this device and needs none.
 const renewalsKey = () => "bonfire-renewals:" + s.event.ID;
+const renewalsNow = () => renewalList(renewals.out, rows(), s.event, s.assignments);
 function showRenewals() {
-  const place = article.querySelector("#renewals"), list = renewalList(renewals.out, rows(), s.event);
+  const place = article.querySelector("#renewals"), list = renewalsNow();
   if (!place || !list.length) return;
   let folded = false;
   try {
@@ -8898,7 +8899,7 @@ function showRenewals() {
 // Selected sponsors get their receivables together: one date, each amount to change.
 function openRenewals(trigger) {
   canWrite();
-  const chosen = renewalList(renewals.out, rows(), s.event).filter((x) => !x.renewed && renewals.ticked.has(x.sponsor.ID)).map((x) => x.sponsor);
+  const chosen = renewalsNow().filter((x) => !x.renewed && renewals.ticked.has(x.sponsor.ID)).map((x) => x.sponsor);
   if (!chosen.length) throw Error("Select the sponsors first.");
   openEditor(trigger, "Create receivables",
     '<p class="booking-target">Booking destination <strong>' + esc(workspaceLabel()) + "</strong></p>" +
@@ -8917,8 +8918,12 @@ async function saveRenewals(f) {
   // Asked again before saving: someone else may have been faster.
   renewals.out = await api("events/renewals?event=" + encodeURIComponent(f.event));
   await sync();
-  const taken = renewalList(renewals.out, rows(), s.event).find((x) => x.renewed && f.chosen.some((c) => c.ID === x.sponsor.ID));
-  if (taken) throw Error(verbatim(taken.sponsor.ContactLabel || taken.sponsor.Label) + " has a receivable this year by now. Close this form and check the list.");
+  const taken = renewalsNow().find((x) => x.renewed && f.chosen.some((c) => c.ID === x.sponsor.ID));
+  if (taken) {
+    // The page behind the form shows what came in meanwhile.
+    show();
+    throw Error(verbatim(taken.sponsor.ContactLabel || taken.sponsor.Label) + " has a receivable this year by now. Close this form and check the list.");
+  }
   await queueBatch(list.map((data, i) => ["sponsorship", data, f.targets[i]]));
   renewals.ticked.clear();
   return list.length;

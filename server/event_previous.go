@@ -200,7 +200,7 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 		assigned AS (SELECT p.event,p.data->>'Reference' AS claim,min(x.name) AS name,bool_or(x.id::text=$4) AS previous
 			FROM spaces w JOIN entries p ON p.event=w.id AND p.kind='payment'
 			JOIN event_bookings b ON b.ledger=p.event AND b.entry=p.id JOIN events x ON x.id=b.event
-			WHERE w.earlier AND w.general_ledger GROUP BY 1,2)
+			WHERE w.general_ledger GROUP BY 1,2)
 		SELECT w.id::text||'/'||e.id,
 			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.id WHEN m.id IS NOT NULL THEN m.id END,''),
 			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.data->>'Label' WHEN m.id IS NOT NULL THEN m.data->>'Label' END,''),

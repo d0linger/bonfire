@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The journal in the browser follows the same table (tests/booking-search.test.mjs).
@@ -293,28 +294,29 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	want(f.cookie, "Collection "+mark+" Shown")
 
 	// Many years of bookings are searched within a moment, also right after an
-	// import, before the database has counted them.
-	load, err := f.owner.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	// import, before the database has counted them. They are written without the
+	// change record of each row, which would take most of the test's time, and
+	// go again: the tests that follow compare the whole database step by step.
+	quietly := func(query string, args ...any) {
+		t.Helper()
+		if err := pgx.BeginFunc(t.Context(), f.owner, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(t.Context(), "SET LOCAL session_replication_role=replica"); err != nil {
+				return err
+			}
+			_, err := tx.Exec(t.Context(), query, args...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	defer func() { _ = load.Rollback(context.WithoutCancel(t.Context())) }()
-	// Without the change record of each row, which would take most of the test's time.
-	if _, err = load.Exec(t.Context(), "SET LOCAL session_replication_role=replica"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = load.Exec(t.Context(), `INSERT INTO entries(event,id,revision,device,kind,data)
+	quietly(`INSERT INTO entries(event,id,revision,device,kind,data)
 		SELECT $1,'search-load-'||n,1,NULL,'expense',jsonb_build_object('Label','Load booking '||n,'Date',$2::text,'Amount',100000+n,
 			'Category','Synthetic','Note','A synthetic note for booking '||n,'Fields',jsonb_build_object('issuer','Issuer '||n%97))
-		FROM generate_series(1,5000) n`, other, day); err != nil {
-		t.Fatal(err)
-	}
-	if err = load.Commit(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+		FROM generate_series(1,5000) n`, other, day)
 	began := time.Now()
 	want(f.cookie, "1.049,99 load 12.4. issuer", "booking:Load booking 4999@Other fair")
 	took := time.Since(began)
+	quietly("DELETE FROM entries WHERE event=$1 AND id LIKE 'search-load-%'", other)
 	t.Logf("a search over 5000 more bookings took %v", took)
 	if took > 5*time.Second {
 		t.Fatal("the search compares every booking with every other")

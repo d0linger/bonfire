@@ -31,7 +31,8 @@ await post(earlier.ledger.ID,
   claim("Yearly board", 10000, { Contact: bakery, Fields: { claimType: "invoice" }, Lines: [{ Description: "Board at the station", QuantityMilli: 1000, UnitCents: 10000 }] }),
   claim("Tyres and calendar", 7000, { Contact: garage, Lines: [{ Description: "Tyres", QuantityMilli: 2000, UnitCents: 2500 }, { Description: "Calendar page", QuantityMilli: 1000, UnitCents: 2000 }] }),
   claim("Sausages", 5000, { Contact: butcher }),
-  claim("Raffle prizes " + tag, 4000, { Fields: { event: name } }));
+  claim("Raffle prizes " + tag, 4000, { Fields: { event: name } }),
+  claim("Leaflet " + tag, 3000));
 const copied = await call("manage", { Action: "copy", Target: name, Start: L + "-06-19", End: L + "-06-20", Year: later.year.ID, CopyKinds: ["wallet"] },
   200, { "X-Bonfire-Event": source.ID });
 
@@ -46,7 +47,7 @@ assert.deepEqual(await offered(copied), [name, [
   ["", "Raffle prizes " + tag, 4000, "", name],
   [sponsorName, "Banner at the stage", 25000, "invoice", name],
 ]]);
-assert.deepEqual((await offered(later.ledger.ID))[1].map((s) => s[1]).sort(), ["Raffle prizes " + tag, "Sausages", "Tyres and calendar", "Yearly board"]);
+assert.deepEqual((await offered(later.ledger.ID))[1].map((s) => s[1]).sort(), ["Leaflet " + tag, "Raffle prizes " + tag, "Sausages", "Tyres and calendar", "Yearly board"]);
 const claims = async (workspace) => (await call("online?event=" + workspace, {})).entries.filter((r) => r.Kind === "sponsorship").map((r) => r.Data);
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
@@ -103,8 +104,8 @@ try {
   // The cashbook says how many are left and leads to them. The bakery's
   // banner was for the event, so its yearly board is still open.
   await openPage(page, "Cashbook");
-  await left(earlier.year.Name, 4, 4);
-  await page.getByRole("button", { name: "Last year's sponsors (4)", exact: true }).click();
+  await left(earlier.year.Name, 5, 5);
+  await page.getByRole("button", { name: "Last year's sponsors (5)", exact: true }).click();
   assert.ok(await heading.evaluate((h) => h === document.activeElement && h.getBoundingClientRect().top < innerHeight));
   const report = await new AxeBuilder({ page }).include("#renewals").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), []);
@@ -122,7 +123,7 @@ try {
   assert.equal(await panel.locator("[data-renew]:checked").count(), 0);
   assert.equal(await create.isDisabled(), true);
   await panel.getByRole("button", { name: "Select all", exact: true }).click();
-  await row("Sausages").getByRole("checkbox").uncheck();
+  for (const later of ["Sausages", "Leaflet"]) await row(later).getByRole("checkbox").uncheck();
   assert.equal(await create.innerText(), "Create selected receivables (3)");
   await create.click();
   const amount = (text) => dialog.locator("label", { hasText: text }).locator("[data-amount], input[readonly]");
@@ -149,20 +150,18 @@ try {
   assert.equal((await claims(later.ledger.ID)).length, 0);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  await openPage(page, "Overview");
-  await openPage(page, "Cashbook");
-  // Renewed in the event, the list of the cashbook names the place.
-  await left(earlier.year.Name, 3, 4);
+  // The list says so at once. Renewed in the event, it names the place.
+  await left(earlier.year.Name, 4, 5);
   assert.match(await row("Tyres and calendar").innerText(), new RegExp("Renewed\\s+" + name));
-  await panel.getByRole("button", { name: "Select all", exact: true }).click();
-  await row("Sausages").getByRole("checkbox").uncheck();
+  assert.equal(await create.innerText(), "Create selected receivables (2)");
+  assert.ok(await create.evaluate((b) => b === document.activeElement));
   await create.click();
   await amount("Yearly board").fill("112,50");
   await dialog.locator("[name=Date]").fill(L + "-02-01");
   await dialog.getByRole("button", { name: "Create 2 receivables", exact: true }).click();
   await page.locator("#confirmation").getByText("2 receivables created.", { exact: true }).waitFor();
   await dialog.waitFor({ state: "detached" });
-  await left(earlier.year.Name, 1, 4);
+  await left(earlier.year.Name, 2, 5);
   assert.ok(await heading.evaluate((h) => h === document.activeElement));
   const saved = await claims(later.ledger.ID), of = (label) => saved.find((c) => c.Label.startsWith(label));
   assert.equal(saved.length, 2);
@@ -171,6 +170,17 @@ try {
   // The document names the event again, as this year has one of that name.
   assert.deepEqual([of("Raffle").Amount, of("Raffle").Fields.event], [4000, name]);
   await settled();
+  // Entered by someone else in this cashbook, one is not entered twice either.
+  await panel.getByRole("button", { name: "Select all", exact: true }).click();
+  await create.click();
+  await dialog.locator("[name=Date]").fill(L + "-02-01");
+  await post(later.ledger.ID, { Kind: "sponsorship", Data: { Date: L + "-01-21", Label: "Leaflet " + tag, Amount: 3000 } });
+  await dialog.getByRole("button", { name: "Create 2 receivables", exact: true }).click();
+  await dialog.getByText("Leaflet " + tag + " has a receivable this year by now. Close this form and check the list.", { exact: true }).waitFor();
+  assert.equal((await claims(later.ledger.ID)).length, 3);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await left(earlier.year.Name, 1, 5);
 
   // Closed by hand, the list stays closed on this device, and no button leads to it.
   await panel.locator("summary").click();
@@ -184,7 +194,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => localStorage.setItem("bonfire-language", "de"));
   await page.reload();
-  await panel.getByText("Aus " + earlier.year.Name + ": 1 von 4 noch nicht erneuert.", { exact: true }).waitFor();
+  await panel.getByText("Aus " + earlier.year.Name + ": 1 von 5 noch nicht erneuert.", { exact: true }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the phone.");
   assert.ok(await panel.locator(".list").evaluate((list) => list.scrollWidth <= list.clientWidth), "The list scrolls sideways.");
   const tick = await row("Sausages").locator(".renewal-tick label").boundingBox();

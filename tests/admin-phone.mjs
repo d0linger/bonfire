@@ -25,6 +25,9 @@ for (const end = Date.now() + 60000; ; ) {
   await new Promise((done) => setTimeout(done, 500));
 }
 assert.equal(saved.recent[0].outcome, "ok", saved.recent[0].message);
+// A finished backup says the name of its archive.
+const archiveName = saved.recent[0].message;
+assert.ok(saved.files.some((file) => file.name === archiveName), archiveName);
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -65,7 +68,7 @@ try {
   await page.goto(origin + "/#Backup");
   const list = page.locator(".bk .list");
   await list.locator("tbody tr").first().waitFor();
-  const archive = list.locator("tbody tr").filter({ hasText: saved.recent[0].message });
+  const archive = list.locator("tbody tr").filter({ hasText: archiveName });
   assert.deepEqual(await faults(), fine, "backup files");
   // Each figure of the card says what it is, as the hidden headings do.
   assert.deepEqual(await archive.locator("td[data-label]").evaluateAll((cells) => cells.map((c) => c.dataset.label)), ["Ziel", "Größe"]);

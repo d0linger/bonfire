@@ -69,6 +69,15 @@ test("a JPEG keeps its restart markers, also those after fill bytes", async () =
   }
 });
 
+test("a JPEG keeps the density of its points and loses the small picture beside it", async () => {
+  const plain = bare(await picture().jpeg().toBuffer());
+  // 300 points an inch, beside them a picture of two by two points.
+  const file = (small) =>
+    Buffer.concat([plain.subarray(0, 2), Buffer.from([0xff, 0xe0, 0, 16 + small.length, ...Buffer.from("JFIF\0"), 1, 1, 1, 1, 44, 1, 44, ...(small ? [2, 2] : [0, 0])]), Buffer.from(small), plain.subarray(2)]);
+  assert.equal((await sharp(file("cut away now"), { failOn: "warning" }).metadata()).density, 300);
+  assert.deepEqual(bare(file("cut away now")), file(""));
+});
+
 test("a PNG keeps its picture and transparency, and loses its texts", async () => {
   const taken = await sharp({ create: { width: 40, height: 30, channels: 4, background: { r: 10, g: 200, b: 90, alpha: 0.4 } } })
     .withExif(place)

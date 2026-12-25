@@ -17,10 +17,13 @@ function contactOf(contacts, id) {
 // it. That is judged over both whole years, as a sponsor of the cashbook may
 // have been asked in an event: a receivable renews one sponsor at most. Those
 // of this workspace are its entries, those of the others came with the list.
-export function renewalList(out, entries, scope) {
+// In the cashbook one was for the event it names, or else for the one a
+// payment of it is assigned to.
+export function renewalList(out, entries, scope, assignments = {}) {
   const contacts = new Map(entries.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data]));
+  const paidFor = new Map(entries.filter((r) => r.Kind === "payment" && assignments[r.ID]).map((r) => [r.Data.Reference, assignments[r.ID].Name]));
   const here = entries.filter((r) => r.Kind === "sponsorship" && !r.Data.Retired).map(({ ID, Data }) =>
-    ({ ID, Data: { ...Data, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event : scope.Name } }));
+    ({ ID, Data: { ...Data, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID) : scope.Name } }));
   const renewed = renewedSponsors(out.sponsors, [...here, ...out.others.map((r) => ({ ID: r.ID, Data: r, Space: r }))]);
   return out.sponsors.filter((x) => x.Here).map((sponsor) => ({ sponsor, renewed: renewed.get(sponsor) }));
 }

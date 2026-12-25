@@ -827,17 +827,15 @@ export function renewedSponsors(sponsors, current) {
   };
   const candidates = sponsors.map((sponsor) => current.map((r) => ({ r, near: nearness(sponsor, r) })).sort((a, b) => b.near - a.near));
   const holder = new Map();
-  const assign = (i, least, visited) => {
-    for (const { r, near } of candidates[i]) {
-      if (near < least || visited.has(r.ID)) continue;
+  // One nobody holds first, so an earlier choice is taken back only where it has to be.
+  const assign = (i, least, visited) =>
+    [false, true].some((held) => candidates[i].some(({ r, near }) => {
+      if (near < least || visited.has(r.ID) || holder.has(r.ID) !== held) return false;
       visited.add(r.ID);
-      if (!holder.has(r.ID) || assign(holder.get(r.ID), least, visited)) {
-        holder.set(r.ID, i);
-        return true;
-      }
-    }
-    return false;
-  };
+      if (held && !assign(holder.get(r.ID), least, visited)) return false;
+      holder.set(r.ID, i);
+      return true;
+    }));
   // Sponsors with a contact first, so a receivable of theirs goes to them.
   for (const contact of [true, false])
     for (const least of [2, 1, 0])

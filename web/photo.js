@@ -76,10 +76,12 @@ function bareJPEG(b) {
     if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8) || end < at + 4 || end > b.length) return null;
     const segment = b.subarray(at, end);
     if (marker === 0xe1 && ascii(segment, 4, 10) === "Exif\0\0") parts.push(...orientationSegment(segment.subarray(10)));
+    // How dense its points are, without the small second picture that may follow.
+    else if (marker === 0xe0 && segment.length >= 18 && ascii(segment, 4, 9) === "JFIF\0")
+      parts.push(new Uint8Array([0xff, 0xe0, 0, 16, ...segment.subarray(4, 16), 0, 0]));
     else if (
-      // Tables and the picture itself; of the additions its colours and format only.
+      // Tables and the picture itself; of the additions its colours only.
       (marker < 0xe0 || marker > 0xef) && marker !== 0xfe ||
-      marker === 0xe0 && ascii(segment, 4, 9) === "JFIF\0" ||
       marker === 0xe2 && ascii(segment, 4, 16) === "ICC_PROFILE\0" ||
       marker === 0xee && ascii(segment, 4, 9) === "Adobe"
     )

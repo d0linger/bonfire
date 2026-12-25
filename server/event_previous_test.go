@@ -172,15 +172,26 @@ func TestSponsorRenewals(t *testing.T) {
 		claim("2393-02-02", "Named for the fair", 5000, func(v *data) { v.Fields = map[string]string{"event": " synthetic  HARBOUR fair "} }),
 		claim("2393-02-03", "Withdrawn", 100, func(v *data) { v.Fields = map[string]string{"pledge": "Zurückgezogen"} }),
 		paid, payment)
-	f.atomic(a.saveEventBookings, "/api/events/bookings", eventBookingChange{Request: uuid(), Ledger: ledger(earlier), Event: harbour,
-		Reason: "Synthetic assignment", Entries: []eventBookingTarget{{ID: payment.Target, SourceRevision: 1}}})
+	assign := func(ledger, fair string, booking op) {
+		t.Helper()
+		if _, err := f.request(t.Context(), a.saveEventBookings, "/api/events/bookings", eventBookingChange{Request: uuid(), Ledger: ledger, Event: fair,
+			Reason: "Synthetic assignment", Entries: []eventBookingTarget{{ID: booking.Target, SourceRevision: 1}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assign(ledger(earlier), harbour, payment)
 	f.mustBook(harbour, claim("2393-05-01", "Banner", 2500, func(v *data) { v.Contact = bakery.Target }))
 	f.mustBook(other, claim("2393-05-02", "Elsewhere", 700, nil))
 	harbourNow := fair("Synthetic harbour fair", later, "2394-06-01")
-	f.mustBook(ledger(later), claim("2394-02-01", "Board again", 9000, func(v *data) { v.Contact = bakery.Target }))
+	again := claim("2394-02-01", "Board again", 9000, func(v *data) { v.Contact = bakery.Target })
+	paidAgain := balanceEntry("payment", "2394-06-01", 9000)
+	paidAgain.Data.Reference = again.Target
+	f.mustBook(ledger(later), again, paidAgain)
+	assign(ledger(later), harbourNow, paidAgain)
 	f.mustBook(harbourNow, claim("2394-05-01", "Banner again", 2600, func(v *data) { v.Contact = bakery.Target }))
 
-	// Each receivable as label, event and marks: listed here, event named on the document.
+	// Each receivable of last year as label, event and marks: listed here, event
+	// named on the document. Those of this year as label, workspace and event.
 	offered := func(workspace string) (from string, sponsors, others []string) {
 		t.Helper()
 		v, err := f.request(t.Context(), a.sponsorRenewals, "/api/events/renewals?event="+workspace, nil)
@@ -204,7 +215,7 @@ func TestSponsorRenewals(t *testing.T) {
 			}
 		}
 		for _, r := range out["others"].([]renewal) {
-			others = append(others, r.Label+"|"+r.Space)
+			others = append(others, r.Label+"|"+r.Space+"|"+r.Event)
 		}
 		slices.Sort(sponsors)
 		return from, sponsors, others
@@ -214,9 +225,9 @@ func TestSponsorRenewals(t *testing.T) {
 		sponsors, others []string
 	}{
 		{ledger(later), "Sponsor year one", []string{"Banner|Synthetic harbour fair", "Board||here", "Elsewhere|Synthetic other fair",
-			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Banner again|Synthetic harbour fair"}},
+			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Banner again|Synthetic harbour fair|Synthetic harbour fair"}},
 		{harbourNow, "Synthetic harbour fair", []string{"Banner|Synthetic harbour fair|here", "Board|", "Elsewhere|Synthetic other fair",
-			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Board again|General cashbook"}},
+			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Board again|General cashbook|Synthetic harbour fair"}},
 		// An event without one last year is offered nothing.
 		{fair("Synthetic new fair", later, "2394-08-01"), "", nil, nil},
 	} {
