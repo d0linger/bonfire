@@ -766,11 +766,7 @@ func main() {
 	if err = totp.verifyDatabase(ctx, db, true); err != nil {
 		log.Fatal(err)
 	}
-	// A login transaction may already occupy a normal pool connection. Commit
-	// reservations independently so rejected authentications retain their limits.
-	limitConfig := db.Config()
-	limitConfig.MaxConns = 2
-	loginLimits, err := pgxpool.NewWithConfig(ctx, limitConfig)
+	loginLimits, err := pgxpool.NewWithConfig(ctx, limitPoolConfig(db.Config()))
 	if err != nil {
 		log.Fatal("Could not initialize login rate limits")
 	}

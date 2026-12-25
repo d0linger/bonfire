@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Whether a request that failed changed anything is certain in one case: it
@@ -57,8 +58,8 @@ func (storeTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.Tr
 	case "commit":
 		mayStore(ctx)
 	case "begin", "rollback", "select":
-		// A SELECT stores nothing. The functions called with one outside a
-		// transaction only keep the counters of the sign-in limits.
+		// A SELECT stores nothing here: the functions that do, called outside
+		// a transaction, belong to the sign-in limits (limitTracer).
 	default:
 		if conn.PgConn().TxStatus() == 'I' {
 			mayStore(ctx)
@@ -68,3 +69,23 @@ func (storeTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.Tr
 }
 
 func (storeTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// limitTracer: each call on the pool of the sign-in limits reads as a SELECT,
+// but counts an attempt for good, and the tenth wrong code goes into the audit
+// log.
+type limitTracer struct{ storeTracer }
+
+func (limitTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	mayStore(ctx)
+	return ctx
+}
+
+// limitPoolConfig derives the pool of the sign-in limits from the runtime
+// pool's configuration. A login transaction may already occupy a normal
+// connection: what is counted commits on its own, so a rejected sign-in keeps
+// its limits.
+func limitPoolConfig(runtime *pgxpool.Config) *pgxpool.Config {
+	runtime.MaxConns = 2
+	runtime.ConnConfig.Tracer = limitTracer{}
+	return runtime
+}

@@ -30,6 +30,11 @@ func TestFailureSaysWhetherAnythingChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	limits, err := pgxpool.NewWithConfig(t.Context(), limitPoolConfig(f.app.db.Config()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer limits.Close()
 	if _, err = db.Exec(t.Context(), "CREATE TEMP TABLE probe(id int PRIMARY KEY,parent int REFERENCES probe DEFERRABLE INITIALLY DEFERRED)"); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +91,12 @@ func TestFailureSaysWhetherAnythingChanged(t *testing.T) {
 			_, err := db.Exec(ctx, "WITH x AS(INSERT INTO probe VALUES(1) RETURNING id) SELECT id FROM x")
 			return errors.Join(err, failure)
 		}, false, 1},
+		"counted a wrong code": {"POST", func(ctx context.Context) error {
+			if _, err := limits.Exec(ctx, "SELECT record_otp_failure($1,'leitung')", []byte(uuid())); err != nil {
+				t.Error(err)
+			}
+			return failure
+		}, false, 0},
 		"sent the worker a job": {"POST", func(ctx context.Context) error {
 			mayStore(ctx)
 			return failure
