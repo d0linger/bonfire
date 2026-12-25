@@ -18,7 +18,7 @@ import { writtenAmount } from "./domain.js";
 export const searchExample = "Drinks 87,50 · 12.3. · >500";
 
 /**
- * A booking as the search reads it: its texts resolved to what its details show.
+ * A booking as the search reads it, its texts resolved to what its details show, or a contact with its name and address.
  * @typedef {{Label?: string, Date?: string, Amount?: number | null, Category?: string, Payer?: string, Issuer?: string,
  *   Contact?: string, Bar?: string, Reference?: string, Receipt?: string, Note?: string, Number?: number, Address?: string}} SearchedBooking
  */

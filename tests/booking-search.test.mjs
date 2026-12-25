@@ -21,10 +21,9 @@ test("a booking is found by each word of its own description", () => {
     assert.deepEqual(bookingSearch(Label)({ Label }), [], Label);
 });
 
-test("the journal also finds its own numbers and a contact's address", () => {
+test("the journal also finds its own numbers", () => {
   assert.deepEqual(bookingSearch("57")({ Label: "Synthetic", Number: 57 }), []);
   assert.equal(bookingSearch("5")({ Label: "Synthetic", Number: 57 }), null);
-  assert.deepEqual(bookingSearch("lane 4")({ Label: "Synthetic", Address: "Sample Lane 4" }), ["Address"]);
   // Nothing typed finds everything.
   assert.deepEqual(bookingSearch("  ")({}), []);
 });

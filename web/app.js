@@ -4025,14 +4025,14 @@ function walletSettlementSummary(entries) {
 }
 // The search of a list, by the rules of the search across workspaces: each
 // entry with the texts its details show, a booking also with its journal
-// number, a contact with its address.
+// number, a contact with its address and without its date, which shows nowhere.
 function listSearch(query) {
   const byID = new Map(rows().map((r) => [r.ID, r])), numbers = isBookingList() ? journalNumberOf() : new Map(), find = bookingSearch(query);
   const text = (id) => byID.get(id)?.Data.Label;
   return (r) => {
     const v = r.Data, imported = isImportedBooking(r), linked = byID.get(v.Reference);
     return find({
-      Label: v.Label, Date: v.Date, Amount: v.Amount, Number: numbers.get(r.ID), Category: v.Category, Address: v.Address,
+      Label: v.Label, Date: r.Kind === "contact" ? "" : v.Date, Amount: v.Amount, Number: numbers.get(r.ID), Category: v.Category, Address: v.Address,
       Payer: v.Fields?.payer, Issuer: v.Fields?.issuer, Receipt: v.Fields?.receipt,
       // A payment names no contact: it is that of the receivable it pays.
       Contact: text(v.Contact || (linked?.Kind === "sponsorship" ? linked.Data.Contact : "")), Bar: text(v.Bar),
@@ -12489,6 +12489,7 @@ const foundIn = {
   Reference: (text) => "Reference: " + text,
   Receipt: (text) => "Receipt number: " + text,
   Note: (text) => "Note: " + text,
+  Address: (text) => "Address: " + text,
 };
 function openGlobalSearch(trigger) {
   searchHits = [];

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -10,9 +12,9 @@ import (
 )
 
 // Search across every workspace an account may open: bookings by the words,
-// amounts and dates of search_words.go, contacts by name or address, and
-// issued originals by number. It finds only what those workspaces show the
-// account:
+// amounts and dates of search_words.go, contacts by the same words in their
+// name and address, and issued originals by number. It finds only what those
+// workspaces show the account:
 //   - Admin and Write accounts search every workspace, Read accounts the ones
 //     granted to them, by the rule of the events list.
 //   - A booking is found by the texts its details show: a linked entry by its
@@ -43,7 +45,7 @@ type searchHit struct {
 	General   bool
 	Year      string
 	YearName  string
-	Found     []searchFound // where a booking's words were found that its line does not show
+	Found     []searchFound // where words were found that the hit's line does not show
 }
 
 // The bookings of the journal, as web/app.js lists them online, with
@@ -77,12 +79,18 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	hits, more, err := searchBookings(ctx, tx, role, user, text, digits)
+	words := searchWords(text)
+	hits, more, err := searchBookings(ctx, tx, role, user, text, words, digits)
 	if err != nil {
 		return nil, err
 	}
-	// A number alone finds the original of that number and no contact; with
-	// words, a contact's name and address have to hold each of them.
+	// A number alone finds the original of that number and no contact.
+	contacts := map[string][]searchFound{}
+	if !digits {
+		if contacts, err = searchContacts(ctx, tx, words); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := tx.Query(ctx, searchOpen+`
 		(SELECT 'original',j.id,coalesce(j.data->>'Label',''),coalesce(j.data->>'Date',''),
 			(j.data->>'Number')::bigint,o.id::text,o.name,o.general_ledger,o.year,o.year_name
@@ -110,11 +118,9 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 			WHERE EXISTS(SELECT 1 FROM devices d WHERE d.id=c.device AND d.event=o.id)
 			OR EXISTS(SELECT 1 FROM entries j WHERE j.event=o.id AND j.data->>'Contact'=c.id AND j.kind<>'donor-link')
 			ORDER BY o.general_ledger DESC,o.starts DESC,o.id LIMIT 1) v ON true
-		WHERE NOT $4 AND NOT EXISTS (SELECT FROM unnest($6::text[]) word
-			WHERE strpos(replace(lower(concat_ws(' ',c.data->>'Label',c.data->>'Address')),'ς','σ'),replace(lower(word),'ς','σ'))=0)
-		AND ($1 IN ('Admin','Write') OR v.id IS NOT NULL)
+		WHERE c.id=ANY($6) AND ($1 IN ('Admin','Write') OR v.id IS NOT NULL)
 		ORDER BY c.data->>'Label',c.id LIMIT $5)`,
-		pgx.QueryExecModeExec, role, user, text, digits, searchLimit+1, strings.Fields(text))
+		pgx.QueryExecModeExec, role, user, text, digits, searchLimit+1, slices.Collect(maps.Keys(contacts)))
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +132,7 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 			more = true
 			return nil
 		}
+		h.Found = contacts[h.ID]
 		hits = append(hits, h)
 		return nil
 	}); err != nil {
@@ -144,11 +151,29 @@ const searchOpen = `WITH open AS (
 	FROM events e LEFT JOIN fiscal_years y ON y.id=e.fiscal_year
 	WHERE $1 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$2))`
 
-// searchBookings gives the newest bookings a query finds. A number alone puts
-// the booking whose reference or receipt it is before those that hold it
-// otherwise.
-func searchBookings(ctx context.Context, tx pgx.Tx, role, user, text string, digits bool) (hits []searchHit, more bool, err error) {
-	words := searchWords(text)
+// searchContacts gives the contacts that hold every word, each with where a
+// word was found that its name does not hold.
+func searchContacts(ctx context.Context, tx pgx.Tx, words []searchWord) (map[string][]searchFound, error) {
+	rows, err := tx.Query(ctx, "SELECT id,coalesce(data->>'Label',''),coalesce(data->>'Address','') FROM directory")
+	if err != nil {
+		return nil, err
+	}
+	contacts := map[string][]searchFound{}
+	var id string
+	var contact searchBooking
+	_, err = pgx.ForEachRow(rows, []any{&id, &contact.Label, &contact.Address}, func() error {
+		if found, ok := contact.find(words); ok {
+			contacts[id] = found
+		}
+		return nil
+	})
+	return contacts, err
+}
+
+// searchBookings gives the newest bookings that hold every word. A number
+// alone puts the booking whose reference or receipt it is before those that
+// hold it otherwise.
+func searchBookings(ctx context.Context, tx pgx.Tx, role, user, text string, words []searchWord, digits bool) (hits []searchHit, more bool, err error) {
 	// An imported booking keeps the key of its source and a remark of the
 	// import, which its details do not show as its own. A payment names no
 	// contact: it is that of the receivable it pays.
@@ -182,7 +207,7 @@ func searchBookings(ctx context.Context, tx pgx.Tx, role, user, text string, dig
 		if !ok {
 			continue
 		}
-		h.Label, h.Date, h.Amount, h.Found = b.Label, b.Date, &b.Amount, found
+		h.Label, h.Date, h.Amount, h.Found = b.Label, b.Date, b.Amount, found
 		if digits && b.Reference != text && b.Receipt != text {
 			// Below the exact ones, which may still follow.
 			if len(rest) <= searchLimit {

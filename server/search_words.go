@@ -29,11 +29,11 @@ type searchWord struct {
 }
 
 // searchBooking is a booking as the search reads it, its texts resolved to
-// what its details show.
+// what its details show, or a contact with its name and address.
 type searchBooking struct {
-	Label, Date                                                     string
-	Amount                                                          int64
-	Category, Payer, Issuer, Contact, Bar, Reference, Receipt, Note string
+	Label, Date                                                              string
+	Amount                                                                   *int64
+	Category, Payer, Issuer, Contact, Bar, Reference, Receipt, Note, Address string
 }
 
 // searchFound names a field a word was found in, with its text.
@@ -193,7 +193,7 @@ func excerpt(text string, at int) string {
 // date nor its amount.
 func (b searchBooking) find(words []searchWord) ([]searchFound, bool) {
 	texts := []searchFound{{"Label", b.Label}, {"Category", b.Category}, {"Payer", b.Payer}, {"Issuer", b.Issuer},
-		{"Contact", b.Contact}, {"Bar", b.Bar}, {"Reference", b.Reference}, {"Receipt", b.Receipt}, {"Note", b.Note}}
+		{"Contact", b.Contact}, {"Bar", b.Bar}, {"Reference", b.Reference}, {"Receipt", b.Receipt}, {"Note", b.Note}, {"Address", b.Address}}
 	lower := make([]string, len(texts))
 	for i, t := range texts {
 		lower[i] = lowered(t.Text)
@@ -202,7 +202,7 @@ func (b searchBooking) find(words []searchWord) ([]searchFound, bool) {
 	named := make([]bool, len(texts))
 next:
 	for _, word := range words {
-		if word.amount != nil && word.amount(b.Amount) || word.date != nil && word.date(b.Date) ||
+		if word.amount != nil && b.Amount != nil && word.amount(*b.Amount) || word.date != nil && word.date(b.Date) ||
 			word.year && strings.HasPrefix(b.Date, word.text+"-") {
 			continue
 		}

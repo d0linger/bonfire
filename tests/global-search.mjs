@@ -25,6 +25,11 @@ const income = (Label, Date, Data = {}) => ({
 });
 await call("online?event=" + ledger.ID, { Ops: [income(mark + " rent", springDay)] });
 await call("online?event=" + fair.ID, { Ops: [income(mark + " tickets", autumnDay, { Fields: { payer } })] });
+// Without digits, which a search for a house number would find.
+const person = "Cressida" + randomUUID().slice(0, 8).replace(/\d/g, (n) => "ghijklmnop"[n]);
+await call("online?event=" + ledger.ID, {
+  Ops: [{ ID: randomUUID(), Kind: "contact", Target: randomUUID(), Base: 0, Data: { Label: person, Date: springDay, Address: "Glow Lane 17" } }],
+});
 
 // A Read account granted the fair finds the fair's booking and nothing else.
 const reader = "search-reader-" + randomUUID().slice(0, 8), readerPassword = randomUUID();
@@ -205,6 +210,31 @@ try {
   assert.match(await page.locator("#entry-dialog").innerText(), new RegExp(elsewhere + " stall"));
   await page.keyboard.press("Escape");
   await noDialog(page);
+
+  // A contact is found by its name and address, which the hit names, and its
+  // list follows the same rules: a house number counts as a whole, and the
+  // date a contact was entered, which shows nowhere, finds nothing.
+  await page.keyboard.press("Control+K");
+  await dialog.waitFor();
+  for (const query of [person + " lane 1", person + " 2871"]) {
+    await dialog.getByRole("searchbox").fill(query);
+    await dialog.getByText("Nothing found.", { exact: true }).waitFor();
+    await dialog.getByRole("searchbox").fill(person + " lane 17");
+    await dialog.getByText("1 hit", { exact: true }).waitFor();
+  }
+  assert.equal(await dialog.locator(".hit-found").innerText(), "Address: Glow Lane 17");
+  await dialog.locator(".search-hit").click();
+  await page.waitForFunction((want) => decodeURIComponent(location.hash) === want, "#Kontakte/" + spring.ID + "/" + ledger.ID);
+  await noDialog(page);
+  const people = async (query, count) => {
+    await page.locator("#filter [name=filter]").fill(query);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(([name, want]) => [...document.querySelectorAll("article tbody tr")].filter((row) => row.textContent.includes(name)).length === want, [person, count]);
+  };
+  for (const query of [person + " lane 1", person + " 2871"]) {
+    await people(query, 0);
+    await people(person + " lane 17", 1);
+  }
   await desk.close();
 
   // On a phone, More holds the search; a hit in the other year opens that
@@ -238,7 +268,7 @@ try {
   assert.equal(await deutsch.locator(".search-hit .hit-found").innerText(), "Zahler: " + payer);
   await german.close();
   assert.deepEqual(errors, []);
-  console.log("PASS search across workspaces and years on a computer and a phone, by words, amount and date with the field a hit was found in, Read access limits, keyboard shortcuts N, / and ? and their switch, Ctrl+K, the general cashbook named in German");
+  console.log("PASS search across workspaces and years on a computer and a phone, by words, amount and date with the field a hit was found in, contacts by name and address, Read access limits, keyboard shortcuts N, / and ? and their switch, Ctrl+K, the general cashbook named in German");
 } finally {
   await browser.close();
 }
