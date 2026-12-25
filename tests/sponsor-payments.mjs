@@ -81,15 +81,20 @@ try {
 
   // A new sponsorship received in cash: one save records the claim and its
   // payment, into the purse chosen, and the pledge counts as given.
-  await page.goto(origin + "/#Sponsoring/" + year.ID + "/" + fair.ID);
-  await page.getByRole("button", { name: "Add entry" }).first().click();
+  await page.goto(origin + "/#Zahlungen/" + year.ID + "/" + fair.ID);
+  await page.getByRole("button", { name: "Record event transaction" }).first().click();
   const record = page.locator("dialog[open] #record");
   await record.waitFor();
   // The dialog opens on the kind saved last, the payment above.
   const kind = page.locator("dialog[open] select[name=type]");
   if ((await kind.inputValue()) !== "sponsorship") await kind.selectOption("sponsorship");
   await record.locator("[name=field_settlement]").waitFor();
-  // Invoice lines are numbered anew once one is removed, and keep what they hold.
+  // Invoice lines are numbered anew once one is removed, and keep what they
+  // hold. A sum typed before is not said of the amount they add up to.
+  const note = record.locator(".amount-note");
+  await record.locator("[name=amount]").fill("60+40");
+  await record.locator("[name=amount]").press("Tab");
+  await note.getByText("60+40 = € 100,00").waitFor();
   await record.locator("details.line-items > summary").click();
   const lines = record.locator(".line-editor"), add = lines.getByRole("button", { name: "Add line", exact: true });
   for (const [i, price] of ["1,00", "2,00", "3,00"].entries()) {
@@ -97,7 +102,13 @@ try {
     await lines.getByLabel("Description, line " + (i + 1), { exact: true }).fill('Part "' + (i + 1) + '" ');
     await lines.getByLabel("Unit price, line " + (i + 1), { exact: true }).fill(price);
   }
+  await note.waitFor({ state: "detached" });
+  // Nor is one said of it that was typed after them, once a line is removed.
+  await record.locator("[name=amount]").fill("1+1");
+  await record.locator("[name=amount]").press("Tab");
+  await note.getByText("1+1 = € 2,00").waitFor();
   await lines.getByRole("button", { name: "Remove line 1", exact: true }).click();
+  assert.equal(await note.count(), 0);
   assert.deepEqual(await lines.locator("[data-line-remove]").evaluateAll((all) => all.map((b) => b.title)), ["Remove line 1", "Remove line 2"]);
   assert.ok(await lines.getByLabel("Quantity, line 1", { exact: true }).evaluate((input) => input === document.activeElement));
   assert.equal(await lines.getByLabel("Description, line 1", { exact: true }).inputValue(), 'Part "2" ');
@@ -160,7 +171,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#documents [name=method]")?.value === "transfer");
 
   // An existing claim is not turned into cash here: its cash is a payment of its own.
-  await page.goto(origin + "/#Sponsoring/" + year.ID + "/" + fair.ID);
+  await page.goto(origin + "/#Zahlungen/" + year.ID + "/" + fair.ID);
   await page.locator("tr", { hasText: "Open banner" }).first().getByRole("button", { name: "Edit", exact: true }).click();
   const editor = page.locator("dialog[open] #record");
   await editor.waitFor();

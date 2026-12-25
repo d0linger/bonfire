@@ -5,6 +5,8 @@ import { createServer } from "node:https";
 import { request } from "node:http";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { admin, auditFixture } from "./local-api.mjs";
 
 const url = new URL(process.env.BONFIRE_URL);
@@ -95,7 +97,31 @@ try {
     assert.equal(await page.locator("#login").count(),0);
     await context.close();
   }
-  console.log("PASS accessibility, response policies and session persistence in "+engine);
+  // Each engine opens a receipt photo the way the program asks it to: one
+  // taken with the phone turned is reduced upright, a small one stays as it
+  // is, and a damaged one is refused.
+  const context = await browser.newContext({ignoreHTTPSErrors:true, serviceWorkers:"block"});
+  const page = await context.newPage();
+  const program = await readFile(new URL("../web/photo.js", import.meta.url), "utf8");
+  await page.route("**/photo-check.js", route => route.fulfill({contentType:"text/javascript", body:program}));
+  await page.goto(origin);
+  const photo = (width, height) => sharp(randomBytes(width*height*3), {raw:{width,height,channels:3}}).withMetadata({orientation:6}).jpeg({quality:95}).toBuffer();
+  const large = await photo(1600,1200), small = await photo(400,300);
+  assert.ok(large.length > 700_000 && small.length < 700_000, large.length+" "+small.length);
+  const damaged = Buffer.concat([small.subarray(0,small.indexOf(Buffer.from([0xff,0xdb]))),Buffer.alloc(2000)]);
+  const became = await page.evaluate(async photos => {
+    const {fitPhoto} = await import("/photo-check.js"), out = [];
+    for (const text of photos) {
+      const {file,change} = await fitPhoto(new File([Uint8Array.from(atob(text), c => c.charCodeAt(0))], "photo.jpg", {type:"image/jpeg"}));
+      const shown = change === "unreadable" ? null : await createImageBitmap(file, {imageOrientation:"from-image"});
+      out.push([change, shown && shown.width+" x "+shown.height]);
+      shown?.close();
+    }
+    return out;
+  }, [large,small,damaged].map(bytes => bytes.toString("base64")));
+  assert.deepEqual(became, [["reduced","1200 x 1600"],["","300 x 400"],["unreadable",null]], engine+" and receipt photos");
+  await context.close();
+  console.log("PASS accessibility, response policies, session persistence and receipt photos in "+engine);
 } finally {
   try { await browser?.close(); } finally { proxy.close(); }
 }

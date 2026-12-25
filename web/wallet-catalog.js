@@ -1,4 +1,5 @@
-import { byName, cents, denom, eur, totalPieces } from "./domain.js";
+import { amountInput, byName, denom, eur, totalPieces, typedCents } from "./domain.js";
+import { amountBox } from "./amount-field.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
@@ -36,8 +37,8 @@ export function walletPicker(wallets) {
 
 export function floatFields(wallet) {
   const pieces = wallet?.Pieces || {};
-  return '<label>Suggested opening float in EUR<input name="float" inputmode="decimal" value="' +
-    (wallet?.FloatCents == null ? "" : (wallet.FloatCents / 100).toFixed(2).replace(".", ",")) + '"></label>' +
+  return "<label>Suggested opening float in EUR" +
+    amountBox('name="float" value="' + (wallet?.FloatCents == null ? "" : amountInput(wallet.FloatCents)) + '"') + "</label>" +
     '<details class="catalog-pieces"' + (Object.keys(pieces).length ? " open" : "") +
     '><summary>Suggest denominations</summary><div class="pieces">' +
     floatDenominations.map((coin) => '<label>' + eur(coin) + '<input name="coin' + coin +
@@ -53,7 +54,7 @@ export function suggestedFloat(form) {
   }
   if (Object.keys(pieces).length) return { FloatCents: totalPieces(pieces), Pieces: pieces };
   const amount = form.elements.float.value.trim();
-  return { FloatCents: amount ? cents(amount) : null, Pieces: null };
+  return { FloatCents: amount ? typedCents(amount) : null, Pieces: null };
 }
 
 export function openingFloatHint(fields) {
@@ -79,7 +80,7 @@ export function updateFloatInput(form) {
   if (counted) {
     if (!input.readOnly) input.dataset.manual = input.value;
     const { FloatCents } = suggestedFloat(form);
-    input.value = (FloatCents / 100).toFixed(2).replace(".", ",");
+    input.value = amountInput(FloatCents);
   } else if (input.readOnly) {
     input.value = input.dataset.manual || "";
   }

@@ -239,22 +239,22 @@ export async function mountUsers(host, { api }) {
       "beforeend",
       '<section><div class="account-section"><h2>User accounts</h2>' +
         button("refresh", "Refresh") +
-        '</div><div class="list"><table><thead><tr>' +
+        '</div><div class="list card-list"><table><thead><tr>' +
         "<th>Person</th><th>Role</th><th>Authentication</th><th>Access</th></tr></thead><tbody>" +
         data.users
           .map(
             (u) =>
-              '<tr><td><button type="button" class="account-person" aria-haspopup="dialog" data-account-id="' +
+              '<tr><th scope="row"><button type="button" class="account-person" aria-haspopup="dialog" data-account-id="' +
               esc(u.ID) +
               '"><strong>' +
               own(person(u)) +
               "</strong>" +
               (u.Label ? "<small>" + own(u.Login) + "</small>" : "") +
-              "</button></td><td>" +
+              '</button></th><td data-label="Role">' +
               state(u.Role, false) +
-              "</td><td>" +
+              '</td><td data-label="Authentication">' +
               (u.MFA ? "TOTP enabled" : "Password") +
-              "</td><td>" +
+              '</td><td data-label="Access">' +
               state(u.Active ? "Active" : "Disabled", u.Active) +
               "</td></tr>",
           )

@@ -35,6 +35,13 @@ test("every interface text has a German wording or is listed as internal", async
   assert.deepEqual(internal.filter((key) => Object.hasOwn(german, key)), []);
 });
 
+test("every German wording is found by the text it stands for", () => {
+  // Statements joined by "·" are looked up one by one, so a wording of the
+  // whole would never show.
+  assert.deepEqual(Object.keys(german).filter((source) => source.includes("·")), []);
+  assert.deepEqual(Object.keys(german).filter((source) => !source.includes("{}") && translate(source) !== german[source]), []);
+});
+
 test("German wordings keep every inserted value and are never empty", () => {
   for (const [source, target] of Object.entries(german)) {
     assert.equal(values(target), values(source), source);
@@ -75,6 +82,10 @@ test("texts are translated as phrases, templates and joined statements", () => {
   // A search hit names its year as written and the general cashbook in the language.
   assert.equal(translate(verbatim("2026") + " · General cashbook"), "2026 · Allgemeines Kassenbuch");
   assert.equal(translate(verbatim("2026") + " · " + verbatim("General cashbook")), "2026 · General cashbook");
+});
+
+test("an amount within a translated line keeps its euro sign and figure together", () => {
+  assert.equal(translate("Saved: " + verbatim("Till") + " · Closing\n   count: €\u00a05,00"), "Gespeichert: Till · Endzählung: €\u00a05,00");
 });
 
 test("the user's own words and plain figures stay as written", () => {
@@ -262,9 +273,14 @@ test("the text read back from the page drops name frames unless they are asked f
 });
 
 test("the German page is read back to the English it was built from", async () => {
-  const { markupSource } = await import("../web/i18n.js");
-  assert.equal(markupSource("\n  Zum Inhalt springen\n"), "\n  Skip to content\n");
-  assert.equal(markupSource("BONFIRE · Feuerwehrfinanzen"), "BONFIRE · Fire Brigade Finance");
-  assert.equal(markupSource("Übersicht"), "Overview");
-  assert.equal(markupSource("BONFIRE"), null);
+  const { markupSource, sourceWordings } = await import("../web/i18n.js");
+  // One lookup serves every text: it is built from the whole dictionary.
+  const sources = sourceWordings(), read = (text) => markupSource(text, sources);
+  assert.equal(read("\n  Zum Inhalt springen\n"), "\n  Skip to content\n");
+  assert.equal(read("BONFIRE · Feuerwehrfinanzen"), "BONFIRE · Fire Brigade Finance");
+  assert.equal(read("Übersicht"), "Overview");
+  assert.equal(read("BONFIRE"), null);
+  assert.equal(read("\n    \n"), null);
+  // A German wording two English ones share cannot say which it came from.
+  assert.equal(markupSource("Speichern", sourceWordings({ Save: "Speichern", Store: "Speichern" })), null);
 });

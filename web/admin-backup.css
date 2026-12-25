@@ -62,6 +62,33 @@
   background: var(--warnbg);
   color: var(--warn);
 }
+/* The name of an archive and a person's address are one long word each: they
+   alone may break anywhere. Where there is room, the figures and buttons
+   beside them stay on one line. */
+.bk .bk-name {
+  overflow-wrap: anywhere;
+}
+.bk :is(b, span).bk-name {
+  display: block;
+  min-width: 10em;
+}
+/* As a card, a person has half of its width. */
+@container (max-width: 720px) {
+  .bk span.bk-name {
+    min-width: 0;
+  }
+}
+@media (min-width: 1100px) {
+  .bk .card-list td {
+    white-space: nowrap;
+  }
+  .bk .card-list .bk-actions {
+    flex-wrap: nowrap;
+  }
+  .bk :is(.bk-name, .bk-message) {
+    white-space: normal;
+  }
+}
 .bk dl {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -116,9 +143,6 @@
   .bk .bk-stats > div {
     border: 0;
     padding: 0.4rem 0;
-  }
-  .bk td {
-    overflow-wrap: anywhere;
   }
   .bk .bk-heading {
     align-items: flex-start;

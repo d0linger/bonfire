@@ -358,6 +358,49 @@ label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):firs
   align-items: center;
   gap: 8px;
 }
+/* An amount field: its key for a plus, on touch screens only, and the line
+   below it with the result of a sum or a question. */
+.amount-box {
+  position: relative;
+  display: grid;
+}
+.amount-plus {
+  display: none;
+}
+.amount-plus::before {
+  content: "+";
+}
+.amount-note {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+:is(label, .form) .amount-note.wrong,
+.amount-note.wrong {
+  color: var(--red);
+}
+@media (pointer: coarse) {
+  .amount-box input {
+    padding-right: 52px;
+  }
+  .amount-plus {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    border-color: transparent;
+    color: var(--ink);
+    font-size: var(--text-lg);
+  }
+  .amount-box input:is([readonly], [disabled]) + .amount-plus {
+    display: none;
+  }
+}
 input:user-invalid,
 select:user-invalid,
 textarea:user-invalid {
@@ -1664,6 +1707,16 @@ tbody tr:last-child > * {
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: 600;
+}
+/* A pending closing count opens its form; it stands where the amount will. */
+:where(.wallet-table, .note) .text-button {
+  min-height: 0;
+  padding: 0;
+  font: inherit;
+}
+.text-button > .unknown {
+  border: 0;
+  color: inherit;
 }
 .settle-line {
   max-width: none;
@@ -3972,6 +4025,7 @@ details.trend-table {
   }
   :is(.wallet-table, .recon) td[data-label]::before {
     content: attr(data-label);
+    display: block;
     color: var(--muted);
     font-size: var(--text-sm);
     font-weight: 400;
@@ -3985,6 +4039,48 @@ details.trend-table {
   }
   .wallet-table tr:has(.group-row) th[scope="row"] {
     font-size: var(--text-sm);
+  }
+}
+/* The administration's lists become labelled blocks where the page has no
+   room for their columns: on a phone, and beside the navigation on a tablet
+   held upright. What takes the whole width comes below the short ones. */
+@container (max-width: 720px) {
+  .card-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .card-list tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: dense;
+    gap: 6px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .card-list tr:last-child {
+    border-bottom: 0;
+  }
+  .card-list tr > * {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .card-list :is(th[scope="row"], .card-wide, .card-actions) {
+    grid-column: 1 / -1;
+  }
+  .card-list th[scope="row"] {
+    font-size: var(--text-base);
+    font-weight: 600;
+  }
+  .card-list td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-sm);
+    font-weight: 400;
   }
 }
 /* The narrowest phones: the bar keeps its room for the trail and the controls. */
@@ -4085,16 +4181,19 @@ details.trend-table {
     box-sizing: border-box;
   }
   /* The other toggles, a checkbox's row, an event's name, the link to a
-     closing check and the audit log's entries are as tall as a finger. */
+     closing check, a backup's download and the audit log's entries are as
+     tall as a finger. */
   :is(main, dialog) summary {
     min-height: 44px;
     align-content: center;
   }
   label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):first-child)),
   .event-name,
+  .bk .bk-actions > a,
   #closing-checks li .actions > a {
     min-height: 44px;
   }
+  .bk .bk-actions > a,
   #closing-checks li .actions > a {
     display: inline-flex;
     align-items: center;
@@ -4294,6 +4393,9 @@ dialog.entry-modal.wide-dialog {
   gap: 0.5rem;
   margin-bottom: 0.4rem;
 }
+.budget-line .amount-note {
+  grid-column: 2;
+}
 .budget-head {
   margin-bottom: 0.2rem;
   color: var(--muted);
@@ -4476,7 +4578,7 @@ nav .nav-search kbd {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.search-hit :is(.hit-meta, .hit-place) {
+.search-hit :is(.hit-meta, .hit-found, .hit-place) {
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: 400;
@@ -4535,6 +4637,108 @@ nav .nav-search kbd {
   .bank-matches select {
     width: 100%;
     min-width: 0;
+  }
+}
+/* Last year's sponsors under the entries, and the amounts of the ones chosen. */
+.renewals h2 {
+  scroll-margin-top: 80px;
+}
+.renewals details {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.renewals :is(td, th) {
+  vertical-align: middle;
+}
+.renewals .renewal-tick {
+  width: 1px;
+  padding-inline: 0;
+}
+.renewal-amounts {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.renewal-amounts legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+.renewal-amounts label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10rem;
+  align-items: center;
+  gap: 4px 16px;
+}
+.renewal-amounts label > :is(span, small) {
+  overflow-wrap: anywhere;
+}
+.renewal-amounts small {
+  grid-column: 1 / -1;
+}
+.renewal-amounts .amount-note {
+  justify-self: end;
+}
+.renewal-total {
+  grid-column: 1 / -1;
+  max-width: none;
+  margin: 0;
+  text-align: end;
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .renewal-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .renewal-list tr {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    gap: 3px 8px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .renewal-list td {
+    grid-column: 2 / -1;
+    width: auto;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+  .renewals .renewal-tick {
+    grid-area: 1 / 1 / span 4;
+    width: auto;
+    /* The box stands beside the name, in a target as tall as a finger. */
+    margin-top: -10px;
+  }
+  .renewal-list .renewal-name {
+    grid-area: 1 / 2;
+    font-weight: 600;
+  }
+  .renewal-list .renewal-amount {
+    grid-area: 1 / 3;
+    font-weight: 600;
+  }
+  .renewal-list :is(.renewal-text, .renewal-event) {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .renewal-list .renewal-action {
+    margin-top: 6px;
+  }
+  .renewal-amounts label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .renewal-amounts .amount-note {
+    justify-self: start;
   }
 }
 /* Receipt slips for the paper cashbook, above the journal. */

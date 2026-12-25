@@ -1,4 +1,5 @@
-import { bookingDate, byName, cents, denom, eur, totalPieces } from "./domain.js";
+import { amountInput, bookingDate, byName, denom, eur, totalPieces, typedCents } from "./domain.js";
+import { amountBox } from "./amount-field.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { denominationFields } from "./wallet-catalog.js";
@@ -26,7 +27,7 @@ export function bulkWalletFields(event, entries, select, field) {
     field("Date", "Date", "date", true, batchDate(event, "opening")) +
     select("Source", "Change source", sources) +
     select("AmountMode", "Enter amount", [["amount", "Enter total amount"], ["pieces", "Count coins and notes"]]) +
-    '<label>Amount per wallet in EUR<input name="amount" inputmode="decimal" placeholder="0.00" required></label></div>' +
+    "<label>Amount per wallet in EUR" + amountBox('name="amount" placeholder="0,00" required') + "</label></div>" +
     denominationFields() +
     '<div class="bulk-preview" aria-live="polite">' +
     '<dl><div><dt>Per wallet</dt><dd id="bulk-per-wallet"></dd></div>' +
@@ -42,7 +43,7 @@ export function bulkWalletFields(event, entries, select, field) {
 
 function readAmount(form) {
   if (form.elements.AmountMode.value === "amount")
-    return { Amount: cents(form.elements.amount.value) };
+    return { Amount: typedCents(form.elements.amount.value) };
   const Pieces = {};
   for (const coin of denom) {
     const input = form.elements["coin" + coin];
@@ -178,7 +179,7 @@ export function bindWalletBatch(form, event, entries, user) {
     if (pending.Pieces) {
       for (const [coin, count] of Object.entries(pending.Pieces)) e["coin" + coin].value = count;
     } else {
-      e.amount.value = (pending.Amount / 100).toFixed(2).replace(".", ",");
+      e.amount.value = amountInput(pending.Amount);
     }
     for (const wallet of form.querySelectorAll('[name="wallet"]')) wallet.checked = pending.Wallets.includes(wallet.value);
   }
