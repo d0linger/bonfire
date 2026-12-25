@@ -132,6 +132,8 @@ type renewal struct {
 	// otherwise a payment of it is assigned to the event.
 	Event string
 	Named bool
+	// Renews: the receivable of last year it was created from.
+	Renews string `json:",omitempty"`
 	// Here: it stands in the list of the workspace asking.
 	Here bool
 	// Space: the workspace that holds it, General when that is a cashbook.
@@ -210,7 +212,7 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 			CASE WHEN jsonb_typeof(e.data->'Lines')='array' THEN e.data->'Lines' END,
 			coalesce((c.data->>'Retired')::boolean,false) AND m.id IS NULL,
 			CASE WHEN NOT w.general_ledger THEN w.name ELSE coalesce(nullif(btrim(e.data->'Fields'->>'event'),''),a.name,'') END,
-			w.general_ledger AND coalesce(btrim(e.data->'Fields'->>'event'),'')<>'',
+			w.general_ledger AND coalesce(btrim(e.data->'Fields'->>'event'),'')<>'',coalesce(e.data->'Fields'->>'renews',''),
 			w.earlier AND CASE WHEN $4='' THEN w.general_ledger ELSE w.id::text=$4 OR w.general_ledger
 				AND (coalesce(a.previous,false) OR `+words("e.data->'Fields'->>'event'")+"="+words("$5::text")+`) END,
 			w.name,w.general_ledger,w.earlier
@@ -230,7 +232,7 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (v renewal, err error) {
 		err = row.Scan(&v.ID, &v.Contact, &v.ContactLabel, &v.Label, &v.ClaimType, &v.Amount, &v.Lines, &v.Archived,
-			&v.Event, &v.Named, &v.Here, &v.Space, &v.General, &v.earlier)
+			&v.Event, &v.Named, &v.Renews, &v.Here, &v.Space, &v.General, &v.earlier)
 		return v, err
 	})
 	if err != nil {

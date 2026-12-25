@@ -806,20 +806,30 @@ export function bookingDate(scope, kind, phase, day = today()) {
   return "";
 }
 // renewedSponsors pairs last year's sponsors with this year's receivables,
-// each receivable renewing at most one. A sponsor renews with a receivable of
-// its contact and the same text, or, as the only one of its contact last
-// year, with any receivable of that contact. One without a contact renews by
-// its text; one whose contact was archived without a merge, only with a
-// receivable without a contact. The same text for the same event is paired
-// first, then the same text, then the contact alone; an earlier choice is
-// changed when that lets one more sponsor count as renewed. The result names
-// the receivable that renewed each sponsor.
+// each receivable renewing at most one. A receivable created from last year's
+// names it and renews that one alone, also with a contact chosen for it where
+// last year's has none or an archived one. Given to another contact, it is
+// matched like one entered by hand: a sponsor renews with a receivable of its
+// contact and the same text, or, as the only one of its contact last year,
+// with any receivable of that contact. One without a contact renews by its
+// text; one whose contact was archived without a merge, only with a receivable
+// without a contact. The same text for the same event is paired first, then
+// the same text, then the contact alone; an earlier choice is changed when
+// that lets one more sponsor count as renewed. The result names the receivable
+// that renewed each sponsor.
 export function renewedSponsors(sponsors, current) {
   const perContact = new Map();
   for (const x of sponsors) perContact.set(x.Contact, (perContact.get(x.Contact) || 0) + 1);
-  const receivables = current.map((r) => ({ r, label: sameWords(r.Data.Label), event: sameWords(r.Data.Event) }));
+  const byID = new Map(sponsors.map((x) => [x.ID, x])), pairs = new Map();
+  const receivables = current.filter((r) => {
+    const x = r.Data.Renews && byID.get(r.Data.Renews);
+    if (!x || (x.Contact && x.Contact !== r.Data.Contact)) return true;
+    if (!pairs.has(x)) pairs.set(x, r);
+    return false;
+  }).map((r) => ({ r, label: sameWords(r.Data.Label), event: sameWords(r.Data.Event) }));
   // The receivables that may renew a sponsor, the nearest first.
   const candidates = sponsors.map((sponsor) => {
+    if (pairs.has(sponsor)) return [];
     const label = sameWords(sponsor.Label), event = sameWords(sponsor.Event), alone = sponsor.Contact && perContact.get(sponsor.Contact) === 1;
     return receivables
       .filter((x) => (sponsor.Contact ? x.r.Data.Contact === sponsor.Contact : !sponsor.Archived || !x.r.Data.Contact) && (alone || x.label === label))
@@ -842,5 +852,6 @@ export function renewedSponsors(sponsors, current) {
       for (const [i, x] of sponsors.entries())
         // A sponsor once renewed stays so, whichever receivable it is left with.
         if (!!x.Contact === contact && !renewed.has(i) && assign(i, least, new Set())) renewed.add(i);
-  return new Map(current.filter((r) => holder.has(r.ID)).map((r) => [sponsors[holder.get(r.ID)], r]));
+  for (const { r } of receivables) if (holder.has(r.ID)) pairs.set(sponsors[holder.get(r.ID)], r);
+  return pairs;
 }

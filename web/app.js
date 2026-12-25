@@ -3249,6 +3249,8 @@ function formFields(k, countPhase = "") {
       "field_distinct",
       "Distinguishing detail for contacts with the same name (optional)",
     );
+  // Which receivable of last year it was created from, for the list of sponsors.
+  if (k === "sponsorship") f += '<input name="field_renews" hidden>';
   if (k === "sponsorship" && quickLabel) {
     // What decides the claim stays in view: type, payment and due date. The
     // line items open on request, the rest waits under More details.
@@ -10568,6 +10570,7 @@ async function submit(f) {
     if (kind === "sponsorship") {
       const wallet = d.payWallet || "";
       delete d.payWallet;
+      if (!d.Fields?.renews) delete d.Fields?.renews;
       const settlement = d.Fields?.settlement || "";
       if (edit && settlement === "cash" && edit.Data.Fields?.settlement !== "cash")
         throw Error("Record the cash of an existing sponsorship with Record payment.");

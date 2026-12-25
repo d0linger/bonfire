@@ -15,8 +15,9 @@ function contactOf(contacts, id) {
 
 // The sponsors listed here, each with the receivable of this year that renewed
 // it. That is judged over both whole years, as a sponsor of the cashbook may
-// have been asked in an event: a receivable renews one sponsor at most. Those
-// of this workspace are its entries, those of the others came with the list.
+// have been asked in an event: a receivable renews one sponsor at most, the
+// one it was created from. Those of this workspace are its entries, those of
+// the others came with the list.
 // In the cashbook one was for the event it names, or else for the one a
 // payment of it is assigned to, of several the one with the first ID, as the
 // server takes it for the others.
@@ -28,7 +29,7 @@ export function renewalList(out, entries, scope, assignments = {}) {
     if (event && !(paidFor.get(Data.Reference)?.Event < event.Event)) paidFor.set(Data.Reference, event);
   }
   const here = entries.filter((r) => r.Kind === "sponsorship" && !r.Data.Retired).map(({ ID, Data }) =>
-    ({ ID, Data: { ...Data, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID)?.Name : scope.Name } }));
+    ({ ID, Data: { ...Data, Renews: Data.Fields?.renews, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID)?.Name : scope.Name } }));
   const renewed = renewedSponsors(out.sponsors, [...here, ...out.others.map((r) => ({ ID: r.ID, Data: r, Space: r }))]);
   return out.sponsors.filter((x) => x.Here).map((sponsor) => ({ sponsor, renewed: renewed.get(sponsor) }));
 }
@@ -97,15 +98,15 @@ export function showRenewalTotal(form, count) {
   form.querySelector(".renewal-total").textContent = "Total " + total;
 }
 
-// A new receivable as last year's was: sponsor, text, amount, type and line
-// items. In the cashbook its document names the same event again, when this
-// year has one of that name.
+// A new receivable as last year's was, which it names: sponsor, text, amount,
+// type and line items. In the cashbook its document names the same event
+// again, when this year has one of that name.
 export function renewedReceivable(x, scope, events) {
   const event = scope.General && x.Named && events.find((e) => !e.General && sameWords(e.Name) === sameWords(x.Event));
   return {
     Label: x.Label, Amount: x.Amount, Contact: x.Contact,
     ...(x.Lines?.length ? { Lines: x.Lines } : {}),
-    Fields: { claimType: x.ClaimType || "sponsor", ...(event ? { event: event.Name } : {}) },
+    Fields: { renews: x.ID, claimType: x.ClaimType || "sponsor", ...(event ? { event: event.Name } : {}) },
   };
 }
 

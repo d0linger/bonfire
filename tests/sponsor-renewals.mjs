@@ -2,7 +2,8 @@
 // an event's payments and costs, and among the entries of the general cashbook.
 // A receivable starts from each with its sponsor, text, amount, type and line
 // items, one at a time or several together. One renewed says so, wherever its
-// receivable was entered. Every name and amount here is invented.
+// receivable was entered, and of two alike the one chosen. Every name and
+// amount here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
@@ -26,7 +27,7 @@ await post(earlier.ledger.ID, ...[[bakery, sponsorName], [garage, "Synthetic Gar
 const name = "Renewal fete " + tag;
 const source = await call("events", { Year: earlier.year.ID, Name: name, Starts: E + "-06-20", Ends: E + "-06-21" });
 const claim = (Label, Amount, Data = {}) => ({ Kind: "sponsorship", Data: { Date: E + "-05-02", Label, Amount, ...Data } });
-await post(source.ID, claim("Banner at the stage", 25000, { Contact: bakery, Fields: { claimType: "invoice" } }), claim("Programme advert " + tag, 12000));
+await post(source.ID, ...[20000, 25000].map((amount) => claim("Banner at the stage", amount, { Contact: bakery, Fields: { claimType: "invoice" } })), claim("Programme advert " + tag, 12000));
 await post(earlier.ledger.ID,
   claim("Yearly board", 10000, { Contact: bakery, Fields: { claimType: "invoice" }, Lines: [{ Description: "Board at the station", QuantityMilli: 1000, UnitCents: 10000 }] }),
   claim("Tyres and calendar", 7000, { Contact: garage, Lines: [{ Description: "Tyres", QuantityMilli: 2000, UnitCents: 2500 }, { Description: "Calendar page", QuantityMilli: 1000, UnitCents: 2000 }] }),
@@ -45,6 +46,7 @@ const offered = async (workspace) => {
 assert.deepEqual(await offered(copied), [name, [
   ["", "Programme advert " + tag, 12000, "", name],
   ["", "Raffle prizes " + tag, 4000, "", name],
+  [sponsorName, "Banner at the stage", 20000, "invoice", name],
   [sponsorName, "Banner at the stage", 25000, "invoice", name],
 ]]);
 assert.deepEqual((await offered(later.ledger.ID))[1].map((s) => s[1]).sort(), ["Leaflet " + tag, "Raffle prizes " + tag, "Sausages", "Tyres and calendar", "Yearly board"]);
@@ -78,27 +80,43 @@ try {
   };
   await click(page.locator('[data-space="' + copied + '"]'));
   await click(page.getByRole("link", { name: "Payments and costs", exact: true }));
-  await left(name, 3, 3);
-  await click(row("Banner at the stage").getByRole("button", { name: /^Create receivable/ }));
+  await left(name, 4, 4);
+  const [first, second] = [0, 1].map((n) => row("Banner at the stage").nth(n));
+  const amountOf = async (banner) => (await banner.locator(".renewal-amount").innerText()).replace(/[^\d,]/g, "");
+  await click(second.getByRole("button", { name: /^Create receivable/ }));
   await form.waitFor();
   assert.equal(await form.locator("[name=Label]").inputValue(), "Banner at the stage");
-  assert.equal(await form.locator("[name=amount]").inputValue(), "250,00");
+  assert.equal(await form.locator("[name=amount]").inputValue(), await amountOf(second));
   assert.equal(await form.locator("[name=Contact]").inputValue(), bakery);
   // The type goes along: an outgoing invoice stays one.
   assert.equal(await form.locator("[name=field_claimType]").inputValue(), "invoice");
   await click(form.locator("button:not([type=button]):not([data-next])"));
   await form.waitFor({ state: "detached" });
   assert.ok(clicks <= 4, clicks + " clicks");
-  await left(name, 2, 3);
+  await left(name, 3, 4);
   // The button that opened the form is gone; the next one is a Tab away.
   const heading = panel.getByRole("heading", { name: "Last year's sponsors" });
   assert.ok(await heading.evaluate((h) => h === document.activeElement));
-  await row("Banner at the stage").getByText("Renewed", { exact: true }).waitFor();
-  assert.equal((await claims(copied)).length, 1);
+  // The one chosen is renewed, the one like it is still open.
+  const chosenOnly = async () => {
+    await second.getByText("Renewed", { exact: true }).waitFor();
+    await first.getByRole("button", { name: /^Create receivable/ }).waitFor();
+  };
+  await chosenOnly();
+  // That stays so when the receivable gets the text and amount of the other.
+  const [made] = (await call("online?event=" + copied, {})).entries.filter((r) => r.Kind === "sponsorship");
+  await page.locator('article [data-edit="' + made.ID + '"]').first().click();
+  await form.locator("[name=amount]").fill(await amountOf(first));
+  await form.locator("[name=Note]").fill("Invented correction");
+  await form.locator("button:not([type=button]):not([data-next])").click();
+  await form.waitFor({ state: "detached" });
+  await chosenOnly();
+  const [corrected] = await claims(copied);
+  assert.deepEqual([corrected.Fields.renews, corrected.Note], [made.Data.Fields.renews, "Invented correction"]);
 
   // An address kept from the earlier page of sponsors leads to the list.
   await page.goto(origin + "/#Sponsoring/" + later.year.ID + "/" + copied);
-  await left(name, 2, 3);
+  await left(name, 3, 4);
   assert.match(new URL(page.url()).hash, /^#Zahlungen\//);
 
   // The cashbook says how many are left and leads to them. The bakery's
