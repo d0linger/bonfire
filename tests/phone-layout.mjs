@@ -1,7 +1,8 @@
 // The pages a cashier opens on a phone fit a 390 px screen in both schemes:
 // nothing makes the page wider than the screen, no panel spills out of its
 // box, and no two pieces of text are drawn over each other. A wide table may
-// scroll inside its own box. Every booking here is invented.
+// scroll inside its own box. The forms with several fields in a row show each
+// field whole, down to 320 px. Every booking here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
@@ -36,6 +37,13 @@ await call("online?event=" + later.ledger.ID, {
     op("expense", L + "-" + m + "-17", { Amount: 50000 + i * 23456, Category: "Ausrüstung" }),
   ]),
 });
+
+// Two accounts whose balances are documented, for the form that takes them all.
+for (const [i, account] of ["Current account with a long name", "Savings book"].entries()) {
+  const id = await call("fire-accounts", { Action: "create", Name: account + " " + tag });
+  await call("fire-accounts", { Action: "link", ID: id, Event: later.ledger.ID });
+  await call("fire-accounts", { Action: "count", Year: later.year.ID, ID: id, Revision: 0, Opening: [12345678, 4567][i], Actual: null });
+}
 
 const pages = [
   // The event results come from their own request: their row marks the page complete.
@@ -85,6 +93,21 @@ function overlaps() {
   return found.slice(0, 10);
 }
 
+// The cells of a form too narrow for what they hold, its fields that lie
+// outside the screen or show their amount cut off, and missing captions.
+const troubled = (scope) => scope.locator("td").evaluateAll((cells) => cells.flatMap((cell) => {
+  const input = cell.querySelector("input"), found = [cell.scrollWidth > cell.clientWidth && "too narrow"];
+  if (input) {
+    const box = input.getBoundingClientRect();
+    found.push(
+      (box.left < 0 || box.right > innerWidth) && "outside the screen",
+      input.scrollWidth > input.clientWidth && "cut off",
+      getComputedStyle(cell, "::before").content !== JSON.stringify(cell.dataset.label) && "without a caption",
+    );
+  }
+  return found.filter(Boolean).map((what) => (input?.getAttribute("aria-label") || cell.dataset.label || "A cell") + ": " + what);
+}));
+
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
 try {
@@ -114,6 +137,42 @@ try {
           .map((el) => (el.querySelector("h2, h3")?.textContent || el.className).trim().slice(0, 60)));
       assert.deepEqual(spilled, [], where + ": a panel spills out of its box.");
       assert.deepEqual(await page.evaluate(overlaps), [], where + ": text drawn over other text.");
+    }
+    if (colorScheme === "light") {
+      const dialog = page.locator("dialog[open]");
+      const checked = async (scope, where) => {
+        for (const width of [390, 360, 320]) {
+          await page.setViewportSize({ width, height: 844 });
+          assert.deepEqual(await troubled(scope), [], where + " at " + width + " px");
+          assert.ok(await scope.evaluate((el) => el.scrollWidth <= el.clientWidth), where + " spills out of its box at " + width + " px");
+        }
+        await page.setViewportSize({ width: 390, height: 844 });
+      };
+      // The lines of an invoice.
+      await page.goto(origin + "/#Zahlungen/" + later.year.ID + "/" + copied);
+      await page.locator("main").getByRole("button", { name: "Record event transaction", exact: true }).first().click();
+      const kind = dialog.locator("select[name=type]");
+      if ((await kind.inputValue()) !== "sponsorship") await kind.selectOption("sponsorship");
+      await dialog.locator("details.line-items > summary").click();
+      const lines = dialog.locator(".line-editor");
+      for (const [i, price] of ["1234,56", "12345,67"].entries()) {
+        await lines.getByRole("button", { name: "Add line", exact: true }).click();
+        await lines.getByLabel("Quantity, line " + (i + 1), { exact: true }).fill("2,5");
+        await lines.getByLabel("Description, line " + (i + 1), { exact: true }).fill("Banner");
+        await lines.getByLabel("Unit price, line " + (i + 1), { exact: true }).fill(price);
+      }
+      await checked(lines, "An invoice line");
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await dialog.waitFor({ state: "detached" });
+      // The balances of all accounts, in a dialog as wide as the screen.
+      await page.goto(origin + "/#Perioden/" + later.year.ID + "/" + later.ledger.ID);
+      await page.locator("main").getByRole("button", { name: "Account reconciliation", exact: true }).click();
+      await dialog.getByRole("button", { name: "Record all balances", exact: true }).click();
+      const balances = dialog.locator("#fire-counts");
+      await balances.waitFor();
+      assert.equal(await balances.locator("input").count(), 4);
+      await checked(balances, "The balances form");
+      assert.equal(await dialog.evaluate((el) => el.getBoundingClientRect().width), 390);
     }
     await context.close();
   }
