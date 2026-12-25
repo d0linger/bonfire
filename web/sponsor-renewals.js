@@ -18,17 +18,17 @@ function contactOf(contacts, id) {
 // have been asked in an event: a receivable renews one sponsor at most. Those
 // of this workspace are its entries, those of the others came with the list.
 // In the cashbook one was for the event it names, or else for the one a
-// payment of it is assigned to, of several the first by plain order, as the
+// payment of it is assigned to, of several the one with the first ID, as the
 // server takes it for the others.
 export function renewalList(out, entries, scope, assignments = {}) {
   const contacts = new Map(entries.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data]));
   const paidFor = new Map();
   for (const { ID, Kind, Data } of entries) {
-    const name = Kind === "payment" && assignments[ID]?.Name;
-    if (name && !(paidFor.get(Data.Reference) < name)) paidFor.set(Data.Reference, name);
+    const event = Kind === "payment" && assignments[ID];
+    if (event && !(paidFor.get(Data.Reference)?.Event < event.Event)) paidFor.set(Data.Reference, event);
   }
   const here = entries.filter((r) => r.Kind === "sponsorship" && !r.Data.Retired).map(({ ID, Data }) =>
-    ({ ID, Data: { ...Data, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID) : scope.Name } }));
+    ({ ID, Data: { ...Data, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID)?.Name : scope.Name } }));
   const renewed = renewedSponsors(out.sponsors, [...here, ...out.others.map((r) => ({ ID: r.ID, Data: r, Space: r }))]);
   return out.sponsors.filter((x) => x.Here).map((sponsor) => ({ sponsor, renewed: renewed.get(sponsor) }));
 }

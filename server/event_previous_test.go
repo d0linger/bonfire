@@ -179,10 +179,13 @@ func TestSponsorRenewals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Paid in parts for two events, it counts for the first by plain order,
-	// where capitals come before small letters.
+	// Paid in parts for two events, it counts for the one with the first ID.
+	small, paidFor := fair("Synthetic small fair", earlier, "2393-08-01"), "Synthetic harbour fair"
+	if small < harbour {
+		paidFor = "Synthetic small fair"
+	}
 	assign(ledger(earlier), harbour, payment)
-	assign(ledger(earlier), fair("a synthetic small fair", earlier, "2393-08-01"), rest)
+	assign(ledger(earlier), small, rest)
 	f.mustBook(harbour, claim("2393-05-01", "Banner", 2500, func(v *data) { v.Contact = bakery.Target }))
 	f.mustBook(other, claim("2393-05-02", "Elsewhere", 700, nil))
 	harbourNow := fair("Synthetic harbour fair", later, "2394-06-01")
@@ -228,9 +231,9 @@ func TestSponsorRenewals(t *testing.T) {
 		sponsors, others []string
 	}{
 		{ledger(later), "Sponsor year one", []string{"Banner|Synthetic harbour fair", "Board||here", "Elsewhere|Synthetic other fair",
-			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Banner again|Synthetic harbour fair|Synthetic harbour fair"}},
+			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|" + paidFor + "|here"}, []string{"Banner again|Synthetic harbour fair|Synthetic harbour fair"}},
 		{harbourNow, "Synthetic harbour fair", []string{"Banner|Synthetic harbour fair|here", "Board|", "Elsewhere|Synthetic other fair",
-			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|Synthetic harbour fair|here"}, []string{"Board again|General cashbook|Synthetic harbour fair"}},
+			"Named for the fair|synthetic  HARBOUR fair|named|here", "Paid for the fair|" + paidFor + "|here"}, []string{"Board again|General cashbook|Synthetic harbour fair"}},
 		// An event without one last year is offered nothing.
 		{fair("Synthetic new fair", later, "2394-08-01"), "", nil, nil},
 	} {
