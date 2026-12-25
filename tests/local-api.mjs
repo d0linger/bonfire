@@ -55,8 +55,10 @@ export async function onlineClient(authorization = admin) {
 }
 
 // Consecutive calendar years no fiscal year on the stack touches, in
-// [low, high), so that a suite passes again on the same stack. The search
-// starts at a random year and tries each start once.
+// [low, high), so that a suite passes again on the same stack. The year before
+// them is free as well: a new year takes over the accounts of the one it
+// follows, which would be those of another run. The search starts at a random
+// year and tries each start once.
 export async function unusedYears(call, low, high, count = 1) {
   const taken = new Set();
   for (const y of await call("years"))
@@ -65,7 +67,7 @@ export async function unusedYears(call, low, high, count = 1) {
   for (let i = 0; i < starts; i++) {
     const first = low + ((offset + i) % starts);
     const run = Array.from({ length: count }, (_, k) => first + k);
-    if (run.every((y) => !taken.has(y))) return run;
+    if (!taken.has(first - 1) && run.every((y) => !taken.has(y))) return run;
   }
   throw Error("No " + count + " unused fiscal years between " + low + " and " + high + ".");
 }

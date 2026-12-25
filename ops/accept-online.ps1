@@ -81,6 +81,8 @@ try {
 } finally {
   try {
     docker compose -p $project down -v
+    $leftBehind = $LASTEXITCODE
+    if ($leftBehind) { Write-Warning "Containers or volumes of $project may be left behind." }
     # Its images were built for this run alone and would fill the disk. One left
     # behind is a warning: an error here would hide why the run itself failed.
     $built = @(docker image ls --quiet --filter "label=com.docker.compose.project=$project" | Sort-Object -Unique)
@@ -94,3 +96,7 @@ try {
     Pop-Location
   }
 }
+# Not in the block above: there it would hide why the run itself failed.
+if ($leftBehind) { throw "The test installation $project could not be removed." }
+# An image left behind is no failure, also for a caller that reads the exit code.
+exit 0
