@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -62,7 +63,7 @@ func (b *backupWorker) loadKey(ctx context.Context) error {
 }
 
 // takeKey uses the key in place. A file still being written, or of another
-// kind, holds none, and a key foreign to the archives here is not used.
+// kind, holds none, and another key than the one in use is tried first.
 func (b *backupWorker) takeKey() error {
 	key, err := os.ReadFile(filepath.Join(b.keyRoot(), backupKeyName))
 	if err != nil {
@@ -71,40 +72,46 @@ func (b *backupWorker) takeKey() error {
 	if len(key) != backupKeySize {
 		return errors.New("the key file does not hold 32 bytes")
 	}
-	if !bytes.Equal(key, b.key) && b.foreignKey(key) {
-		return errForeignBackupKey
+	if !bytes.Equal(key, b.key) {
+		if err = b.tryKey(key); err != nil {
+			return err
+		}
 	}
 	b.key, b.keyMissing, b.keyTold = key, false, false
 	return nil
 }
 
-// foreignKey: archives are kept here, and the key opens none of them. The next
-// ones would be sealed with it, and the others deleted as they age. One that
-// opens is enough: an archive of another installation may lie among them. A
-// file without a manifest to try the key on says nothing.
-func (b *backupWorker) foreignKey(key []byte) bool {
+// tryKey tries a key on the archives kept here. One that opens none of them is
+// foreign: the next ones would be sealed with it, and the others deleted as
+// they age. One that opens is enough, as an archive of another installation may
+// lie among them. A file without a manifest to try the key on says nothing, but
+// where archives cannot be read, the key is not settled.
+func (b *backupWorker) tryKey(key []byte) error {
 	files, err := b.listFiles(context.Background(), "local")
 	if err != nil {
-		return false
+		return err
 	}
-	foreign := false
+	var foreign, unread error
 	for _, f := range files {
 		start, err := b.archiveStart(f.Name)
 		if err != nil {
+			unread = err
+		}
+		if start == nil {
 			continue
 		}
 		// The manifest is there once the key has opened it.
 		if m, _ := unsealBackup(bytes.NewReader(start), io.Discard, key); m.Installation != "" {
-			return false
+			return nil
 		}
-		foreign = true
+		foreign = errForeignBackupKey
 	}
-	return foreign
+	return cmp.Or(foreign, unread)
 }
 
 // archiveStart reads an archive to the end of its first frame, which holds the
 // manifest alone (sealBackup). One of the earlier format has none, nor has one
-// cut off before, such as a copy still being written.
+// cut off before, such as a copy still being written: nothing comes back.
 func (b *backupWorker) archiveStart(name string) ([]byte, error) {
 	file, err := b.openArchive(context.Background(), "local", name)
 	if err != nil {
@@ -112,22 +119,27 @@ func (b *backupWorker) archiveStart(name string) ([]byte, error) {
 	}
 	defer file.Close()
 	start := make([]byte, len(backupMagic)+32+4)
-	if _, err = io.ReadFull(file, start); err != nil {
+	if _, err = io.ReadFull(file, start); err == nil {
+		size := binary.BigEndian.Uint32(start[len(start)-4:])
+		if !bytes.HasPrefix(start, []byte(backupMagic)) || size > frameSize+16 {
+			return nil, nil
+		}
+		start = append(start, make([]byte, size)...)
+		_, err = io.ReadFull(file, start[len(start)-int(size):])
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	size := binary.BigEndian.Uint32(start[len(start)-4:])
-	if !bytes.HasPrefix(start, []byte(backupMagic)) || size > frameSize+16 {
-		return nil, errors.New("the archive has no manifest of its own")
-	}
-	frame := make([]byte, size)
-	_, err = io.ReadFull(file, frame)
-	return append(start, frame...), err
+	return start, nil
 }
 
 // haveKey takes the key in place anew each time: a missing one put back, or a
-// wrong one replaced, needs no restart. While none can be read there, the one
-// in use stays. A foreign one holds jobs back at once, as it would after the
-// next start. Call under mu.
+// wrong one replaced, needs no restart. While none can be read there, or it
+// cannot be tried, the one in use stays. A foreign one holds jobs back at once,
+// as it would after the next start. Call under mu.
 func (b *backupWorker) haveKey() bool {
 	used, missing := b.key, b.keyMissing
 	switch err := b.takeKey(); {

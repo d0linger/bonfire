@@ -16,7 +16,7 @@ Die Kopie zurückspielen, ohne Neustart; der Dienst prüft sie an den Archiven a
 docker compose exec -T backup sh -c 'umask 077 && cat > /var/lib/bonfire-key/backup.key' < bonfire-backup.key
 ```
 
-Bleibt die Meldung stehen, gehört die Kopie nicht zu diesen Archiven. Liegt auf `backups` kein Archiv, kann der Dienst die Kopie nicht prüfen. Dann eine Restore-Probe eines früheren Archivs aus S3 oder per Upload ausführen: Sie besteht nur mit dem richtigen Schlüssel.
+Bleibt die Meldung stehen, gehört die Kopie nicht zu diesen Archiven, oder der Dienst kann sie nicht lesen; den Grund nennt sein Log nach einem Neustart. Liegt auf `backups` kein Archiv oder nur eines im frühen Format oder ohne vollständigen Anfang, kann der Dienst die Kopie nicht prüfen. Dann eine Restore-Probe eines früheren Archivs ausführen, auch aus S3 oder per Upload: Sie besteht nur mit dem richtigen Schlüssel.
 
 Gibt es keine Kopie mehr, bleiben die früheren Archive verschlossen. Dann bewusst einen neuen Schlüssel anlegen und ihn wie oben an den getrennten Ort kopieren. Der Befehl überschreibt keine vorhandene Datei. Liegt dort noch eine, sie zuvor mit `docker compose exec -T backup mv /var/lib/bonfire-key/backup.key /var/lib/bonfire-key/backup.key.alt` umbenennen:
 

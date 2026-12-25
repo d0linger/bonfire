@@ -193,6 +193,23 @@ func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
 		put(wrong)
 	}
 
+	// While the archives cannot be read, nothing tells whose key this is: the
+	// one in use stays, and a start waits, also with the right one.
+	archives := b.storageDir
+	b.storageDir = filepath.Join(b.keyDir, backupKeyName)
+	if !b.haveKey() || !bytes.Equal(b.key, right) {
+		t.Fatal("a key that could not be tried is in use")
+	}
+	started(false)
+	put(right)
+	started(false)
+	b.storageDir = archives
+	started(true)
+	put(wrong)
+	if b.haveKey() {
+		t.Fatal("a key put in place meanwhile was not tried later")
+	}
+
 	// Without a copy the operator makes a new key on purpose and puts the
 	// sealed archives aside. The next archive is sealed with it.
 	aside := filepath.Join(b.storageDir, "verschlossen")
