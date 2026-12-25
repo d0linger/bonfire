@@ -190,8 +190,8 @@ func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
 		put(wrong)
 	}
 
-	// Without a copy the operator puts the sealed archives aside and makes a
-	// new key on purpose. The next archive is sealed with it.
+	// Without a copy the operator makes a new key on purpose and puts the
+	// sealed archives aside. The next archive is sealed with it.
 	aside := filepath.Join(b.storageDir, "verschlossen")
 	if err := os.Mkdir(aside, 0o700); err != nil {
 		t.Fatal(err)

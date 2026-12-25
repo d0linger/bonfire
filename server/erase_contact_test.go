@@ -45,7 +45,7 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	before := keptRows()
 
 	// A booking within the retention period keeps its contact, and so does its
-	// kept version once the booking is removed.
+	// kept version once the booking names another one or is removed.
 	held, booking := uuid(), uuid()
 	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: held, Kind: "contact",
 		Data: data{Label: "Synthetic Held " + held[:8], Date: day}}}})
@@ -54,7 +54,15 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", held); err == nil {
 		t.Fatal("a contact named by a booking of the retention period was erased")
 	}
-	call(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": booking, "Request": uuid(), "Revision": 1, "Reason": "Entered by mistake"})
+	call(a.syncEvent, "/api/online?event="+ledger, request{Ops: []op{{ID: uuid(), Target: booking, Base: 1, Kind: "income",
+		Data: data{Label: "Synthetic income", Date: day, Note: "Synthetic correction", Amount: amount(1000), Method: "Bar", Contact: kept}}}})
+	if f.value("SELECT data->>'Contact' FROM entries WHERE id=$1", booking) != kept {
+		t.Fatal("the booking still names its first contact")
+	}
+	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", held); err == nil {
+		t.Fatal("a contact named by the earlier version of a booking of the retention period was erased")
+	}
+	call(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": ledger, "Target": booking, "Request": uuid(), "Revision": 2, "Reason": "Entered by mistake"})
 	if _, err := f.owner.Exec(t.Context(), "SELECT erase_contact($1)", held); err == nil {
 		t.Fatal("a contact named by a removed booking of the retention period was erased")
 	}
