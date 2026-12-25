@@ -582,6 +582,9 @@ test("of the same text for two events, the event asked for counts as renewed, in
   const payment = { ID: "p", Kind: "payment", Data: { Reference: "r" } };
   assert.deepEqual(renewed([], [claim("r", {}), payment], books, { p: { Event: "e", Name: "Ball" } }), ["Ball r"]);
   assert.deepEqual(renewed([], [claim("r", { Fields: { event: "Fair" } }), payment], books, { p: { Event: "e", Name: "Ball" } }), ["Fair r"]);
+  // Paid in parts for two events, it was for the first by name, whichever came last.
+  for (const names of [["Ball", "Fair"], ["Fair", "Ball"]])
+    assert.deepEqual(renewed([], [claim("r", {}), payment, { ...payment, ID: "q" }], books, { p: { Name: names[0] }, q: { Name: names[1] } }), ["Ball r"]);
   // A receivable left with a duplicate counts for the contact kept, as the
   // server says it for other workspaces; one of an archived contact for none.
   const contact = (ID, Data) => ({ ID, Kind: "contact", Data });
