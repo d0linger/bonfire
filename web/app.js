@@ -113,6 +113,7 @@ import {
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
+import { answerOf, mayChange, noAnswer, reach, refusal } from "./reach.js";
 import {
   receiptForm,
   cashPayments,
@@ -512,7 +513,9 @@ if (!offlineEnabled && navigator.serviceWorker)
 // after an update: the page then offers a reload. Local builds name none.
 const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 let serverRelease = pageRelease;
-async function api(path, body, token = auth, signal = undefined) {
+// Stops every request of a start of the session that is under way.
+let startStop = null;
+async function api(path, body, token = auth, signal = startStop?.signal) {
   // A refusal then names the field it concerns, beside its message.
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
@@ -525,13 +528,18 @@ async function api(path, body, token = auth, signal = undefined) {
     (path.startsWith("online?") || path === "donation-reports")
   )
     headers["X-Bonfire-Donor"] = "true";
-  const response = await fetch("/api/" + path, {
+  const saving = mayChange(body);
+  // A server that takes a request of the start and never answers it is not
+  // there either. The answer itself may take a slow line longer.
+  const start = startStop,
+    silent = start && setTimeout(() => start.abort(), signInWait);
+  const response = await reach("/api/" + path, {
     method: body ? "POST" : "GET",
     headers,
     cache: "no-store",
     body: body ? JSON.stringify(body) : undefined,
     signal,
-  });
+  }, saving).finally(() => clearTimeout(silent));
   // Every answer names the release the server runs. It is taken as each answer
   // arrives, so the last answer is the current one and none applies late.
   const release = response.headers.get("X-Bonfire-Release");
@@ -544,7 +552,7 @@ async function api(path, body, token = auth, signal = undefined) {
     paintRelease();
   }
   if (!response.ok) {
-    const raw = await response.text().catch(() => response.statusText);
+    const raw = await refusal(response, saving);
     let answer = null;
     if ((response.headers.get("Content-Type") || "").startsWith("application/json"))
       try {
@@ -589,9 +597,7 @@ async function api(path, body, token = auth, signal = undefined) {
   }
   if (path === "logout") clearWalletBatches();
   // An answer whose body could not be read still arrived with its headers.
-  const result = await response.json().catch((error) => {
-    throw Object.assign(error, { answered: true });
-  });
+  const result = await answerOf(response, saving);
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
   return result;
 }
@@ -955,8 +961,10 @@ async function workspaceRequest(id, body) {
     if (result && typeof result === "object") readOrder.set(result, sent);
     return result;
   } catch (err) {
-    if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
-      if (changes) unconfirmedWrites.add(id);
+    // Without an answer, or after a server error, the save may have gone
+    // through, unless the server is certain that nothing of it remains.
+    if (changes && err.code !== "unchanged" && (!err.status || err.status >= 500)) {
+      unconfirmedWrites.add(id);
       // A server error keeps its reference, so the log line can be found.
       throw Error(
         "The server did not confirm this operation. Check the server records after reconnecting." +
@@ -8261,10 +8269,95 @@ let loginChallenge = "",
   loginIdentity = "",
   useRecoveryCode = false,
   profileHelp = false;
+// While the server restarts or cannot be reached, a sign-in form would ask for
+// a password that helps nothing. The page says so instead, tries again by
+// itself while it is visible, and goes on at the same address, with the entry
+// this tab had open. Only a refusal of the server leads to the sign-in form.
+const startPauses = [2000, 5000, 15000];
+let startWaiting = false,
+  startTries = 0,
+  startTimer = 0,
+  startRun = null;
+function startSession() {
+  clearTimeout(startTimer);
+  startRun ||= resumeSession().finally(() => {
+    startRun = null;
+  });
+  return startRun;
+}
+async function resumeSession() {
+  const again = startWaiting,
+    stop = (startStop = new AbortController());
+  try {
+    // An entry this tab had open before a reload is offered again; beside a
+    // pending sign-out only one that a sign-in failing on the way has kept.
+    if (!offlineEnabled && !suspendedRecord && (!signOutPending() || entryKeptOnSignOut())) suspendedRecord = storedDraft();
+    // A pending sign-out never resumes the session, so the sign-in shows at
+    // once and the sign-out is finished alongside.
+    const identity = signOutPending() ? null : await api("workplace");
+    // Another tab may have signed out while this one waited for the answer.
+    if (signOutPending()) void finishSignOut();
+    else {
+      await onlineStart(identity);
+      stop.signal.throwIfAborted();
+      offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
+      offerSharedReceipt();
+    }
+    startWaiting = false;
+  } catch (error) {
+    // What was read before the failure opens no page.
+    s = onlineUser = null;
+    logged = false;
+    // Stopped, as the sign-in form was asked for meanwhile.
+    if (again && !startWaiting) return;
+    startWaiting = !offlineEnabled && !signOutPending() && error.status !== 401 && error.status !== 403;
+    if (startWaiting) {
+      startTimer = setTimeout(() => {
+        if (!document.hidden) void startSession();
+      }, startPauses[Math.min(startTries++, startPauses.length - 1)]);
+      // The card stays as it is, so the keyboard keeps its place in it.
+      if (again) return;
+    }
+  } finally {
+    startStop = null;
+  }
+  show();
+}
+function startAgain() {
+  if (startWaiting && !document.hidden) void startSession();
+}
+document.addEventListener("visibilitychange", startAgain);
+window.addEventListener("online", startAgain);
+// Not waited for, so the sign-in form can be chosen meanwhile.
+function tryStart() {
+  const told = article.querySelector("[role=status]");
+  told.textContent = "Trying again…";
+  void startSession().then(() => {
+    told.textContent = "Still no answer.";
+  });
+}
+// An attempt under way ends first: later it would open the page behind the
+// form, or undo the sign-in made with it.
+async function signInInstead() {
+  clearTimeout(startTimer);
+  startWaiting = false;
+  startStop?.abort();
+  await startRun;
+  show();
+  article.querySelector("[name=user]")?.focus();
+}
 function authSurface() {
   const brand = document.querySelector("#sidebar header").outerHTML;
   let title, content, secondary;
-  if (profileHelp) {
+  if (startWaiting) {
+    title = "BONFIRE is not answering";
+    content =
+      "<p>The server may be restarting, or this device has no connection. This page keeps trying and then opens where you were.</p>" +
+      (suspendedRecord ? "<p>Your open entry is kept.</p>" : "") +
+      '<p role="status"></p>' +
+      button("retryStart", "Try again now");
+    secondary = button("startSignIn", "Go to sign-in", true);
+  } else if (profileHelp) {
     title = "Offline profiles and backups";
     content = profileTools();
     secondary = button("backLogin", "Back", true);
@@ -8393,7 +8486,8 @@ async function onlineStart(user) {
           "");
     await selectFiscalWorkspace(yearID);
     logged = true;
-    void watchSession();
+    // One without an answer is asked again by itself.
+    watchSession().catch(() => {});
     // A reload or a link opens the page it names, where this account may.
     const requested = requestedPlace();
     if (requested) {
@@ -8404,8 +8498,10 @@ async function onlineStart(user) {
         if (requested.space || (knownYear && requested.year !== selectedYear))
           await selectFiscalWorkspace(requested.year, requested.space);
         page = destination = requested.page;
-      } catch {
+      } catch (error) {
         // The workspace is gone or not this account's: the default one stays.
+        // A start that got no answer is tried again and ends up here.
+        if (startStop && noAnswer(error)) throw error;
       }
     }
     return;
@@ -9822,10 +9918,10 @@ async function submit(f) {
       headers["X-Bonfire-OTP"] = vals.otp.trim();
     }
     const res = await signInTurn(
-      (signal) => fetch("/api/login", { method: "POST", headers, signal }),
+      (signal) => reach("/api/login", { method: "POST", headers, signal }),
       async (answer) => {
         if (!answer.ok) return false;
-        const result = await answer.clone().json();
+        const result = await answerOf(answer.clone());
         return !result.challenge && !result.passwordChange;
       },
     );
@@ -9838,9 +9934,9 @@ async function submit(f) {
       } else if (id === "loginFactor") {
         f.elements.otp.select();
       }
-      throw Error(await res.text());
+      throw Error(await refusal(res));
     }
-    const result = await res.json();
+    const result = await answerOf(res);
     if (result.challenge) {
       loginChallenge = result.challenge;
       useRecoveryCode = false;
@@ -9959,7 +10055,7 @@ async function submit(f) {
         ),
       );
     if (!s.nextToken) await commit({ ...s, nextToken: crypto.randomUUID() });
-    const res = await fetch("/api/renew", {
+    const res = await reach("/api/renew", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -9972,10 +10068,10 @@ async function submit(f) {
         Next: s.nextToken,
       }),
     });
-    if (!res.ok) throw Error(await res.text());
+    if (!res.ok) throw Error(await refusal(res));
     await commit({
       ...s,
-      expires: await res.json(),
+      expires: await answerOf(res),
       token: s.nextToken,
       nextToken: null,
     });
@@ -11770,8 +11866,8 @@ document.addEventListener("click", (e) => {
         download(from64(v.File, mime), evidenceName(v.Filename, mime));
       } else {
         const query = new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision });
-        const response = await fetch("/api/attachment?" + query, {cache: "no-store"});
-        if (!response.ok) throw Error((await response.text()).slice(0, 240));
+        const response = await reach("/api/attachment?" + query, {cache: "no-store"});
+        if (!response.ok) throw Error((await refusal(response)).slice(0, 240));
         const file = await response.blob();
         download(file, evidenceName(v.Filename, file.type));
       }
@@ -11887,6 +11983,10 @@ document.addEventListener("click", (e) => {
       case "refreshWorkplace":
         await onlineStart(onlineUser);
         break;
+      case "retryStart":
+        return tryStart();
+      case "startSignIn":
+        return signInInstead();
       case "profileHelp":
       case "backLogin":
       case "changeFactor":
@@ -12303,31 +12403,8 @@ if (offlineEnabled) {
   profilesLocal = await slots();
   saved = !!(await readVault());
 }
-if (!saved) {
-  try {
-    // A pending sign-out never resumes the session, so the sign-in shows at
-    // once and the sign-out is finished alongside.
-    if (signOutPending()) {
-      // A sign-in that failed on the way kept this tab's entry: the next
-      // sign-in offers it again.
-      if (!offlineEnabled && !suspendedRecord && entryKeptOnSignOut()) suspendedRecord = storedDraft();
-      void finishSignOut();
-    } else {
-      // An entry this tab had open before a reload is offered again.
-      if (!offlineEnabled && !suspendedRecord) suspendedRecord = storedDraft();
-      const identity = await api("workplace");
-      // Another tab may have signed out while this one waited for the answer.
-      if (!signOutPending()) {
-        await onlineStart(identity);
-        offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
-        offerSharedReceipt();
-      } else void finishSignOut();
-    }
-  } catch {
-    /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
-  }
-}
-show();
+if (saved) show();
+else await startSession();
 
 // On narrow screens the navigation opens below the bar, however many lines the bar takes.
 const topbar = document.querySelector(".topbar");

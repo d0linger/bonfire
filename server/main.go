@@ -94,7 +94,8 @@ func acceptsJSON(r *http.Request) bool {
 }
 
 // A client that accepts JSON gets a refusal as {"message", "code", "field"};
-// any other gets the message as plain text, as before.
+// any other gets the message as plain text, as before. The code of a server
+// error is "unchanged" where the request certainly changed nothing.
 func writeProblem(w http.ResponseWriter, r *http.Request, p problem, err error) {
 	if !acceptsJSON(r) {
 		http.Error(w, p.message, p.code)
@@ -108,6 +109,8 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p problem, err error) 
 	var named fieldProblem
 	if errors.As(err, &named) {
 		answer.Code, answer.Field = named.key, named.field
+	} else if p.code >= http.StatusInternalServerError && unchanged(r) {
+		answer.Code = "unchanged"
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(p.code)
@@ -138,7 +141,7 @@ func route(fn endpoint) http.HandlerFunc {
 				if errors.As(err, &databaseError) && (databaseError.Code == "40P01" || databaseError.Code == "40001" || databaseError.Code == "55P03") {
 					p = problem{409, "A concurrent change interrupted this request. Refresh and try again."}
 				} else {
-					p = problem{500, "The database operation failed."}
+					p = unexpected(r, "The database operation failed.")
 					// The pattern is the route as registered, never the URL or its
 					// query; the ID in the answer finds this line in the log.
 					id := requestID(r.Context())
@@ -718,7 +721,12 @@ func main() {
 		return
 	}
 	ctx := context.Background()
-	db, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	config, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil {
+		log.Fatal("Invalid database configuration.")
+	}
+	config.ConnConfig.Tracer = storeTracer{}
+	db, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		log.Fatal("Invalid database configuration.")
 	}

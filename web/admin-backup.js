@@ -1,6 +1,7 @@
 import { backupNotices, clockTime } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
+import { answerOf, reach, refusal } from "./reach.js";
 
 const stamp = (time) => (time ? clockTime(time) : "No runs yet");
 const size = (bytes) =>
@@ -457,12 +458,12 @@ export async function mountBackup(host, { api }) {
           break;
         }
         case "upload": {
-          const res = await fetch("/api/admin/backup/upload", {
+          const res = await reach("/api/admin/backup/upload", {
             method: "POST",
             body: v.archive,
-          });
-          if (!res.ok) throw Error(await res.text());
-          const out = await res.json();
+          }, true);
+          if (!res.ok) throw Error(await refusal(res, true));
+          const out = await answerOf(res, true);
           uploaded = { target: "upload", name: out.name };
           if (dialog !== owner || !owner?.open || !host.isConnected) break;
           selected = uploaded;

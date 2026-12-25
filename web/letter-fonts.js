@@ -12,8 +12,8 @@ function base64(bytes) {
 export function letterFonts() {
   loading ||= Promise.all(
     ["regular", "bold"].map(async (face) => {
-      const response = await fetch("/fonts/carlito-" + face + ".ttf");
-      if (!response.ok) throw letterErrors.typeface();
+      const response = await fetch("/fonts/carlito-" + face + ".ttf").catch(() => null);
+      if (!response?.ok) throw letterErrors.typeface();
       return base64(new Uint8Array(await response.arrayBuffer()));
     }),
   ).then(
