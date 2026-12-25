@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { answerOf, asking, mayChange, noAnswer, reach, refusal } from "../web/reach.js";
+import { answerOf, asking, listening, mayChange, noAnswer, reach, refusal } from "../web/reach.js";
 
 const url = "https://bonfire.example/api/years";
 const reading = "The server cannot be reached. Check the connection and try again.";
@@ -52,6 +52,51 @@ test("the server opens a read-only transaction for what the page takes for a que
   const [, names] = /case ([^:]+):\s+options = pgx\.TxOptions\{[^}]*pgx\.ReadOnly\}/.exec(source);
   // The last three are questions to the donation reports, which only log them.
   assert.deepEqual([...asking].sort(), [...[...names.matchAll(/"([^"]+)"/g)].map((m) => m[1]), "Vorschau", "Verlauf", "Dateien"].sort());
+});
+
+test("an answer may take its time while it keeps arriving, and silence ends it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const passing = async (time) => { t.mock.timers.tick(time); await new Promise(setImmediate); };
+  // An answer whose parts are handed over one by one, as a line delivers them.
+  const begun = async (status = 200) => {
+    let body;
+    const stop = new AbortController(), headers = { "X-Bonfire-Release": "test" };
+    const response = new Response(new ReadableStream({ start: (c) => void (body = c) }), { status, headers });
+    stop.signal.addEventListener("abort", () => body.error(stop.signal.reason));
+    const answer = await listening(Promise.resolve(response), stop, 1000);
+    return { stop, answer, read: answerOf(answer), end: () => body.close(), part: (text) => body.enqueue(new TextEncoder().encode(text)) };
+  };
+  const slow = await begun(201);
+  assert.deepEqual([slow.answer.status, slow.answer.headers.get("X-Bonfire-Release")], [201, "test"]);
+  for (const text of ["[1", ",2", ",3]"]) {
+    await passing(900);
+    slow.part(text);
+    await passing(0);
+  }
+  slow.end();
+  assert.deepEqual(await slow.read, [1, 2, 3]);
+  const halted = await begun();
+  halted.part("[");
+  await passing(0);
+  await passing(999);
+  assert.ok(!halted.stop.signal.aborted, "given up too early");
+  const unread = assert.rejects(halted.read, noAnswer);
+  await passing(1);
+  assert.ok(halted.stop.signal.aborted, "waited for without end");
+  await unread;
+
+  // Before the answer it is the same, and one refused or without content waits for nothing.
+  const none = new AbortController();
+  const silent = listening(new Promise((_, refuse) => none.signal.addEventListener("abort", () => refuse(none.signal.reason))), none, 1000);
+  const unheard = assert.rejects(silent, (e) => e === none.signal.reason);
+  await passing(1000);
+  assert.ok(none.signal.aborted, "waited for without end");
+  await unheard;
+  const over = new AbortController(), empty = new Response(null, { status: 204 });
+  await assert.rejects(listening(Promise.reject(lost), over, 1000), (e) => e === lost);
+  assert.equal(await listening(Promise.resolve(empty), over, 1000), empty);
+  await passing(5000);
+  assert.deepEqual([slow, { stop: over }].map((x) => x.stop.signal.aborted), [false, false]);
 });
 
 test("an answer comes through as it is", async () => {

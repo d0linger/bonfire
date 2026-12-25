@@ -8,6 +8,8 @@
 // show nowhere. Every booking here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
@@ -23,6 +25,12 @@ const address = "#Journal/" + year.ID + "/" + ledger.ID;
 // What a proxy answers for a server that is not there.
 const proxyPage = { status: 502, contentType: "text/html", body: "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>" };
 const nothingChanged = "The server could not carry this out. This attempt changed nothing. Try again.";
+// Begins an answer and falls silent in the middle of it.
+const halting = createServer((_, response) => {
+  response.writeHead(200, { "Content-Type": "application/json" });
+  response.write("[");
+}).listen(0, "127.0.0.1");
+await once(halting, "listening");
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -111,6 +119,10 @@ try {
     // waits for an answer: about the session, about the years, or about the
     // workspace the address names, which it reads after the first one. What
     // that attempt gets later neither replaces the form nor undoes the sign-in.
+    // Until the page is open nobody asks how long the sign-in lasts either: a
+    // refusal would show the form beside an attempt still under way.
+    let lasting = 0;
+    await page.route("**/api/session", (route) => (lasting++, route.continue()));
     for (const [held, before] of [[start, 0], ["**/api/years", 0], [later, 1]]) {
       down = proxyPage;
       await page.reload();
@@ -124,8 +136,11 @@ try {
         await route.fulfill(proxyPage).catch(() => {});
       }, { times: before + 1 });
       if (held !== start) down = null;
+      const known = lasting;
       await button(page, "Try again now").click();
       await arrived.promise;
+      await page.waitForTimeout(200);
+      assert.equal(lasting, known, "The session was asked about before the page was open" + at);
       await button(page, "Go to sign-in").click();
       await page.locator("#login").waitFor();
       down = null;
@@ -144,19 +159,24 @@ try {
       await dialog.waitFor({ state: "detached" });
     }
 
+    assert.ok(lasting > 0, "The session was never asked about" + at);
+
     // An attempt that has failed leaves nothing on its way either: the refusal
-    // of its question about the session comes after the next sign-in.
-    let opened = 0;
+    // of what it asked beside the question that failed comes after the next
+    // sign-in.
     const questioned = Promise.withResolvers(), told = Promise.withResolvers();
-    await page.route("**/api/session", async (route) => {
+    await page.route("**/api/events", async (route) => {
       questioned.resolve();
       await told.promise;
       await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ message: "Sign in again." }) }).catch(() => {});
     }, { times: 1 });
-    await page.route(later, (route) => (opened++ ? ((down = proxyPage), route.fulfill(proxyPage)) : route.continue()), { times: 2 });
+    await page.route("**/api/years", async (route) => {
+      await questioned.promise;
+      down = proxyPage;
+      await route.fulfill(proxyPage);
+    }, { times: 1 });
     await page.reload();
     await waiting("A failure beside an open question");
-    await questioned.promise;
     await button(page, "Go to sign-in").click();
     await page.locator("#login").waitFor();
     down = null;
@@ -217,19 +237,31 @@ try {
     await plain("A reading without an answer");
 
     // A server that falls silent in the middle of a start, without closing the
-    // connection, counts as not answering after a while. The page tries again.
-    const taken = Promise.withResolvers();
-    await page.route("**/api/years", () => taken.resolve(), { times: 1 });
+    // connection, counts as not answering after a while, also within an answer
+    // it has begun. The page tries again.
     await page.clock.install();
-    await page.reload();
-    await taken.promise;
-    await page.clock.runFor(20001);
-    await waiting("A server fallen silent");
-    await cashbook.waitFor();
+    for (const begun of [false, true]) {
+      const taken = Promise.withResolvers();
+      await page.route("**/api/years", (route) => {
+        if (!begun) return taken.resolve();
+        halting.once("request", taken.resolve);
+        return route.continue({ url: "http://127.0.0.1:" + halting.address().port + "/" });
+      }, { times: 1 });
+      await page.reload();
+      await taken.promise;
+      // Time for what the server does send to arrive.
+      await page.waitForTimeout(300);
+      await page.clock.runFor(20001);
+      await waiting(begun ? "A server fallen silent within an answer" : "A server fallen silent");
+      await page.clock.runFor(2001);
+      await cashbook.waitFor();
+    }
     await context.close();
   }
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
+  halting.closeAllConnections();
+  halting.close();
 }
 console.log("PASS a restarting server: the page waits and goes on by itself, and a save says what is certain");

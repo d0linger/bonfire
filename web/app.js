@@ -113,7 +113,7 @@ import {
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
-import { answerOf, mayChange, noAnswer, reach, refusal } from "./reach.js";
+import { answerOf, listening, mayChange, noAnswer, reach, refusal } from "./reach.js";
 import {
   receiptForm,
   cashPayments,
@@ -529,17 +529,15 @@ async function api(path, body, token = auth, signal = startStop?.signal) {
   )
     headers["X-Bonfire-Donor"] = "true";
   const saving = mayChange(body);
-  // A server that takes a request of the start and never answers it is not
-  // there either. The answer itself may take a slow line longer.
-  const start = startStop,
-    silent = start && setTimeout(() => start.abort(), signInWait);
-  const response = await reach("/api/" + path, {
+  const sending = reach("/api/" + path, {
     method: body ? "POST" : "GET",
     headers,
     cache: "no-store",
     body: body ? JSON.stringify(body) : undefined,
     signal,
-  }, saving).finally(() => clearTimeout(silent));
+  }, saving);
+  // A server that takes a request of the start and falls silent is not there.
+  const response = await (startStop ? listening(sending, startStop, signInWait) : sending);
   // Every answer names the release the server runs. It is taken as each answer
   // arrives, so the last answer is the current one and none applies late.
   const release = response.headers.get("X-Bonfire-Release");
@@ -8486,8 +8484,6 @@ async function onlineStart(user) {
           "");
     await selectFiscalWorkspace(yearID);
     logged = true;
-    // One without an answer is asked again by itself.
-    watchSession().catch(() => {});
     // A reload or a link opens the page it names, where this account may.
     const requested = requestedPlace();
     if (requested) {
@@ -8504,6 +8500,10 @@ async function onlineStart(user) {
         if (startStop && noAnswer(error)) throw error;
       }
     }
+    // Asked last, and not waited for: a refusal shows the sign-in form, which
+    // must not stand there while the start goes on. One without an answer is
+    // asked again by itself.
+    watchSession().catch(() => {});
     return;
   }
   events = await api("events");

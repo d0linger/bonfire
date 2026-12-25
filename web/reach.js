@@ -41,6 +41,27 @@ export async function reach(url, options = {}, saving = false) {
   }
 }
 
+// Gives a request up through its controller once the server has said nothing for
+// so long, before its answer or in the middle of it: a connection can stay open
+// although nobody is there. An answer whose parts keep arriving takes the time
+// it needs.
+export async function listening(sending, stop, wait) {
+  const heard = (awaited) => {
+    const silent = setTimeout(() => stop.abort(), wait);
+    return awaited.finally(() => clearTimeout(silent));
+  };
+  const response = await heard(sending);
+  if (!response.body) return response;
+  const parts = response.body.getReader();
+  return new Response(new ReadableStream({
+    async pull(answer) {
+      const { done, value } = await heard(parts.read());
+      if (done) answer.close();
+      else answer.enqueue(value);
+    },
+  }), response);
+}
+
 // Whether an error says that BONFIRE itself did not answer, or not to the
 // end: the errors made here keep what caused them, and a proxy has its own.
 export const noAnswer = (error) => !!error.cause || [502, 503, 504].includes(error.status);
