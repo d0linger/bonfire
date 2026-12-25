@@ -3235,7 +3235,7 @@ details.trend-table {
     grid-row: 2;
   }
 }
-/* ---------- Overdue invoices ---------- */
+/* ---------- Invoices waiting for money ---------- */
 .overdue-list {
   display: grid;
   gap: 0;

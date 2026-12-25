@@ -236,7 +236,7 @@ test("the sample bookings give every template something to show", () => {
     assert.ok(prices.some((r) => r.Data.Category === category && r.Data.Status === "Freigegeben"));
 });
 
-test("a reminder is offered for an issued invoice still open, and shown overdue after 30 days", async () => {
+test("a reminder is offered for an issued invoice still open, and shown overdue once it is due", async () => {
   const { overdueClaims, remindableClaims } = await import("../web/sponsorship.js");
   const at = (ID, Kind, Date, Data) => ({ ID, Kind, Data: { Date, ...Data } });
   // An invoice's archive names the amount it asked for.
@@ -260,6 +260,15 @@ test("a reminder is offered for an issued invoice still open, and shown overdue 
   const open = remindableClaims(rows);
   assert.deepEqual(open.map((c) => [c.claim.ID, c.outstanding, c.invoice.number]), [["open", 6000, 5], ["recent", 2000, 8]]);
   assert.deepEqual(overdueClaims(rows, "2042-03-10").map((c) => c.claim.ID), ["open"]);
+  // The due day agreed with the sponsor decides, earlier or later than the 30
+  // days an invoice without one has; it is overdue from the day after.
+  const agreed = (id, due) => rows.map((r) => (r.ID === id ? { ...r, Data: { ...r.Data, Fields: { due } } } : r));
+  const overdue = (list, day) => overdueClaims(list, day).map((c) => [c.claim.ID, c.due]);
+  assert.deepEqual(overdue(rows, "2042-02-11"), []);
+  assert.deepEqual(overdue(rows, "2042-02-12"), [["open", "2042-02-11"]]);
+  assert.deepEqual(overdue(agreed("recent", "2042-03-08"), "2042-03-08"), [["open", "2042-02-11"]]);
+  assert.deepEqual(overdue(agreed("recent", "2042-03-08"), "2042-03-09"), [["open", "2042-02-11"], ["recent", "2042-03-08"]]);
+  assert.deepEqual(overdue(agreed("open", "2042-05-01"), "2042-04-10"), [["recent", "2042-03-31"]]);
   // A reminder within the last 30 days holds the invoice back until they pass.
   const reminded = [...rows, original("r-open", "open", 9, "2042-03-01", "reminder")];
   assert.equal(remindableClaims(reminded)[0].reminder.number, 9);

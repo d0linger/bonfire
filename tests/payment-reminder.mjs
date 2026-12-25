@@ -1,4 +1,4 @@
-// An open sponsorship invoice older than 30 days shows on its workspace's
+// An open sponsorship invoice past its due day shows on its workspace's
 // overview with the way to its payment reminder. The reminder is a numbered
 // original in a series of its own: it names the invoice by number and date,
 // what came in since, the amount still open and a new due date, and leaves
@@ -34,17 +34,18 @@ const organization = op("organization", {
 const sponsor = op("contact", { Label: "Synthetic sponsor " + tag, Address: "Sample road 3\n1111 Sample town" });
 const patron = op("contact", { Label: "Synthetic patron " + tag, Address: "Sample road 5\n1111 Sample town" });
 const wallet = op("wallet", { Label: "Practice purse" });
-// What an invoice needs: a service period and a due date.
+// What an invoice may name: a service period and an agreed due date.
 const invoiceFields = { service: "Banner at the fair", due: Y + "-03-15" };
 const claim = op("sponsorship", { Label: "Practice banner", Amount: 10000, Contact: sponsor.Target, Fields: { ...invoiceFields, paymentRef: "Practice reference A" } });
 const part = op("payment", { Label: "Part payment", Amount: 4000, Method: "Bar", Reference: claim.Target, Wallet: wallet.Target, Date: Y + "-03-20" });
 const settled = op("sponsorship", { Label: "Settled banner", Amount: 3000, Contact: patron.Target, Fields: invoiceFields });
 const settledPay = op("payment", { Label: "Payment", Amount: 3000, Method: "Bar", Reference: settled.Target, Wallet: wallet.Target, Date: Y + "-03-20" });
-const second = op("sponsorship", { Label: "Second banner", Amount: 2500, Contact: patron.Target, Fields: invoiceFields });
-await call(path, { Ops: [organization, sponsor, patron, wallet, claim, part, settled, settledPay, second] });
+const second = op("sponsorship", { Label: "Second banner", Amount: 2500, Contact: patron.Target, Fields: { service: invoiceFields.service } });
+const early = op("sponsorship", { Label: "Early banner", Amount: 1500, Contact: patron.Target, Fields: invoiceFields });
+await call(path, { Ops: [organization, sponsor, patron, wallet, claim, part, settled, settledPay, second, early] });
 // The invoices, issued on 1 March of that year like any original.
 const invoiced = {};
-for (const subject of [claim, settled, second]) {
+for (const subject of [claim, settled, second, early]) {
   const number = (await call(path, {})).nextNumber;
   await call(path, {
     Ops: [{
@@ -57,8 +58,6 @@ for (const subject of [claim, settled, second]) {
   });
   invoiced[subject.Target] = number;
 }
-// The second invoice was reminded 40 days ago: it is listed again, and its
-// next reminder is a round of its own beside the first.
 const reminderOp = (round, day, number) => ({
   ID: randomUUID(), Kind: "original", Target: "original:" + second.Target + ":reminder" + (round ? ":" + round : ""), Base: 0,
   Data: {
@@ -67,7 +66,6 @@ const reminderOp = (round, day, number) => ({
   },
 });
 const longAgo = new Date(Date.now() - 40 * 86400000).toISOString().slice(0, 10);
-await call(path, { Ops: [reminderOp(0, longAgo, (await call(path, {})).nextNumber)] });
 // The claim's reference changes after its invoice: the reminder repeats the
 // reference the invoice printed.
 await call(path, { Ops: [{ ...claim, ID: randomUUID(), Base: 1, Data: { ...claim.Data, Fields: { ...claim.Data.Fields, paymentRef: "Practice reference B" }, Note: "Reference changed after the invoice" } }] });
@@ -77,9 +75,10 @@ await createUser(admin, { Name: reader, Password: readerPassword, Role: "Read", 
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
-async function open(options, user = "leitung", password = testPassword()) {
+async function open(options, user = "leitung", password = testPassword(), now = "") {
   const context = await browser.newContext(options);
   const page = await context.newPage();
+  if (now) await page.clock.setFixedTime(now);
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
   // The event's own overview, as the workspace switch opens it.
@@ -96,13 +95,34 @@ const audit = async (page, where) => {
 };
 
 try {
+  // On the day after the agreed due day, 15 days after the invoice, the list
+  // names it and its reminder can be issued. The invoice that names no due
+  // day waits its 30 days.
+  const soon = await open({ viewport: { width: 1360, height: 900 } }, "leitung", testPassword(), Y + "-03-16T10:00:00");
+  await soon.page.locator(".overdue-list li").first().waitFor();
+  assert.deepEqual((await soon.page.locator(".overdue-list li").allInnerTexts()).map((text) => /Due 15\/03|Open for more/.exec(text)?.[0]), ["Due 15/03", "Due 15/03"]);
+  await soon.page.locator(".overdue-list li").filter({ hasText: patron.Data.Label }).getByRole("button", { name: "Payment reminder" }).click();
+  const soonActions = soon.page.locator("#doc-actions");
+  await soonActions.getByRole("button", { name: "Issue original" }).click();
+  await soonActions.getByRole("group", { name: "Issue original" }).getByRole("button", { name: "Yes, issue" }).click();
+  await soonActions.getByText(/^Original no\. \d+ was issued on/).waitFor();
+  assert.equal((await call(path, {})).entries.find((r) => r.ID === "original:" + early.Target + ":reminder").Data.Date, Y + "-03-16");
+  await soon.context.close();
+  await call(path, { Ops: [op("payment", { Label: "Payment", Amount: 1500, Method: "Bar", Reference: early.Target, Wallet: wallet.Target, Date: Y + "-03-20" })] });
+
+  // Today: the second invoice was reminded 40 days ago, so it is listed again,
+  // and its next reminder is a round of its own beside the first.
+  await call(path, { Ops: [reminderOp(0, longAgo, (await call(path, {})).nextNumber)] });
   const desk = await open({ viewport: { width: 1360, height: 900 } });
   const list = desk.page.locator(".overdue-list li");
   await list.first().waitFor();
-  // The paid invoice is not listed; the two open ones are, oldest first.
+  // The paid invoice is not listed; the two open ones are, one with the day it
+  // was due, the other, which names none, with the time it has been open.
   assert.equal(await list.count(), 2);
+  await desk.page.getByRole("heading", { name: "Overdue sponsorship invoices", exact: true }).waitFor();
   const row = list.filter({ hasText: sponsor.Data.Label });
-  assert.match(await row.innerText(), new RegExp("Invoice No\\. " + invoiced[claim.Target] + "[\\s\\S]*€\\s?60,00"));
+  assert.match(await row.innerText(), new RegExp("Invoice No\\. " + invoiced[claim.Target] + " · 01/03/" + Y + " · Due 15/03/" + Y + "[\\s\\S]*€\\s?60,00"));
+  assert.match(await list.filter({ hasText: patron.Data.Label }).innerText(), new RegExp(" · 01/03/" + Y + " · Open for more than 30 days · Reminded "));
   await audit(desk.page, "1360");
 
   // The list leads to the reminder for that invoice.

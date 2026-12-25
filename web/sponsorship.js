@@ -71,14 +71,16 @@ export function remindableClaims(rows) {
     .filter((c) => c.invoice);
 }
 const daysBefore = (day, days) => new Date(Date.parse(day + "T00:00:00Z") - days * 86400000).toISOString().slice(0, 10);
+// Where no due date was agreed with the sponsor, an invoice has this long.
+export const paymentDays = 30;
 // A reminder is sent again once the one before has had its days; the next is
 // a round of its own.
 export const remindAgain = (reminder, day, days = 30) => !reminder || reminder.date < daysBefore(day, days);
-// Open invoices issued more than the given days before the day, oldest first;
-// one reminded within those days waits until they have passed again.
-export function overdueClaims(rows, day, days = 30) {
-  const before = daysBefore(day, days);
+// Open invoices whose due day has passed, the longest overdue first; one
+// reminded lately waits until it can be reminded again.
+export function overdueClaims(rows, day) {
   return remindableClaims(rows)
-    .filter((c) => c.invoice.date < before && remindAgain(c.reminder, day, days))
-    .sort((a, b) => a.invoice.date.localeCompare(b.invoice.date) || a.invoice.number - b.invoice.number);
+    .map((c) => ({ ...c, due: c.claim.Data.Fields?.due || daysBefore(c.invoice.date, -paymentDays) }))
+    .filter((c) => c.due < day && remindAgain(c.reminder, day))
+    .sort((a, b) => a.due.localeCompare(b.due) || a.invoice.date.localeCompare(b.invoice.date) || a.invoice.number - b.invoice.number);
 }
