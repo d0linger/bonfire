@@ -89,7 +89,12 @@ try {
   const kind = page.locator("dialog[open] select[name=type]");
   if ((await kind.inputValue()) !== "sponsorship") await kind.selectOption("sponsorship");
   await record.locator("[name=field_settlement]").waitFor();
-  // Invoice lines are numbered anew once one is removed, and keep what they hold.
+  // Invoice lines are numbered anew once one is removed, and keep what they
+  // hold. A sum typed before is not said of the amount they add up to.
+  const note = record.locator(".amount-note");
+  await record.locator("[name=amount]").fill("60+40");
+  await record.locator("[name=amount]").press("Tab");
+  await note.getByText("60+40 = € 100,00").waitFor();
   await record.locator("details.line-items > summary").click();
   const lines = record.locator(".line-editor"), add = lines.getByRole("button", { name: "Add line", exact: true });
   for (const [i, price] of ["1,00", "2,00", "3,00"].entries()) {
@@ -97,6 +102,7 @@ try {
     await lines.getByLabel("Description, line " + (i + 1), { exact: true }).fill('Part "' + (i + 1) + '" ');
     await lines.getByLabel("Unit price, line " + (i + 1), { exact: true }).fill(price);
   }
+  await note.waitFor({ state: "detached" });
   await lines.getByRole("button", { name: "Remove line 1", exact: true }).click();
   assert.deepEqual(await lines.locator("[data-line-remove]").evaluateAll((all) => all.map((b) => b.title)), ["Remove line 1", "Remove line 2"]);
   assert.ok(await lines.getByLabel("Quantity, line 1", { exact: true }).evaluate((input) => input === document.activeElement));

@@ -102,7 +102,7 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	// Contacts are kept in the general cashbook; a fair's bookings name them.
 	hidden, shown, gone := uuid(), uuid(), uuid()
 	post(ledger, op{ID: uuid(), Target: hidden, Kind: "contact",
-		Data: data{Label: mark + " Hidden Ltd", Date: day, Address: "Lantern Lane 1", Fields: map[string]string{"birth": "1903-04-05"}}})
+		Data: data{Label: mark + " Hidden Ltd", Date: day, Address: "Lantern Lane 1, ΟΔΟΣ", Fields: map[string]string{"birth": "1903-04-05"}}})
 	post(ledger, op{ID: uuid(), Target: shown, Kind: "contact", Data: data{Label: mark + " Shown Ltd", Date: day}})
 	post(ledger, op{ID: uuid(), Target: gone, Kind: "contact", Data: data{Label: "Erasable " + mark, Date: day}})
 	income := func(label, reference, contact string) op {
@@ -229,6 +229,7 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	want(f.cookie, mark+" >12,50", "booking:banner@Other fair")
 	want(f.cookie, mark+" <12", "booking:advance@Other fair")
 	want(f.cookie, "Lane Hidden", "contact:Hidden Ltd@"+cashbook)
+	want(f.cookie, "οδος Hidden", "contact:Hidden Ltd@"+cashbook)
 	where := func(cookie, query string) []searchFound {
 		t.Helper()
 		hits, err := search(cookie, query)

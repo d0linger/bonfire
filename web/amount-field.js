@@ -77,15 +77,18 @@ export function watchAmounts() {
   /** @param {Event} event */
   const field = (event) => /** @type {HTMLInputElement | null} */ (event.target instanceof HTMLInputElement && event.target.matches("[data-amount]") ? event.target : null);
   document.addEventListener("input", (event) => {
+    // After every listener: one amount can fill another, as a line item does the total.
+    setTimeout(dropStaleNotes);
     const input = field(event);
-    if (!input) return void setTimeout(dropStaleNotes);
+    if (!input) return;
     const text = input.value.trim();
     note(input, !text || plain.test(text) || amountProblem(text) ? "" : "= " + eur(typedCents(text)));
   });
   // Before every other listener, so all of them read the result.
   document.addEventListener("change", (event) => {
+    setTimeout(dropStaleNotes);
     const input = field(event);
-    if (!input) return void setTimeout(dropStaleNotes);
+    if (!input) return;
     const text = input.value.trim(), problem = amountProblem(text);
     if (problem || !text || plain.test(text)) return note(input, problem, true);
     input.value = amountInput(typedCents(text));

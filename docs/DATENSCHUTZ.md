@@ -16,7 +16,7 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 
 BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschlüsselte Archive. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
 
-**Aufnahmeort in Belegfotos.** Vor dem Speichern entfernt der Browser aus JPEG- und PNG-Fotos, was das Handy neben dem Bild hineinschreibt, etwa Aufnahmeort, Gerät und Uhrzeit, und verkleinert Fotos über 700 kB. Früher gespeicherte Belege bleiben, wie sie sind.
+**Aufnahmeort in Belegfotos.** Vor dem Speichern entfernt der Browser aus JPEG- und PNG-Fotos, was das Handy neben dem Bild hineinschreibt, etwa Aufnahmeort, Gerät und Uhrzeit. Fotos über 700 kB verkleinert er dabei, außer die volle Auflösung wird gewählt oder das Bild würde nicht kleiner. Früher gespeicherte Belege bleiben, wie sie sind.
 
 **Belege an Buchungen.** Einen hochgeladenen Beleg sieht jedes Konto, das den Arbeitsbereich öffnen darf, auch ein Konto mit der Rolle **Read**, denn die Kassenprüfung braucht ihn. Das gilt auch für Belege an Spenden. Der Zugriff auf Spendendaten schützt nur Geburtsdatum, Kennzeichen und ausgestellte Spendenbestätigungen, nicht den Inhalt hochgeladener Dateien. Deshalb nur hochladen, was die Buchung belegt, und Geburtsdatum oder Kontonummer auf einem Spendenformular vorher schwärzen, wenn nicht alle Lesenden sie sehen sollen.
 

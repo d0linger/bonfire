@@ -49,11 +49,12 @@ function dateRule(word) {
   return (date) => date.startsWith(start) && date.slice(4).startsWith(rest);
 }
 /**
- * A text in lower case as the server has it, one letter at a time: JavaScript
- * would give "İ" a second dot and a "Σ" ending a word another form.
+ * A text as it is compared, the same as lowered in server/search_words.go: in
+ * lower case, where JavaScript alone would give "İ" a second dot, with one
+ * sigma for both forms.
  * @param {unknown} text @returns {string}
  */
-const lower = (text) => String(text ?? "").replace(/İ/g, "i").replace(/Σ/g, "σ").toLowerCase();
+const lower = (text) => String(text ?? "").replace(/İ/g, "i").toLowerCase().replace(/ς/g, "σ");
 /** Whether a text holds the number as a whole. @param {string} text @param {string} number */
 const holdsNumber = (text, number) => new RegExp("(^|\\D)" + number + "(\\D|$)").test(text);
 

@@ -46,7 +46,7 @@ test("a JPEG keeps its picture, its colours and how it stands, and loses the res
   }
 });
 
-test("a JPEG in print colours and one with restart markers keep their picture", async () => {
+test("a JPEG in print colours and one of noise keep their picture, and one cut off what arrived", async () => {
   const print = await picture().toColourspace("cmyk").withExif(place).jpeg().toBuffer();
   assert.deepEqual(await sharp(bare(print)).raw().toBuffer(), await sharp(print).raw().toBuffer());
   const noise = await sharp(Buffer.from(Array.from({ length: 300 * 200 * 3 }, (_, i) => (i * 7919) % 251)), { raw: { width: 300, height: 200, channels: 3 } }).jpeg({ quality: 100 }).toBuffer();
@@ -55,6 +55,18 @@ test("a JPEG in print colours and one with restart markers keep their picture", 
   const cut = bare(noise.subarray(0, noise.length - 200));
   assert.deepEqual([...cut.subarray(-2)], [0xff, 0xd9]);
   assert.equal((await sharp(cut, { failOn: "none" }).metadata()).width, 300);
+});
+
+test("a JPEG keeps its restart markers, also those after fill bytes", async () => {
+  // Two grey blocks, each a byte of data, by the shortest tables there are.
+  const table = (kind) => "ffc4 0014 " + kind + "01" + "00".repeat(15) + "00";
+  const head = "ffd8 ffdb 0043 00" + "01".repeat(64) + "ffc0 000b 08 0008 0010 01 01 11 00" + table("00") + table("10") + "ffdd 0004 0001";
+  const note = "fffe 0006 4e6f7465";
+  for (const restart of ["ffd0", "ffffd0", "ffffffffd0"]) {
+    const file = (more) => Buffer.from((head + more + "ffda 0008 01 01 00 00 3f 00 3f" + restart + "3f ffd9").replaceAll(" ", ""), "hex");
+    assert.deepEqual(bare(file(note)), file(""));
+    assert.deepEqual(await sharp(bare(file(note)), { failOn: "warning" }).greyscale().raw().toBuffer(), Buffer.alloc(16 * 8, 128));
+  }
 });
 
 test("a PNG keeps its picture and transparency, and loses its texts", async () => {

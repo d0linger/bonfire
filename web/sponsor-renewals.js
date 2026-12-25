@@ -6,11 +6,21 @@ import { amountBox } from "./amount-field.js";
 import { esc, named, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
+// A contact as the server gives those of other workspaces: one merged into
+// another is that one, any other archived one is none.
+function contactOf(contacts, id) {
+  for (let left = 32; left && contacts.get(id)?.Retired; left--) id = contacts.get(id).Fields?.mergedInto;
+  return contacts.get(id)?.Retired ? "" : id || "";
+}
+
 // The sponsors listed here, each with the receivable of this year that renewed
 // it. That is judged over both whole years, as a sponsor of the cashbook may
-// have been asked in an event: a receivable renews one sponsor at most.
-export function renewalList(out, entries) {
-  const here = entries.filter((r) => r.Kind === "sponsorship" && !r.Data.Retired);
+// have been asked in an event: a receivable renews one sponsor at most. Those
+// of this workspace are its entries, those of the others came with the list.
+export function renewalList(out, entries, scope) {
+  const contacts = new Map(entries.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data]));
+  const here = entries.filter((r) => r.Kind === "sponsorship" && !r.Data.Retired).map(({ ID, Data }) =>
+    ({ ID, Data: { ...Data, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event : scope.Name } }));
   const renewed = renewedSponsors(out.sponsors, [...here, ...out.others.map((r) => ({ ID: r.ID, Data: r, Space: r }))]);
   return out.sponsors.filter((x) => x.Here).map((sponsor) => ({ sponsor, renewed: renewed.get(sponsor) }));
 }

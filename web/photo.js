@@ -86,10 +86,11 @@ function bareJPEG(b) {
       parts.push(segment);
     at = end;
     if (marker === 0xda) {
-      // The picture's data runs to the next marker that is neither escaped nor a restart.
+      // The picture's data runs to the next marker that is neither escaped
+      // nor a restart; any may follow fill bytes.
       let to = at;
       do to = b.indexOf(0xff, to) + 1;
-      while (to && to < b.length && (b[to] === 0 || (b[to] >= 0xd0 && b[to] <= 0xd7)));
+      while (to && to < b.length && (b[to] === 0 || b[to] === 0xff || (b[to] >= 0xd0 && b[to] <= 0xd7)));
       const stop = to && to < b.length ? to - 1 : b.length;
       parts.push(b.subarray(at, stop));
       at = stop;

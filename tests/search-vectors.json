@@ -69,6 +69,7 @@
     { "query": "ipek", "finds": { "fee": ["Payer"] } },
     { "query": "İPEK", "finds": { "fee": ["Payer"] } },
     { "query": "οδοσ", "finds": { "fee": ["Payer"] } },
+    { "query": "οδος", "finds": { "fee": ["Payer"] } },
     { "query": "second letter", "finds": { "banner": ["Note"] } },
     { "query": "bäckerei letter", "finds": { "banner": ["Contact", "Note"] } },
     { "query": "north", "finds": { "fee": ["Bar"] } },

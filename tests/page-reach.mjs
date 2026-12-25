@@ -37,14 +37,19 @@ try {
   await page.locator("#login button:not([type=button])").click();
   await page.locator("#fiscal-switch").waitFor({ state: "attached" });
   await chooseFiscalYear(page, year.ID);
-  const settled = (tab) => tab.waitForFunction(() => location.hash && !document.querySelector('article[aria-busy="true"]'));
+  // A page with its workspace: the cashbook and an event have some of the
+  // same pages, and a way to one of them is none to the other.
+  const pageOf = (hash) => {
+    const [name, , space] = decodeURIComponent(hash.slice(1)).split("/");
+    return name + (space === event.ID ? " of the event" : "");
+  };
   const place = async (tab = page) => {
-    await settled(tab);
-    return tab.evaluate(() => decodeURIComponent(location.hash.slice(1).split("/")[0]));
+    await tab.waitForFunction(() => location.hash && !document.querySelector('article[aria-busy="true"]'));
+    return pageOf(await tab.evaluate(() => location.hash));
   };
 
   // From the overview, each entry of a menu, tab or page that leads on is
-  // clicked once, then those of the pages it opened.
+  // clicked once in either workspace, then those of the pages it opened.
   const reached = new Set([await place()]), clicked = new Set(), places = [await page.evaluate(() => location.hash)];
   const arrive = (wanted) =>
     page.waitForFunction(
@@ -70,8 +75,9 @@ try {
       }),
     );
     for (const [selector, attribute, value] of entries) {
-      if (clicked.has(selector)) continue;
-      clicked.add(selector);
+      const key = selector + (from.includes(event.ID) ? " of the event" : "");
+      if (clicked.has(key)) continue;
+      clicked.add(key);
       await back();
       const entry = page.locator(selector).first();
       if (selector.startsWith("nav") && !(await entry.isVisible())) await page.locator("#admin-navigation summary").click();
@@ -93,7 +99,9 @@ try {
   reached.add(await place());
 
   // Each name as the address of a new tab, in the cashbook and, for the
-  // event's own pages, in the event.
+  // event's own pages, in the event. The cashbook's menus leave those out, as
+  // hardly one has wallets or prices of its own; there the way to the event's
+  // page is enough.
   const own = [...eventTabs, ...onlineEventTabs].map(([name]) => name);
   const addresses = [...names].flatMap((name) => (own.includes(name) ? [[name, ""], [name, event.ID]] : [[name, ""]]));
   const lost = [];
@@ -105,7 +113,7 @@ try {
       await tab.goto(origin + "/#" + [name === "Wallet list" ? "Geldtaschenliste" : name, year.ID, space].map(encodeURIComponent).join("/"));
       await tab.locator("article h1, article h2").first().waitFor();
       const at = await place(tab);
-      if (!reached.has(at)) lost.push(name + " → " + at);
+      if (!reached.has(at) && (space || !reached.has(at + " of the event"))) lost.push(name + " → " + at);
     }
   }));
   assert.deepEqual(lost, [], "Only an address leads to these pages. Reached by clicks: " + [...reached].join(", "));

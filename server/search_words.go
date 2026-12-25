@@ -129,8 +129,12 @@ func dateRule(word string) func(string) bool {
 	}
 }
 
+// lowered is a text as it is compared: in lower case, letter by letter, with
+// one sigma for both forms, as web/booking-search.js writes it.
+func lowered(text string) string { return strings.ReplaceAll(strings.ToLower(text), "ς", "σ") }
+
 func searchWords(query string) []searchWord {
-	words := strings.Fields(strings.ToLower(query))
+	words := strings.Fields(lowered(query))
 	// The sign of a copied amount stands for itself: "€ 87,50" is one amount.
 	var said []string
 	for _, word := range words {
@@ -149,7 +153,7 @@ func searchWords(query string) []searchWord {
 	return out
 }
 
-// in gives where a text in lower case holds the word, a number only as a
+// in gives where a lowered text holds the word, a number only as a
 // whole; -1 when it does not.
 func (w searchWord) in(text string) int {
 	digit := func(i int) bool { return i >= 0 && i < len(text) && text[i] >= '0' && text[i] <= '9' }
@@ -192,7 +196,7 @@ func (b searchBooking) find(words []searchWord) ([]searchFound, bool) {
 		{"Contact", b.Contact}, {"Bar", b.Bar}, {"Reference", b.Reference}, {"Receipt", b.Receipt}, {"Note", b.Note}}
 	lower := make([]string, len(texts))
 	for i, t := range texts {
-		lower[i] = strings.ToLower(t.Text)
+		lower[i] = lowered(t.Text)
 	}
 	var found []searchFound
 	named := make([]bool, len(texts))

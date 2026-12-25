@@ -111,7 +111,7 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 			OR EXISTS(SELECT 1 FROM entries j WHERE j.event=o.id AND j.data->>'Contact'=c.id AND j.kind<>'donor-link')
 			ORDER BY o.general_ledger DESC,o.starts DESC,o.id LIMIT 1) v ON true
 		WHERE NOT $4 AND NOT EXISTS (SELECT FROM unnest($6::text[]) word
-			WHERE strpos(lower(concat_ws(' ',c.data->>'Label',c.data->>'Address')),lower(word))=0)
+			WHERE strpos(replace(lower(concat_ws(' ',c.data->>'Label',c.data->>'Address')),'ς','σ'),replace(lower(word),'ς','σ'))=0)
 		AND ($1 IN ('Admin','Write') OR v.id IS NOT NULL)
 		ORDER BY c.data->>'Label',c.id LIMIT $5)`,
 		pgx.QueryExecModeExec, role, user, text, digits, searchLimit+1, strings.Fields(text))

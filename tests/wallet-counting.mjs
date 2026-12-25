@@ -21,7 +21,7 @@ const count = async (Wallet, Phase, Amount) => ({ Kind: "count", Target: await c
 const stored = async (at) => (await call("online?event=" + at.ID, {})).entries.filter((r) => r.Kind === "count" && r.Data.Phase === "Ende").map((r) => r.Data);
 
 // Ten tills in two bars and two on their own, opened with € 100,00 each.
-const fete = await event("Counting fete"), alone = await event("Single till"), together = await event("Pooled fete");
+const fete = await event("Counting fete"), alone = await event("Single till"), together = await event("Pooled fete"), bare = await event("Fete without wallets");
 const [north, south] = [randomUUID(), randomUUID()];
 const names = Array.from({ length: 12 }, (_, i) => "Till " + (i + 1)), ids = names.map(() => randomUUID());
 await post(fete, ...[[north, "North bar"], [south, "South bar"]].map(([Target, Label]) => ({ Kind: "bar", Target, Data: { Date: day, Label } })));
@@ -147,6 +147,15 @@ try {
   await amount.fill("80");
   await save.click();
   await dialog.waitFor({ state: "detached" });
+  // One without a wallet is counted as a whole.
+  await walletsOf(bare.ID);
+  await page.getByRole("button", { name: "Count closing balance", exact: true }).click();
+  assert.equal(await form.locator("[name=field_countScope]").inputValue(), "all");
+  assert.equal(await wallet.isVisible() || await next.isVisible(), false);
+  await amount.fill("90");
+  await save.click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await stored(bare)).map((c) => [c.Amount, c.Wallet || ""]), [[9000, ""]]);
 
   // On a phone, in German: the names of the pending wallets lead to their
   // counts, and form, buttons and summary stay within the screen.

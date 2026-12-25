@@ -561,6 +561,28 @@ test("renewals pair each receivable with one sponsor, the same text first", () =
   assert.deepEqual([...renewedSponsors([acme, tent], [claim("t", "Tent", "acme")]).keys()], [tent]);
 });
 
+test("of the same text for two events, the event asked for counts as renewed, in whichever workspace", async () => {
+  const { renewalList } = await import("../web/sponsor-renewals.js");
+  const names = ["Fair", "Ball"], sponsors = names.map((Event) => ({ ID: Event, Here: true, Contact: "acme", Label: "Banner", Event }));
+  const claim = (ID, Data) => ({ ID, Kind: "sponsorship", Data: { Contact: "acme", Label: "Banner", ...Data } });
+  const renewed = (others, entries, scope) =>
+    renewalList({ sponsors, others }, entries, scope).filter((x) => x.renewed).map((x) => x.sponsor.Event + " " + x.renewed.ID);
+  const books = { General: true, Name: "Books" };
+  // Here in the cashbook, here in the event, and in another workspace.
+  assert.deepEqual(renewed([], [claim("r", { Fields: { event: " ball" } })], books), ["Ball r"]);
+  assert.deepEqual(renewed([], [claim("r", {})], { Name: "Ball" }), ["Ball r"]);
+  assert.deepEqual(renewed([{ ID: "r", Contact: "acme", Label: "Banner", Event: "Ball" }], [], books), ["Ball r"]);
+  // Both asked: each by its own, in any order. One for no event renews one of them.
+  assert.deepEqual(renewed([], [claim("b", { Fields: { event: "Ball" } }), claim("f", { Fields: { event: "Fair" } })], books), ["Fair f", "Ball b"]);
+  assert.equal(renewed([], [claim("r", {}), claim("b", { Fields: { event: "Ball" } })], books).join(), "Fair r,Ball b");
+  // A receivable left with a duplicate counts for the contact kept, as the
+  // server says it for other workspaces; one of an archived contact for none.
+  const contact = (ID, Data) => ({ ID, Kind: "contact", Data });
+  const twice = [contact("old", { Retired: true, Fields: { mergedInto: "older" } }), contact("older", { Retired: true, Fields: { mergedInto: "acme" } }), contact("acme", {})];
+  assert.deepEqual(renewed([], [...twice, claim("r", { Contact: "old", Fields: { event: "Ball" } })], books), ["Ball r"]);
+  assert.deepEqual(renewed([], [contact("old", { Retired: true }), claim("r", { Contact: "old", Fields: { event: "Ball" } })], books), []);
+});
+
 test("a renewed receivable is last year's, with the amount entered and an event of this year", async () => {
   const { renewalList, renewalPanel, renewedReceivable, renewedReceivables } = await import("../web/sponsor-renewals.js");
   const line = (Description, QuantityMilli, UnitCents) => ({ Description, QuantityMilli, UnitCents });
@@ -591,7 +613,7 @@ test("a renewed receivable is last year's, with the amount entered and an event 
   // One renewed in another workspace names it, and only the open ones can be ticked.
   const other = { ID: "z", Label: "Board", Contact: "c-a", Space: "Autumn <fete>", General: false };
   const away = sponsor("e", "Elsewhere", 1, { Here: false });
-  const list = renewalList({ sponsors: [board, many, away], others: [other] }, [{ ID: "y", Kind: "sponsorship", Data: { Label: "Old", Contact: "c-b", Retired: true } }]);
+  const list = renewalList({ sponsors: [board, many, away], others: [other] }, [{ ID: "y", Kind: "sponsorship", Data: { Label: "Old", Contact: "c-b", Retired: true } }], cashbook);
   assert.deepEqual(list.map((x) => [x.sponsor.ID, x.renewed?.ID]), [["a", "z"], ["b", undefined]]);
   const html = renewalPanel("2040", list, new Set(["b"]), false);
   assert.match(html, /Renewed<\/span> <small>.*Autumn &lt;fete&gt;/);

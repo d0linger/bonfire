@@ -8862,7 +8862,7 @@ async function fillRenewals() {
 // ask. Closed by hand, the list stays closed on this device and needs none.
 const renewalsKey = () => "bonfire-renewals:" + s.event.ID;
 function showRenewals() {
-  const place = article.querySelector("#renewals"), list = renewalList(renewals.out, rows());
+  const place = article.querySelector("#renewals"), list = renewalList(renewals.out, rows(), s.event);
   if (!place || !list.length) return;
   let folded = false;
   try {
@@ -8898,7 +8898,7 @@ function showRenewals() {
 // Selected sponsors get their receivables together: one date, each amount to change.
 function openRenewals(trigger) {
   canWrite();
-  const chosen = renewalList(renewals.out, rows()).filter((x) => !x.renewed && renewals.ticked.has(x.sponsor.ID)).map((x) => x.sponsor);
+  const chosen = renewalList(renewals.out, rows(), s.event).filter((x) => !x.renewed && renewals.ticked.has(x.sponsor.ID)).map((x) => x.sponsor);
   if (!chosen.length) throw Error("Select the sponsors first.");
   openEditor(trigger, "Create receivables",
     '<p class="booking-target">Booking destination <strong>' + esc(workspaceLabel()) + "</strong></p>" +
@@ -8917,7 +8917,7 @@ async function saveRenewals(f) {
   // Asked again before saving: someone else may have been faster.
   renewals.out = await api("events/renewals?event=" + encodeURIComponent(f.event));
   await sync();
-  const taken = renewalList(renewals.out, rows()).find((x) => x.renewed && f.chosen.some((c) => c.ID === x.sponsor.ID));
+  const taken = renewalList(renewals.out, rows(), s.event).find((x) => x.renewed && f.chosen.some((c) => c.ID === x.sponsor.ID));
   if (taken) throw Error(verbatim(taken.sponsor.ContactLabel || taken.sponsor.Label) + " has a receivable this year by now. Close this form and check the list.");
   await queueBatch(list.map((data, i) => ["sponsorship", data, f.targets[i]]));
   renewals.ticked.clear();
@@ -10899,15 +10899,14 @@ function updateCountOptions(form) {
   const e = form.elements;
   const pooled = e.field_countScope?.value === "all";
   const manual = e.field_countMode.value === "amount";
-  // Without wallets the form has no wallet to choose.
-  if (e.Wallet) e.Wallet.closest("label").hidden = e.Wallet.disabled = pooled;
+  e.Wallet.closest("label").hidden = e.Wallet.disabled = pooled;
   const next = form.querySelector('[data-next="wallet"]');
   if (next) next.hidden = pooled;
   if (!edit && e.Phase?.value === "Ende")
-    entryDialog.querySelector("#entry-title").textContent = pooled ? "Count closing balance" : countTitle(rows(), e.Wallet?.value);
+    entryDialog.querySelector("#entry-title").textContent = pooled ? "Count closing balance" : countTitle(rows(), e.Wallet.value);
   const hint = form.querySelector(".catalog-hint");
   if (hint) {
-    const fields = rows().find((r) => r.Kind === "wallet" && r.ID === e.Wallet?.value)?.Data.Fields;
+    const fields = rows().find((r) => r.Kind === "wallet" && r.ID === e.Wallet.value)?.Data.Fields;
     hint.textContent = pooled ? "" : openingFloatHint(fields);
     hint.hidden = !hint.textContent;
   }
