@@ -132,23 +132,9 @@ Der Grund nennt den Kontakt, in den die Dublette zusammengeführt wurde. Ist die
 
 **Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen.
 
-**Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung angehalten lassen und zuerst jeden „erledigten“ Eintrag des Löschverzeichnisses wiederholen, dessen Abschluss am selben Tag wie die Sicherung oder später liegt. Auf demselben Host stehen alle gelungenen Löschungen auch im Prüfprotokoll der abgelösten Datenbank `bf_rollback_…`. Sie ist gesperrt; dieser Befehl öffnet jede dieser Datenbanken kurz zum Lesen und nennt Zeitpunkt und Kennung:
+**Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung angehalten lassen und zuerst jeden „erledigten“ Eintrag des Löschverzeichnisses wiederholen, dessen Abschluss am selben Tag wie die Sicherung oder später liegt.
 
-```sh
-for d in $(docker exec bonfire-db psql -U bonfire -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'bf_rollback_%'"); do
-  docker exec -i bonfire-db psql -U bonfire -d postgres -qAt -v d="$d" <<'SQL'
-ALTER DATABASE :"d" ALLOW_CONNECTIONS true;
-\connect :d
-SELECT at, subject FROM audit WHERE action='Kontakt nach Ablauf der Aufbewahrung gelöscht' ORDER BY id;
-\connect postgres
-ALTER DATABASE :"d" ALLOW_CONNECTIONS false;
-SQL
-done
-```
-
-Auf einem neu aufgebauten Host war die abgelöste Datenbank leer; dort gilt allein das Löschverzeichnis.
-
-Bei einem „ausstehenden“ Eintrag steht nicht fest, ob die Löschung gelang oder an einer Buchung scheiterte, die in der Sicherung vielleicht noch fehlt. Nennt der Befehl oben die Kennungen des Eintrags, ist sie gelungen: ihn als „erledigt“ behandeln. Sonst zuerst die Anwendung starten und nur die Buchungen nachtragen, die seit der Sicherung fehlen, umgebuchte und entfernte zuerst in ihrer früheren Fassung. Dann die Anwendung wieder anhalten und den Eintrag wiederholen: Eine Buchung, an der die Löschung scheiterte, verhindert sie so wieder. Lässt sich nicht klären, welche Buchungen fehlen, den Eintrag stehen lassen und nicht wiederholen. Auch eine neue Löschung erst beginnen, wenn die fehlenden Buchungen nachgetragen sind.
+Bei einem „ausstehenden“ Eintrag steht nicht fest, ob die Löschung gelang oder an einer Buchung scheiterte, die in der Sicherung vielleicht noch fehlt. Ihn deshalb danach wiederholen: die Anwendung starten und nur die Buchungen nachtragen, die seit der Sicherung fehlen, umgebuchte und entfernte zuerst in ihrer früheren Fassung. Dann die Anwendung wieder anhalten und die Löschung wiederholen. Eine Buchung, an der sie scheiterte, verhindert sie so wieder. Lässt sich nicht klären, welche Buchungen fehlen, den Eintrag stehen lassen. Auch eine neue Löschung erst beginnen, wenn die fehlenden Buchungen nachgetragen sind.
 
 Alle Kennungen eines Eintrags in einem Befehl löschen, durch Kommas getrennt. Wie beim ersten Mal gelingt das für alle oder, wenn eine Buchung der letzten 7 Kalenderjahre einen der Kontakte nennt, für keinen. Das Schema einer älteren Sicherung hat die Wiederherstellung schon auf den Stand des Programms gebracht:
 
