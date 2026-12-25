@@ -179,13 +179,15 @@ func TestSponsorRenewals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Paid in parts for two events, it counts for the one with the first ID.
-	small, paidFor := fair("Synthetic small fair", earlier, "2393-08-01"), "Synthetic harbour fair"
-	if small < harbour {
-		paidFor = "Synthetic small fair"
+	// Paid in parts for two events, it counts for the one with the first ID,
+	// though the other's name comes first.
+	second, paidFor := fair("Synthetic summer fair", earlier, "2393-08-01"), "Synthetic summer fair"
+	if second > harbour {
+		f.value("UPDATE events SET name='Synthetic autumn fair' WHERE id=$1 RETURNING name", second)
+		paidFor = "Synthetic harbour fair"
 	}
 	assign(ledger(earlier), harbour, payment)
-	assign(ledger(earlier), small, rest)
+	assign(ledger(earlier), second, rest)
 	f.mustBook(harbour, claim("2393-05-01", "Banner", 2500, func(v *data) { v.Contact = bakery.Target }))
 	f.mustBook(other, claim("2393-05-02", "Elsewhere", 700, nil))
 	harbourNow := fair("Synthetic harbour fair", later, "2394-06-01")
