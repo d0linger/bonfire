@@ -7964,9 +7964,8 @@ function closingControls() {
           : "") +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
-          : s.closed
-            ? ""
-            : unpaidBillsNote(rows()) + closingNoteField()) +
+          : // A cashbook closed before its year keeps the note it has.
+            unpaidBillsNote(rows()) + (s.closed ? "" : closingNoteField())) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +

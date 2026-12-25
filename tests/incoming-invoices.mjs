@@ -51,6 +51,19 @@ await call("online?event=" + ready.ID, {
     { ID: randomUUID(), Kind: "actual", Target: randomUUID(), Base: 0, Data: { Date: year.Ends, Label: "Observed balance", Amount: 0 } },
   ],
 });
+// A general cashbook closed on its own, in a year still open.
+const [alone] = await unusedYears(call, Y + 20, Y + 80);
+const early = await call("years", { Name: "Bills in a closed cashbook " + alone + " " + tag, Starts: alone + "-01-01", Ends: alone + "-12-31" });
+const locked = (await call("events?year=" + early.ID)).find((e) => e.General);
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": locked.ID });
+await call("online?event=" + locked.ID, {
+  Ops: [
+    { ID: randomUUID(), Kind: "opening", Target: randomUUID(), Base: 0, Data: { Date: early.Starts, Label: "Opening balance", Amount: 0 } },
+    { ID: randomUUID(), Kind: "bill", Target: randomUUID(), Base: 0, Data: { Date: alone + "-06-01", Label: "Lamps " + tag, Amount: 6000 } },
+    { ID: randomUUID(), Kind: "actual", Target: randomUUID(), Base: 0, Data: { Date: early.Ends, Label: "Observed balance", Amount: 0 } },
+  ],
+});
+await call("online?event=" + locked.ID, { Action: "Abschluss" });
 // A bill without an amount is refused, and so is an expense paying more than is open.
 await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "bill", Target: randomUUID(), Base: 0, Data: { Date: clamp(day(0)), Label: "No amount", Amount: 0 } }] }, 422);
 await call("online?event=" + ledger.ID, {
@@ -160,6 +173,14 @@ try {
   await page.getByText("Closed. The checks were passed when the workspace was closed.", { exact: true }).waitFor();
   assert.match(await unpaid.innerText(), /^Benches /);
   assert.equal(await hint.count(), 0);
+  // A year whose cashbook is already closed is told the same as it closes; the
+  // cashbook keeps the note it has.
+  await page.goto(origin + "/#Perioden/" + early.ID + "/" + locked.ID);
+  await page.locator("main").getByRole("button", { name: "Close fiscal year", exact: true }).click();
+  assert.match(await closing.innerText(), /Incoming invoices to pay: 1 · €\s?60,00\s+They do not stop the closing\./);
+  assert.equal(await closing.locator("[name=closingNote]").count(), 0);
+  await closing.getByRole("button", { name: "Close fiscal year", exact: true }).click();
+  await page.locator("main").getByRole("button", { name: "Reopen fiscal year", exact: true }).waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
