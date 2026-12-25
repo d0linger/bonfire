@@ -127,13 +127,14 @@ try {
       down = proxyPage;
       await page.reload();
       await waiting("A reload before " + held);
-      const arrived = Promise.withResolvers(), late = Promise.withResolvers();
+      const arrived = Promise.withResolvers(), late = Promise.withResolvers(), answered = Promise.withResolvers();
       let left = before;
       await page.route(held, async (route) => {
         if (left-- > 0) return route.continue();
         arrived.resolve();
         await late.promise;
         await route.fulfill(proxyPage).catch(() => {});
+        answered.resolve();
       }, { times: before + 1 });
       if (held !== start) down = null;
       const known = lasting;
@@ -153,6 +154,7 @@ try {
       await cashbook.waitFor();
       await idle();
       late.resolve();
+      await within(answered.promise, "The late answer to " + held + " never left" + at);
       await page.waitForTimeout(500);
       await fill("After " + held);
       await button(dialog, "Cancel").click();
@@ -164,11 +166,12 @@ try {
     // An attempt that has failed leaves nothing on its way either: the refusal
     // of what it asked beside the question that failed comes after the next
     // sign-in.
-    const questioned = Promise.withResolvers(), told = Promise.withResolvers();
+    const questioned = Promise.withResolvers(), told = Promise.withResolvers(), refusedLate = Promise.withResolvers();
     await page.route("**/api/events", async (route) => {
       questioned.resolve();
       await told.promise;
       await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ message: "Sign in again." }) }).catch(() => {});
+      refusedLate.resolve();
     }, { times: 1 });
     await page.route("**/api/years", async (route) => {
       await questioned.promise;
@@ -184,6 +187,7 @@ try {
     await cashbook.waitFor();
     await idle();
     told.resolve();
+    await within(refusedLate.promise, "The late refusal never left" + at);
     await page.waitForTimeout(500);
     assert.equal(await page.locator("#login").count(), 0, "A late refusal undid the sign-in" + at);
     await fill("After a late refusal");
@@ -241,15 +245,12 @@ try {
     // it has begun. The page tries again.
     await page.clock.install();
     for (const begun of [false, true]) {
-      const taken = Promise.withResolvers();
-      await page.route("**/api/years", (route) => {
-        if (!begun) return taken.resolve();
-        halting.once("request", taken.resolve);
-        return route.continue({ url: "http://127.0.0.1:" + halting.address().port + "/" });
-      }, { times: 1 });
+      const silent = "http://127.0.0.1:" + halting.address().port + "/", taken = Promise.withResolvers();
+      // An answer begun has reached the page before its clock runs on.
+      if (begun) page.waitForResponse((response) => response.url() === silent).then(taken.resolve, taken.reject);
+      await page.route("**/api/years", (route) => (begun ? route.continue({ url: silent }) : taken.resolve()), { times: 1 });
       await page.reload();
       await within(taken.promise, "The start never asked for the years" + at);
-      // Time for what the server does send to arrive.
       await page.waitForTimeout(300);
       await page.clock.runFor(20001);
       await waiting(begun ? "A server fallen silent within an answer" : "A server fallen silent");
