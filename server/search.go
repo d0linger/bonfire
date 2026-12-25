@@ -13,8 +13,8 @@ import (
 
 // Search across every workspace an account may open: bookings by the words,
 // amounts and dates of search_words.go, contacts by the same words in their
-// name and address, and issued originals by number. It finds only what those
-// workspaces show the account:
+// name, group and address, and issued originals by number. It finds only what
+// those workspaces show the account:
 //   - Admin and Write accounts search every workspace, Read accounts the ones
 //     granted to them, by the rule of the events list.
 //   - A booking is found by the texts its details show: a linked entry by its
@@ -154,14 +154,14 @@ const searchOpen = `WITH open AS (
 // searchContacts gives the contacts that hold every word, each with where a
 // word was found that its name does not hold.
 func searchContacts(ctx context.Context, tx pgx.Tx, words []searchWord) (map[string][]searchFound, error) {
-	rows, err := tx.Query(ctx, "SELECT id,coalesce(data->>'Label',''),coalesce(data->>'Address','') FROM directory")
+	rows, err := tx.Query(ctx, "SELECT id,coalesce(data->>'Label',''),coalesce(data->>'Category',''),coalesce(data->>'Address','') FROM directory")
 	if err != nil {
 		return nil, err
 	}
 	contacts := map[string][]searchFound{}
 	var id string
 	var contact searchBooking
-	_, err = pgx.ForEachRow(rows, []any{&id, &contact.Label, &contact.Address}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &contact.Label, &contact.Group, &contact.Address}, func() error {
 		if found, ok := contact.find(words); ok {
 			contacts[id] = found
 		}

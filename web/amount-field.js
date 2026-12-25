@@ -9,6 +9,8 @@ import { amountInput, eur, typedCents } from "./domain.js";
  * An amount field for a label. The number pad of a touch screen has no plus,
  * so there the field has a key for it. Screen readers skip the key, and its
  * sign comes from the style sheet: as text it would join the field's label.
+ * The fields in a table's rows go without: on a phone the key would take half
+ * of their width and hide what is typed.
  * @param {string} attributes of the input @returns {string}
  */
 export const amountBox = (attributes) =>

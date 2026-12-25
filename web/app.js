@@ -2606,7 +2606,7 @@ async function showPhotoSize(form) {
   const usual = chosen && (await fitPhoto(chosen)), saved = full && chosen ? await fitPhoto(chosen, true) : usual;
   // Another choice was made meanwhile.
   if (file.files[0] !== chosen || fullPhoto.checked !== full) return;
-  box.hidden = !usual?.change;
+  box.hidden = !usual?.change || usual.change === "unreadable";
   if (box.hidden) return;
   const size = (n) => (n < 1e6 ? Math.ceil(n / 1000) + " kB" : new Intl.NumberFormat("de-AT", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n / 1e6) + " MB");
   box.querySelector("p").textContent = saved.change === "converted"
@@ -4025,14 +4025,16 @@ function walletSettlementSummary(entries) {
 }
 // The search of a list, by the rules of the search across workspaces: each
 // entry with the texts its details show, a booking also with its journal
-// number, a contact with its address and without its date, which shows nowhere.
+// number. A contact is found by its name, group and address: its note, which
+// shows nowhere, may be the reason of a correction.
 function listSearch(query) {
   const byID = new Map(rows().map((r) => [r.ID, r])), numbers = isBookingList() ? journalNumberOf() : new Map(), find = bookingSearch(query);
   const text = (id) => byID.get(id)?.Data.Label;
   return (r) => {
     const v = r.Data, imported = isImportedBooking(r), linked = byID.get(v.Reference);
+    if (r.Kind === "contact") return find({ Label: v.Label, Group: v.Category, Address: v.Address });
     return find({
-      Label: v.Label, Date: r.Kind === "contact" ? "" : v.Date, Amount: v.Amount, Number: numbers.get(r.ID), Category: v.Category, Address: v.Address,
+      Label: v.Label, Date: v.Date, Amount: v.Amount, Number: numbers.get(r.ID), Category: v.Category,
       Payer: v.Fields?.payer, Issuer: v.Fields?.issuer, Receipt: v.Fields?.receipt,
       // A payment names no contact: it is that of the receivable it pays.
       Contact: text(v.Contact || (linked?.Kind === "sponsorship" ? linked.Data.Contact : "")), Bar: text(v.Bar),
@@ -8915,7 +8917,8 @@ async function saveRenewals(f) {
   canWrite();
   if (f.event !== s.event.ID || !renewals) throw Error("The selected workspace has changed.");
   const list = renewedReceivables(f, f.chosen, s.event, events);
-  // Asked again before saving: someone else may have been faster.
+  // Asked again before saving: someone else may have been faster. Of two who
+  // save in the same moment both succeed, and the cashbook shows both.
   renewals.out = await api("events/renewals?event=" + encodeURIComponent(f.event));
   await sync();
   const taken = renewalsNow().find((x) => x.renewed && f.chosen.some((c) => c.ID === x.sponsor.ID));
@@ -10386,6 +10389,7 @@ async function submit(f) {
         return false;
       }
       const { file, change } = await fitPhoto(chosen, !!vals.fullPhoto);
+      if (change === "unreadable") throw Error("This photo cannot be read. Take it again or choose another file.");
       photoReduced = change;
       if (!file.size || file.size > attachmentLimit)
         throw Error("Maximum file size is 4 MiB.");
@@ -12494,6 +12498,7 @@ const foundIn = {
   Reference: (text) => "Reference: " + text,
   Receipt: (text) => "Receipt number: " + text,
   Note: (text) => "Note: " + text,
+  Group: (text) => "Group: " + text,
   Address: (text) => "Address: " + text,
 };
 function openGlobalSearch(trigger) {

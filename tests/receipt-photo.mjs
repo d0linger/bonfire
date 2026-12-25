@@ -31,6 +31,9 @@ assert.ok(small.length < 700_000 && medium.length > 700_000 && medium.length < 4
 // A large screenshot within the limit, in a format the server does not take.
 const screenshot = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: { r: 230, g: 240, b: 250 } } }).webp().toBuffer();
 assert.ok(screenshot.length < 4 << 20);
+// Damaged from its second segment on, with the place it was taken still inside.
+const damaged = Buffer.concat([small.subarray(0, small.indexOf(Buffer.from([0xff, 0xdb]))), Buffer.alloc(2000)]);
+assert.ok(damaged.includes("Invented camera") && barePicture(new Uint8Array(damaged)) === null);
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 try {
@@ -63,7 +66,7 @@ try {
       await form.locator("[name=file]").setInputFiles(file);
       await form.getByText("Photos are saved without the place they were taken, large ones reduced.", { exact: false }).waitFor();
       const box = form.locator(".photo-size");
-      if (file.buffer === small) {
+      if (file.buffer === small || file.buffer === damaged) {
         await page.waitForTimeout(300);
         assert.equal(await box.isVisible(), false, "A small photo offers a choice it does not need.");
       } else await box.getByText(file.buffer === screenshot ? /^Will be saved as a JPEG with / : /^Will be reduced from .+ to .+\.$/).waitFor();
@@ -133,6 +136,11 @@ try {
       converted = (await call(route, {})).entries.find((r) => r.Kind === "attachment" && r.Data.Reference === booking && r.Data.Filename === "screen.jpg");
     }
     assert.ok(converted, "The screenshot was not saved as a JPEG.");
+
+    // A damaged one is refused: nobody could look at it, and it would keep the place it was taken.
+    await attach({ name: "damaged.jpg", mimeType: "image/jpeg", buffer: damaged });
+    await page.locator("#entry-error").getByText("This photo cannot be read. Take it again or choose another file.", { exact: true }).waitFor();
+    assert.deepEqual((await call(route, {})).entries.filter((r) => r.Data.Filename === "damaged.jpg"), []);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the screen.");
     assert.deepEqual(errors, []);
     await context.close();
@@ -140,4 +148,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log("PASS large receipt photos are reduced before saving on a computer and a phone, or kept in full resolution on request; a WebP becomes a JPEG and says so; no stored photo says where it was taken");
+console.log("PASS large receipt photos are reduced before saving on a computer and a phone, or kept in full resolution on request; a WebP becomes a JPEG and says so; no stored photo says where it was taken, and a damaged one is refused");

@@ -103,7 +103,7 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	// Contacts are kept in the general cashbook; a fair's bookings name them.
 	hidden, shown, gone := uuid(), uuid(), uuid()
 	post(ledger, op{ID: uuid(), Target: hidden, Kind: "contact",
-		Data: data{Label: mark + " Hidden Ltd", Date: day, Address: "Lantern Lane 17, ΟΔΟΣ", Fields: map[string]string{"birth": "1903-04-05"}}})
+		Data: data{Label: mark + " Hidden Ltd", Date: day, Category: "Lamplighters", Address: "Lantern Lane 17, ΟΔΟΣ", Note: "Wickmaker", Fields: map[string]string{"birth": "1903-04-05"}}})
 	post(ledger, op{ID: uuid(), Target: shown, Kind: "contact", Data: data{Label: mark + " Shown Ltd", Date: day}})
 	post(ledger, op{ID: uuid(), Target: gone, Kind: "contact", Data: data{Label: "Erasable " + mark, Date: day}})
 	income := func(label, reference, contact string) op {
@@ -231,11 +231,17 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	want(f.cookie, mark+" <12", "booking:advance@Other fair")
 	want(f.cookie, "Lane Hidden", "contact:Hidden Ltd@"+cashbook)
 	want(f.cookie, "οδος Hidden", "contact:Hidden Ltd@"+cashbook)
-	// A contact's numbers are whole ones too, and its date, which shows
-	// nowhere, is not searched.
+	// A contact's numbers are whole ones too. Its date and its note, which
+	// show nowhere, are not searched.
 	want(f.cookie, "Lantern Lane 17", "contact:Hidden Ltd@"+cashbook)
 	want(f.cookie, "Lantern Lane 1")
 	want(f.cookie, "Hidden Lane "+day)
+	want(f.cookie, mark+" wickmaker")
+	// What a hit says of a contact, its workspace shows a Read account as well.
+	seen := data{Label: "Name", Category: "Group", Address: "Address"}
+	if projectData(&seen, "contact", device{Role: "Read"}); seen.Label+seen.Category+seen.Address != "NameGroupAddress" {
+		t.Fatalf("a Read account sees %v of a contact", seen)
+	}
 	where := func(cookie, query string) []searchFound {
 		t.Helper()
 		hits, err := search(cookie, query)
@@ -251,6 +257,9 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 		t.Fatalf("the hit names %v", got)
 	}
 	if got := where(f.cookie, "Lane Hidden"); len(got) != 1 || got[0] != (searchFound{"Address", "Lantern Lane 17, ΟΔΟΣ"}) {
+		t.Fatalf("the hit names %v", got)
+	}
+	if got := where(f.cookie, mark+" lamplighters"); len(got) != 1 || got[0] != (searchFound{"Group", "Lamplighters"}) {
 		t.Fatalf("the hit names %v", got)
 	}
 	// A payment is found by the sponsor of the receivable it pays and by that

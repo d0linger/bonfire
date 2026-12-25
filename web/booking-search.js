@@ -18,12 +18,12 @@ import { writtenAmount } from "./domain.js";
 export const searchExample = "Drinks 87,50 · 12.3. · >500";
 
 /**
- * A booking as the search reads it, its texts resolved to what its details show, or a contact with its name and address.
+ * A booking as the search reads it, its texts resolved to what its details show, or a contact with its name, group and address.
  * @typedef {{Label?: string, Date?: string, Amount?: number | null, Category?: string, Payer?: string, Issuer?: string,
- *   Contact?: string, Bar?: string, Reference?: string, Receipt?: string, Note?: string, Number?: number, Address?: string}} SearchedBooking
+ *   Contact?: string, Bar?: string, Reference?: string, Receipt?: string, Note?: string, Number?: number, Group?: string, Address?: string}} SearchedBooking
  */
 /** The fields whose texts are searched, in the order a word is looked for in them. @type {(keyof SearchedBooking)[]} */
-const texts = ["Label", "Category", "Payer", "Issuer", "Contact", "Bar", "Reference", "Receipt", "Note", "Address"];
+const texts = ["Label", "Category", "Payer", "Issuer", "Contact", "Bar", "Reference", "Receipt", "Note", "Group", "Address"];
 
 /** @param {string} word @returns {((cents: number) => boolean) | null} */
 function amountRule(word) {

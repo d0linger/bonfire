@@ -111,7 +111,7 @@ test("a PNG says how it stands, and nothing else of its Exif data", async () => 
   }
 });
 
-test("a file that is no whole JPEG or PNG is left to the usual check", () => {
+test("a file that is no whole JPEG or PNG has no bare picture", () => {
   for (const bytes of [[], [255, 216, 255], [255, 216, 255, 224, 0, 1, 0, 0], [255, 216, 255, 224, 255, 255, 0, 0], [255, 216, 255, 225, 0, 2, 69, 120, 105, 102, 0, 0],
     [255, 216, 255, 217, 0, 0, 0, 0],
     [137, 80, 78, 71, 13, 10, 26, 10], [137, 80, 78, 71, 13, 10, 26, 10, 255, 255, 255, 255, 73, 72, 68, 82, 0, 0, 0, 0], [37, 80, 68, 70, 45, 49], [82, 73, 70, 70]])

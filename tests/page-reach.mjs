@@ -113,7 +113,9 @@ try {
       await tab.goto(origin + "/#" + [name === "Wallet list" ? "Geldtaschenliste" : name, year.ID, space].map(encodeURIComponent).join("/"));
       await tab.locator("article h1, article h2").first().waitFor();
       const at = await place(tab);
-      if (!reached.has(at) && (space || !reached.has(at + " of the event"))) lost.push(name + " → " + at);
+      // The address of a page of the event opens that event, not the cashbook.
+      const found = space ? at.endsWith(" of the event") && reached.has(at) : reached.has(at) || reached.has(at + " of the event");
+      if (!found) lost.push(name + (space && " of the event") + " → " + at);
     }
   }));
   assert.deepEqual(lost, [], "Only an address leads to these pages. Reached by clicks: " + [...reached].join(", "));

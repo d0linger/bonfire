@@ -4,7 +4,7 @@
     "banner": { "Label": "Banner at the stage", "Date": "2041-03-02", "Amount": 123456, "Contact": "Bäckerei Ödl", "Reference": "RE-1042", "Note": "Paid after the second letter" },
     "drinks": { "Label": "Drinks 3,50 each", "Date": "2040-12-03", "Amount": 50000, "Issuer": "Getränke Huber", "Receipt": "157" },
     "fee": { "Label": "Account fee 112", "Date": "2042-05-31", "Amount": 1200, "Payer": "İpek ΟΔΟΣ", "Bar": "North bar" },
-    "baker": { "Label": "Marta Lindner", "Address": "Mill Lane 120, 4999 Sampleton" }
+    "baker": { "Label": "Marta Lindner", "Group": "Suppliers", "Address": "Mill Lane 120, 4999 Sampleton" }
   },
   "queries": [
     { "query": "87,50", "finds": { "rent": [] } },
@@ -83,6 +83,7 @@
     { "query": "mill lane 120", "finds": { "baker": ["Address"] } },
     { "query": "mill lane 12", "finds": {} },
     { "query": "lindner sampleton", "finds": { "baker": ["Address"] } },
+    { "query": "lindner suppliers", "finds": { "baker": ["Group"] } },
     { "query": "lindner <500", "finds": {} },
     { "query": "nobody", "finds": {} },
     { "query": "€", "finds": {} }
