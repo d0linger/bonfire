@@ -2,7 +2,7 @@ import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, 
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
 import { fiscalPicker } from "./fiscal-picker.js";
-import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
+import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
@@ -3938,7 +3938,7 @@ async function openHandover(b) {
       ? "<p>The cash that is left goes into the general cashbook as one cash receipt and counts there once. What the till paid stays in the event together with its expenses.</p>"
       : "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>") +
     (uncovered ? "<p>After the handover the event still has payments its tills do not cover. Choose the wallet that paid them, or move them to the cashbook; otherwise the event cannot be closed.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? closingNoteField() : ""),
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + closingNoteField() : ""),
       closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
@@ -7966,7 +7966,7 @@ function closingControls() {
           ? field("reason", "Reason for reopening", "text", true)
           : s.closed
             ? ""
-            : closingNoteField()) +
+            : unpaidBillsNote(rows()) + closingNoteField()) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +

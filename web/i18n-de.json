@@ -1344,6 +1344,8 @@
   "Open invoice": "Rechnung öffnen",
   "Open receipt": "Beleg öffnen",
   "Open source questions": "Offene Quellenfragen",
+  "Incoming invoices to pay: {}": "Offene Eingangsrechnungen: {}",
+  "They do not stop the closing. Afterwards, record a payment as a new expense in the cashbook that is open then.": "Sie verhindern den Abschluss nicht. Danach wird eine Zahlung als neue Ausgabe im dann offenen Kassenbuch erfasst.",
   "Open the decision with GET.": "Die Entscheidung mit GET abrufen.",
   "Open the fiscal year closing in the general cashbook.": "Den Abschluss des Geschäftsjahres im allgemeinen Kassenbuch öffnen.",
   "Open unassigned workspaces": "Nicht zugeordnete Arbeitsbereiche öffnen",

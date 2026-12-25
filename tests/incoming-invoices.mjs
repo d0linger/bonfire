@@ -1,7 +1,8 @@
 // An incoming invoice is recorded with its due date and stays out of the
 // income and expenses until an expense pays it. The overview lists what is
 // still open, the earliest due first, and an overdue one says so; paying more
-// than is open is refused. Every name and amount here is invented.
+// than is open is refused. The closing names what is unpaid and is not stopped
+// by it. Every name and amount here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
@@ -39,6 +40,15 @@ await call("online?event=" + event.ID, {
     { ID: randomUUID(), Kind: "bill", Target: ropes, Base: 0, Data: { Date: clamp(day(-3)), Label: "Ropes " + tag, Amount: 4000, Contact: supplier, Fields: { due: day(30) } } },
     { ID: randomUUID(), Kind: "bill", Target: tarps, Base: 0, Data: { Date: clamp(day(-3)), Label: "Tarps " + tag, Amount: 9000, Fields: { due: day(40) } } },
     { ID: randomUUID(), Kind: "expense", Target: paint, Base: 0, Data: { Date: clamp(day(-3)), Label: "Paint " + tag, Amount: 1500, Contact: painter, Method: "Bar" } },
+  ],
+});
+// An event ready to be closed but for an unpaid invoice.
+const ready = await call("events", { Year: year.ID, Name: "Bills to close " + tag, Starts: year.Starts, Ends: year.Ends });
+await call("online?event=" + ready.ID, {
+  Ops: [
+    { ID: randomUUID(), Kind: "opening", Target: randomUUID(), Base: 0, Data: { Date: year.Starts, Label: "Opening balance", Amount: 0 } },
+    { ID: randomUUID(), Kind: "bill", Target: randomUUID(), Base: 0, Data: { Date: clamp(day(0)), Label: "Benches " + tag, Amount: 7000, Fields: { due: year.Ends } } },
+    { ID: randomUUID(), Kind: "actual", Target: randomUUID(), Base: 0, Data: { Date: year.Ends, Label: "Observed balance", Amount: 0 } },
   ],
 });
 // A bill without an amount is refused, and so is an expense paying more than is open.
@@ -133,6 +143,23 @@ try {
   const billField = form.locator("[name=field_bill]");
   assert.equal(await billField.count() ? await billField.inputValue() : "", "");
   assert.equal(await form.evaluate((f) => f.dataset.billContact || ""), "");
+  await page.locator("dialog[open]").getByRole("button", { name: "Cancel", exact: true }).click();
+  // The closing page lists what is unpaid beside its checks, and so does the
+  // dialog that closes. Nothing else is missing here, so the event is closed.
+  await page.goto(origin + "/#Perioden/" + year.ID + "/" + ready.ID);
+  await page.getByText("No blocking checks", { exact: true }).waitFor();
+  const unpaid = page.locator("h3", { hasText: "Incoming invoices to pay" }).locator("xpath=following-sibling::ul[1]");
+  assert.match(await unpaid.innerText(), new RegExp("^Benches " + tag + " · Due 31/12/" + free + " · open €\\s?70,00$"));
+  const hint = page.getByText("They do not stop the closing.", { exact: false });
+  assert.equal(await hint.count(), 1);
+  await page.locator("main").getByRole("button", { name: "Close event", exact: true }).click();
+  const closing = page.locator("dialog[open] #scope-closure");
+  assert.match(await closing.innerText(), /Incoming invoices to pay: 1 · €\s?70,00\s+They do not stop the closing\./);
+  await closing.locator("[name=closingNote]").fill("The benches are paid next year.");
+  await closing.getByRole("button", { name: "Close event", exact: true }).click();
+  await page.getByText("Closed. The checks were passed when the workspace was closed.", { exact: true }).waitFor();
+  assert.match(await unpaid.innerText(), /^Benches /);
+  assert.equal(await hint.count(), 0);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
