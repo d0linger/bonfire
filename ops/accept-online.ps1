@@ -1,5 +1,7 @@
 # Run the normal online workflow with a fresh database and a random loopback port.
 $ErrorActionPreference = 'Stop'
+# The exit code of each command is checked below, so none ends the run itself.
+$PSNativeCommandUseErrorActionPreference = $false
 $project = 'bonfire-online-' + [guid]::NewGuid().ToString('N')
 $original = @{}
 foreach ($key in 'BONFIRE_DISPOSABLE_TEST','COMPOSE_PROJECT_NAME','BONFIRE_ADMIN_USERNAME','BONFIRE_ADMIN_PASSWORD','BONFIRE_URL','BONFIRE_HTTP_PORT','BONFIRE_WEBAUTHN_ORIGIN','BONFIRE_OFFLINE_ENABLED','BONFIRE_YEAR_FIXTURE_ID','BONFIRE_BACKUP_RESTORE_TEST','BONFIRE_TEXT_AUDIT') {
@@ -32,7 +34,7 @@ try {
   # interface text without a German wording.
   $textAudit = Join-Path ([IO.Path]::GetTempPath()) ($project + '-texts.jsonl')
   $env:BONFIRE_TEXT_AUDIT = $textAudit
-  foreach ($suite in 'years','online-api','duplicate-reference','attachments','prices','wallet-settlement','wallet-catalog','wallet-catalog-ui','wallet-receipts','wallet-counting','event-handover','receipt-photo','backup-warning','field-errors','booking-detail','journal-view','journal-window','language','donation-reports','year-workplace','prior-balances','record-recovery','event-cleanup','event-assignment','login','admin-navigation','quick-navigation','history-navigation','global-search','amount-fields','overview-chart','repeat-booking','payment-reminder','previous-event','admin-users','account-security','admin-audit','admin-appearance','admin-phone','action-spacing','documents','import-review','bank-import','word-layout','profile-exports','documents-page','phone-layout','sponsor-renewals','page-reach','contact-merge','assembly-report','annual-plan','incoming-invoices','share-receipt','tax-office','sponsor-payments','donor-link','cash-slips') {
+  foreach ($suite in 'years','online-api','duplicate-reference','attachments','prices','wallet-settlement','wallet-catalog','wallet-catalog-ui','wallet-receipts','wallet-counting','event-handover','receipt-photo','backup-warning','field-errors','server-restart','open-items','booking-detail','journal-view','journal-window','language','donation-reports','year-workplace','prior-balances','record-recovery','event-cleanup','event-assignment','login','admin-navigation','quick-navigation','history-navigation','global-search','amount-fields','overview-chart','repeat-booking','payment-reminder','previous-event','admin-users','account-security','admin-audit','admin-appearance','admin-phone','action-spacing','documents','import-review','bank-import','word-layout','profile-exports','documents-page','phone-layout','sponsor-renewals','page-reach','contact-merge','assembly-report','annual-plan','incoming-invoices','share-receipt','tax-office','sponsor-payments','donor-link','cash-slips') {
     node "tests/$suite.mjs"
     if ($LASTEXITCODE) { throw "Test failed in tests/$suite.mjs" }
   }
@@ -77,7 +79,18 @@ try {
   if ($LASTEXITCODE) { throw 'The operator restore did not complete.' }
   Write-Output 'PASS operator restore from the host took over the newest local archive'
 } finally {
-  docker compose -p $project down -v
-  foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key,$original[$key],'Process') }
-  Pop-Location
+  try {
+    docker compose -p $project down -v
+    # Its images were built for this run alone and would fill the disk. One left
+    # behind is a warning: an error here would hide why the run itself failed.
+    $built = @(docker image ls --quiet --filter "label=com.docker.compose.project=$project" | Sort-Object -Unique)
+    if ($LASTEXITCODE) { Write-Warning "The images of $project cannot be listed and may be left behind." }
+    if ($built) {
+      docker image rm --force $built | Out-Null
+      if ($LASTEXITCODE) { Write-Warning "Not every image of $project was removed: $built" }
+    }
+  } finally {
+    foreach ($key in $original.Keys) { [Environment]::SetEnvironmentVariable($key,$original[$key],'Process') }
+    Pop-Location
+  }
 }
