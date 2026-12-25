@@ -103,7 +103,12 @@ try {
     await lines.getByLabel("Unit price, line " + (i + 1), { exact: true }).fill(price);
   }
   await note.waitFor({ state: "detached" });
+  // Nor is one said of it that was typed after them, once a line is removed.
+  await record.locator("[name=amount]").fill("1+1");
+  await record.locator("[name=amount]").press("Tab");
+  await note.getByText("1+1 = € 2,00").waitFor();
   await lines.getByRole("button", { name: "Remove line 1", exact: true }).click();
+  assert.equal(await note.count(), 0);
   assert.deepEqual(await lines.locator("[data-line-remove]").evaluateAll((all) => all.map((b) => b.title)), ["Remove line 1", "Remove line 2"]);
   assert.ok(await lines.getByLabel("Quantity, line 1", { exact: true }).evaluate((input) => input === document.activeElement));
   assert.equal(await lines.getByLabel("Description, line 1", { exact: true }).inputValue(), 'Part "2" ');

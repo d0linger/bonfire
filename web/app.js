@@ -59,7 +59,7 @@ import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, typedCents, yearFigures } from "./domain.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
-import { amountBox, refusedAmount, watchAmounts } from "./amount-field.js";
+import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -1111,11 +1111,13 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
   await commit(next);
 }
 // New entries go to the server together, in as few requests as its limit allows.
+// What one request takes: the server saves it whole or not at all.
+const batchSize = 255;
 async function queueBatch(list) {
   canWrite();
-  for (let start = 0; start < list.length; start += 255) {
+  for (let start = 0; start < list.length; start += batchSize) {
     const next = structuredClone(s);
-    for (const [Kind, Data, Target] of list.slice(start, start + 255))
+    for (const [Kind, Data, Target] of list.slice(start, start + batchSize))
       next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base: 0, Data });
     await commit(next);
   }
@@ -1166,8 +1168,8 @@ async function importRows(list, account, reason) {
   const refused = (err) => {
     if (err.status !== 409) throw err;
   };
-  for (let start = 0; start < pending.length; start += 255) {
-    const chunk = pending.slice(start, start + 255);
+  for (let start = 0; start < pending.length; start += batchSize) {
+    const chunk = pending.slice(start, start + batchSize);
     try {
       await queueBatch(chunk);
     } catch (err) {
@@ -2340,7 +2342,7 @@ async function fillBudgetFromLastYear(f) {
         inputs.push(input);
       }
       input.value = name;
-      f.elements[input.name.replace("-name-", "-amount-")].value = amountInput(value);
+      fillAmount(f.elements[input.name.replace("-name-", "-amount-")], value);
     }
   }
 }
@@ -8903,6 +8905,8 @@ function openRenewals(trigger) {
   canWrite();
   const chosen = renewalsNow().filter((x) => !x.renewed && renewals.ticked.has(x.sponsor.ID)).map((x) => x.sponsor);
   if (!chosen.length) throw Error("Select the sponsors first.");
+  // More would take several requests, of which only the first may arrive.
+  if (chosen.length > batchSize) throw Error("Select at most 255 sponsors at once.");
   openEditor(trigger, "Create receivables",
     '<p class="booking-target">Booking destination <strong>' + esc(workspaceLabel()) + "</strong></p>" +
       form("renew-sponsors", renewalFields(chosen, field("Date", "Date", "date", true, bookingDate(s.event, "sponsorship"))),
@@ -9454,12 +9458,7 @@ function usableInput(form, name) {
     : null;
 }
 function clearFieldError(form) {
-  for (const input of form.querySelectorAll('[aria-invalid="true"]')) {
-    input.removeAttribute("aria-invalid");
-    const described = (input.getAttribute("aria-describedby") || "").split(" ").filter((id) => id && id !== "entry-error");
-    if (described.length) input.setAttribute("aria-describedby", described.join(" "));
-    else input.removeAttribute("aria-describedby");
-  }
+  for (const input of form.querySelectorAll('[aria-describedby~="entry-error"]')) markWrong(input, "entry-error", false);
 }
 function focusFieldInError(message, field = "") {
   const form = entryDialog.querySelector("form");
@@ -9472,9 +9471,7 @@ function focusFieldInError(message, field = "") {
   }
   if (input) {
     // The field says it is wrong and points at the message, which stays in the dialog.
-    input.setAttribute("aria-invalid", "true");
-    const described = (input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
-    input.setAttribute("aria-describedby", [...described, "entry-error"].join(" "));
+    markWrong(input, "entry-error", true);
     input.focus();
     return;
   }
@@ -11817,7 +11814,7 @@ document.addEventListener("click", (e) => {
         return;
       }
       case "renewAll":
-        for (const box of article.querySelectorAll("#renewals [data-renew]")) box.checked = true;
+        article.querySelectorAll("#renewals [data-renew]").forEach((box, i) => (box.checked = i < batchSize));
         article.querySelector("#renewals").dispatchEvent(new Event("change"));
         return;
       case "renewSelected":

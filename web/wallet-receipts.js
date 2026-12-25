@@ -1,5 +1,5 @@
-import { amountInput, counted, paidFromTakings, pooledRevenue, eur, poolCount } from "./domain.js";
-import { amountBox } from "./amount-field.js";
+import { counted, paidFromTakings, pooledRevenue, eur, poolCount } from "./domain.js";
+import { amountBox, fillAmount } from "./amount-field.js";
 export function cashSettlement(rows, wallet) {
   const target = wallet ? "settlement:" + wallet : "settlement-total";
   const posted = rows.find(r => r.ID === target);
@@ -73,7 +73,7 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
       ? "Available for this wallet " + eur(receipt.Available) + " · Already assigned here " + eur(receipt.Assigned) +
         (twin ? " · Another receipt has the same date, description and amount. Check the source reference before assigning." : "")
       : (form.receipts.length ? "Select the actual receipt." : "No matching cashbook income within your access.");
-    if (form.elements.allocation) form.elements.allocation.value = receipt?.Assigned ? amountInput(receipt.Assigned) : "";
+    if (form.elements.allocation) fillAmount(form.elements.allocation, receipt?.Assigned || null);
     if (form.elements.linkReason) form.elements.linkReason.required = !!receipt?.Revision;
     form.onreceipt?.(receipt);
   };

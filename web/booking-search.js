@@ -7,7 +7,10 @@
 //   12.3.  12.03.2041       the date, also 12/03/2041, 2041-03-12 and 3.2041
 //   57                      a whole number: the journal, receipt or reference
 //                           number, whole euros, or that number in a text,
-//                           never a part of a longer one
+//                           never some digits of a longer one. A dot or a
+//                           comma sets numbers apart, as in a date or in
+//                           "receipts 71,72": rather one hit too many than
+//                           a receipt that is not found
 //   2041                    beside another word the year as well
 //
 // server/search_words.go searches all workspaces by the same rules, and

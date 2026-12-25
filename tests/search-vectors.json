@@ -3,7 +3,7 @@
     "rent": { "Label": "Hall rent March", "Date": "2041-03-12", "Amount": 8750, "Category": "Rental", "Payer": "Huber GmbH", "Receipt": "57" },
     "banner": { "Label": "Banner at the stage", "Date": "2041-03-02", "Amount": 123456, "Contact": "Bäckerei Ödl", "Reference": "RE-1042", "Note": "Paid after the second letter" },
     "drinks": { "Label": "Drinks 3,50 each", "Date": "2040-12-03", "Amount": 50000, "Issuer": "Getränke Huber", "Receipt": "157" },
-    "fee": { "Label": "Account fee 112", "Date": "2042-05-31", "Amount": 1200, "Payer": "İpek ΟΔΟΣ", "Bar": "North bar" },
+    "fee": { "Label": "Account fee 112", "Date": "2042-05-31", "Amount": 1200, "Payer": "İpek ΟΔΟΣ", "Bar": "North bar", "Note": "Letter of 4.5.2039, receipts 71,72 and 101,102,103, for 2.468 cups" },
     "baker": { "Label": "Marta Lindner", "Group": "Suppliers", "Address": "Mill Lane 120, 4999 Sampleton" }
   },
   "queries": [
@@ -57,6 +57,14 @@
     { "query": "104", "finds": {} },
     { "query": "112", "finds": { "fee": [] } },
     { "query": "11", "finds": {} },
+    { "query": "72", "finds": { "fee": ["Note"] } },
+    { "query": "102", "finds": { "fee": ["Note"] } },
+    { "query": "02", "finds": {} },
+    { "query": "2039", "finds": { "fee": ["Note"] } },
+    { "query": "50", "finds": { "drinks": [] } },
+    { "query": "468", "finds": { "fee": ["Note"] } },
+    { "query": "fee 2039", "finds": { "fee": ["Note"] } },
+    { "query": "2.468", "finds": { "fee": ["Note"] } },
     { "query": "2041", "finds": {} },
     { "query": "huber 2041", "finds": { "rent": ["Payer"] } },
     { "query": "2040 huber", "finds": { "drinks": ["Issuer"] } },

@@ -128,7 +128,11 @@ export const barePicture = (bytes) => (starts(bytes, jpeg) ? bareJPEG(bytes) : s
 /** @param {Blob} blob @param {string} name @returns {Promise<File | null>} */
 async function bareFile(blob, name) {
   const parts = barePicture(new Uint8Array(await blob.arrayBuffer()));
-  return parts && new File(/** @type {BlobPart[]} */ (parts), name, { type: starts(parts[0], [255]) ? "image/jpeg" : "image/png" });
+  if (!parts) return null;
+  // In one piece: Firefox tells a picture's kind by the first piece of a file
+  // alone, and opens none whose first piece is only a JPEG's two leading bytes.
+  const whole = await new Blob(/** @type {BlobPart[]} */ (parts)).arrayBuffer();
+  return new File([whole], name, { type: starts(parts[0], [255]) ? "image/jpeg" : "image/png" });
 }
 
 // Smaller steps only when a picture does not fit at the first one.
@@ -144,8 +148,8 @@ const fitted = new WeakMap();
  * The file as it is stored, worked out once per file and choice: change says
  * "reduced" for a JPEG or PNG made smaller, "converted" for another picture
  * stored as a JPEG, "" for a file kept in its size, and "unreadable" for a
- * JPEG or PNG nobody could look at later: it stays as chosen, with all that
- * is written beside the picture, and is not to be stored.
+ * JPEG or PNG this browser cannot open: nobody could look at it later, so it
+ * is not to be stored.
  * @param {File} file @param {boolean} [full] in full resolution, as far as the server takes it
  */
 export function fitPhoto(file, full = false) {
@@ -159,17 +163,22 @@ async function fit(file, full) {
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   const known = starts(head, jpeg) || starts(head, png);
   if (starts(head, pdf) || (!known && !file.type.startsWith("image/"))) return { file, change: "" };
-  const bare = known ? await bareFile(file, file.name) : null;
-  if (bare && bare.size <= (full ? attachmentLimit : ample)) return { file: bare, change: "" };
-  // In its size, once no smaller picture comes of it. The usual check takes or refuses the file.
-  const kept = () => ({ file: bare || file, change: /** @type {"" | "unreadable"} */ (known && !bare ? "unreadable" : "") });
+  const bare = known ? await bareFile(file, file.name) : null, picture = bare || file;
   let bitmap;
   try {
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    // Opened as it would be stored, also when it is small enough: its frame
+    // can be whole around a picture that is not.
+    bitmap = await createImageBitmap(picture, { imageOrientation: "from-image" });
   } catch {
-    return kept();
+    // An older browser does not know that choice, and without it could lay a
+    // smaller picture on its side. What it opens so stays in its size. The
+    // usual check refuses a file that is no picture at all.
+    const opened = await createImageBitmap(picture).catch(() => null);
+    opened?.close();
+    return { file: picture, change: known && !(bare && opened) ? "unreadable" : "" };
   }
   try {
+    if (bare && bare.size <= (full ? attachmentLimit : ample)) return { file: bare, change: "" };
     for (const [edge, quality] of full ? [[Infinity, 0.85], ...steps] : steps) {
       const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
@@ -191,5 +200,6 @@ async function fit(file, full) {
   } finally {
     bitmap.close();
   }
-  return kept();
+  // In its size, as no smaller picture came of it, but never with what is written beside it.
+  return { file: picture, change: known && !bare ? "unreadable" : "" };
 }

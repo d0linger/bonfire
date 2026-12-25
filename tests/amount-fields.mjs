@@ -98,9 +98,19 @@ try {
   await page.locator("#entry-error").getByText(question, { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("name")), "amount");
   assert.deepEqual(await stored(mark + " unclear"), []);
+  // The field names both lines that say so. Corrected, it names neither, and
+  // the same slip once more is marked as the first one was.
+  const said = () => amount.evaluate((input) => [input.getAttribute("aria-invalid"), ...(input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent.trim())]);
+  assert.deepEqual(await said(), ["true", question, question]);
   await amount.fill("1234");
-  assert.equal(await amount.getAttribute("aria-invalid"), null);
+  assert.deepEqual(await said(), [null]);
   assert.equal(await note.count(), 0);
+  await page.keyboard.press("Tab");
+  await amount.fill("1.234");
+  await page.keyboard.press("Tab");
+  assert.deepEqual(await said(), ["true", question]);
+  await amount.fill("1234");
+  assert.deepEqual(await said(), [null]);
   await page.keyboard.press("Enter");
   await saved(page);
   assert.deepEqual(await stored(mark + " unclear"), [123400]);

@@ -1,7 +1,8 @@
 // The administration's lists on a phone, in German: a word is never cut in
 // two, no page is wider than the screen, and each archive's buttons are there
 // without scrolling sideways. Only the name of an archive and an address, one
-// long word each, may go on in the next line.
+// long word each, may go on in the next line. The job history needs no
+// sideways scrolling at any width.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
@@ -51,12 +52,14 @@ try {
     const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const box = node.parentElement;
-      if (!box.checkVisibility() || box.closest(".bk-name, .account-person small")) continue;
+      if (!box.checkVisibility()) continue;
+      const long = box.closest(".bk-name, .account-person small"), edge = box.closest(".list")?.getBoundingClientRect().right;
       for (const word of node.data.matchAll(/[\p{L}\p{N}.:,]+/gu)) {
         const range = document.createRange();
         range.setStart(node, word.index);
         range.setEnd(node, word.index + word[0].length);
-        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) cut.push(word[0]);
+        if (!long && new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) cut.push(word[0]);
+        if (range.getBoundingClientRect().right > edge) out.push(word[0]);
       }
     }
     for (const item of main.querySelectorAll(".list :is(button, a, td)"))
@@ -77,9 +80,25 @@ try {
     assert.ok(box.height >= 44, name);
   }
 
-  await page.locator('[data-backup-tab="jobs"]').click();
-  await page.getByRole("heading", { name: "Auftragsverlauf", exact: true }).waitFor();
-  assert.deepEqual(await faults(), fine, "job history");
+  // The jobs were run by someone with a long address that nowhere offers a
+  // break, and by one with a long name.
+  const names = [login.replaceAll("-", ""), "Kassierin " + "Musterfrau-Beispielhuber ".repeat(5).trim()];
+  await page.route("**/api/admin/backup*", async (route) => {
+    const response = await route.fetch(), answer = await response.json();
+    answer.recent = names.map((actor) => ({ ...answer.recent[0], actor }));
+    await route.fulfill({ response, json: answer });
+  });
+  for (const width of [360, 900, 1360]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.reload();
+    await page.locator('[data-backup-tab="jobs"]').click();
+    await page.getByRole("heading", { name: "Auftragsverlauf", exact: true }).waitFor();
+    for (const name of names) await list.getByText(name, { exact: true }).waitFor();
+    assert.deepEqual(await faults(), fine, "job history at " + width);
+    assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth), "The job history scrolls sideways at " + width + " pixels.");
+  }
+  await page.unroute("**/api/admin/backup*");
+  await page.setViewportSize({ width: 390, height: 844 });
 
   await page.goto(origin + "/#Benutzer");
   const person = page.locator(".account-console tbody tr").filter({ hasText: login });

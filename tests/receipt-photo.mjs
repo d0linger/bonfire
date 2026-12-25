@@ -3,6 +3,7 @@
 // and offers full resolution. A small photo keeps its picture as it is.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { crc32 } from "node:zlib";
 import sharp from "sharp";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient } from "./local-api.mjs";
@@ -34,6 +35,16 @@ assert.ok(screenshot.length < 4 << 20);
 // Damaged from its second segment on, with the place it was taken still inside.
 const damaged = Buffer.concat([small.subarray(0, small.indexOf(Buffer.from([0xff, 0xdb]))), Buffer.alloc(2000)]);
 assert.ok(damaged.includes("Invented camera") && barePicture(new Uint8Array(damaged)) === null);
+// Whole on the outside, chunk by chunk, around picture data that are none.
+const chunk = (type, data) => {
+  const named = Buffer.concat([Buffer.from(type), data]), frame = Buffer.alloc(8);
+  frame.writeUInt32BE(data.length);
+  frame.writeUInt32BE(crc32(named), 4);
+  return Buffer.concat([frame.subarray(0, 4), named, frame.subarray(4)]);
+};
+const hollow = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  chunk("IHDR", Buffer.from([0, 0, 1, 0, 0, 0, 1, 0, 8, 2, 0, 0, 0])), chunk("IDAT", Buffer.alloc(500, 7)), chunk("IEND", Buffer.alloc(0))]);
+assert.deepEqual(Buffer.concat(barePicture(new Uint8Array(hollow))), hollow);
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 try {
@@ -58,7 +69,8 @@ try {
     await openPage(page, "Cashbook");
     await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
 
-    const attach = async (file, full = false) => {
+    // quiet: the form has nothing to say about the photo's size.
+    const attach = async (file, { full = false, quiet = [small, damaged, hollow].includes(file.buffer) } = {}) => {
       await page.locator('[data-booking-detail="' + booking + '"]').click();
       const detail = page.getByRole("dialog", { name: "Booking details" });
       await detail.getByRole("button", { name: "Attach receipt", exact: true }).click();
@@ -66,9 +78,9 @@ try {
       await form.locator("[name=file]").setInputFiles(file);
       await form.getByText("Photos are saved without the place they were taken, large ones reduced.", { exact: false }).waitFor();
       const box = form.locator(".photo-size");
-      if (file.buffer === small || file.buffer === damaged) {
+      if (quiet) {
         await page.waitForTimeout(300);
-        assert.equal(await box.isVisible(), false, "A small photo offers a choice it does not need.");
+        assert.equal(await box.isVisible(), false, "A photo kept as it is offers a choice it does not need.");
       } else await box.getByText(file.buffer === screenshot ? /^Will be saved as a JPEG with / : /^Will be reduced from .+ to .+\.$/).waitFor();
       if (full) {
         await box.getByRole("checkbox", { name: "Keep full resolution, for a receipt that is hard to read" }).check();
@@ -76,6 +88,17 @@ try {
       }
       await form.locator("button:not([type=button])").click();
     };
+    // The entry of an attached file, once the server has it.
+    const saved = async (name) => {
+      for (let tries = 0; tries < 40; tries++) {
+        if (tries) await page.waitForTimeout(250);
+        const entry = (await call(route, {})).entries.find((r) => r.Kind === "attachment" && r.Data.Reference === booking && r.Data.Filename === name);
+        if (entry) return entry;
+      }
+      throw Error(name + " was not saved.");
+    };
+    // The fingerprint of a photo stored in its size, without what is written beside it.
+    const bareDigest = (photo) => createHash("sha256").update(Buffer.concat(barePicture(new Uint8Array(photo)))).digest("hex");
 
     // Over the limit: reduced to a JPEG within it, and the confirmation says so
     // politely, not as an alert.
@@ -84,9 +107,7 @@ try {
     await confirmed.getByText("Saved. The photo was reduced; the reduced picture is the one archived.", { exact: true }).waitFor();
     assert.equal(await confirmed.getAttribute("role"), "status");
     assert.equal(await page.locator("#notice").innerText(), "");
-    let entries = (await call(route, {})).entries;
-    const reduced = entries.find((r) => r.Kind === "attachment" && r.Data.Reference === booking);
-    assert.equal(reduced.Data.Filename, "till-photo.jpg");
+    const reduced = await saved("till-photo.jpg");
     assert.ok(Number(reduced.Data.Fields.size) <= 4 << 20);
     await page.locator('[data-booking-detail="' + booking + '"]').click();
     const detail = page.getByRole("dialog", { name: "Booking details" });
@@ -105,42 +126,44 @@ try {
     // Small: only what the phone wrote beside the picture is left out.
     await attach({ name: "small.jpg", mimeType: "image/jpeg", buffer: small });
     await page.locator("#entry-dialog").waitFor({ state: "hidden" });
-    let kept;
-    for (let tries = 0; !kept && tries < 40; tries++) {
-      if (tries) await page.waitForTimeout(250);
-      entries = (await call(route, {})).entries;
-      kept = entries.find((r) => r.Kind === "attachment" && r.Data.Reference === booking && r.Data.Filename === "small.jpg");
-    }
-    assert.ok(kept, "The small photo was not saved.");
+    const kept = await saved("small.jpg");
     assert.equal(await confirmed.innerText(), "", "A photo within the limit is not reported as reduced.");
-    const bare = Buffer.concat(barePicture(new Uint8Array(small)));
-    assert.ok(bare.length < small.length);
-    assert.equal(kept.Data.Fields.sha256, createHash("sha256").update(bare).digest("hex"));
+    assert.ok(Number(kept.Data.Fields.size) < small.length);
+    assert.equal(kept.Data.Fields.sha256, bareDigest(small));
 
     // In full resolution when asked for.
-    await attach({ name: "full.jpg", mimeType: "image/jpeg", buffer: medium }, true);
+    await attach({ name: "full.jpg", mimeType: "image/jpeg", buffer: medium }, { full: true });
     await page.locator("#entry-dialog").waitFor({ state: "hidden" });
-    let whole;
-    for (let tries = 0; !whole && tries < 40; tries++) {
-      if (tries) await page.waitForTimeout(250);
-      whole = (await call(route, {})).entries.find((r) => r.Kind === "attachment" && r.Data.Reference === booking && r.Data.Filename === "full.jpg");
-    }
-    assert.equal(whole?.Data.Fields.sha256, createHash("sha256").update(Buffer.concat(barePicture(new Uint8Array(medium)))).digest("hex"));
+    assert.equal((await saved("full.jpg")).Data.Fields.sha256, bareDigest(medium));
 
     // A WebP within the limit is stored as a JPEG of at most 2400 pixels, and the confirmation says so.
     await attach({ name: "screen.webp", mimeType: "image/webp", buffer: screenshot });
     await confirmed.getByText("Saved. The picture was stored as a JPEG; that picture is the one archived.", { exact: true }).waitFor();
-    let converted;
-    for (let tries = 0; !converted && tries < 40; tries++) {
-      if (tries) await page.waitForTimeout(250);
-      converted = (await call(route, {})).entries.find((r) => r.Kind === "attachment" && r.Data.Reference === booking && r.Data.Filename === "screen.jpg");
-    }
-    assert.ok(converted, "The screenshot was not saved as a JPEG.");
+    await saved("screen.jpg");
 
-    // A damaged one is refused: nobody could look at it, and it would keep the place it was taken.
-    await attach({ name: "damaged.jpg", mimeType: "image/jpeg", buffer: damaged });
-    await page.locator("#entry-error").getByText("This photo cannot be read. Take it again or choose another file.", { exact: true }).waitFor();
-    assert.deepEqual((await call(route, {})).entries.filter((r) => r.Data.Filename === "damaged.jpg"), []);
+    // An older browser that cannot turn a photo while opening it stores it in
+    // its size, still without the place, instead of refusing it.
+    if (phone) {
+      await page.addInitScript(() => {
+        const open = window.createImageBitmap.bind(window);
+        window.createImageBitmap = (picture, choice) => (choice ? Promise.reject(new TypeError("Type error")) : open(picture));
+      });
+      await page.reload();
+      for (const [name, buffer] of [["older-small.jpg", small], ["older-medium.jpg", medium]]) {
+        await attach({ name, mimeType: "image/jpeg", buffer }, { quiet: true });
+        await page.locator("#entry-dialog").waitFor({ state: "hidden" });
+        assert.equal((await saved(name)).Data.Fields.sha256, bareDigest(buffer));
+      }
+    }
+
+    // A damaged one is refused in either: nobody could look at it, and it may keep the place it was taken.
+    for (const file of [{ name: "damaged.jpg", mimeType: "image/jpeg", buffer: damaged }, { name: "hollow.png", mimeType: "image/png", buffer: hollow }]) {
+      await attach(file);
+      await page.locator("#entry-error").getByText("This photo cannot be read. Take it again or choose another file.", { exact: true }).waitFor();
+      assert.deepEqual((await call(route, {})).entries.filter((r) => r.Data.Filename === file.name), []);
+      await page.reload();
+      await page.locator('[data-booking-detail="' + booking + '"]').waitFor();
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the screen.");
     assert.deepEqual(errors, []);
     await context.close();
@@ -148,4 +171,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log("PASS large receipt photos are reduced before saving on a computer and a phone, or kept in full resolution on request; a WebP becomes a JPEG and says so; no stored photo says where it was taken, and a damaged one is refused");
+console.log("PASS large receipt photos are reduced before saving on a computer and a phone, or kept in full resolution on request and in an older browser; a WebP becomes a JPEG and says so; no stored photo says where it was taken, and a damaged one is refused");

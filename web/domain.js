@@ -812,22 +812,22 @@ export function bookingDate(scope, kind, phase, day = today()) {
 // its text; one whose contact was archived without a merge, only with a
 // receivable without a contact. The same text for the same event is paired
 // first, then the same text, then the contact alone; an earlier choice is
-// taken back when that lets one more sponsor count as renewed. The result
-// names the receivable that renewed each sponsor.
+// changed when that lets one more sponsor count as renewed. The result names
+// the receivable that renewed each sponsor.
 export function renewedSponsors(sponsors, current) {
   const perContact = new Map();
   for (const x of sponsors) perContact.set(x.Contact, (perContact.get(x.Contact) || 0) + 1);
-  // How near a receivable is to a sponsor; -1 for one that does not renew it.
-  const nearness = (sponsor, r) => {
-    const text = sameWords(r.Data.Label) === sameWords(sponsor.Label);
-    const fits = sponsor.Contact
-      ? r.Data.Contact === sponsor.Contact && (text || perContact.get(sponsor.Contact) === 1)
-      : text && (!sponsor.Archived || !r.Data.Contact);
-    return !fits ? -1 : !text ? 0 : sameWords(r.Data.Event) === sameWords(sponsor.Event) ? 2 : 1;
-  };
-  const candidates = sponsors.map((sponsor) => current.map((r) => ({ r, near: nearness(sponsor, r) })).sort((a, b) => b.near - a.near));
-  const holder = new Map();
-  // One nobody holds first, so an earlier choice is taken back only where it has to be.
+  const receivables = current.map((r) => ({ r, label: sameWords(r.Data.Label), event: sameWords(r.Data.Event) }));
+  // The receivables that may renew a sponsor, the nearest first.
+  const candidates = sponsors.map((sponsor) => {
+    const label = sameWords(sponsor.Label), event = sameWords(sponsor.Event), alone = sponsor.Contact && perContact.get(sponsor.Contact) === 1;
+    return receivables
+      .filter((x) => (sponsor.Contact ? x.r.Data.Contact === sponsor.Contact : !sponsor.Archived || !x.r.Data.Contact) && (alone || x.label === label))
+      .map((x) => ({ r: x.r, near: x.label !== label ? 0 : x.event === event ? 2 : 1 }))
+      .sort((a, b) => b.near - a.near);
+  });
+  const holder = new Map(), renewed = new Set();
+  // One nobody holds first, so an earlier choice is changed only where it has to be.
   const assign = (i, least, visited) =>
     [false, true].some((held) => candidates[i].some(({ r, near }) => {
       if (near < least || visited.has(r.ID) || holder.has(r.ID) !== held) return false;
@@ -840,6 +840,7 @@ export function renewedSponsors(sponsors, current) {
   for (const contact of [true, false])
     for (const least of [2, 1, 0])
       for (const [i, x] of sponsors.entries())
-        if (!!x.Contact === contact && ![...holder.values()].includes(i)) assign(i, least, new Set());
+        // A sponsor once renewed stays so, whichever receivable it is left with.
+        if (!!x.Contact === contact && !renewed.has(i) && assign(i, least, new Set())) renewed.add(i);
   return new Map(current.filter((r) => holder.has(r.ID)).map((r) => [sponsors[holder.get(r.ID)], r]));
 }

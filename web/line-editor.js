@@ -4,6 +4,7 @@
 // lines stay exactly as they were; the editor only spares the typing of that
 // syntax, sums the lines and fills the amount with the total.
 import { amountInput, typedCents } from "./domain.js";
+import { fillAmount } from "./amount-field.js";
 import { lineCents } from "./positions.js";
 import { interfaceLanguage, translatedIn } from "./document-text.js";
 
@@ -139,5 +140,5 @@ function write(form) {
   form.elements.positions.value = lines.map((l) => l.quantity + " | " + l.description + " | " + l.price).join("\n");
   const total = sums(form);
   // The amount follows the lines once every line is complete.
-  if (total != null && form.elements.amount) form.elements.amount.value = amountInput(total);
+  if (total != null && form.elements.amount) fillAmount(form.elements.amount, total);
 }

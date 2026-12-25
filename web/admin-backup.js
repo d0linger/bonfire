@@ -243,9 +243,9 @@ export async function mountBackup(host, { api }) {
                 ) +
                 '<small class="bk-name">' +
                 esc(j.message) +
-                '</small></td><td data-label="Run by">' +
+                '</small></td><td data-label="Run by"><span class="bk-name">' +
                 own(j.actor) +
-                "</td></tr>",
+                "</span></td></tr>",
             )
             .join("") +
           "</tbody></table></div>"

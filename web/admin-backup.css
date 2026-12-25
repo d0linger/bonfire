@@ -62,14 +62,21 @@
   background: var(--warnbg);
   color: var(--warn);
 }
-/* The name of an archive is one long word: it alone may break anywhere. Where
-   there is room, the figures and buttons beside it stay on one line. */
+/* The name of an archive and a person's address are one long word each: they
+   alone may break anywhere. Where there is room, the figures and buttons
+   beside them stay on one line. */
 .bk .bk-name {
   overflow-wrap: anywhere;
 }
-.bk b.bk-name {
+.bk :is(b, span).bk-name {
   display: block;
   min-width: 10em;
+}
+/* As a card on a phone, a person has half of its width. */
+@media (max-width: 600px) {
+  .bk span.bk-name {
+    min-width: 0;
+  }
 }
 @media (min-width: 1100px) {
   .bk .card-list td {

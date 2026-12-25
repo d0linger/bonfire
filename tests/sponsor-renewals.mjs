@@ -200,6 +200,19 @@ try {
   const tick = await row("Sausages").locator(".renewal-tick label").boundingBox();
   assert.ok(tick.height >= 44, "The tick is " + tick.height + " pixels high.");
   assert.match(await row("Tyres and calendar").innerText(), /Erneuert/);
+
+  // Saved together means all or none, so no more are taken than one request
+  // holds: "Select all" selects that many, and one more is refused.
+  await post(earlier.ledger.ID, ...Array.from({ length: 255 }, (_, i) => claim("Poster " + i + " " + tag, 1000)));
+  await page.reload();
+  await panel.getByText("Aus " + earlier.year.Name + ": 256 von 260 noch nicht erneuert.", { exact: true }).waitFor();
+  await panel.locator('[data-act="renewAll"]').click();
+  const some = panel.locator('[data-act="renewSelected"]');
+  assert.match(await some.innerText(), /\(255\)$/);
+  await panel.locator("[data-renew]:not(:checked)").check();
+  await some.click();
+  await page.locator("#notice").getByText("Höchstens 255 Sponsoren auf einmal auswählen.", { exact: true }).waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

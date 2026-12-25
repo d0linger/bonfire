@@ -3018,6 +3018,7 @@
   "Amounts": "Beträge",
   "The amount of its line items. To change it, create this receivable on its own.": "Der Betrag ergibt sich aus den Rechnungspositionen. Zum Ändern diese Forderung einzeln anlegen.",
   "Select the sponsors first.": "Zuerst die Sponsoren auswählen.",
+  "Select at most 255 sponsors at once.": "Höchstens 255 Sponsoren auf einmal auswählen.",
   "{} has a receivable this year by now. Close this form and check the list.": "Für {} gibt es dieses Jahr inzwischen eine Forderung. Dieses Formular schließen und die Liste prüfen.",
   "Save and next wallet": "Speichern + nächste Geldtasche",
   "{} of {} wallets": "{} von {} Geldtaschen",

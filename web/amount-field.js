@@ -34,6 +34,22 @@ export function amountProblem(text) {
 export const refusedAmount = (form, message) =>
   /** @type {HTMLInputElement[]} */ ([...form.querySelectorAll("[data-amount]")]).find((input) => !input.disabled && amountProblem(input.value) === message) || null;
 
+/**
+ * Marks a field as wrong by the line that says why, or takes that back. The
+ * line below an amount and the one at the end of the dialog can do so at the
+ * same time: the field is wrong until both are gone. A hint that describes it
+ * stays.
+ * @param {Element} input @param {string} line its id @param {boolean} wrong
+ */
+export function markWrong(input, line, wrong) {
+  const lines = (input.getAttribute("aria-describedby") || "").split(" ").filter((id) => id && id !== line);
+  if (wrong) lines.push(line);
+  if (lines.length) input.setAttribute("aria-describedby", lines.join(" "));
+  else input.removeAttribute("aria-describedby");
+  if (lines.some((id) => /^(entry-error|amount-note-\d+)$/.test(id))) input.setAttribute("aria-invalid", "true");
+  else input.removeAttribute("aria-invalid");
+}
+
 let notes = 0;
 /**
  * The line below a field: the result of its sum, or what is wrong with it.
@@ -43,11 +59,10 @@ function note(input, text, wrong = false) {
   const place = input.closest(".amount-box") || input;
   let line = /** @type {HTMLElement | null} */ (place.nextElementSibling);
   if (!line?.matches(".amount-note")) line = null;
-  if (line && input.getAttribute("aria-describedby") === line.id) {
-    input.removeAttribute("aria-describedby");
-    input.removeAttribute("aria-invalid");
+  if (!text) {
+    if (line) markWrong(input, line.id, false);
+    return line?.remove();
   }
-  if (!text) return line?.remove();
   if (!line) {
     line = document.createElement("small");
     line.className = "amount-note";
@@ -59,10 +74,17 @@ function note(input, text, wrong = false) {
   line.classList.toggle("wrong", wrong);
   line.textContent = text;
   line.dataset.of = input.value;
-  if (wrong && !input.hasAttribute("aria-describedby")) {
-    input.setAttribute("aria-invalid", "true");
-    input.setAttribute("aria-describedby", line.id);
-  }
+  markWrong(input, line.id, wrong);
+}
+/**
+ * Fills an amount field by the program, or empties it. The line about what
+ * was typed there goes at once: only what is filled in while something is
+ * being typed or chosen is looked through afterwards.
+ * @param {HTMLInputElement} input @param {number | null} [cents]
+ */
+export function fillAmount(input, cents = null) {
+  input.value = cents == null ? "" : amountInput(cents);
+  note(input, "");
 }
 // A field filled by something else meanwhile, such as counted denominations,
 // loses the line about what was typed before.
