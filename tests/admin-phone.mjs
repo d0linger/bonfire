@@ -66,10 +66,10 @@ try {
     return { cut, out, wide: document.documentElement.scrollWidth > innerWidth };
   });
   const fine = { cut: [], out: [], wide: false };
-  // At 768 and 930 pixels the navigation stands beside the list: there it is
+  // At 768 and 1010 pixels the navigation stands beside the list: there it is
   // narrower than on a window of 700, and just wide enough for a table.
   const fits = async (list, what) => {
-    for (const width of [360, 390, 700, 768, 930, 1360]) {
+    for (const width of [360, 390, 700, 768, 1010, 1360]) {
       await page.setViewportSize({ width, height: 844 });
       assert.deepEqual(await faults(), fine, what + " at " + width);
       assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth), what + " scroll sideways at " + width + " pixels.");
@@ -89,12 +89,13 @@ try {
     assert.ok(box.height >= 44, name);
   }
 
-  // A backup and a restore test that failed, each run by someone with a long
-  // address that nowhere offers a break, and by one with a long name.
+  // A backup and a restore that failed, with the longest word a message has in
+  // German, each run by someone with a long address that nowhere offers a
+  // break, and by one with a long name.
   const names = [login.replaceAll("-", ""), "Kassierin " + "Musterfrau-Beispielhuber ".repeat(5).trim()];
   await page.route("**/api/admin/backup*", async (route) => {
     const response = await route.fetch(), answer = await response.json(), done = answer.recent[0];
-    const failed = { ...done, action: "probe", target: "probe", outcome: "failed", message: "Backup or restore test failed." };
+    const failed = { ...done, action: "restore", outcome: "failed", message: "Legacy archive unreadable or larger than 128 MiB. Use the external restore procedure." };
     answer.recent = names.flatMap((actor) => [{ ...done, actor }, { ...failed, actor }]);
     await route.fulfill({ response, json: answer });
   });
@@ -102,7 +103,7 @@ try {
   await page.locator('[data-backup-tab="jobs"]').click();
   await page.getByRole("heading", { name: "Auftragsverlauf", exact: true }).waitFor();
   for (const name of names) await list.getByText(name, { exact: true }).first().waitFor();
-  await list.getByText("Fehlgeschlagen", { exact: true }).first().waitFor();
+  await list.getByText("Wiederherstellungsverfahren").first().waitFor();
   await fits(list, "jobs");
   await page.unroute("**/api/admin/backup*");
 

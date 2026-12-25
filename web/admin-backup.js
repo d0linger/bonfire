@@ -233,7 +233,7 @@ export async function mountBackup(host, { api }) {
                 esc(actions[j.action] || j.action) +
                 "<small>" +
                 esc(names[j.target]) +
-                '</small></td><td data-label="Result">' +
+                '</small></td><td class="card-wide" data-label="Result">' +
                 badge(
                   stateText({
                     outcome: j.outcome,
@@ -241,7 +241,7 @@ export async function mountBackup(host, { api }) {
                   }),
                   j.outcome !== "ok",
                 ) +
-                '<small class="bk-name">' +
+                '<small class="' + (/\s/.test(j.message) ? "bk-message" : "bk-name") + '">' +
                 esc(j.message) +
                 '</small></td><td data-label="Run by"><span class="bk-name">' +
                 own(j.actor) +

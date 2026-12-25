@@ -4043,8 +4043,8 @@ details.trend-table {
 }
 /* The administration's lists become labelled blocks where the page has no
    room for their columns: on a phone, and beside the navigation on a tablet
-   held upright. */
-@container (max-width: 640px) {
+   held upright. What takes the whole width comes below the short ones. */
+@container (max-width: 720px) {
   .card-list thead {
     position: absolute;
     width: 1px;
@@ -4055,6 +4055,7 @@ details.trend-table {
   .card-list tr {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: dense;
     gap: 6px 12px;
     padding: 10px 0;
     border-bottom: 1px solid var(--line);
@@ -4067,7 +4068,7 @@ details.trend-table {
     border: 0;
     background: transparent;
   }
-  .card-list :is(th[scope="row"], .card-actions) {
+  .card-list :is(th[scope="row"], .card-wide, .card-actions) {
     grid-column: 1 / -1;
   }
   .card-list th[scope="row"] {

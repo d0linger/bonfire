@@ -37,7 +37,7 @@
   background: var(--soft);
 }
 /* As a card, the name starts where its captions do. */
-@container (max-width: 640px) {
+@container (max-width: 720px) {
   .account-console .account-person {
     padding-inline: 0;
   }

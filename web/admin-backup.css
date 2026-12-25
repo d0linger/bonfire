@@ -73,7 +73,7 @@
   min-width: 10em;
 }
 /* As a card, a person has half of its width. */
-@container (max-width: 640px) {
+@container (max-width: 720px) {
   .bk span.bk-name {
     min-width: 0;
   }
@@ -85,7 +85,7 @@
   .bk .card-list .bk-actions {
     flex-wrap: nowrap;
   }
-  .bk .bk-name {
+  .bk :is(.bk-name, .bk-message) {
     white-space: normal;
   }
 }
