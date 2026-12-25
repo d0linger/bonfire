@@ -101,7 +101,7 @@ with a Go server and PostgreSQL.
   Carrying the cashbook's opening balance from the closed previous year also
   carries each documented account's confirmed closing balance as its opening;
   an opening already recorded stays.
-- Search and filters with live totals, a detail panel showing each booking's
+- Search by text, amount and date, filters with live totals, a detail panel showing each booking's
   source and supporting documents, and corrections that require a reason.
 
 **Events, claims and closing**

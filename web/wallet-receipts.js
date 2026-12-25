@@ -1,4 +1,5 @@
 import { counted, paidFromTakings, pooledRevenue, eur, poolCount } from "./domain.js";
+import { amountBox, fillAmount } from "./amount-field.js";
 export function cashSettlement(rows, wallet) {
   const target = wallet ? "settlement:" + wallet : "settlement-total";
   const posted = rows.find(r => r.ID === target);
@@ -22,7 +23,7 @@ export const settlementLabel = (wallet) => [..."Bar settlement " + wallet].slice
 export function allocationFields() {
   return '<label>Cashbook receipt<select name="receipt" aria-label="Cashbook receipt" required></select></label>'+
    '<div class="actions"><button type="button" data-receipt-prev>Previous receipts</button><button type="button" data-receipt-next>More receipts</button></div>'+
-   '<p data-receipt-balance aria-live="polite"></p><label>Amount allocated to this count in EUR<input name="allocation" inputmode="decimal" required></label>'+
+   '<p data-receipt-balance aria-live="polite"></p><label>Amount allocated to this count in EUR'+amountBox('name="allocation" required')+'</label>'+
    '<label>Reason for correction<input name="linkReason" maxlength="500"></label>';
 }
 
@@ -72,7 +73,7 @@ export function bindReceiptChoices(form, search, initial, fetchReceipts) {
       ? "Available for this wallet " + eur(receipt.Available) + " · Already assigned here " + eur(receipt.Assigned) +
         (twin ? " · Another receipt has the same date, description and amount. Check the source reference before assigning." : "")
       : (form.receipts.length ? "Select the actual receipt." : "No matching cashbook income within your access.");
-    if (form.elements.allocation) form.elements.allocation.value = receipt?.Assigned ? (receipt.Assigned/100).toFixed(2).replace(".", ",") : "";
+    if (form.elements.allocation) fillAmount(form.elements.allocation, receipt?.Assigned || null);
     if (form.elements.linkReason) form.elements.linkReason.required = !!receipt?.Revision;
     form.onreceipt?.(receipt);
   };

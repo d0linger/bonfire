@@ -133,12 +133,64 @@ export const eur = (n) =>
         currency: "EUR",
         // A zero reached by subtraction is no negative amount.
       }).format(n / 100 || 0);
-/** @param {string | number} s an amount in euros as entered @returns {number} cents */
+/** @param {number} n cents @returns {string} as an amount field holds it */
+export const amountInput = (n) => (n / 100).toFixed(2).replace(".", ",");
+const noAmount = "Enter an amount in EUR with up to two decimal places.";
+/**
+ * One plain amount, as an import file or an invoice line holds it. A field a
+ * person types into is read by typedCents().
+ * @param {string | number} s @returns {number} cents
+ */
 export function cents(s) {
   const m = /^(\d{1,10})(?:[,.](\d{1,2}))?$/.exec(String(s).trim());
-  if (!m)
-    throw Error("Enter an amount in EUR with up to two decimal places.");
+  if (!m) throw Error(noAmount);
   return Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0"));
+}
+/**
+ * One amount as people write it: plain, with its thousands set apart by dots,
+ * commas or spaces, or in whole euros as "12,-". With nothing after it, a
+ * single dot or comma before three digits, as in "1.234", is unclear: it may
+ * set thousands apart or be a slip in the decimals.
+ * @param {string} text @returns {{ cents: number, unclear: boolean } | null} null for anything else
+ */
+export function writtenAmount(text) {
+  const [, whole, part = ""] =
+    /^(\d{1,10}|[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+)(?:[,.](\d{1,2}|[-–—]{1,2}))?$/.exec(text) ||
+    /^([1-9]\d{0,2}(?:\.\d{3})+)(?:,(\d{1,2}|[-–—]{1,2}))?$/.exec(text) ||
+    /^([1-9]\d{0,2}(?:,\d{3})+)(?:\.(\d{1,2}|[-–—]{1,2}))?$/.exec(text) ||
+    [];
+  const digits = (whole || "").replace(/\D/g, "");
+  if (!digits || digits.length > 10) return null;
+  return {
+    cents: Number(digits) * 100 + Number(/\d/.test(part) ? part.padEnd(2, "0") : 0),
+    unclear: /^\d+[.,]\d{3}$/.test(text),
+  };
+}
+/**
+ * An amount as typed into a field: one as people write it, with or without the
+ * currency, or several added and subtracted, as "12,50+7,90-2". What can be
+ * read in two ways is asked about, never guessed.
+ * @param {string | number} s @returns {number} cents
+ */
+export function typedCents(s) {
+  const typed = String(s).trim();
+  if (typed.length > 200) throw Error(noAmount);
+  // The dash of "12,-" belongs to its amount; any other one subtracts.
+  const terms = typed.replace(/([.,])[-–—]{1,2}(?!\s*\d)/g, (_, mark) => mark + "00").split(/([+\-−–])/);
+  let total = 0;
+  for (let i = 0; i < terms.length; i += 2) {
+    const text = terms[i].trim().replace(/^(?:€|EURO?)\s*|\s*(?:€|EURO?)$/gi, "");
+    // The first amount may bring its sign, as one copied from a bank does.
+    if (!i && !text && terms.length > 1) continue;
+    const amount = writtenAmount(text);
+    if (!amount) throw Error(noAmount);
+    if (amount.unclear)
+      throw Error('"' + text + '" can be read in two ways. Write ' + text.replace(/\D/g, "") + " for whole euros, or an amount with two decimal places.");
+    total += i && terms[i - 1] !== "+" ? -amount.cents : amount.cents;
+  }
+  if (total < 0) throw Error("The amount comes out below zero. Check the signs.");
+  if (total > 999999999999) throw Error(noAmount);
+  return total;
 }
 /** @param {Record<string, number>} p pieces per denomination in cents @returns {number} cents */
 export function totalPieces(p) {
@@ -754,38 +806,52 @@ export function bookingDate(scope, kind, phase, day = today()) {
   return "";
 }
 // renewedSponsors pairs last year's sponsors with this year's receivables,
-// each receivable renewing at most one. A sponsor renews with a receivable of
-// its contact and the same text, or, as the only one of its contact last
-// year, with any receivable of that contact. One without a contact renews by
-// its text; one whose contact was archived without a merge, only with a
-// receivable without a contact. The pairing takes back an earlier choice when
-// that lets one more sponsor count as renewed, trying the same text first.
+// each receivable renewing at most one. A receivable created from last year's
+// names it and renews that one alone, also with a contact chosen for it where
+// last year's has none or an archived one. Given to another contact, it is
+// matched like one entered by hand: a sponsor renews with a receivable of its
+// contact and the same text, or, as the only one of its contact last year,
+// with any receivable of that contact. One without a contact renews by its
+// text; one whose contact was archived without a merge, only with a receivable
+// without a contact. The same text for the same event is paired first, then
+// the same text, then the contact alone; an earlier choice is changed when
+// that lets one more sponsor count as renewed. The result names the receivable
+// that renewed each sponsor.
 export function renewedSponsors(sponsors, current) {
   const perContact = new Map();
   for (const x of sponsors) perContact.set(x.Contact, (perContact.get(x.Contact) || 0) + 1);
-  const several = (sponsor) => perContact.get(sponsor.Contact) > 1;
-  const sameText = (sponsor, r) => sameWords(r.Data.Label) === sameWords(sponsor.Label);
-  const candidates = sponsors.map((sponsor) => {
-    const fits = current.filter((r) =>
-      sponsor.Contact
-        ? r.Data.Contact === sponsor.Contact && (!several(sponsor) || sameText(sponsor, r))
-        : (!sponsor.Archived || !r.Data.Contact) && sameText(sponsor, r));
-    return [...fits.filter((r) => sameText(sponsor, r)), ...fits.filter((r) => !sameText(sponsor, r))];
-  });
-  const holder = new Map();
-  const assign = (i, visited) => {
-    for (const r of candidates[i]) {
-      if (visited.has(r.ID)) continue;
-      visited.add(r.ID);
-      if (!holder.has(r.ID) || assign(holder.get(r.ID), visited)) {
-        holder.set(r.ID, i);
-        return true;
-      }
-    }
+  const byID = new Map(sponsors.map((x) => [x.ID, x])), pairs = new Map();
+  const receivables = current.filter((r) => {
+    const x = r.Data.Renews && byID.get(r.Data.Renews);
+    if (!x || (x.Contact && x.Contact !== r.Data.Contact)) return true;
+    if (!pairs.has(x)) pairs.set(x, r);
     return false;
-  };
+  }).map((r) => ({ r, label: sameWords(r.Data.Label), event: sameWords(r.Data.Event) }));
+  // The receivables that may renew a sponsor, the nearest first.
+  const candidates = sponsors.map((sponsor) => {
+    if (pairs.has(sponsor)) return [];
+    const label = sameWords(sponsor.Label), event = sameWords(sponsor.Event), alone = sponsor.Contact && perContact.get(sponsor.Contact) === 1;
+    return receivables
+      .filter((x) => (sponsor.Contact ? x.r.Data.Contact === sponsor.Contact : !sponsor.Archived || !x.r.Data.Contact) && (alone || x.label === label))
+      .map((x) => ({ r: x.r, near: x.label !== label ? 0 : x.event === event ? 2 : 1 }))
+      .sort((a, b) => b.near - a.near);
+  });
+  const holder = new Map(), renewed = new Set();
+  // One nobody holds first, so an earlier choice is changed only where it has to be.
+  const assign = (i, least, visited) =>
+    [false, true].some((held) => candidates[i].some(({ r, near }) => {
+      if (near < least || visited.has(r.ID) || holder.has(r.ID) !== held) return false;
+      visited.add(r.ID);
+      if (held && !assign(holder.get(r.ID), least, visited)) return false;
+      holder.set(r.ID, i);
+      return true;
+    }));
   // Sponsors with a contact first, so a receivable of theirs goes to them.
-  const order = sponsors.map((_, i) => i).sort((a, b) => Number(!sponsors[a].Contact) - Number(!sponsors[b].Contact));
-  for (const i of order) assign(i, new Set());
-  return new Set([...holder.values()].map((i) => sponsors[i]));
+  for (const contact of [true, false])
+    for (const least of [2, 1, 0])
+      for (const [i, x] of sponsors.entries())
+        // A sponsor once renewed stays so, whichever receivable it is left with.
+        if (!!x.Contact === contact && !renewed.has(i) && assign(i, least, new Set())) renewed.add(i);
+  for (const { r } of receivables) if (holder.has(r.ID)) pairs.set(sponsors[holder.get(r.ID)], r);
+  return pairs;
 }

@@ -106,12 +106,20 @@ try{
  await search.fill("Pagination fixture");
  await next.click();
  await dialog.locator('option[value="page-100"]').waitFor({state:"attached"});
+ // A sum typed for one receipt goes, with the line below it, when others arrive.
+ const share = dialog.getByLabel("Amount allocated to this count in EUR"), sum = dialog.locator(".amount-note");
+ await share.fill("12+3");
+ await share.press("Tab");
+ await sum.getByText("12+3 = € 15,00").waitFor();
  const request = page.waitForRequest(req => req.url().includes("search=Cashbook"));
  await search.fill("Cashbook takings");
  await request;
+ assert.equal(await share.inputValue(), "15,00");
  assert.ok(await previous.isDisabled());
  assert.ok(await next.isDisabled());
  releaseSearch();
+ await dialog.locator('option[value="' + receipt + '"]').waitFor({state:"attached"});
+ assert.deepEqual([await share.inputValue(), await sum.count()], ["", 0]);
  await dialog.getByLabel("Cashbook receipt",{exact:true}).selectOption(receipt);
  assert.ok(await previous.isHidden());
  assert.ok(await next.isHidden());

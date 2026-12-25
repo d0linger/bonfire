@@ -151,19 +151,19 @@ export async function mountBackup(host, { api }) {
       heading("Backup files") +
       (state.s3Error ? note(state.s3Error) : "") +
       (state.files.length
-        ? '<div class="list"><table><thead><tr><th>File</th><th>Destination</th><th>Size</th><th>Actions</th></tr></thead><tbody>' +
+        ? '<div class="list card-list"><table><thead><tr><th>File</th><th>Destination</th><th>Size</th><th>Actions</th></tr></thead><tbody>' +
           state.files
             .map(
               (f, i) =>
-                "<tr><td><b>" +
+                '<tr><th scope="row"><b class="bk-name">' +
                 own(f.name) +
                 "</b><small>" +
                 esc(stamp(f.at)) +
-                "</small></td><td>" +
+                '</small></th><td data-label="Destination">' +
                 esc(names[f.target]) +
-                "</td><td>" +
+                '</td><td data-label="Size">' +
                 size(f.bytes) +
-                '</td><td><div class="bk-actions"><a href="/api/admin/backup/file?target=' +
+                '</td><td class="card-actions"><div class="bk-actions"><a href="/api/admin/backup/file?target=' +
                 encodeURIComponent(f.target) +
                 "&amp;name=" +
                 encodeURIComponent(f.name) +
@@ -223,17 +223,17 @@ export async function mountBackup(host, { api }) {
       "<section>" +
       heading("Job history") +
       (state.recent?.length
-        ? '<div class="list"><table><thead><tr><th>Time</th><th>Job</th><th>Result</th><th>Run by</th></tr></thead><tbody>' +
+        ? '<div class="list card-list"><table><thead><tr><th>Time</th><th>Job</th><th>Result</th><th>Run by</th></tr></thead><tbody>' +
           state.recent
             .map(
               (j) =>
-                "<tr><td>" +
+                '<tr><th scope="row">' +
                 esc(clockTime(j.at, true)) +
-                "</td><td>" +
+                '</th><td data-label="Job">' +
                 esc(actions[j.action] || j.action) +
                 "<small>" +
                 esc(names[j.target]) +
-                "</small></td><td>" +
+                '</small></td><td class="card-wide" data-label="Result">' +
                 badge(
                   stateText({
                     outcome: j.outcome,
@@ -241,11 +241,11 @@ export async function mountBackup(host, { api }) {
                   }),
                   j.outcome !== "ok",
                 ) +
-                "<small>" +
+                '<small class="' + (/\s/.test(j.message) ? "bk-message" : "bk-name") + '">' +
                 esc(j.message) +
-                "</small></td><td>" +
+                '</small></td><td data-label="Run by"><span class="bk-name">' +
                 own(j.actor) +
-                "</td></tr>",
+                "</span></td></tr>",
             )
             .join("") +
           "</tbody></table></div>"

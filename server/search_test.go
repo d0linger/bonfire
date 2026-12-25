@@ -3,13 +3,77 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 )
+
+// The journal in the browser follows the same table (tests/booking-search.test.mjs).
+func TestSearchWords(t *testing.T) {
+	raw, err := os.ReadFile("../tests/search-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Bookings map[string]searchBooking
+		Queries  []struct {
+			Query string
+			Finds map[string][]string
+		}
+	}
+	if err = json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	if len(table.Bookings) < 4 || len(table.Queries) < 50 {
+		t.Fatalf("the table holds %d bookings and %d queries", len(table.Bookings), len(table.Queries))
+	}
+	for _, q := range table.Queries {
+		got := map[string][]string{}
+		for name, b := range table.Bookings {
+			if found, ok := b.find(searchWords(q.Query)); ok {
+				got[name] = []string{}
+				for _, f := range found {
+					got[name] = append(got[name], f.Field)
+				}
+			}
+		}
+		if !maps.EqualFunc(got, q.Finds, slices.Equal) {
+			t.Errorf("%q: want %v, got %v", q.Query, q.Finds, got)
+		}
+	}
+}
+
+// A long note is cut to the part a word was found in.
+func TestSearchExcerpt(t *testing.T) {
+	note := strings.Repeat("Ämter und Wege. ", 40) + "Zelt gemietet. " + strings.Repeat("Öfen und Bänke. ", 40)
+	found, ok := searchBooking{Note: note}.find(searchWords("zelt"))
+	if !ok || len(found) != 1 || !strings.Contains(found[0].Text, "Zelt gemietet") || utf8.RuneCountInString(found[0].Text) > 124 ||
+		!strings.HasPrefix(found[0].Text, "… ") || !strings.HasSuffix(found[0].Text, " …") {
+		t.Fatalf("%v, %+v", ok, found)
+	}
+	// A number is shown where it stands, not where a longer one holds it.
+	note = "Rechnung 157. " + strings.Repeat("Öfen und Bänke. ", 20) + "Beleg 57. " + note
+	if found, ok = (searchBooking{Note: note}).find(searchWords("57")); !ok || len(found) != 1 || !strings.Contains(found[0].Text, "Beleg 57.") {
+		t.Fatalf("%v, %+v", ok, found)
+	}
+	for _, at := range []int{0, 5, utf8.RuneCountInString(note) - 1} {
+		if got := utf8.RuneCountInString(excerpt(note, at)); got < 110 || got > 124 {
+			t.Errorf("the excerpt at %d has %d characters", at, got)
+		}
+	}
+	if got := excerpt("Kurz", 2); got != "Kurz" {
+		t.Error(got)
+	}
+}
 
 // Search finds across workspaces only what those workspaces show the account:
 // an Admin finds every workspace's bookings, a Read account only those of the
@@ -39,7 +103,7 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	// Contacts are kept in the general cashbook; a fair's bookings name them.
 	hidden, shown, gone := uuid(), uuid(), uuid()
 	post(ledger, op{ID: uuid(), Target: hidden, Kind: "contact",
-		Data: data{Label: mark + " Hidden Ltd", Date: day, Address: "Lantern Lane 1", Fields: map[string]string{"birth": "1903-04-05"}}})
+		Data: data{Label: mark + " Hidden Ltd", Date: day, Category: "Lamplighters", Address: "Lantern Lane 17, ΟΔΟΣ", Note: "Wickmaker", Fields: map[string]string{"birth": "1903-04-05"}}})
 	post(ledger, op{ID: uuid(), Target: shown, Kind: "contact", Data: data{Label: mark + " Shown Ltd", Date: day}})
 	post(ledger, op{ID: uuid(), Target: gone, Kind: "contact", Data: data{Label: "Erasable " + mark, Date: day}})
 	income := func(label, reference, contact string) op {
@@ -157,6 +221,115 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	want(token, "R-77", "booking:tickets@Granted fair")
 	want(token, "Lantern Lane")
 	want(token, "98761", "original:Synthetic original@Granted fair")
+
+	// Each word is looked for on its own: in any order, as an amount or as a
+	// date in both notations. A hit names the field its line does not show.
+	want(f.cookie, mark+" 12,50 tickets", "booking:tickets@Granted fair")
+	want(f.cookie, "12.4.2333 "+mark+" rent", "booking:rent@"+cashbook)
+	want(f.cookie, "2333-04-12 rent "+mark, "booking:rent@"+cashbook)
+	want(f.cookie, mark+" >12,50", "booking:banner@Other fair")
+	want(f.cookie, mark+" <12", "booking:advance@Other fair")
+	want(f.cookie, "Lane Hidden", "contact:Hidden Ltd@"+cashbook)
+	want(f.cookie, "οδος Hidden", "contact:Hidden Ltd@"+cashbook)
+	// A contact's numbers are whole ones too. Its date and its note, which
+	// show nowhere, are not searched.
+	want(f.cookie, "Lantern Lane 17", "contact:Hidden Ltd@"+cashbook)
+	want(f.cookie, "Lantern Lane 1")
+	want(f.cookie, "Hidden Lane "+day)
+	want(f.cookie, mark+" wickmaker")
+	// What a hit says of a contact, its workspace shows a Read account as well.
+	seen := data{Label: "Name", Category: "Group", Address: "Address"}
+	if projectData(&seen, "contact", device{Role: "Read"}); seen.Label+seen.Category+seen.Address != "NameGroupAddress" {
+		t.Fatalf("a Read account sees %v of a contact", seen)
+	}
+	where := func(cookie, query string) []searchFound {
+		t.Helper()
+		hits, err := search(cookie, query)
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("%q: %v, %v", query, hits, err)
+		}
+		return hits[0].Found
+	}
+	if got := where(f.cookie, "Shown tickets"); len(got) != 1 || got[0] != (searchFound{"Contact", mark + " Shown Ltd"}) {
+		t.Fatalf("the hit names %v", got)
+	}
+	if got := where(token, "r-77 tickets"); len(got) != 1 || got[0] != (searchFound{"Reference", "R-77"}) {
+		t.Fatalf("the hit names %v", got)
+	}
+	if got := where(f.cookie, "Lane Hidden"); len(got) != 1 || got[0] != (searchFound{"Address", "Lantern Lane 17, ΟΔΟΣ"}) {
+		t.Fatalf("the hit names %v", got)
+	}
+	if got := where(f.cookie, mark+" lamplighters"); len(got) != 1 || got[0] != (searchFound{"Group", "Lamplighters"}) {
+		t.Fatalf("the hit names %v", got)
+	}
+	// A payment is found by the sponsor of the receivable it pays and by that
+	// receivable's text; an import by neither the key of its source nor the
+	// remark the import writes. Of a number, the exact receipt comes first.
+	claim, sum := uuid(), int64(777700)
+	source := "source:" + digestHex([]byte("invented source"))
+	paid := op{ID: uuid(), Target: uuid(), Kind: "payment", Data: data{Label: "Incoming transfer", Date: day, Amount: &sum, Reference: claim}}
+	post(ledger, op{ID: uuid(), Target: claim, Kind: "sponsorship", Data: data{Label: "Tent " + mark, Date: day, Amount: &sum, Contact: shown}}, paid)
+	for i, d := range []data{
+		{Label: "Imported " + mark, Reference: source, Note: "Remark " + mark, Fields: map[string]string{"receipt": "9001"}},
+		{Label: "Till " + mark + " 9001"},
+	} {
+		d.Date, d.Amount = day, amount(4321)
+		id := uuid()
+		if i == 0 {
+			id = "import:" + source[len("source:"):] + ":1"
+		}
+		if _, err := f.owner.Exec(t.Context(), "INSERT INTO entries(event,id,revision,device,kind,data) SELECT $1,$2,1,min(id::text)::uuid,'income',$3 FROM devices WHERE event=$1", ledger, id, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(f.cookie, "Shown 7.777,00 transfer", "booking:Incoming transfer@"+cashbook)
+	if got := where(f.cookie, "tent transfer"); len(got) != 1 || got[0] != (searchFound{"Reference", "Tent " + mark}) {
+		t.Fatalf("the hit names %v", got)
+	}
+	want(f.cookie, "Remark "+mark)
+	want(f.cookie, source)
+	hits, _ = search(f.cookie, "9001")
+	if got := labels(hits[:1]); len(hits) != 2 || got[0] != "booking:Imported "+mark+"@"+cashbook {
+		t.Fatalf("the receipt number does not come first: %+v", hits)
+	}
+	// Who a donation was assigned to for the tax report is reporting data.
+	donation := op{ID: uuid(), Target: uuid(), Kind: "donation", Data: data{Label: "Collection " + mark, Date: day, Amount: amount(3000), Method: "Bar"}}
+	post(ledger, donation)
+	if _, err := f.owner.Exec(t.Context(), "INSERT INTO entries(event,id,revision,device,kind,data) SELECT $1,$2,1,min(id::text)::uuid,'donor-link',$3 FROM devices WHERE event=$1",
+		ledger, "donor-link:"+uuid(), data{Label: "Donor assignment", Date: day, Reference: donation.Target, Contact: shown}); err != nil {
+		t.Fatal(err)
+	}
+	want(f.cookie, "Collection "+mark, "booking:Collection "+mark+"@"+cashbook)
+	want(f.cookie, "Collection "+mark+" Shown")
+
+	// Many years of bookings are searched within a moment, also right after an
+	// import, before the database has counted them. They are written without the
+	// change record of each row, which would take most of the test's time, and
+	// go again: the tests that follow compare the whole database step by step.
+	quietly := func(query string, args ...any) {
+		t.Helper()
+		if err := pgx.BeginFunc(t.Context(), f.owner, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(t.Context(), "SET LOCAL session_replication_role=replica"); err != nil {
+				return err
+			}
+			_, err := tx.Exec(t.Context(), query, args...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quietly(`INSERT INTO entries(event,id,revision,device,kind,data)
+		SELECT $1,'search-load-'||n,1,NULL,'expense',jsonb_build_object('Label','Load booking '||n,'Date',$2::text,'Amount',100000+n,
+			'Category','Synthetic','Note','A synthetic note for booking '||n,'Fields',jsonb_build_object('issuer','Issuer '||n%97))
+		FROM generate_series(1,5000) n`, other, day)
+	began := time.Now()
+	want(f.cookie, "1.049,99 load 12.4. issuer", "booking:Load booking 4999@Other fair")
+	took := time.Since(began)
+	quietly("DELETE FROM entries WHERE event=$1 AND id LIKE 'search-load-%'", other)
+	t.Logf("a search over 5000 more bookings took %v", took)
+	if took > 5*time.Second {
+		t.Fatal("the search compares every booking with every other")
+	}
 
 	// An erased contact is not found by its former name.
 	want(f.cookie, "Erasable "+mark, "contact:Erasable "+mark+"@"+cashbook)

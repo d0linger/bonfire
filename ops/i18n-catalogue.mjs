@@ -140,7 +140,8 @@ export function looksLikeText(segment) {
   if (/[=<>{}[\]\\|^$]|^[.#/?&]|\/api\/|^\w+\?|^https?:|^[a-z]+:[a-z]|\$\{/.test(bare)) return false;
   // File names and identifiers such as "Receipt-{}.pdf" or "bonfire-theme".
   if (!/\s/.test(bare) && /[-_.:]\w/.test(bare)) return false;
-  if (/^[A-ZÄÖÜ][a-zäöüß]{1,}[.…:]?$/.test(bare)) return true;
+  // One capitalised word is a caption, also beside figures as in "Drinks 87,50".
+  if (/^[A-ZÄÖÜ][a-zäöüß]{1,}[.…:]?$/.test(bare.replace(/\S*\d\S*/g, "").trim())) return true;
   const words = bare.split(/\s+/).filter((word) => /[A-Za-zÄÖÜäöüß]{2}/.test(word));
   if (words.length < 2) return false;
   // Lists of class names or keys: only lower-case tokens joined by hyphens.

@@ -55,6 +55,13 @@ try {
   // replaces the plan with them.
   await panel.getByRole("button", { name: "Edit plan" }).click();
   const subsidy = form.locator('[name^="Income-amount-"]').first();
+  // Last year's figure takes the place of a sum typed before, with its line.
+  await subsidy.fill("1+2");
+  await subsidy.press("Tab");
+  await form.locator(".amount-note").getByText("1+2 = € 3,00").waitFor();
+  await form.getByRole("button", { name: "Fill in last year's actual figures" }).click();
+  await page.waitForFunction(() => document.querySelector('#budget-plan [name^="Income-amount-"]').value === "800,00");
+  assert.equal(await form.locator(".amount-note").count(), 0);
   await subsidy.fill("900,00");
   await call("years/budget", { Year: later.year.ID, Revision: 1, Income: { Subsidy: 70000 }, Expenses: { Training: 20000 } });
   await form.getByRole("button", { name: "Save plan" }).click();
