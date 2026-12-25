@@ -8304,9 +8304,11 @@ async function resumeSession() {
     }
     startWaiting = false;
   } catch (error) {
-    // What was read before the failure opens no page.
+    // What was read before the failure opens no page, and what is still on its
+    // way must not reach a sign-in made after it.
     s = onlineUser = null;
     logged = false;
+    stop.abort();
     // Stopped, as the sign-in form was asked for meanwhile.
     if (again && !startWaiting) return;
     startWaiting = !offlineEnabled && !signOutPending() && error.status !== 401 && error.status !== 403;

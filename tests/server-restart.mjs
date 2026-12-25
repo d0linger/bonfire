@@ -144,6 +144,32 @@ try {
       await dialog.waitFor({ state: "detached" });
     }
 
+    // An attempt that has failed leaves nothing on its way either: the refusal
+    // of its question about the session comes after the next sign-in.
+    let opened = 0;
+    const questioned = Promise.withResolvers(), told = Promise.withResolvers();
+    await page.route("**/api/session", async (route) => {
+      questioned.resolve();
+      await told.promise;
+      await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ message: "Sign in again." }) }).catch(() => {});
+    }, { times: 1 });
+    await page.route(later, (route) => (opened++ ? ((down = proxyPage), route.fulfill(proxyPage)) : route.continue()), { times: 2 });
+    await page.reload();
+    await waiting("A failure beside an open question");
+    await questioned.promise;
+    await button(page, "Go to sign-in").click();
+    await page.locator("#login").waitFor();
+    down = null;
+    await signIn();
+    await cashbook.waitFor();
+    await idle();
+    told.resolve();
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator("#login").count(), 0, "A late refusal undid the sign-in" + at);
+    await fill("After a late refusal");
+    await button(dialog, "Cancel").click();
+    await dialog.waitFor({ state: "detached" });
+
     // A sign-in that has ended still asks for a new one at once.
     await page.request.post(origin + "/api/logout");
     await page.reload();
