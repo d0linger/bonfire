@@ -192,12 +192,14 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	words := func(text string) string {
 		return "lower(btrim(regexp_replace(coalesce(" + text + ",''),'[[:space:]\u00a0]+',' ','g')))"
 	}
+	// A receivable paid for several events counts for the first of them by
+	// plain order, as web/sponsor-renewals.js takes it for this workspace.
 	// An archived contact cannot be chosen again. One merged into another
 	// contact renews as the contact the merges led to, through each merge of
 	// a merge; any other renews by its text alone.
 	rows, err := tx.Query(ctx, `WITH spaces AS (SELECT id,name,general_ledger,fiscal_year::text=$2 AS earlier FROM events
 			WHERE fiscal_year::text IN ($2,$3) AND id<>$1),
-		assigned AS (SELECT p.event,p.data->>'Reference' AS claim,min(x.name) AS name,bool_or(x.id::text=$4) AS previous
+		assigned AS (SELECT p.event,p.data->>'Reference' AS claim,min(x.name COLLATE "C") AS name,bool_or(x.id::text=$4) AS previous
 			FROM spaces w JOIN entries p ON p.event=w.id AND p.kind='payment'
 			JOIN event_bookings b ON b.ledger=p.event AND b.entry=p.id JOIN events x ON x.id=b.event
 			WHERE w.general_ledger GROUP BY 1,2)

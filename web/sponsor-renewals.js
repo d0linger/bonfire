@@ -1,7 +1,7 @@
 // Last year's sponsors, offered where this year's receivables are entered: in
 // the general cashbook those of last year's cashbook, under an event's
 // payments and costs those of last year's event and the cashbook's for it.
-import { amountInput, byName, eur, renewedSponsors, sameWords, typedCents } from "./domain.js";
+import { amountInput, eur, renewedSponsors, sameWords, typedCents } from "./domain.js";
 import { amountBox } from "./amount-field.js";
 import { esc, named, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
@@ -18,11 +18,15 @@ function contactOf(contacts, id) {
 // have been asked in an event: a receivable renews one sponsor at most. Those
 // of this workspace are its entries, those of the others came with the list.
 // In the cashbook one was for the event it names, or else for the one a
-// payment of it is assigned to, of several the first by name.
+// payment of it is assigned to, of several the first by plain order, as the
+// server takes it for the others.
 export function renewalList(out, entries, scope, assignments = {}) {
   const contacts = new Map(entries.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data]));
-  const paid = entries.filter((r) => r.Kind === "payment" && assignments[r.ID]).map((r) => [r.Data.Reference, assignments[r.ID].Name]);
-  const paidFor = new Map(paid.sort(([, a], [, b]) => byName(b, a)));
+  const paidFor = new Map();
+  for (const { ID, Kind, Data } of entries) {
+    const name = Kind === "payment" && assignments[ID]?.Name;
+    if (name && !(paidFor.get(Data.Reference) < name)) paidFor.set(Data.Reference, name);
+  }
   const here = entries.filter((r) => r.Kind === "sponsorship" && !r.Data.Retired).map(({ ID, Data }) =>
     ({ ID, Data: { ...Data, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID) : scope.Name } }));
   const renewed = renewedSponsors(out.sponsors, [...here, ...out.others.map((r) => ({ ID: r.ID, Data: r, Space: r }))]);

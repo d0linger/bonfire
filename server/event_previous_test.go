@@ -162,8 +162,8 @@ func TestSponsorRenewals(t *testing.T) {
 	}
 	harbour, other := fair("Synthetic harbour fair", earlier, "2393-06-01"), fair("Synthetic other fair", earlier, "2393-07-01")
 	paid := claim("2393-03-01", "Paid for the fair", 3000, nil)
-	payment := balanceEntry("payment", "2393-06-01", 3000)
-	payment.Data.Reference = paid.Target
+	payment, rest := balanceEntry("payment", "2393-06-01", 2000), balanceEntry("payment", "2393-06-02", 1000)
+	payment.Data.Reference, rest.Data.Reference = paid.Target, paid.Target
 	f.mustBook(ledger(earlier),
 		claim("2393-02-01", "Board", 10000, func(v *data) {
 			v.Contact, v.Fields = bakery.Target, map[string]string{"claimType": "invoice"}
@@ -171,7 +171,7 @@ func TestSponsorRenewals(t *testing.T) {
 		}),
 		claim("2393-02-02", "Named for the fair", 5000, func(v *data) { v.Fields = map[string]string{"event": " synthetic  HARBOUR fair "} }),
 		claim("2393-02-03", "Withdrawn", 100, func(v *data) { v.Fields = map[string]string{"pledge": "Zurückgezogen"} }),
-		paid, payment)
+		paid, payment, rest)
 	assign := func(ledger, fair string, booking op) {
 		t.Helper()
 		if _, err := f.request(t.Context(), a.saveEventBookings, "/api/events/bookings", eventBookingChange{Request: uuid(), Ledger: ledger, Event: fair,
@@ -179,7 +179,10 @@ func TestSponsorRenewals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Paid in parts for two events, it counts for the first by plain order,
+	// where capitals come before small letters.
 	assign(ledger(earlier), harbour, payment)
+	assign(ledger(earlier), fair("a synthetic small fair", earlier, "2393-08-01"), rest)
 	f.mustBook(harbour, claim("2393-05-01", "Banner", 2500, func(v *data) { v.Contact = bakery.Target }))
 	f.mustBook(other, claim("2393-05-02", "Elsewhere", 700, nil))
 	harbourNow := fair("Synthetic harbour fair", later, "2394-06-01")
