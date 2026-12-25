@@ -95,7 +95,8 @@ type backupWorker struct {
 	toolTLS []string
 	// key opens and seals the archives; keyMissing holds jobs back that need
 	// it, and keyTold says that the alert for it was sent. They are set at
-	// start (loadKey), before each job and with each status (haveKey).
+	// start (loadKey), before each job and, between jobs, with each status
+	// (haveKey).
 	key            []byte
 	keyDir         string
 	keyMissing     bool

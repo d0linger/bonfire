@@ -111,7 +111,8 @@ func (b *backupWorker) tryKey(key []byte) error {
 
 // archiveStart reads an archive to the end of its first frame, which holds the
 // manifest alone (sealBackup). One of the earlier format has none, nor has one
-// cut off before, such as a copy still being written: nothing comes back.
+// damaged or cut off before, such as a copy still being written: nothing comes
+// back.
 func (b *backupWorker) archiveStart(name string) ([]byte, error) {
 	file, err := b.openArchive(context.Background(), "local", name)
 	if err != nil {
@@ -121,7 +122,7 @@ func (b *backupWorker) archiveStart(name string) ([]byte, error) {
 	start := make([]byte, len(backupMagic)+32+4)
 	if _, err = io.ReadFull(file, start); err == nil {
 		size := binary.BigEndian.Uint32(start[len(start)-4:])
-		if !bytes.HasPrefix(start, []byte(backupMagic)) || size > frameSize+16 {
+		if !bytes.HasPrefix(start, []byte(backupMagic)) || !frameFits(size) {
 			return nil, nil
 		}
 		start = append(start, make([]byte, size)...)
@@ -138,9 +139,13 @@ func (b *backupWorker) archiveStart(name string) ([]byte, error) {
 
 // haveKey takes the key in place anew each time: a missing one put back, or a
 // wrong one replaced, needs no restart. While none can be read there, or it
-// cannot be tried, the one in use stays. A foreign one holds jobs back at once,
-// as it would after the next start. Call under mu.
+// cannot be tried, the one in use stays, and a job ends with the one it began
+// with. A foreign one holds jobs back at once, as it would after the next
+// start. Call under mu.
 func (b *backupWorker) haveKey() bool {
+	if b.active {
+		return !b.keyMissing
+	}
 	used, missing := b.key, b.keyMissing
 	switch err := b.takeKey(); {
 	case errors.Is(err, errForeignBackupKey) && !missing:

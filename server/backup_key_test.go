@@ -159,18 +159,22 @@ func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
 		}
 	}
 
-	// Neither the earlier format nor a file cut off in its manifest tells.
+	// Neither the earlier format tells, nor a file cut off in its manifest or
+	// damaged before it.
 	put(wrong)
 	started(true)
 	keep("20260101", append([]byte("BONFIRE1"), make([]byte, 64)...))
-	for _, length := range []int{0, len(backupMagic), 44, 60} {
-		keep("20260102", sealed(right)[:length])
+	damaged := sealed(right)
+	clear(damaged[len(backupMagic)+32:][:4])
+	for _, content := range [][]byte{nil, damaged[:len(backupMagic)], sealed(right)[:44], sealed(right)[:60], damaged} {
+		keep("20260102", content)
 		started(true)
 	}
 
 	// One of another installation lies among the archives of this one.
+	another := bytes.Repeat([]byte{9}, backupKeySize)
 	own := keep("20260103", sealed(right))
-	keep("20260104", sealed(bytes.Repeat([]byte{9}, backupKeySize)))
+	keep("20260104", sealed(another))
 	started(false)
 	if err := b.loadKey(t.Context()); err != nil {
 		t.Fatal(err)
@@ -192,6 +196,20 @@ func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
 		}
 		put(wrong)
 	}
+
+	// A job ends with the key it began with, whatever is put in place meanwhile.
+	for _, key := range [][]byte{another, right} {
+		b.active = true
+		put(key)
+		if !b.haveKey() || bytes.Equal(b.key, key) {
+			t.Fatal("the key was changed under a running job")
+		}
+		b.active = false
+		if !b.haveKey() || !bytes.Equal(b.key, key) {
+			t.Fatal("the key put in place under a job is not in use after it")
+		}
+	}
+	put(wrong)
 
 	// While the archives cannot be read, nothing tells whose key this is: the
 	// one in use stays, and a start waits, also with the right one.
