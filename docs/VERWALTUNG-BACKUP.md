@@ -10,13 +10,13 @@ Ein zufälliger 32-Byte-Schlüssel liegt im separaten Docker-Volume `backup-key`
 
 Den Schlüssel legt der Dienst nur einmal an, für eine Installation, die noch nie gesichert hat. Fehlt er bei einem späteren Start oder ist die Datei beschädigt, etwa nach einem Fehler mit dem Volume, ersetzt der Dienst ihn nicht: Ein neuer Schlüssel öffnet keines der früheren Archive, und die aufbewahrte Kopie öffnet keines der neuen. Auch einen Schlüssel, der keines der Archive auf `backups` öffnet, verwendet er nicht. Er läuft weiter, hält Sicherungen, Restore-Proben und Wiederherstellungen aber zurück. Das sagen die Übersicht eines Admins, der Systemstatus, die Seite **Backup** und das Log, und eine eingerichtete Meldeadresse erhält eine Nachricht. BONFIRE bleibt dabei benutzbar. Nur eine Aktualisierung mit Migration wartet, weil vor ihr eine Sicherung nötig ist, und mit ihr die Anwendung. Sie wartet nicht, wenn `BONFIRE_EXTERNAL_BACKUP_SCHEMA` für diese Migration einen eigenen geprüften Abzug bestätigt ([Betrieb](BETRIEB.md)). Geht die Datei verloren, während der Dienst läuft, arbeitet er bis zum nächsten Start ohne Meldung mit dem geladenen Schlüssel weiter; die Kopie schon vorher zurückspielen.
 
-Die Kopie zurückspielen, ohne Neustart; der Dienst prüft sie an den Archiven auf `backups` und verwendet sie sofort. Ein Schlüssel, der schon im Volume liegt, bleibt dort unter einem eigenen Namen erhalten, `backup.key.` mit sechs weiteren Zeichen:
+Die Kopie zurückspielen, ohne Neustart; der Dienst prüft sie an den Archiven auf `backups` und verwendet sie ab dem nächsten Auftrag. Ein Schlüssel, der schon im Volume liegt, bleibt dort unter einem eigenen Namen erhalten, `backup.key.` mit sechs weiteren Zeichen:
 
 ```sh
 docker compose exec -T backup sh -c 'umask 077 && cd /var/lib/bonfire-key && { [ ! -e backup.key ] || mv backup.key "$(mktemp backup.key.XXXXXX)"; } && cat > backup.key' < bonfire-backup.key
 ```
 
-Bleibt die Meldung stehen, gehört die Kopie nicht zu diesen Archiven, oder der Dienst kann sie nicht lesen; den Grund nennt sein Log nach einem Neustart. Liegen auf `backups` keine Archive oder nur unvollständige und solche des frühen Formats, kann der Dienst die Kopie nicht prüfen. Dann eine Restore-Probe eines früheren Archivs ausführen, auch aus S3 oder per Upload: Sie besteht nur mit dem richtigen Schlüssel.
+Bleibt die Meldung stehen, gehört die Kopie nicht zu diesen Archiven, oder der Dienst kann sie nicht lesen; den Grund nennt sein Log nach einem Neustart. Liegen auf `backups` keine Archive oder nur unvollständige und solche des frühen Formats, kann der Dienst die Kopie nicht prüfen. Dann sofort, noch vor der nächsten geplanten Sicherung, eine Restore-Probe eines früheren Archivs ausführen, auch aus S3 oder per Upload: Sie besteht nur mit dem richtigen Schlüssel.
 
 Gibt es keine Kopie mehr, bleiben die früheren Archive verschlossen. Dann bewusst einen neuen Schlüssel anlegen und ihn wie oben an den getrennten Ort kopieren, unter einem eigenen Namen neben frühere Kopien. Auch dieser Befehl lässt einen vorhandenen Schlüssel unter einem eigenen Namen im Volume:
 
