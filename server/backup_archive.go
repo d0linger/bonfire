@@ -61,156 +61,259 @@ func backupCipher(key, salt []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func sealBackup(src io.Reader, dst io.Writer, key []byte, m backupManifest) error {
+var (
+	errBackupUnreadable = errors.New("The backup is incomplete, unreadable or encrypted with another key.")
+	errBackupTooLarge   = errors.New("The backup exceeds the size limit.")
+)
+
+// frameNonce is a frame's position in its archive.
+func frameNonce(position uint64) []byte {
+	return binary.BigEndian.AppendUint64(make([]byte, 4, 12), position)
+}
+
+// archiveWriter seals what is written to it frame by frame, so a dump becomes
+// an archive without lying anywhere in the clear. Only Close adds the empty
+// frame that ends an archive: one broken off before is never taken for complete.
+type archiveWriter struct {
+	dst    io.Writer
+	aead   cipher.AEAD
+	header []byte
+	frames uint64
+	total  int64
+	// open is what waits for its frame to be full, buf the frame as written.
+	open []byte
+	buf  []byte
+	err  error
+}
+
+// sealBackup begins an archive on dst with its manifest.
+func sealBackup(dst io.Writer, key []byte, m backupManifest) (*archiveWriter, error) {
 	salt := make([]byte, 32)
 	if _, err := rand.Read(salt); err != nil {
-		return err
-	}
-	header := append([]byte(backupMagic), salt...)
-	if _, err := dst.Write(header); err != nil {
-		return err
+		return nil, err
 	}
 	aead, err := backupCipher(key, salt)
 	if err != nil {
-		return err
-	}
-	var nonce [12]byte
-	var idx uint64
-	put := func(data []byte) error {
-		binary.BigEndian.PutUint64(nonce[4:], idx)
-		idx++
-		ct := aead.Seal(nil, nonce[:], data, header)
-		size := len(ct)
-		if size > frameSize+16 {
-			return errors.New("encrypted frame exceeds its supported size")
-		}
-		var sz [4]byte
-		binary.BigEndian.PutUint32(sz[:], uint32(size))
-		if _, err := dst.Write(sz[:]); err != nil {
-			return err
-		}
-		_, err := dst.Write(ct)
-		return err
+		return nil, err
 	}
 	meta, err := json.Marshal(m)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err = put(meta); err != nil {
-		return err
+	w := &archiveWriter{dst: dst, aead: aead, header: append([]byte(backupMagic), salt...)}
+	if _, err = dst.Write(w.header); err != nil {
+		return nil, err
 	}
-	buf := make([]byte, frameSize)
-	var total int64
-	for {
-		n, err := src.Read(buf)
-		total += int64(n)
-		if total > archiveLimit {
-			return errors.New("The archive exceeds the storage limit.")
-		}
-		if n > 0 {
-			if werr := put(buf[:n]); werr != nil {
-				return werr
-			}
-		}
-		if err == io.EOF {
-			return put(nil)
-		}
-		if err != nil {
-			return err
-		}
-	}
+	w.put(meta)
+	return w, w.err
 }
 
-func unsealBackup(src io.Reader, dst io.Writer, key []byte) (backupManifest, error) {
+// put writes one frame. After an error, which stays, it writes nothing more.
+func (w *archiveWriter) put(data []byte) {
+	if w.err != nil {
+		return
+	}
+	w.buf = w.aead.Seal(append(w.buf[:0], 0, 0, 0, 0), frameNonce(w.frames), data, w.header)
+	w.frames++
+	size := len(w.buf) - 4
+	if size < 0 || size > frameSize+16 {
+		w.err = errors.New("encrypted frame exceeds its supported size")
+		return
+	}
+	binary.BigEndian.PutUint32(w.buf, uint32(size))
+	_, w.err = w.dst.Write(w.buf)
+}
+
+// Write collects full frames, however small the pieces a dump comes in: the
+// size of an archive follows from that of its dump.
+func (w *archiveWriter) Write(p []byte) (int, error) {
+	done := 0
+	for done < len(p) && w.err == nil {
+		data := p[done:min(len(p), done+frameSize-len(w.open))]
+		if w.total += int64(len(data)); w.total > archiveLimit {
+			w.err = errBackupTooLarge
+			break
+		}
+		w.open = append(w.open, data...)
+		done += len(data)
+		if len(w.open) == frameSize {
+			w.put(w.open)
+			w.open = w.open[:0]
+		}
+	}
+	return done, w.err
+}
+
+func (w *archiveWriter) Close() error {
+	if len(w.open) > 0 {
+		w.put(w.open)
+	}
+	w.put(nil)
+	return w.err
+}
+
+// archiveReader reads the dump of an archive. Each frame is authenticated with
+// its position before anything of it is handed on, and io.EOF comes only after
+// the authenticated end, with nothing behind it.
+type archiveReader struct {
+	src    io.Reader
+	aead   cipher.AEAD
+	header []byte
+	frames uint64
+	total  int64
+	buf    []byte
+	// open is what of the last frame was not read yet, err how reading ended.
+	open []byte
+	err  error
+}
+
+// unsealBackup opens an archive and reads its manifest, so a wrong key shows
+// before anything is done with the dump. A BONFIRE1 archive has no manifest.
+func unsealBackup(src io.Reader, key []byte) (backupManifest, *archiveReader, error) {
 	var m backupManifest
 	head := make([]byte, 8)
-	invalid := errors.New("The backup is incomplete, unreadable or encrypted with another key.")
 	if _, err := io.ReadFull(src, head); err != nil {
-		return m, invalid
+		return m, nil, errBackupUnreadable
 	}
 	if string(head) == "BONFIRE1" {
-		// PowerShell's original one-shot GCM format needs bounded memory for authentication.
-		nonce := make([]byte, 12)
-		if _, err := io.ReadFull(src, nonce); err != nil {
-			return m, invalid
-		}
-		const oldLimit = 128 << 20
-		raw, err := io.ReadAll(io.LimitReader(src, oldLimit+1))
-		if err != nil || len(raw) > oldLimit {
-			return m, errors.New("Legacy archive unreadable or larger than 128 MiB. Use the external restore procedure.")
-		}
-		block, err := aes.NewCipher(key)
-		if err != nil {
-			return m, err
-		}
-		g, err := cipher.NewGCM(block)
-		if err != nil {
-			return m, err
-		}
-		plain, err := g.Open(raw[:0], nonce, raw, append(head, nonce...))
-		if err != nil {
-			return m, invalid
-		}
-		if !bytes.HasPrefix(plain, []byte("PGDMP")) {
-			return m, invalid
-		}
-		_, err = dst.Write(plain)
-		return m, err
-	}
-	if string(head) != backupMagic {
-		return m, invalid
+		plain, err := unsealLegacy(src, head, key)
+		return m, &archiveReader{open: plain, err: io.EOF}, err
 	}
 	salt := make([]byte, 32)
-	if _, err := io.ReadFull(src, salt); err != nil {
-		return m, invalid
+	if _, err := io.ReadFull(src, salt); err != nil || string(head) != backupMagic {
+		return m, nil, errBackupUnreadable
 	}
-	header := append(head, salt...)
 	aead, err := backupCipher(key, salt)
 	if err != nil {
-		return m, err
+		return m, nil, err
 	}
-	var nonce [12]byte
-	var total int64
-	for idx := uint64(0); ; idx++ {
-		var sz [4]byte
-		if _, err = io.ReadFull(src, sz[:]); err != nil {
-			return m, invalid
-		}
-		n := binary.BigEndian.Uint32(sz[:])
-		if !frameFits(n) {
-			return m, invalid
-		}
-		ct := make([]byte, n)
-		if _, err = io.ReadFull(src, ct); err != nil {
-			return m, invalid
-		}
-		binary.BigEndian.PutUint64(nonce[4:], idx)
-		plain, err := aead.Open(ct[:0], nonce[:], ct, header)
-		if err != nil {
-			return m, invalid
-		}
-		if idx == 0 {
-			if json.Unmarshal(plain, &m) != nil || m.Installation == "" || m.DataHash == "" {
-				return m, invalid
-			}
-			continue
-		}
-		if len(plain) == 0 {
-			var one [1]byte
-			_, err := io.ReadFull(src, one[:])
-			if err != io.EOF {
-				return m, invalid
-			}
-			return m, nil
-		}
-		total += int64(len(plain))
-		if total > archiveLimit {
-			return m, invalid
-		}
-		if _, err = dst.Write(plain); err != nil {
-			return m, err
-		}
+	r := &archiveReader{src: src, aead: aead, header: append(head, salt...)}
+	meta, err := r.frame()
+	if err != nil {
+		return m, nil, err
 	}
+	if json.Unmarshal(meta, &m) != nil || m.Installation == "" || m.DataHash == "" {
+		return backupManifest{}, nil, errBackupUnreadable
+	}
+	return m, r, nil
+}
+
+// unsealLegacy opens PowerShell's original one-shot GCM format, which needs
+// bounded memory for authentication.
+func unsealLegacy(src io.Reader, head, key []byte) ([]byte, error) {
+	nonce := make([]byte, 12)
+	if _, err := io.ReadFull(src, nonce); err != nil {
+		return nil, errBackupUnreadable
+	}
+	const oldLimit = 128 << 20
+	raw, err := io.ReadAll(io.LimitReader(src, oldLimit+1))
+	if err != nil || len(raw) > oldLimit {
+		return nil, errors.New("Legacy archive unreadable or larger than 128 MiB. Use the external restore procedure.")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	g, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := g.Open(raw[:0], nonce, raw, append(head, nonce...))
+	if err != nil || !bytes.HasPrefix(plain, []byte("PGDMP")) {
+		return nil, errBackupUnreadable
+	}
+	return plain, nil
+}
+
+// frame opens the next frame. Its content is valid until the one after it.
+func (r *archiveReader) frame() ([]byte, error) {
+	var size [4]byte
+	if _, err := io.ReadFull(r.src, size[:]); err != nil {
+		return nil, errBackupUnreadable
+	}
+	n := binary.BigEndian.Uint32(size[:])
+	if !frameFits(n) {
+		return nil, errBackupUnreadable
+	}
+	if r.buf == nil {
+		r.buf = make([]byte, frameSize+16)
+	}
+	sealed := r.buf[:n]
+	if _, err := io.ReadFull(r.src, sealed); err != nil {
+		return nil, errBackupUnreadable
+	}
+	plain, err := r.aead.Open(sealed[:0], frameNonce(r.frames), sealed, r.header)
+	r.frames++
+	if err != nil {
+		return nil, errBackupUnreadable
+	}
+	return plain, nil
+}
+
+// next returns the content of the next frame, or io.EOF after the last one.
+func (r *archiveReader) next() ([]byte, error) {
+	plain, err := r.frame()
+	if err != nil {
+		return nil, err
+	}
+	if len(plain) == 0 {
+		var one [1]byte
+		if _, err = io.ReadFull(r.src, one[:]); err != io.EOF {
+			return nil, errBackupUnreadable
+		}
+		return nil, io.EOF
+	}
+	if r.total += int64(len(plain)); r.total > archiveLimit {
+		return nil, errBackupUnreadable
+	}
+	return plain, nil
+}
+
+func (r *archiveReader) Read(p []byte) (int, error) {
+	if len(r.open) == 0 && r.err == nil {
+		r.open, r.err = r.next()
+	}
+	if len(r.open) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.open)
+	r.open = r.open[n:]
+	return n, nil
+}
+
+// failure is what kept the archive from being read, not its regular end.
+func (r *archiveReader) failure() error {
+	if r.err == io.EOF {
+		return nil
+	}
+	return r.err
+}
+
+// storageReserve stays free on the volume of the archives, which the database
+// may share.
+const storageReserve = 64 << 20
+
+// spaceStep is how much a backup writes between two looks at the free space.
+const spaceStep = 16 << 20
+
+var errBackupSpace = errors.New("The backup was stopped because too little free space is left.")
+
+// spaceWriter ends a backup before it has filled its disk.
+type spaceWriter struct {
+	dst io.Writer
+	// capacity is the volume's, or nil where it cannot be told.
+	capacity func() map[string]uint64
+	left     int
+}
+
+func (w *spaceWriter) Write(p []byte) (int, error) {
+	if w.left -= len(p); w.left < 0 {
+		if room := w.capacity(); room != nil && room["free"] < storageReserve+spaceStep {
+			return 0, errBackupSpace
+		}
+		w.left = spaceStep - len(p)
+	}
+	return w.dst.Write(p)
 }
 
 var errBackupStatePublished = errors.New("backup state renamed but directory sync failed")

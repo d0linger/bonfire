@@ -108,7 +108,7 @@ The output contains the base64-encoded checkpoint and Ed25519 signature. The ope
 
 ## Capacity, data and retention
 
-Test the largest legitimate archive against the scratch mount before enabling scheduled jobs. Use a quota-backed encrypted scratch volume for larger databases. Retain rollback databases according to the approved records policy and remove only reviewed copies after an independent backup and restore check. Protect the TOTP key separately and retain it for any encrypted database backup that still depends on it.
+Backups are encrypted while `pg_dump` writes them, and restores are decrypted while `pg_restore` reads them, so neither needs working storage for a plaintext dump. Plan the archive volume for the archive size times the number of archives kept, and the PostgreSQL volume for a second copy of the database during a restore or a restore test. A backup stops before it uses up the last free space of the archive volume. Retain rollback databases according to the approved records policy and remove only reviewed copies after an independent backup and restore check. Protect the TOTP key separately and retain it for any encrypted database backup that still depends on it.
 
 Configure proxy TLS, HSTS, S3 access, alert routing, and legal retention and access procedures in the actual installation. Document and verify them before a production release.
 

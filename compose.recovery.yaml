@@ -23,14 +23,11 @@ services:
     environment:
       DATABASE_URL: postgres://bonfire@recovery-db/bonfire_rehearsal?sslmode=disable
       PGPASSWORD: ${BONFIRE_RECOVERY_PASSWORD}
-      BONFIRE_BACKUP_SCRATCH: /run/bonfire-scratch
     volumes:
       - type: bind
         source: ${BONFIRE_RECOVERY_INPUT:?Select the private recovery input directory}
         target: /input
         read_only: true
-    tmpfs:
-      - /run/bonfire-scratch:rw,noexec,nosuid,nodev,mode=0700,uid=65532,gid=65532,size=${BONFIRE_BACKUP_SCRATCH_BYTES:-536870912}
     cap_drop: [ALL]
     read_only: true
     security_opt: [no-new-privileges:true]

@@ -82,8 +82,6 @@ services:
       BONFIRE_BACKUP_HEARTBEAT_URL: ${BONFIRE_BACKUP_HEARTBEAT_URL:-}
       BONFIRE_EXTERNAL_BACKUP_SCHEMA: ${BONFIRE_EXTERNAL_BACKUP_SCHEMA:-}
       TZ: ${BONFIRE_TIMEZONE:-Europe/Vienna}
-    tmpfs:
-      - /run/bonfire-scratch:rw,noexec,nosuid,nodev,mode=0700,uid=65532,gid=65532,size=${BONFIRE_BACKUP_SCRATCH_BYTES:-536870912}
     volumes:
       - backups:/var/lib/bonfire-backup
       - backup-key:/var/lib/bonfire-key

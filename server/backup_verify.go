@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,6 +21,22 @@ import (
 type restoreAuthorization struct {
 	Installation string `json:"installation"`
 	SHA256       string `json:"sha256"`
+}
+
+var errRestoreNotAuthorized = errors.New("The restore authorization does not match the archive")
+
+// covers checks the archive's digest before anything of it is loaded, and
+// returns to its start.
+func (a *restoreAuthorization) covers(archive io.ReadSeeker) error {
+	digest := sha256.New()
+	if _, err := io.Copy(digest, archive); err != nil {
+		return err
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != a.SHA256 {
+		return errRestoreNotAuthorized
+	}
+	_, err := archive.Seek(0, io.SeekStart)
+	return err
 }
 
 func validateRestoreAuthorization(publicPEM, body, signature []byte) (*restoreAuthorization, error) {
@@ -75,6 +93,9 @@ func runBackupVerification() error {
 		return err
 	}
 	defer archive.Close()
+	if err = authorization.covers(archive); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	// In the recovery installation the retained archive lives on the read-only input mount.

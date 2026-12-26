@@ -15,7 +15,7 @@ func TestMigrationWaitsForItsBackup(t *testing.T) {
 		proceeds         bool
 	}{
 		{"succeeded", "", true},
-		{"failed", "The archive exceeds the storage limit.", false},
+		{"failed", "The backup exceeds the size limit.", false},
 		// The archive is written; only older ones were not removed.
 		{"warning", "", true},
 	} {
@@ -69,15 +69,5 @@ func TestExternalBackupNamesItsSchema(t *testing.T) {
 	}
 	if err := checkSettings(alertSettings(map[string]string{"BONFIRE_EXTERNAL_BACKUP_SCHEMA": "62"}), true); err != nil {
 		t.Errorf("a schema number is refused: %v", err)
-	}
-}
-
-// Sealing stops once the job's time is up.
-func TestSealingEndsWithTheJob(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := sealBackup(contextReader{ctx, strings.NewReader("dump")}, &strings.Builder{}, make([]byte, 32), backupManifest{})
-	if err == nil {
-		t.Fatal("a sealing past the job's end went on")
 	}
 }

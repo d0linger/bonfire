@@ -815,11 +815,11 @@ func (b *backupWorker) recordArchive(actor, digest string) error {
 func safeBackupError(err error) string {
 	// Keep connection strings, object paths, PostgreSQL details and credentials out of logs/UI.
 	for _, message := range []string{
-		"The backup is incomplete, unreadable or encrypted with another key.", "Migration verification mismatch.",
+		errBackupUnreadable.Error(), errBackupTooLarge.Error(), errBackupSpace.Error(), "Migration verification mismatch.",
 		"Schema version mismatch. Test the restore with a matching BONFIRE version.", "The checksums or financial records differ from the backup manifest.",
 		"This backup belongs to another installation or uses a legacy format. Restore is blocked.", "The file has changed since verification.",
 		"The S3 bucket is unreachable.", "Legacy archive unreadable or larger than 128 MiB. Use the external restore procedure.",
-		"pg_dump failed", "pg_restore failed", "Another backup job is active.", "The backup exceeds the size limit.",
+		"pg_dump failed", "pg_restore failed", "Another backup job is active.",
 		errEarlierRestorePending.Error(),
 	} {
 		if err.Error() == message {
@@ -1191,7 +1191,7 @@ func (b *backupWorker) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Upload storage is unavailable.", 503)
 		return
 	}
-	if capacity := diskCapacity(dir); capacity != nil && capacity["free"] < uint64(length)+(64<<20) {
+	if capacity := diskCapacity(dir); capacity != nil && capacity["free"] < uint64(length)+storageReserve {
 		http.Error(w, "Insufficient space for this archive and the storage reserve.", http.StatusInsufficientStorage)
 		return
 	}
@@ -1313,8 +1313,11 @@ func runBackupWorker() error {
 	if err != nil {
 		return errors.New("The maintenance database is unreachable.")
 	}
-	err = errors.Join(b.recoverSwap(ctx, c), c.Close(ctx))
-	if err != nil {
+	// The recovery lock, held until the connection closes, keeps jobs away.
+	if err = b.recoverSwap(ctx, c); err == nil {
+		b.removeUnfinished()
+	}
+	if err = errors.Join(err, c.Close(ctx)); err != nil {
 		return errors.New("Check the backup journal for an incomplete restore.")
 	}
 	// Before the state is saved, which is what a later start knows this one by.
