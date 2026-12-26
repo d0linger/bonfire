@@ -128,7 +128,7 @@ Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alte
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT d.id, d.data->>'Label', d.data->'Fields'->>'lifecycleReason' FROM directory d LEFT JOIN directory k ON k.id=d.data->'Fields'->>'mergedInto' WHERE d.data->'Fields'->>'lifecycleReason' LIKE 'Zusammengeführt mit %' AND (k.id IS NULL OR k.data->'Fields'->>'lifecycleReason'='Nach Ablauf der Aufbewahrung gelöscht')"
 ```
 
-Der Grund nennt den Kontakt, in den die Dublette zusammengeführt wurde. Ist dieser gelöscht, auch die Dublette auf dem beschriebenen Weg löschen, von Schritt 1 an und mit ihrer eigenen Kennung.
+Der Grund nennt den Kontakt, in den die Dublette zusammengeführt wurde. Ist dieser gelöscht, auch die Dublette auf dem beschriebenen Weg löschen, von Schritt 1 an und mit ihrer eigenen Kennung. War die damals gelöschte Kennung selbst die einer Dublette, blieb der Kontakt, in den sie zusammengeführt wurde. Die Abfrage nennt ihn nicht: ihn nach Namen suchen und ebenso löschen.
 
 **Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Beiseitegelegte Archive in `verschlossen` und Rückfalldatenbanken `bf_rollback_…` entfernt nur der Betreiber.
 
