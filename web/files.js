@@ -10,8 +10,8 @@ export function download(blob, name) {
 // A PDF to print shows in a tab of its own. The tab opens with the click, as
 // the browser allows none later, and names what it waits for. Where none
 // opens, or none would show a PDF, the file is saved instead. Its address
-// stays valid while the tab is open, so it can be reloaded or saved from; the
-// next PDF lets go of those whose tabs are closed.
+// stays valid while that tab and this page are open, so it can be reloaded or
+// saved from; the next PDF lets go of those whose tabs are closed.
 let pdfs = [];
 export function pdfTab(waiting) {
   for (const pdf of pdfs) if (pdf.tab.closed) URL.revokeObjectURL(pdf.url);
