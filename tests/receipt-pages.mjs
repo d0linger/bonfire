@@ -100,6 +100,11 @@ try {
     await says.getByText(/^4 pages will be saved/).waitFor();
     assert.equal(await list.count(), 4);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // Pages are not thrown away by one Escape.
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Discard entry" }).waitFor();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    assert.equal(await list.count(), 4);
     // The third page goes to the front, and the one taken twice is removed.
     await form.getByRole("button", { name: "Move page 3 forward" }).click();
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Move page 2 forward");
@@ -108,6 +113,7 @@ try {
     await form.getByRole("button", { name: "Remove page 4" }).click();
     await says.getByText(/^3 pages will be saved/).waitFor();
     await form.locator("[name=Label]").fill("Delivery note " + tag);
+    await form.locator("[name=Date]").fill(y + "-04-09");
     await form.locator("button:not([type=button])").click();
     await page.locator("#confirmation").getByText("Saved. The photos were stored as one PDF; that PDF is the one archived.").waitFor();
     assert.deepEqual((await stored(await attached("third.pdf"))).getPages().map(shape), [1, 0.75, 1.33]);
@@ -138,20 +144,23 @@ try {
     await page.locator("#entry-dialog").waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => document.activeElement.dataset.bookingDetail), booking.ID);
 
-    // By their type the documents are listed themselves.
-    await page.evaluate(() => {
-      const form = document.querySelector("#filter");
-      form.elements.kind.value = "attachment";
-      form.requestSubmit();
-    });
-    await settled();
-    assert.match(await page.locator("article .journal tbody").innerText(), new RegExp("Delivery note " + tag));
-    await page.evaluate(() => {
-      const form = document.querySelector("#filter");
-      form.elements.kind.value = "";
-      form.requestSubmit();
-    });
-    await settled();
+    // By their type the documents are listed themselves; so is one whose
+    // booking the filter leaves out, here for its date.
+    const only = async (name, value) => {
+      await page.evaluate(([name, value]) => {
+        const form = document.querySelector("#filter");
+        form.elements[name].value = value;
+        form.requestSubmit();
+      }, [name, value]);
+      await settled();
+    };
+    for (const [name, value] of [["kind", "attachment"], ["from", y + "-04-09"]]) {
+      await only(name, value);
+      assert.match(await page.locator("article .journal tbody").innerText(), new RegExp("Delivery note " + tag));
+      assert.equal(await page.locator("article .journal tbody tr").count(), 1);
+      await only(name, "");
+    }
+    assert.equal(await page.locator("article .journal tbody tr").count(), 3);
 
     // Beside a PDF a photo is removed again: the focus stays in the form.
     await open();

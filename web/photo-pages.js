@@ -17,6 +17,13 @@ export function putFiles(input, files) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+// The same after the page list was used: what picks by hand is a change to
+// the entry too, which keeps its draft.
+function changePages(input, files) {
+  putFiles(input, files);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 const same = (a, b) => a.length === b.length && a.every((file, i) => file === b[i]);
 // The last documents joined, usual and in full resolution: the form says how
 // large one is before it is saved.
@@ -96,7 +103,7 @@ document.addEventListener("change", (event) => {
   const input = add.form.elements.file, files = [...input.files, ...add.files];
   // Emptied, so the same photo can be chosen again.
   add.value = "";
-  putFiles(input, files);
+  changePages(input, files);
 });
 document.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-page-up],[data-page-remove]");
@@ -105,12 +112,12 @@ document.addEventListener("click", (event) => {
   if (b.dataset.pageUp) {
     const at = Number(b.dataset.pageUp);
     files.splice(at - 1, 0, ...files.splice(at, 1));
-    putFiles(form.elements.file, files);
+    changePages(form.elements.file, files);
     // The page moved keeps the focus, to go on moving it.
     (form.querySelector('[data-page-up="' + (at - 1) + '"]') || form.querySelector('[data-page-remove="' + (at - 1) + '"]'))?.focus();
   } else {
     files.splice(Number(b.dataset.pageRemove), 1);
-    putFiles(form.elements.file, files);
+    changePages(form.elements.file, files);
     // Only a PDF left: no page is added to it.
     (form.querySelector(".photo-pages").hidden ? form.elements.file : form.querySelector("[data-add-pages]")).focus();
   }

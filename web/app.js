@@ -368,7 +368,9 @@ function dismissEditor() {
 // before it is discarded, and a second Escape discards it.
 function recordChanged() {
   const form = entryDialog.querySelector("#record");
-  return !!form && !!recordBaseline && JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]);
+  // Pages photographed one after the other are work as well; a single file is chosen again at once.
+  return !!form && !!recordBaseline &&
+    (form.elements.file?.files?.length > 1 || JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]));
 }
 // A booking typed in this tab outlives a reload or a crashed tab: its values
 // stay in the tab's session storage, which ends with the tab, until it is
@@ -415,6 +417,7 @@ function storedDraft() {
 // attempt whose save is unconfirmed goes along, so resuming checks the server
 // before anything is saved again.
 function recordDraft(form, withAttempt) {
+  const files = [...(form.querySelector('input[type="file"]')?.files || [])];
   return {
     user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
     page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
@@ -423,10 +426,12 @@ function recordDraft(form, withAttempt) {
     // carries unseen, and the values it filled in, which another invoice replaces.
     billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
     claimFilled: form.dataset.claimFilled || "",
-    // The shared receipt the document holds, which comes back with it.
+    // The shared receipt the document holds, which comes back with it, unless
+    // it was taken out of the form. The other files chosen do not.
     sharedReceipt: entryDialog.dataset.sharedReceipt || "",
+    sharedChosen: files.some(isSharedFile), files: files.length,
     walletAction: entryTrigger?.dataset.walletAction,
-    file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
+    file: !!files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
     photoReduced,
   };
@@ -1722,10 +1727,18 @@ document.addEventListener("click", (e) => {
 function journalNumberOf(list = rows()) {
   return new Map(journalNumbers(list).map(({ row, number }) => [row.ID, number]));
 }
-// The documents this list shows with their booking; asked for by their type,
-// they are listed themselves.
+// Whether a list of these kinds holds an entry under the filters in force,
+// the search aside. A document belongs to the event of its booking.
+function listFilter(kinds) {
+  if (!isBookingList()) return (r) => kinds.includes(r.Kind);
+  const documented = journalFilters.document ? documentedBookings(rows()) : undefined;
+  const event = (r) => assignmentOf(r.Kind === "attachment" && r.Data.Reference ? { ID: r.Data.Reference } : r)?.Event || "none";
+  return (r) => kinds.includes(r.Kind) && journalMatches(r, journalFilters, documented) && (!journalFilters.event || event(r) === journalFilters.event);
+}
+// The documents this list shows with their booking. One whose booking the
+// filters leave out keeps its line, and asked for by their type they all do.
 const listedWithBooking = (kinds) =>
-  isBookingList() && journalFilters.kind !== "attachment" ? documentsOnBookings(rows(), kinds) : new Map();
+  isBookingList() && journalFilters.kind !== "attachment" ? documentsOnBookings(rows(), listFilter(kinds)) : new Map();
 function journalTable(list, editable = []) {
   const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
   if (journalShown.key !== key) journalShown = { key, count: journalWindow };
@@ -2515,6 +2528,9 @@ article.addEventListener("click", (event) => {
 // journal, where the booking it belongs to is chosen; a Read account is told
 // it cannot record one.
 const sharedReceiptLife = 15 * 60 * 1000;
+// The file a share put into the open form.
+let sharedFile = /** @type {File | null} */ (null);
+const isSharedFile = (file) => !!sharedFile && ["name", "size", "lastModified"].every((key) => file[key] === sharedFile[key]);
 // A receipt opened in a document is held for its account for a day.
 const heldReceiptLife = 24 * 60 * 60 * 1000;
 // Set while a shared receipt waits for the general cashbook to be opened.
@@ -2641,6 +2657,7 @@ async function takeSharedReceipt() {
   openRecord(article.querySelector('[data-act="focusEntry"]'));
   const input = entryDialog.querySelector('#record [name="file"]');
   if (!input) return;
+  sharedFile = file;
   putFiles(input, [file]);
   // Kept until this document is saved or discarded, so a reload brings it back.
   entryDialog.dataset.sharedReceipt = holding;
@@ -4128,15 +4145,13 @@ function searchWithDocuments(query, held) {
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
-  const documented = isBookingList() && journalFilters.document ? documentedBookings(rows()) : undefined;
+  const passes = listFilter(kinds);
   const held = listedWithBooking(kinds);
   const searched = filter.trim() ? searchWithDocuments(filter, held) : null;
   const set = rows().filter(
     (r) =>
-      kinds.includes(r.Kind) &&
+      passes(r) &&
       !held.has(r.ID) &&
-      (!isBookingList() || journalMatches(r, journalFilters, documented)) &&
-      (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
       (!searched || searched(r)),
   );
   // Donations are listed by date, the newest first, under their number and sum.
@@ -5013,13 +5028,16 @@ async function resumeRecord() {
   if (!compare && draft.claimFilled) form.dataset.claimFilled = draft.claimFilled;
   if (!compare && billKept && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
   const billGone = !compare && !!draft.values.get("field_bill") && !billKept;
-  // A shared receipt the document held comes back with it.
-  const receipt = draft.sharedReceipt ? await heldReceipt(draft.sharedReceipt) : null;
+  // A shared receipt the document held comes back with it. One taken out of
+  // the form does not, but still leaves the device with this document.
+  const takenOut = draft.sharedChosen === false;
+  const receipt = draft.sharedReceipt && !takenOut ? await heldReceipt(draft.sharedReceipt) : null;
   const fileInput = form.querySelector('[name="file"]');
   if (receipt && fileInput) {
+    sharedFile = receipt;
     putFiles(fileInput, [receipt]);
-    entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
   }
+  if (draft.sharedReceipt && (receipt || takenOut) && fileInput) entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -5036,8 +5054,10 @@ async function resumeRecord() {
     await checkRecordSave();
   } else if (!compare) {
     entryDialog.querySelector(".entry-status").textContent =
-      "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "") +
-      (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
+      receipt && fileInput && draft.files > 1
+        ? "Draft restored. Review it before saving. Only the shared photo is still here: add the other pages again."
+        : "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "") +
+          (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
   }
 }
 

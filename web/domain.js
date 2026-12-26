@@ -472,10 +472,10 @@ export function documentedBookings(entries) {
 }
 // The documents a booking list shows with their booking, by a paperclip and
 // in its details, and not in a line of their own: those whose file is there
-// and whose booking the list holds. The others stay in sight.
-/** @param {Row[]} entries @param {string[]} kinds the kinds the list holds @returns {Map<string, string>} the booking of each document */
-export function documentsOnBookings(entries, kinds) {
-  const bookings = new Set(entries.filter((r) => monetary.has(r.Kind) && kinds.includes(r.Kind)).map((r) => r.ID));
+// and whose booking the list shows. The others stay in sight.
+/** @param {Row[]} entries @param {(row: Row) => boolean} listed whether the list, as filtered, shows an entry @returns {Map<string, string>} the booking of each document */
+export function documentsOnBookings(entries, listed) {
+  const bookings = new Set(entries.filter((r) => monetary.has(r.Kind) && listed(r)).map((r) => r.ID));
   /** @type {Map<string, string>} */
   const held = new Map();
   for (const { ID, Kind, Data } of entries)
