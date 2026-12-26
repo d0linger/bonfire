@@ -1752,7 +1752,9 @@ function journalTable(list, editable = []) {
   const totalsOf =
     list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
   const kinds = recordKinds(page, !offlineEnabled),
-    all = rows().filter((r) => kinds.includes(r.Kind)).length - listedWithBooking(kinds).size,
+    // What the list holds without a filter, the same whatever is set.
+    whole = (r) => kinds.includes(r.Kind),
+    all = Math.max(list.length, rows().filter(whole).length - (isBookingList() ? documentsOnBookings(rows(), whole).size : 0)),
     totals = summary(list),
     chips = filterChips();
   const basis =

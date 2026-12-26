@@ -154,8 +154,11 @@ try {
       }, [name, value]);
       await settled();
     };
+    const of = async () => (await page.locator(".journal-basis p").first().innerText()).match(/of (\d+)/)[1];
+    const whole = await of();
     for (const [name, value] of [["kind", "attachment"], ["from", y + "-04-09"]]) {
       await only(name, value);
+      assert.equal(await of(), whole, "the whole stays the same under a filter");
       assert.match(await page.locator("article .journal tbody").innerText(), new RegExp("Delivery note " + tag));
       assert.equal(await page.locator("article .journal tbody tr").count(), 1);
       await only(name, "");
@@ -170,6 +173,48 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement.name), "file");
     await page.locator("#entry-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
     await page.locator("#entry-dialog").waitFor({ state: "hidden" });
+
+    // An answer lost on the way, with a document the tab's storage cannot keep:
+    // the same pages, chosen again in their order, are the same save again,
+    // also where one has to be made smaller anew.
+    await page.evaluate(() => {
+      const store = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "bonfire-record-draft" && /"File":"[^"]/.test(value)) throw new DOMException("Invented full storage", "QuotaExceededError");
+        return store.call(this, key, value);
+      };
+    });
+    const operations = (route) => (route.request().url().includes("/api/online?") ? route.request().postDataJSON()?.Ops || [] : []);
+    let sent;
+    await page.route("**/api/online?*", async (r) => {
+      if (!operations(r).length) return r.continue();
+      sent = operations(r);
+      await r.abort("failed");
+    });
+    await open();
+    const wide = file("large.jpg", noise);
+    await input.setInputFiles([pages[1], wide]);
+    await says.getByText(/^2 pages will be saved/).waitFor({ timeout: 60000 });
+    const save = form.locator("button:not([type=button])");
+    await save.click();
+    await page.locator("#entry-error").getByText("The server did not confirm this operation.", { exact: false }).waitFor();
+    await page.unroute("**/api/online?*");
+    await page.reload();
+    await page.getByRole("button", { name: "Resume entry" }).click();
+    await page.getByText("Choose its file again and save: it is sent under the same reference.").waitFor();
+    await input.setInputFiles([wide, pages[1]]);
+    await save.click();
+    await page.getByText("Choose the file this entry was sent with.", { exact: false }).waitFor();
+    await form.getByRole("button", { name: "Move page 2 forward" }).click();
+    const [resent] = await Promise.all([
+      page.waitForRequest((q) => q.url().includes("/api/online?") && q.postDataJSON()?.Ops?.length > 0),
+      save.click(),
+    ]);
+    assert.deepEqual(resent.postDataJSON().Ops, sent);
+    assert.equal((await stored(await attached("second.pdf"))).getPageCount(), 2);
+    await form.waitFor({ state: "detached" });
+    await settled();
+    await line(booking).waitFor();
 
     // Too large together: each page is made smaller. A PDF is not joined, and
     // a file that is no photo is named by its page.
