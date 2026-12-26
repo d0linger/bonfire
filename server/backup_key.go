@@ -100,8 +100,7 @@ func (b *backupWorker) tryKey(key []byte) error {
 		if start == nil {
 			continue
 		}
-		// The manifest is there once the key has opened it.
-		if m, _ := unsealBackup(bytes.NewReader(start), io.Discard, key); m.Installation != "" {
+		if _, _, err = unsealBackup(bytes.NewReader(start), key); err == nil {
 			return nil
 		}
 		foreign = errForeignBackupKey

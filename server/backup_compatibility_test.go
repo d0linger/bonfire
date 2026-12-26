@@ -52,7 +52,7 @@ func TestLegacyArchiveRestoresOnlyAuthenticatedDatabaseDumps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			meta, err := unsealBackup(bytes.NewReader(tc.input), &out, tc.key)
+			meta, err := unsealAll(bytes.NewReader(tc.input), &out, tc.key)
 			if tc.valid {
 				if err != nil || !bytes.Equal(out.Bytes(), payload) || meta != (backupManifest{}) {
 					t.Fatalf("legacy restore returned %d bytes, metadata %+v, error %v", out.Len(), meta, err)
@@ -74,27 +74,27 @@ func TestBackupReportsInterruptedInputAndOutput(t *testing.T) {
 	meta := backupManifest{Installation: "exercise", DataHash: "expected"}
 	broken := errors.New("test medium unavailable")
 	var truncated bytes.Buffer
-	if err := sealBackup(io.MultiReader(bytes.NewBufferString("synthetic dump"), iotest.ErrReader(broken)), &truncated, key, meta); !errors.Is(err, broken) {
+	if err := sealAll(io.MultiReader(bytes.NewBufferString("synthetic dump"), iotest.ErrReader(broken)), &truncated, key, meta); !errors.Is(err, broken) {
 		t.Fatalf("input failure: %v", err)
 	}
-	if _, err := unsealBackup(&truncated, io.Discard, key); err == nil {
+	if _, err := unsealAll(&truncated, io.Discard, key); err == nil {
 		t.Fatal("an interrupted stream appeared complete")
 	}
-	if err := sealBackup(bytes.NewReader(nil), failedBackupWrite{broken}, key, meta); !errors.Is(err, broken) {
+	if err := sealAll(bytes.NewReader(nil), failedBackupWrite{broken}, key, meta); !errors.Is(err, broken) {
 		t.Fatalf("archive write: %v", err)
 	}
 	var archive bytes.Buffer
-	if err := sealBackup(bytes.NewBufferString("synthetic dump"), &archive, key, meta); err != nil {
+	if err := sealAll(bytes.NewBufferString("synthetic dump"), &archive, key, meta); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unsealBackup(&archive, failedBackupWrite{broken}, key); !errors.Is(err, broken) {
+	if _, err := unsealAll(&archive, failedBackupWrite{broken}, key); !errors.Is(err, broken) {
 		t.Fatalf("restore write: %v", err)
 	}
 	archive.Reset()
-	if err := sealBackup(bytes.NewReader(nil), &archive, key, backupManifest{}); err != nil {
+	if err := sealAll(bytes.NewReader(nil), &archive, key, backupManifest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unsealBackup(&archive, io.Discard, key); err == nil {
+	if _, err := unsealAll(&archive, io.Discard, key); err == nil {
 		t.Fatal("missing installation and digest accepted")
 	}
 }

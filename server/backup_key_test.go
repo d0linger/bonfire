@@ -146,7 +146,7 @@ func TestForeignBackupKeyHoldsJobsBack(t *testing.T) {
 	sealed := func(key []byte) []byte {
 		t.Helper()
 		var out bytes.Buffer
-		if err := sealBackup(strings.NewReader("PGDMP synthetic"), &out, key, backupManifest{Installation: "test", DataHash: "test"}); err != nil {
+		if err := sealAll(strings.NewReader("PGDMP synthetic"), &out, key, backupManifest{Installation: "test", DataHash: "test"}); err != nil {
 			t.Fatal(err)
 		}
 		return out.Bytes()
