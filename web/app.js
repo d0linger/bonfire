@@ -456,7 +456,7 @@ entryDialog.addEventListener("input", (e) => {
 });
 // Files chosen by hand settle what a resumed entry was missing.
 entryDialog.addEventListener("input", (e) => {
-  if (e.target.name === "file" && e.target.form) delete e.target.form.dataset.filesGone;
+  if (e.target.type === "file" && e.target.name && e.target.form) delete e.target.form.dataset.filesGone;
 });
 entryDialog.addEventListener("input", keepDraft);
 // A shared receipt waits while another entry is open, such as a resumed
