@@ -98,7 +98,7 @@ try {
   // On the day after the agreed due day, 15 days after the invoice, the list
   // names it and its reminder can be issued. The invoice that names no due
   // day waits its 30 days.
-  const soon = await open({ viewport: { width: 1360, height: 900 } }, "leitung", testPassword(), Y + "-03-16T10:00:00");
+  const soon = await open({ viewport: { width: 1360, height: 900 } }, "leitung", testPassword(), Y + "-03-16T10:00:00Z");
   await soon.page.locator(".overdue-list li").first().waitFor();
   assert.deepEqual((await soon.page.locator(".overdue-list li").allInnerTexts()).map((text) => /Due 15\/03|Open for more/.exec(text)?.[0]), ["Due 15/03", "Due 15/03"]);
   await soon.page.locator(".overdue-list li").filter({ hasText: patron.Data.Label }).getByRole("button", { name: "Payment reminder" }).click();
