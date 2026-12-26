@@ -154,7 +154,7 @@ const steps = [
   [1600, 0.75],
 ];
 
-/** @type {WeakMap<File, Map<string, ReturnType<typeof fit>>>} */
+/** @type {WeakMap<File, Map<string, { limit: number, result: ReturnType<typeof fit> }>>} */
 const fitted = new WeakMap();
 /**
  * The file as it is stored, worked out once per file and choice: change says
@@ -167,10 +167,13 @@ const fitted = new WeakMap();
  *   of a PDF, for which a PNG is made a JPEG: there it would grow
  */
 export function fitPhoto(file, full = false, { limit = attachmentLimit, page = false } = {}) {
-  const known = fitted.get(file) || new Map(), key = [full, limit, page].join();
+  // The share of a page shrinks with every page added: only the last is kept,
+  // beside the one in its usual size.
+  const known = fitted.get(file) || new Map(), key = [full, page, limit < attachmentLimit].join();
   fitted.set(file, known);
-  if (!known.has(key)) known.set(key, fit(file, full, limit, page));
-  return known.get(key);
+  let last = known.get(key);
+  if (last?.limit !== limit) known.set(key, (last = { limit, result: fit(file, full, limit, page) }));
+  return last.result;
 }
 /** @param {File} file @param {boolean} full @param {number} limit @param {boolean} page @returns {Promise<{ file: File, change: "" | "reduced" | "converted" | "unreadable" }>} */
 async function fit(file, full, limit, page) {
