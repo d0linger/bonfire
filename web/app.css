@@ -4251,6 +4251,9 @@ details.trend-table {
   border-bottom: 1px solid var(--line);
   font-weight: 400;
 }
+.assign-row[hidden] {
+  display: none;
+}
 .assign-row:last-child {
   border-bottom: 0;
 }
@@ -4809,7 +4812,14 @@ nav .nav-search kbd {
     justify-self: start;
   }
 }
-/* Receipt slips for the paper cashbook, above the journal. */
+/* Receipt slips for the paper cashbook, above the journal, and choosing them. */
+#slip-choice > .form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.slip-ticks,
+.slip-count {
+  margin: 0;
+}
 .slip-actions {
   margin: 8px 0 0;
 }

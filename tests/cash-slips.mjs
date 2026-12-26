@@ -48,11 +48,83 @@ try {
   const number = (entry) => page.locator('[data-booking-detail="' + entry.Target + '"]').locator("xpath=ancestor::tr").locator(".journal-no").innerText();
   assert.equal(await number(collection), "No. 2");
   assert.equal(await number(candles), "No. 3");
-  // All slips of the entries shown, two to a page.
-  const slips = await fetched(() => page.getByRole("button", { name: "Print receipt slips for the 2 entries shown" }).click());
+  // The slips to print are ticked in a list of the entries shown.
+  const dialog = page.locator("dialog[open]");
+  const choose = async () => {
+    await page.getByRole("button", { name: "Print receipt slips…" }).click();
+    await dialog.locator(".slip-count").waitFor();
+  };
+  const slip = (entry) => dialog.locator('[name="slip"][value="' + entry.Target + '"]');
+  const count = () => dialog.locator(".slip-count").innerText();
+  const search = dialog.getByLabel("Search by text, amount or date");
+  await choose();
+  assert.equal(await dialog.locator('[name="slip"]').count(), 2);
+  assert.equal(await count(), "Tick the entries to print.");
+  await dialog.getByRole("button", { name: "Create PDF" }).click();
+  await dialog.getByText("Select the bookings to print.").waitFor();
+  assert.equal(context.pages().length, 1, "no tab opens when nothing is ticked");
+  // A tick stays while the search hides its entry, and the count says so.
+  await slip(collection).check();
+  // By the cashbook's own rules: 3 is the number, never a digit of a date.
+  await search.fill("3");
+  assert.equal(await slip(collection).isVisible(), false);
+  assert.equal(await slip(candles).isVisible(), true);
+  assert.equal(await count(), "1 receipt slip on 1 page · 1 of them hidden by the search");
+  await search.press("Enter");
+  assert.equal(await dialog.count(), 1, "Enter in the search prints nothing");
+  // A shortcut changes only the entries the search shows.
+  await dialog.getByRole("button", { name: "None", exact: true }).click();
+  assert.equal(await slip(collection).isChecked(), true);
+  await search.fill("52,50");
+  assert.equal(await slip(collection).isVisible(), true);
+  assert.equal(await slip(candles).isVisible(), false);
+  await search.fill("");
+  assert.equal(await count(), "1 receipt slip on 1 page");
+  // The one ticked is made and noted as printed; the other is not.
+  // This browser shows no PDF in a tab, so the file is saved.
+  await page.evaluate(() => Object.defineProperty(navigator, "pdfViewerEnabled", { value: false, configurable: true }));
+  const slips = await fetched(() => dialog.getByRole("button", { name: "Create PDF" }).click());
   assert.equal(slips.name, "Receipt slips.pdf");
   assert.equal(slips.bytes.subarray(0, 5).toString(), "%PDF-");
   await settled();
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+  const noted = (await call(route, {})).slips;
+  assert.deepEqual(noted[collection.Target][0], 2);
+  assert.equal(noted[candles.Target], undefined);
+  // The shortcut for those not printed yet takes the other one. Where the
+  // browser shows PDFs, the file opens in a tab of its own.
+  await choose();
+  assert.match(await slip(collection).locator("xpath=..").innerText(), /Printed$/);
+  await dialog.getByRole("button", { name: "Not printed yet" }).click();
+  assert.equal(await slip(collection).isChecked(), false);
+  assert.equal(await slip(candles).isChecked(), true);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "pdfViewerEnabled", { value: true, configurable: true });
+    const { createObjectURL } = URL;
+    URL.createObjectURL = (blob) => {
+      window.lastPdf = blob;
+      return createObjectURL.call(URL, blob);
+    };
+  });
+  const [tab] = await Promise.all([context.waitForEvent("page"), dialog.getByRole("button", { name: "Create PDF" }).click()]);
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+  assert.equal(await page.evaluate(() => window.lastPdf.slice(0, 5).text()), "%PDF-");
+  await tab.close().catch(() => {});
+  await settled();
+  assert.ok((await call(route, {})).slips[candles.Target]);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), "printSlips", "the focus is back on the button");
+  // A tab that waits for a PDF that is refused closes again.
+  await choose();
+  await dialog.getByRole("button", { name: "All", exact: true }).click();
+  assert.equal(await count(), "2 receipt slips on 1 page");
+  await page.route("**/api/slips", (r) => r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "A booking has changed or is no slip's. Reload the cashbook." }) }));
+  await dialog.getByRole("button", { name: "Create PDF" }).click();
+  await dialog.getByText("Reload the cashbook.").waitFor();
+  assert.equal(await count(), "2 receipt slips on 1 page");
+  for (let tries = 0; context.pages().length > 1 && tries < 20; tries++) await page.waitForTimeout(100);
+  assert.equal(context.pages().length, 1);
+  await page.unroute("**/api/slips");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(await page.locator('[data-act="reprintSlips"]').count(), 0);
   // A booking entered later on an earlier day moves both numbers on.
   await call(route, { Ops: [rec("income", "Synthetic late entry", { Date: y + "-05-01", Amount: 1500 })] });
@@ -60,6 +132,11 @@ try {
   assert.equal(await number(collection), "No. 3");
   const reprint = page.getByRole("button", { name: "Reprint 2 changed receipt slips" });
   await reprint.waitFor();
+  // The list marks them too.
+  await choose();
+  await dialog.getByRole("button", { name: "Changed since printing" }).click();
+  assert.equal(await count(), "2 receipt slips on 1 page");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await fetched(() => reprint.click());
   await settled();
   assert.equal(await page.locator('[data-act="reprintSlips"]').count(), 0);
@@ -67,7 +144,6 @@ try {
   assert.deepEqual(printed[collection.Target][0], 3);
   // One slip from the booking's details.
   await page.locator('[data-booking-detail="' + candles.Target + '"]').click();
-  const dialog = page.locator("dialog[open]");
   await fetched(() => dialog.getByRole("button", { name: "Print receipt slip again" }).click());
   // The print syncs and draws the details again; close them once it has.
   await settled();
@@ -100,7 +176,7 @@ try {
   await dialog.getByRole("button", { name: "Download PDF" }).click();
   await page.getByText("Choose a day of the fiscal year.").waitFor();
   assert.deepEqual(errors, []);
-  console.log("PASS receipt slips with journal numbers, reprints after a moved number, status and cash audit reports");
+  console.log("PASS receipt slips ticked in a list, with journal numbers, reprints after a moved number, status and cash audit reports");
 } finally {
   await browser.close();
 }

@@ -58,6 +58,7 @@ import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
+import { bindSlips, slipFields } from "./slip-choice.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
@@ -80,7 +81,7 @@ import {
   slots,
   recoverReadOnly,
 } from "./store.js";
-import { download, b64, checkSize, from64 } from "./files.js";
+import { download, pdfTab, b64, checkSize, from64 } from "./files.js";
 import { offlineScreens, readinessNotes } from "./offline.js";
 import {
   types,
@@ -1630,17 +1631,19 @@ function slipActions(list, numberOf) {
   const stale = staleSlips(numberOf).slice(0, slipLimit);
   if (!slipChoice.length && !stale.length) return "";
   return '<div class="actions slip-actions">' +
-    (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips">' + esc("Print receipt slips for the " + slipChoice.length + (slipChoice.length === 1 ? " entry shown" : " entries shown")) + "</button>" : "") +
+    (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
     (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "") +
     "</div>";
 }
 // The slips are made from the bookings as shown; the server records them
 // only if every number and revision still holds, and the file is offered
 // only once it has, so a slip that counts as printed was printed as it is.
-async function printSlips(ids) {
+async function printSlips(ids, offer = download) {
   if (!ids.length) throw Error("Select the bookings to print.");
   if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), numberOf = journalNumberOf(all);
+  // One deleted while it was being chosen has no slip any more.
+  if (!ids.every((id) => byID.has(id))) throw Error("A booking has changed or is no slip's. Reload the cashbook.");
   const chosen = ids.map((id) => byID.get(id)).sort((a, b) => numberOf.get(a.ID) - numberOf.get(b.ID));
   const org = all.find((r) => r.Kind === "organization")?.Data || {};
   const { cashSlips } = await import("./export.js");
@@ -1660,14 +1663,53 @@ async function printSlips(ids) {
     };
   }), { logo: org.File || "", organization: org.Label || "", language });
   await api("slips", { Event: s.event.ID, Entries: chosen.map((r) => ({ ID: r.ID, Number: numberOf.get(r.ID), Revision: r.Revision })) });
-  download(blob, translatedIn(language, "Receipt slips") + ".pdf");
+  offer(blob, translatedIn(language, "Receipt slips") + ".pdf");
   await sync();
   show();
+}
+// The entries the cashbook shows, to tick those to print, in its own order.
+function chooseSlips(trigger) {
+  const numberOf = journalNumberOf(), changed = new Set(staleSlips(numberOf).map((r) => r.ID)), byID = new Map(rows().map((r) => [r.ID, r]));
+  const list = slipChoice.map((id) => byID.get(id)).filter(Boolean);
+  openEditor(trigger, "Print receipt slips",
+    "<p>These are the entries the cashbook shows with its search and filters. One PDF holds all you tick, two to a page.</p>" +
+      form("slip-choice", slipFields(list.map((r) => ({
+        ID: r.ID, number: numberOf.get(r.ID), date: r.Data.Date, type: entryType(r), text: described(r), amount: flowAmount(r),
+        state: changed.has(r.ID) ? "changed" : s.slips?.[r.ID] ? "printed" : "fresh",
+      }))), "Create PDF", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form");
+  // The cashbook's own search, so both find the same.
+  bindSlips(f, (query) => {
+    const found = listSearch(query);
+    return (id) => found(byID.get(id));
+  });
+  // Not the search: on a phone its keyboard would cover the list.
+  f.querySelector("[data-slip-tick]").focus();
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const ids = new FormData(f).getAll("slip");
+      if (!ids.length) throw Error("Select the bookings to print.");
+      const tab = pdfTab(translatedIn(interfaceLanguage(), "The PDF is being created…"));
+      try {
+        await printSlips(ids, (blob, name) => {
+          tab.show(blob, name);
+          closeEditor();
+        });
+        // The cashbook was drawn again, and its button with it.
+        if (document.activeElement === document.body) article.querySelector('[data-act="printSlips"]')?.focus({ preventScroll: true });
+      } finally {
+        tab.drop();
+      }
+    });
+  });
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.('[data-act="printSlips"],[data-act="reprintSlips"],[data-print-slip]');
   if (!b) return;
-  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : b.dataset.act === "printSlips" ? slipChoice : staleSlips().slice(0, slipLimit).map((r) => r.ID)));
+  if (b.dataset.act === "printSlips") return void action(() => chooseSlips(b));
+  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : staleSlips().slice(0, slipLimit).map((r) => r.ID)));
 });
 // Each booking's journal number: from 1 in date order over the workspace.
 // A booking entered or removed later moves the numbers after it.
@@ -1739,7 +1781,7 @@ function journalTable(list, editable = []) {
   // The mark is explained above the table, where it is read before the rows.
   return (
     basis +
-    slipActions(list, numberOf) +
+    slipActions(sorted, numberOf) +
     (outside
       ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
       : "") +
