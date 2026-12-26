@@ -11,11 +11,18 @@ export function download(blob, name) {
 // the browser allows none later, and names what it waits for. Where none
 // opens, or none would show a PDF, the file is saved instead. Its address
 // stays valid while that tab and this page are open, so it can be reloaded or
-// saved from; the next PDF lets go of those whose tabs are closed.
+// saved from. Whoever comes back to this page may have closed it: then, and
+// before the next PDF, those whose tabs are closed are let go.
 let pdfs = [];
-export function pdfTab(waiting) {
+function releaseClosed() {
   for (const pdf of pdfs) if (pdf.tab.closed) URL.revokeObjectURL(pdf.url);
   pdfs = pdfs.filter((pdf) => !pdf.tab.closed);
+  if (!pdfs.length) removeEventListener("focus", cameBack);
+}
+// A tab counts as closed only a moment after it closes.
+const cameBack = () => setTimeout(releaseClosed, 1000);
+export function pdfTab(waiting) {
+  releaseClosed();
   let tab = navigator.pdfViewerEnabled && !matchMedia("(display-mode: standalone)").matches ? window.open("", "_blank") : null;
   if (tab) tab.document.body.textContent = waiting;
   return {
@@ -24,6 +31,8 @@ export function pdfTab(waiting) {
       const url = URL.createObjectURL(blob);
       tab.location.replace(url);
       pdfs.push({ tab, url });
+      // Adding one again changes nothing.
+      addEventListener("focus", cameBack);
       tab = null;
     },
     // Closes a tab that waits for nothing any more.

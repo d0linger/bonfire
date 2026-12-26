@@ -10609,6 +10609,11 @@ async function submit(f) {
         await checkRecordSave(true);
         return false;
       }
+      // Asked once: the draft came back without the other pages.
+      if (f.dataset.filesGone === "pages" && !f.dataset.pagesAsked) {
+        f.dataset.pagesAsked = "true";
+        throw Error("The other pages of this document are missing. Add them again, or save once more to keep this page alone.");
+      }
       const { file, change } = await fitDocument(chosen, !!vals.fullPhoto);
       if (change === "unreadable") throw Error("This photo cannot be read. Take it again or choose another file.");
       photoReduced = change;

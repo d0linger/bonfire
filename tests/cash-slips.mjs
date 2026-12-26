@@ -137,6 +137,10 @@ try {
   const last = await page.evaluate(() => window.lastAddress);
   await tab.close().catch(() => {});
   await second.close().catch(() => {});
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  // A closed tab's PDF is let go on coming back.
+  await page.waitForFunction(() => window.released.length > 1);
+  assert.deepEqual(await page.evaluate(() => window.released), [first, last]);
   // A tab that waits for a PDF that is refused closes again.
   await choose();
   await dialog.getByRole("button", { name: "All", exact: true }).click();
@@ -147,7 +151,6 @@ try {
   assert.equal(await count(), "2 receipt slips on 1 page");
   for (let tries = 0; context.pages().length > 1 && tries < 20; tries++) await page.waitForTimeout(100);
   assert.equal(context.pages().length, 1);
-  assert.deepEqual(await page.evaluate(() => window.released), [first, last], "a closed tab's PDF is let go");
   await page.unroute("**/api/slips");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(await page.locator('[data-act="reprintSlips"]').count(), 0);

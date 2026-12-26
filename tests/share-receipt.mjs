@@ -194,6 +194,10 @@ try {
     assert.deepEqual(await names(), ["front.jpg"]);
     await form.locator("[name=Label]").fill(label);
   }
+  // Nor is that page saved alone without a question.
+  await form.locator("[name=Reference]").selectOption(booked);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator("#entry-dialog .entry-error").getByText("The other pages of this document are missing.", { exact: false }).waitFor();
   await form.locator("[data-add-pages]").setInputFiles(picture);
   await form.locator("[name=Label]").fill("Only the back");
   await form.getByRole("button", { name: "Remove page 1" }).click();
