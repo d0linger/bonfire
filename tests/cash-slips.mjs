@@ -115,6 +115,7 @@ try {
   // The tab goes to the PDF: a browser with a viewer shows it there, the test
   // browser without one fetches it from there.
   const arrived = new Promise((done) => context.once("page", (opened) => {
+    setTimeout(() => done("no PDF within 15 seconds"), 15000).unref();
     opened.on("download", (file) => done(file.url()));
     opened.waitForURL(/^blob:/).then(() => done(opened.url()), () => {});
   }));
