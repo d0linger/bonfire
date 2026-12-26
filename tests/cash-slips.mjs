@@ -100,15 +100,28 @@ try {
   assert.equal(await slip(candles).isChecked(), true);
   await page.evaluate(() => {
     Object.defineProperty(navigator, "pdfViewerEnabled", { value: true, configurable: true });
-    const { createObjectURL } = URL;
+    const { createObjectURL, revokeObjectURL } = URL;
+    window.released = [];
     URL.createObjectURL = (blob) => {
       window.lastPdf = blob;
-      return createObjectURL.call(URL, blob);
+      return (window.lastAddress = createObjectURL.call(URL, blob));
+    };
+    URL.revokeObjectURL = (url) => {
+      window.released.push(url);
+      revokeObjectURL.call(URL, url);
     };
   });
+  // The tab goes to the PDF: a browser with a viewer shows it there, the test
+  // browser without one fetches it from there.
+  const arrived = new Promise((done) => context.once("page", (opened) => {
+    opened.on("download", (file) => done(file.url()));
+    opened.waitForURL(/^blob:/).then(() => done(opened.url()), () => {});
+  }));
   const [tab] = await Promise.all([context.waitForEvent("page"), dialog.getByRole("button", { name: "Create PDF" }).click()]);
+  assert.equal(await arrived, await page.evaluate(() => window.lastAddress));
   await page.waitForFunction(() => !document.querySelector("dialog[open]"));
   assert.equal(await page.evaluate(() => window.lastPdf.slice(0, 5).text()), "%PDF-");
+  assert.deepEqual(await page.evaluate(() => window.released), [], "an open tab keeps its PDF");
   await tab.close().catch(() => {});
   await settled();
   assert.ok((await call(route, {})).slips[candles.Target]);
@@ -123,6 +136,7 @@ try {
   assert.equal(await count(), "2 receipt slips on 1 page");
   for (let tries = 0; context.pages().length > 1 && tries < 20; tries++) await page.waitForTimeout(100);
   assert.equal(context.pages().length, 1);
+  assert.deepEqual(await page.evaluate(() => window.released), [await page.evaluate(() => window.lastAddress)], "a closed tab's PDF is let go");
   await page.unroute("**/api/slips");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(await page.locator('[data-act="reprintSlips"]').count(), 0);
