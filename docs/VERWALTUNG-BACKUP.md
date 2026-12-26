@@ -10,18 +10,18 @@ Ein zufälliger 32-Byte-Schlüssel liegt im separaten Docker-Volume `backup-key`
 
 Den Schlüssel legt der Dienst nur einmal an, für eine Installation, die noch nie gesichert hat. Fehlt er bei einem späteren Start oder ist die Datei beschädigt, etwa nach einem Fehler mit dem Volume, ersetzt der Dienst ihn nicht: Ein neuer Schlüssel öffnet keines der früheren Archive, und die aufbewahrte Kopie öffnet keines der neuen. Auch einen Schlüssel, der keines der Archive auf `backups` öffnet, verwendet er nicht. Er läuft weiter, hält Sicherungen, Restore-Proben und Wiederherstellungen aber zurück. Das sagen die Übersicht eines Admins, der Systemstatus, die Seite **Backup** und das Log, und eine eingerichtete Meldeadresse erhält eine Nachricht. BONFIRE bleibt dabei benutzbar. Nur eine Aktualisierung mit Migration wartet, weil vor ihr eine Sicherung nötig ist, und mit ihr die Anwendung. Sie wartet nicht, wenn `BONFIRE_EXTERNAL_BACKUP_SCHEMA` für diese Migration einen eigenen geprüften Abzug bestätigt ([Betrieb](BETRIEB.md)). Geht die Datei verloren, während der Dienst läuft, arbeitet er bis zum nächsten Start ohne Meldung mit dem geladenen Schlüssel weiter; die Kopie schon vorher zurückspielen.
 
-Die Kopie zurückspielen, ohne Neustart; der Dienst prüft sie an den Archiven auf `backups` und verwendet sie sofort:
+Die Kopie zurückspielen, ohne Neustart; der Dienst prüft sie an den Archiven auf `backups` und verwendet sie sofort. Ein Schlüssel, der schon im Volume liegt, bleibt dort als `backup.key.<Zeit>` erhalten:
 
 ```sh
-docker compose exec -T backup sh -c 'umask 077 && cat > /var/lib/bonfire-key/backup.key' < bonfire-backup.key
+docker compose exec -T backup sh -c 'umask 077 && cd /var/lib/bonfire-key && { [ ! -e backup.key ] || mv backup.key "backup.key.$(date +%s)"; } && cat > backup.key' < bonfire-backup.key
 ```
 
 Bleibt die Meldung stehen, gehört die Kopie nicht zu diesen Archiven, oder der Dienst kann sie nicht lesen; den Grund nennt sein Log nach einem Neustart. Liegen auf `backups` keine Archive oder nur unvollständige und solche des frühen Formats, kann der Dienst die Kopie nicht prüfen. Dann eine Restore-Probe eines früheren Archivs ausführen, auch aus S3 oder per Upload: Sie besteht nur mit dem richtigen Schlüssel.
 
-Gibt es keine Kopie mehr, bleiben die früheren Archive verschlossen. Dann bewusst einen neuen Schlüssel anlegen und ihn wie oben an den getrennten Ort kopieren. Der Befehl überschreibt keine vorhandene Datei. Liegt dort noch eine, sie zuvor mit `docker compose exec -T backup mv /var/lib/bonfire-key/backup.key /var/lib/bonfire-key/backup.key.alt` umbenennen:
+Gibt es keine Kopie mehr, bleiben die früheren Archive verschlossen. Dann bewusst einen neuen Schlüssel anlegen und ihn wie oben an den getrennten Ort kopieren, unter einem eigenen Namen neben frühere Kopien. Auch dieser Befehl lässt einen vorhandenen Schlüssel als `backup.key.<Zeit>` im Volume:
 
 ```sh
-docker compose exec -T backup sh -c 'umask 077 && set -C && head -c 32 /dev/urandom > /var/lib/bonfire-key/backup.key'
+docker compose exec -T backup sh -c 'umask 077 && cd /var/lib/bonfire-key && { [ ! -e backup.key ] || mv backup.key "backup.key.$(date +%s)"; } && head -c 32 /dev/urandom > backup.key'
 ```
 
 Neben den früheren Archiven auf `backups` verwendet der Dienst den neuen Schlüssel noch nicht. Sobald keine Sicherung mehr läuft, diese Archive beiseitelegen und sofort neu sichern; liegt dort keines, entfällt das Beiseitelegen. Aus dem Unterordner löscht die Aufbewahrungsregel nichts mehr:
@@ -30,7 +30,7 @@ Neben den früheren Archiven auf `backups` verwendet der Dienst den neuen Schlü
 docker compose exec -T backup sh -c 'cd /var/lib/bonfire-backup && mkdir -p verschlossen && mv bonfire-*.dump.enc verschlossen/'
 ```
 
-Ein geplanter Wechsel des Schlüssels läuft in denselben Schritten ab. Den bisherigen aufbewahren, solange es Archive gibt, die nur er öffnet.
+Ein geplanter Wechsel des Schlüssels läuft in denselben Schritten ab. Den bisherigen samt seiner Kopie aufbewahren, solange es Archive gibt, die nur er öffnet.
 
 Für S3 in der Deployment-Konfiguration `BONFIRE_S3_ENDPOINT` (Host, optional Port), `BONFIRE_S3_BUCKET`, `BONFIRE_S3_ACCESS_KEY`, `BONFIRE_S3_SECRET_KEY`, optional `BONFIRE_S3_PREFIX` und `BONFIRE_S3_REGION` setzen. Den Bucket vorher anlegen, Schlüsselrechte auf das eigene Präfix begrenzen und den Dienst für die neue Konfiguration neu erstellen. Verbindungen verwenden standardmäßig TLS. `BONFIRE_S3_USE_SSL=false` dient dem isolierten lokalen Integrationstest. „S3-Verbindung testen“ prüft den Zugriff auf den Bucket. Der anschließende Testlauf mit Upload und Restore-Probe bestätigt Schreib- und Leserechte. Objektlöschung für die Aufbewahrungsregel gezielt erlauben. „0 Tage“ bewahrt alle Archive auf. Bei aktivierter Rotation wird erst nach einem erfolgreichen Backup im gleichen Ziel aufgeräumt. Mindestens das jüngste Archiv bleibt erhalten.
 
