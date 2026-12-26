@@ -173,6 +173,45 @@ try {
   assert.deepEqual(resent.postDataJSON().Ops, sent.Ops);
   await form.waitFor({ state: "detached" });
   assert.deepEqual(await call("online?event=" + ledger.ID, { CheckOperation: sent.Ops[0].ID }), { applied: true });
+  // A shared photo that got further pages comes back alone after a reload, and
+  // says so. Taken out of the form, it does not come back in place of the one
+  // chosen instead.
+  const names = () => form.locator("[name=file]").evaluate((input) => [...input.files].map((f) => f.name));
+  const resumed = async () => {
+    await page.reload();
+    await page.getByRole("button", { name: "Resume entry" }).click();
+    await page.locator("#entry-dialog .entry-status").getByText("Draft restored.", { exact: false }).waitFor();
+    return page.locator("#entry-dialog .entry-status").innerText();
+  };
+  const picture = { name: "back.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]) };
+  await share(["front.jpg"], 0, true);
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "front.jpg");
+  await form.locator("[data-add-pages]").setInputFiles(picture);
+  assert.deepEqual(await names(), ["front.jpg", "back.jpg"]);
+  // Said until pages are added, however often the page is loaded meanwhile.
+  for (const label of ["Front and back", "Both sides"]) {
+    assert.match(await resumed(), /Only the shared photo is still here: add the other pages again\.$/);
+    assert.deepEqual(await names(), ["front.jpg"]);
+    await form.locator("[name=Label]").fill(label);
+  }
+  // Nor is that page saved alone without a question.
+  await form.locator("[name=Reference]").selectOption(booked);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator("#entry-dialog .entry-error").getByText("The other pages of this document are missing.", { exact: false }).waitFor();
+  await form.locator("[data-add-pages]").setInputFiles(picture);
+  await form.locator("[name=Label]").fill("Only the back");
+  await form.getByRole("button", { name: "Remove page 1" }).click();
+  assert.deepEqual(await names(), ["back.jpg"]);
+  for (const label of ["Still the back", "The back"]) {
+    assert.match(await resumed(), /Select the attachment again\.$/);
+    assert.deepEqual(await names(), []);
+    await form.locator("[name=Label]").fill(label);
+  }
+  // Chosen again, nothing is missing; after the next reload that file is.
+  await form.locator("[name=file]").setInputFiles(picture);
+  assert.equal(await form.evaluate((f) => f.dataset.filesGone), undefined);
+  await close();
+  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
   // The receipt goes once the save is done, which the form need not wait for.
   await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
   // A share the server answered, before the worker was ready, asks to share again.

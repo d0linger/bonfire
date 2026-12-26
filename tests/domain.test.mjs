@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { fiscalRange } from "../web/fiscal-picker.js";
 import {
   documentedBookings,
+  documentsOnBookings,
   visible,
   cents,
   clockTime,
@@ -802,4 +803,18 @@ test("a time of day is Vienna's wherever the browser is set", () => {
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+test("a document goes with its booking only where the list shows that booking", () => {
+  const doc = (ID, Reference, Data) => ({ ID, Kind: "attachment", Data: { Reference, FileAvailable: true, ...Data } });
+  const entries = [
+    { ID: "november", Kind: "expense", Data: { Date: "2043-11-30" } },
+    { ID: "contact", Kind: "contact", Data: {} },
+    doc("invoice", "november", { Date: "2043-12-01" }),
+    doc("pending", "november", { FileAvailable: false }),
+    doc("loose", "", {}), doc("on-contact", "contact", {}), doc("lost", "gone", {}),
+  ];
+  assert.deepEqual([...documentsOnBookings(entries, () => true)], [["invoice", "november"]]);
+  // Left out by a filter, the booking leaves its document in sight.
+  assert.deepEqual([...documentsOnBookings(entries, (r) => r.Data.Date >= "2043-12-01")], []);
 });

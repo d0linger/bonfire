@@ -6,7 +6,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/domain.test.mjs tests/booking-search.test.mjs tests/amounts.test.mjs tests/photo.test.mjs tests/closing-counts.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs tests/office-bounds.test.mjs tests/evidence.test.mjs tests/i18n.test.mjs tests/documents-page.test.mjs tests/init-env.test.mjs tests/documented-balances.test.mjs tests/letters.test.mjs tests/event-bookings.test.mjs tests/document-language.test.mjs tests/pdf-text.test.mjs tests/guest-poster.test.mjs tests/css-tokens.test.mjs tests/bank-statement.test.mjs tests/tax-office.test.mjs tests/reach.test.mjs",
+    "test": "node --test tests/domain.test.mjs tests/booking-search.test.mjs tests/amounts.test.mjs tests/photo.test.mjs tests/page-pdf.test.mjs tests/closing-counts.test.mjs tests/crypt.test.mjs tests/reports.test.mjs tests/kassenalltag.test.mjs tests/parser-properties.test.mjs tests/office-bounds.test.mjs tests/evidence.test.mjs tests/i18n.test.mjs tests/documents-page.test.mjs tests/init-env.test.mjs tests/documented-balances.test.mjs tests/letters.test.mjs tests/event-bookings.test.mjs tests/document-language.test.mjs tests/pdf-text.test.mjs tests/guest-poster.test.mjs tests/css-tokens.test.mjs tests/bank-statement.test.mjs tests/tax-office.test.mjs tests/reach.test.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint web/*.js tests/*.mjs ops/*.mjs build.mjs eslint.config.mjs --max-warnings=0"
   },
