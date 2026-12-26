@@ -188,14 +188,24 @@ try {
   await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "front.jpg");
   await form.locator("[data-add-pages]").setInputFiles(picture);
   assert.deepEqual(await names(), ["front.jpg", "back.jpg"]);
-  assert.match(await resumed(), /Only the shared photo is still here: add the other pages again\.$/);
-  assert.deepEqual(await names(), ["front.jpg"]);
+  // Said until pages are added, however often the page is loaded meanwhile.
+  for (const label of ["Front and back", "Both sides"]) {
+    assert.match(await resumed(), /Only the shared photo is still here: add the other pages again\.$/);
+    assert.deepEqual(await names(), ["front.jpg"]);
+    await form.locator("[name=Label]").fill(label);
+  }
   await form.locator("[data-add-pages]").setInputFiles(picture);
   await form.locator("[name=Label]").fill("Only the back");
   await form.getByRole("button", { name: "Remove page 1" }).click();
   assert.deepEqual(await names(), ["back.jpg"]);
-  assert.match(await resumed(), /Select the attachment again\.$/);
-  assert.deepEqual(await names(), []);
+  for (const label of ["Still the back", "The back"]) {
+    assert.match(await resumed(), /Select the attachment again\.$/);
+    assert.deepEqual(await names(), []);
+    await form.locator("[name=Label]").fill(label);
+  }
+  // Chosen again, nothing is missing; after the next reload that file is.
+  await form.locator("[name=file]").setInputFiles(picture);
+  assert.equal(await form.evaluate((f) => f.dataset.filesGone), undefined);
   await close();
   await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
   // The receipt goes once the save is done, which the form need not wait for.

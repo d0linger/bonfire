@@ -370,7 +370,7 @@ function recordChanged() {
   const form = entryDialog.querySelector("#record");
   // Pages photographed one after the other are work as well; a single file is chosen again at once.
   return !!form && !!recordBaseline &&
-    (form.elements.file?.files?.length > 1 || JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]));
+    (form.elements.file?.files?.length > 1 || !!form.dataset.filesGone || JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]));
 }
 // A booking typed in this tab outlives a reload or a crashed tab: its values
 // stay in the tab's session storage, which ends with the tab, until it is
@@ -430,6 +430,8 @@ function recordDraft(form, withAttempt) {
     // it was taken out of the form. The other files chosen do not.
     sharedReceipt: entryDialog.dataset.sharedReceipt || "",
     sharedChosen: files.some(isSharedFile), files: files.length,
+    // What an earlier resumption could not bring back is still missing.
+    filesGone: form.dataset.filesGone || "",
     walletAction: entryTrigger?.dataset.walletAction,
     file: !!files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
@@ -451,6 +453,10 @@ entryDialog.addEventListener("input", (e) => {
   const form = e.target.form, name = e.target.name;
   if (form?.id !== "record" || !["payment", "reimbursement"].includes(kind) || edit || !["Contact", "amount"].includes(name)) return;
   form.dataset.claimFilled = JSON.stringify({ ...JSON.parse(form.dataset.claimFilled || "{}"), [name]: null });
+});
+// Files chosen by hand settle what a resumed entry was missing.
+entryDialog.addEventListener("input", (e) => {
+  if (e.target.name === "file" && e.target.form) delete e.target.form.dataset.filesGone;
 });
 entryDialog.addEventListener("input", keepDraft);
 // A shared receipt waits while another entry is open, such as a resumed
@@ -5038,6 +5044,9 @@ async function resumeRecord() {
     putFiles(fileInput, [receipt]);
   }
   if (draft.sharedReceipt && (receipt || takenOut) && fileInput) entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
+  // Said again at every resumption until files are chosen.
+  const filesGone = receipt && fileInput ? (draft.files > 1 || draft.filesGone === "pages" ? "pages" : "") : draft.file || draft.filesGone ? "all" : "";
+  if (filesGone) form.dataset.filesGone = filesGone;
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -5054,9 +5063,9 @@ async function resumeRecord() {
     await checkRecordSave();
   } else if (!compare) {
     entryDialog.querySelector(".entry-status").textContent =
-      receipt && fileInput && draft.files > 1
+      filesGone === "pages"
         ? "Draft restored. Review it before saving. Only the shared photo is still here: add the other pages again."
-        : "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "") +
+        : "Draft restored. Review it before saving." + (filesGone ? " Select the attachment again." : "") +
           (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
   }
 }
