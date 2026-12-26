@@ -30,7 +30,7 @@ Neben den früheren Archiven auf `backups` verwendet der Dienst den neuen Schlü
 docker compose exec -T backup sh -c 'cd /var/lib/bonfire-backup && mkdir -p verschlossen && mv bonfire-*.dump.enc verschlossen/'
 ```
 
-Ein geplanter Wechsel des Schlüssels läuft in denselben Schritten ab. Den bisherigen samt seiner Kopie aufbewahren, solange es Archive gibt, die nur er öffnet.
+Ein geplanter Wechsel des Schlüssels läuft in denselben Schritten ab. Den bisherigen samt seiner Kopie aufbewahren, solange es Archive gibt, die nur er öffnet. Soll eines davon wiederhergestellt werden, es aus `verschlossen` nach `backups` zurückverschieben und dann den bisherigen Schlüssel zurückspielen.
 
 Für S3 in der Deployment-Konfiguration `BONFIRE_S3_ENDPOINT` (Host, optional Port), `BONFIRE_S3_BUCKET`, `BONFIRE_S3_ACCESS_KEY`, `BONFIRE_S3_SECRET_KEY`, optional `BONFIRE_S3_PREFIX` und `BONFIRE_S3_REGION` setzen. Den Bucket vorher anlegen, Schlüsselrechte auf das eigene Präfix begrenzen und den Dienst für die neue Konfiguration neu erstellen. Verbindungen verwenden standardmäßig TLS. `BONFIRE_S3_USE_SSL=false` dient dem isolierten lokalen Integrationstest. „S3-Verbindung testen“ prüft den Zugriff auf den Bucket. Der anschließende Testlauf mit Upload und Restore-Probe bestätigt Schreib- und Leserechte. Objektlöschung für die Aufbewahrungsregel gezielt erlauben. „0 Tage“ bewahrt alle Archive auf. Bei aktivierter Rotation wird erst nach einem erfolgreichen Backup im gleichen Ziel aufgeräumt. Mindestens das jüngste Archiv bleibt erhalten.
 
