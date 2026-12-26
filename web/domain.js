@@ -470,6 +470,18 @@ export function documentedBookings(entries) {
       .filter(Boolean),
   );
 }
+// The documents a booking list shows with their booking, by a paperclip and
+// in its details, and not in a line of their own: those whose file is there
+// and whose booking the list shows. The others stay in sight.
+/** @param {Row[]} entries @param {(row: Row) => boolean} listed whether the list, as filtered, shows an entry @returns {Map<string, string>} the booking of each document */
+export function documentsOnBookings(entries, listed) {
+  const bookings = new Set(entries.filter((r) => monetary.has(r.Kind) && listed(r)).map((r) => r.ID));
+  /** @type {Map<string, string>} */
+  const held = new Map();
+  for (const { ID, Kind, Data } of entries)
+    if (Kind === "attachment" && (Data.File || Data.FileAvailable) && Data.Reference && bookings.has(Data.Reference)) held.set(ID, Data.Reference);
+  return held;
+}
 /** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document */
 export function journalMatches(row, filters, documented = new Set()) {
   const data = row.Data;

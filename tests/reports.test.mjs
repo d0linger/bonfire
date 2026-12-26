@@ -757,3 +757,39 @@ test("the cash report has no name column and the audit ends with every account a
   for (const shown of ["Balances per account", "Practice bank", "69,00", "149,00", "Difference to the book balance"])
     assert.ok(audited.includes(shown), "The audit report shows " + shown);
 });
+
+test("a PDF still being made when the sign-in ends reaches nobody", async (t) => {
+  const shown = [], opened = [];
+  const stub = (name, value) => {
+    const had = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    t.after(() => (had ? Object.defineProperty(globalThis, name, had) : delete globalThis[name]));
+  };
+  stub("navigator", { pdfViewerEnabled: true });
+  stub("matchMedia", () => ({ matches: false }));
+  stub("addEventListener", () => {});
+  stub("removeEventListener", () => {});
+  // A file saved instead would go through a link of the page.
+  stub("document", { createElement: () => ({ click: () => shown.push("saved") }) });
+  stub("window", { open: () => {
+    const tab = { closed: false, document: { body: {} }, location: { replace: (url) => shown.push(url) }, close: () => (tab.closed = true) };
+    opened.push(tab);
+    return tab;
+  } });
+  const { pdfTab, laterDownload, closePDFs } = await import("../web/files.js");
+  const first = pdfTab("Waiting"), waiting = pdfTab("Waiting"), save = laterDownload();
+  first.show(new Blob(["%PDF-"]), "first.pdf");
+  first.drop();
+  assert.equal(shown.length, 1);
+  assert.deepEqual(opened.map((tab) => tab.closed), [false, false]);
+  closePDFs();
+  waiting.show(new Blob(["%PDF-"]), "late.pdf");
+  waiting.drop();
+  save(new Blob(["%PDF-"]), "late.pdf");
+  assert.deepEqual(opened.map((tab) => tab.closed), [true, true]);
+  assert.equal(shown.length, 1);
+  // The next sign-in's PDF is shown again.
+  pdfTab("Waiting").show(new Blob(["%PDF-"]), "next.pdf");
+  assert.equal(shown.length, 2);
+  closePDFs();
+});

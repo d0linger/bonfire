@@ -42,9 +42,14 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
   const docs = related.filter(item => item.Kind === "attachment").map(item => {
     const file = item.Data;
     const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID, revision: item.Revision});
-    return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" +
+    // Its own words, where they say more than the booking and the file name.
+    const words = file.Label && file.Label !== v.Label && file.Label !== file.Filename ? " · " + own(file.Label) : "";
+    // The document has no line of its own in the list to correct it from.
+    const correct = canAttach ? '<button type="button" class="secondary" data-edit="' + esc(item.ID) + '" aria-haspopup="dialog">Edit</button>' : "";
+    return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" + words +
       (attachmentAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" href="' + esc(url) +
-        '">Open receipt</a><a download href="' + esc(url + "&download=1") + '">Download</a></div>' : " · File pending") + "</li>";
+        '">Open receipt</a><a download href="' + esc(url + "&download=1") + '">Download</a>' + correct + "</div>"
+        : " · File pending" + (correct && '<div class="actions">' + correct + "</div>")) + "</li>";
   });
   for (const item of related.filter(item => item.Kind === "original" && item.Data.PDF)) {
     docs.push("<li><strong>" + described(item) + " · " + esc(item.Data.Number) +
