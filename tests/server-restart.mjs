@@ -64,6 +64,28 @@ try {
       await form.locator("[name=Date]").fill(Y + "-03-04");
       await form.locator("[name=amount]").fill("8,10");
     };
+    // Keeps a request waiting until it is released, and answers it then. The
+    // pause gives the page time to do what it must not do with the answer.
+    const hold = async (pattern, answer, before = 0) => {
+      const arrived = Promise.withResolvers(), late = Promise.withResolvers(), answered = Promise.withResolvers();
+      let left = before;
+      await page.route(pattern, async (route) => {
+        if (left-- > 0) return route.continue();
+        arrived.resolve();
+        await late.promise;
+        await route.fulfill(answer).catch(() => {});
+        answered.resolve();
+      }, { times: before + 1 });
+      return {
+        arrival: () => within(arrived.promise, "The page never asked for " + pattern + at),
+        release: async () => {
+          late.resolve();
+          await within(answered.promise, "The late answer to " + pattern + " never left" + at);
+          await page.waitForTimeout(500);
+        },
+      };
+    };
+    const refusal = { status: 401, contentType: "application/json", body: JSON.stringify({ message: "Sign in again." }) };
     await page.goto(origin + "/" + address);
     await signIn();
     await cashbook.waitFor();
@@ -127,19 +149,11 @@ try {
       down = proxyPage;
       await page.reload();
       await waiting("A reload before " + held);
-      const arrived = Promise.withResolvers(), late = Promise.withResolvers(), answered = Promise.withResolvers();
-      let left = before;
-      await page.route(held, async (route) => {
-        if (left-- > 0) return route.continue();
-        arrived.resolve();
-        await late.promise;
-        await route.fulfill(proxyPage).catch(() => {});
-        answered.resolve();
-      }, { times: before + 1 });
+      const request = await hold(held, proxyPage, before);
       if (held !== start) down = null;
       const known = lasting;
       await button(page, "Try again now").click();
-      await within(arrived.promise, "The start never came to " + held + at);
+      await request.arrival();
       await page.waitForTimeout(200);
       assert.equal(lasting, known, "The session was asked about before the page was open" + at);
       await button(page, "Go to sign-in").click();
@@ -153,9 +167,7 @@ try {
       await signIn();
       await cashbook.waitFor();
       await idle();
-      late.resolve();
-      await within(answered.promise, "The late answer to " + held + " never left" + at);
-      await page.waitForTimeout(500);
+      await request.release();
       await fill("After " + held);
       await button(dialog, "Cancel").click();
       await dialog.waitFor({ state: "detached" });
@@ -166,15 +178,9 @@ try {
     // An attempt that has failed leaves nothing on its way either: the refusal
     // of what it asked beside the question that failed comes after the next
     // sign-in.
-    const questioned = Promise.withResolvers(), told = Promise.withResolvers(), refusedLate = Promise.withResolvers();
-    await page.route("**/api/events", async (route) => {
-      questioned.resolve();
-      await told.promise;
-      await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ message: "Sign in again." }) }).catch(() => {});
-      refusedLate.resolve();
-    }, { times: 1 });
+    const beside = await hold("**/api/events", refusal);
     await page.route("**/api/years", async (route) => {
-      await questioned.promise;
+      await beside.arrival();
       down = proxyPage;
       await route.fulfill(proxyPage);
     }, { times: 1 });
@@ -186,13 +192,27 @@ try {
     await signIn();
     await cashbook.waitFor();
     await idle();
-    told.resolve();
-    await within(refusedLate.promise, "The late refusal never left" + at);
-    await page.waitForTimeout(500);
+    await beside.release();
     assert.equal(await page.locator("#login").count(), 0, "A late refusal undid the sign-in" + at);
     await fill("After a late refusal");
     await button(dialog, "Cancel").click();
     await dialog.waitFor({ state: "detached" });
+
+    // Nor does a refusal undo the next sign-in that belongs to the one before,
+    // under which an open page had asked.
+    const before = await hold("**/api/session", refusal);
+    await page.reload();
+    await cashbook.waitFor();
+    await idle();
+    await before.arrival();
+    await page.request.post(origin + "/api/logout");
+    await page.locator("main").getByRole("button", { name: "Refresh entries", exact: true }).click();
+    await page.locator("#login").waitFor();
+    await signIn();
+    await cashbook.waitFor();
+    await idle();
+    await before.release();
+    assert.equal(await page.locator("#login").count(), 0, "A refusal of the sign-in before undid the next one" + at);
 
     // A sign-in that has ended still asks for a new one at once.
     await page.request.post(origin + "/api/logout");
