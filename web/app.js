@@ -2,7 +2,7 @@ import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, 
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
 import { fiscalPicker } from "./fiscal-picker.js";
-import { afterObserved, closingChecklist, closingIssues, closingVerdict } from "./closing.js";
+import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
 import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
@@ -57,7 +57,7 @@ import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.
 import { attachmentLimit, fitPhoto } from "./photo.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openBills, typedCents, yearFigures } from "./domain.js";
+import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
@@ -107,11 +107,13 @@ import {
   untracedObservation,
   staysInPeriod,
   standingBalances,
+  backupNotices,
   backupState,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
+import { answerOf, listening, mayChange, noAnswer, reach, refusal } from "./reach.js";
 import {
   receiptForm,
   cashPayments,
@@ -434,12 +436,12 @@ function keepDraft() {
   if (!uncertain && !recordChanged()) return dropDraft();
   storeDraft(recordDraft(form, uncertain));
 }
-// A payment's contact or amount changed by hand, cleared included, is the
-// user's: no receivable chosen afterwards replaces it. Registered first, so
-// the draft keeps that too.
+// A payment's contact or amount changed by hand, or a repayment's amount,
+// cleared included, is the user's: no receivable or advance chosen afterwards
+// replaces it. Registered first, so the draft keeps that too.
 entryDialog.addEventListener("input", (e) => {
   const form = e.target.form, name = e.target.name;
-  if (form?.id !== "record" || kind !== "payment" || edit || !["Contact", "amount"].includes(name)) return;
+  if (form?.id !== "record" || !["payment", "reimbursement"].includes(kind) || edit || !["Contact", "amount"].includes(name)) return;
   form.dataset.claimFilled = JSON.stringify({ ...JSON.parse(form.dataset.claimFilled || "{}"), [name]: null });
 });
 entryDialog.addEventListener("input", keepDraft);
@@ -511,7 +513,9 @@ if (!offlineEnabled && navigator.serviceWorker)
 // after an update: the page then offers a reload. Local builds name none.
 const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 let serverRelease = pageRelease;
-async function api(path, body, token = auth, signal = undefined) {
+// Stops every request of a start of the session that is under way.
+let startStop = null;
+async function api(path, body, token = auth, signal = startStop?.signal) {
   // A refusal then names the field it concerns, beside its message.
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
@@ -524,13 +528,16 @@ async function api(path, body, token = auth, signal = undefined) {
     (path.startsWith("online?") || path === "donation-reports")
   )
     headers["X-Bonfire-Donor"] = "true";
-  const response = await fetch("/api/" + path, {
+  const saving = mayChange(body), turn = endedSignIns;
+  const sending = reach("/api/" + path, {
     method: body ? "POST" : "GET",
     headers,
     cache: "no-store",
     body: body ? JSON.stringify(body) : undefined,
     signal,
-  });
+  }, saving);
+  // A server that takes a request of the start and falls silent is not there.
+  const response = await (startStop ? listening(sending, startStop, signInWait) : sending);
   // Every answer names the release the server runs. It is taken as each answer
   // arrives, so the last answer is the current one and none applies late.
   const release = response.headers.get("X-Bonfire-Release");
@@ -543,7 +550,10 @@ async function api(path, body, token = auth, signal = undefined) {
     paintRelease();
   }
   if (!response.ok) {
-    const raw = await response.text().catch(() => response.statusText);
+    // One refused late belongs to a sign-in already over; the next one goes on.
+    const late = () => response.status === 401 && turn !== endedSignIns;
+    const raw = late() ? "" : await refusal(response, saving);
+    if (late()) throw signInEnded();
     let answer = null;
     if ((response.headers.get("Content-Type") || "").startsWith("application/json"))
       try {
@@ -588,9 +598,7 @@ async function api(path, body, token = auth, signal = undefined) {
   }
   if (path === "logout") clearWalletBatches();
   // An answer whose body could not be read still arrived with its headers.
-  const result = await response.json().catch((error) => {
-    throw Object.assign(error, { answered: true });
-  });
+  const result = await answerOf(response, saving);
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
   return result;
 }
@@ -954,8 +962,10 @@ async function workspaceRequest(id, body) {
     if (result && typeof result === "object") readOrder.set(result, sent);
     return result;
   } catch (err) {
-    if (err instanceof TypeError || (changes && (!err.status || err.status >= 500))) {
-      if (changes) unconfirmedWrites.add(id);
+    // Without an answer, or after a server error, the save may have gone
+    // through, unless the server is certain that nothing of it remains.
+    if (changes && err.code !== "unchanged" && (!err.status || err.status >= 500)) {
+      unconfirmedWrites.add(id);
       // A server error keeps its reference, so the log line can be found.
       throw Error(
         "The server did not confirm this operation. Check the server records after reconnecting." +
@@ -1274,8 +1284,9 @@ function choices(kinds, name) {
             ["opening", "actual"].includes(kind) ||
             edit?.Data?.[name] === r.ID) &&
           (!r.Data.Retired || edit?.Data?.Contact === r.ID) &&
-          // A payment is recorded against a claim that is still open.
-          (name !== "Reference" || r.Kind !== "sponsorship" || edit?.Data?.Reference === r.ID ||
+          // A payment is recorded against a claim that is still open; a
+          // document belongs to a paid one just as well.
+          (name !== "Reference" || kind !== "payment" || r.Kind !== "sponsorship" || edit?.Data?.Reference === r.ID ||
             r.Data.Amount - paidOn(rows(), r.ID) > 0),
       ))
       .map((r) => [
@@ -3417,20 +3428,18 @@ function formFields(k, countPhase = "") {
     extra += field("field_matter", "External transaction ID");
   if (k === "payment" && !quickLabel) f += refs("Reference", "Receivable", ["sponsorship"]);
   else if (k === "reimbursement") {
-    f += refs("Reference", "Individual personal advance", ["outlay"]);
-    const debts = rows().filter((r) => r.Kind === "outlay");
-    if (debts.length)
-      f +=
-        "<details><summary>Allocate grouped reimbursement</summary>" +
-        debts
-          .map((r) =>
-            amountField(
-              "alloc_" + r.ID,
-              describedText(r) + " · maximum " + eur(r.Data.Amount),
-            ),
-          )
+    const advances = openAdvances(rows(), edit);
+    f += select("Reference", "Individual personal advance", [
+      ["", "—"],
+      ...advances.map(({ advance, open }) => [advance.ID, describedText(advance) + " · open " + eur(open)]),
+    ]);
+    f += advances.length
+      ? "<details" + (edit?.Data.Allocations ? " open" : "") + "><summary>Allocate grouped reimbursement</summary>" +
+        advances
+          .map(({ advance, open }) => amountField("alloc_" + advance.ID, describedText(advance) + " · maximum " + eur(open)))
           .join("") +
-        "</details>";
+        "</details>"
+      : '<p class="hint">Every personal advance recorded here has been repaid.</p>';
   } else if (k === "attachment")
     f +=
       refs(
@@ -3930,7 +3939,7 @@ async function openHandover(b) {
       ? "<p>The cash that is left goes into the general cashbook as one cash receipt and counts there once. What the till paid stays in the event together with its expenses.</p>"
       : "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>") +
     (uncovered ? "<p>After the handover the event still has payments its tills do not cover. Choose the wallet that paid them, or move them to the cashbook; otherwise the event cannot be closed.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? closingNoteField() : ""),
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + closingNoteField() : ""),
       closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
@@ -7956,9 +7965,8 @@ function closingControls() {
           : "") +
         (closed
           ? field("reason", "Reason for reopening", "text", true)
-          : s.closed
-            ? ""
-            : closingNoteField()) +
+          : // A cashbook closed before its year keeps the note it has.
+            unpaidBillsNote(rows()) + (s.closed ? "" : closingNoteField())) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -8260,10 +8268,97 @@ let loginChallenge = "",
   loginIdentity = "",
   useRecoveryCode = false,
   profileHelp = false;
+// While the server restarts or cannot be reached, a sign-in form would ask for
+// a password that helps nothing. The page says so instead, tries again by
+// itself while it is visible, and goes on at the same address, with the entry
+// this tab had open. Only a refusal of the server leads to the sign-in form.
+const startPauses = [2000, 5000, 15000];
+let startWaiting = false,
+  startTries = 0,
+  startTimer = 0,
+  startRun = null;
+function startSession() {
+  clearTimeout(startTimer);
+  startRun ||= resumeSession().finally(() => {
+    startRun = null;
+  });
+  return startRun;
+}
+async function resumeSession() {
+  const again = startWaiting,
+    stop = (startStop = new AbortController());
+  try {
+    // An entry this tab had open before a reload is offered again; beside a
+    // pending sign-out only one that a sign-in failing on the way has kept.
+    if (!offlineEnabled && !suspendedRecord && (!signOutPending() || entryKeptOnSignOut())) suspendedRecord = storedDraft();
+    // A pending sign-out never resumes the session, so the sign-in shows at
+    // once and the sign-out is finished alongside.
+    const identity = signOutPending() ? null : await api("workplace");
+    // Another tab may have signed out while this one waited for the answer.
+    if (signOutPending()) void finishSignOut();
+    else {
+      await onlineStart(identity);
+      stop.signal.throwIfAborted();
+      offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
+      offerSharedReceipt();
+    }
+    startWaiting = false;
+  } catch (error) {
+    // What was read before the failure opens no page, and what is still on its
+    // way must not reach a sign-in made after it.
+    s = onlineUser = null;
+    logged = false;
+    stop.abort();
+    // Stopped, as the sign-in form was asked for meanwhile.
+    if (again && !startWaiting) return;
+    startWaiting = !offlineEnabled && !signOutPending() && error.status !== 401 && error.status !== 403;
+    if (startWaiting) {
+      startTimer = setTimeout(() => {
+        if (!document.hidden) void startSession();
+      }, startPauses[Math.min(startTries++, startPauses.length - 1)]);
+      // The card stays as it is, so the keyboard keeps its place in it.
+      if (again) return;
+    }
+  } finally {
+    startStop = null;
+  }
+  show();
+}
+function startAgain() {
+  if (startWaiting && !document.hidden) void startSession();
+}
+document.addEventListener("visibilitychange", startAgain);
+window.addEventListener("online", startAgain);
+// Not waited for, so the sign-in form can be chosen meanwhile.
+function tryStart() {
+  const told = article.querySelector("[role=status]");
+  told.textContent = "Trying again…";
+  void startSession().then(() => {
+    told.textContent = "Still no answer.";
+  });
+}
+// An attempt under way ends first: later it would open the page behind the
+// form, or undo the sign-in made with it.
+async function signInInstead() {
+  clearTimeout(startTimer);
+  startWaiting = false;
+  startStop?.abort();
+  await startRun;
+  show();
+  article.querySelector("[name=user]")?.focus();
+}
 function authSurface() {
   const brand = document.querySelector("#sidebar header").outerHTML;
   let title, content, secondary;
-  if (profileHelp) {
+  if (startWaiting) {
+    title = "BONFIRE is not answering";
+    content =
+      "<p>The server may be restarting, or this device has no connection. This page keeps trying and then opens where you were.</p>" +
+      (suspendedRecord ? "<p>Your open entry is kept.</p>" : "") +
+      '<p role="status"></p>' +
+      button("retryStart", "Try again now");
+    secondary = button("startSignIn", "Go to sign-in", true);
+  } else if (profileHelp) {
     title = "Offline profiles and backups";
     content = profileTools();
     secondary = button("backLogin", "Back", true);
@@ -8392,7 +8487,6 @@ async function onlineStart(user) {
           "");
     await selectFiscalWorkspace(yearID);
     logged = true;
-    void watchSession();
     // A reload or a link opens the page it names, where this account may.
     const requested = requestedPlace();
     if (requested) {
@@ -8403,10 +8497,16 @@ async function onlineStart(user) {
         if (requested.space || (knownYear && requested.year !== selectedYear))
           await selectFiscalWorkspace(requested.year, requested.space);
         page = destination = requested.page;
-      } catch {
+      } catch (error) {
         // The workspace is gone or not this account's: the default one stays.
+        // A start that got no answer is tried again and ends up here.
+        if (startStop && noAnswer(error)) throw error;
       }
     }
+    // Asked last, and not waited for: a refusal shows the sign-in form, which
+    // must not stand there while the start goes on. One without an answer is
+    // asked again by itself.
+    watchSession().catch(() => {});
     return;
   }
   events = await api("events");
@@ -8451,7 +8551,7 @@ let backupProblems = [],
   backupReading = false,
   backupTimer = 0;
 function backupFindings(answer) {
-  return Object.entries(backupTargets).flatMap(([target, label]) => {
+  return backupNotices(answer).concat(Object.entries(backupTargets).flatMap(([target, label]) => {
     const state = backupState(answer, target);
     if (state === "failed") return [label + " · The last run failed."];
     if (state === "warning") return [label + " · The last run ended with a note."];
@@ -8466,7 +8566,7 @@ function backupFindings(answer) {
             ? "Overdue for " + hours + " hours."
             : "Overdue for " + Math.floor(hours / 24) + " days."),
     ];
-  }).concat(answer?.restorePending ? ["A restore is still being completed."] : []);
+  }));
 }
 function paintBackup() {
   const box = document.querySelector("#backup-check");
@@ -9538,6 +9638,18 @@ async function action(fn, waitIfBusy = false) {
     if (next && !entryDialog.open && turn === endedSignIns) action(next);
   }
 }
+// The server refuses a repayment of more than is open without saying which
+// advance it means; the form does.
+function checkRepayment(d) {
+  for (const { advance, open } of openAdvances(rows(), edit)) {
+    const amount = d.Allocations ? d.Allocations[advance.ID] : d.Reference === advance.ID ? d.Amount : 0;
+    if (amount > open)
+      throw Object.assign(
+        Error("The repayment is larger than what is still open of the advance: " + describedText(advance) + " · open " + eur(open)),
+        { field: d.Allocations ? "alloc_" + advance.ID : "Amount" },
+      );
+  }
+}
 async function submit(f) {
   const vals = Object.fromEntries(new FormData(f));
   const id = f.id;
@@ -9821,10 +9933,10 @@ async function submit(f) {
       headers["X-Bonfire-OTP"] = vals.otp.trim();
     }
     const res = await signInTurn(
-      (signal) => fetch("/api/login", { method: "POST", headers, signal }),
+      (signal) => reach("/api/login", { method: "POST", headers, signal }),
       async (answer) => {
         if (!answer.ok) return false;
-        const result = await answer.clone().json();
+        const result = await answerOf(answer.clone());
         return !result.challenge && !result.passwordChange;
       },
     );
@@ -9837,9 +9949,9 @@ async function submit(f) {
       } else if (id === "loginFactor") {
         f.elements.otp.select();
       }
-      throw Error(await res.text());
+      throw Error(await refusal(res));
     }
-    const result = await res.json();
+    const result = await answerOf(res);
     if (result.challenge) {
       loginChallenge = result.challenge;
       useRecoveryCode = false;
@@ -9958,7 +10070,7 @@ async function submit(f) {
         ),
       );
     if (!s.nextToken) await commit({ ...s, nextToken: crypto.randomUUID() });
-    const res = await fetch("/api/renew", {
+    const res = await reach("/api/renew", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -9971,10 +10083,10 @@ async function submit(f) {
         Next: s.nextToken,
       }),
     });
-    if (!res.ok) throw Error(await res.text());
+    if (!res.ok) throw Error(await refusal(res));
     await commit({
       ...s,
-      expires: await res.json(),
+      expires: await answerOf(res),
       token: s.nextToken,
       nextToken: null,
     });
@@ -10436,7 +10548,7 @@ async function submit(f) {
     }
     for (const k of Object.keys(d)) {
       if (k.startsWith("alloc_")) {
-        if (d[k]) (d.Allocations ??= {})[k.slice(5)] = typedCents(d[k]);
+        if (d[k]) (d.Allocations ??= {})[k.slice(6)] = typedCents(d[k]);
         delete d[k];
       }
       if (k.startsWith("field_")) {
@@ -10571,6 +10683,7 @@ async function submit(f) {
       !d.Allocations
     )
       throw Error("Select the associated transaction.");
+    if (kind === "reimbursement") checkRepayment(d);
     // A new claim received in cash is saved together with its payment.
     const settled = [];
     if (kind === "sponsorship") {
@@ -10806,6 +10919,7 @@ function donorContact(d) {
 function fillFromClaim(form) {
   const f = form.elements, list = rows();
   const claim = list.find((r) => r.ID === f.Reference.value && r.Kind === "sponsorship");
+  const advance = openAdvances(list).find((a) => a.advance.ID === f.Reference.value);
   // A field the previously chosen receivable filled takes the new one's
   // value, empty when it has none; one the user typed or cleared (null) stays.
   const filled = JSON.parse(form.dataset.claimFilled || "{}");
@@ -10817,7 +10931,7 @@ function fillFromClaim(form) {
   };
   const contact = claim?.Data.Contact && f.Contact && [...f.Contact.options].some((o) => o.value === claim.Data.Contact) ? claim.Data.Contact : "";
   set(f.Contact, contact);
-  const open = claim ? claim.Data.Amount - paidOn(list, claim.ID) : 0;
+  const open = claim ? claim.Data.Amount - paidOn(list, claim.ID) : advance?.open || 0;
   // Counted notes and coins decide the amount while they are entered.
   if (!f.withPieces?.checked) set(f.amount, open > 0 ? amountInput(open) : "");
   form.dataset.claimFilled = JSON.stringify(now);
@@ -10939,8 +11053,9 @@ function updateChangeSource(form) {
 document.addEventListener("change", (e) => {
   if (e.target.name === "withPieces") updateBookingPieces(e.target.form);
   if (e.target.name && e.target.form?.querySelector('[data-choice-of="' + CSS.escape(e.target.name) + '"]')) updateChoices(e.target.form);
-  // A payment's claim names the sponsor and what is still open on it.
-  if (e.target.name === "Reference" && e.target.form?.id === "record" && kind === "payment" && !edit) {
+  // A payment's claim names the sponsor and what is still open on it, a
+  // repayment's advance what is still open of it.
+  if (e.target.name === "Reference" && e.target.form?.id === "record" && ["payment", "reimbursement"].includes(kind) && !edit) {
     fillFromClaim(e.target.form);
     keepDraft();
   }
@@ -11769,8 +11884,8 @@ document.addEventListener("click", (e) => {
         download(from64(v.File, mime), evidenceName(v.Filename, mime));
       } else {
         const query = new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision });
-        const response = await fetch("/api/attachment?" + query, {cache: "no-store"});
-        if (!response.ok) throw Error((await response.text()).slice(0, 240));
+        const response = await reach("/api/attachment?" + query, {cache: "no-store"});
+        if (!response.ok) throw Error((await refusal(response)).slice(0, 240));
         const file = await response.blob();
         download(file, evidenceName(v.Filename, file.type));
       }
@@ -11886,6 +12001,10 @@ document.addEventListener("click", (e) => {
       case "refreshWorkplace":
         await onlineStart(onlineUser);
         break;
+      case "retryStart":
+        return tryStart();
+      case "startSignIn":
+        return signInInstead();
       case "profileHelp":
       case "backLogin":
       case "changeFactor":
@@ -12302,31 +12421,8 @@ if (offlineEnabled) {
   profilesLocal = await slots();
   saved = !!(await readVault());
 }
-if (!saved) {
-  try {
-    // A pending sign-out never resumes the session, so the sign-in shows at
-    // once and the sign-out is finished alongside.
-    if (signOutPending()) {
-      // A sign-in that failed on the way kept this tab's entry: the next
-      // sign-in offers it again.
-      if (!offlineEnabled && !suspendedRecord && entryKeptOnSignOut()) suspendedRecord = storedDraft();
-      void finishSignOut();
-    } else {
-      // An entry this tab had open before a reload is offered again.
-      if (!offlineEnabled && !suspendedRecord) suspendedRecord = storedDraft();
-      const identity = await api("workplace");
-      // Another tab may have signed out while this one waited for the answer.
-      if (!signOutPending()) {
-        await onlineStart(identity);
-        offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
-        offerSharedReceipt();
-      } else void finishSignOut();
-    }
-  } catch {
-    /* Anmeldung ist ohne aktive Serversitzung erforderlich. */
-  }
-}
-show();
+if (saved) show();
+else await startSession();
 
 // On narrow screens the navigation opens below the bar, however many lines the bar takes.
 const topbar = document.querySelector(".topbar");

@@ -238,6 +238,9 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Header.Set("X-Bonfire-Actor", actor)
 	}
+	if r.Method != http.MethodGet {
+		mayStore(r.Context())
+	}
 	res, err := backupTransport.RoundTrip(req)
 	if err != nil {
 		http.Error(w, "The backup service is unreachable.", 503)

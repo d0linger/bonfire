@@ -53,6 +53,8 @@ If the live database cannot record the job either, the worker refuses the restor
 
 Use `s3` for an archive in the configured bucket. The job decrypts the archive with the worker's key, restores it into a separate database, checks migrations and financial records against the manifest and upgrades an older schema. It then switches the databases as a restore from the browser does: all sessions end, the displaced database stays as `bf_rollback_…`, and the audit history of the restored database records the takeover by `service/operator`. The command waits until the job has finished, prints its result and exits with an error if the restore did not complete, so the next command never restarts the app or the worker while the restore runs. `status` lists the result under `recent` as well.
 
+The worker uses no key that opens none of the archives on its `backups` volume, and refuses every restore meanwhile. If an archive from the bucket needs another key than the archives there, put that key in place and then these archives aside; [VERWALTUNG-BACKUP.md](VERWALTUNG-BACKUP.md) has both commands, and the first keeps the former key in the volume. The key put in place then seals all later backups.
+
 On a rebuilt host, put the archive key and the authenticator key in place before the first start, so that neither is generated anew. Then start the installation, hand the archive to the worker and restore it:
 
 ```sh

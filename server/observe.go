@@ -58,7 +58,7 @@ func observe(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := uuid()
 		w.Header().Set("X-Request-ID", id)
-		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+		r = r.WithContext(watchStores(context.WithValue(r.Context(), requestIDKey{}, id)))
 		recorder := &statusRecorder{ResponseWriter: w}
 		start := time.Now()
 		defer func() {
@@ -79,7 +79,7 @@ func observe(next http.Handler) http.Handler {
 					panic(http.ErrAbortHandler)
 				}
 				recorder.Header().Del("Content-Length")
-				http.Error(recorder, "The server could not complete this request.", http.StatusInternalServerError)
+				writeProblem(recorder, r, unexpected(r, "The server could not complete this request."), nil)
 			}
 			status := recorder.status
 			if status == 0 {

@@ -40,7 +40,7 @@ import {
 } from "lucide";
 import { closure, zeroStart } from "./context.js";
 import { verbatim } from "./i18n.js";
-import { expectedTransfers, overdueClaims } from "./sponsorship.js";
+import { expectedTransfers, overdueClaims, paymentDays } from "./sponsorship.js";
 import {
   byName,
   financialLabel,
@@ -427,8 +427,6 @@ export const bookings = (rows) =>
   rows
     .filter((r) => journalTypes.has(r.Kind))
     .sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || ""));
-// Sponsorship invoices issued more than 30 days ago and still open, each with
-// the way to its payment reminder.
 // Incoming invoices still to pay, the earliest due first, each with the way
 // to its payment; one past its due date says so.
 function billsPanel(rows, day) {
@@ -478,12 +476,14 @@ function transfersPanel(rows, day) {
     "</ul></section>"
   );
 }
+// Sponsorship invoices past their due day and still open, each with the way to
+// its payment reminder.
 function overduePanel(rows, day) {
   const claims = overdueClaims(rows, day);
   if (!claims.length) return "";
   const contact = (id) => rows.find((r) => r.Kind === "contact" && r.ID === id)?.Data.Label || "";
   return (
-    '<section id="overdue" class="overdue" aria-labelledby="overdue-title"><div class="panel-head"><h2 id="overdue-title">Open invoices older than 30 days</h2></div>' +
+    '<section id="overdue" class="overdue" aria-labelledby="overdue-title"><div class="panel-head"><h2 id="overdue-title">Overdue sponsorship invoices</h2></div>' +
     '<ul class="overdue-list">' +
     claims
       .map(
@@ -491,7 +491,9 @@ function overduePanel(rows, day) {
           '<li><span class="overdue-who">' +
           esc(verbatim(contact(c.claim.Data.Contact) || c.claim.Data.Label || "")) +
           '</span><span class="overdue-what">' +
-          esc(["Invoice No. " + c.invoice.number, dat(c.invoice.date), ...(c.reminder ? ["Reminded " + dat(c.reminder.date)] : []),
+          esc(["Invoice No. " + c.invoice.number, dat(c.invoice.date),
+            // A due day nobody agreed on is none to name.
+            c.claim.Data.Fields?.due ? "Due " + dat(c.due) : "Open for more than " + paymentDays + " days", ...(c.reminder ? ["Reminded " + dat(c.reminder.date)] : []),
             ...(c.agrees ? [] : [c.invoiced === null ? "The invoice names no amount" : "Amount changed since the invoice"])].join(" · ")) +
           "</span><strong>" +
           esc(eur(c.outstanding)) +
@@ -1021,7 +1023,7 @@ function waitingWork(rows, day, e, online) {
     );
   };
   let work =
-    waiting("overdue", "FileText", "Open invoices older than 30 days", overdueClaims(rows, day), (c) => c.outstanding) +
+    waiting("overdue", "FileText", "Overdue sponsorship invoices", overdueClaims(rows, day), (c) => c.outstanding) +
     waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due) +
     waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due);
   // Expenses without a receipt or an issued original, counted as the booking

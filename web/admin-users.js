@@ -5,6 +5,7 @@ function validatePassword(value) {
 import { clockTime } from "./domain.js";
 import { esc, icon, keepsBooks, named, namedText, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
+import { reach, refusal } from "./reach.js";
 
 const roles = ["Admin", "Write", "Read"];
 const titles = {
@@ -517,15 +518,15 @@ export function mountPasswordChange(host, ticket, onDone) {
     button.disabled = back.disabled = true;
     try {
       validatePassword(f.elements.Password.value);
-      const res = await fetch("/api/password-change", {
+      const res = await reach("/api/password-change", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           Ticket: ticket,
           Password: f.elements.Password.value,
         }),
-      });
-      if (!res.ok) throw Error((await res.text()).slice(0, 240));
+      }, true);
+      if (!res.ok) throw Error((await refusal(res, true)).slice(0, 240));
       onDone();
     } catch (err) {
       alert.textContent = err.message;

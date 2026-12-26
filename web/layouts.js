@@ -16,7 +16,7 @@ import {
   Header,
   PageNumber,
 } from "docx";
-import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, signedEur, standingBalances, summary } from "./domain.js";
+import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, openBills, signedEur, standingBalances, summary } from "./domain.js";
 import { letterTables } from "./letter.js";
 import { closure, zeroStart } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
@@ -28,6 +28,20 @@ const mm = (v) => Math.round((v * 1440) / 25.4);
 const guestItem = (d) =>
   [d.Fields?.guest || d.Label, d.Variant, d.Note].filter(Boolean).join(" · ") +
   (d.Fields?.allergens ? " (*" + d.Fields.allergens + ")" : "");
+function questionLines(list) {
+  const questions = list.filter((r) => r.Kind === "source-question" && r.Data.Status !== "Resolved");
+  return [tr("Open source questions in scope") + ": " + questions.length, ...questions.map((r) => r.Data.Label + " · " + r.Data.Reference)];
+}
+// The incoming invoices unpaid at the end of the last day, whenever they were
+// recorded: the closing report names them, as nothing else in it does.
+function unpaidLines(rows, until) {
+  const bills = openBills(rows.filter((r) => !until || (r.Data.Date || "") <= until));
+  return [
+    tr("Incoming invoices to pay") + ": " + bills.length + (bills.length ? " · " + eur(bills.reduce((n, b) => n + b.open, 0)) : ""),
+    ...bills.map(({ bill, open }) =>
+      [bill.Data.Label, bill.Data.Fields?.due && tr("Due on") + " " + documentDate(bill.Data.Fields.due), eur(open)].filter(Boolean).join(" · ")),
+  ];
+}
 export function tablesFor(i, s, rows, subject, opts) {
   const row = rows.find((r) => r.ID === subject),
     v = row?.Data || {};
@@ -225,7 +239,6 @@ export function tablesFor(i, s, rows, subject, opts) {
     }];
     // A balance not observed yet is named in the document's language.
     const amount = (cents) => (cents == null ? tr("Pending") : eur(cents));
-    const questions = list.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
     const files = list.filter(r => ["attachment", "original"].includes(r.Kind));
     const complete = files.filter(r => r.Kind === "attachment" ? attachmentAvailable(r.Data) && !r.Data.uploadPending : r.Data.PDF && r.Data.DOCX);
     return {
@@ -242,8 +255,8 @@ export function tablesFor(i, s, rows, subject, opts) {
         ...(opts.closed && opts.closingNote ? [tr("Closing note") + ": " + opts.closingNote] : []),
         tr("Independent review: not recorded"),
         tr("Registered documents with complete files") + ": " + complete.length + " / " + files.length,
-        tr("Open source questions in scope") + ": " + questions.length,
-        ...questions.map(r => r.Data.Label + " · " + r.Data.Reference),
+        ...questionLines(list),
+        ...unpaidLines(rows, period?.Data.To),
         tr("Unresolved conflicts") + ": " + opts.conflicts,
         tr("Devices awaiting confirmation") + ": " + (opts.pending ?? tr("Unknown")),
       ],

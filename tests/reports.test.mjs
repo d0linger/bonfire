@@ -6,7 +6,7 @@ import schemas from "../web/variants.json" with { type: "json" };
 import { closure, exportContext, invoiceReference, zeroStart } from "../web/context.js";
 import { denominationNeeds, eur, summary } from "../web/domain.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
-import { closingChecklist, closingIssues, closingVerdict } from "../web/closing.js";
+import { closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "../web/closing.js";
 import { closingCountTotal, latePostings, staysInPeriod, untracedObservation } from "../web/domain.js";
 import { donationReport } from "../web/donors.js";
 import { sponsorshipStatus } from "../web/sponsorship.js";
@@ -521,6 +521,24 @@ test("the closing reconciliation calls only a recorded zero difference balanced"
   const blocked = closingVerdict([{ Area: "payments", Message: "Resolve outstanding receivables first." }], balanced);
   assert.match(blocked, /Closing is not possible yet: 1 blocking check</);
   assert.ok(blocked.includes("A balanced total does not replace the other checks."));
+});
+
+test("the closing names incoming invoices still unpaid without counting them as a check", () => {
+  const event = { Name: "Practice cashbook", General: true, Accounts: false, Starts: "2026-01-01", Ends: "2026-12-31" };
+  const bill = (ID, Amount, due) => row("bill", { Label: "Hose <" + ID + ">", Amount, Date: "2026-05-02", Fields: due ? { due } : {} }, ID);
+  const payment = (of, Amount) => row("expense", { Label: "Paid", Amount, Date: "2026-06-02", Fields: { bill: of } }, "paid-" + of);
+  const records = [bill("late", 48000, "2026-06-01"), payment("late", 30000), bill("plain", 12000), bill("settled", 5000, "2026-06-01"), payment("settled", 5000)];
+  const render = (entries, closed) => closingChecklist({ event, closed }, entries, "2026", "", true, true).split("<h3>Incoming invoices to pay</h3>")[1].split("<h3>")[0];
+  const open = render(records, false);
+  assert.match(open, /They do not stop the closing\./);
+  assert.match(open, /Hose &lt;late&gt;.* · Due 01\/06\/2026 · open €\s180,00/);
+  assert.match(open, /Hose &lt;plain&gt;.* · No due date · open €\s120,00/);
+  assert.ok(!open.includes("settled"));
+  // Closed, the hint for the closing is gone; the invoices stay named.
+  assert.ok(!render(records, true).includes("stop the closing") && render(records, true).includes("late"));
+  assert.equal(render([], false), "<p>None recorded in this workspace.</p>");
+  assert.match(unpaidBillsNote(records), /Incoming invoices to pay: 2 · €\s300,00</);
+  assert.equal(unpaidBillsNote(records.slice(3)), "");
 });
 
 test("the closing reconciliation withholds the book balance while two openings compete", () => {

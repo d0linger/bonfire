@@ -1,4 +1,4 @@
-import { backupState } from "./domain.js";
+import { backupNotices, backupState } from "./domain.js";
 import { appNamed, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { download } from "./files.js";
@@ -432,11 +432,11 @@ export function mountStatus(host, { api }) {
         : noted
           ? '<div class="ops-warning"><strong>A backup job ended with a note.</strong> <button type="button" class="secondary" data-admin-route="Backup">Open backups</button></div>'
           : "";
-      const pending = backup?.restorePending ? '<div class="ops-warning"><strong>A restore is still being completed.</strong></div>' : "";
+      const notices = backupNotices(backup).map((text) => '<div class="ops-warning"><strong>' + text + "</strong></div>").join("");
       root.innerHTML =
         intro +
+        notices +
         warning +
-        pending +
         '<div class="ops-pair">' +
         panel(
           "Application",

@@ -30,10 +30,10 @@ export function parsedLines(text) {
 function rowHTML(line, index) {
   return (
     "<tr>" +
-    '<td><input data-line="quantity" inputmode="decimal" aria-label="Quantity, line ' + (index + 1) + '" value="' + esc(line.quantity) + '"></td>' +
-    '<td><input data-line="description" maxlength="200" aria-label="Description, line ' + (index + 1) + '" value="' + esc(line.description) + '"></td>' +
-    '<td><input data-line="price" data-amount inputmode="decimal" aria-label="Unit price, line ' + (index + 1) + '" value="' + esc(line.price) + '"></td>' +
-    '<td class="num" data-line-sum></td>' +
+    '<td data-label="Quantity"><input data-line="quantity" inputmode="decimal" aria-label="Quantity, line ' + (index + 1) + '" value="' + esc(line.quantity) + '"></td>' +
+    '<td data-label="Description"><input data-line="description" maxlength="200" aria-label="Description, line ' + (index + 1) + '" value="' + esc(line.description) + '"></td>' +
+    '<td data-label="Unit price"><input data-line="price" data-amount inputmode="decimal" aria-label="Unit price, line ' + (index + 1) + '" value="' + esc(line.price) + '"></td>' +
+    '<td class="num" data-label="Amount" data-line-sum></td>' +
     '<td><button type="button" class="secondary" data-line-remove aria-label="Remove line ' + (index + 1) + '" title="Remove line ' + (index + 1) + '">×</button></td>' +
     "</tr>"
   );

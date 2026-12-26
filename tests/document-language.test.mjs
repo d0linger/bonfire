@@ -57,6 +57,20 @@ test("documents built in German read German and write dates as 13.06.2042", () =
   assert.ok(closing.intro.includes("13.06.2042"));
   assert.ok(closing.after.includes("Unabhängige Prüfung: nicht erfasst"));
   assert.ok(closing.after.includes("Vorläufige Aufstellung"));
+  // It names the incoming invoices unpaid at the end of the period's last day.
+  assert.ok(closing.after.includes("Offene Eingangsrechnungen: 0"));
+  const billed = [
+    ...records,
+    row("bill", { Date: day, Label: "Tent rent", Amount: 48000, Fields: { due: "2042-07-01" } }, "bill-1"),
+    row("bill", { Date: "2042-06-14", Label: "Later delivery", Amount: 100 }, "bill-2"),
+    row("expense", { Date: day, Label: "Part of the rent", Amount: 8000, Fields: { bill: "bill-1" } }, "out-2"),
+    row("expense", { Date: "2042-06-20", Label: "Rest of the rent", Amount: 40000, Fields: { bill: "bill-1" } }, "out-3"),
+    row("period", { Label: "First day", Date: day, To: day }, "first"),
+  ];
+  const unpaid = (period) => inLanguage("de", () => tablesFor(9, { event: "Practice event" }, billed, "", { ...opts, period }))
+    .after.map((line) => line.replace(/\s/g, " ")).filter((line) => /rechnung|rent|delivery/i.test(line));
+  assert.deepEqual(unpaid("first"), ["Offene Eingangsrechnungen: 1 · € 400,00", "Tent rent · Fällig am 01.07.2042 · € 400,00"]);
+  assert.deepEqual(unpaid(""), ["Offene Eingangsrechnungen: 1 · € 1,00", "Later delivery · € 1,00"]);
   const journal = inLanguage("de", () => tablesFor(10, { event: "Practice event" }, records, "", opts));
   assert.deepEqual(journal.blocks[0].headers, ["Nr.", "Datum", "Art", "Bezeichnung", "Zahlweg", "Betrag"]);
   const [first] = journal.blocks[0].rows;

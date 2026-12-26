@@ -18,6 +18,11 @@ const backupMagic = "BONFIRE2"
 const archiveLimit int64 = 16 << 30
 const frameSize = 256 << 10
 
+// frameFits says whether a frame can be this long: its seal alone takes 16 bytes.
+func frameFits(length uint32) bool {
+	return length >= 16 && length <= frameSize+16
+}
+
 // backupManifest describes the archived state. DataHash covers the tables each
 // schema version names, which is all that archives and releases before AllHash
 // know; AllHash covers every table. Both are written, so that releases of the
@@ -172,7 +177,7 @@ func unsealBackup(src io.Reader, dst io.Writer, key []byte) (backupManifest, err
 			return m, invalid
 		}
 		n := binary.BigEndian.Uint32(sz[:])
-		if n < 16 || n > frameSize+16 {
+		if !frameFits(n) {
 			return m, invalid
 		}
 		ct := make([]byte, n)

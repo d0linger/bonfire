@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -24,7 +26,8 @@ type interruptedQuery struct {
 }
 type interruptionKey struct{}
 
-func (interruptionKey) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+func (interruptionKey) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	ctx = storeTracer{}.TraceQueryStart(ctx, conn, q)
 	plan, _ := ctx.Value(interruptionKey{}).(*interruptedQuery)
 	if plan == nil || strings.EqualFold(q.SQL, "rollback") {
 		return ctx
@@ -170,6 +173,8 @@ func (f *transactionFixture) request(ctx context.Context, fn endpoint, path stri
 
 // Interrupt each individual DB operation, then retry the identical request.
 // A failed booking or access change must leave all persisted state intact.
+// One that changed something has noted it, as a failure after that must not
+// be answered with "nothing was changed".
 func (f *transactionFixture) atomic(fn endpoint, path string, body any) any {
 	f.t.Helper()
 	return f.atomicWithBody(fn, path, func() any { return body })
@@ -180,11 +185,14 @@ func (f *transactionFixture) atomicWithBody(fn endpoint, path string, body func(
 	before := f.snapshot()
 	for boundary := 1; boundary < 300; boundary++ {
 		plan := &interruptedQuery{at: boundary}
-		ctx := context.WithValue(f.t.Context(), interruptionKey{}, plan)
+		ctx := watchStores(context.WithValue(f.t.Context(), interruptionKey{}, plan))
 		result, err := f.request(ctx, fn, path, body())
 		if !plan.interrupted {
 			if err != nil {
 				f.t.Fatalf("%s failed after %d verified rollback boundaries: %v", path, boundary-1, err)
+			}
+			if sent := ctx.Value(storeKey{}).(*atomic.Bool); !sent.Load() && !maps.Equal(before, f.snapshot()) {
+				f.t.Fatalf("%s changed something without noting it", path)
 			}
 			return result
 		}
