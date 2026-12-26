@@ -1,6 +1,6 @@
 import { closure } from "./context.js";
 import { attachmentAvailable } from "./evidence.js";
-import { eur, types } from "./domain.js";
+import { eur, openBills, types } from "./domain.js";
 import { dat, esc, icon, keepsBooks, named, openingState, route, own } from "./workplace.js";
 
 const amount = (cents, missing = "Pending") =>
@@ -41,6 +41,24 @@ export function closingVerdict(issues, balance) {
     "</strong><p>" + esc(balances) + (issues.length ? " <span>A balanced total does not replace the other checks.</span>" : "") + "</p></div>";
 }
 
+// Incoming invoices still unpaid do not stop a closing, but afterwards the
+// workspace that holds them takes no payment any more: the checklist names
+// them, and each dialog that closes says how many there are.
+const unpaidTotal = (bills) => bills.length + " · " + eur(bills.reduce((n, b) => n + b.open, 0));
+const unpaidLater = "They do not stop the closing. Afterwards, record a payment as a new expense in the cashbook that is open then.";
+export function unpaidBillsNote(entries) {
+  const bills = openBills(entries);
+  return bills.length
+    ? '<p class="unpaid-bills"><strong>' + esc("Incoming invoices to pay: " + unpaidTotal(bills)) + "</strong><br>" + unpaidLater + "</p>"
+    : "";
+}
+function unpaidBillsList(entries, closed) {
+  const bills = openBills(entries);
+  if (!bills.length) return "<p>None recorded in this workspace.</p>";
+  return (closed ? "" : "<p>" + unpaidLater + "</p>") + "<ul>" + bills.map(({ bill, open }) =>
+    "<li>" + own(bill.Data.Label) + " · " + esc((bill.Data.Fields?.due ? "Due " + dat(bill.Data.Fields.due) : "No due date") + " · open " + eur(open)) + "</li>").join("") + "</ul>";
+}
+
 export function closingChecklist(s, entries, year, selected, writable, admin) {
   const e = s.event;
   const report = closure(entries, e.Accounts, s.closed, entries, undefined, !e.General)["report.closing"];
@@ -67,6 +85,7 @@ export function closingChecklist(s, entries, year, selected, writable, admin) {
     '</p><h3>Open source questions</h3>' + (questions.length ? '<ul>' + questions.map(r => '<li>' + own(r.Data.Label) + ' · ' +
       own(r.Data.Reference) + (writable ? ' <button type="button" class="secondary" data-edit="' + esc(r.ID) + '">Review question</button>' : '') + '</li>').join("") + '</ul>' : '<p>None recorded in this workspace.</p>') +
     (writable ? '<button type="button" class="secondary" data-act="sourceQuestion">Record source question</button>' : '') +
+    '<h3>Incoming invoices to pay</h3>' + unpaidBillsList(entries, s.closed) +
     '<h3>Independent review</h3><p>No independent approval recorded.</p>' +
     (admin ? '<h3>Review package</h3><p>' + scope + '</p><label>Export period<select name="reportPeriod"><option value="">Entire workspace</option>' +
       periods.map(r => '<option translate="no" value="' + esc(r.ID) + '"' + (selected === r.ID ? ' selected' : '') + '>' + esc(r.Data.Label) + ' · ' + dat(r.Data.Date) + ' – ' + dat(r.Data.To) + '</option>').join("") +

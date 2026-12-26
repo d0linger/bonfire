@@ -99,8 +99,16 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
    docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label' FROM directory WHERE data->>'Label' ILIKE '%Nachname%'"
    ```
 
-4. Im Löschverzeichnis des Vereins außerhalb von BONFIRE die Kennung mit Datum und Uhrzeit als „ausstehend“ eintragen, bevor die Löschung läuft.
-5. Löschen. Nennt eine Buchung der letzten 7 Kalenderjahre den Kontakt, bricht die Löschung ab und ändert nichts:
+   Zusammengeführte Kontakte löscht BONFIRE gemeinsam, gleich welche ihrer Kennungen angegeben ist: Auch eine Dublette liegt archiviert mit eigenem Namen, eigener Adresse und eigenem Geburtsdatum vor. Alle Kennungen, die Schritt 5 löscht, nennt:
+
+   ```sh
+   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label' FROM directory WHERE id IN (SELECT contact_with_duplicates('<id>'))"
+   ```
+
+   Eine wiederhergestellte Dublette ist wieder ein eigener Kontakt und gehört nicht dazu.
+
+4. Im Löschverzeichnis des Vereins außerhalb von BONFIRE die Löschung mit allen diesen Kennungen, Datum und Uhrzeit als „ausstehend“ eintragen, bevor sie läuft.
+5. Löschen, mit der Kennung aus Schritt 3. Nennt eine Buchung der letzten 7 Kalenderjahre einen dieser Kontakte, bricht die Löschung ab, nennt die Kennung und ändert nichts:
 
    ```sh
    docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact('<id>')"
@@ -112,11 +120,30 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 
 Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
-**Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung mit dem Akteur „Operator“, ohne Namen.
+**Ergebnis.** Jeder dieser Kontakte heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung jeder Kennung mit dem Akteur `service/operator`, ohne Namen.
 
-**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb nach einer Wiederherstellung die Anwendung angehalten lassen und zuerst jede Löschung aus dem Löschverzeichnis wiederholen, die nicht sicher vor der Erstellung der Sicherung abgeschlossen war: jeden „erledigten“ Eintrag, dessen Abschluss am selben Tag wie die Sicherung oder später liegt, und jeden „ausstehenden“ Eintrag. Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun. Erst danach die Anwendung starten.
+**Vor Schema 67 gelöschte Kontakte.** Bis Dezember 2026 löschte dieser Weg nur die genannte Kennung; ihre Dubletten blieben mit allen Angaben im Archiv. Nur wenn damals ein Kontakt gelöscht wurde, einmal gleich nach der Aktualisierung nachsehen:
 
-Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Jahre den Kontakt nennt:
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT d.id, d.data->>'Label', d.data->'Fields'->>'lifecycleReason' FROM directory d LEFT JOIN directory k ON k.id=d.data->'Fields'->>'mergedInto' WHERE d.data->'Fields'->>'lifecycleReason' LIKE 'Zusammengeführt mit %' AND (k.id IS NULL OR k.data->'Fields'->>'lifecycleReason'='Nach Ablauf der Aufbewahrung gelöscht')"
+```
 
-- Ist der Eintrag „ausstehend“, lief die ursprüngliche Löschung nie durch. Den Eintrag als „abgebrochen“ markieren; der Kontakt bleibt, solange die Buchung ihn nennt.
-- Ist der Eintrag „erledigt“, wurde die Buchung erst nach der Sicherung umgebucht oder entfernt, und die Wiederherstellung hat das rückgängig gemacht. Die Anwendung noch im Wartungsfenster starten: Die Wiederherstellung hat alle Sitzungen beendet, und bis zu dessen Ende meldet sich nur der Admin an. Er archiviert den Kontakt sofort, erfasst die Umbuchung oder Entfernung erneut, hält die Anwendung wieder an und wiederholt die Löschung. Erst danach endet das Wartungsfenster. Bei einer Wiederherstellung auf demselben Host nennt zusätzlich die abgelöste Datenbank `bf_rollback_…` diese Löschungen in ihrem Prüfprotokoll (Aktion „Kontakt nach Ablauf der Aufbewahrung gelöscht“, Betreff ist die Kennung). Auf einem neu aufgebauten Host gibt es sie nicht; dort gilt allein das Löschverzeichnis.
+Der Grund nennt den Kontakt, in den die Dublette zusammengeführt wurde. Ist dieser gelöscht, auch die Dublette auf dem beschriebenen Weg löschen, von Schritt 1 an und mit ihrer eigenen Kennung. War die damals gelöschte Kennung selbst die einer Dublette, blieb der Kontakt, in den sie zusammengeführt wurde. Die Abfrage nennt ihn nicht: ihn nach Namen suchen und ebenso löschen.
+
+**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Beiseitegelegte Archive in `verschlossen` und Rückfalldatenbanken `bf_rollback_…` entfernt nur der Betreiber.
+
+**Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung anhalten oder angehalten lassen und zuerst jeden „erledigten“ Eintrag des Löschverzeichnisses wiederholen, dessen Abschluss am selben Tag wie die Sicherung oder später liegt.
+
+Bei einem „ausstehenden“ Eintrag steht nicht fest, ob die Löschung gelang oder an einer Buchung scheiterte, die in der Sicherung vielleicht fehlt. Ihn deshalb nur dann ebenso wiederholen, wenn nach den Unterlagen seit der Sicherung keine Buchung, Zusage oder Spenderzuordnung einen seiner Kontakte nannte, auch keine später umgebuchte oder entfernte. Die Namen zeigt die zweite Abfrage aus Schritt 3, für jede Kennung einzeln. Sonst und im Zweifel den Eintrag stehen lassen und erst wiederholen, wenn die fehlenden Buchungen nachgetragen sind, mit demselben Befehl und wieder bei angehaltener Anwendung: Dann entscheidet BONFIRE, ob eine davon die Löschung verhindert.
+
+Alle Kennungen eines Eintrags in einem Befehl löschen, durch Kommas getrennt. Wie beim ersten Mal gelingt das für alle oder, wenn eine Buchung der letzten 7 Kalenderjahre einen der Kontakte nennt, für keinen. Gelingt es, den Eintrag mit dem neuen Datum samt Uhrzeit als „erledigt“ markieren, denn eine Sicherung aus der Zeit davor enthält den Kontakt wieder. Das Schema einer älteren Sicherung hat die Wiederherstellung schon auf den Stand des Programms gebracht:
+
+```sh
+docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact(id, only_this => true) FROM unnest('{<id>,<id>}'::text[]) AS id"
+```
+
+Eine Dublette, die nicht im Löschverzeichnis steht, war bei der Löschung schon wieder ein eigener Kontakt. In der älteren Sicherung hängt sie noch am gelöschten; ohne den Zusatz würde sie mitgelöscht. So bleibt sie archiviert und lässt sich nach dem Start in BONFIRE wiederherstellen.
+
+Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den genannten Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun: den Befehl ohne sie wiederholen. Erst nach diesen Einträgen die Anwendung starten und fehlende Buchungen nachtragen.
+
+Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Kalenderjahre einen der Kontakte nennt, einen „ausstehenden“ Eintrag als „abgebrochen“ markieren; alle seine Kontakte bleiben, solange die Buchung einen davon nennt. Das gilt auch für einen „erledigten“, wenn die Buchung erst nach der Wiederherstellung entstand. Sonst bei ihm vor dem Start der Anwendung klären, ob der Eintrag stimmt und die Sicherung zu dieser Installation gehört: Die Löschung wäre schon beim ersten Mal daran gescheitert, denn BONFIRE behält jede Fassung einer Buchung, und auch eine entfernte oder umgebuchte zählt.

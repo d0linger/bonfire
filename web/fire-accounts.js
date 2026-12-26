@@ -323,14 +323,14 @@ function documentedTable(items, ledgers, closed) {
 export function allBalancesForm(items) {
   const value = (n) => (n == null ? "" : amountInput(n));
   return (
-    '<form id="fire-counts"><div class="list"><table><thead><tr><th>Account</th><th>Opening balance in EUR</th><th>Observed balance in EUR</th></tr></thead><tbody>' +
+    '<form id="fire-counts"><div class="list card-list"><table><thead><tr><th>Account</th><th>Opening balance in EUR</th><th>Observed balance in EUR</th></tr></thead><tbody>' +
     items
       .filter((b) => b.Documented)
       .map(
         (b) =>
           '<tr data-account="' + esc(b.ID) + '" data-revision="' + esc(b.Revision) + '"><th scope="row">' + own(b.Name) + "</th>" +
-          '<td><input name="opening:' + esc(b.ID) + '" data-amount inputmode="decimal" aria-label="' + esc("Opening balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Opening) + '"></td>' +
-          '<td><input name="actual:' + esc(b.ID) + '" data-amount inputmode="decimal" aria-label="' + esc("Observed balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Actual) + '"></td></tr>',
+          '<td data-label="Opening balance in EUR"><input name="opening:' + esc(b.ID) + '" data-amount inputmode="decimal" aria-label="' + esc("Opening balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Opening) + '"></td>' +
+          '<td data-label="Observed balance in EUR"><input name="actual:' + esc(b.ID) + '" data-amount inputmode="decimal" aria-label="' + esc("Observed balance in EUR · " + verbatim(b.Name)) + '" value="' + value(b.Actual) + '"></td></tr>',
       )
       .join("") +
     '</tbody></table></div><div class="actions"><button>Save balances</button><button type="button" class="secondary" data-act="yearBalances">Back to account reconciliation</button></div></form>'

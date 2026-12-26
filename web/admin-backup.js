@@ -1,6 +1,7 @@
-import { clockTime } from "./domain.js";
+import { backupNotices, clockTime } from "./domain.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
+import { answerOf, reach, refusal } from "./reach.js";
 
 const stamp = (time) => (time ? clockTime(time) : "No runs yet");
 const size = (bytes) =>
@@ -30,6 +31,7 @@ const button = (act, label, primary = false) =>
   label +
   "</button>";
 const note = (t) => '<p class="muted">' + esc(t) + "</p>";
+const notices = (state) => backupNotices(state).map((text) => '<div class="ops-warning"><strong>' + text + "</strong></div>").join("");
 function badge(text, warn = false) {
   return (
     '<span class="bk-badge' +
@@ -258,7 +260,7 @@ export async function mountBackup(host, { api }) {
       '<div class="page-head"><div><h1>Backup</h1><p>Back up and restore the entire installation.</p></div><div class="bk-actions">' +
       button("restore", "Restore") +
       button("new", "Back up now", true) +
-      '</div></div><div class="tabs">' +
+      "</div></div>" + notices(state) + '<div class="tabs">' +
       tabButton("files", "Backups") +
       tabButton("schedule", "Schedules and destinations") +
       tabButton("jobs", "Restore tests and history") +
@@ -456,12 +458,12 @@ export async function mountBackup(host, { api }) {
           break;
         }
         case "upload": {
-          const res = await fetch("/api/admin/backup/upload", {
+          const res = await reach("/api/admin/backup/upload", {
             method: "POST",
             body: v.archive,
-          });
-          if (!res.ok) throw Error(await res.text());
-          const out = await res.json();
+          }, true);
+          if (!res.ok) throw Error(await refusal(res, true));
+          const out = await answerOf(res, true);
           uploaded = { target: "upload", name: out.name };
           if (dialog !== owner || !owner?.open || !host.isConnected) break;
           selected = uploaded;

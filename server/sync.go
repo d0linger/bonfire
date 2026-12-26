@@ -409,18 +409,20 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		if !d.Donor && o.Data.Fields["birth"] != "" && (exists || o.Base != 0 || !keepsBooks(d.Role) || !d.Online || !batchDonor(ctx, o.Target)) {
 			return "", problem{403, "Access to reporting data is required."}
 		}
-		// Which contact one was merged into is the merge's alone (contact_merge.go).
+		// Which contact one was merged into is the merge's alone
+		// (contact_merge.go), and a save ends it: whoever is saved here is in
+		// use or restored just now (lifecycle), and so a duplicate no more.
 		delete(o.Data.Fields, "vbpk")
 		delete(o.Data.Fields, "mergedInto")
-		var birth, vbpk, merged *string
+		var birth, vbpk *string
 		var sameName, sameBirth bool
-		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',data->'Fields'->>'mergedInto',
+		err = tx.QueryRow(ctx, `SELECT data->'Fields'->>'birth',data->'Fields'->>'vbpk',
 			`+namesMatch("data->'Fields'->>'given'", "$2")+` AND `+namesMatch("data->'Fields'->>'family'", "$3")+`,coalesce(data->'Fields'->>'birth','')=$4
-			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &merged, &sameName, &sameBirth)
+			FROM directory WHERE id=$1`, o.Target, o.Data.Fields["given"], o.Data.Fields["family"], o.Data.Fields["birth"]).Scan(&birth, &vbpk, &sameName, &sameBirth)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return "", err
 		}
-		kept := map[string]*string{"vbpk": vbpk, "mergedInto": merged}
+		kept := map[string]*string{"vbpk": vbpk}
 		if !d.Donor && exists {
 			kept["birth"] = birth
 		}
