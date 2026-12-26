@@ -30,12 +30,17 @@ export function fitDocument(files, full = false) {
   let known = joined.find((x) => x.full === full && same(x.files, files));
   if (!known) {
     known = { files, full, result: join(files, full) };
-    joined = [known, ...joined.filter((x) => same(x.files, files))];
+    const entry = known;
+    joined = [entry, ...joined.filter((x) => same(x.files, files))];
+    // One that failed, as without a connection, is tried again the next time.
+    entry.result.catch(() => (joined = joined.filter((x) => x !== entry)));
   }
   return known.result;
 }
 async function join(files, full) {
-  const { joinedPDF } = await import("./export.js");
+  const { joinedPDF } = await import("./export.js").catch(() => {
+    throw Error("The server cannot be reached. Check the connection and try again.");
+  });
   // In their usual size; where that is too much together, each in its share of
   // the limit, less what the PDF itself takes.
   for (const limit of [attachmentLimit, Math.floor(attachmentLimit / files.length) - 2000]) {

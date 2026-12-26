@@ -76,6 +76,18 @@ try {
     };
     const shape = (p) => Math.round((p.getWidth() / p.getHeight()) * 100) / 100;
 
+    // Without the connection the pages cannot be joined; saving tries again.
+    await page.route("**/export.js*", (r) => r.abort());
+    await open();
+    await input.setInputFiles([pages[0], pages[1]]);
+    await says.getByText("The server cannot be reached. Check the connection and try again.").waitFor();
+    await page.unroute("**/export.js*");
+    await form.locator("[name=fullPhoto]").check();
+    await form.locator("[name=fullPhoto]").uncheck();
+    await says.getByText(/^2 pages will be saved/).waitFor();
+    await page.locator("#entry-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.locator("#entry-dialog").waitFor({ state: "hidden" });
+
     // The first page, as from the camera, then one more, then two at once.
     await open();
     assert.equal(await add.isVisible(), false);
