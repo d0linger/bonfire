@@ -9,9 +9,11 @@
 -- contact kept ends with the restore from now on (server/sync.go); here it
 -- ends for those restored after their last merge, archived again or not. Both
 -- write the audit log while they hold the contact, so its numbers say which
--- came later; the times are only those at which their transactions began.
+-- came later; the times are only those at which their transactions began. A
+-- merge still under way in the former version ends first, and then counts.
 DO $$
 BEGIN
+    LOCK TABLE directory IN EXCLUSIVE MODE;
     PERFORM set_config('bonfire.actor','service/operator',true);
     UPDATE directory d SET revision=revision+1,data=data #- '{Fields,mergedInto}'
     WHERE d.data->'Fields' ? 'mergedInto' AND EXISTS(SELECT FROM operations o
