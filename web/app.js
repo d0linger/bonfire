@@ -550,9 +550,9 @@ async function api(path, body, token = auth, signal = startStop?.signal) {
     paintRelease();
   }
   if (!response.ok) {
+    const raw = await refusal(response, saving);
     // One refused late belongs to a sign-in already over; the next one goes on.
     if (response.status === 401 && turn !== endedSignIns) throw signInEnded();
-    const raw = await refusal(response, saving);
     let answer = null;
     if ((response.headers.get("Content-Type") || "").startsWith("application/json"))
       try {

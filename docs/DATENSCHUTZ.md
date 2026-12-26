@@ -96,12 +96,10 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 3. Die Kennung des Kontakts suchen:
 
    ```sh
-   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label', data->'Fields'->>'mergedInto' FROM directory WHERE data->>'Label' ILIKE '%Nachname%'"
+   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label' FROM directory WHERE data->>'Label' ILIKE '%Nachname%'"
    ```
 
-   Steht in der letzten Spalte eine Kennung, ist die Zeile eine Dublette dieses Kontakts: mit dessen Kennung weitermachen.
-
-   Wurden Dubletten in diesen Kontakt zusammengeführt, löscht BONFIRE sie mit: Sie liegen archiviert mit eigenem Namen, eigener Adresse und eigenem Geburtsdatum vor. Alle Kennungen, die Schritt 5 löscht, nennt:
+   Zusammengeführte Kontakte löscht BONFIRE gemeinsam, gleich welche ihrer Kennungen angegeben ist: Auch eine Dublette liegt archiviert mit eigenem Namen, eigener Adresse und eigenem Geburtsdatum vor. Alle Kennungen, die Schritt 5 löscht, nennt:
 
    ```sh
    docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label' FROM directory WHERE id IN (SELECT contact_with_duplicates('<id>'))"
@@ -110,7 +108,7 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
    Eine wiederhergestellte Dublette ist wieder ein eigener Kontakt und gehört nicht dazu.
 
 4. Im Löschverzeichnis des Vereins außerhalb von BONFIRE die Löschung mit allen diesen Kennungen, Datum und Uhrzeit als „ausstehend“ eintragen, bevor sie läuft.
-5. Löschen, mit der Kennung des Kontakts aus Schritt 3. Nennt eine Buchung der letzten 7 Kalenderjahre ihn oder eine seiner Dubletten, bricht die Löschung ab, nennt die Kennung und ändert nichts:
+5. Löschen, mit der Kennung aus Schritt 3. Nennt eine Buchung der letzten 7 Kalenderjahre einen dieser Kontakte, bricht die Löschung ab, nennt die Kennung und ändert nichts:
 
    ```sh
    docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact('<id>')"
@@ -122,7 +120,7 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 
 Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
-**Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert, ebenso jede mitgelöschte Dublette. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung jeder Kennung mit dem Akteur `service/operator`, ohne Namen.
+**Ergebnis.** Jeder dieser Kontakte heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung jeder Kennung mit dem Akteur `service/operator`, ohne Namen.
 
 **Vor Schema 67 gelöschte Kontakte.** Bis Dezember 2026 löschte dieser Weg nur die genannte Kennung; ihre Dubletten blieben mit allen Angaben im Archiv. Nur wenn damals ein Kontakt gelöscht wurde, einmal gleich nach der Aktualisierung nachsehen:
 

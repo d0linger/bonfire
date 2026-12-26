@@ -2,7 +2,7 @@
 --
 -- Merging two contacts archives the duplicate with its own name, address and
 -- birth date. erase_contact changed only the contact it was given, so those
--- details stayed. It now takes every duplicate of the contact as well, and
+-- details stayed. It now takes every contact merged with it as well, and
 -- checks the retention period of each before it changes any.
 
 -- A duplicate restored since is a contact of its own again. Its link to the
@@ -23,14 +23,16 @@ BEGIN
 END
 $$;
 
--- A contact and the duplicates merged into it, directly or through another.
--- The operator lists them with this before an erasure.
+-- A contact and all merged with it, directly or through another: one person,
+-- whichever of the contacts is given, the one kept or a duplicate. The operator
+-- lists them with this before an erasure.
 CREATE FUNCTION contact_with_duplicates(contact text) RETURNS SETOF text
 LANGUAGE sql STABLE SET search_path=pg_catalog,public,pg_temp AS $$
-    WITH RECURSIVE same(id) AS (
-        SELECT d.id FROM directory d WHERE d.id=contact
+    WITH RECURSIVE same(id,kept) AS (
+        SELECT d.id,d.data->'Fields'->>'mergedInto' FROM directory d WHERE d.id=contact
         UNION
-        SELECT d.id FROM same JOIN directory d ON d.data->'Fields'->>'mergedInto'=same.id)
+        SELECT d.id,d.data->'Fields'->>'mergedInto' FROM same
+            JOIN directory d ON d.id=same.kept OR d.data->'Fields'->>'mergedInto'=same.id)
     SELECT id FROM same
 $$;
 REVOKE ALL ON FUNCTION contact_with_duplicates(text) FROM PUBLIC;

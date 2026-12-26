@@ -114,8 +114,8 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	}
 }
 
-// A person entered three times and merged is one contact: erasing the one kept
-// erases the archived duplicates with it, and a booking still within its
+// A person entered three times and merged is one contact: erasing any of the
+// three, the one kept or a duplicate, erases all, and a booking still within its
 // retention period under any of the names keeps them all. A duplicate restored
 // from its merge is a contact of its own again, whatever it is archived for later.
 func TestEraseContactTakesItsDuplicates(t *testing.T) {
@@ -227,14 +227,16 @@ func TestEraseContactTakesItsDuplicates(t *testing.T) {
 		t.Fatalf("after the migration's step, linked: %s", got)
 	}
 	listed := "SELECT string_agg(data->'Fields'->>'given',',' ORDER BY data->'Fields'->>'given') FROM directory WHERE id IN (SELECT contact_with_duplicates($1))"
-	if got := f.value(listed, contacts["Anna"]); got != "Again,Ann,Anna,Annamaria" {
-		t.Fatalf("the operator is told of %s", got)
+	for _, name := range []string{"Anna", "Annamaria", "Ann", "Again"} {
+		if got := f.value(listed, contacts[name]); got != "Again,Ann,Anna,Annamaria" {
+			t.Fatalf("for %s the operator is told of %s", name, got)
+		}
 	}
 	if f.value("SELECT (has_function_privilege('bonfire_runtime','public.erase_contact(text,boolean)','EXECUTE') OR has_function_privilege('bonfire_runtime','public.contact_with_duplicates(text)','EXECUTE'))::text") != "false" {
 		t.Fatal("the application can call what the operator erases with")
 	}
 	others := []string{holders("Restored"), holders("Rearchived")}
-	if got := f.value("SELECT erase_contact($1)::text", contacts["Anna"]); got != "9" {
+	if got := f.value("SELECT erase_contact($1)::text", contacts["Ann"]); got != "9" {
 		t.Fatalf("erasure changed %s rows, want four current rows, a revision of each and one more of the contact merged twice", got)
 	}
 	for _, held := range []string{"Ann", births["Anna"], births["Annamaria"], births["Ann"], births["Again"]} {
