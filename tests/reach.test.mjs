@@ -105,8 +105,9 @@ test("an answer comes through as it is", async () => {
 });
 
 test("a web page is no refusal of BONFIRE, any other text is", async () => {
-  const page = () => new Response("<html><h1>502 Bad Gateway</h1></html>", { status: 502, headers: { "Content-Type": "text/html; charset=utf-8" } });
+  const page = (type = "text/html; charset=utf-8") => new Response("<html><h1>502 Bad Gateway</h1></html>", { status: 502, headers: { "Content-Type": type } });
   assert.equal(await refusal(page()), reading);
+  assert.equal(await refusal(page("Text/HTML")), reading);
   assert.equal(await refusal(page(), true), saving);
   assert.equal(await refusal(new Response("Closed.", { status: 409, headers: { "Content-Type": "text/plain" } }), true), "Closed.");
   // One without words, or cut off on its way, still tells something.

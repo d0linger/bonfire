@@ -69,7 +69,7 @@ export const noAnswer = (error) => !!error.cause || [502, 503, 504].includes(err
 // The words of a refusal. A web page is not an answer of BONFIRE: a proxy
 // shows one while the server restarts. Nor is one without words, or cut off.
 export async function refusal(response, saving = false) {
-  if ((response.headers.get("Content-Type") || "").startsWith("text/html")) return unanswered(saving);
+  if ((response.headers.get("Content-Type") || "").toLowerCase().startsWith("text/html")) return unanswered(saving);
   return (await response.text().catch(() => "")) || unanswered(saving);
 }
 
