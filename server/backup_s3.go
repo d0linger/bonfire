@@ -131,7 +131,7 @@ func (b *backupWorker) openArchive(ctx context.Context, target, name string) (io
 			return nil, err
 		}
 		if meta.Size > archiveLimit+(64<<20) {
-			return nil, errors.New("The backup exceeds the size limit.")
+			return nil, errBackupTooLarge
 		}
 		return b.s3.GetObject(ctx, b.bucket, key, minio.GetObjectOptions{})
 	}

@@ -94,7 +94,7 @@ Place `archive.dump.enc`, `archive.key`, `operator-public.pem`, `authorization.j
 ./ops/rehearse-recovery.ps1 -InputDirectory <private-directory> -BackupImage <verified-backup-worker-image>
 ```
 
-The script creates a unique private Docker project, with no published database port and an internal network. It creates a separate PostgreSQL server and reports the verified archive fingerprint and recovered counts. It restores data with BONFIRE's runtime grants and leaves source-specific access grants for the operator to verify separately. Review the result before an independently authorized production switch. Production promotion is an operator maintenance action. Reconcile the financial totals and credential availability, record the recovery reference, and preserve a verified pre-switch backup. The command is for BONFIRE2 archives with installation identity. Rehearse older authorized backups separately with the matching tooling and an independently provisioned PostgreSQL server.
+Run the script from the checkout of the release the image belongs to; earlier images need the working storage that their own `compose.recovery.yaml` mounts. The script creates a unique private Docker project, with no published database port and an internal network. It creates a separate PostgreSQL server and reports the verified archive fingerprint and recovered counts. It restores data with BONFIRE's runtime grants and leaves source-specific access grants for the operator to verify separately. Review the result before an independently authorized production switch. Production promotion is an operator maintenance action. Reconcile the financial totals and credential availability, record the recovery reference, and preserve a verified pre-switch backup. The command is for BONFIRE2 archives with installation identity. Rehearse older authorized backups separately with the matching tooling and an independently provisioned PostgreSQL server.
 
 ## Capture audit checkpoints
 
@@ -108,7 +108,7 @@ The output contains the base64-encoded checkpoint and Ed25519 signature. The ope
 
 ## Capacity, data and retention
 
-Test the largest legitimate archive against the scratch mount before enabling scheduled jobs. Use a quota-backed encrypted scratch volume for larger databases. Retain rollback databases according to the approved records policy and remove only reviewed copies after an independent backup and restore check. Protect the TOTP key separately and retain it for any encrypted database backup that still depends on it.
+Backups are encrypted while `pg_dump` writes them, and restores are decrypted while `pg_restore` reads them, so neither needs working storage for a plaintext dump. Plan the archive volume for the archives kept, one more, as the next one is written before expired ones are removed, and the 80 MiB a backup leaves free. Plan the PostgreSQL volume for a second copy of the database during a restore or a restore test. A backup looks at the free space of the archive volume while it grows and stops below those 80 MiB. That does not replace a quota: anything else that writes to the same disk can still fill it. Retain rollback databases according to the approved records policy and remove only reviewed copies after an independent backup and restore check. Protect the TOTP key separately and retain it for any encrypted database backup that still depends on it.
 
 Configure proxy TLS, HSTS, S3 access, alert routing, and legal retention and access procedures in the actual installation. Document and verify them before a production release.
 

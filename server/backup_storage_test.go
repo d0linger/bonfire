@@ -39,7 +39,6 @@ func TestOperatorModePreservesDisabledProbeSchedule(t *testing.T) {
 
 func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	b := backupWorker{storageDir: t.TempDir()}
-	t.Setenv("BONFIRE_BACKUP_SCRATCH", t.TempDir())
 	first := "bonfire-20260101T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dump.enc"
 	second := "bonfire-20260102T000000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.dump.enc"
 	subdir := "bonfire-20260103T000000Z-cccccccccccccccccccccccccccccccc.dump.enc"
@@ -108,41 +107,6 @@ func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	jobs, err := filepath.Glob(filepath.Join(b.storageDir, ".job-*"))
 	if err != nil || len(jobs) != 0 {
 		t.Fatalf("temporary candidate leaked: %v, %v", jobs, err)
-	}
-}
-
-func TestBackupScratchSeparatesPlaintextFromRetainedFiles(t *testing.T) {
-	b := backupWorker{storageDir: t.TempDir()}
-	scratch := t.TempDir()
-	t.Setenv("BONFIRE_BACKUP_SCRATCH", scratch)
-	dir, err := b.newBackupScratch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := filepath.EvalSymlinks(scratch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.Dir(dir) != resolved {
-		t.Fatalf("unexpected scratch location: %s", dir)
-	}
-	// Model an interrupted worker: leave the plaintext present while a
-	// separate reader enumerates the retained archive volume.
-	if err := os.WriteFile(filepath.Join(dir, "db.dump"), []byte("synthetic dump"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if retained, err := os.ReadDir(b.storageDir); err != nil || len(retained) != 0 {
-		t.Fatalf("retained storage contains scratch: %v, %v", retained, err)
-	}
-	child := filepath.Join(b.storageDir, "plaintext")
-	if err := os.Mkdir(child, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, invalid := range []string{b.storageDir, child, filepath.Join(scratch, "missing")} {
-		t.Setenv("BONFIRE_BACKUP_SCRATCH", invalid)
-		if _, err := b.newBackupScratch(); err == nil {
-			t.Fatalf("invalid scratch %q fell back to persistent storage", invalid)
-		}
 	}
 }
 

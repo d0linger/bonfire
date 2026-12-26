@@ -95,7 +95,8 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", y.ID)
 	granted := call(a.events, "/api/events", event{Name: "Granted fair", Year: y.ID, Starts: day, Ends: day}).(event).ID
 	other := call(a.events, "/api/events", event{Name: "Other fair", Year: y.ID, Starts: day, Ends: day}).(event).ID
-	mark := "Lanternsearch" + uuid()[:6]
+	// Letters only: a digit of its own in a name is a number the search finds.
+	mark := "Lanternsearch" + strings.Map(func(r rune) rune { return 'g' + r%16 }, uuid()[:6])
 	post := func(workspace string, ops ...op) {
 		t.Helper()
 		call(a.syncEvent, "/api/online?event="+workspace, request{Ops: ops})

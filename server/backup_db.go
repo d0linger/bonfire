@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -127,15 +128,16 @@ func stateManifest(ctx context.Context, tx pgx.Tx, schema int) (backupManifest, 
 	return m, nil
 }
 
-func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...string) error {
+// pgTool prepares pg_dump or pg_restore for a database of this worker's server.
+func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...string) (*exec.Cmd, error) {
 	var cmd *exec.Cmd
 	switch name {
 	case "pg_dump":
 		cmd = exec.CommandContext(ctx, "pg_dump", args...) // #nosec G204 -- internal pg_dump options only, credentials are supplied via the environment.
 	case "pg_restore":
-		cmd = exec.CommandContext(ctx, "pg_restore", args...) // #nosec G204 -- internal options and a private staging file, no shell.
+		cmd = exec.CommandContext(ctx, "pg_restore", args...) // #nosec G204 -- internal options only, the dump comes on its input, no shell.
 	default:
-		return errors.New("unsupported PostgreSQL client")
+		return nil, errors.New("unsupported PostgreSQL client")
 	}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PGHOST=" + b.db.Host, "PGPORT=" + fmt.Sprint(b.db.Port), "PGUSER=" + b.db.User, "PGPASSWORD=" + b.db.Password, "PGDATABASE=" + dbname, "PGCLIENTENCODING=UTF8"}
 	// Decided once at worker start (runBackupWorker); computed here only
@@ -144,14 +146,62 @@ func (b *backupWorker) pgTool(ctx context.Context, name, dbname string, args ...
 	if tlsEnv == nil {
 		var err error
 		if tlsEnv, err = backupToolEnv(b.db, os.Getenv("DATABASE_URL"), clientCertDir(), os.Getenv, environmentNames()); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	cmd.Env = append(cmd.Env, tlsEnv...)
-	if err := cmd.Run(); err != nil {
-		return errors.New(name + " failed")
+	return cmd, nil
+}
+
+// sealDump lets pg_dump write straight into a new archive, so the dump lies
+// nowhere unencrypted and only the disk bounds its size. The archive gets its
+// end once pg_dump has succeeded; without it, it opens for no restore.
+func (b *backupWorker) sealDump(ctx context.Context, db, snapshot, path string, m backupManifest) (string, error) {
+	tool, err := b.pgTool(ctx, "pg_dump", db, "--format=custom", "--snapshot="+snapshot)
+	if err != nil {
+		return "", err
 	}
-	return nil
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- server-generated UUID filename inside MkdirTemp.
+	if err != nil {
+		return "", err
+	}
+	fingerprint := sha256.New()
+	file := &spaceWriter{dst: out, capacity: func() map[string]uint64 { return diskCapacity(filepath.Dir(path)) }}
+	archive, err := sealBackup(io.MultiWriter(file, fingerprint), b.archiveKey(), m)
+	if err == nil {
+		tool.Stdout = archive
+		if err = tool.Run(); err == nil {
+			err = archive.Close()
+		} else {
+			// An archive that takes nothing more ends pg_dump as well.
+			err = cmp.Or(archive.err, errors.New("pg_dump failed"))
+		}
+	}
+	if err == nil {
+		err = out.Sync()
+	}
+	return hex.EncodeToString(fingerprint.Sum(nil)), cmp.Or(err, out.Close())
+}
+
+// loadDump gives an archive's dump to pg_restore while it is unsealed. The
+// database counts only if pg_restore succeeded and the archive was complete.
+func (b *backupWorker) loadDump(ctx context.Context, db string, dump *archiveReader, args ...string) error {
+	tool, err := b.pgTool(ctx, "pg_restore", db, append(args, "--dbname="+db)...)
+	if err != nil {
+		return err
+	}
+	tool.Stdin = dump
+	err = tool.Run()
+	// A dump that breaks off ends pg_restore as well.
+	if broken := dump.failure(); broken != nil {
+		return broken
+	}
+	if err != nil {
+		return errors.New("pg_restore failed")
+	}
+	// pg_restore may end before the archive does, whose end is checked too.
+	_, err = io.Copy(io.Discard, dump)
+	return err
 }
 
 func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (string, string, error) {
@@ -178,46 +228,20 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 	if err = tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snap); err != nil {
 		return "", "", err
 	}
-	dir, err := b.newBackupScratch()
+	name := "bonfire-" + time.Now().UTC().Format("20060102T150405Z") + "-" + uuid() + ".dump.enc"
+	// The archive grows on the backup volume, so publication uses an atomic rename.
+	dir, err := os.MkdirTemp(b.storageRoot(), ".job-")
 	if err != nil {
 		return "", "", err
 	}
 	defer os.RemoveAll(dir)
-	dump := filepath.Join(dir, "db.dump")
-	if err = b.pgTool(ctx, "pg_dump", db, "--format=custom", "--snapshot="+snap, "--file="+dump); err != nil {
+	tmp := filepath.Join(dir, name)
+	digest, err := b.sealDump(ctx, db, snap, tmp, m)
+	if err != nil {
 		return "", "", err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return "", "", err
-	}
-	input, err := os.OpenInRoot(dir, "db.dump")
-	if err != nil {
-		return "", "", err
-	}
-	defer input.Close()
-	name := "bonfire-" + time.Now().UTC().Format("20060102T150405Z") + "-" + uuid() + ".dump.enc"
-	sealed, err := os.MkdirTemp(b.storageRoot(), ".job-")
-	if err != nil {
-		return "", "", err
-	}
-	defer os.RemoveAll(sealed)
-	tmp := filepath.Join(sealed, name)
-	// The sealed file stays on the backup volume so publication uses an atomic rename.
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600) // #nosec G304 -- server-generated UUID filename inside MkdirTemp.
-	if err != nil {
-		return "", "", err
-	}
-	fingerprint := sha256.New()
-	// Sealing ends with the job's time limit, as the dump before it does.
-	if err = sealBackup(contextReader{ctx, input}, io.MultiWriter(out, fingerprint), b.archiveKey(), m); err == nil {
-		err = out.Sync()
-	}
-	cerr := out.Close()
-	if err != nil {
-		return "", "", err
-	}
-	if cerr != nil {
-		return "", "", cerr
 	}
 	if target == "s3" {
 		err = b.putS3(ctx, name, tmp)
@@ -231,30 +255,19 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 			}
 		}
 	}
-	return name, hex.EncodeToString(fingerprint.Sum(nil)), err
+	return name, digest, err
 }
 
-func (b *backupWorker) newBackupScratch() (string, error) {
-	root := os.Getenv("BONFIRE_BACKUP_SCRATCH")
-	if root == "" {
-		root = "/run/bonfire-scratch"
+// removeUnfinished removes what jobs of a killed worker left behind: archives
+// broken off, and from earlier releases dumps in the clear. No job may run.
+func (b *backupWorker) removeUnfinished() {
+	left, err := filepath.Glob(filepath.Join(b.storageRoot(), ".job-*"))
+	for _, dir := range left {
+		err = errors.Join(err, os.RemoveAll(dir))
 	}
-	if !filepath.IsAbs(root) {
-		return "", errors.New("Backup scratch must be an absolute path.")
-	}
-	scratch, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", err
+		log.Print("Failed to remove what an interrupted backup job left behind")
 	}
-	archives, err := filepath.EvalSymlinks(b.storageRoot())
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(archives, scratch)
-	if err == nil && (relative == "." || filepath.IsLocal(relative)) {
-		return "", errors.New("Backup scratch must be outside the retained archive directory.")
-	}
-	return os.MkdirTemp(scratch, ".job-")
 }
 
 func dbIdent(name string) string { return pgx.Identifier{name}.Sanitize() }
@@ -269,28 +282,13 @@ func (b *backupWorker) stage(ctx context.Context, target, name string) (string, 
 }
 
 func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authorization *restoreAuthorization) (string, backupManifest, string, error) {
-	var m backupManifest
-	dir, err := b.newBackupScratch()
-	if err != nil {
-		return "", m, "", err
-	}
-	defer os.RemoveAll(dir)
-	plain := filepath.Join(dir, "candidate.dump")
-	file, err := os.OpenFile(plain, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600) // #nosec G304 -- fixed filename inside worker-owned MkdirTemp.
-	if err != nil {
-		return "", m, "", err
-	}
 	fingerprint := sha256.New()
-	m, err = unsealBackup(io.TeeReader(src, fingerprint), file, b.archiveKey())
-	cerr := file.Close()
+	m, dump, err := unsealBackup(io.TeeReader(src, fingerprint), b.archiveKey())
 	if err != nil {
 		return "", m, "", err
 	}
-	if cerr != nil {
-		return "", m, "", cerr
-	}
-	if authorization != nil && (authorization.Installation != m.Installation || authorization.SHA256 != hex.EncodeToString(fingerprint.Sum(nil))) {
-		return "", m, "", errors.New("The restore authorization does not match the archive")
+	if authorization != nil && authorization.Installation != m.Installation {
+		return "", m, "", errRestoreNotAuthorized
 	}
 	admin, err := b.connect(ctx, "postgres")
 	if err != nil {
@@ -305,7 +303,7 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		}
 	}
 	db := "bf_probe_" + strings.ReplaceAll(uuid(), "-", "")
-	// Exclude normal clients from scratch databases before loading private backup data.
+	// Exclude normal clients from temporary databases before loading private backup data.
 	if _, err = admin.Exec(ctx, "CREATE DATABASE "+dbIdent(db)+" TEMPLATE template0 CONNECTION LIMIT 0"); err != nil {
 		return "", m, "", err
 	}
@@ -331,9 +329,12 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		// Roles and grants are installation policy, not part of an isolated data verification.
 		restoreArgs = append(restoreArgs, "--no-acl")
 	}
-	restoreArgs = append(restoreArgs, "--dbname="+db, plain)
-	if err = b.pgTool(ctx, "pg_restore", db, restoreArgs...); err != nil {
+	if err = b.loadDump(ctx, db, dump, restoreArgs...); err != nil {
 		return "", m, "", err
+	}
+	digest := hex.EncodeToString(fingerprint.Sum(nil))
+	if authorization != nil && authorization.SHA256 != digest {
+		return "", m, "", errRestoreNotAuthorized
 	}
 	restored, err := b.connect(ctx, db)
 	if err != nil {
@@ -400,7 +401,7 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		return "", m, "", err
 	}
 	keep = true
-	return db, m, hex.EncodeToString(fingerprint.Sum(nil)), nil
+	return db, m, digest, nil
 }
 
 type swapJournal struct {
@@ -1017,17 +1018,4 @@ func clientCertDir() string {
 		return filepath.Join(home, ".postgresql")
 	}
 	return ""
-}
-
-// contextReader stops reading once its context ends.
-type contextReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c contextReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
 }
