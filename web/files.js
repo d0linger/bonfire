@@ -13,7 +13,7 @@ export function download(blob, name) {
 // stays valid while that tab and this page are open, so it can be reloaded or
 // saved from. Whoever comes back to this page may have closed it: then, and
 // before the next PDF, those whose tabs are closed are let go.
-let pdfs = [];
+let pdfs = [], signIn = 0;
 function releaseClosed() {
   for (const pdf of pdfs) if (pdf.tab.closed) URL.revokeObjectURL(pdf.url);
   pdfs = pdfs.filter((pdf) => !pdf.tab.closed);
@@ -21,8 +21,10 @@ function releaseClosed() {
 }
 // A tab counts as closed only a moment after it closes.
 const cameBack = () => setTimeout(releaseClosed, 1000);
-// The end of a sign-in leaves none open for the next person.
+// The end of a sign-in leaves none open for the next person, and what is still
+// being made for one reaches nobody.
 export function closePDFs() {
+  signIn++;
   for (const { tab, url } of pdfs) {
     tab.close();
     URL.revokeObjectURL(url);
@@ -32,21 +34,24 @@ export function closePDFs() {
 }
 export function pdfTab(waiting) {
   releaseClosed();
-  let tab = navigator.pdfViewerEnabled && !matchMedia("(display-mode: standalone)").matches ? window.open("", "_blank") : null;
-  if (tab) tab.document.body.textContent = waiting;
+  const asked = signIn, tab = navigator.pdfViewerEnabled && !matchMedia("(display-mode: standalone)").matches ? window.open("", "_blank") : null;
+  const pdf = { tab, url: "" };
+  if (tab) {
+    tab.document.body.textContent = waiting;
+    pdfs.push(pdf);
+    // Adding it again changes nothing.
+    addEventListener("focus", cameBack);
+  }
   return {
     show(blob, name) {
+      if (asked !== signIn) return;
       if (!tab || tab.closed) return download(blob, name);
-      const url = URL.createObjectURL(blob);
-      tab.location.replace(url);
-      pdfs.push({ tab, url });
-      // Adding one again changes nothing.
-      addEventListener("focus", cameBack);
-      tab = null;
+      pdf.url = URL.createObjectURL(blob);
+      tab.location.replace(pdf.url);
     },
     // Closes a tab that waits for nothing any more.
     drop() {
-      tab?.close();
+      if (!pdf.url) tab?.close();
     },
   };
 }
