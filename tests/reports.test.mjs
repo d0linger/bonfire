@@ -776,8 +776,8 @@ test("a PDF still being made when the sign-in ends reaches nobody", async (t) =>
     opened.push(tab);
     return tab;
   } });
-  const { pdfTab, closePDFs } = await import("../web/files.js");
-  const first = pdfTab("Waiting"), waiting = pdfTab("Waiting");
+  const { pdfTab, laterDownload, closePDFs } = await import("../web/files.js");
+  const first = pdfTab("Waiting"), waiting = pdfTab("Waiting"), save = laterDownload();
   first.show(new Blob(["%PDF-"]), "first.pdf");
   first.drop();
   assert.equal(shown.length, 1);
@@ -785,6 +785,7 @@ test("a PDF still being made when the sign-in ends reaches nobody", async (t) =>
   closePDFs();
   waiting.show(new Blob(["%PDF-"]), "late.pdf");
   waiting.drop();
+  save(new Blob(["%PDF-"]), "late.pdf");
   assert.deepEqual(opened.map((tab) => tab.closed), [true, true]);
   assert.equal(shown.length, 1);
   // The next sign-in's PDF is shown again.

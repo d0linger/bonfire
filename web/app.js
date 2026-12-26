@@ -82,7 +82,7 @@ import {
   slots,
   recoverReadOnly,
 } from "./store.js";
-import { download, pdfTab, closePDFs, b64, checkSize, from64 } from "./files.js";
+import { download, laterDownload, pdfTab, closePDFs, b64, checkSize, from64 } from "./files.js";
 import { offlineScreens, readinessNotes } from "./offline.js";
 import {
   types,
@@ -1658,7 +1658,7 @@ function checkSlips(ids) {
 // The slips are made from the bookings as shown; the server records them
 // only if every number and revision still holds, and the file is offered
 // only once it has, so a slip that counts as printed was printed as it is.
-async function printSlips(ids, offer = download) {
+async function printSlips(ids, offer = laterDownload()) {
   checkSlips(ids);
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), numberOf = journalNumberOf(all);
   // One deleted while it was being chosen has no slip any more.

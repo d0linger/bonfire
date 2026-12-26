@@ -32,6 +32,13 @@ export function closePDFs() {
   pdfs = [];
   removeEventListener("focus", cameBack);
 }
+// Saves a file once it is made, unless the sign-in it was asked for has ended.
+export function laterDownload() {
+  const asked = signIn;
+  return (blob, name) => {
+    if (asked === signIn) download(blob, name);
+  };
+}
 export function pdfTab(waiting) {
   releaseClosed();
   const asked = signIn, tab = navigator.pdfViewerEnabled && !matchMedia("(display-mode: standalone)").matches ? window.open("", "_blank") : null;
