@@ -1635,12 +1635,15 @@ function slipActions(list, numberOf) {
     (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "") +
     "</div>";
 }
+function checkSlips(ids) {
+  if (!ids.length) throw Error("Select the bookings to print.");
+  if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
+}
 // The slips are made from the bookings as shown; the server records them
 // only if every number and revision still holds, and the file is offered
 // only once it has, so a slip that counts as printed was printed as it is.
 async function printSlips(ids, offer = download) {
-  if (!ids.length) throw Error("Select the bookings to print.");
-  if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
+  checkSlips(ids);
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), numberOf = journalNumberOf(all);
   // One deleted while it was being chosen has no slip any more.
   if (!ids.every((id) => byID.has(id))) throw Error("A booking has changed or is no slip's. Reload the cashbook.");
@@ -1690,7 +1693,8 @@ function chooseSlips(trigger) {
     event.stopPropagation();
     action(async () => {
       const ids = new FormData(f).getAll("slip");
-      if (!ids.length) throw Error("Select the bookings to print.");
+      // Before a tab opens for them.
+      checkSlips(ids);
       const tab = pdfTab(translatedIn(interfaceLanguage(), "The PDF is being created…"));
       try {
         await printSlips(ids, (blob, name) => {

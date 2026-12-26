@@ -121,11 +121,20 @@ try {
   assert.equal(await arrived, await page.evaluate(() => window.lastAddress));
   await page.waitForFunction(() => !document.querySelector("dialog[open]"));
   assert.equal(await page.evaluate(() => window.lastPdf.slice(0, 5).text()), "%PDF-");
-  assert.deepEqual(await page.evaluate(() => window.released), [], "an open tab keeps its PDF");
-  await tab.close().catch(() => {});
   await settled();
+  const first = await page.evaluate(() => window.lastAddress);
   assert.ok((await call(route, {})).slips[candles.Target]);
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.act), "printSlips", "the focus is back on the button");
+  // The next PDF leaves that of a tab still open alone.
+  await choose();
+  await slip(candles).check();
+  const [second] = await Promise.all([context.waitForEvent("page"), dialog.getByRole("button", { name: "Create PDF" }).click()]);
+  await page.waitForFunction((address) => window.lastAddress !== address, first);
+  await settled();
+  assert.deepEqual(await page.evaluate(() => window.released), [], "an open tab keeps its PDF");
+  const last = await page.evaluate(() => window.lastAddress);
+  await tab.close().catch(() => {});
+  await second.close().catch(() => {});
   // A tab that waits for a PDF that is refused closes again.
   await choose();
   await dialog.getByRole("button", { name: "All", exact: true }).click();
@@ -136,7 +145,7 @@ try {
   assert.equal(await count(), "2 receipt slips on 1 page");
   for (let tries = 0; context.pages().length > 1 && tries < 20; tries++) await page.waitForTimeout(100);
   assert.equal(context.pages().length, 1);
-  assert.deepEqual(await page.evaluate(() => window.released), [await page.evaluate(() => window.lastAddress)], "a closed tab's PDF is let go");
+  assert.deepEqual(await page.evaluate(() => window.released), [first, last], "a closed tab's PDF is let go");
   await page.unroute("**/api/slips");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   assert.equal(await page.locator('[data-act="reprintSlips"]').count(), 0);
