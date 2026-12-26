@@ -106,6 +106,7 @@ document.addEventListener("click", (event) => {
   } else {
     files.splice(Number(b.dataset.pageRemove), 1);
     putFiles(form.elements.file, files);
-    form.querySelector("[data-add-pages]").focus();
+    // Only a PDF left: no page is added to it.
+    (form.querySelector(".photo-pages").hidden ? form.elements.file : form.querySelector("[data-add-pages]")).focus();
   }
 });

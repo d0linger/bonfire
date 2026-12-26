@@ -108,6 +108,15 @@ try {
     assert.equal(await page.locator("article .journal .doc-mark").count(), 1);
     await search("delivery " + tag);
     assert.deepEqual(await shown(), [booking.ID]);
+    // The list of receipt slips to print finds it the same way.
+    await search(tag);
+    await page.getByRole("button", { name: "Print receipt slips…" }).click();
+    const slips = page.getByRole("dialog", { name: "Print receipt slips" });
+    await slips.getByLabel("Search by text, amount or date").fill("delivery");
+    assert.equal(await slips.locator(".assign-row:visible").count(), 1);
+    assert.equal(await slips.locator('[value="' + booking.ID + '"]').isVisible(), true);
+    await slips.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.locator("#entry-dialog").waitFor({ state: "hidden" });
     await line(booking).click();
     const detail = page.getByRole("dialog", { name: "Booking details" });
     const document = detail.locator(".booking-documents li").filter({ hasText: "third.pdf · Delivery note " + tag });
@@ -131,6 +140,15 @@ try {
       form.requestSubmit();
     });
     await settled();
+
+    // Beside a PDF a photo is removed again: the focus stays in the form.
+    await open();
+    await input.setInputFiles([file("bill.pdf", Buffer.from("%PDF-1.7\n"), "application/pdf"), pages[0]]);
+    await form.getByRole("button", { name: "Remove page 2" }).click();
+    assert.equal(await add.isVisible(), false);
+    assert.equal(await page.evaluate(() => document.activeElement.name), "file");
+    await page.locator("#entry-dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.locator("#entry-dialog").waitFor({ state: "hidden" });
 
     // Too large together: each page is made smaller. A PDF is not joined, and
     // a file that is no photo is named by its page.

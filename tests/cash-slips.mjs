@@ -10,7 +10,8 @@ import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 
 const call = await onlineClient();
 const [y] = await unusedYears(call, 8100, 8900);
-const tag = randomUUID().slice(0, 8);
+// Without digits, which a search for a number would find.
+const tag = randomUUID().slice(0, 8).replace(/\d/g, (d) => "ghijklmnop"[Number(d)]);
 const year = await call("years", { Name: "Slip exercise " + y + " " + tag, Starts: y + "-01-01", Ends: y + "-12-31" });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
 await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });

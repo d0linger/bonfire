@@ -1685,7 +1685,7 @@ function chooseSlips(trigger) {
   const f = entryDialog.querySelector("form");
   // The cashbook's own search, so both find the same.
   bindSlips(f, (query) => {
-    const found = listSearch(query);
+    const found = searchWithDocuments(query, listedWithBooking(recordKinds(page, !offlineEnabled)));
     return (id) => found(byID.get(id));
   });
   // Not the search: on a phone its keyboard would cover the list.
@@ -4118,21 +4118,26 @@ function listSearch(query) {
     });
   };
 }
+// The same for a list that shows documents with their booking: held names the
+// booking of each, which is found by them too, as they have no line.
+function searchWithDocuments(query, held) {
+  const found = listSearch(query);
+  const byDocument = new Set(rows().filter((r) => held.has(r.ID) && found(r)).map((r) => held.get(r.ID)));
+  return (r) => byDocument.has(r.ID) || !!found(r);
+}
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
   const documented = isBookingList() && journalFilters.document ? documentedBookings(rows()) : undefined;
-  const searched = filter.trim() ? listSearch(filter) : null;
   const held = listedWithBooking(kinds);
-  // A booking is found by its documents too, as they have no line of their own.
-  const byDocument = new Set(searched ? rows().filter((r) => held.has(r.ID) && searched(r)).map((r) => held.get(r.ID)) : []);
+  const searched = filter.trim() ? searchWithDocuments(filter, held) : null;
   const set = rows().filter(
     (r) =>
       kinds.includes(r.Kind) &&
       !held.has(r.ID) &&
       (!isBookingList() || journalMatches(r, journalFilters, documented)) &&
       (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
-      (!searched || searched(r) || byDocument.has(r.ID)),
+      (!searched || searched(r)),
   );
   // Donations are listed by date, the newest first, under their number and sum.
   if (page === "Spenden")
