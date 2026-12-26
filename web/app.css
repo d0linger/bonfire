@@ -4812,6 +4812,29 @@ nav .nav-search kbd {
     justify-self: start;
   }
 }
+/* The photographed pages of one document, in their order. */
+.photo-pages ol {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.photo-pages li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.photo-pages li img {
+  width: 48px;
+  height: 64px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  object-fit: cover;
+}
+.photo-pages .page-no {
+  flex: 1;
+}
 /* Receipt slips for the paper cashbook, above the journal, and choosing them. */
 #slip-choice > .form {
   grid-template-columns: minmax(0, 1fr);

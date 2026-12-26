@@ -54,7 +54,8 @@ import {
   eventsStepNote,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
-import { attachmentLimit, fitPhoto } from "./photo.js";
+import { attachmentLimit } from "./photo.js";
+import { documentField, fitDocument, putFiles, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
@@ -93,6 +94,7 @@ import {
   availableNumbers,
   journalMatches,
   documentedBookings,
+  documentsOnBookings,
   offeredPresets,
   presetSet,
   likelyDuplicates,
@@ -1720,6 +1722,10 @@ document.addEventListener("click", (e) => {
 function journalNumberOf(list = rows()) {
   return new Map(journalNumbers(list).map(({ row, number }) => [row.ID, number]));
 }
+// The documents this list shows with their booking; asked for by their type,
+// they are listed themselves.
+const listedWithBooking = (kinds) =>
+  isBookingList() && journalFilters.kind !== "attachment" ? documentsOnBookings(rows(), kinds) : new Map();
 function journalTable(list, editable = []) {
   const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
   if (journalShown.key !== key) journalShown = { key, count: journalWindow };
@@ -1727,7 +1733,7 @@ function journalTable(list, editable = []) {
   const totalsOf =
     list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
   const kinds = recordKinds(page, !offlineEnabled),
-    all = rows().filter((r) => kinds.includes(r.Kind)).length,
+    all = rows().filter((r) => kinds.includes(r.Kind)).length - listedWithBooking(kinds).size,
     totals = summary(list),
     chips = filterChips();
   const basis =
@@ -1768,10 +1774,12 @@ function journalTable(list, editable = []) {
   const documented = documentedBookings(rows());
   // The journal number by date, as the exports and the receipt slips state it.
   const numberOf = journalNumberOf();
+  // In the order of those numbers: within a day as they were entered.
   const order = new Map(list.map((r, i) => [r, i]));
   const sorted = [...list].sort(
     (a, b) =>
       (a.Data.Date || "").localeCompare(b.Data.Date || "") ||
+      (Number(a.Data.PostingOrder) || 0) - (Number(b.Data.PostingOrder) || 0) ||
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
@@ -2633,25 +2641,20 @@ async function takeSharedReceipt() {
   openRecord(article.querySelector('[data-act="focusEntry"]'));
   const input = entryDialog.querySelector('#record [name="file"]');
   if (!input) return;
-  putFile(input, file);
+  putFiles(input, [file]);
   // Kept until this document is saved or discarded, so a reload brings it back.
   entryDialog.dataset.sharedReceipt = holding;
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
 }
-// A file chosen for an input, as if picked by hand.
-function putFile(input, file) {
-  const files = new DataTransfer();
-  files.items.add(file);
-  input.files = files.files;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-}
 async function fileDigest(file) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), (x) => x.toString(16).padStart(2, "0")).join("");
 }
-// The file a save went out with, found again from the one chosen: reduced, in
+// The file a save went out with, found again from those chosen: reduced, in
 // full resolution, or as it was, the way earlier releases sent it.
 async function photoSent(chosen, digest) {
-  for (const variant of [() => fitPhoto(chosen), () => fitPhoto(chosen, true), () => ({ file: chosen, change: "" })]) {
+  const variants = [() => fitDocument(chosen), () => fitDocument(chosen, true)];
+  if (chosen.length === 1) variants.push(() => ({ file: chosen[0], change: "" }));
+  for (const variant of variants) {
     const { file, change } = await variant();
     if (file.size <= attachmentLimit && (await fileDigest(file)) === digest) return { file, change };
   }
@@ -2661,14 +2664,27 @@ async function photoSent(chosen, digest) {
 // resolution where that makes a difference.
 async function showPhotoSize(form) {
   const box = form.querySelector(".photo-size"), { file, fullPhoto } = form.elements;
-  const chosen = file.files[0], full = fullPhoto.checked;
-  const usual = chosen && (await fitPhoto(chosen)), saved = full && chosen ? await fitPhoto(chosen, true) : usual;
+  const files = [...file.files], [chosen] = files, full = fullPhoto.checked, says = box.querySelector("p");
+  if (files.length > 1) {
+    box.hidden = false;
+    says.textContent = "The pages are being joined…";
+  }
+  let usual, saved, problem = "";
+  try {
+    usual = chosen && (files.length > 1 && full ? null : await fitDocument(files));
+    saved = full && chosen ? await fitDocument(files, true) : usual;
+  } catch (e) {
+    problem = e.message;
+  }
   // Another choice was made meanwhile.
-  if (file.files[0] !== chosen || fullPhoto.checked !== full) return;
-  box.hidden = !usual?.change || usual.change === "unreadable";
+  if (file.files.length !== files.length || files.some((one, i) => file.files[i] !== one) || fullPhoto.checked !== full) return;
+  if (problem) return void (says.textContent = problem);
+  box.hidden = files.length < 2 && (!usual?.change || usual.change === "unreadable");
   if (box.hidden) return;
   const size = (n) => (n < 1e6 ? Math.ceil(n / 1000) + " kB" : new Intl.NumberFormat("de-AT", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n / 1e6) + " MB");
-  box.querySelector("p").textContent = saved.change === "converted"
+  says.textContent = saved.change === "joined"
+    ? files.length + " pages will be saved as one PDF with " + size(saved.file.size) + "."
+    : saved.change === "converted"
     ? "Will be saved as a JPEG with " + size(saved.file.size) + "."
     : saved.change
       ? "Will be reduced from " + size(chosen.size) + " to " + size(saved.file.size) + "."
@@ -2676,7 +2692,10 @@ async function showPhotoSize(form) {
 }
 document.addEventListener("change", (e) => {
   const form = e.target.form;
-  if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) showPhotoSize(form);
+  if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) {
+    if (e.target.name === "file") showPages(form);
+    showPhotoSize(form);
+  }
 });
 // The shared receipt this tab holds, by its key: the tab's storage outlasts
 // a reload, and another tab never opens it.
@@ -3493,11 +3512,8 @@ function formFields(k, countPhase = "") {
         "Associated transaction",
         Object.keys(types).filter((n) => n !== "attachment"),
       ) +
-      label(
-        "PDF, JPEG or PNG",
-        '<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" required>',
-      ) +
-      '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived.</p>' +
+      documentField +
+      '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived. Several photos become one PDF, a page each.</p>' +
       '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>';
   else if (k === "template")
     f += select(
@@ -4107,12 +4123,16 @@ function records() {
   if (!kinds.includes(kind)) kind = kinds[0];
   const documented = isBookingList() && journalFilters.document ? documentedBookings(rows()) : undefined;
   const searched = filter.trim() ? listSearch(filter) : null;
+  const held = listedWithBooking(kinds);
+  // A booking is found by its documents too, as they have no line of their own.
+  const byDocument = new Set(searched ? rows().filter((r) => held.has(r.ID) && searched(r)).map((r) => held.get(r.ID)) : []);
   const set = rows().filter(
     (r) =>
       kinds.includes(r.Kind) &&
+      !held.has(r.ID) &&
       (!isBookingList() || journalMatches(r, journalFilters, documented)) &&
       (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
-      (!searched || searched(r)),
+      (!searched || searched(r) || byDocument.has(r.ID)),
   );
   // Donations are listed by date, the newest first, under their number and sum.
   if (page === "Spenden")
@@ -4707,6 +4727,9 @@ function openRecord(trigger, item = null, copy = null) {
     // Focus goes back to the booking in the list, as the details close.
     trigger = article.querySelector('[data-booking-detail="' + CSS.escape(attachTo.ID) + '"]') || trigger;
   }
+  // So it does from a document corrected there.
+  if (item?.Kind === "attachment" && entryDialog.contains(trigger))
+    trigger = article.querySelector('[data-booking-detail="' + CSS.escape(item.Data.Reference || "") + '"]') || trigger;
   kind = item?.Kind || copy?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
   // On the closing page a new entry starts with what still blocks the
   // closing: the opening balance, then the actual balance.
@@ -4989,7 +5012,7 @@ async function resumeRecord() {
   const receipt = draft.sharedReceipt ? await heldReceipt(draft.sharedReceipt) : null;
   const fileInput = form.querySelector('[name="file"]');
   if (receipt && fileInput) {
-    putFile(fileInput, receipt);
+    putFiles(fileInput, [receipt]);
     entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
   }
   bindLineEditor(form);
@@ -5088,6 +5111,7 @@ async function checkRecordSave(retry = false) {
   confirmDone(
     {
       reduced: "Saved. The server confirmed this entry. The photo was reduced; the reduced picture is the one archived.",
+      joined: "Saved. The server confirmed this entry. The photos were stored as one PDF; that PDF is the one archived.",
       converted: "Saved. The server confirmed this entry. The picture was stored as a JPEG; that picture is the one archived.",
     }[change] || "Saved. The server confirmed this entry.",
   );
@@ -10537,7 +10561,7 @@ async function submit(f) {
     }
     if (kind === "attachment") {
       delete d.fullPhoto;
-      const chosen = f.elements.file.files[0] || vals.file;
+      const chosen = [...f.elements.file.files];
       // An unconfirmed save kept without its file goes out again as it was
       // sent, with that file: a late first request is then the same save.
       const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
@@ -10551,7 +10575,7 @@ async function submit(f) {
         await checkRecordSave(true);
         return false;
       }
-      const { file, change } = await fitPhoto(chosen, !!vals.fullPhoto);
+      const { file, change } = await fitDocument(chosen, !!vals.fullPhoto);
       if (change === "unreadable") throw Error("This photo cannot be read. Take it again or choose another file.");
       photoReduced = change;
       if (!file.size || file.size > attachmentLimit)
@@ -10894,9 +10918,11 @@ document.addEventListener("submit", (e) => {
       if (inEditor && close !== false) closeEditor();
       if (change)
         confirmDone(
-          change === "reduced"
-            ? "Saved. The photo was reduced; the reduced picture is the one archived."
-            : "Saved. The picture was stored as a JPEG; that picture is the one archived.",
+          change === "joined"
+            ? "Saved. The photos were stored as one PDF; that PDF is the one archived."
+            : change === "reduced"
+              ? "Saved. The photo was reduced; the reduced picture is the one archived."
+              : "Saved. The picture was stored as a JPEG; that picture is the one archived.",
         );
       const invoice = invoiceAfterSave;
       invoiceAfterSave = null;

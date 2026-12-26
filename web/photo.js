@@ -125,6 +125,18 @@ function barePNG(b) {
  */
 export const barePicture = (bytes) => (starts(bytes, jpeg) ? bareJPEG(bytes) : starts(bytes, png) ? barePNG(bytes) : null);
 
+/**
+ * How a picture without other notes says it is to be turned: 1, upright, to 8.
+ * @param {Uint8Array} bytes @returns {number}
+ */
+export function orientationOf(bytes) {
+  for (const part of barePicture(bytes) || []) {
+    if (part[0] === 0xff && part[1] === 0xe1) return part[29];
+    if (part.length === 38 && ascii(part, 4, 8) === "eXIf") return part[27];
+  }
+  return 1;
+}
+
 /** @param {Blob} blob @param {string} name @returns {Promise<File | null>} */
 async function bareFile(blob, name) {
   const parts = barePicture(new Uint8Array(await blob.arrayBuffer()));
@@ -142,7 +154,7 @@ const steps = [
   [1600, 0.75],
 ];
 
-/** @type {WeakMap<File, Map<boolean, ReturnType<typeof fit>>>} */
+/** @type {WeakMap<File, Map<string, ReturnType<typeof fit>>>} */
 const fitted = new WeakMap();
 /**
  * The file as it is stored, worked out once per file and choice: change says
@@ -151,15 +163,17 @@ const fitted = new WeakMap();
  * JPEG or PNG this browser cannot open: nobody could look at it later, so it
  * is not to be stored.
  * @param {File} file @param {boolean} [full] in full resolution, as far as the server takes it
+ * @param {{ limit?: number, page?: boolean }} [room] the most bytes it may take, and whether it becomes a page
+ *   of a PDF, for which a PNG is made a JPEG: there it would grow
  */
-export function fitPhoto(file, full = false) {
-  const known = fitted.get(file) || new Map();
+export function fitPhoto(file, full = false, { limit = attachmentLimit, page = false } = {}) {
+  const known = fitted.get(file) || new Map(), key = [full, limit, page].join();
   fitted.set(file, known);
-  if (!known.has(full)) known.set(full, fit(file, full));
-  return known.get(full);
+  if (!known.has(key)) known.set(key, fit(file, full, limit, page));
+  return known.get(key);
 }
-/** @param {File} file @param {boolean} full @returns {Promise<{ file: File, change: "" | "reduced" | "converted" | "unreadable" }>} */
-async function fit(file, full) {
+/** @param {File} file @param {boolean} full @param {number} limit @param {boolean} page @returns {Promise<{ file: File, change: "" | "reduced" | "converted" | "unreadable" }>} */
+async function fit(file, full, limit, page) {
   const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
   const known = starts(head, jpeg) || starts(head, png);
   if (starts(head, pdf) || (!known && !file.type.startsWith("image/"))) return { file, change: "" };
@@ -178,7 +192,8 @@ async function fit(file, full) {
     return { file: picture, change: known && !(bare && opened) ? "unreadable" : "" };
   }
   try {
-    if (bare && bare.size <= (full ? attachmentLimit : ample)) return { file: bare, change: "" };
+    const keep = page && bare?.type === "image/png" ? null : bare;
+    if (keep && keep.size <= Math.min(limit, full ? attachmentLimit : ample)) return { file: keep, change: "" };
     for (const [edge, quality] of full ? [[Infinity, 0.85], ...steps] : steps) {
       const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
@@ -191,8 +206,8 @@ async function fit(file, full) {
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       /** @type {Blob | null} */
       const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", quality));
-      if (!blob || blob.size > attachmentLimit) continue;
-      if (bare && bare.size <= blob.size) break;
+      if (!blob || blob.size > limit) continue;
+      if (keep && keep.size <= blob.size) break;
       // Some browsers write an Exif block of their own.
       const small = await bareFile(blob, file.name.replace(/\.[^./\\]*$/, "") + ".jpg");
       if (small) return { file: small, change: known ? "reduced" : "converted" };

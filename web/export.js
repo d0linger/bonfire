@@ -36,6 +36,7 @@ import { logoProfiles, profileHeading, profiles, profileID } from "./export-prof
 export { profiles, profileID };
 export { background } from "./lfk.js";
 export { cashSlips } from "./cash-slip.js";
+export { joinedPDF } from "./page-pdf.js";
 export { cashReport } from "./cash-report.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
 import { pricesAt } from "./price-history.js";
