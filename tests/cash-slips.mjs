@@ -203,6 +203,27 @@ try {
   }, y + 1 + "-01-05");
   await dialog.getByRole("button", { name: "Download PDF" }).click();
   await page.getByText("Choose a day of the fiscal year.").waitFor();
+  // No printed PDF stays open for the next person: neither when the sign-in
+  // has ended meanwhile, nor after signing out.
+  for (const leave of [
+    async () => {
+      await context.clearCookies();
+      await page.getByRole("button", { name: "Refresh entries" }).click();
+      await page.locator(".signed-out-note").waitFor();
+    },
+    () => page.evaluate(() => document.querySelector('[data-act="lock"]').click()),
+  ]) {
+    assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: admin } })).status(), 200);
+    await journal();
+    await page.evaluate(() => Object.defineProperty(navigator, "pdfViewerEnabled", { get: () => true, configurable: true }));
+    await choose();
+    await slip(candles).check();
+    const [open] = await Promise.all([context.waitForEvent("page"), dialog.getByRole("button", { name: "Create PDF" }).click()]);
+    await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+    await settled();
+    assert.equal(open.isClosed(), false);
+    await Promise.all([open.waitForEvent("close"), leave()]);
+  }
   assert.deepEqual(errors, []);
   console.log("PASS receipt slips ticked in a list, with journal numbers, reprints after a moved number, status and cash audit reports");
 } finally {

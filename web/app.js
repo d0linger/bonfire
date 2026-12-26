@@ -82,7 +82,7 @@ import {
   slots,
   recoverReadOnly,
 } from "./store.js";
-import { download, pdfTab, b64, checkSize, from64 } from "./files.js";
+import { download, pdfTab, closePDFs, b64, checkSize, from64 } from "./files.js";
 import { offlineScreens, readinessNotes } from "./offline.js";
 import {
   types,
@@ -594,6 +594,7 @@ async function api(path, body, token = auth, signal = startStop?.signal) {
       mergeTargets.clear();
       clearWalletBatches();
       closeEditor();
+      closePDFs();
       setDraftsAside();
       s = null;
       onlineUser = null;
@@ -741,6 +742,7 @@ signOutNews?.addEventListener("message", (e) => {
 // either: its draft goes before the reload, which may find the sign-out
 // already finished. A tab whose own sign-in failed keeps its entry.
 function signedOutElsewhere() {
+  closePDFs();
   if (!entryKeptOnSignOut()) {
     suspendedRecord = null;
     dropDraft();
@@ -864,6 +866,7 @@ function finishSignOut(requested = false) {
 // endSession asks the server to end the session, within a turn the caller
 // holds; true once the server has confirmed it.
 async function endSession(keepEntry = false) {
+  closePDFs();
   // A sign-out leaves no booking of this account in the tab for the next person.
   if (!keepEntry) {
     suspendedRecord = null;
@@ -1752,7 +1755,8 @@ function journalTable(list, editable = []) {
   const totalsOf =
     list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
   const kinds = recordKinds(page, !offlineEnabled),
-    // What the list holds without a filter, the same whatever is set.
+    // What the list holds without a filter. Documents asked for by their type,
+    // which it lists with their bookings otherwise, can be more than that.
     whole = (r) => kinds.includes(r.Kind),
     all = Math.max(list.length, rows().filter(whole).length - (isBookingList() ? documentsOnBookings(rows(), whole).size : 0)),
     totals = summary(list),
@@ -2536,9 +2540,10 @@ article.addEventListener("click", (event) => {
 // journal, where the booking it belongs to is chosen; a Read account is told
 // it cannot record one.
 const sharedReceiptLife = 15 * 60 * 1000;
-// The file a share put into the open form.
-let sharedFile = /** @type {File | null} */ (null);
-const isSharedFile = (file) => !!sharedFile && ["name", "size", "lastModified"].every((key) => file[key] === sharedFile[key]);
+// How the file a share put into the open form is known again, without keeping it.
+let sharedFile = "";
+const fileMark = ({ name, size, lastModified }) => JSON.stringify([name, size, lastModified]);
+const isSharedFile = (file) => fileMark(file) === sharedFile;
 // A receipt opened in a document is held for its account for a day.
 const heldReceiptLife = 24 * 60 * 60 * 1000;
 // Set while a shared receipt waits for the general cashbook to be opened.
@@ -2665,7 +2670,7 @@ async function takeSharedReceipt() {
   openRecord(article.querySelector('[data-act="focusEntry"]'));
   const input = entryDialog.querySelector('#record [name="file"]');
   if (!input) return;
-  sharedFile = file;
+  sharedFile = fileMark(file);
   putFiles(input, [file]);
   // Kept until this document is saved or discarded, so a reload brings it back.
   entryDialog.dataset.sharedReceipt = holding;
@@ -5042,7 +5047,7 @@ async function resumeRecord() {
   const receipt = draft.sharedReceipt && !takenOut ? await heldReceipt(draft.sharedReceipt) : null;
   const fileInput = form.querySelector('[name="file"]');
   if (receipt && fileInput) {
-    sharedFile = receipt;
+    sharedFile = fileMark(receipt);
     putFiles(fileInput, [receipt]);
   }
   if (draft.sharedReceipt && (receipt || takenOut) && fileInput) entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
@@ -12317,6 +12322,7 @@ document.addEventListener("click", (e) => {
         // again only when asked to.
         if (logged) {
           document.body.replaceChildren();
+          closePDFs();
           const kept = keepSignOut();
           clearWalletBatches();
           if (!(await finishSignOut(!kept)) && !kept) {

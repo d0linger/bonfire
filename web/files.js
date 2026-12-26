@@ -21,6 +21,15 @@ function releaseClosed() {
 }
 // A tab counts as closed only a moment after it closes.
 const cameBack = () => setTimeout(releaseClosed, 1000);
+// The end of a sign-in leaves none open for the next person.
+export function closePDFs() {
+  for (const { tab, url } of pdfs) {
+    tab.close();
+    URL.revokeObjectURL(url);
+  }
+  pdfs = [];
+  removeEventListener("focus", cameBack);
+}
 export function pdfTab(waiting) {
   releaseClosed();
   let tab = navigator.pdfViewerEnabled && !matchMedia("(display-mode: standalone)").matches ? window.open("", "_blank") : null;
