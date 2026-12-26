@@ -7,6 +7,31 @@ export function download(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+// A PDF to print shows in a tab of its own. The tab opens with the click, as
+// the browser allows none later, and names what it waits for. Where none
+// opens, or none would show a PDF, the file is saved instead. Its address
+// stays valid while that tab and this page are open, so it can be reloaded or
+// saved from; the next PDF lets go of those whose tabs are closed.
+let pdfs = [];
+export function pdfTab(waiting) {
+  for (const pdf of pdfs) if (pdf.tab.closed) URL.revokeObjectURL(pdf.url);
+  pdfs = pdfs.filter((pdf) => !pdf.tab.closed);
+  let tab = navigator.pdfViewerEnabled && !matchMedia("(display-mode: standalone)").matches ? window.open("", "_blank") : null;
+  if (tab) tab.document.body.textContent = waiting;
+  return {
+    show(blob, name) {
+      if (!tab || tab.closed) return download(blob, name);
+      const url = URL.createObjectURL(blob);
+      tab.location.replace(url);
+      pdfs.push({ tab, url });
+      tab = null;
+    },
+    // Closes a tab that waits for nothing any more.
+    drop() {
+      tab?.close();
+    },
+  };
+}
 // A chosen file is refused by its size before the browser reads it.
 export function checkSize(file, mib) {
   if (file.size > mib << 20) throw Error("The file exceeds " + mib + " MiB.");

@@ -1,0 +1,124 @@
+// A document photographed page by page. The form's file field holds the photos
+// in their order; they are joined into one PDF as it is saved.
+import { attachmentLimit, fitPhoto } from "./photo.js";
+import { esc } from "./workplace.js";
+
+const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
+
+export const documentField =
+  '<label>PDF, JPEG or PNG<input type="file" name="file" accept="' + types + '" multiple required></label>' +
+  '<div class="photo-pages" hidden><ol></ol><label class="file-button">Add a page<input type="file" data-add-pages accept="' + types + '" multiple></label></div>';
+
+/** Files chosen for an input, as if picked by hand. */
+export function putFiles(input, files) {
+  const chosen = new DataTransfer();
+  for (const file of files) chosen.items.add(file);
+  input.files = chosen.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+// The same after the page list was used: what picks by hand is a change to
+// the entry too, which keeps its draft.
+function changePages(input, files) {
+  putFiles(input, files);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+const same = (a, b) => a.length === b.length && a.every((file, i) => file === b[i]);
+// The last documents joined, usual and in full resolution: the form says how
+// large one is before it is saved.
+let joined = [];
+/**
+ * The chosen files as the one that is stored, with what became of it: a single
+ * file as fitPhoto gives it, several photos "joined" into a PDF.
+ */
+export function fitDocument(files, full = false) {
+  if (files.length < 2) return fitPhoto(files[0], full);
+  let known = joined.find((x) => x.full === full && same(x.files, files));
+  if (!known) {
+    known = { files, full, result: join(files, full) };
+    const entry = known;
+    joined = [entry, ...joined.filter((x) => same(x.files, files))];
+    // One that failed, as without a connection, is tried again the next time.
+    entry.result.catch(() => (joined = joined.filter((x) => x !== entry)));
+  }
+  return known.result;
+}
+async function join(files, full) {
+  const { joinedPDF } = await import("./export.js").catch(() => {
+    throw Error("The server cannot be reached. Check the connection and try again.");
+  });
+  // In their usual size; where that is too much together, each in its share of
+  // the limit, less what the PDF itself takes.
+  for (const limit of [attachmentLimit, Math.floor(attachmentLimit / files.length) - 2000]) {
+    const pages = [];
+    for (const [i, file] of files.entries()) {
+      const fitted = await fitPhoto(file, full, { limit, page: true });
+      const bytes = new Uint8Array(await fitted.file.arrayBuffer());
+      const pdf = bytes[0] === 0x25 && bytes[1] === 0x50;
+      if (pdf) throw Error("Only photos are joined into one document. Attach a PDF on its own.");
+      if (fitted.change === "unreadable" || (bytes[0] !== 0xff && bytes[0] !== 0x89))
+        throw Error("Page " + (i + 1) + " cannot be read as a photo. Remove it or take it again.");
+      pages.push(bytes);
+    }
+    const pdf = await joinedPDF(pages);
+    if (pdf.length <= attachmentLimit)
+      return { file: new File([pdf], files[0].name.replace(/\.[^./\\]*$/, "") + ".pdf", { type: "application/pdf" }), change: "joined" };
+  }
+  throw Error("These pages do not fit into one document of 4 MiB. Attach them as two documents.");
+}
+
+const photo = (file) => file.type.startsWith("image/") || /\.(jpe?g|png)$/i.test(file.name);
+// A page's small picture is kept while the pages change places.
+const thumbs = new WeakMap();
+function thumb(file) {
+  let img = thumbs.get(file);
+  if (!img) {
+    img = document.createElement("img");
+    img.alt = "";
+    img.onload = img.onerror = () => URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(file);
+    thumbs.set(file, img);
+  }
+  return img;
+}
+
+/** Shows the pages chosen, and the way to add one once the first is a photo. */
+export function showPages(form) {
+  const box = form.querySelector(".photo-pages"), files = [...form.elements.file.files];
+  box.hidden = !files.length || (files.length === 1 && !photo(files[0]));
+  const button = (what, i, name, text) =>
+    '<button type="button" class="secondary" data-page-' + what + '="' + i + '" aria-label="' + esc(name) + '">' + text + "</button>";
+  const list = box.querySelector("ol");
+  list.innerHTML = files.length < 2 ? "" : files.map((_, i) =>
+    '<li><span class="page-no">' + esc("Page " + (i + 1)) + "</span>" +
+    (i ? button("up", i, "Move page " + (i + 1) + " forward", "Forward") : "") +
+    button("remove", i, "Remove page " + (i + 1), "Remove") + "</li>").join("");
+  [...list.children].forEach((li, i) => li.prepend(thumb(files[i])));
+}
+
+document.addEventListener("change", (event) => {
+  const add = event.target;
+  if (!add.matches?.("[data-add-pages]") || !add.files.length) return;
+  const input = add.form.elements.file, files = [...input.files, ...add.files];
+  // Emptied, so the same photo can be chosen again.
+  add.value = "";
+  changePages(input, files);
+});
+document.addEventListener("click", (event) => {
+  const b = event.target.closest?.("[data-page-up],[data-page-remove]");
+  if (!b) return;
+  const form = b.form, files = [...form.elements.file.files];
+  if (b.dataset.pageUp) {
+    const at = Number(b.dataset.pageUp);
+    files.splice(at - 1, 0, ...files.splice(at, 1));
+    changePages(form.elements.file, files);
+    // The page moved keeps the focus, to go on moving it.
+    (form.querySelector('[data-page-up="' + (at - 1) + '"]') || form.querySelector('[data-page-remove="' + (at - 1) + '"]'))?.focus();
+  } else {
+    files.splice(Number(b.dataset.pageRemove), 1);
+    changePages(form.elements.file, files);
+    // Only a PDF left: no page is added to it.
+    (form.querySelector(".photo-pages").hidden ? form.elements.file : form.querySelector("[data-add-pages]")).focus();
+  }
+});

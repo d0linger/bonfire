@@ -54,10 +54,12 @@ import {
   eventsStepNote,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
-import { attachmentLimit, fitPhoto } from "./photo.js";
+import { attachmentLimit } from "./photo.js";
+import { documentField, fitDocument, putFiles, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
+import { bindSlips, slipFields } from "./slip-choice.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
@@ -80,7 +82,7 @@ import {
   slots,
   recoverReadOnly,
 } from "./store.js";
-import { download, b64, checkSize, from64 } from "./files.js";
+import { download, pdfTab, b64, checkSize, from64 } from "./files.js";
 import { offlineScreens, readinessNotes } from "./offline.js";
 import {
   types,
@@ -92,6 +94,7 @@ import {
   availableNumbers,
   journalMatches,
   documentedBookings,
+  documentsOnBookings,
   offeredPresets,
   presetSet,
   likelyDuplicates,
@@ -365,7 +368,9 @@ function dismissEditor() {
 // before it is discarded, and a second Escape discards it.
 function recordChanged() {
   const form = entryDialog.querySelector("#record");
-  return !!form && !!recordBaseline && JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]);
+  // Pages photographed one after the other are work as well; a single file is chosen again at once.
+  return !!form && !!recordBaseline &&
+    (form.elements.file?.files?.length > 1 || JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]));
 }
 // A booking typed in this tab outlives a reload or a crashed tab: its values
 // stay in the tab's session storage, which ends with the tab, until it is
@@ -412,6 +417,7 @@ function storedDraft() {
 // attempt whose save is unconfirmed goes along, so resuming checks the server
 // before anything is saved again.
 function recordDraft(form, withAttempt) {
+  const files = [...(form.querySelector('input[type="file"]')?.files || [])];
   return {
     user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
     page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
@@ -420,10 +426,12 @@ function recordDraft(form, withAttempt) {
     // carries unseen, and the values it filled in, which another invoice replaces.
     billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
     claimFilled: form.dataset.claimFilled || "",
-    // The shared receipt the document holds, which comes back with it.
+    // The shared receipt the document holds, which comes back with it, unless
+    // it was taken out of the form. The other files chosen do not.
     sharedReceipt: entryDialog.dataset.sharedReceipt || "",
+    sharedChosen: files.some(isSharedFile), files: files.length,
     walletAction: entryTrigger?.dataset.walletAction,
-    file: !!form.querySelector('input[type="file"]')?.files.length, donorAccess,
+    file: !!files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
     photoReduced,
   };
@@ -1630,17 +1638,22 @@ function slipActions(list, numberOf) {
   const stale = staleSlips(numberOf).slice(0, slipLimit);
   if (!slipChoice.length && !stale.length) return "";
   return '<div class="actions slip-actions">' +
-    (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips">' + esc("Print receipt slips for the " + slipChoice.length + (slipChoice.length === 1 ? " entry shown" : " entries shown")) + "</button>" : "") +
+    (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
     (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "") +
     "</div>";
+}
+function checkSlips(ids) {
+  if (!ids.length) throw Error("Select the bookings to print.");
+  if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
 }
 // The slips are made from the bookings as shown; the server records them
 // only if every number and revision still holds, and the file is offered
 // only once it has, so a slip that counts as printed was printed as it is.
-async function printSlips(ids) {
-  if (!ids.length) throw Error("Select the bookings to print.");
-  if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
+async function printSlips(ids, offer = download) {
+  checkSlips(ids);
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), numberOf = journalNumberOf(all);
+  // One deleted while it was being chosen has no slip any more.
+  if (!ids.every((id) => byID.has(id))) throw Error("A booking has changed or is no slip's. Reload the cashbook.");
   const chosen = ids.map((id) => byID.get(id)).sort((a, b) => numberOf.get(a.ID) - numberOf.get(b.ID));
   const org = all.find((r) => r.Kind === "organization")?.Data || {};
   const { cashSlips } = await import("./export.js");
@@ -1660,20 +1673,72 @@ async function printSlips(ids) {
     };
   }), { logo: org.File || "", organization: org.Label || "", language });
   await api("slips", { Event: s.event.ID, Entries: chosen.map((r) => ({ ID: r.ID, Number: numberOf.get(r.ID), Revision: r.Revision })) });
-  download(blob, translatedIn(language, "Receipt slips") + ".pdf");
+  offer(blob, translatedIn(language, "Receipt slips") + ".pdf");
   await sync();
   show();
+}
+// The entries the cashbook shows, to tick those to print, in its own order.
+function chooseSlips(trigger) {
+  const numberOf = journalNumberOf(), changed = new Set(staleSlips(numberOf).map((r) => r.ID)), byID = new Map(rows().map((r) => [r.ID, r]));
+  const list = slipChoice.map((id) => byID.get(id)).filter(Boolean);
+  openEditor(trigger, "Print receipt slips",
+    "<p>These are the entries the cashbook shows with its search and filters. One PDF holds all you tick, two to a page.</p>" +
+      form("slip-choice", slipFields(list.map((r) => ({
+        ID: r.ID, number: numberOf.get(r.ID), date: r.Data.Date, type: entryType(r), text: described(r), amount: flowAmount(r),
+        state: changed.has(r.ID) ? "changed" : s.slips?.[r.ID] ? "printed" : "fresh",
+      }))), "Create PDF", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form");
+  // The cashbook's own search, so both find the same.
+  bindSlips(f, (query) => {
+    const found = searchWithDocuments(query, listedWithBooking(recordKinds(page, !offlineEnabled)));
+    return (id) => found(byID.get(id));
+  });
+  // Not the search: on a phone its keyboard would cover the list.
+  f.querySelector("[data-slip-tick]").focus();
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const ids = new FormData(f).getAll("slip");
+      // Before a tab opens for them.
+      checkSlips(ids);
+      const tab = pdfTab(translatedIn(interfaceLanguage(), "The PDF is being created…"));
+      try {
+        await printSlips(ids, (blob, name) => {
+          tab.show(blob, name);
+          closeEditor();
+        });
+        // The cashbook was drawn again, and its button with it.
+        if (document.activeElement === document.body) article.querySelector('[data-act="printSlips"]')?.focus({ preventScroll: true });
+      } finally {
+        tab.drop();
+      }
+    });
+  });
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.('[data-act="printSlips"],[data-act="reprintSlips"],[data-print-slip]');
   if (!b) return;
-  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : b.dataset.act === "printSlips" ? slipChoice : staleSlips().slice(0, slipLimit).map((r) => r.ID)));
+  if (b.dataset.act === "printSlips") return void action(() => chooseSlips(b));
+  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : staleSlips().slice(0, slipLimit).map((r) => r.ID)));
 });
 // Each booking's journal number: from 1 in date order over the workspace.
 // A booking entered or removed later moves the numbers after it.
 function journalNumberOf(list = rows()) {
   return new Map(journalNumbers(list).map(({ row, number }) => [row.ID, number]));
 }
+// Whether a list of these kinds holds an entry under the filters in force,
+// the search aside. A document belongs to the event of its booking.
+function listFilter(kinds) {
+  if (!isBookingList()) return (r) => kinds.includes(r.Kind);
+  const documented = journalFilters.document ? documentedBookings(rows()) : undefined;
+  const event = (r) => assignmentOf(r.Kind === "attachment" && r.Data.Reference ? { ID: r.Data.Reference } : r)?.Event || "none";
+  return (r) => kinds.includes(r.Kind) && journalMatches(r, journalFilters, documented) && (!journalFilters.event || event(r) === journalFilters.event);
+}
+// The documents this list shows with their booking. One whose booking the
+// filters leave out keeps its line, and asked for by their type they all do.
+const listedWithBooking = (kinds) =>
+  isBookingList() && journalFilters.kind !== "attachment" ? documentsOnBookings(rows(), listFilter(kinds)) : new Map();
 function journalTable(list, editable = []) {
   const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
   if (journalShown.key !== key) journalShown = { key, count: journalWindow };
@@ -1681,7 +1746,7 @@ function journalTable(list, editable = []) {
   const totalsOf =
     list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
   const kinds = recordKinds(page, !offlineEnabled),
-    all = rows().filter((r) => kinds.includes(r.Kind)).length,
+    all = rows().filter((r) => kinds.includes(r.Kind)).length - listedWithBooking(kinds).size,
     totals = summary(list),
     chips = filterChips();
   const basis =
@@ -1722,10 +1787,12 @@ function journalTable(list, editable = []) {
   const documented = documentedBookings(rows());
   // The journal number by date, as the exports and the receipt slips state it.
   const numberOf = journalNumberOf();
+  // In the order of those numbers: within a day as they were entered.
   const order = new Map(list.map((r, i) => [r, i]));
   const sorted = [...list].sort(
     (a, b) =>
       (a.Data.Date || "").localeCompare(b.Data.Date || "") ||
+      (Number(a.Data.PostingOrder) || 0) - (Number(b.Data.PostingOrder) || 0) ||
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
@@ -1739,7 +1806,7 @@ function journalTable(list, editable = []) {
   // The mark is explained above the table, where it is read before the rows.
   return (
     basis +
-    slipActions(list, numberOf) +
+    slipActions(sorted, numberOf) +
     (outside
       ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
       : "") +
@@ -2461,6 +2528,9 @@ article.addEventListener("click", (event) => {
 // journal, where the booking it belongs to is chosen; a Read account is told
 // it cannot record one.
 const sharedReceiptLife = 15 * 60 * 1000;
+// The file a share put into the open form.
+let sharedFile = /** @type {File | null} */ (null);
+const isSharedFile = (file) => !!sharedFile && ["name", "size", "lastModified"].every((key) => file[key] === sharedFile[key]);
 // A receipt opened in a document is held for its account for a day.
 const heldReceiptLife = 24 * 60 * 60 * 1000;
 // Set while a shared receipt waits for the general cashbook to be opened.
@@ -2587,25 +2657,21 @@ async function takeSharedReceipt() {
   openRecord(article.querySelector('[data-act="focusEntry"]'));
   const input = entryDialog.querySelector('#record [name="file"]');
   if (!input) return;
-  putFile(input, file);
+  sharedFile = file;
+  putFiles(input, [file]);
   // Kept until this document is saved or discarded, so a reload brings it back.
   entryDialog.dataset.sharedReceipt = holding;
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
 }
-// A file chosen for an input, as if picked by hand.
-function putFile(input, file) {
-  const files = new DataTransfer();
-  files.items.add(file);
-  input.files = files.files;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-}
 async function fileDigest(file) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), (x) => x.toString(16).padStart(2, "0")).join("");
 }
-// The file a save went out with, found again from the one chosen: reduced, in
+// The file a save went out with, found again from those chosen: reduced, in
 // full resolution, or as it was, the way earlier releases sent it.
 async function photoSent(chosen, digest) {
-  for (const variant of [() => fitPhoto(chosen), () => fitPhoto(chosen, true), () => ({ file: chosen, change: "" })]) {
+  const variants = [() => fitDocument(chosen), () => fitDocument(chosen, true)];
+  if (chosen.length === 1) variants.push(() => ({ file: chosen[0], change: "" }));
+  for (const variant of variants) {
     const { file, change } = await variant();
     if (file.size <= attachmentLimit && (await fileDigest(file)) === digest) return { file, change };
   }
@@ -2615,14 +2681,27 @@ async function photoSent(chosen, digest) {
 // resolution where that makes a difference.
 async function showPhotoSize(form) {
   const box = form.querySelector(".photo-size"), { file, fullPhoto } = form.elements;
-  const chosen = file.files[0], full = fullPhoto.checked;
-  const usual = chosen && (await fitPhoto(chosen)), saved = full && chosen ? await fitPhoto(chosen, true) : usual;
+  const files = [...file.files], [chosen] = files, full = fullPhoto.checked, says = box.querySelector("p");
+  if (files.length > 1) {
+    box.hidden = false;
+    says.textContent = "The pages are being joined…";
+  }
+  let usual, saved, problem = "";
+  try {
+    usual = chosen && (files.length > 1 && full ? null : await fitDocument(files));
+    saved = full && chosen ? await fitDocument(files, true) : usual;
+  } catch (e) {
+    problem = e.message;
+  }
   // Another choice was made meanwhile.
-  if (file.files[0] !== chosen || fullPhoto.checked !== full) return;
-  box.hidden = !usual?.change || usual.change === "unreadable";
+  if (file.files.length !== files.length || files.some((one, i) => file.files[i] !== one) || fullPhoto.checked !== full) return;
+  if (problem) return void (says.textContent = problem);
+  box.hidden = files.length < 2 && (!usual?.change || usual.change === "unreadable");
   if (box.hidden) return;
   const size = (n) => (n < 1e6 ? Math.ceil(n / 1000) + " kB" : new Intl.NumberFormat("de-AT", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n / 1e6) + " MB");
-  box.querySelector("p").textContent = saved.change === "converted"
+  says.textContent = saved.change === "joined"
+    ? files.length + " pages will be saved as one PDF with " + size(saved.file.size) + "."
+    : saved.change === "converted"
     ? "Will be saved as a JPEG with " + size(saved.file.size) + "."
     : saved.change
       ? "Will be reduced from " + size(chosen.size) + " to " + size(saved.file.size) + "."
@@ -2630,7 +2709,10 @@ async function showPhotoSize(form) {
 }
 document.addEventListener("change", (e) => {
   const form = e.target.form;
-  if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) showPhotoSize(form);
+  if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) {
+    if (e.target.name === "file") showPages(form);
+    showPhotoSize(form);
+  }
 });
 // The shared receipt this tab holds, by its key: the tab's storage outlasts
 // a reload, and another tab never opens it.
@@ -3447,11 +3529,8 @@ function formFields(k, countPhase = "") {
         "Associated transaction",
         Object.keys(types).filter((n) => n !== "attachment"),
       ) +
-      label(
-        "PDF, JPEG or PNG",
-        '<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" required>',
-      ) +
-      '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived.</p>' +
+      documentField +
+      '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived. Several photos become one PDF, a page each.</p>' +
       '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>';
   else if (k === "template")
     f += select(
@@ -4056,16 +4135,23 @@ function listSearch(query) {
     });
   };
 }
+// The same for a list that shows documents with their booking: held names the
+// booking of each, which is found by them too, as they have no line.
+function searchWithDocuments(query, held) {
+  const found = listSearch(query);
+  const byDocument = new Set(rows().filter((r) => held.has(r.ID) && found(r)).map((r) => held.get(r.ID)));
+  return (r) => byDocument.has(r.ID) || !!found(r);
+}
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
-  const documented = isBookingList() && journalFilters.document ? documentedBookings(rows()) : undefined;
-  const searched = filter.trim() ? listSearch(filter) : null;
+  const passes = listFilter(kinds);
+  const held = listedWithBooking(kinds);
+  const searched = filter.trim() ? searchWithDocuments(filter, held) : null;
   const set = rows().filter(
     (r) =>
-      kinds.includes(r.Kind) &&
-      (!isBookingList() || journalMatches(r, journalFilters, documented)) &&
-      (!isBookingList() || !journalFilters.event || (assignmentOf(r)?.Event || "none") === journalFilters.event) &&
+      passes(r) &&
+      !held.has(r.ID) &&
       (!searched || searched(r)),
   );
   // Donations are listed by date, the newest first, under their number and sum.
@@ -4661,6 +4747,9 @@ function openRecord(trigger, item = null, copy = null) {
     // Focus goes back to the booking in the list, as the details close.
     trigger = article.querySelector('[data-booking-detail="' + CSS.escape(attachTo.ID) + '"]') || trigger;
   }
+  // So it does from a document corrected there.
+  if (item?.Kind === "attachment" && entryDialog.contains(trigger))
+    trigger = article.querySelector('[data-booking-detail="' + CSS.escape(item.Data.Reference || "") + '"]') || trigger;
   kind = item?.Kind || copy?.Kind || walletKind || (kinds.includes(kind) ? kind : kinds[0]);
   // On the closing page a new entry starts with what still blocks the
   // closing: the opening balance, then the actual balance.
@@ -4939,13 +5028,16 @@ async function resumeRecord() {
   if (!compare && draft.claimFilled) form.dataset.claimFilled = draft.claimFilled;
   if (!compare && billKept && draft.billContact && !form.elements.namedItem("Contact")) form.dataset.billContact = draft.billContact;
   const billGone = !compare && !!draft.values.get("field_bill") && !billKept;
-  // A shared receipt the document held comes back with it.
-  const receipt = draft.sharedReceipt ? await heldReceipt(draft.sharedReceipt) : null;
+  // A shared receipt the document held comes back with it. One taken out of
+  // the form does not, but still leaves the device with this document.
+  const takenOut = draft.sharedChosen === false;
+  const receipt = draft.sharedReceipt && !takenOut ? await heldReceipt(draft.sharedReceipt) : null;
   const fileInput = form.querySelector('[name="file"]');
   if (receipt && fileInput) {
-    putFile(fileInput, receipt);
-    entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
+    sharedFile = receipt;
+    putFiles(fileInput, [receipt]);
   }
+  if (draft.sharedReceipt && (receipt || takenOut) && fileInput) entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -4962,8 +5054,10 @@ async function resumeRecord() {
     await checkRecordSave();
   } else if (!compare) {
     entryDialog.querySelector(".entry-status").textContent =
-      "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "") +
-      (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
+      receipt && fileInput && draft.files > 1
+        ? "Draft restored. Review it before saving. Only the shared photo is still here: add the other pages again."
+        : "Draft restored. Review it before saving." + (draft.file && !(receipt && fileInput) ? " Select the attachment again." : "") +
+          (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
   }
 }
 
@@ -5042,6 +5136,7 @@ async function checkRecordSave(retry = false) {
   confirmDone(
     {
       reduced: "Saved. The server confirmed this entry. The photo was reduced; the reduced picture is the one archived.",
+      joined: "Saved. The server confirmed this entry. The photos were stored as one PDF; that PDF is the one archived.",
       converted: "Saved. The server confirmed this entry. The picture was stored as a JPEG; that picture is the one archived.",
     }[change] || "Saved. The server confirmed this entry.",
   );
@@ -10491,7 +10586,7 @@ async function submit(f) {
     }
     if (kind === "attachment") {
       delete d.fullPhoto;
-      const chosen = f.elements.file.files[0] || vals.file;
+      const picked = [...f.elements.file.files], chosen = picked.length ? picked : [vals.file];
       // An unconfirmed save kept without its file goes out again as it was
       // sent, with that file: a late first request is then the same save.
       const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
@@ -10505,7 +10600,7 @@ async function submit(f) {
         await checkRecordSave(true);
         return false;
       }
-      const { file, change } = await fitPhoto(chosen, !!vals.fullPhoto);
+      const { file, change } = await fitDocument(chosen, !!vals.fullPhoto);
       if (change === "unreadable") throw Error("This photo cannot be read. Take it again or choose another file.");
       photoReduced = change;
       if (!file.size || file.size > attachmentLimit)
@@ -10848,9 +10943,11 @@ document.addEventListener("submit", (e) => {
       if (inEditor && close !== false) closeEditor();
       if (change)
         confirmDone(
-          change === "reduced"
-            ? "Saved. The photo was reduced; the reduced picture is the one archived."
-            : "Saved. The picture was stored as a JPEG; that picture is the one archived.",
+          change === "joined"
+            ? "Saved. The photos were stored as one PDF; that PDF is the one archived."
+            : change === "reduced"
+              ? "Saved. The photo was reduced; the reduced picture is the one archived."
+              : "Saved. The picture was stored as a JPEG; that picture is the one archived.",
         );
       const invoice = invoiceAfterSave;
       invoiceAfterSave = null;
