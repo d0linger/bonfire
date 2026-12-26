@@ -10561,7 +10561,7 @@ async function submit(f) {
     }
     if (kind === "attachment") {
       delete d.fullPhoto;
-      const chosen = [...f.elements.file.files];
+      const picked = [...f.elements.file.files], chosen = picked.length ? picked : [vals.file];
       // An unconfirmed save kept without its file goes out again as it was
       // sent, with that file: a late first request is then the same save.
       const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
