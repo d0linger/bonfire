@@ -96,8 +96,10 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 3. Die Kennung des Kontakts suchen:
 
    ```sh
-   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label' FROM directory WHERE data->>'Label' ILIKE '%Nachname%'"
+   docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT id, data->>'Label', data->'Fields'->>'mergedInto' FROM directory WHERE data->>'Label' ILIKE '%Nachname%'"
    ```
+
+   Steht in der letzten Spalte eine Kennung, ist die Zeile eine Dublette dieses Kontakts: mit dessen Kennung weitermachen.
 
    Wurden Dubletten in diesen Kontakt zusammengeführt, löscht BONFIRE sie mit: Sie liegen archiviert mit eigenem Namen, eigener Adresse und eigenem Geburtsdatum vor. Alle Kennungen, die Schritt 5 löscht, nennt:
 
@@ -120,9 +122,9 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 
 Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
-**Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert, ebenso jede mitgelöschte Dublette. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung jeder Kennung mit dem Akteur „Operator“, ohne Namen.
+**Ergebnis.** Der Kontakt heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert, ebenso jede mitgelöschte Dublette. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung jeder Kennung mit dem Akteur `service/operator`, ohne Namen.
 
-**Vor Schema 67 gelöschte Kontakte.** Bis Dezember 2026 löschte dieser Weg nur die genannte Kennung; ihre Dubletten blieben mit allen Angaben im Archiv. Nur wenn damals ein Kontakt gelöscht wurde, einmal nachsehen:
+**Vor Schema 67 gelöschte Kontakte.** Bis Dezember 2026 löschte dieser Weg nur die genannte Kennung; ihre Dubletten blieben mit allen Angaben im Archiv. Nur wenn damals ein Kontakt gelöscht wurde, einmal gleich nach der Aktualisierung nachsehen:
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT d.id, d.data->>'Label', d.data->'Fields'->>'lifecycleReason' FROM directory d LEFT JOIN directory k ON k.id=d.data->'Fields'->>'mergedInto' WHERE d.data->'Fields'->>'lifecycleReason' LIKE 'Zusammengeführt mit %' AND (k.id IS NULL OR k.data->'Fields'->>'lifecycleReason'='Nach Ablauf der Aufbewahrung gelöscht')"
@@ -130,9 +132,9 @@ docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT d.id, d.data->>'Lab
 
 Der Grund nennt den Kontakt, in den die Dublette zusammengeführt wurde. Ist dieser gelöscht, auch die Dublette auf dem beschriebenen Weg löschen, von Schritt 1 an und mit ihrer eigenen Kennung.
 
-**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen.
+**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Beiseitegelegte Archive in `verschlossen` und Rückfalldatenbanken `bf_rollback_…` entfernt nur der Betreiber.
 
-**Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung angehalten lassen und zuerst jeden „erledigten“ Eintrag des Löschverzeichnisses wiederholen, dessen Abschluss am selben Tag wie die Sicherung oder später liegt.
+**Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung anhalten oder angehalten lassen und zuerst jeden „erledigten“ Eintrag des Löschverzeichnisses wiederholen, dessen Abschluss am selben Tag wie die Sicherung oder später liegt.
 
 Bei einem „ausstehenden“ Eintrag steht nicht fest, ob die Löschung gelang oder an einer Buchung scheiterte, die in der Sicherung vielleicht fehlt. Ihn deshalb nur dann ebenso wiederholen, wenn nach den Belegen seit der Sicherung keine Buchung einen seiner Kontakte nannte, auch keine später umgebuchte oder entfernte. Die Namen zeigt die zweite Abfrage aus Schritt 3, für jede Kennung einzeln. Sonst und im Zweifel den Eintrag stehen lassen und wie jede neue Löschung erst angehen, wenn die fehlenden Buchungen nachgetragen sind: Dann entscheidet BONFIRE, ob eine davon sie verhindert.
 
