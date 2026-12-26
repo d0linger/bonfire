@@ -26,8 +26,9 @@ function changePages(input, files) {
 
 const same = (a, b) => a.length === b.length && a.every((file, i) => file === b[i]);
 // The last documents joined, usual and in full resolution: the form says how
-// large one is before it is saved.
+// large one is before it is saved. They go with the form.
 let joined = [];
+document.addEventListener("close", () => (joined = []), true);
 /**
  * The chosen files as the one that is stored, with what became of it: a single
  * file as fitPhoto gives it, several photos "joined" into a PDF.
