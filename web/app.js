@@ -8664,7 +8664,8 @@ let backupProblems = [],
 function backupFindings(answer) {
   return backupNotices(answer).concat(Object.entries(backupTargets).flatMap(([target, label]) => {
     const state = backupState(answer, target);
-    if (state === "failed") return [label + " · The last run failed."];
+    if (state === "failed")
+      return [label + " · " + (answer[target].retryAt ? "The last run failed. BONFIRE tries again by itself." : "The last run failed.")];
     if (state === "warning") return [label + " · The last run ended with a note."];
     if (state !== "overdue") return [];
     const hours = Math.floor(answer[target].overdue / 3600);

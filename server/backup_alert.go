@@ -101,6 +101,29 @@ func backupAlertText(action, target, outcome string, at time.Time) (string, stri
 	return title, subject + " ist am " + at.UTC().Format("02.01.2006 um 15:04") + " UTC " + ended + ". Details unter Verwaltung › Backup."
 }
 
+// backupRetryNote says when a failed scheduled backup is repeated, or that its
+// repeats failed too.
+func backupRetryNote(retry int, again *time.Time) string {
+	switch {
+	case again != nil:
+		return " Nächster Versuch um " + again.UTC().Format("15:04") + " UTC."
+	case retry == 1:
+		return " Auch eine Wiederholung ist fehlgeschlagen."
+	case retry > 1:
+		return fmt.Sprintf(" Auch %d Wiederholungen sind fehlgeschlagen.", retry)
+	}
+	return ""
+}
+
+// backupCaughtUpAlert says that a repeat succeeded after the failure told before.
+func backupCaughtUpAlert(target string, at time.Time) (string, string) {
+	what := "Die Sicherung auf den lokalen Speicher"
+	if target == "s3" {
+		what = "Die Kopie in den S3-Speicher"
+	}
+	return "BONFIRE: Sicherung nachgeholt", what + " ist am " + at.UTC().Format("02.01.2006 um 15:04") + " UTC gelungen, nachdem ein Versuch davor fehlgeschlagen war."
+}
+
 // backupKeyAlert says that jobs wait for the archives' key (tellKey).
 func backupKeyAlert() (string, string) {
 	return "BONFIRE: Sicherungen angehalten", "Der Schlüssel der Sicherungen fehlt, ist beschädigt oder gehört nicht zu den vorhandenen Archiven. Bis die richtige Kopie eingespielt ist, laufen keine Sicherungen und keine Wiederherstellung. Details unter Verwaltung › Backup."
@@ -121,11 +144,12 @@ func (b *backupWorker) alertInterrupted(keys []string) {
 		if key == "probe" {
 			action, target = "probe", ""
 		}
-		at := backupNow()
-		if attempt := b.state.Last[key].LastAttempt; attempt != nil {
-			at = *attempt
+		at, last := backupNow(), b.state.Last[key]
+		if last.LastAttempt != nil {
+			at = *last.LastAttempt
 		}
 		title, message := backupAlertText(action, target, "failed", at)
+		message += backupRetryNote(0, last.RetryAt)
 		alert := b.alert
 		sends.Go(func() {
 			if err := alert.send(title, message); err != nil {

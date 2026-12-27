@@ -499,7 +499,7 @@ func (b *backupWorker) recoverSwap(ctx context.Context, c *pgx.Conn) error {
 	}
 	b.auditResult(ended)
 	if !slices.ContainsFunc(before, func(r backupResult) bool { return r.Job == ended.Job && r.Outcome == ended.Outcome }) {
-		b.alertResult(ended)
+		b.alertResult(ended, false, nil)
 	}
 	return nil
 }

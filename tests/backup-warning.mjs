@@ -2,9 +2,12 @@
 // backup or restore test failed or is overdue, and reaches the backup page
 // from there. So it is with a missing backup key, which holds every backup and
 // restore until its copy is back. An account that is not an administrator never
-// reads the status.
+// reads the status. So are a disk filling up, an installation without backups
+// and a copy of the key not checked for long; the copy is checked in the browser
+// against the worker's real key, and only its checksum is sent.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, within } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
@@ -82,6 +85,23 @@ try {
     assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), [noKey, "A restore is still being completed."]);
     await context.close();
 
+    // A failure the worker repeats by itself, no backups, a disk filling up and
+    // a copy of the key that was never checked.
+    ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
+      body: { local: { enabled: true, outcome: "failed", retryAt: "2854-05-20T10:00:00Z" }, unprotected: true, keyCopy: { due: true },
+        space: { low: true, free: 1.9 * 1024 ** 3, total: 2 ** 40, full: new Date(Date.now() + 23.5 * 86400000).toISOString() } },
+    }));
+    await page.locator("#backup-check").waitFor();
+    assert.deepEqual(await page.locator("#backup-check li").allInnerTexts(), [
+      "No backup was made for more than a week, and no schedule is set up.",
+      "The storage for backups lasts for about 23 more days. Make room or shorten the retention.",
+      "Check your own copy of the backup key. Without it nobody can open the backups once this host is lost.",
+      "Local volume · The last run failed. BONFIRE tries again by itself.",
+    ]);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the screen.");
+    assert.deepEqual(errors, []);
+    await context.close();
+
     // On time, and late by less than the alert's 15 minutes: no warning.
     ({ context, page, errors } = await open({ width, height }, phone, "leitung", testPassword(), {
       body: { local: { enabled: true, outcome: "ok", overdue: 600 }, probe: { enabled: true, outcome: "ok" } },
@@ -150,7 +170,7 @@ try {
   const restoring = async (route) => {
     const response = await route.fetch(), state = await response.json();
     const restore = { job: "synthetic", action: "promote", target: "local", at: "2854-05-20T10:00:00Z", actor: "leitung" };
-    await route.fulfill({ response, json: { ...state, active: false, keyMissing: !settled, restorePending: !settled,
+    await route.fulfill({ response, json: { ...state, active: false, keyMissing: !settled, restorePending: !settled, keyCopy: { due: false },
       recent: [{ ...restore, ...(settled ? { outcome: "ok", message: "Restore complete. Sign in again." } : { outcome: "warning", message: "The restore could not be confirmed. The restored database may already be in use; the worker checks again." }) }] } });
   };
   await page.route(files, restoring);
@@ -175,6 +195,41 @@ try {
   await page.unroute(files);
   await page.unroute(save);
   await page.unroute("**/api/admin/backup?files=all");
+  // The operator's copy is compared with the key the worker really uses. The
+  // browser sends its checksum, never the file.
+  await page.getByRole("button", { name: "Backups", exact: true }).click();
+  const project = process.env.COMPOSE_PROJECT_NAME;
+  assert.ok(project, "The test needs its own Compose project.");
+  const key = execFileSync("docker", ["compose", "-p", project, "exec", "-T", "backup", "cat", "/var/lib/bonfire-key/backup.key"]);
+  assert.equal(key.length, 32);
+  const sent = [];
+  page.on("request", (request) => request.method() === "POST" && sent.push(request.postData()));
+  const other = Buffer.from(key);
+  other[3] ^= 1;
+  await page.getByRole("button", { name: "Check copy", exact: true }).click();
+  const check = page.locator("dialog.bk-dialog");
+  const choose = async (buffer) => {
+    await check.getByLabel("Copy of the key").setInputFiles({ name: "backup.key", mimeType: "application/octet-stream", buffer });
+    await check.getByRole("button", { name: "Check copy", exact: true }).click();
+  };
+  await choose(Buffer.concat([key, Buffer.from("\n")]));
+  await check.getByText("This file is not a copy of one.").waitFor();
+  assert.deepEqual(sent, []);
+  await choose(other);
+  await check.getByText("This file is not the key in use.").waitFor();
+  await choose(key);
+  await check.waitFor({ state: "detached" });
+  await page.getByText("Your copy is the key in use.").waitFor();
+  assert.deepEqual(sent.map((body) => JSON.parse(body)), [other, key].map((file) => ({ action: "keycopy", copy: createHash("sha256").update(file).digest("hex") })));
+  const box = page.locator("section").filter({ has: page.getByRole("heading", { name: "Your copy of the key", exact: true }) });
+  await box.getByText("Fits", { exact: true }).waitFor();
+  assert.match(await box.innerText(), /Fits\s+Last checked [^]*Next reminder: \d\d\/\d\d\/\d{4}/);
+  const kept = await call("admin/backup?files=none");
+  assert.equal(kept.keyCopy.due, false);
+  assert.ok(Date.parse(kept.keyCopy.next) - Date.parse(kept.keyCopy.at) === 180 * 86400000 && kept.keyCopy.actor === "leitung", JSON.stringify(kept.keyCopy));
+  const next = new Date(kept.keyCopy.next).toLocaleDateString("en-GB", { timeZone: "Europe/Vienna" });
+  assert.ok((await box.innerText()).includes("Next reminder: " + next));
+  assert.ok(kept.space.free > 0 && kept.space.low === false, JSON.stringify(kept.space));
   // System status names a job that ended with a note, also one without a schedule.
   await page.route("**/api/admin/backup", async (route) => {
     const response = await route.fetch(), state = await response.json();
