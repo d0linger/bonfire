@@ -222,6 +222,7 @@ try {
   await page.getByText("Your copy is the key in use.").waitFor();
   assert.deepEqual(sent.map((body) => JSON.parse(body)), [other, key].map((file) => ({ action: "keycopy", copy: createHash("sha256").update(file).digest("hex") })));
   const box = page.locator("section").filter({ has: page.getByRole("heading", { name: "Your copy of the key", exact: true }) });
+  await box.getByText("Fits", { exact: true }).waitFor();
   assert.match(await box.innerText(), /Fits\s+Last checked [^]*Next reminder: \d\d\/\d\d\/\d{4}/);
   const kept = await call("admin/backup?files=none");
   assert.equal(kept.keyCopy.due, false);
