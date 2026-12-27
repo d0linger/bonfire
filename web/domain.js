@@ -774,12 +774,30 @@ export function backupState(answer, target) {
   if ((Number(health?.overdue) || 0) > 15 * 60) return "overdue";
   return runs && health?.outcome === "warning" ? "warning" : "";
 }
-// What holds for all targets at once: no key that fits the backups is there, or
-// a restore is not settled yet.
-export function backupNotices(answer) {
+// What holds for all targets at once: no key that fits the backups is there, a
+// restore is not settled yet, nothing makes backups, their storage fills up, or
+// the operator's copy of the key was not checked for long.
+export function backupNotices(answer, now = Date.now()) {
   const notices = [];
   if (answer?.keyMissing) notices.push("The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.");
   if (answer?.restorePending) notices.push("A restore is still being completed.");
+  if (answer?.unprotected) notices.push("No backup was made for more than a week, and no schedule is set up.");
+  const space = answer?.space;
+  if (space?.low) {
+    const days = space.full ? Math.floor((Date.parse(space.full) - now) / 86400000) : NaN;
+    notices.push(
+      (days > 1
+        ? "The storage for backups lasts for about " + days + " more days."
+        : days === 1
+          ? "The storage for backups lasts for about one more day."
+          : space.full
+            ? "The storage for backups has no room for the next backup."
+            : "The storage for backups has no room for three more backups.") + " Make room or shorten the retention.");
+  }
+  if (answer?.keyCopy?.due)
+    notices.push(answer.keyCopy.at
+      ? "The last check of your copy of the backup key is more than 180 days old. Check it again."
+      : "Check your own copy of the backup key. Without it nobody can open the backups once this host is lost.");
   return notices;
 }
 export async function countID(kind, wallet, phase) {

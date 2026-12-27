@@ -772,7 +772,23 @@ test("a missing key and a restore not settled hold for all backup targets", asyn
   const restore = "A restore is still being completed.";
   assert.deepEqual(backupNotices({ keyMissing: true, restorePending: true }), [key, restore]);
   assert.deepEqual([{ keyMissing: true }, { restorePending: true }].map(backupNotices), [[key], [restore]]);
-  assert.deepEqual([null, undefined, {}, { keyMissing: false, restorePending: false }].flatMap(backupNotices), []);
+  assert.deepEqual([null, undefined, {}, { keyMissing: false, restorePending: false, unprotected: false, space: null, keyCopy: { due: false } }].flatMap((answer) => backupNotices(answer)), []);
+});
+
+test("no backups, a disk filling up and an unchecked copy of the key are told for the installation", async () => {
+  const { backupNotices } = await import("../web/domain.js");
+  const now = Date.parse("2026-03-04T12:00:00Z"), told = (answer) => backupNotices(answer, now);
+  const space = (hours) => ({ space: { low: true, free: 1, full: hours === null ? undefined : new Date(now + hours * 3600000).toISOString() } });
+  assert.deepEqual([space(null), space(5), space(30), space(24 * 23 + 5)].map((answer) => told(answer)[0].split(". ")[0]), [
+    "The storage for backups has no room for three more backups",
+    "The storage for backups has no room for the next backup",
+    "The storage for backups lasts for about one more day",
+    "The storage for backups lasts for about 23 more days",
+  ]);
+  assert.deepEqual(told({ space: { low: false, free: 1 } }), []);
+  assert.match(told({ unprotected: true })[0], /^No backup was made/);
+  assert.match(told({ keyCopy: { due: true } })[0], /^Check your own copy/);
+  assert.match(told({ keyCopy: { due: true, at: "2025-01-01T00:00:00Z" } })[0], /more than 180 days old/);
 });
 
 test("an advance stays open until it is repaid, alone or as a share", () => {

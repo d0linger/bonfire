@@ -21,6 +21,8 @@ type backupCommand struct {
 	Cron         string `json:"cron"`
 	Days         int    `json:"days"`
 	Confirmation string `json:"confirmation"`
+	// Copy is the SHA-256 of the operator's copy of the key (checkKeyCopy).
+	Copy string `json:"copy,omitempty"`
 }
 
 func confirmedRestore(value string) bool { return value == "RESTORE" || value == "WIEDERHERSTELLEN" }
@@ -211,7 +213,7 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 			}
 			raw, err := json.Marshal(command.backupCommand)
 			if err != nil {
-				http.Error(w, "Invalid backup command", http.StatusBadRequest)
+				http.Error(w, "Invalid job.", http.StatusBadRequest)
 				return
 			}
 			body = bytes.NewReader(raw)
