@@ -140,13 +140,14 @@ func TestBackupAlertInterrupted(t *testing.T) {
 	defer server.Close()
 	began := time.Date(2026, 5, 6, 7, 8, 0, 0, time.UTC)
 	b := &backupWorker{alert: &backupAlert{url: server.URL, format: "ntfy", client: server.Client()}}
-	b.state.Last = map[string]backupHealth{"s3": {Outcome: "failed", LastAttempt: &began}, "probe": {Outcome: "failed"}}
+	again := began.Add(15 * time.Minute)
+	b.state.Last = map[string]backupHealth{"s3": {Outcome: "failed", LastAttempt: &began, RetryAt: &again}, "probe": {Outcome: "failed"}}
 	// Startup saves the failed state right after, so the sends have ended.
 	b.alertInterrupted([]string{"s3", "probe"})
 	mu.Lock()
 	defer mu.Unlock()
 	sort.Strings(got)
-	if len(got) != 2 || !strings.HasPrefix(got[0], "Der Wiederherstellungstest ist") || !strings.Contains(got[1], "S3-Speicher ist am 06.05.2026 um 07:08") {
+	if len(got) != 2 || !strings.HasPrefix(got[0], "Der Wiederherstellungstest ist") || !strings.Contains(got[1], "S3-Speicher ist am 06.05.2026 um 07:08") || !strings.HasSuffix(got[1], "Nächster Versuch um 07:23 UTC.") || strings.Contains(got[0], "Nächster") {
 		t.Fatalf("alerts: %q", got)
 	}
 	quiet := &backupWorker{}

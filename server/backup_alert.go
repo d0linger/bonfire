@@ -144,11 +144,12 @@ func (b *backupWorker) alertInterrupted(keys []string) {
 		if key == "probe" {
 			action, target = "probe", ""
 		}
-		at := backupNow()
-		if attempt := b.state.Last[key].LastAttempt; attempt != nil {
-			at = *attempt
+		at, last := backupNow(), b.state.Last[key]
+		if last.LastAttempt != nil {
+			at = *last.LastAttempt
 		}
 		title, message := backupAlertText(action, target, "failed", at)
+		message += backupRetryNote(0, last.RetryAt)
 		alert := b.alert
 		sends.Go(func() {
 			if err := alert.send(title, message); err != nil {
