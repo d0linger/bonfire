@@ -1,0 +1,301 @@
+// Entering a booking in one go: its receipt and a new contact are saved with
+// it, a phone starts with one tap, an entry closed by mistake comes back, and
+// a save whose answer was lost settles itself. The overview lists what is new.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import AxeBuilder from "@axe-core/playwright";
+import sharp from "sharp";
+import { chromium } from "./english-browser.mjs";
+import { admin, onlineClient, unusedYears } from "./local-api.mjs";
+
+const call = await onlineClient(), base = process.env.BONFIRE_URL;
+const [y] = await unusedYears(call, 6000, 6900), day = y + "-04-08";
+const year = await call("years", { Name: "Quick entry " + y, Starts: y + "-01-01", Ends: y + "-12-31" });
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General), route = "online?event=" + ledger.ID;
+const photo = (background) => sharp({ create: { width: 300, height: 400, channels: 3, background } }).jpeg().toBuffer();
+const file = (name, buffer) => ({ name, mimeType: "image/jpeg", buffer });
+const pages = [file("till.jpg", await photo("#ffffff")), file("back.jpg", await photo("#dddddd"))];
+const entries = async () => (await call(route, {})).entries;
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+// Signed in once: many sign-ins side by side are refused.
+const first = await browser.newContext();
+assert.equal((await first.request.post(base + "/api/login", { headers: { Authorization: admin } })).status(), 200);
+const storageState = await first.storageState();
+async function open(phone, path = "/", prepare = async () => {}) {
+  const errors = [];
+  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1360, height: 900 }, isMobile: phone, hasTouch: phone, storageState });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  // The start opens the year chosen last in this tab.
+  await page.addInitScript(([user, id]) => sessionStorage.setItem("bonfire-selection-" + user, JSON.stringify([id])), ["leitung", year.ID]);
+  await prepare(page);
+  await page.goto(base + path);
+  await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').waitFor({ state: "attached" });
+  const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  await settled();
+  const dialog = page.locator("#entry-dialog"), form = dialog.locator("#record");
+  const button = (name) => dialog.getByRole("button", { name, exact: true });
+  return {
+    page, context, dialog, form, button, settled, errors,
+    says: page.locator("#confirmation"),
+    book: async () => {
+      await page.evaluate(() => document.querySelector('nav [data-page="Journal"]').click());
+      await settled();
+    },
+    start: async (kind, label, amount) => {
+      await page.locator('article [data-act="focusEntry"]').first().click();
+      await dialog.locator("[name=type]").selectOption(kind);
+      await form.locator("[name=Label]").fill(label);
+      await form.locator("[name=Date]").fill(day);
+      await form.locator("[name=amount]").fill(amount);
+    },
+    saved: () => dialog.waitFor({ state: "hidden" }),
+    plain: () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    accessible: async (scope, where) => {
+      const report = await new AxeBuilder({ page }).include(scope).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], where);
+    },
+  };
+}
+const named = async (label) => (await entries()).filter((r) => r.Data.Label === label && r.Kind !== "attachment" && r.Kind !== "attachment-file");
+
+// Receipt and contact with the booking, on a computer and on a phone.
+async function together(phone) {
+  const tag = randomUUID().slice(0, 8);
+  // The search shows once there is a contact to find.
+  await call(route, { Ops: [{ ID: randomUUID(), Kind: "contact", Target: randomUUID(), Base: 0, Data: { Label: "Known " + tag, Date: day } }] });
+  const at = await open(phone), { page, form, button, dialog } = at;
+  await at.book();
+  await at.start("expense", "Hoses " + tag, "48,20");
+  const receipt = form.locator(".receipt-field"), list = receipt.locator(".photo-pages li");
+  assert.equal(await receipt.locator(".take-photo").isVisible(), phone, "the camera is offered where there is one");
+  assert.equal(await receipt.locator(".paste-hint").isVisible(), !phone);
+  assert.equal(await receipt.locator("[data-take-photo]").getAttribute("capture"), "environment");
+  await receipt.locator(phone ? "[data-take-photo]" : "[name=file]").setInputFiles(pages[0]);
+  assert.equal(await list.count(), 1);
+  await receipt.getByRole("button", { name: "Remove the receipt" }).click();
+  assert.equal(await list.count(), 0);
+  // A picture pasted into the form is added; cells of a spreadsheet are not.
+  const paste = (text) => page.evaluate(async ([bytes, text]) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(bytes)], "pasted.jpg", { type: "image/jpeg" }));
+    if (text) data.setData("text/plain", text);
+    document.querySelector("#record [name=Label]").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [[...pages[0].buffer], text]);
+  await paste("48,20");
+  assert.equal(await list.count(), 0);
+  await paste("");
+  assert.equal(await list.count(), 1);
+  await receipt.locator("[data-add-pages]:not([data-take-photo])").setInputFiles(pages[1]);
+  await receipt.getByText(/^2 pages will be saved as one PDF/).waitFor();
+
+  // A name the list does not know is added with one press and complete there.
+  await form.locator("details.record-extra > summary").click();
+  await form.locator(".contact-cell .picker-search").fill("Supplier " + tag);
+  await form.getByRole("button", { name: "Add “Supplier " + tag + "” as a new contact" }).click();
+  const contact = form.locator(".new-contact");
+  assert.equal(await contact.locator("[name=newContactName]").inputValue(), "Supplier " + tag);
+  assert.equal(await form.locator("[name=Contact]").isVisible(), false);
+  await contact.locator("[name=newContactStreet]").fill("Example lane 1");
+  await contact.locator("[name=newContactZip]").fill("9999");
+  await contact.locator("[name=newContactTown]").fill("Example town");
+  assert.ok(await at.plain());
+  await at.accessible("#entry-dialog", (phone ? "phone" : "computer") + " expense with receipt and contact");
+  const sent = page.waitForRequest((r) => r.url().includes("/api/online?") && r.postDataJSON()?.Ops?.length);
+  await button("Save").click();
+  assert.deepEqual((await sent).postDataJSON().Ops.map((o) => o.Kind), ["contact", "expense", "attachment", "attachment-file"], "one request carries them all");
+  await at.saved();
+  const [booking] = await named("Hoses " + tag), all = await entries();
+  const document = all.find((r) => r.Kind === "attachment" && r.Data.Reference === booking.ID);
+  assert.equal(document.Data.Filename, "pasted.pdf");
+  const supplier = all.find((r) => r.Kind === "contact" && r.ID === booking.Data.Contact);
+  assert.equal(supplier.Data.Label, "Supplier " + tag);
+  assert.equal(supplier.Data.Address, "Example lane 1\n9999 Example town");
+  assert.equal(supplier.Data.Fields.town, "Example town");
+  await at.settled();
+  assert.equal(await page.locator("article .journal .doc-mark").count() > 0, true);
+
+  // The same name is not entered twice, and the list is still there to choose from.
+  await at.start("expense", "Couplings " + tag, "5,00");
+  await form.locator("details.record-extra > summary").click();
+  await form.getByRole("button", { name: "Add a new contact" }).click();
+  await contact.locator("[name=newContactName]").fill("supplier  " + tag);
+  await button("Save").click();
+  await dialog.getByRole("alert").getByText("A contact with this name exists already.", { exact: false }).waitFor();
+  await form.getByRole("button", { name: "Choose from the contacts instead" }).click();
+  await form.locator("[name=Contact]").selectOption(supplier.ID);
+  await button("Save").click();
+  await at.saved();
+  assert.equal((await named("Couplings " + tag))[0].Data.Contact, supplier.ID);
+  assert.equal((await entries()).filter((r) => r.Kind === "contact" && r.Data.Label.toLowerCase().startsWith("supplier") && r.Data.Label.includes(tag)).length, 1);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
+// An entry closed by mistake comes back with its photo and its new contact.
+async function broughtBack(phone) {
+  const tag = randomUUID().slice(0, 8), at = await open(phone), { page, form, button, dialog } = at;
+  const offer = page.locator("#discarded");
+  await at.book();
+  // Nothing typed, nothing offered.
+  await page.locator('article [data-act="focusEntry"]').first().click();
+  await button("Cancel").click();
+  await at.saved();
+  assert.equal(await offer.textContent(), "");
+  await at.start("expense", "Closed " + tag, "7,30");
+  await form.locator("[name=file]").setInputFiles(pages[0]);
+  // Leaving the camera or the choice of a file leaves the entry as it is.
+  await form.locator("[name=file]").evaluate((input) => input.dispatchEvent(new Event("cancel", { bubbles: true })));
+  assert.equal(await dialog.locator(".discard-check").count(), 0);
+  await form.locator("details.record-extra > summary").click();
+  await form.getByRole("button", { name: "Add a new contact" }).click();
+  await form.locator("[name=newContactName]").fill("Returned " + tag);
+  await button("Cancel").click();
+  await at.saved();
+  await offer.getByText("Closed " + tag + ", € 7,30").waitFor();
+  assert.ok(await at.plain());
+  await at.accessible("#discarded", (phone ? "phone" : "computer") + " bring back");
+  if (phone) {
+    const [end, bar] = await page.evaluate(() => [document.querySelector("#discarded").getBoundingClientRect().bottom, document.querySelector("#tabbar").getBoundingClientRect().top]);
+    assert.ok(end <= bar, "the offer stays above the bar");
+  }
+  await offer.getByRole("button", { name: "Bring back" }).click();
+  await form.waitFor();
+  assert.equal(await form.locator("[name=Label]").inputValue(), "Closed " + tag);
+  assert.equal(await form.locator("[name=amount]").inputValue(), "7,30");
+  assert.equal(await form.locator(".photo-pages li").count(), 1);
+  assert.equal(await form.locator("[name=newContactName]").inputValue(), "Returned " + tag);
+  assert.equal(await offer.textContent(), "");
+  await button("Save").click();
+  await at.saved();
+  const [booking] = await named("Closed " + tag), all = await entries();
+  assert.ok(all.some((r) => r.Kind === "attachment" && r.Data.Reference === booking.ID));
+  assert.equal(all.find((r) => r.ID === booking.Data.Contact).Data.Label, "Returned " + tag);
+  // It goes by itself after a while.
+  await at.start("income", "Forgotten " + tag, "1,00");
+  await page.clock.install();
+  await button("Cancel").click();
+  await offer.getByText("Forgotten " + tag, { exact: false }).waitFor();
+  await page.mouse.move(5, 5);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.clock.runFor(23000);
+  assert.equal(await offer.textContent(), "");
+  assert.equal(await dialog.isVisible(), false);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
+// A save whose answer is lost is looked up, and sent again only if it is missing.
+async function lost() {
+  const tag = randomUUID().slice(0, 8), at = await open(false), { page, form, button, dialog } = at;
+  const note = "Saved. The connection was gone for a moment; BONFIRE checked that the entry is stored once.";
+  const writes = [];
+  page.on("request", (r) => r.url().includes("/api/online?") && r.postDataJSON()?.Ops && writes.push(r.postDataJSON()));
+  await at.book();
+  // It never arrived, twice: the third time goes through, unchanged.
+  await at.start("expense", "Never arrived " + tag, "3,10");
+  await form.locator("[name=file]").setInputFiles(pages[0]);
+  await page.route("**/api/online?*", (r) => r.abort("failed"), { times: 2 });
+  await button("Save").click();
+  await dialog.getByText("BONFIRE is checking whether the entry was saved", { exact: false }).waitFor();
+  await at.saved();
+  await at.says.getByText(note).waitFor();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0], writes[1], "the same save goes out again");
+  assert.equal((await named("Never arrived " + tag)).length, 1);
+  // It arrived and only the answer was lost: nothing is sent again.
+  writes.length = 0;
+  await at.start("expense", "Answer lost " + tag, "3,20");
+  await page.route("**/api/online?*", async (r) => { await r.fetch(); await r.abort("failed"); }, { times: 1 });
+  await button("Save").click();
+  await at.saved();
+  await at.says.getByText(note).waitFor();
+  assert.equal(writes.length, 1);
+  assert.equal((await named("Answer lost " + tag)).length, 1);
+  // Refused on the second try: the entry is open again, with the reason.
+  await at.start("expense", "Refused " + tag, "3,30");
+  let tries = 0;
+  await page.route("**/api/online?*", (r) => {
+    if (!r.request().postDataJSON()?.Ops) return r.continue();
+    return ++tries === 1 ? r.abort("failed") : r.fulfill({ status: 422, body: "Validation rejected this entry." });
+  });
+  await button("Save").click();
+  await dialog.getByRole("alert").getByText("Validation rejected this entry.").waitFor();
+  assert.ok(await form.evaluate((f) => !f.inert));
+  assert.equal(await dialog.locator(".entry-status").textContent(), "");
+  await page.unroute("**/api/online?*");
+  await button("Save").click();
+  await at.saved();
+  assert.equal((await named("Refused " + tag)).length, 1);
+  // No answer for longer: the person can check, and BONFIRE does so by itself
+  // as soon as the server answers again.
+  await at.start("expense", "Long gap " + tag, "3,40");
+  let gone = true;
+  await page.route("**/api/online?*", (r) => (gone ? r.abort("failed") : r.continue()));
+  await button("Save").click();
+  await button("Refresh entries").waitFor();
+  assert.ok(await form.evaluate((f) => f.inert));
+  gone = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await at.saved();
+  assert.equal((await named("Long gap " + tag)).length, 1);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
+// One tap on the phone, the icon's shortcuts, and the list of what is new.
+async function oneTap() {
+  const seen = [];
+  const at = await open(true, "/", (page) => page.route("**/api/news", (r) => {
+    if (r.request().method() === "POST") seen.push(r.request().postDataJSON());
+    return r.fulfill({ json: { seen: r.request().method() === "POST" ? 1 : 0 } });
+  })), { page, form, dialog } = at;
+  const news = page.getByRole("region", { name: "New in BONFIRE" });
+  await news.waitFor();
+  assert.equal(await news.locator("li").count(), 5);
+  assert.ok(await at.plain());
+  await at.accessible("#news", "what is new");
+  await news.getByRole("button", { name: "Open the form: Receipt together with the booking" }).click();
+  await form.locator(".receipt-field").waitFor();
+  assert.equal(await dialog.locator("[name=type]").inputValue(), "expense");
+  await page.keyboard.press("Escape");
+  await at.saved();
+  await page.evaluate(() => document.querySelector('nav [data-page="Übersicht"], #tabbar [data-page="Übersicht"]').click());
+  await news.getByRole("button", { name: "Got it" }).click();
+  await news.waitFor({ state: "hidden" });
+  assert.deepEqual(seen, [{ Seen: 1 }]);
+  const record = page.locator("#tabbar").getByRole("button", { name: "Record", exact: true });
+  await record.click();
+  const camera = page.waitForEvent("filechooser");
+  await dialog.locator(".quick-record").filter({ hasText: "Expense with receipt" }).click();
+  await (await camera).setFiles(pages[0]);
+  assert.equal(await form.locator(".photo-pages li").count(), 1);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await at.saved();
+  await record.click();
+  await dialog.locator(".quick-record").filter({ hasText: "Straight to the amount" }).click();
+  await form.waitFor();
+  assert.equal(await dialog.locator("[name=type]").inputValue(), "income");
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+  const manifest = await (await fetch(base + "/manifest.webmanifest")).json();
+  await Promise.all(manifest.shortcuts.map(async ({ url }) => {
+    const by = await open(true, url);
+    await by.form.waitFor();
+    assert.equal(await by.dialog.locator("[name=type]").inputValue(), new URL(url, base).searchParams.get("record"));
+    assert.equal(new URL(by.page.url()).search, "", "a reload does not open it again");
+    assert.deepEqual(by.errors, []);
+    await by.context.close();
+  }));
+}
+
+try {
+  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), oneTap()]);
+  for (const { reason } of results) if (reason) console.error(reason);
+  assert.ok(results.every((r) => r.status === "fulfilled"), "a part of the quick entry failed");
+  console.log("PASS quick entry");
+} finally {
+  await browser.close();
+}

@@ -351,16 +351,10 @@ try {
     },
     { times: 1 },
   );
-  await submit("record");
-  await page
-    .getByRole("alert")
-    .getByText(/did not confirm this operation/)
-    .waitFor();
+  await page.locator("#record button:not([type=button]):not([data-next])").click();
+  await modal.getByText(/BONFIRE is checking whether the entry was saved/).waitFor();
   assert.ok(await editor.evaluate(form => form.inert));
   assert.ok(await modal.locator("[name=type]").isDisabled());
-  await modal
-    .getByRole("button", { name: "Refresh entries" })
-    .click();
   await page.getByRole("cell", { name: uncertain, exact: true }).waitFor();
   assert.equal(
     await page.getByRole("cell", { name: uncertain, exact: true }).count(),

@@ -799,6 +799,8 @@ func main() {
 	mux.HandleFunc("POST /api/manage", route(a.manage))
 	mux.HandleFunc("GET /api/workplace", route(a.workplace))
 	mux.HandleFunc("GET /api/session", route(a.sessionState))
+	mux.HandleFunc("GET /api/news", route(a.news))
+	mux.HandleFunc("POST /api/news", route(a.news))
 	mux.HandleFunc("POST /api/session", route(a.sessionState))
 	mux.HandleFunc("GET /api/events", route(a.events))
 	mux.HandleFunc("POST /api/search", route(a.search))

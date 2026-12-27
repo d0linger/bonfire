@@ -239,7 +239,7 @@ try {
     assert.equal(await stored(refused), 1);
 
     // The proxy's page says nothing about the save: it may have arrived. The
-    // entries are checked first, and it is booked once.
+    // page looks it up by itself, and it is booked once.
     const lost = "Lost answer " + viewport.width + " " + tag;
     await fill(lost);
     await page.route(later, async (route) => {
@@ -247,11 +247,11 @@ try {
       await route.fulfill(proxyPage);
     }, { times: 1 });
     await button(dialog, "Save").click();
-    await button(dialog, "Refresh entries").waitFor();
+    await dialog.getByText("BONFIRE is checking whether the entry was saved", { exact: false }).waitFor();
     assert.ok(await form.evaluate((f) => f.inert), "An unconfirmed entry can be changed" + at);
     await plain("A save without an answer");
-    await button(dialog, "Refresh entries").click();
     await dialog.waitFor({ state: "detached" });
+    await page.locator("#confirmation").getByText("BONFIRE checked that the entry is stored once.", { exact: false }).waitFor();
     assert.equal(await stored(lost), 1);
 
     // Reading again without a connection says so in the page's words.

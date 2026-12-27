@@ -130,7 +130,7 @@ try {
   await page.locator("dialog[open]").getByText("Select the wallet that received the cash.").waitFor();
   await record.locator("[name=payWallet]").selectOption(wallet.Target);
   // The server saves the claim and its cash, but the answer is lost: the
-  // form saves nothing more until the entries are read again, which show the
+  // form looks the save up by itself instead of sending it again, so there is
   // one claim with its one cash payment.
   let lost;
   const answered = new Promise((done) => (lost = done));
@@ -147,10 +147,12 @@ try {
   } finally {
     await page.unroute("**/api/online?event=*");
   }
-  await page.locator("dialog[open] .entry-error").filter({ hasText: "The server did not confirm this operation." }).waitFor();
   assert.equal(await save.isDisabled(), true);
-  await page.locator("dialog[open]").getByRole("button", { name: "Refresh entries" }).click();
   await record.waitFor({ state: "detached" });
+  // Its document is offered, as after any other save.
+  await page.locator("dialog[open]").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog[open]").waitFor({ state: "detached" });
   const now = await entries();
   const claim = now.find((r) => r.Kind === "sponsorship" && r.Data.Label === "Cash banner " + tag);
   assert.ok(claim, "The cash sponsorship was not saved.");

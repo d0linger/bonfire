@@ -121,9 +121,9 @@ try {
     await chooser.waitFor();
     assert.match(await chooser.locator(".booking-target").innerText(), /General cashbook/);
     const choices = () => chooser.locator(".quick-record strong").allInnerTexts();
-    assert.deepEqual(await choices(), ["Record transaction", "Record donation", "Record paper receipt", "Internal transfer"]);
+    assert.deepEqual(await choices(), ["Expense with receipt", "Income received", "Another transaction", "Record donation", "Record paper receipt", "Internal transfer"]);
     await accessible(page, "#entry-dialog", colorScheme + " record chooser");
-    await chooser.locator(".quick-record").first().click();
+    await chooser.locator(".quick-record").filter({ hasText: "Another transaction" }).click();
     const form = page.getByRole("dialog", { name: "Record transaction" });
     await form.waitFor();
     await page.locator("#record [name=Label]").fill(label);
@@ -143,13 +143,15 @@ try {
     await chooser.waitFor();
     assert.match(await chooser.locator(".booking-target").innerText(), new RegExp(festival.Name));
     assert.deepEqual(await choices(), [
-      "Record event transaction",
+      "Expense with receipt",
+      "Income received",
+      "Another event transaction",
       "Record donation",
       "Record interim count",
       "Record paper receipt",
       "Internal transfer",
     ]);
-    await chooser.locator(".quick-record").nth(2).click();
+    await chooser.locator(".quick-record").filter({ hasText: "Record interim count" }).click();
     await page.getByRole("dialog", { name: "Record interim count" }).waitFor();
     assert.equal(await page.locator("#record [name=Label]").inputValue(), "Interim count");
     await page.keyboard.press("Escape");
@@ -182,7 +184,9 @@ try {
     await chooser.waitFor();
     assert.match(await chooser.locator(".booking-target").innerText(), /General cashbook/);
     assert.deepEqual(await chooser.locator(".quick-record strong").allInnerTexts(), [
-      "Record transaction",
+      "Expense with receipt",
+      "Income received",
+      "Another transaction",
       "Record donation",
       "Record paper receipt",
       "Internal transfer",

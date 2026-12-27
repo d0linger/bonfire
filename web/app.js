@@ -55,7 +55,8 @@ import {
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
-import { documentField, fitDocument, putFiles, showPages } from "./photo-pages.js";
+import { newsCard, newsEdition } from "./news.js";
+import { documentField, fitDocument, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
@@ -116,7 +117,7 @@ import {
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
-import { answerOf, listening, mayChange, noAnswer, reach, refusal } from "./reach.js";
+import { answerOf, listening, mayChange, noAnswer, reach, refusal, silence } from "./reach.js";
 import {
   receiptForm,
   cashPayments,
@@ -319,6 +320,7 @@ function closeEditor() {
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
+  awaitsServer = false;
   // A reduced photo belongs to the entry in the dialog; closing it discards both.
   photoReduced = "";
   edit = null;
@@ -362,7 +364,53 @@ function closeEditor() {
 }
 function dismissEditor() {
   if (entryDialog.querySelector('[data-act="resumeRecord"]')) suspendedRecord = null;
+  const form = entryDialog.querySelector("#record");
+  const files = [...(form?.elements.file?.files || [])];
+  const lost = !offlineEnabled && form && onlineUser && s && !suspendedRecord && (files.length || recordChanged())
+    ? { draft: recordDraft(form, unconfirmedWrites.has(s.event.ID)), files, label: form.elements.Label?.value.trim(), amount: form.elements.amount?.value.trim() }
+    : null;
   closeEditor();
+  if (lost) offerBringBack(lost);
+}
+// An entry closed with something in it, by mistake perhaps, can be brought back
+// for a moment, its chosen files included. It is held by this page alone.
+const discardedNote = document.querySelector("#discarded");
+const bringBackWait = 20000;
+let discarded = null;
+function dropDiscarded() {
+  clearTimeout(discarded?.timer);
+  discarded = null;
+  discardedNote.replaceChildren();
+}
+function offerBringBack(entry) {
+  dropDiscarded();
+  discarded = entry;
+  discardedNote.innerHTML =
+    "<p><span>Entry discarded</span>" +
+    (entry.label || entry.amount ? '<small translate="no">' + esc([entry.label, entry.amount && "€ " + entry.amount].filter(Boolean).join(", ")) + "</small>" : "") +
+    "</p>" + button("bringBack", "Bring back", true);
+  // Not taken away under the finger or the keyboard's focus.
+  const end = () => {
+    if (discardedNote.matches(":focus-within") || (matchMedia("(hover: hover)").matches && discardedNote.matches(":hover"))) entry.timer = setTimeout(end, 2000);
+    else dropDiscarded();
+  };
+  entry.timer = setTimeout(end, bringBackWait);
+}
+async function bringBack() {
+  if (!discarded || entryDialog.open) return;
+  const { draft, files } = discarded;
+  dropDiscarded();
+  // The files come back from this page, a shared receipt too: its copy on the
+  // device went as the entry was closed.
+  suspendedRecord = { ...draft, sharedReceipt: "", filesGone: files.length ? "" : draft.filesGone };
+  try {
+    await resumeRecord(files);
+    keepDraft();
+  } catch (error) {
+    suspendedRecord = null;
+    dropDraft();
+    throw error;
+  }
 }
 // Escape is easily pressed by mistake: an entry with typed changes asks
 // before it is discarded, and a second Escape discards it.
@@ -477,6 +525,9 @@ entryDialog.addEventListener("close", () => {
   else void done;
 });
 entryDialog.addEventListener("cancel", (event) => {
+  // Leaving the camera or the choice of a file sends the same event from its
+  // field, which closes nothing here.
+  if (event.target !== entryDialog) return;
   event.preventDefault();
   if (busy) return;
   if (recordChanged() && !entryDialog.querySelector(".discard-check")) {
@@ -529,7 +580,11 @@ const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE_
 let serverRelease = pageRelease;
 // Stops every request of a start of the session that is under way.
 let startStop = null;
-async function api(path, body, token = auth, signal = startStop?.signal) {
+// How long a request waits while nothing is heard. The server gives its longest
+// answers up after a minute; an entry without a file is answered in moments,
+// and one given up too early is looked up (settleSave).
+const answerWait = 65000, entryWait = 20000;
+async function api(path, body, token = auth, signal = startStop?.signal, wait = answerWait) {
   // A refusal then names the field it concerns, beside its message.
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
@@ -543,15 +598,17 @@ async function api(path, body, token = auth, signal = startStop?.signal) {
   )
     headers["X-Bonfire-Donor"] = "true";
   const saving = mayChange(body), turn = endedSignIns;
+  const own = signal ? null : new AbortController();
   const sending = reach("/api/" + path, {
     method: body ? "POST" : "GET",
     headers,
     cache: "no-store",
     body: body ? JSON.stringify(body) : undefined,
-    signal,
+    signal: signal || own.signal,
   }, saving);
   // A server that takes a request of the start and falls silent is not there.
-  const response = await (startStop ? listening(sending, startStop, signInWait) : sending);
+  // Any other request ends as one without an answer instead of holding the page.
+  const response = await (startStop ? listening(sending, startStop, signInWait) : own ? listening(sending, own, wait, () => silence(saving)) : sending);
   // Every answer names the release the server runs. It is taken as each answer
   // arrives, so the last answer is the current one and none applies late.
   const release = response.headers.get("X-Bonfire-Release");
@@ -586,6 +643,7 @@ async function api(path, body, token = auth, signal = startStop?.signal) {
         storeDraft(suspendedRecord);
       }
       endedSignIns++;
+      dropDiscarded();
       // Last year's figures were checked for this sign-in only.
       previousStatement = null;
       previousAsked++;
@@ -868,6 +926,7 @@ function finishSignOut(requested = false) {
 async function endSession(keepEntry = false) {
   closePDFs();
   // A sign-out leaves no booking of this account in the tab for the next person.
+  dropDiscarded();
   if (!keepEntry) {
     suspendedRecord = null;
     dropDraft();
@@ -954,6 +1013,49 @@ function onlineSnapshot(out, previous = {}) {
 // told from one to a request sent before a later change.
 let readsSent = 0;
 const readOrder = new WeakMap();
+// An entry whose answer was lost: the page asks the server itself whether it
+// arrived. One that did not goes out once more, unchanged and under the same
+// reference, so that a late first request and this one are the same save. True
+// once it is saved; a refusal of the entry is thrown; false where the server
+// stays silent, which leaves the check to the person as before.
+const settlePauses = [1000, 2000, 4000];
+// Whether the answer to an entry was lost and it turned out saved all the same.
+let savedAfterAll = false;
+// Whether an entry still waits for a server that answers, to be looked up then.
+let awaitsServer = false;
+async function settleSave(path, body) {
+  const says = entryDialog.querySelector(".entry-status");
+  if (says) says.textContent = "The connection was interrupted. BONFIRE is checking whether the entry was saved…";
+  try {
+    return await lookUp(path, body);
+  } finally {
+    says?.replaceChildren();
+  }
+}
+async function lookUp(path, body) {
+  for (const pause of settlePauses) {
+    await new Promise((resolve) => setTimeout(resolve, pause));
+    let resent = false;
+    try {
+      const { applied } = await api(path, { CheckOperation: body.Ops[0].ID }, auth, undefined, entryWait);
+      if (applied !== true) {
+        if (applied !== false) return false;
+        resent = true;
+        await api(path, body);
+      }
+      savedAfterAll = true;
+      return true;
+    } catch (error) {
+      if (error.signedOut) throw error;
+      if (noAnswer(error)) continue;
+      if (resent && [400, 403, 409, 422].includes(error.status)) throw error;
+      return false;
+    }
+  }
+  awaitsServer = true;
+  return false;
+}
+const entryOpen = (id) => entryDialog.open && entryDialog.dataset.recordWorkspace === id;
 async function workspaceRequest(id, body) {
   if (!navigator.onLine)
     throw Error(
@@ -972,23 +1074,42 @@ async function workspaceRequest(id, body) {
     const form = entryDialog.querySelector("#record");
     if (form && !offlineEnabled && onlineUser && s && !suspendedRecord) storeDraft(recordDraft(form, true));
   }
+  const path = "online?event=" + encodeURIComponent(id);
   try {
     const sent = ++readsSent;
-    const result = await api("online?event=" + encodeURIComponent(id), body);
+    // A photo takes its time to go out, and nothing is heard meanwhile.
+    const small = body.Ops?.length && !body.Ops.some((o) => o.Data?.File);
+    const result = await api(path, body, auth, undefined, small ? entryWait : answerWait);
     unconfirmedWrites.delete(id);
     if (result && typeof result === "object") readOrder.set(result, sent);
     return result;
-  } catch (err) {
+  } catch (failure) {
+    let err = failure;
     // Without an answer, or after a server error, the save may have gone
     // through, unless the server is certain that nothing of it remains.
     if (changes && err.code !== "unchanged" && (!err.status || err.status >= 500)) {
       unconfirmedWrites.add(id);
+      let settled = false, refused = null;
+      if (recordAttempt === body && body.ReceiptOnly && entryOpen(id))
+        try {
+          settled = await settleSave(path, body);
+        } catch (error) {
+          if (error.signedOut) throw error;
+          refused = error;
+        }
+      if (settled) {
+        unconfirmedWrites.delete(id);
+        return { saved: true };
+      }
       // A server error keeps its reference, so the log line can be found.
-      throw Error(
+      if (!refused) throw Error(
         "The server did not confirm this operation. Check the server records after reconnecting." +
-          (err.reference ? " · Reference " + err.reference : ""),
-        { cause: err },
+          (failure.reference ? " · Reference " + failure.reference : ""),
+        { cause: failure },
       );
+      // Not saved, and the server says why: the entry is open to be corrected.
+      unconfirmedWrites.delete(id);
+      err = refused;
     }
     if (recordAttempt === body) {
       recordAttempt = null;
@@ -1048,6 +1169,18 @@ async function reprint(row, format, mail) {
   );
   if (mail) mailOriginal(mail);
 }
+// The workspace after a save. The line that lost the entry's answer may be
+// gone for a moment longer, which is no reason to stop the person.
+async function readAgain(id) {
+  for (const pause of savedAfterAll ? settlePauses : [])
+    try {
+      return await workspaceRequest(id, {});
+    } catch (error) {
+      if (!noAnswer(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  return workspaceRequest(id, {});
+}
 // An answer for a sign-in that has ended in the meantime.
 const signInEnded = () => Object.assign(Error("Sign in again."), { status: 401, signedOut: true });
 async function commit(next) {
@@ -1067,7 +1200,7 @@ async function commit(next) {
     let out = result;
     if (result.saved) {
       try {
-        out = await workspaceRequest(next.event.ID, {});
+        out = await readAgain(next.event.ID);
       } catch (error) {
         if (error.status === 401) throw error;
         unconfirmedWrites.add(next.event.ID);
@@ -1106,8 +1239,9 @@ function canWrite() {
         : "This workspace is read-only.",
     );
 }
-// Further new entries, such as the payment of a claim received in cash, go
-// in the same request after it.
+// Further new entries, such as the payment of a claim received in cash or the
+// receipt of an expense, go in the same request after it; what it names, such
+// as a new contact, before it. The server takes all of them or none.
 async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [], before = []) {
   canWrite();
   const next = structuredClone(s);
@@ -1121,20 +1255,23 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
       Base,
       Data,
     });
-  for (const [Kind, Data, Target] of before) append(Kind, Target, 0, Data);
-  if (k === "attachment") {
-    const { File, ...metadata } = d;
-    append(k, target, base, metadata);
-    const revision = String(base + 1);
-    append("attachment-file", await countID("file", target, revision), 0, {
+  // A document goes as two parts: what it is, and its file.
+  const add = async (Kind, Target, Base, Data) => {
+    if (Kind !== "attachment") return append(Kind, Target, Base, Data);
+    const { File, ...metadata } = Data;
+    append(Kind, Target, Base, metadata);
+    const revision = String(Base + 1);
+    append("attachment-file", await countID("file", Target, revision), 0, {
       Label: metadata.Label,
       Date: metadata.Date,
-      Reference: target,
+      Reference: Target,
       File,
-      Fields: { sha256: d.Fields.sha256, size: d.Fields.size, revision },
+      Fields: { sha256: Data.Fields.sha256, size: Data.Fields.size, revision },
     });
-  } else append(k, target, base, d);
-  for (const [Kind, Data] of further) append(Kind, crypto.randomUUID(), 0, Data);
+  };
+  for (const [Kind, Data, Target] of before) append(Kind, Target, 0, Data);
+  await add(k, target, base, d);
+  for (const [Kind, Data] of further) await add(Kind, crypto.randomUUID(), 0, Data);
   await commit(next);
 }
 // New entries go to the server together, in as few requests as its limit allows.
@@ -2557,10 +2694,15 @@ async function sharedReceiptStored() {
 // under way, behind whatever already waits for it: a click dropped while busy
 // would leave the receipt until the next start.
 function offerSharedReceipt() {
-  if (!busy) return void action(takeSharedReceipt);
+  if (!busy) return void action(takeArrival);
   const waiting = afterBusy;
-  if (waiting === takeSharedReceipt) return;
-  afterBusy = waiting ? async () => (await waiting(), await takeSharedReceipt()) : takeSharedReceipt;
+  if (waiting === takeArrival) return;
+  afterBusy = waiting ? async () => (await waiting(), await takeArrival()) : takeArrival;
+}
+// What the start was opened with: a shared receipt first, then a shortcut.
+async function takeArrival() {
+  await takeSharedReceipt();
+  if (!offlineEnabled && logged && s) takeShortcut();
 }
 async function takeSharedReceipt() {
   // The notes need only a signed-in account; a receipt waits for a cashbook.
@@ -3149,6 +3291,12 @@ function formFields(k, countPhase = "") {
       denominationFields() +
       '</div><div class="form">';
   if (k === "period") f += field("To", "Period end", "date", true);
+  // The receipt is taken with the booking and saved in the same step. A booking
+  // that seldom has one offers it under More details.
+  if (!edit && !offlineEnabled && receiptKinds.has(k)) {
+    if (receiptKinds.get(k)) f += receiptField;
+    else extra += receiptField;
+  }
   // Who paid an income, with the names of earlier incomes to choose from, as
   // an expense names its issuer.
   if (k === "income") {
@@ -3238,7 +3386,7 @@ function formFields(k, countPhase = "") {
     (!eventBooking &&
       ["payment", "outlay", "income", "expense"].includes(k))
   ) {
-    const contact = refs(
+    let contact = refs(
       "Contact",
       donorChoice
         ? "Donor from the contact directory"
@@ -3250,6 +3398,8 @@ function formFields(k, countPhase = "") {
       ["contact"],
       eventBooking,
     );
+    // A payment's contact is the one its receivable names.
+    if (!edit && !offlineEnabled && k !== "payment") contact = withNewContact(contact);
     if (donorChoice) donorPicker = contact;
     else if (simpleBooking && k !== "donation") extra += contact;
     else f += contact;
@@ -3654,6 +3804,71 @@ function formFields(k, countPhase = "") {
       extra +
       "</div></details>";
   return f;
+}
+// The bookings that take their receipt along: true where the field stands in
+// view, as paper mostly comes with them.
+const receiptKinds = new Map([
+  ["expense", true], ["bill", true], ["outlay", true], ["fee", true],
+  ["income", false], ["refund", false], ["donation", false], ["payment", false],
+]);
+// A contact not in the directory yet is entered where it is needed: its fields
+// take the place of the list and are saved with the booking.
+const withNewContact = (contact) =>
+  '<input type="checkbox" name="newContact" hidden><div class="contact-cell">' + contact + '<button type="button" class="text-button" data-new-contact="open">Add a new contact</button></div>' +
+  '<fieldset class="new-contact" hidden disabled><legend>New contact</legend><div class="form">' +
+  field("newContactName", "Name of the person, company or club", "text", true) +
+  field("newContactStreet", "Street and house number") +
+  field("newContactZip", "Postal code") +
+  field("newContactTown", "Town or city") +
+  field("newContactEmail", "Email address (optional)", "email") +
+  '</div><p class="hint">The contact is saved together with this entry.</p>' +
+  '<button type="button" class="text-button" data-new-contact="close">Choose from the contacts instead</button></fieldset>';
+function updateNewContact(form) {
+  const box = form.querySelector(".new-contact");
+  if (!box) return;
+  const cell = box.previousElementSibling, off = !!box.closest("[data-choice-of][hidden]"), open = form.elements.newContact.checked;
+  box.hidden = box.disabled = !open;
+  cell.hidden = open;
+  for (const input of cell.querySelectorAll("select, input")) input.disabled = off || open;
+}
+// Says which name would be added while the search finds no contact.
+function nameNewContact(form, found) {
+  const add = form.querySelector('[data-new-contact="open"]'), name = form.querySelector(".contact-cell .picker-search")?.value.trim();
+  if (add) add.textContent = name && !found ? "Add “" + verbatim(name) + "” as a new contact" : "Add a new contact";
+}
+entryDialog.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-new-contact]"), form = b?.form;
+  if (!form) return;
+  const open = b.dataset.newContact === "open", f = form.elements;
+  f.newContact.checked = open;
+  if (open) {
+    f.Contact.value = "";
+    if (!f.newContactName.value) f.newContactName.value = form.querySelector(".contact-cell .picker-search")?.value.trim() || "";
+  }
+  updateNewContact(form);
+  (open ? f.newContactName : form.querySelector('[data-new-contact="open"]')).focus();
+  keepDraft();
+});
+// Takes a new contact out of an entry's values: the entry names it, and it is
+// saved before it. Its identity stays with the form, so an entry sent again
+// after a refusal names the same one.
+function newContact(form, d) {
+  const given = {};
+  for (const name of ["Name", "Street", "Zip", "Town", "Email"]) {
+    given[name] = String(d["newContact" + name] ?? "").trim();
+    delete d["newContact" + name];
+  }
+  const wanted = d.newContact;
+  delete d.newContact;
+  if (!wanted) return [];
+  if (!given.Name) throw Object.assign(Error("Enter the name of the new contact."), { field: "newContactName" });
+  const same = (name) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase("de");
+  if (rows().some((r) => r.Kind === "contact" && same(r.Data.Label) === same(given.Name)))
+    throw Object.assign(Error("A contact with this name exists already. Choose it from the contacts, or add what tells the two apart to the name."), { field: "newContactName" });
+  d.Contact = form.dataset.newContact ||= crypto.randomUUID();
+  const Fields = Object.fromEntries([["street", given.Street], ["zip", given.Zip], ["town", given.Town], ["email", given.Email]].filter(([, v]) => v));
+  const Address = [given.Street, [given.Zip, given.Town].filter(Boolean).join(" ")].filter(Boolean).join("\n");
+  return [["contact", { Label: given.Name, Date: d.Date || today(), ...(Address && { Address }), Fields }, d.Contact]];
 }
 // Contacts and the organization profile are no bookings: they keep a date
 // for the record, which the form does not ask for.
@@ -4528,12 +4743,15 @@ function quickRecordChoices() {
   // Only Admin and Write reach this point, and both record every kind.
   const allowed = (target, k) => recordKinds(target, true).includes(k);
   return [
-    [book, "income", general ? "Record transaction" : "Record event transaction", "Income, expense or another type", "BookOpen"],
+    // What comes up every week starts with one tap; the camera opens with it.
+    [book, "expense+receipt", "Expense with receipt", "Take the photo right away", "Camera"],
+    [book, "income", "Income received", "Straight to the amount", "Plus"],
+    [book, "any", general ? "Another transaction" : "Another event transaction", "Choose the type yourself", "BookOpen"],
     [book, "donation", "Record donation", "With the donor's details", "HeartHandshake"],
     ...(general ? [] : [["Geldtaschen", "count:Zwischenstand", "Record interim count", "Count a wallet during the event", "Wallet"]]),
     [book, "paper", "Record paper receipt", "From the paper receipt book", "FileText"],
     [book, "transfer", "Internal transfer", "Between the accounts of this workspace", "ArrowLeftRight"],
-  ].filter(([target, k]) => allowed(target, k.split(":")[0]));
+  ].filter(([target, k]) => allowed(target, k === "any" ? "income" : k.split(/[:+]/)[0]));
 }
 function openQuickRecord(trigger) {
   const choices = quickRecordChoices();
@@ -4586,8 +4804,44 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
   }
   // A page alone, such as the donations to correct one of them.
   if (!wanted) return;
-  kind = wanted;
-  return openRecord(article.querySelector('[data-act="focusEntry"]'));
+  const withReceipt = wanted === "expense+receipt";
+  kind = withReceipt ? "expense" : wanted === "any" ? "income" : wanted;
+  openRecord(article.querySelector('[data-act="focusEntry"]'));
+  // The tap that chose this may open the camera; where a browser refuses, its
+  // button waits in the form.
+  if (withReceipt && navigator.userActivation?.isActive && matchMedia("(pointer: coarse)").matches) entryDialog.querySelector("#record [data-take-photo]")?.click();
+}
+// Which news this account has read; null while that is not known, and on a
+// server that cannot say, when the overview lists none.
+let newsSeen = null;
+const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : ""));
+async function askNews() {
+  const user = onlineUser, turn = endedSignIns;
+  newsSeen = null;
+  try {
+    let { seen } = await api("news");
+    // Nothing is new to an account created since the last news.
+    if (seen === null) ({ seen } = await api("news", { Seen: newsEdition }));
+    if (user !== onlineUser || turn !== endedSignIns || !Number.isInteger(seen)) return;
+    newsSeen = seen;
+    const place = article.querySelector("#news");
+    if (place) place.innerHTML = newsHere();
+  } catch {
+    // Asked again with the next sign-in or reload.
+  }
+}
+// The shortcuts of the installed app, on a long press of its icon, open an
+// entry: ?record=expense or ?record=income (manifest.webmanifest).
+const shortcutEntries = { expense: "expense+receipt", income: "income" };
+function takeShortcut() {
+  const wanted = shortcutEntries[new URLSearchParams(location.search).get("record")];
+  if (!wanted) return;
+  history.replaceState(history.state, "", location.pathname + location.hash);
+  // An entry left open is dealt with first.
+  if (entryDialog.open) return;
+  const [quickPage] = quickRecordChoices().find(([, k]) => k === wanted) || [];
+  if (!quickPage) return void (notice.textContent = "Nothing can be recorded in this workspace.");
+  quickRecord({ dataset: { quickPage, quickKind: wanted } });
 }
 const walletStages = [
   [
@@ -5002,7 +5256,7 @@ function offerResume(text) {
     text + '<div class="actions">' + button("resumeRecord", "Resume entry") + button("cancel", "Discard draft", true) + "</div>");
 }
 
-async function resumeRecord() {
+async function resumeRecord(files = []) {
   const draft = suspendedRecord;
   if (!draft || draft.user !== onlineUser?.user) return;
   donorAccess = draft.donorAccess && keepsBooks(onlineUser.role);
@@ -5052,7 +5306,8 @@ async function resumeRecord() {
   }
   if (draft.sharedReceipt && (receipt || takenOut) && fileInput) entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
   // Said again at every resumption until files are chosen.
-  const filesGone = receipt && fileInput ? (draft.files > 1 || draft.filesGone === "pages" ? "pages" : "") : draft.file || draft.filesGone ? "all" : "";
+  if (files.length && fileInput) putFiles(fileInput, files);
+  const filesGone = files.length ? "" : receipt && fileInput ? (draft.files > 1 || draft.filesGone === "pages" ? "pages" : "") : draft.file || draft.filesGone ? "all" : "";
   if (filesGone) form.dataset.filesGone = filesGone;
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
@@ -5107,8 +5362,11 @@ async function reviewLatestRecord() {
   showCorrection(entryDialog.querySelector("#record"), baseline, proposed);
 }
 
-async function checkRecordSave(retry = false) {
+// resend: a check BONFIRE makes by itself, moments after the save was asked
+// for, sends an entry that did not arrive once more instead of asking.
+async function checkRecordSave(retry = false, resend = false) {
   const body = recordAttempt, event = s.event.ID;
+  awaitsServer = false;
   if (!body || entryDialog.dataset.recordWorkspace !== event) throw Error("Reopen the original entry.");
   const path = "online?event=" + encodeURIComponent(event);
   if (retry) {
@@ -5138,6 +5396,7 @@ async function checkRecordSave(retry = false) {
           "The server has not confirmed this entry yet. Choose its file again and save: it is sent under the same reference.";
         return;
       }
+      if (resend) return checkRecordSave(true);
       const alert = entryDialog.querySelector(".entry-error");
       lockRecordForm(entryDialog.querySelector("#record"), true);
       alert.innerHTML = "The server has no confirmation for this submission. Retry the original entry once using the same reference." +
@@ -8273,6 +8532,8 @@ async function selectFiscalWorkspace(yearID, eventID) {
   const out = chosen ? await workspaceRequest(chosen.ID, {}) : null;
   // An answer for a sign-in that has ended opens nothing for the next one.
   if (turn !== endedSignIns) throw signInEnded();
+  // An entry just closed belongs to the workspace left.
+  dropDiscarded();
   bookingReturn = null;
   lastBookingRow = "";
   selectedYear = yearID;
@@ -8618,6 +8879,7 @@ async function onlineStart(user) {
     // must not stand there while the start goes on. One without an answer is
     // asked again by itself.
     watchSession().catch(() => {});
+    void askNews();
     return;
   }
   events = await api("events");
@@ -8756,6 +9018,11 @@ async function checkConnection() {
   if (request === healthRequest) {
     serverReachable = available;
     paintConnection();
+    // An entry whose save got no answer is looked up as soon as there is one.
+    if (available && awaitsServer && !busy && recordAttempt && s && entryOpen(s.event.ID) && unconfirmedWrites.has(s.event.ID)) {
+      awaitsServer = false;
+      void action(() => checkRecordSave(false, true));
+    }
   }
 }
 function shell() {
@@ -9388,7 +9655,7 @@ function show() {
           !offlineEnabled,
           editableKinds().includes("opening"),
           {
-            lead: resultsFirst ? resultPanels : "",
+            lead: (page === "Übersicht" ? '<div id="news">' + newsHere() + "</div>" : "") + (resultsFirst ? resultPanels : ""),
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
@@ -9749,6 +10016,30 @@ async function action(fn, waitIfBusy = false) {
     // So is one that waited for a sign-in that has ended: what it pointed at is gone.
     if (next && !entryDialog.open && turn === endedSignIns) action(next);
   }
+}
+// The chosen files as the one document that is stored, checked as the server
+// checks it.
+async function documentOf(form, picked, full) {
+  // Asked once: the draft came back without the other pages.
+  if (form.dataset.filesGone === "pages" && !form.dataset.pagesAsked) {
+    form.dataset.pagesAsked = "true";
+    throw Error("The other pages of this document are missing. Add them again, or save once more to keep this page alone.");
+  }
+  const { file, change } = picked.length ? await fitDocument(picked, full) : { file: null, change: "" };
+  if (change === "unreadable") throw Error("This photo cannot be read. Take it again or choose another file.");
+  photoReduced = change;
+  if (!file?.size || file.size > attachmentLimit) throw Error("Maximum file size is 4 MiB.");
+  const signature = [...new Uint8Array(await file.slice(0, 8).arrayBuffer())];
+  if (
+    ![
+      [37, 80, 68, 70, 45],
+      [255, 216, 255],
+      [137, 80, 78, 71, 13, 10, 26, 10],
+    ].some((m) => m.every((n, i) => signature[i] === n))
+  )
+    throw Error("Select a PDF, JPEG or PNG file.");
+  if (!attachmentNameFits(file.name)) throw Error("The file name is too long (255 characters at most).");
+  return { Filename: file.name, File: await b64(file), Fields: { sha256: await fileDigest(file), size: String(file.size) } };
 }
 // The server refuses a repayment of more than is open without saying which
 // advance it means; the form does.
@@ -10523,7 +10814,23 @@ async function submit(f) {
       throw Error(
         "The booking destination changed. Close this form and reopen it in the intended workspace.",
       );
+    // An unconfirmed save kept without its file goes out again as it was sent,
+    // with that file: a late first request is then the same save.
+    const picked = [...(f.elements.file?.files || [])];
+    const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
+    if (sent) {
+      const same = picked.length ? await photoSent(picked, sent.Data.Fields.sha256) : null;
+      if (!same) throw Error("Choose the file this entry was sent with. To record another one, discard this entry first.");
+      photoReduced = same.change;
+      const original = { ...recordAttempt }, File = await b64(same.file);
+      delete original.Trimmed;
+      recordAttempt = { ...original, Ops: original.Ops.map((o) => (o === sent ? { ...o, Data: { ...o.Data, File } } : o)) };
+      await checkRecordSave(true);
+      return false;
+    }
     const d = { ...vals };
+    delete d.fullPhoto;
+    const contacts = newContact(f, d);
     if (kind === "donation" && "donorMode" in vals) donorMode(d);
     if (quickLabelKinds.has(kind) && !offlineEnabled && !String(d.Label ?? "").trim()) d.Label = defaultLabel(kind, d);
     if (kind === "contact" && "contactType" in d) contactName(d);
@@ -10540,7 +10847,9 @@ async function submit(f) {
     // An invoice chosen in a form without a contact field brings its supplier,
     // none when it has none: the earlier invoice's goes with it.
     const billChanged = !!vals.field_bill && vals.field_bill !== (edit?.Data.Fields?.bill || "");
-    if (!("Contact" in vals) && (f.dataset.billContact || billChanged)) d.Contact = f.dataset.billContact || undefined;
+    if (contacts.length) {
+      /* newContact() has named the contact */
+    } else if (!("Contact" in vals) && (f.dataset.billContact || billChanged)) d.Contact = f.dataset.billContact || undefined;
     // A donor chosen as a person or no one names no contact, whatever the
     // booking named before.
     else if ("donorMode" in vals) {
@@ -10602,45 +10911,8 @@ async function submit(f) {
       delete d.logo;
     }
     if (kind === "attachment") {
-      delete d.fullPhoto;
-      const picked = [...f.elements.file.files], chosen = picked.length ? picked : [vals.file];
-      // An unconfirmed save kept without its file goes out again as it was
-      // sent, with that file: a late first request is then the same save.
-      const sent = recordAttempt?.Trimmed && recordAttempt.Ops.find((o) => o.Data?.File === "" && o.Data?.Fields?.sha256);
-      if (sent) {
-        const same = await photoSent(chosen, sent.Data.Fields.sha256);
-        if (!same) throw Error("Choose the file this entry was sent with. To record another one, discard this entry first.");
-        photoReduced = same.change;
-        const original = { ...recordAttempt }, File = await b64(same.file);
-        delete original.Trimmed;
-        recordAttempt = { ...original, Ops: original.Ops.map((o) => (o === sent ? { ...o, Data: { ...o.Data, File } } : o)) };
-        await checkRecordSave(true);
-        return false;
-      }
-      // Asked once: the draft came back without the other pages.
-      if (f.dataset.filesGone === "pages" && !f.dataset.pagesAsked) {
-        f.dataset.pagesAsked = "true";
-        throw Error("The other pages of this document are missing. Add them again, or save once more to keep this page alone.");
-      }
-      const { file, change } = await fitDocument(chosen, !!vals.fullPhoto);
-      if (change === "unreadable") throw Error("This photo cannot be read. Take it again or choose another file.");
-      photoReduced = change;
-      if (!file.size || file.size > attachmentLimit)
-        throw Error("Maximum file size is 4 MiB.");
-      const signature = [...new Uint8Array(await file.slice(0, 8).arrayBuffer())];
-      if (
-        ![
-          [37, 80, 68, 70, 45],
-          [255, 216, 255],
-          [137, 80, 78, 71, 13, 10, 26, 10],
-        ].some((m) => m.every((n, i) => signature[i] === n))
-      )
-        throw Error("Select a PDF, JPEG or PNG file.");
-      d.Fields = { ...d.Fields, sha256: await fileDigest(file), size: String(file.size) };
-      if (!attachmentNameFits(file.name))
-        throw Error("The file name is too long (255 characters at most).");
-      d.File = await b64(file);
-      d.Filename = file.name;
+      const { Fields, ...file } = await documentOf(f, picked, !!vals.fullPhoto);
+      Object.assign(d, file, { Fields: { ...d.Fields, ...Fields } });
     }
     if (d.positions) {
       d.Lines = positions(d.positions);
@@ -10830,7 +11102,14 @@ async function submit(f) {
       delete corrected.BalanceOrder;
     }
     if (!edit && d.Fields?.renews) await stillToRenew([{ ID: d.Fields.renews, Label: d.Label }]);
-    await queue(kind, corrected, target, edit?.Revision || 0, settled, kind === "donation" ? donorContact(corrected) : []);
+    // Its receipt belongs to the booking just entered, whose identity is chosen here.
+    const further = [...settled];
+    if (kind !== "attachment" && (picked.length || f.dataset.filesGone === "pages")) {
+      const file = await documentOf(f, picked, !!vals.fullPhoto);
+      target ??= crypto.randomUUID();
+      further.push(["attachment", { Label: corrected.Label, Date: corrected.Date, Reference: target, ...file }]);
+    }
+    await queue(kind, corrected, target, edit?.Revision || 0, further, [...contacts, ...(kind === "donation" ? donorContact(corrected) : [])]);
     if (kind === "sponsorship" && !edit) invoiceAfterSave = sponsorshipInvoice(target, settled.length > 0, corrected);
     // Opening balances, counts and the like have their own days.
     if (!edit && nextKinds.has(kind)) rememberBooking(vals);
@@ -10958,19 +11237,23 @@ document.addEventListener("submit", (e) => {
       { wallet: Wallet.value, Date: day.value, Status: Status.value, field_countMode: field_countMode.value };
     // Set while the entry's photo is reduced; a retry after an uncertain save keeps it.
     if (e.target.id === "record") photoReduced = "";
+    savedAfterAll = false;
     try {
       const close = await submit(e.target);
       // Only the entry whose save reduced the photo reports it.
       const change = e.target.id === "record" && close !== false ? photoReduced : "";
       if (inEditor && close !== false) closeEditor();
-      if (change)
-        confirmDone(
-          change === "joined"
+      // An entry whose answer was lost says that it is saved, and only once.
+      const found = savedAfterAll && close !== false;
+      if (change || found)
+        confirmDone([
+          found && "Saved. The connection was gone for a moment; BONFIRE checked that the entry is stored once.",
+          !change ? "" : change === "joined"
             ? "Saved. The photos were stored as one PDF; that PDF is the one archived."
             : change === "reduced"
               ? "Saved. The photo was reduced; the reduced picture is the one archived."
               : "Saved. The picture was stored as a JPEG; that picture is the one archived.",
-        );
+        ].filter(Boolean).join(" · "));
       const invoice = invoiceAfterSave;
       invoiceAfterSave = null;
       if (invoice && close !== false && rows().some((r) => r.ID === invoice.subject)) {
@@ -11074,6 +11357,7 @@ function updateChoices(form) {
     box.hidden = off;
     for (const input of box.querySelectorAll("input, select, textarea")) input.disabled = off;
   }
+  updateNewContact(form);
 }
 // What the donor choice means for the donation: its type and the contact or
 // the person's details.
@@ -11234,6 +11518,7 @@ document.addEventListener("input", (e) => {
       !!option.value && !option.text.toLocaleLowerCase("de").includes(query);
   // A search that leaves a single entry chooses it.
   const left = [...select.options].filter((option) => option.value && !option.hidden);
+  if (select.name === "Contact") nameNewContact(e.target.form, left.length);
   if (query && left.length === 1) {
     const changed = select.value !== left[0].value;
     select.value = left[0].value;
@@ -12478,6 +12763,15 @@ document.addEventListener("click", (e) => {
         return;
       case "resumeRecord":
         await resumeRecord();
+        return;
+      case "newsSeen":
+        await api("news", { Seen: newsEdition });
+        newsSeen = newsEdition;
+        article.querySelector("#news")?.replaceChildren();
+        article.focus();
+        return;
+      case "bringBack":
+        await bringBack();
         return;
       case "reviewLatestRecord":
         await reviewLatestRecord();

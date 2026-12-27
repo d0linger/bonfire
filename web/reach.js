@@ -44,10 +44,10 @@ export async function reach(url, options = {}, saving = false) {
 // Gives a request up through its controller once the server has said nothing for
 // so long, before its answer or in the middle of it: a connection can stay open
 // although nobody is there. An answer whose parts keep arriving takes the time
-// it needs.
-export async function listening(sending, stop, wait) {
+// it needs. reason() makes the error such a request fails with.
+export async function listening(sending, stop, wait, reason = undefined) {
   const heard = (awaited) => {
-    const silent = setTimeout(() => stop.abort(), wait);
+    const silent = setTimeout(() => stop.abort(reason?.()), wait);
     return awaited.finally(() => clearTimeout(silent));
   };
   const response = await heard(sending);
@@ -61,6 +61,10 @@ export async function listening(sending, stop, wait) {
     },
   }), response);
 }
+
+// What a request fails with that was given up on after a long silence: to the
+// page it is one that got no answer.
+export const silence = (saving) => new TypeError(unanswered(saving), { cause: new DOMException("No answer in time.", "TimeoutError") });
 
 // Whether an error says that BONFIRE itself did not answer, or not to the
 // end: the errors made here keep what caused them, and a proxy has its own.
