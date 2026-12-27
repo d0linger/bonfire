@@ -170,7 +170,7 @@ try {
   const restoring = async (route) => {
     const response = await route.fetch(), state = await response.json();
     const restore = { job: "synthetic", action: "promote", target: "local", at: "2854-05-20T10:00:00Z", actor: "leitung" };
-    await route.fulfill({ response, json: { ...state, active: false, keyMissing: !settled, restorePending: !settled,
+    await route.fulfill({ response, json: { ...state, active: false, keyMissing: !settled, restorePending: !settled, keyCopy: { due: false },
       recent: [{ ...restore, ...(settled ? { outcome: "ok", message: "Restore complete. Sign in again." } : { outcome: "warning", message: "The restore could not be confirmed. The restored database may already be in use; the worker checks again." }) }] } });
   };
   await page.route(files, restoring);
@@ -227,6 +227,8 @@ try {
   const kept = await call("admin/backup?files=none");
   assert.equal(kept.keyCopy.due, false);
   assert.ok(Date.parse(kept.keyCopy.next) - Date.parse(kept.keyCopy.at) === 180 * 86400000 && kept.keyCopy.actor === "leitung", JSON.stringify(kept.keyCopy));
+  const next = new Date(kept.keyCopy.next).toLocaleDateString("en-GB", { timeZone: "Europe/Vienna" });
+  assert.ok((await box.innerText()).includes("Next reminder: " + next));
   assert.ok(kept.space.free > 0 && kept.space.low === false, JSON.stringify(kept.space));
   // System status names a job that ended with a note, also one without a schedule.
   await page.route("**/api/admin/backup", async (route) => {

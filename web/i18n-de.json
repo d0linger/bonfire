@@ -2754,7 +2754,7 @@
   "The last check of your copy of the backup key is more than 180 days old. Check it again.": "Die letzte Prüfung der eigenen Kopie des Sicherungsschlüssels ist mehr als 180 Tage her. Bitte erneut prüfen.",
   "The last run failed. BONFIRE tries again by itself.": "Der letzte Lauf ist fehlgeschlagen. BONFIRE versucht es von selbst erneut.",
   "The schedule must fit in 256 bytes.": "Der Zeitplan darf höchstens 256 Byte lang sein.",
-  "The storage for backups has no room for the next backup. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht nicht mehr für die nächste Sicherung. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
+  "The storage for backups lasts for less than a day. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht keinen ganzen Tag mehr. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
   "The storage for backups has no room for three more backups. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht nicht mehr für drei weitere Sicherungen. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
   "The storage for backups lasts for about {} more days. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht noch etwa {} Tage. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
   "The storage for backups lasts for about one more day. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht noch etwa einen Tag. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",

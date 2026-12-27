@@ -791,7 +791,7 @@ export function backupNotices(answer, now = Date.now()) {
         : days === 1
           ? "The storage for backups lasts for about one more day."
           : space.full
-            ? "The storage for backups has no room for the next backup."
+            ? "The storage for backups lasts for less than a day."
             : "The storage for backups has no room for three more backups.") + " Make room or shorten the retention.");
   }
   if (answer?.keyCopy?.due)

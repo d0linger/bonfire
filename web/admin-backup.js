@@ -1,4 +1,4 @@
-import { backupNotices, clockTime } from "./domain.js";
+import { backupNotices, clockTime, today } from "./domain.js";
 import { dat, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { answerOf, reach, refusal } from "./reach.js";
@@ -80,7 +80,7 @@ function keyCopyPanel(copy) {
     ) +
     (copy.at
       ? "<p>Last checked " + esc(stamp(copy.at)) + " · " + own(copy.actor) + "</p>" +
-        (copy.due ? "" : note("Next reminder: " + dat(copy.next)))
+        (copy.due ? "" : note("Next reminder: " + dat(today(new Date(copy.next)))))
       : "<p>Without this copy nobody can open the backups once this host is lost.</p>") +
     note("The check runs in your browser. Only a checksum is sent, never the key.") +
     button("keycopy", "Check copy") +

@@ -781,7 +781,7 @@ test("no backups, a disk filling up and an unchecked copy of the key are told fo
   const space = (hours) => ({ space: { low: true, free: 1, full: hours === null ? undefined : new Date(now + hours * 3600000).toISOString() } });
   assert.deepEqual([space(null), space(5), space(30), space(24 * 23 + 5)].map((answer) => told(answer)[0].split(". ")[0]), [
     "The storage for backups has no room for three more backups",
-    "The storage for backups has no room for the next backup",
+    "The storage for backups lasts for less than a day",
     "The storage for backups lasts for about one more day",
     "The storage for backups lasts for about 23 more days",
   ]);

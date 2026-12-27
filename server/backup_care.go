@@ -104,6 +104,18 @@ func (h *backupHealth) planRetry(s backupSchedule, at time.Time, cause error) {
 	}
 }
 
+// wroteArchive says whether a target holds an archive from the start of a job on:
+// a worker stopped right after writing it leaves the job marked as running.
+func (b *backupWorker) wroteArchive(target string, start *time.Time) bool {
+	if start == nil || target == "probe" || target == "s3" && b.s3 == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(b.service, 10*time.Second)
+	defer cancel()
+	files, err := b.listFiles(ctx, target)
+	return err == nil && len(files) > 0 && files[0].At.After(*start)
+}
+
 // resumeRetry plans the attempt after one that a stopped worker left running. A
 // run by hand leaves a planned attempt as it is and has none of its own.
 func (h *backupHealth) resumeRetry(s backupSchedule, at time.Time) {
@@ -128,6 +140,10 @@ func regularRun(s backupSchedule, h backupHealth) time.Time {
 
 // spaceHorizon is how far ahead a full disk is told.
 const spaceHorizon = 30 * 24 * time.Hour
+
+// forecastRuns bounds the forecast, enough for a run every five minutes. More
+// frequent ones are foreseen for a shorter time.
+const forecastRuns = 10000
 
 // spareArchives is how many more must fit where no schedule says when they come.
 const spareArchives = 3
@@ -167,7 +183,7 @@ func forecastSpace(free, total uint64, files []backupFile, s backupSchedule, now
 	kept := slices.Clone(files)
 	slices.Reverse(kept)
 	at := now.In(time.Local)
-	for {
+	for range forecastRuns {
 		if at = schedule.Next(at); at.IsZero() || at.Sub(now) > spaceHorizon {
 			return space
 		}
@@ -182,6 +198,7 @@ func forecastSpace(free, total uint64, files []backupFile, s backupSchedule, now
 			left += kept[0].Bytes
 		}
 	}
+	return space
 }
 
 // lookAtSpace measures the volume between two jobs, whose archives come and go.
@@ -203,21 +220,27 @@ const unprotectedAfter = 7 * 24 * time.Hour
 
 // unprotected: no schedule makes backups, and none was made for a week, by the
 // worker or by the host's own scripts, which the database lists too. A new
-// installation, or a schedule just switched off, has a day. While the database
-// did not say what it lists, nothing is claimed. Call under mu.
+// installation has that week too, a schedule just switched off a day. While the
+// database did not say what it lists, nothing is claimed. Call under mu.
 func (b *backupWorker) unprotected(now time.Time) bool {
 	if !b.historyRead {
 		return false
 	}
-	last := b.lastListed
+	last, begun := b.lastListed, now
 	for _, target := range []string{"local", "s3"} {
 		s := b.state.Schedules[target]
 		if s.Cron != "" || now.Sub(s.Since) < 24*time.Hour {
 			return false
 		}
+		if s.Since.Before(begun) {
+			begun = s.Since
+		}
 		if done := b.state.Last[target].LastSuccess; done != nil && done.After(last) {
 			last = *done
 		}
+	}
+	if last.IsZero() {
+		last = begun
 	}
 	return now.Sub(last) > unprotectedAfter
 }
@@ -252,8 +275,12 @@ func (b *backupWorker) readHistory(now time.Time) {
 // hears that it did not even start; one that failed told so itself.
 const lateAfter = 6 * time.Hour
 
-// remindEvery repeats a message while its cause lasts.
-const remindEvery = 7 * 24 * time.Hour
+// remindEvery repeats a message while its cause lasts, remindAgain one the
+// alert address did not take.
+const (
+	remindEvery = 7 * 24 * time.Hour
+	remindAgain = time.Hour
+)
 
 // didNotStart says whether a schedule is late without an attempt since. Call under mu.
 func (b *backupWorker) didNotStart(target string, now time.Time) bool {
@@ -265,24 +292,33 @@ func (b *backupWorker) didNotStart(target string, now time.Time) bool {
 	return !next.IsZero() && now.Sub(next) > lateAfter
 }
 
-// remind tells the alert address of what no job reports. Told says when, so
-// that a restart does not repeat it; what is not known at the moment changes
-// nothing. A running job may be about to settle it. Call under mu.
+// remind tells the alert address of what no job reports. Told says when it took
+// the message, so that a restart does not repeat it; what is not known at the
+// moment changes nothing. Call under mu.
 func (b *backupWorker) remind(now time.Time) {
-	if b.alert == nil || b.active {
+	// Whoever waits for the key was told so (tellKey).
+	if b.keyMissing {
+		b.heldUntil = now
+	}
+	if b.alert == nil || b.reminding || now.Before(b.remindAfter) {
 		return
 	}
-	changed := false
+	// Jobs run one after the other: what was due while none could start may still
+	// be waiting for its turn.
+	free := now.Sub(b.heldUntil) > lateAfter
+	type reminder struct{ name, title, message string }
+	var due []reminder
+	cleared := false
 	for _, about := range []struct {
 		name         string
 		known, holds bool
 		text         func() (string, string)
 	}{
-		// Whoever waits for the key was told so (tellKey).
-		{"late local", !b.keyMissing, b.didNotStart("local", now), func() (string, string) { return backupLateAlert("local") }},
-		{"late s3", !b.keyMissing, b.didNotStart("s3", now), func() (string, string) { return backupLateAlert("s3") }},
-		{"late probe", !b.keyMissing, b.didNotStart("probe", now), func() (string, string) { return backupLateAlert("probe") }},
-		{"unprotected", b.historyRead, b.unprotected(now), backupUnprotectedAlert},
+		{"late local", free, b.didNotStart("local", now), func() (string, string) { return backupLateAlert("local") }},
+		{"late s3", free, b.didNotStart("s3", now), func() (string, string) { return backupLateAlert("s3") }},
+		{"late probe", free, b.didNotStart("probe", now), func() (string, string) { return backupLateAlert("probe") }},
+		// A running job may be the backup that was missing.
+		{"unprotected", b.historyRead && !b.active, b.unprotected(now), backupUnprotectedAlert},
 		{"space", b.space != nil, b.space != nil && b.space.Low, func() (string, string) { return backupSpaceAlert(*b.space, now) }},
 	} {
 		told, before := b.state.Told[about.name]
@@ -290,20 +326,51 @@ func (b *backupWorker) remind(now time.Time) {
 		case !about.known:
 		case !about.holds && before:
 			delete(b.state.Told, about.name)
-			changed = true
+			cleared = true
 		case about.holds && now.Sub(told) >= remindEvery:
-			if b.state.Told == nil {
-				b.state.Told = map[string]time.Time{}
-			}
-			b.state.Told[about.name] = now
-			b.notify(about.text())
-			changed = true
+			title, message := about.text()
+			due = append(due, reminder{about.name, title, message})
 		}
 	}
-	if changed {
-		if err := b.persist(); err != nil {
-			log.Print("Could not save which backup reminders were sent")
+	if cleared {
+		b.saveReminders()
+	}
+	if len(due) == 0 {
+		return
+	}
+	b.reminding = true
+	alert := b.alert
+	b.jobs.Go(func() {
+		var took []string
+		for _, r := range due {
+			if err := alert.send(r.title, r.message); err != nil {
+				log.Printf("Backup alert not delivered: %v", err)
+				continue
+			}
+			took = append(took, r.name)
 		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.reminding = false
+		if len(took) < len(due) {
+			b.remindAfter = now.Add(remindAgain)
+		}
+		if len(took) == 0 {
+			return
+		}
+		if b.state.Told == nil {
+			b.state.Told = map[string]time.Time{}
+		}
+		for _, name := range took {
+			b.state.Told[name] = now
+		}
+		b.saveReminders()
+	})
+}
+
+func (b *backupWorker) saveReminders() {
+	if err := b.persist(); err != nil {
+		log.Print("Could not save which backup reminders were sent")
 	}
 }
 
@@ -323,7 +390,7 @@ func backupUnprotectedAlert() (string, string) {
 func backupSpaceAlert(space backupSpace, now time.Time) (string, string) {
 	text := "Der Speicher für Sicherungen reicht nicht mehr für drei weitere Sicherungen."
 	if space.Full != nil {
-		text = "Der Speicher für Sicherungen reicht nicht mehr für die nächste Sicherung."
+		text = "Der Speicher für Sicherungen reicht keinen ganzen Tag mehr."
 		if days := int(space.Full.Sub(now) / (24 * time.Hour)); days == 1 {
 			text = "Der Speicher für Sicherungen reicht noch etwa einen Tag."
 		} else if days > 1 {

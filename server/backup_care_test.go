@@ -239,10 +239,18 @@ func TestBackupSpaceForecast(t *testing.T) {
 			t.Errorf("%s: low %v in %d days, want %v in %d", tc.label, got.Low, days, tc.low, tc.days)
 		}
 	}
+	// A run every second is foreseen for a shorter time instead of keeping
+	// millions of archives in mind.
+	each := testing.AllocsPerRun(1, func() {
+		forecastSpace(1<<40, 1<<40, []backupFile{{Bytes: 1 << 16, At: now}}, backupSchedule{Cron: "@every 1s", Days: 30}, now)
+	})
+	if each > 2*forecastRuns {
+		t.Errorf("a run every second takes %v allocations", each)
+	}
 	for _, tc := range []struct {
 		full *time.Time
 		want string
-	}{{nil, "drei weitere"}, {new(now.Add(time.Hour)), "nächste Sicherung"}, {new(now.Add(30 * time.Hour)), "etwa einen Tag"}, {new(now.Add(75 * time.Hour)), "etwa 3 Tage"}} {
+	}{{nil, "drei weitere"}, {new(now.Add(time.Hour)), "keinen ganzen Tag"}, {new(now.Add(30 * time.Hour)), "etwa einen Tag"}, {new(now.Add(75 * time.Hour)), "etwa 3 Tage"}} {
 		if _, text := backupSpaceAlert(backupSpace{Free: 900 << 20, Full: tc.full}, now); !strings.Contains(text, tc.want) || !strings.Contains(text, "900 MB") {
 			t.Errorf("%q lacks %q", text, tc.want)
 		}
@@ -307,6 +315,49 @@ func TestBackupRemindersAreToldOnce(t *testing.T) {
 	expect("room again", missed.Add(5*time.Hour))
 	b.space = &backupSpace{Low: true}
 	expect("no room once more", missed.Add(6*time.Hour), "Speicher wird knapp")
+	// Another job hides no schedule that waits: S3 is late while local jobs run.
+	late := missed.Add(40 * 24 * time.Hour)
+	b.active, b.historyRead = true, false
+	b.state.Told = map[string]time.Time{"space": late}
+	b.state.Schedules["s3"] = backupSchedule{Cron: "@every 24h", Since: late.Add(-31 * time.Hour)}
+	b.heldUntil = late.Add(-time.Hour)
+	expect("jobs could start only an hour ago", late)
+	b.heldUntil = late.Add(-7 * time.Hour)
+	expect("late beside a running job", late, "S3-Speicher")
+	// What the address did not take is not told, and tried again an hour later.
+	b.state.Told = map[string]time.Time{"space": late}
+	address := b.alert.url
+	b.alert.url = "https://127.0.0.1:1"
+	expect("not delivered", late)
+	b.alert.url = address
+	if _, noted := b.state.Told["late s3"]; noted {
+		t.Error("noted as told without delivery")
+	}
+	expect("within the hour", late.Add(59*time.Minute))
+	expect("tried again", late.Add(time.Hour), "S3-Speicher")
+}
+
+// An archive written just before the worker stopped needs no repeat.
+func TestWrittenArchiveNeedsNoRepeat(t *testing.T) {
+	b := &backupWorker{storageDir: t.TempDir(), service: t.Context()}
+	name := "bonfire-20260304T020000Z-" + uuid() + ".dump.enc"
+	if err := os.WriteFile(filepath.Join(b.storageDir, name), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, after := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	if !b.wroteArchive("local", &before) {
+		t.Error("an archive written since is not seen")
+	}
+	for label, there := range map[string]bool{
+		"an earlier archive":  b.wroteArchive("local", &after),
+		"never started":       b.wroteArchive("local", nil),
+		"another destination": b.wroteArchive("s3", &before),
+		"a restore test":      b.wroteArchive("probe", &before),
+	} {
+		if there {
+			t.Errorf("%s counts as written", label)
+		}
+	}
 }
 
 // Nothing plans a backup and none was made for a week: only then is that a
@@ -325,6 +376,7 @@ func TestInstallationWithoutBackups(t *testing.T) {
 	}{
 		{label: "never", since: 30, want: true},
 		{label: "new installation", since: 0},
+		{label: "second day", since: 2},
 		{label: "scheduled", cron: "0 2 * * *", since: 30},
 		{label: "by hand last week", since: 30, last: ago(6)},
 		{label: "by hand long ago", since: 30, last: ago(8), want: true},
@@ -405,6 +457,11 @@ func TestKeyCopyIsRefused(t *testing.T) {
 	if code, _ := send(keyPrint(key)); code != http.StatusServiceUnavailable || b.state.KeyCopy != nil {
 		t.Errorf("without an audit record: %d %v", code, b.state.KeyCopy)
 	}
+	b.promoting = true
+	if code, _ := send(keyPrint(key)); code != http.StatusConflict {
+		t.Errorf("during a restore: %d", code)
+	}
+	b.promoting = false
 	if err = os.Remove(path); err != nil {
 		t.Fatal(err)
 	}

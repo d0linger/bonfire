@@ -114,9 +114,14 @@ type backupWorker struct {
 	space *backupSpace
 	// historyRead: the database said when it listed the last archive,
 	// lastListed. Only the tick uses historyAsked.
-	historyRead    bool
-	lastListed     time.Time
-	historyAsked   time.Time
+	historyRead  bool
+	lastListed   time.Time
+	historyAsked time.Time
+	// For remind: until when no job could start, whether messages are on their
+	// way, and when to try again after one was not delivered.
+	heldUntil      time.Time
+	reminding      bool
+	remindAfter    time.Time
 	s3             *minio.Client
 	bucket, prefix string
 	uploadSlot     sync.Mutex
@@ -473,6 +478,11 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 	if q.Action == "keycopy" {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		// Its audit record would stay in the database that is replaced.
+		if b.promoting {
+			http.Error(w, "A database restore is in progress.", http.StatusConflict)
+			return
+		}
 		if status, err := b.checkKeyCopy(q.Copy, actor); err != nil {
 			http.Error(w, err.Error(), status)
 			return
@@ -657,6 +667,9 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, at
 			return nil
 		case "backup":
 			result.Message, archiveDigest, err = b.makeArchive(ctx, b.db.Database, q.Target)
+			if errors.Is(err, syscall.ENOSPC) {
+				err = errBackupSpace
+			}
 			if err != nil {
 				return err
 			}
@@ -1368,6 +1381,7 @@ func runBackupWorker() error {
 	if b.state.Last == nil {
 		b.state.Last = map[string]backupHealth{}
 	}
+	b.heldUntil = backupNow()
 	var interrupted []string
 	for _, target := range []string{"local", "s3", "probe"} {
 		if _, ok := b.state.Schedules[target]; !ok {
@@ -1376,6 +1390,9 @@ func runBackupWorker() error {
 		h := b.state.Last[target]
 		if h.Outcome == "running" {
 			h.Outcome = "failed"
+			if b.wroteArchive(target, h.LastAttempt) {
+				h.Tries, h.RetryAt = 0, nil
+			}
 			h.resumeRetry(b.state.Schedules[target], backupNow())
 			b.state.Last[target] = h
 			interrupted = append(interrupted, target)
