@@ -3829,6 +3829,8 @@ function updateNewContact(form) {
   const cell = box.previousElementSibling, off = !!box.closest("[data-choice-of][hidden]"), open = form.elements.newContact.checked;
   box.hidden = box.disabled = !open;
   cell.hidden = open;
+  // Its name must be entered, so it never waits folded away.
+  if (open && !off) box.closest("details")?.setAttribute("open", "");
   for (const input of cell.querySelectorAll("select, input")) input.disabled = off || open;
 }
 // Says which name would be added while the search finds no contact.
@@ -11584,6 +11586,8 @@ document.addEventListener("change", (e) => {
     const current = entryDialog.querySelector("#record");
     // A shared receipt belongs to a supporting document: another type leaves
     // it held, and it opens again once this entry is closed.
+    // Any other file chosen goes along to a type that takes one.
+    const chosen = entryDialog.dataset.sharedReceipt ? [] : [...(previous.elements.file?.files || [])];
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));
@@ -11608,6 +11612,8 @@ document.addEventListener("change", (e) => {
       input.value = value;
       restored.add(input.name);
     }
+    if (chosen.length && current.elements.file) putFiles(current.elements.file, chosen);
+    updateNewContact(current);
     suggestDefaults(current, restored);
     // Denominations taken over keep counting the amount.
     if (current.elements.withPieces) updateBookingPieces(current);

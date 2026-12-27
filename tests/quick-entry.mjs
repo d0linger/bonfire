@@ -173,6 +173,20 @@ async function broughtBack(phone) {
   const [booking] = await named("Closed " + tag), all = await entries();
   assert.ok(all.some((r) => r.Kind === "attachment" && r.Data.Reference === booking.ID));
   assert.equal(all.find((r) => r.ID === booking.Data.Contact).Data.Label, "Returned " + tag);
+  // Another type keeps the photo and the new contact, and shows both.
+  await at.start("expense", "Turned " + tag, "2,00");
+  await form.locator("[name=file]").setInputFiles(pages[0]);
+  await form.locator("details.record-extra > summary").click();
+  await form.getByRole("button", { name: "Add a new contact" }).click();
+  await form.locator("[name=newContactName]").fill("Turned contact " + tag);
+  await dialog.locator("[name=type]").selectOption("income");
+  assert.ok(await form.locator(".photo-pages li").isVisible());
+  assert.ok(await form.locator("[name=newContactName]").isVisible());
+  await button("Save").click();
+  await at.saved();
+  const [turned] = await named("Turned " + tag);
+  assert.equal(turned.Kind, "income");
+  assert.ok((await entries()).some((r) => r.Kind === "attachment" && r.Data.Reference === turned.ID));
   // It goes by itself after a while.
   await at.start("income", "Forgotten " + tag, "1,00");
   await page.clock.install();

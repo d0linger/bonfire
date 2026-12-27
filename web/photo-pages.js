@@ -104,6 +104,8 @@ export function showPages(form) {
   // Where the receipt is optional, a single file shows too, and can be taken out again.
   const optional = !form.elements.file.required;
   if (optional) box.hidden = !files.length;
+  // A receipt taken along to a type that keeps the field folded away stays in view.
+  if (optional && files.length) box.closest("details")?.setAttribute("open", "");
   box.querySelector("[data-add-pages]").closest("label").hidden = files.length === 1 && !photo(files[0]);
   if (files.length === 1 && optional)
     list.innerHTML = '<li><span class="page-no" translate="no">' + esc(files[0].name) + "</span>" + button("remove", 0, "Remove the receipt", "Remove") + "</li>";
