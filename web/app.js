@@ -402,7 +402,7 @@ async function bringBack() {
   dropDiscarded();
   // The files come back from this page, a shared receipt too: its copy on the
   // device went as the entry was closed.
-  suspendedRecord = { ...draft, sharedReceipt: "", filesGone: files.length ? "" : draft.filesGone };
+  suspendedRecord = { ...draft, sharedReceipt: "" };
   try {
     await resumeRecord(files);
     keepDraft();
@@ -5325,8 +5325,11 @@ async function resumeRecord(files = []) {
   if (draft.sharedReceipt && (receipt || takenOut) && fileInput) entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
   // Said again at every resumption until files are chosen.
   if (files.length && fileInput) putFiles(fileInput, files);
-  const filesGone = files.length ? "" : receipt && fileInput ? (draft.files > 1 || draft.filesGone === "pages" ? "pages" : "") : draft.file || draft.filesGone ? "all" : "";
+  // Pages missing before the entry was closed are missing still.
+  const filesGone = files.length ? (draft.filesGone === "pages" ? "pages" : "") : receipt && fileInput ? (draft.files > 1 || draft.filesGone === "pages" ? "pages" : "") : draft.file || draft.filesGone ? "all" : "";
   if (filesGone) form.dataset.filesGone = filesGone;
+  // The field to choose them again is in view.
+  if (filesGone || draft.attempt?.Trimmed) fileInput?.closest("details")?.setAttribute("open", "");
   bindLineEditor(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -5340,6 +5343,8 @@ async function resumeRecord(files = []) {
   if (recordAttempt) {
     unconfirmedWrites.add(s.event.ID);
     lockRecordForm(form, true);
+    // Kept again before the check, which may get no answer.
+    keepDraft();
     await checkRecordSave();
   } else if (!compare) {
     entryDialog.querySelector(".entry-status").textContent =
@@ -5383,8 +5388,18 @@ async function reviewLatestRecord() {
 // resend: a check BONFIRE makes by itself, moments after the save was asked
 // for, sends an entry that did not arrive once more instead of asking.
 async function checkRecordSave(retry = false, resend = false) {
-  const body = recordAttempt, event = s.event.ID;
+  const since = awaitsServer;
   awaitsServer = 0;
+  try {
+    await settleRecord(retry, resend);
+  } catch (error) {
+    // Still nobody there: the next answer is waited for as before.
+    if (noAnswer(error) && recordAttempt) awaitsServer = since;
+    throw error;
+  }
+}
+async function settleRecord(retry, resend) {
+  const body = recordAttempt, event = s.event.ID;
   if (!body || entryDialog.dataset.recordWorkspace !== event) throw Error("Reopen the original entry.");
   const path = "online?event=" + encodeURIComponent(event);
   if (retry) {
@@ -5414,7 +5429,7 @@ async function checkRecordSave(retry = false, resend = false) {
           "The server has not confirmed this entry yet. Choose its file again and save: it is sent under the same reference.";
         return;
       }
-      if (resend) return checkRecordSave(true);
+      if (resend) return settleRecord(true);
       const alert = entryDialog.querySelector(".entry-error");
       lockRecordForm(entryDialog.querySelector("#record"), true);
       alert.innerHTML = "The server has no confirmation for this submission. Retry the original entry once using the same reference." +
@@ -9038,16 +9053,8 @@ async function checkConnection() {
     paintConnection();
     // An entry whose save got no answer is looked up as soon as there is one.
     if (available && awaitsServer && !busy && recordAttempt && s && entryOpen(s.event.ID) && unconfirmedWrites.has(s.event.ID)) {
-      const since = awaitsServer;
-      void action(async () => {
-        try {
-          await checkRecordSave(false, Date.now() - since < resendWithin);
-        } catch (error) {
-          // Gone again: the next answer is waited for like this one.
-          if (noAnswer(error) && recordAttempt) awaitsServer = since;
-          throw error;
-        }
-      });
+      const soon = Date.now() - awaitsServer < resendWithin;
+      void action(() => checkRecordSave(false, soon));
     }
   }
 }

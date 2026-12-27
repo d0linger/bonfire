@@ -5002,7 +5002,7 @@ input[readonly] {
   position: fixed;
   right: 24px;
   bottom: 24px;
-  z-index: 6;
+  z-index: 4;
   display: flex;
   align-items: center;
   justify-content: space-between;

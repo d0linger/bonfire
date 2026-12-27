@@ -278,6 +278,10 @@ async function lost() {
   await button("Save").click();
   await button("Refresh entries").waitFor();
   assert.ok(await form.evaluate((f) => f.inert));
+  // Asked by hand meanwhile, it is still waited for.
+  await button("Refresh entries").click();
+  await dialog.getByRole("alert").getByText("The server cannot be reached.", { exact: false }).waitFor();
+  assert.ok(await page.evaluate(() => JSON.parse(sessionStorage.getItem("bonfire-record-draft")).attempt.Ops.length));
   gone = false;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await at.saved();
@@ -316,12 +320,15 @@ async function reloaded() {
   await form.locator("[name=file]").setInputFiles(file("large.jpg", large));
   const taken = Promise.withResolvers();
   await page.route("**/api/online?*", (r) => (r.request().postDataJSON()?.Ops ? taken.resolve() : r.continue()));
+  // An income keeps the field folded away: it opens for the choice.
+  await dialog.locator("[name=type]").selectOption("income");
   await button("Save").click();
   await taken.promise;
   await page.unroute("**/api/online?*");
   await page.reload();
   await button("Resume entry").click();
   await dialog.getByRole("alert").getByText("Choose its file again and save", { exact: false }).waitFor();
+  assert.ok(await form.locator(".receipt-field").isVisible());
   // Another file would be another save.
   await form.locator("[name=file]").setInputFiles(pages[0]);
   await button("Save").click();

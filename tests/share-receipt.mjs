@@ -194,6 +194,11 @@ try {
     assert.deepEqual(await names(), ["front.jpg"]);
     await form.locator("[name=Label]").fill(label);
   }
+  // Closed and brought back, the pages are still missing.
+  await page.locator('#entry-dialog [data-act="cancel"]').last().click();
+  await page.locator("#discarded").getByRole("button", { name: "Bring back" }).click();
+  await page.locator("#entry-dialog .entry-status").getByText("Only the shared photo is still here: add the other pages again.", { exact: false }).waitFor();
+  assert.deepEqual(await names(), ["front.jpg"]);
   // Nor is that page saved alone without a question.
   await form.locator("[name=Reference]").selectOption(booked);
   await form.getByRole("button", { name: "Save", exact: true }).click();
