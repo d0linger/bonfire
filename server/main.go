@@ -139,7 +139,9 @@ func route(fn endpoint) http.HandlerFunc {
 			if !errors.As(err, &p) {
 				var databaseError *pgconn.PgError
 				if errors.As(err, &databaseError) && (databaseError.Code == "40P01" || databaseError.Code == "40001" || databaseError.Code == "55P03") {
+					// The code tells it from a refusal: the same request may pass the next time.
 					p = problem{409, "A concurrent change interrupted this request. Refresh and try again."}
+					err = fieldProblem{p, "", "interrupted"}
 				} else {
 					p = unexpected(r, "The database operation failed.")
 					// The pattern is the route as registered, never the URL or its

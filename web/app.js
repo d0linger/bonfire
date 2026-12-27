@@ -320,7 +320,7 @@ function closeEditor() {
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
-  awaitsServer = false;
+  awaitsServer = 0;
   // A reduced photo belongs to the entry in the dialog; closing it discards both.
   photoReduced = "";
   edit = null;
@@ -398,7 +398,7 @@ function offerBringBack(entry) {
 }
 async function bringBack() {
   if (!discarded || entryDialog.open) return;
-  const { draft, files } = discarded;
+  const entry = discarded, { draft, files } = entry;
   dropDiscarded();
   // The files come back from this page, a shared receipt too: its copy on the
   // device went as the entry was closed.
@@ -407,8 +407,13 @@ async function bringBack() {
     await resumeRecord(files);
     keepDraft();
   } catch (error) {
+    // Once its form is open, the entry is there, whatever its check says.
+    if (entryDialog.querySelector("#record")) throw error;
+    if (error.signedOut) throw error;
     suspendedRecord = null;
     dropDraft();
+    // The offer stands again, as without a connection.
+    offerBringBack(entry);
     throw error;
   }
 }
@@ -524,6 +529,8 @@ entryDialog.addEventListener("close", () => {
   if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(sharedReceiptStored).then((stored) => stored && offerSharedReceipt());
   else void done;
 });
+// A field that refuses the save is shown, also where its part was folded away.
+entryDialog.addEventListener("invalid", (event) => event.target.closest("details:not([open])")?.setAttribute("open", ""), true);
 entryDialog.addEventListener("cancel", (event) => {
   // Leaving the camera or the choice of a file sends the same event from its
   // field, which closes nothing here.
@@ -1021,8 +1028,11 @@ const readOrder = new WeakMap();
 const settlePauses = [1000, 2000, 4000];
 // Whether the answer to an entry was lost and it turned out saved all the same.
 let savedAfterAll = false;
-// Whether an entry still waits for a server that answers, to be looked up then.
-let awaitsServer = false;
+// Since when an entry waits for a server that answers, to be looked up then.
+let awaitsServer = 0;
+// So long an entry that did not arrive is also sent again without asking;
+// later the person may have entered it elsewhere, and decides.
+const resendWithin = 600000;
 async function settleSave(path, body) {
   const says = entryDialog.querySelector(".entry-status");
   if (says) says.textContent = "The connection was interrupted. BONFIRE is checking whether the entry was saved…";
@@ -1047,14 +1057,17 @@ async function lookUp(path, body) {
       return true;
     } catch (error) {
       if (error.signedOut) throw error;
-      if (noAnswer(error)) continue;
-      if (resent && [400, 403, 409, 422].includes(error.status)) throw error;
+      if (noAnswer(error) || error.code === "interrupted") continue;
+      if (resent && refusedEntry(error)) throw error;
       return false;
     }
   }
-  awaitsServer = true;
+  awaitsServer = Date.now();
   return false;
 }
+// Whether an entry sent again is refused for good. One that only met another
+// request on the server is not: the first attempt may still arrive.
+const refusedEntry = (error) => [400, 403, 409, 422].includes(error.status) && error.code !== "interrupted";
 const entryOpen = (id) => entryDialog.open && entryDialog.dataset.recordWorkspace === id;
 async function workspaceRequest(id, body) {
   if (!navigator.onLine)
@@ -1075,11 +1088,14 @@ async function workspaceRequest(id, body) {
     if (form && !offlineEnabled && onlineUser && s && !suspendedRecord) storeDraft(recordDraft(form, true));
   }
   const path = "online?event=" + encodeURIComponent(id);
+  // The entry of the open form is looked up here when its answer is lost, so
+  // it is given up sooner; a photo takes its time to go out, though, and
+  // nothing is heard meanwhile.
+  const settles = !!recordAttempt && recordAttempt === body && body.ReceiptOnly && entryOpen(id);
+  const soon = settles && !body.Ops.some((o) => o.Data?.File);
   try {
     const sent = ++readsSent;
-    // A photo takes its time to go out, and nothing is heard meanwhile.
-    const small = body.Ops?.length && !body.Ops.some((o) => o.Data?.File);
-    const result = await api(path, body, auth, undefined, small ? entryWait : answerWait);
+    const result = await api(path, body, auth, undefined, soon ? entryWait : answerWait);
     unconfirmedWrites.delete(id);
     if (result && typeof result === "object") readOrder.set(result, sent);
     return result;
@@ -1090,7 +1106,7 @@ async function workspaceRequest(id, body) {
     if (changes && err.code !== "unchanged" && (!err.status || err.status >= 500)) {
       unconfirmedWrites.add(id);
       let settled = false, refused = null;
-      if (recordAttempt === body && body.ReceiptOnly && entryOpen(id))
+      if (settles)
         try {
           settled = await settleSave(path, body);
         } catch (error) {
@@ -5368,7 +5384,7 @@ async function reviewLatestRecord() {
 // for, sends an entry that did not arrive once more instead of asking.
 async function checkRecordSave(retry = false, resend = false) {
   const body = recordAttempt, event = s.event.ID;
-  awaitsServer = false;
+  awaitsServer = 0;
   if (!body || entryDialog.dataset.recordWorkspace !== event) throw Error("Reopen the original entry.");
   const path = "online?event=" + encodeURIComponent(event);
   if (retry) {
@@ -5377,7 +5393,7 @@ async function checkRecordSave(retry = false, resend = false) {
     try {
       await api(path, body);
     } catch (error) {
-      if ([400, 403, 409, 422].includes(error.status)) {
+      if (refusedEntry(error)) {
         unconfirmedWrites.delete(event);
         recordAttempt = null;
         lockRecordForm(entryDialog.querySelector("#record"), false);
@@ -9022,8 +9038,16 @@ async function checkConnection() {
     paintConnection();
     // An entry whose save got no answer is looked up as soon as there is one.
     if (available && awaitsServer && !busy && recordAttempt && s && entryOpen(s.event.ID) && unconfirmedWrites.has(s.event.ID)) {
-      awaitsServer = false;
-      void action(() => checkRecordSave(false, true));
+      const since = awaitsServer;
+      void action(async () => {
+        try {
+          await checkRecordSave(false, Date.now() - since < resendWithin);
+        } catch (error) {
+          // Gone again: the next answer is waited for like this one.
+          if (noAnswer(error) && recordAttempt) awaitsServer = since;
+          throw error;
+        }
+      });
     }
   }
 }

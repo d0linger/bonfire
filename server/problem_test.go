@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // A refusal names its field and code to a client that accepts JSON, and stays
@@ -57,5 +59,22 @@ func TestRefusalNamesItsField(t *testing.T) {
 	var p problem
 	if !errors.As(failField("To", "x", "m"), &p) || p.code != 422 || p.message != "m" {
 		t.Fatalf("the problem inside a field refusal is %+v", p)
+	}
+}
+
+// A request that only met another one says so in its code: the page sends the
+// same entry again instead of taking the answer for a refusal.
+func TestInterruptedIsNoRefusal(t *testing.T) {
+	for _, state := range []string{"40P01", "40001", "55P03"} {
+		r := httptest.NewRequest(http.MethodPost, "/api/met", strings.NewReader("{}"))
+		r.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) {
+			return nil, &pgconn.PgError{Code: state}
+		})(w, r)
+		var answer map[string]string
+		if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &answer) != nil || answer["code"] != "interrupted" || answer["field"] != "" || answer["message"] == "" {
+			t.Fatalf("%s answered %d %q", state, w.Code, w.Body.String())
+		}
 	}
 }

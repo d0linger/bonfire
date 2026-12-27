@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, createUser } from "./local-api.mjs";
-import { openPage, openSidebar } from "./navigation.mjs";
+import { holdCheck, openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), date = "2538-02-15";
@@ -86,10 +86,12 @@ try {
     assert.equal(response.status(), 200);
     await route.fulfill({status: 200, contentType: "application/json", body: "{"});
   }, {times: 1});
+  const checked = await holdCheck(desktop);
   await button(dialog,"Save").click();
   // The entry arrived: the page finds it by itself.
   await dialog.getByText("BONFIRE is checking whether the entry was saved",{exact:false}).waitFor();
   assert.ok(await dialog.locator("#record").evaluate(form => form.inert));
+  checked();
   await cell(unreadable).waitFor();
   assert.equal(await cell(unreadable).count(), 1);
 

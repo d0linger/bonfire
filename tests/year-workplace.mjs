@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
-import { openPage } from "./navigation.mjs";
+import { holdCheck, openPage } from "./navigation.mjs";
 import { eur } from "../web/domain.js";
 
 const url = process.env.BONFIRE_URL;
@@ -351,10 +351,12 @@ try {
     },
     { times: 1 },
   );
+  const checked = await holdCheck(page);
   await page.locator("#record button:not([type=button]):not([data-next])").click();
   await modal.getByText(/BONFIRE is checking whether the entry was saved/).waitFor();
   assert.ok(await editor.evaluate(form => form.inert));
   assert.ok(await modal.locator("[name=type]").isDisabled());
+  checked();
   await page.getByRole("cell", { name: uncertain, exact: true }).waitFor();
   assert.equal(
     await page.getByRole("cell", { name: uncertain, exact: true }).count(),

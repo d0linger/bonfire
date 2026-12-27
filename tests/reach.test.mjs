@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { answerOf, asking, listening, mayChange, noAnswer, reach, refusal } from "../web/reach.js";
+import { answerOf, asking, listening, mayChange, noAnswer, reach, refusal, silence } from "../web/reach.js";
 
 const url = "https://bonfire.example/api/years";
 const reading = "The server cannot be reached. Check the connection and try again.";
@@ -97,6 +97,21 @@ test("an answer may take its time while it keeps arriving, and silence ends it",
   assert.equal(await listening(Promise.resolve(empty), over, 1000), empty);
   await passing(5000);
   assert.deepEqual([slow, { stop: over }].map((x) => x.stop.signal.aborted), [false, false]);
+});
+
+test("a request given up after a silence counts as one without an answer, in the page's words", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  // As the browser does it: a request stopped fails with the reason given.
+  const silent = (url, { signal }) => new Promise((_, refuse) => signal.addEventListener("abort", () => refuse(signal.reason)));
+  await answering(silent, async () => {
+    for (const [save, words] of [[true, saving], [false, reading]]) {
+      const own = new AbortController();
+      const given = assert.rejects(listening(reach(url, { signal: own.signal }, save), own, 1000, () => silence(save)),
+        (e) => e instanceof TypeError && e.message === words && noAnswer(e) && !e.status);
+      t.mock.timers.tick(1000);
+      await given;
+    }
+  });
 });
 
 test("an answer comes through as it is", async () => {

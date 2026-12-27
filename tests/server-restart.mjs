@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears, within } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { holdCheck } from "./navigation.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
@@ -246,10 +247,12 @@ try {
       await route.fetch();
       await route.fulfill(proxyPage);
     }, { times: 1 });
+    const checked = await holdCheck(page);
     await button(dialog, "Save").click();
     await dialog.getByText("BONFIRE is checking whether the entry was saved", { exact: false }).waitFor();
     assert.ok(await form.evaluate((f) => f.inert), "An unconfirmed entry can be changed" + at);
     await plain("A save without an answer");
+    checked();
     await dialog.waitFor({ state: "detached" });
     await page.locator("#confirmation").getByText("BONFIRE checked that the entry is stored once.", { exact: false }).waitFor();
     assert.equal(await stored(lost), 1);

@@ -7,6 +7,8 @@ import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
+import { holdCheck } from "./navigation.mjs";
+import { testPassword } from "./test-password.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL;
 const [y] = await unusedYears(call, 6000, 6900), day = y + "-04-08";
@@ -22,9 +24,9 @@ const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROW
 const first = await browser.newContext();
 assert.equal((await first.request.post(base + "/api/login", { headers: { Authorization: admin } })).status(), 200);
 const storageState = await first.storageState();
-async function open(phone, path = "/", prepare = async () => {}) {
+async function open(phone, path = "/", prepare = async () => {}, signedIn = true) {
   const errors = [];
-  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1360, height: 900 }, isMobile: phone, hasTouch: phone, storageState });
+  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1360, height: 900 }, isMobile: phone, hasTouch: phone, ...(signedIn && { storageState }) });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -32,6 +34,11 @@ async function open(phone, path = "/", prepare = async () => {}) {
   await page.addInitScript(([user, id]) => sessionStorage.setItem("bonfire-selection-" + user, JSON.stringify([id])), ["leitung", year.ID]);
   await prepare(page);
   await page.goto(base + path);
+  if (!signedIn) {
+    await page.locator("#login [name=user]").fill("leitung");
+    await page.locator("#login [name=pass]").fill(testPassword());
+    await page.locator("#login button:not([type=button])").click();
+  }
   await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').waitFor({ state: "attached" });
   const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   await settled();
@@ -47,6 +54,7 @@ async function open(phone, path = "/", prepare = async () => {}) {
     start: async (kind, label, amount) => {
       await page.locator('article [data-act="focusEntry"]').first().click();
       await dialog.locator("[name=type]").selectOption(kind);
+      if (!(await form.locator("[name=Label]").isVisible())) await form.locator("details.record-extra > summary").click();
       await form.locator("[name=Label]").fill(label);
       await form.locator("[name=Date]").fill(day);
       await form.locator("[name=amount]").fill(amount);
@@ -161,6 +169,10 @@ async function broughtBack(phone) {
     const [end, bar] = await page.evaluate(() => [document.querySelector("#discarded").getBoundingClientRect().bottom, document.querySelector("#tabbar").getBoundingClientRect().top]);
     assert.ok(end <= bar, "the offer stays above the bar");
   }
+  // Without a connection it stays on offer.
+  await page.route("**/api/online?*", (r) => r.abort("failed"), { times: 1 });
+  await offer.getByRole("button", { name: "Bring back" }).click();
+  await page.locator("#notice").getByText("The server cannot be reached.", { exact: false }).waitFor();
   await offer.getByRole("button", { name: "Bring back" }).click();
   await form.waitFor();
   assert.equal(await form.locator("[name=Label]").inputValue(), "Closed " + tag);
@@ -212,8 +224,10 @@ async function lost() {
   await at.start("expense", "Never arrived " + tag, "3,10");
   await form.locator("[name=file]").setInputFiles(pages[0]);
   await page.route("**/api/online?*", (r) => r.abort("failed"), { times: 2 });
+  const checked = await holdCheck(page);
   await button("Save").click();
   await dialog.getByText("BONFIRE is checking whether the entry was saved", { exact: false }).waitFor();
+  checked();
   await at.saved();
   await at.says.getByText(note).waitFor();
   assert.equal(writes.length, 2);
@@ -243,6 +257,19 @@ async function lost() {
   await button("Save").click();
   await at.saved();
   assert.equal((await named("Refused " + tag)).length, 1);
+  // Another request got in the way of the second try: that refuses nothing.
+  await at.start("expense", "Collided " + tag, "3,35");
+  tries = 0;
+  await page.route("**/api/online?*", (r) => {
+    if (!r.request().postDataJSON()?.Ops || ++tries > 2) return r.continue();
+    return tries === 1 ? r.abort("failed")
+      : r.fulfill({ status: 409, json: { message: "A concurrent change interrupted this request. Refresh and try again.", code: "interrupted" } });
+  });
+  await button("Save").click();
+  await at.saved();
+  assert.equal(tries, 3);
+  await page.unroute("**/api/online?*");
+  assert.equal((await named("Collided " + tag)).length, 1);
   // No answer for longer: the person can check, and BONFIRE does so by itself
   // as soon as the server answers again.
   await at.start("expense", "Long gap " + tag, "3,40");
@@ -255,6 +282,103 @@ async function lost() {
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await at.saved();
   assert.equal((await named("Long gap " + tag)).length, 1);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
+// A server that takes the entry and then says nothing is given up on.
+async function silent() {
+  const tag = randomUUID().slice(0, 8), at = await open(false), { page, button } = at;
+  await at.book();
+  await at.start("expense", "Silent " + tag, "3,50");
+  await page.clock.install();
+  const taken = Promise.withResolvers();
+  await page.route("**/api/online?*", () => taken.resolve(), { times: 1 });
+  await button("Save").click();
+  await taken.promise;
+  await page.clock.runFor(19000);
+  assert.ok(await at.dialog.getByText("Saving…").first().isVisible(), "given up too early");
+  await page.clock.runFor(1500);
+  await at.saved();
+  assert.equal((await named("Silent " + tag)).length, 1);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
+// Reloaded while a booking with its photo is on its way, and the tab could not
+// keep the photo: chosen again, both go out as the save they were.
+async function reloaded() {
+  const tag = randomUUID().slice(0, 8), at = await open(true), { page, form, button, dialog } = at;
+  await at.book();
+  const large = await sharp(Buffer.from(Array.from({ length: 900 * 900 * 3 }, () => Math.floor(Math.random() * 256))), { raw: { width: 900, height: 900, channels: 3 } }).jpeg({ quality: 90 }).toBuffer();
+  await page.evaluate(() => sessionStorage.setItem("filler", "x".repeat(4900000)));
+  await at.start("expense", "Reloaded " + tag, "3,60");
+  await form.locator("[name=file]").setInputFiles(file("large.jpg", large));
+  const taken = Promise.withResolvers();
+  await page.route("**/api/online?*", (r) => (r.request().postDataJSON()?.Ops ? taken.resolve() : r.continue()));
+  await button("Save").click();
+  await taken.promise;
+  await page.unroute("**/api/online?*");
+  await page.reload();
+  await button("Resume entry").click();
+  await dialog.getByRole("alert").getByText("Choose its file again and save", { exact: false }).waitFor();
+  // Another file would be another save.
+  await form.locator("[name=file]").setInputFiles(pages[0]);
+  await button("Save").click();
+  await dialog.getByRole("alert").getByText("Choose the file this entry was sent with.", { exact: false }).waitFor();
+  await form.locator("[name=file]").setInputFiles(file("large.jpg", large));
+  await button("Save").click();
+  await at.saved();
+  const [booking, ...more] = await named("Reloaded " + tag);
+  assert.equal(more.length, 0);
+  assert.equal((await entries()).filter((r) => r.Kind === "attachment" && r.Data.Reference === booking.ID).length, 1);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
+// A new contact with an invoice to pay, a sponsorship and a donation; it reads
+// like one entered on the contacts page.
+async function contacts() {
+  const tag = randomUUID().slice(0, 8), at = await open(true), { page, form, button, dialog } = at;
+  await at.book();
+  for (const kind of ["bill", "sponsorship", "donation"]) {
+    await at.start(kind, kind + " " + tag, "20,00");
+    if (kind === "donation") await form.locator('[name=donorMode][value="contact"]').check();
+    const add = form.getByRole("button", { name: "Add a new contact" });
+    if (!(await add.isVisible())) await form.locator("details.record-extra > summary").click();
+    await add.click();
+    await form.locator("[name=newContactName]").fill("New " + kind + " " + tag);
+    await form.locator("[name=newContactStreet]").fill("Example lane 2");
+    await form.locator("[name=newContactZip]").fill("9999");
+    await form.locator("[name=newContactTown]").fill("Example town");
+    await form.locator("[name=newContactEmail]").fill("someone@example.invalid");
+    assert.equal(await form.locator(".receipt-field").count(), kind === "sponsorship" ? 0 : 1);
+    await button("Save").click();
+    await form.waitFor({ state: "detached" });
+    await at.settled();
+    // The document of the entry is offered next, where it has one.
+    if (await dialog.isVisible()) {
+      await page.keyboard.press("Escape");
+      await at.saved();
+    }
+    const [booking] = await named(kind + " " + tag);
+    const contact = (await entries()).find((r) => r.ID === booking.Data.Contact);
+    assert.equal(contact?.Data.Label, "New " + kind + " " + tag);
+  }
+  await page.evaluate(() => document.querySelector('nav [data-page="Kontakte"]').click());
+  await at.settled();
+  await page.locator('article [data-act="focusEntry"]').first().click();
+  await form.locator('[name=contactType][value="company"]').check();
+  await form.locator("[name=Label]:visible").fill("Page " + tag);
+  for (const [name, value] of [["street", "Example lane 2"], ["zip", "9999"], ["town", "Example town"], ["email", "someone@example.invalid"]])
+    await form.locator("[name=field_" + name + "]").fill(value);
+  await button("Save").click();
+  await at.saved();
+  const shape = async (label) => {
+    const { Address, Fields } = (await entries()).concat((await call("online?event=" + ledger.ID, {})).entries).find((r) => r.Kind === "contact" && r.Data.Label === label).Data;
+    return { Address, street: Fields.street, zip: Fields.zip, town: Fields.town, email: Fields.email };
+  };
+  assert.deepEqual(await shape("New bill " + tag), await shape("Page " + tag));
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }
@@ -295,8 +419,9 @@ async function oneTap() {
   assert.deepEqual(at.errors, []);
   await at.context.close();
   const manifest = await (await fetch(base + "/manifest.webmanifest")).json();
-  await Promise.all(manifest.shortcuts.map(async ({ url }) => {
-    const by = await open(true, url);
+  // Both ways: still signed in, and signed in first, as mostly from the icon.
+  await Promise.all(manifest.shortcuts.map(async ({ url }, i) => {
+    const by = await open(true, url, undefined, i === 0);
     await by.form.waitFor();
     assert.equal(await by.dialog.locator("[name=type]").inputValue(), new URL(url, base).searchParams.get("record"));
     assert.equal(new URL(by.page.url()).search, "", "a reload does not open it again");
@@ -306,7 +431,7 @@ async function oneTap() {
 }
 
 try {
-  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), oneTap()]);
+  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), silent(), reloaded(), contacts(), oneTap()]);
   for (const { reason } of results) if (reason) console.error(reason);
   assert.ok(results.every((r) => r.status === "fulfilled"), "a part of the quick entry failed");
   console.log("PASS quick entry");
