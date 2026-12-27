@@ -491,8 +491,9 @@ export async function mountBackup(host, { api }) {
         case "keycopy":
           await api("admin/backup", { action: "keycopy", copy: await copyPrint(v.copy) });
           if (owner === dialog) owner.close();
-          notice = "Your copy is the key in use.";
-          await reread();
+          message("Your copy is the key in use.");
+          // As a poll, which leaves a dialog opened meanwhile alone.
+          await reread(true);
           break;
         case "probe": {
           const file = [...(uploaded ? [uploaded] : []), ...state.files][

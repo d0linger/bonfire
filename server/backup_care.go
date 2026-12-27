@@ -86,24 +86,44 @@ func (h *backupHealth) scheduledStart(regular bool) {
 	h.RetryAt = nil
 }
 
-// planRetry sets the next attempt after a scheduled one failed. An archive that
-// does not fit into its format or on its disk needs a person.
-func (h *backupHealth) planRetry(at time.Time, cause error) {
-	h.RetryAt = nil
-	if h.Tries < 1 || h.Tries > len(backupRetryWaits) || errors.Is(cause, errBackupTooLarge) || errors.Is(cause, errBackupSpace) {
-		h.Tries = len(backupRetryWaits) + 1
+// planRetry sets the next attempt after a scheduled one failed, unless a regular
+// run comes first or the schedule changed since. An archive that does not fit
+// into its format or on its disk needs a person.
+func (h *backupHealth) planRetry(s backupSchedule, at time.Time, cause error) {
+	tries := h.Tries
+	h.Tries, h.RetryAt = len(backupRetryWaits)+1, nil
+	if tries < 1 || tries > len(backupRetryWaits) || errors.Is(cause, errBackupTooLarge) || errors.Is(cause, errBackupSpace) {
 		return
 	}
-	next := at.Add(backupRetryWaits[h.Tries-1])
-	h.RetryAt = &next
+	if s.Cron == "" || h.LastAttempt == nil || !h.LastAttempt.After(s.Since) {
+		return
+	}
+	next := at.Add(backupRetryWaits[tries-1])
+	if regular := regularRun(s, *h); regular.IsZero() || next.Before(regular) {
+		h.Tries, h.RetryAt = tries, &next
+	}
 }
 
 // resumeRetry plans the attempt after one that a stopped worker left running. A
 // run by hand leaves a planned attempt as it is and has none of its own.
-func (h *backupHealth) resumeRetry(at time.Time) {
-	if h.Tries >= 1 && h.Tries <= len(backupRetryWaits) && h.RetryAt == nil {
-		h.planRetry(at, nil)
+func (h *backupHealth) resumeRetry(s backupSchedule, at time.Time) {
+	if h.Tries >= 1 && h.RetryAt == nil {
+		h.planRetry(s, at, nil)
 	}
+}
+
+// regularRun is the first run of a schedule after its start and its last
+// attempt; zero for a schedule without a valid future run.
+func regularRun(s backupSchedule, h backupHealth) time.Time {
+	since := s.Since
+	if h.LastAttempt != nil && h.LastAttempt.After(since) {
+		since = *h.LastAttempt
+	}
+	cron, err := parseBackupCron(s.Cron)
+	if err != nil {
+		return time.Time{}
+	}
+	return cron.Next(since.In(time.Local))
 }
 
 // spaceHorizon is how far ahead a full disk is told.
@@ -164,16 +184,14 @@ func forecastSpace(free, total uint64, files []backupFile, s backupSchedule, now
 	}
 }
 
-// lookAtSpace measures the volume between jobs: the archive a job is writing
-// would count twice.
+// lookAtSpace measures the volume between two jobs, whose archives come and go.
+// Call under mu, which keeps the next one from starting meanwhile.
 func (b *backupWorker) lookAtSpace(now time.Time) {
-	room := diskCapacity(b.storageRoot())
-	files, err := b.listFiles(b.service, "local")
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.active {
 		return
 	}
+	room := diskCapacity(b.storageRoot())
+	files, err := b.listFiles(b.service, "local")
 	b.space = nil
 	if room != nil && err == nil {
 		b.space = forecastSpace(room["free"], room["total"], files, b.state.Schedules["local"], now)
@@ -239,36 +257,37 @@ const remindEvery = 7 * 24 * time.Hour
 
 // didNotStart says whether a schedule is late without an attempt since. Call under mu.
 func (b *backupWorker) didNotStart(target string, now time.Time) bool {
-	h := b.health(target, now)
-	if h.Overdue <= int64(lateAfter/time.Second) {
+	s := b.state.Schedules[target]
+	if s.Cron == "" || target == "probe" && operatorBackupsOnly() {
 		return false
 	}
-	deadline := successDeadline(b.state.Schedules[target], h)
-	return h.LastAttempt == nil || h.LastAttempt.Before(deadline)
+	next := regularRun(s, b.state.Last[target])
+	return !next.IsZero() && now.Sub(next) > lateAfter
 }
 
 // remind tells the alert address of what no job reports. Told says when, so
-// that a restart does not repeat it. Call under mu.
+// that a restart does not repeat it; what is not known at the moment changes
+// nothing. A running job may be about to settle it. Call under mu.
 func (b *backupWorker) remind(now time.Time) {
 	if b.alert == nil || b.active {
 		return
 	}
-	// Whoever waits for the key was told so (tellKey).
-	running := !b.keyMissing
 	changed := false
 	for _, about := range []struct {
-		name  string
-		holds bool
-		text  func() (string, string)
+		name         string
+		known, holds bool
+		text         func() (string, string)
 	}{
-		{"late local", running && b.didNotStart("local", now), func() (string, string) { return backupLateAlert("local") }},
-		{"late s3", running && b.didNotStart("s3", now), func() (string, string) { return backupLateAlert("s3") }},
-		{"late probe", running && b.didNotStart("probe", now), func() (string, string) { return backupLateAlert("probe") }},
-		{"unprotected", b.unprotected(now), backupUnprotectedAlert},
-		{"space", b.space != nil && b.space.Low, func() (string, string) { return backupSpaceAlert(*b.space, now) }},
+		// Whoever waits for the key was told so (tellKey).
+		{"late local", !b.keyMissing, b.didNotStart("local", now), func() (string, string) { return backupLateAlert("local") }},
+		{"late s3", !b.keyMissing, b.didNotStart("s3", now), func() (string, string) { return backupLateAlert("s3") }},
+		{"late probe", !b.keyMissing, b.didNotStart("probe", now), func() (string, string) { return backupLateAlert("probe") }},
+		{"unprotected", b.historyRead, b.unprotected(now), backupUnprotectedAlert},
+		{"space", b.space != nil, b.space != nil && b.space.Low, func() (string, string) { return backupSpaceAlert(*b.space, now) }},
 	} {
 		told, before := b.state.Told[about.name]
 		switch {
+		case !about.known:
 		case !about.holds && before:
 			delete(b.state.Told, about.name)
 			changed = true

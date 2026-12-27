@@ -32,7 +32,7 @@ func TestFailedBackupIsRepeated(t *testing.T) {
 		h := b.state.Last["local"]
 		h.LastAttempt = &at
 		h.scheduledStart(planned.RetryAt == nil)
-		h.planRetry(at.Add(time.Minute), cause)
+		h.planRetry(b.state.Schedules["local"], at.Add(time.Minute), cause)
 		b.state.Last["local"] = h
 		return h
 	}
@@ -52,43 +52,80 @@ func TestFailedBackupIsRepeated(t *testing.T) {
 		t.Fatalf("the next night: %+v", h)
 	}
 
-	// A schedule changed or switched off since repeats nothing.
-	pending := *b.state.Last["local"].RetryAt
-	b.state.Schedules["local"] = backupSchedule{Cron: "0 4 * * *", Since: next.Add(10 * time.Minute)}
-	if h := b.health("local", pending); h.Due || h.RetryAt != nil {
-		t.Errorf("repeated under another schedule: %+v", h)
+	// Only a worker that ran then repeats it: once the next regular run is due,
+	// that one starts anew.
+	if h := b.health("local", next.AddDate(0, 0, 1).Add(time.Hour)); !h.Due || h.RetryAt != nil {
+		t.Errorf("a repeat of the night before: %+v", h)
 	}
 	b.state.Schedules["local"] = backupSchedule{}
-	if h := b.health("local", pending); h.Due || h.RetryAt != nil {
+	if h := b.health("local", next.Add(time.Hour)); h.Due || h.RetryAt != nil {
 		t.Errorf("repeated without a schedule: %+v", h)
 	}
-	// A regular run that is due first takes the place of the repeat.
-	b.state.Schedules["local"] = backupSchedule{Cron: "*/5 * * * *", Since: night}
-	if h := b.health("local", pending); !h.Due || h.RetryAt != nil || !h.Next.Before(pending) {
-		t.Errorf("the regular run waits for a repeat: %+v", h)
+
+	// No repeat where a regular run comes first or the schedule changed meanwhile.
+	for label, s := range map[string]backupSchedule{
+		"every ten minutes": {Cron: "*/10 * * * *", Since: night.AddDate(0, 0, -1)},
+		"changed":           {Cron: "0 4 * * *", Since: night.Add(time.Second)},
+		"switched off":      {Since: night.AddDate(0, 0, -1)},
+	} {
+		h := backupHealth{Tries: 1, LastAttempt: &night}
+		if h.planRetry(s, night.Add(time.Minute), failure); h.RetryAt != nil {
+			t.Errorf("%s: %+v", label, h)
+		}
 	}
+	daily := backupSchedule{Cron: "0 2 * * *", Since: night.AddDate(0, 0, -1)}
 
 	// What needs a person is not repeated.
 	for _, cause := range []error{errBackupTooLarge, errBackupSpace} {
-		h := backupHealth{Tries: 1}
-		if h.planRetry(night, cause); h.RetryAt != nil {
+		h := backupHealth{Tries: 1, LastAttempt: &night}
+		if h.planRetry(daily, night, cause); h.RetryAt != nil {
 			t.Errorf("%v is repeated", cause)
 		}
-		if h.resumeRetry(night); h.RetryAt != nil {
+		if h.resumeRetry(daily, night); h.RetryAt != nil {
 			t.Errorf("%v is repeated after a restart", cause)
 		}
 	}
 	// A run the worker left unfinished is repeated, one started by hand is not.
-	stopped, byHand := backupHealth{Tries: 1}, backupHealth{}
-	stopped.resumeRetry(night)
-	byHand.resumeRetry(night)
+	stopped, byHand := backupHealth{Tries: 1, LastAttempt: &night}, backupHealth{LastAttempt: &night}
+	stopped.resumeRetry(daily, night)
+	byHand.resumeRetry(daily, night)
 	if stopped.RetryAt == nil || byHand.RetryAt != nil {
 		t.Errorf("after a restart: %+v %+v", stopped, byHand)
 	}
 	later := night.Add(time.Hour)
 	waiting := backupHealth{Tries: 2, RetryAt: &later}
-	if waiting.resumeRetry(night); !waiting.RetryAt.Equal(later) {
+	if waiting.resumeRetry(daily, night); !waiting.RetryAt.Equal(later) {
 		t.Errorf("a run by hand moved the planned attempt: %+v", waiting)
+	}
+}
+
+// A changed schedule calls off a repeat under the earlier one, also when a run
+// by hand follows; a change that could not be saved leaves it.
+func TestChangedScheduleCallsOffTheRepeat(t *testing.T) {
+	unreachable, err := pgx.ParseConfig("postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := backupNow()
+	attempt, again := now.Add(-5*time.Minute), now.Add(10*time.Minute)
+	for _, tc := range []struct {
+		label, cron, dir string
+		kept             bool
+	}{
+		{"another time", "0 4 * * *", t.TempDir(), false},
+		{"switched off", "", t.TempDir(), false},
+		{"another retention", "0 2 * * *", t.TempDir(), true},
+		{"not saved", "0 4 * * *", filepath.Join(t.TempDir(), "gone"), true},
+	} {
+		b := &backupWorker{db: unreachable, storageDir: tc.dir, state: backupState{
+			Schedules: map[string]backupSchedule{"local": {Cron: "0 2 * * *", Days: 30, Since: now.AddDate(0, 0, -3)}},
+			Last:      map[string]backupHealth{"local": {Tries: 1, RetryAt: &again, LastAttempt: &attempt}}}}
+		if err := b.setSchedule(t.Context(), backupCommand{Target: "local", Cron: tc.cron, Days: 14}, "test"); err == nil {
+			t.Fatalf("%s: saved without its audit record", tc.label)
+		}
+		if h := b.state.Last["local"]; (h.RetryAt != nil) != tc.kept || (h.Tries != 0) != tc.kept {
+			t.Errorf("%s: %+v", tc.label, h)
+		}
 	}
 }
 
@@ -130,19 +167,21 @@ func TestRepeatedBackupTellsWhatChanged(t *testing.T) {
 	for _, tc := range []struct {
 		label  string
 		result backupResult
+		before bool // the last run failed
 		again  *time.Time
 		want   []string
 	}{
-		{"first failure", backupResult{Outcome: "failed"}, &again, []string{"fehlgeschlagen", "Nächster Versuch um 02:16 UTC"}},
-		{"another failure", backupResult{Outcome: "failed", Retry: 1}, &again, nil},
-		{"the last failure", backupResult{Outcome: "failed", Retry: 3}, nil, []string{"Auch 3 Wiederholungen sind fehlgeschlagen"}},
-		{"success after a failure", backupResult{Outcome: "ok", Retry: 2}, nil, []string{"Sicherung nachgeholt", "Kopie in den S3-Speicher"}},
-		{"written with a note after a failure", backupResult{Outcome: "warning", Retry: 1}, nil, []string{"Hinweis"}},
-		{"plain success", backupResult{Outcome: "ok"}, nil, nil},
-		{"failure by hand", backupResult{Outcome: "failed"}, nil, []string{"fehlgeschlagen"}},
+		{"first failure", backupResult{Outcome: "failed"}, false, &again, []string{"fehlgeschlagen", "Nächster Versuch um 02:16 UTC"}},
+		{"another failure", backupResult{Outcome: "failed", Retry: 1}, true, &again, nil},
+		{"the last failure", backupResult{Outcome: "failed", Retry: 3}, true, nil, []string{"Auch 3 Wiederholungen sind fehlgeschlagen"}},
+		{"success after a failure", backupResult{Outcome: "ok", Retry: 2}, true, nil, []string{"Sicherung nachgeholt", "Kopie in den S3-Speicher"}},
+		{"the next regular run after a failure", backupResult{Outcome: "ok"}, true, nil, []string{"Sicherung nachgeholt"}},
+		{"written with a note after a failure", backupResult{Outcome: "warning", Retry: 1}, true, nil, []string{"Hinweis"}},
+		{"plain success", backupResult{Outcome: "ok"}, false, nil, nil},
+		{"failure by hand", backupResult{Outcome: "failed"}, false, nil, []string{"fehlgeschlagen"}},
 	} {
 		tc.result.Action, tc.result.Target = "backup", "s3"
-		b.alertResult(tc.result, tc.again)
+		b.alertResult(tc.result, tc.before, tc.again)
 		got := told()
 		if (len(got) > 0) != (tc.want != nil) || len(got) > 1 {
 			t.Errorf("%s: %q", tc.label, got)
@@ -248,15 +287,26 @@ func TestBackupRemindersAreToldOnce(t *testing.T) {
 	tried := now.Add(8 * 24 * time.Hour)
 	b.state.Last["local"] = backupHealth{Outcome: "failed", LastAttempt: &tried}
 	expect("tried meanwhile", tried.Add(time.Hour))
-	b.state.Last["local"] = backupHealth{}
-	expect("late once more", tried.Add(2*time.Hour), "nicht gestartet")
+	// A later run that did not start is told, although none succeeded since.
+	missed := tried.Add(31 * time.Hour)
+	expect("late once more", missed, "nicht gestartet")
 	b.keyMissing = true
-	expect("no key", tried.Add(30*24*time.Hour))
+	expect("no key", missed.Add(30*24*time.Hour))
 	b.keyMissing = false
+	expect("the key is back", missed.Add(time.Hour))
 
 	b.state.Schedules["local"] = backupSchedule{Since: start}
 	b.space = &backupSpace{Low: true}
-	expect("no schedule and no room", tried.Add(3*time.Hour), "Keine Sicherung", "Speicher wird knapp")
+	expect("no schedule and no room", missed.Add(2*time.Hour), "Keine Sicherung", "Speicher wird knapp")
+	// What is not known for a moment is not told again after it.
+	b.space, b.historyRead = nil, false
+	expect("nothing known", missed.Add(3*time.Hour))
+	b.space, b.historyRead = &backupSpace{Low: true}, true
+	expect("known again", missed.Add(4*time.Hour))
+	b.space = &backupSpace{}
+	expect("room again", missed.Add(5*time.Hour))
+	b.space = &backupSpace{Low: true}
+	expect("no room once more", missed.Add(6*time.Hour), "Speicher wird knapp")
 }
 
 // Nothing plans a backup and none was made for a week: only then is that a

@@ -290,10 +290,19 @@ func (b *backupWorker) setSchedule(ctx context.Context, q backupCommand, actor s
 	}
 	b.state.PendingSchedule = &scheduleChange{uuid(), actor, q.Target, edited, scheduleChanges(prev, next)}
 	b.state.Schedules[q.Target] = next
+	// A changed schedule plans anew: a repeat under the earlier one is off.
+	last, ran := b.state.Last[q.Target]
+	if h := last; ran && next.Cron != prev.Cron {
+		h.Tries, h.RetryAt = 0, nil
+		b.state.Last[q.Target] = h
+	}
 	if err := b.persist(); err != nil {
 		if !errors.Is(err, errBackupStatePublished) {
 			b.state.PendingSchedule = nil
 			b.state.Schedules[q.Target] = prev
+			if ran {
+				b.state.Last[q.Target] = last
+			}
 		}
 		return err
 	}
@@ -337,29 +346,20 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 			h.Overdue = int64(now.Sub(deadline) / time.Second)
 		}
 	}
-	// A schedule changed since plans anew, and one that cannot run repeats nothing.
-	if !h.Enabled || h.LastAttempt == nil || !h.LastAttempt.After(sched.Since) {
-		h.RetryAt = nil
-	}
+	// A schedule that cannot run repeats nothing.
 	if !h.Enabled {
-		return h
-	}
-	c, err := parseBackupCron(sched.Cron)
-	if err != nil {
-		return h
-	}
-	since := sched.Since
-	if h.LastAttempt != nil && h.LastAttempt.After(since) {
-		since = *h.LastAttempt
-	}
-	next := c.Next(since.In(time.Local))
-	switch {
-	case h.RetryAt != nil && (next.IsZero() || h.RetryAt.Before(next)):
-		next = *h.RetryAt
-	case next.IsZero():
-		return h
-	default:
 		h.RetryAt = nil
+		return h
+	}
+	next := regularRun(sched, h)
+	// A regular run that is due takes the place of a repeat still waiting.
+	if h.RetryAt != nil && (next.IsZero() || next.After(now)) {
+		next = *h.RetryAt
+	} else {
+		h.RetryAt = nil
+	}
+	if next.IsZero() {
+		return h
 	}
 	h.Next = &next
 	h.Due = !next.After(now)
@@ -590,14 +590,14 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 		key = "probe"
 	}
 	previous, existed := b.state.Last[key]
-	retry := -1
+	attempt := backupAttempt{afterFailure: q.Action == "backup" && previous.Outcome == "failed"}
 	if q.Action == "backup" || q.Action == "probe" {
 		h := previous
 		h.LastAttempt = &now
 		h.Outcome = "running"
 		if q.Action == "backup" && schedule != "" {
 			h.scheduledStart(planned.RetryAt == nil)
-			retry = h.Tries - 1
+			attempt.scheduled, attempt.retry = true, h.Tries-1
 		}
 		b.state.Last[key] = h
 	}
@@ -617,19 +617,26 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	days := b.state.Schedules[q.Target].Days
 	job := rand.Text()
 	b.running = job
-	b.jobs.Go(func() { b.run(q, actor, key, job, days, retry, prev) })
+	b.jobs.Go(func() { b.run(q, actor, key, job, days, attempt, prev) })
 	return job, nil
 }
 
-// run does a job. retry is which repeat of a scheduled backup it is, 0 for the
-// regular run and -1 for every other job.
-func (b *backupWorker) run(q backupCommand, actor, key, job string, days, retry int, pr *backupReceipt) {
+// backupAttempt says what a backup job follows.
+type backupAttempt struct {
+	scheduled bool
+	// retry is which repeat of a scheduled backup it is, 0 for the regular run.
+	retry int
+	// afterFailure: the last run to this destination failed, and was told.
+	afterFailure bool
+}
+
+func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, attempt backupAttempt, pr *backupReceipt) {
 	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
 	var archiveDigest string
 	archived := false
 	var receipt *backupReceipt
-	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor, Retry: max(retry, 0)}
+	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor, Retry: attempt.retry}
 	do := func() error {
 		ctl, err := b.connect(ctx, "postgres")
 		if err != nil {
@@ -708,8 +715,8 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days, retry 
 		if result.Outcome == "ok" || archived {
 			h.LastSuccess = &at
 			h.Tries, h.RetryAt = 0, nil
-		} else if retry >= 0 {
-			h.planRetry(at, err)
+		} else if attempt.scheduled {
+			h.planRetry(b.state.Schedules[key], at, err)
 			again = h.RetryAt
 		}
 		b.state.Last[key] = h
@@ -743,7 +750,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days, retry 
 		}
 	}
 	b.auditResult(result)
-	b.alertResult(result, again)
+	b.alertResult(result, attempt.afterFailure, again)
 	if q.Action == "backup" && result.Outcome != "failed" && b.beat != nil {
 		beat := b.beat
 		b.jobs.Go(func() {
@@ -806,10 +813,11 @@ func (b *backupWorker) auditResult(result backupResult) {
 
 // alertResult tells the alert address, where the operator set one, of a job
 // that did not end well. Of a scheduled backup it tells the first failure, with
-// the time of the next attempt, and how the repeats ended, not each of them.
-func (b *backupWorker) alertResult(result backupResult, again *time.Time) {
+// the time of the next attempt, and how the repeats ended, not each of them. The
+// first success after a failure is told too, whatever started it.
+func (b *backupWorker) alertResult(result backupResult, afterFailure bool, again *time.Time) {
 	switch {
-	case result.Retry > 0 && result.Outcome == "ok":
+	case afterFailure && result.Outcome == "ok":
 		b.notify(backupCaughtUpAlert(result.Target, backupNow()))
 	case result.Outcome == "ok" || result.Retry > 0 && again != nil:
 	default:
@@ -1141,10 +1149,18 @@ func (b *backupWorker) dueTargets(now time.Time) []string {
 func (b *backupWorker) tick() {
 	b.retryPendingSwap()
 	b.readHistory(backupNow())
+	b.startDue()
+	// After the start of what is due, which is late no longer.
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.lookAtSpace(backupNow())
+	b.remind(backupNow())
+}
+
+// startDue starts the job that is due first.
+func (b *backupWorker) startDue() {
 	b.mu.Lock()
 	b.tellKey()
-	b.remind(backupNow())
 	err := b.deliverScheduleAudit(b.service)
 	due := b.dueTargets(backupNow())
 	b.mu.Unlock()
@@ -1360,7 +1376,7 @@ func runBackupWorker() error {
 		h := b.state.Last[target]
 		if h.Outcome == "running" {
 			h.Outcome = "failed"
-			h.resumeRetry(backupNow())
+			h.resumeRetry(b.state.Schedules[target], backupNow())
 			b.state.Last[target] = h
 			interrupted = append(interrupted, target)
 		}
@@ -1453,7 +1469,9 @@ func runBackupWorker() error {
 			}
 		}
 	}()
+	b.mu.Lock()
 	b.lookAtSpace(backupNow())
+	b.mu.Unlock()
 	b.jobs.Go(b.migrateAtStart)
 	err = server.Serve(listener)
 	stop()
