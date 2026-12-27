@@ -204,6 +204,10 @@ test("tables, the closing scope and import evidence mark the names they show", (
 
   const event = { Name: "Cash", General: false, Accounts: false, Starts: "2026-01-01", Ends: "2026-12-31" };
   const checklist = closingChecklist({ event, closed: false }, [], "Save", "", true, true);
+  // A period in the export list keeps its name, and its dates follow the language.
+  const period = { ID: "p", Kind: "period", Data: { Label: "Save 01/02/2026", Date: "2026-04-01", To: "2026-06-30" } };
+  const listed = closingChecklist({ event, closed: false }, [period], "2026", "", true, true).match(/<option value="p">([^<]*)</)[1];
+  assert.equal(translate(listed), "Save 01/02/2026 · 01.04.2026 – 30.06.2026");
   assert.ok(checklist.includes("<p>" + mine("Cash") + " · " + mine("Save") + " · "));
   assert.ok(closingChecklist({ event, closed: false }, [], undefined, "", true, false).includes("<p>" + mine("Cash") + " · 01/01/2026"));
   // The balance sentence and the reminder are separate texts, so each finds its wording.

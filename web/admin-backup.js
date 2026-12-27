@@ -1,14 +1,24 @@
-import { backupNotices, clockTime } from "./domain.js";
-import { esc, own } from "./workplace.js";
+import { backupNotices, clockTime, today } from "./domain.js";
+import { dat, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { answerOf, reach, refusal } from "./reach.js";
 
 const stamp = (time) => (time ? clockTime(time) : "No runs yet");
+const figure = (n) => n.toLocaleString("en-GB", { maximumFractionDigits: 1 });
 const size = (bytes) =>
-  bytes >= 1048576
-    ? (bytes / 1048576).toLocaleString("en-GB", { maximumFractionDigits: 1 }) +
-      " MB"
-    : Math.ceil(bytes / 1024) + " kB";
+  bytes >= 1073741824
+    ? figure(bytes / 1073741824) + " GB"
+    : bytes >= 1048576
+      ? figure(bytes / 1048576) + " MB"
+      : Math.ceil(bytes / 1024) + " kB";
+const retries = 3;
+// The copy of the key is hashed here, so the key itself never leaves the browser.
+async function copyPrint(file) {
+  if (file.size !== 32) throw Error("A backup key has exactly 32 bytes. This file is not a copy of one.");
+  if (!crypto.subtle) throw Error("This check needs a secure connection (https).");
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 const names = {
   local: "Local volume",
   s3: "S3 storage",
@@ -58,6 +68,60 @@ function stateText(h) {
             : h?.enabled
               ? "Scheduled"
               : "Manual";
+}
+
+function keyCopyPanel(copy) {
+  if (!copy) return "";
+  return (
+    "<section>" +
+    heading(
+      "Your copy of the key",
+      badge(copy.at ? (copy.due ? "Check due" : "Fits") : "Not checked yet", copy.due),
+    ) +
+    (copy.at
+      ? "<p>Last checked " + esc(stamp(copy.at)) + " · " + own(copy.actor) + "</p>" +
+        (copy.due ? "" : note("Next reminder: " + dat(today(new Date(copy.next)))))
+      : "<p>Without this copy nobody can open the backups once this host is lost.</p>") +
+    note("The check runs in your browser. Only a checksum is sent, never the key.") +
+    button("keycopy", "Check copy") +
+    "</section>"
+  );
+}
+function historyPanel(recent) {
+  return (
+    "<section>" +
+    heading("Job history") +
+    (recent?.length
+      ? '<div class="list card-list"><table><thead><tr><th>Time</th><th>Job</th><th>Result</th><th>Run by</th></tr></thead><tbody>' +
+        recent
+          .map(
+            (j) =>
+              '<tr><th scope="row">' +
+              esc(clockTime(j.at, true)) +
+              '</th><td data-label="Job">' +
+              esc(actions[j.action] || j.action) +
+              "<small>" +
+              esc(names[j.target]) +
+              (j.retry ? " · Automatic repeat " + j.retry + " of " + retries : "") +
+              '</small></td><td class="card-wide" data-label="Result">' +
+              badge(
+                stateText({
+                  outcome: j.outcome,
+                  lastSuccess: j.outcome === "ok",
+                }),
+                j.outcome !== "ok",
+              ) +
+              '<small class="' + (/\s/.test(j.message) ? "bk-message" : "bk-name") + '">' +
+              esc(j.message) +
+              '</small></td><td data-label="Run by"><span class="bk-name">' +
+              own(j.actor) +
+              "</span></td></tr>",
+          )
+          .join("") +
+        "</tbody></table></div>"
+      : note("No jobs have run yet.")) +
+    "</section>"
+  );
 }
 
 export async function mountBackup(host, { api }) {
@@ -141,7 +205,10 @@ export async function mountBackup(host, { api }) {
       esc(cfg.cron || "Manual") +
       "</dd><dt>Retention</dt><dd>" +
       esc(cfg.days ? cfg.days + " days" : "Unlimited") +
-      "</dd></dl></section>"
+      "</dd>" +
+      (state[k]?.retryAt ? "<dt>Next attempt</dt><dd>" + esc(stamp(state[k].retryAt)) + "</dd>" : "") +
+      (k === "local" && state.space ? "<dt>Free space</dt><dd>" + size(state.space.free) + "</dd>" : "") +
+      "</dl></section>"
     );
   }
   function files() {
@@ -149,7 +216,7 @@ export async function mountBackup(host, { api }) {
       '<div class="bk-pair">' +
       targetPanel("local") +
       targetPanel("s3") +
-      "</div><section>" +
+      "</div>" + keyCopyPanel(state.keyCopy) + "<section>" +
       heading("Backup files") +
       (state.s3Error ? note(state.s3Error) : "") +
       (state.files.length
@@ -220,41 +287,6 @@ export async function mountBackup(host, { api }) {
       (state.s3Configured ? button("test", "Test S3 connection") : "")
     );
   }
-  function history() {
-    return (
-      "<section>" +
-      heading("Job history") +
-      (state.recent?.length
-        ? '<div class="list card-list"><table><thead><tr><th>Time</th><th>Job</th><th>Result</th><th>Run by</th></tr></thead><tbody>' +
-          state.recent
-            .map(
-              (j) =>
-                '<tr><th scope="row">' +
-                esc(clockTime(j.at, true)) +
-                '</th><td data-label="Job">' +
-                esc(actions[j.action] || j.action) +
-                "<small>" +
-                esc(names[j.target]) +
-                '</small></td><td class="card-wide" data-label="Result">' +
-                badge(
-                  stateText({
-                    outcome: j.outcome,
-                    lastSuccess: j.outcome === "ok",
-                  }),
-                  j.outcome !== "ok",
-                ) +
-                '<small class="' + (/\s/.test(j.message) ? "bk-message" : "bk-name") + '">' +
-                esc(j.message) +
-                '</small></td><td data-label="Run by"><span class="bk-name">' +
-                own(j.actor) +
-                "</span></td></tr>",
-            )
-            .join("") +
-          "</tbody></table></div>"
-        : note("No jobs have run yet.")) +
-      "</section>"
-    );
-  }
   function render() {
     host.innerHTML =
       '<div class="page-head"><div><h1>Backup</h1><p>Back up and restore the entire installation.</p></div><div class="bk-actions">' +
@@ -272,7 +304,7 @@ export async function mountBackup(host, { api }) {
         ? files()
         : tab === "schedule"
           ? schedules()
-          : history()) +
+          : historyPanel(state.recent)) +
       button("refresh", "Refresh");
   }
   let scheduleDirty = false, refreshRevision = 0, outage = "";
@@ -396,6 +428,12 @@ export async function mountBackup(host, { api }) {
         case "restore":
           restoreDialog();
           return;
+        case "keycopy":
+          open(
+            "Check your copy of the key",
+            '<p>Choose the copy you keep apart from this host. BONFIRE compares it with the key in use.</p><form data-bk-form="keycopy"><label>Copy of the key<input type="file" required name="copy"></label><button>Check copy</button></form>',
+          );
+          return;
         case "test":
           await post({ action: "test", target: "s3" });
           return;
@@ -449,6 +487,13 @@ export async function mountBackup(host, { api }) {
           break;
         case "backup":
           await post({ action: "backup", target: v.target });
+          break;
+        case "keycopy":
+          await api("admin/backup", { action: "keycopy", copy: await copyPrint(v.copy) });
+          if (owner === dialog) owner.close();
+          message("Your copy is the key in use.");
+          // As a poll, which leaves a dialog opened meanwhile alone.
+          await reread(true);
           break;
         case "probe": {
           const file = [...(uploaded ? [uploaded] : []), ...state.files][

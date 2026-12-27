@@ -4,7 +4,7 @@
 // expression, keeps the literal text and replaces computed parts with "{}". The result is the
 // list of templates a translation has to cover, for example
 // "Closing count pending for {} of {} wallets:". Server messages come from fail("…") and
-// problem{…, "…"} in the Go sources. Run this file directly to print the catalogue as JSON, or with
+// problem{…, "…"} in the Go sources, and http.Error(…, "…") of the backup service. Run this file directly to print the catalogue as JSON, or with
 // --untranslated <file> to list collected screen texts the German dictionary does not cover.
 import { readdir, readFile } from "node:fs/promises";
 import { parse } from "acorn";
@@ -218,7 +218,10 @@ function readServer(found, name, source) {
   for (const pattern of [
     new RegExp("\\bfail\\(\\s*" + text, "g"),
     new RegExp("\\bproblem\\{\\s*\\d+\\s*,\\s*" + text, "g"),
-    new RegExp("\\bMessage:\\s*" + text, "g"),
+    new RegExp("\\bMessage\\s*[:=]\\s*" + text, "g"),
+    // What the backup worker and the proxy in front of it answer.
+    new RegExp("\\b(?:http\\.Error|badBackup)\\(\\s*\\w+\\s*,\\s*" + text, "g"),
+    new RegExp("\\bremoteErr\\s*=\\s*" + text, "g"),
   ]) {
     for (const match of source.matchAll(pattern)) {
       const rest = source.slice(match.index + match[0].length, source.indexOf("\n", match.index));
