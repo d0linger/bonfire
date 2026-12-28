@@ -228,6 +228,11 @@ func validate(o op, accounts bool) error {
 	if v.Fields["bill"] != "" && o.Kind != "expense" {
 		return fail("Only an expense pays an incoming invoice.")
 	}
+	// The account a payment goes to: a contact's, that of one invoice, and the
+	// one an expense was paid to.
+	if iban := v.Fields["iban"]; iban != "" && slices.Contains([]string{"contact", "bill", "expense"}, o.Kind) && !possibleIBAN(iban) {
+		return failField("field_iban", "iban_invalid", "This IBAN is not valid. Check its characters.")
+	}
 	if o.Kind == "sponsorship" && !slices.Contains([]string{"", "Offen", "Zugesagt", "Zurückgezogen"}, v.Fields["pledge"]) {
 		return fail("Invalid pledge status.")
 	}

@@ -69,6 +69,8 @@ import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mail
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
+import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
+import { payBox, payCheck } from "./pay-code.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -211,6 +213,19 @@ const field = (n, t, type = "text", req = false, value = "") =>
       (req ? "required" : "") +
       ">",
   );
+// An account number is typed or pasted as it stands on the invoice and shown
+// in groups of four once its field is left.
+const ibanField = (n, t) =>
+  label(t, '<input name="' + n + '" type="text" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" data-iban>');
+document.addEventListener("change", (e) => {
+  if (e.target.matches?.("[data-iban]")) e.target.value = groupedIBAN(e.target.value);
+});
+// It is saved without spaces, and not at all where it cannot be right.
+function checkedIBAN(name, value) {
+  const iban = plainIBAN(value);
+  if (iban && !possibleIBAN(iban)) throw Object.assign(Error("This IBAN is not valid. Check its characters."), { field: name });
+  return iban;
+}
 const amountField = (n, t, req = false, value = "") =>
   label(t, amountBox('name="' + n + '" placeholder="0,00" value="' + esc(value) + '"' + (req ? " required" : "")));
 watchAmounts();
@@ -530,6 +545,18 @@ entryDialog.addEventListener("keydown", (e) => {
 // Files chosen by hand settle what a resumed entry was missing.
 entryDialog.addEventListener("input", (e) => {
   if (e.target.type === "file" && e.target.name && e.target.form) delete e.target.form.dataset.filesGone;
+});
+// What is typed into a payment shows in its code at once. A method chosen by
+// hand stays, whichever invoice is chosen afterwards.
+entryDialog.addEventListener("input", (e) => {
+  const form = e.target.form, name = e.target.name;
+  if (form?.id !== "record" || name === "field_bill") return;
+  if (name === "Method") form.dataset.methodChosen = "true";
+  if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
+  const box = form.querySelector(".pay-code[hidden]");
+  showTransfer(form);
+  // The method stands at the end of the form, what a transfer needs above it.
+  if (box && !box.hidden) box.scrollIntoView({ block: "nearest" });
 });
 entryDialog.addEventListener("input", keepDraft);
 // A shared receipt or a shortcut waits while another entry is open, such as a
@@ -2715,7 +2742,8 @@ function settlementFields() {
 }
 // An incoming invoice: its number, category and the day it is due.
 const billFields = () =>
-  field("Category", "Category") + field("Reference", "Invoice number") + field("field_due", "Due date", "date");
+  field("Category", "Category") + field("Reference", "Invoice number") + field("field_due", "Due date", "date") +
+  ibanField("field_iban", "IBAN (if not the contact's)");
 // The open incoming invoices an expense can pay; one it already pays stays listed.
 function billChoice() {
   const open = openBills(rows());
@@ -2748,6 +2776,8 @@ function fillFromBill(form) {
       if (input?.value === value) input.value = "";
     }
     form.dataset.billFilled = "{}";
+    fillTransfer(form);
+    showTransfer(form);
     return;
   }
   const { bill, open } = found, set = (name, value) => {
@@ -2761,6 +2791,82 @@ function fillFromBill(form) {
   set("Contact", bill.Data.Contact);
   set("Category", bill.Data.Category);
   form.dataset.billFilled = JSON.stringify(now);
+  fillTransfer(form);
+  showTransfer(form);
+}
+const chosenBill = (form) => rows().find((r) => r.Kind === "bill" && r.ID === form.elements.field_bill.value);
+// Whom the payment of an invoice is booked to: the contact chosen in the form,
+// or the invoice's own where the form has no such field.
+function payeeOf(form) {
+  const field = form.elements.namedItem("Contact"), id = field ? !field.disabled && field.value : form.dataset.billContact;
+  return id ? rows().find((r) => r.Kind === "contact" && r.ID === id) : undefined;
+}
+// The last payment to a contact, asked for once per form: undefined until the
+// answer is there, null where none came. An account paid before is taken where
+// neither the invoice nor the contact names one.
+function lastPaid(form, contact) {
+  const asked = (form.lastPaid ??= new Map());
+  if (!asked.has(contact)) {
+    asked.set(contact, undefined);
+    api("contacts/last-transfer?contact=" + encodeURIComponent(contact)).catch(() => null).then((last) => {
+      asked.set(contact, last);
+      if (!form.isConnected || payeeOf(form)?.ID !== contact) return;
+      const untouched = !recordChanged();
+      if (last?.iban && !form.elements.field_iban.value) fillTransfer(form);
+      if (untouched) recordBaseline = recordValues(form);
+      showTransfer(form);
+    });
+  }
+  return asked.get(contact);
+}
+// The account a payment goes to belongs to its invoice and its payee: with
+// another one it is another account, whatever was typed before. With one, the
+// payment starts as a transfer. A booking already saved keeps what it says.
+function fillTransfer(form) {
+  const f = form.elements;
+  if (edit || !f.field_bill) return;
+  const bill = chosenBill(form), payee = payeeOf(form);
+  const paid = bill && payee && lastPaid(form, payee.ID);
+  const iban = bill && (bill.Data.Fields?.iban || (f.newContact?.checked ? f.newContactIban?.value : payee?.Data.Fields?.iban) || paid?.iban);
+  f.field_iban.value = groupedIBAN(iban);
+  if (form.dataset.methodChosen) return;
+  if (iban) {
+    form.dataset.methodBefore ??= f.Method.value;
+    f.Method.value = "Überweisung";
+  } else if (form.dataset.methodBefore !== undefined) {
+    f.Method.value = form.dataset.methodBefore;
+    delete form.dataset.methodBefore;
+  }
+}
+// What a transfer needs stands above the expense that pays an invoice.
+const payFields = () =>
+  kind !== "expense" || edit || offlineEnabled || !openBills(rows()).length ? ""
+    : '<div class="pay-code" hidden><div class="pay-picture"></div><div class="pay-text"><div></div>' + ibanField("field_iban", "IBAN") + '<p></p></div><div role="status"></div></div>';
+// An expense that pays an invoice by transfer asks for the account and shows
+// what the banking app needs. One already saved only keeps the account.
+function showTransfer(form) {
+  const f = form.elements;
+  if (!f.field_bill) return;
+  const bill = chosenBill(form), box = form.querySelector(".pay-code"), transfer = !!bill && f.Method.value === "Überweisung";
+  f.field_iban.disabled = f.field_iban.closest("label").hidden = !transfer || !!edit && !edit.Data.Fields?.iban;
+  if (!box) return;
+  box.hidden = !transfer;
+  if (!transfer) return;
+  const payee = payeeOf(form), iban = plainIBAN(f.field_iban.value), last = payee ? lastPaid(form, payee.ID) : { iban: "", date: "" };
+  let cents = 0;
+  try {
+    cents = typedCents(f.amount.value);
+  } catch {
+    // An amount still being typed gives no code.
+  }
+  const name = payee?.Data.Label || (f.newContact?.checked && f.newContactName.value.trim()) || f.field_issuer?.value.trim() || "";
+  const [picture, text, check] = box.children, shown = payBox({ name, iban, cents, reference: bill.Data.Reference?.trim() || bill.Data.Label });
+  picture.innerHTML = shown.picture;
+  text.firstElementChild.innerHTML = shown.facts;
+  text.lastElementChild.textContent = shown.hint;
+  // Said again only when it changes.
+  const found = last === undefined ? "" : payCheck(iban, last);
+  if (box.dataset.found !== found) check.innerHTML = box.dataset.found = found;
 }
 // The payment of an incoming invoice starts from it: an expense that names it.
 function openBillPayment(trigger) {
@@ -3516,7 +3622,7 @@ function formFields(k, countPhase = "") {
       eventBooking,
     );
     // A payment's contact is the one its receivable names.
-    if (!edit && !offlineEnabled && k !== "payment") contact = withNewContact(contact);
+    if (!edit && !offlineEnabled && k !== "payment") contact = withNewContact(contact, ["bill", "expense"].includes(k));
     if (donorChoice) donorPicker = contact;
     else if (simpleBooking && k !== "donation") extra += contact;
     else f += contact;
@@ -3708,7 +3814,8 @@ function formFields(k, countPhase = "") {
       field("field_zip", "Postal code") +
       field("field_town", "Town or city") +
       (contactChoice ? "" : field("Category", "Person / company")) +
-      field("field_email", "Email address (optional)", "email");
+      field("field_email", "Email address (optional)", "email") +
+      ibanField("field_iban", "IBAN (optional)");
     if (contactChoice) extra += field("Category", "Group (optional)");
   }
   if (monetary.has(k) && !["price", "cashback", "skim", "return", "bill"].includes(k)) {
@@ -3750,7 +3857,8 @@ function formFields(k, countPhase = "") {
         );
   if (k === "bill") f += billFields();
   // An expense can pay an incoming invoice; choosing one fills in what is open.
-  if (k === "expense" && !offlineEnabled) f += billChoice();
+  const bills = k === "expense" && !offlineEnabled ? billChoice() : "";
+  f += bills;
   if (
     [
       "income",
@@ -3774,6 +3882,7 @@ function formFields(k, countPhase = "") {
         ? [["", "Not specified"]]
         : []),
     ]);
+  if (bills && edit) f += ibanField("field_iban", "IBAN");
   if (
     [
       "income",
@@ -3932,7 +4041,7 @@ const receiptKinds = new Map([
 ]);
 // A contact not in the directory yet is entered where it is needed: its fields
 // take the place of the list and are saved with the booking.
-const withNewContact = (contact) =>
+const withNewContact = (contact, payee) =>
   '<input type="checkbox" name="newContact" hidden><div class="contact-cell">' + contact + '<button type="button" class="text-button" data-new-contact="open">Add a new contact</button></div>' +
   '<fieldset class="new-contact" hidden disabled><legend>New contact</legend><div class="form">' +
   field("newContactName", "Name of the person, company or club", "text", true) +
@@ -3940,6 +4049,7 @@ const withNewContact = (contact) =>
   field("newContactZip", "Postal code") +
   field("newContactTown", "Town or city") +
   field("newContactEmail", "Email address (optional)", "email") +
+  (payee ? ibanField("newContactIban", "IBAN (optional)") : "") +
   '</div><p class="hint">The contact is saved together with this entry.</p>' +
   '<button type="button" class="text-button" data-new-contact="close">Choose from the contacts instead</button></fieldset>';
 function updateNewContact(form) {
@@ -3967,6 +4077,8 @@ entryDialog.addEventListener("click", (e) => {
     if (!f.newContactName.value) f.newContactName.value = form.querySelector(".contact-cell .picker-search")?.value.trim() || "";
   }
   updateNewContact(form);
+  fillTransfer(form);
+  showTransfer(form);
   (open ? f.newContactName : form.querySelector('[data-new-contact="open"]')).focus();
   keepDraft();
 });
@@ -3975,7 +4087,7 @@ entryDialog.addEventListener("click", (e) => {
 // after a refusal names the same one.
 function newContact(form, d) {
   const given = {};
-  for (const name of ["Name", "Street", "Zip", "Town", "Email"]) {
+  for (const name of ["Name", "Street", "Zip", "Town", "Email", "Iban"]) {
     given[name] = String(d["newContact" + name] ?? "").trim();
     delete d["newContact" + name];
   }
@@ -3987,7 +4099,7 @@ function newContact(form, d) {
   if (rows().some((r) => r.Kind === "contact" && same(r.Data.Label) === same(given.Name)))
     throw Object.assign(Error("A contact with this name exists already. Choose it from the contacts, or add what tells the two apart to the name."), { field: "newContactName" });
   d.Contact = form.dataset.newContact ||= crypto.randomUUID();
-  const Fields = Object.fromEntries([["street", given.Street], ["zip", given.Zip], ["town", given.Town], ["email", given.Email]].filter(([, v]) => v));
+  const Fields = Object.fromEntries([["street", given.Street], ["zip", given.Zip], ["town", given.Town], ["email", given.Email], ["iban", checkedIBAN("newContactIban", given.Iban)]].filter(([, v]) => v));
   const Address = [given.Street, [given.Zip, given.Town].filter(Boolean).join(" ")].filter(Boolean).join("\n");
   return [["contact", { Label: given.Name, Date: d.Date || today(), ...(Address && { Address }), Fields }, d.Contact]];
 }
@@ -4800,7 +4912,9 @@ function organizationProfile(org) {
 const nextKinds = new Set(["income", "expense", "donation", "sponsorship", "payment", "refund", "deposit", "deposit-return"]);
 function recordForm(countPhase = "") {
   return (
-    '<form id="record"><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p><div class="form">' +
+    '<form id="record"><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p>' +
+    payFields() +
+    '<div class="form">' +
     formFields(kind, countPhase) +
     '</div></div><div class="actions"><button>' +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
@@ -5231,6 +5345,7 @@ function openRecord(trigger, item = null, copy = null) {
   bindLineEditor(record);
   updateChoices(record);
   showPicked(record);
+  showTransfer(record);
   recordBaseline = recordValues(record);
 }
 // What is left to enter for a count, in view on a phone too, where the form is
@@ -5426,6 +5541,9 @@ async function resumeRecord(files = []) {
   if (filesGone || draft.attempt?.Trimmed) fileInput?.closest("details")?.setAttribute("open", "");
   bindLineEditor(form);
   showPicked(form);
+  // The method is the one the entry was left with.
+  form.dataset.methodChosen = "true";
+  showTransfer(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.withPieces) updateBookingPieces(form);
@@ -10004,7 +10122,7 @@ function fillRecord(f, from = edit) {
     if (k === "Fields")
       for (const [name, value] of Object.entries(v || {})) {
         if (f.elements["field_" + name])
-          f.elements["field_" + name].value = value;
+          f.elements["field_" + name].value = name === "iban" ? groupedIBAN(value) : value;
       }
     if (k === "Pieces")
       for (const [coin, n] of Object.entries(v || {}))
@@ -10991,6 +11109,7 @@ async function submit(f) {
     }
     const d = { ...vals };
     delete d.fullPhoto;
+    if (d.field_iban) d.field_iban = checkedIBAN("field_iban", d.field_iban);
     const contacts = newContact(f, d);
     if (kind === "donation" && "donorMode" in vals) donorMode(d);
     if (quickLabelKinds.has(kind) && !offlineEnabled && !String(d.Label ?? "").trim()) d.Label = defaultLabel(kind, d);
@@ -11816,7 +11935,9 @@ document.addEventListener("change", (e) => {
         const field = current.elements.namedItem(name);
         return [name, value !== null && (!field || field.value === value) ? value : null];
       })));
+    if (previous.dataset.methodChosen) current.dataset.methodChosen = "true";
     bindLineEditor(current);
+    showTransfer(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());
     if (kind === "opening") prepareOpening(current);

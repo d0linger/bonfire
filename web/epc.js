@@ -6,29 +6,7 @@
 // drawn as a black-and-white PNG, so the PDF and the Word file carry the same
 // picture.
 import qrcode from "qrcode-generator";
-
-// The IBAN length of each EEA country, from the SWIFT IBAN registry. A SEPA
-// country outside the EEA, such as Switzerland, needs the BIC in the code, so
-// a country not listed gets no code.
-const ibanLengths = {
-  AT: 20, BE: 16, BG: 22, CY: 28, CZ: 24, DE: 22, DK: 18, EE: 20, ES: 24, FI: 18, FR: 27, GR: 27,
-  HR: 21, HU: 28, IE: 22, IS: 26, IT: 27, LI: 21, LT: 20, LU: 20, LV: 21, MT: 31, NL: 18, NO: 15,
-  PL: 28, PT: 25, RO: 24, SE: 24, SI: 19, SK: 24,
-};
-
-// An IBAN of a known country and length whose check digits are right: the
-// letters count from A = 10, and the number with its first four characters
-// moved to the end leaves 1 modulo 97.
-export function validIBAN(value) {
-  const iban = String(value || "").replace(/\s+/g, "").toUpperCase();
-  if (!/^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(iban) || iban.length !== ibanLengths[iban.slice(0, 2)]) return false;
-  let rest = 0;
-  for (const c of iban.slice(4) + iban.slice(0, 4)) {
-    const digits = c >= "A" ? String(c.charCodeAt(0) - 55) : c;
-    for (const d of digits) rest = (rest * 10 + Number(d)) % 97;
-  }
-  return rest === 1;
-}
+import { codeIBAN, plainIBAN } from "./iban.js";
 
 // The guideline counts characters, so a letter outside the basic plane is one.
 const field = (text, limit) =>
@@ -48,14 +26,14 @@ const field = (text, limit) =>
 // may take at most 331 bytes in UTF-8; a longer one gets no code either. The
 // letter keeps its bank details in both cases.
 export function epcPayload({ name, iban, cents, reference }) {
-  const account = String(iban || "").replace(/\s+/g, "").toUpperCase();
+  const account = plainIBAN(iban);
   const holder = field(name, 70);
   const amount = Math.round(Number(cents));
   // The reference goes as the letter prints it, inner spaces included; a line
   // break or another control character in it gets no code.
   const remittance = String(reference || "").trim();
   if (/[\p{Cc}\u2028\u2029]/u.test(remittance)) return "";
-  if (!holder || !validIBAN(account) || !(amount >= 1 && amount <= 99999999999) || [...remittance].length > 140) return "";
+  if (!holder || !codeIBAN(account) || !(amount >= 1 && amount <= 99999999999) || [...remittance].length > 140) return "";
   const lines = [
     "BCD",
     "002",

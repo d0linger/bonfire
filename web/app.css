@@ -5046,6 +5046,78 @@ input[readonly] {
   background: var(--neutral);
   color: var(--ink);
 }
+/* What a banking app needs to pay the invoice chosen: its code beside the same
+   details to read, and below whether the account is the one paid before. The
+   code stands on white in the dark theme too. */
+.pay-code {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.pay-code[hidden],
+.pay-code > :empty {
+  display: none;
+}
+.pay-picture img {
+  display: block;
+  image-rendering: pixelated;
+}
+.pay-text {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+.pay-text > label {
+  margin-top: 10px;
+}
+.pay-code > [role="status"] {
+  flex-basis: 100%;
+}
+.pay-code h3 {
+  margin: 0 0 6px;
+  font-size: var(--text-md);
+}
+.pay-code dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.pay-code dt {
+  color: var(--muted);
+}
+.pay-code dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.pay-code p {
+  margin: 0;
+  color: var(--muted);
+}
+.pay-text > p {
+  margin-top: 8px;
+}
+.pay-code .note :is(dt, p) {
+  color: inherit;
+}
+.pay-code .note dl {
+  margin: 6px 0;
+}
+/* One number above the other, so that a changed digit shows. */
+@media (max-width: 600px) {
+  .pay-code .note dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .pay-code .note dd {
+    margin-bottom: 6px;
+  }
+}
 /* The receipt of a booking being entered. The camera is offered where there
    is one to hold over the paper, pasting where there is a keyboard. */
 .receipt-field,

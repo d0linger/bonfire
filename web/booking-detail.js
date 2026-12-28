@@ -1,5 +1,6 @@
 import { eur, financialLabel, summary, types } from "./domain.js";
 import { attachmentAvailable } from "./evidence.js";
+import { groupedIBAN } from "./iban.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
 
 export const isImportedBooking = (r) => r?.ID.startsWith("import:") && ["income", "expense"].includes(r.Kind);
@@ -80,6 +81,7 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
           ? ' <button type="button" class="text-button" data-page="' + esc(partner.page) + '" data-filters="' + esc(JSON.stringify({ partner: partner.key })) + '">Show all ' + partner.count + " entries</button>"
           : ""))
       : contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : v.Contact ? pair("Contact", "Linked contact") : "") +
+    given("IBAN", groupedIBAN(v.Fields?.iban)) +
     (assigned ? fact("Event", assigned.Name ? own(assigned.Name) : "Assigned to an event") : "") +
     (v.Wallet ? said("Wallet", lookup.get(v.Wallet)?.Data.Label) : "") +
     (v.Bar ? said("Bar", lookup.get(v.Bar)?.Data.Label) : "") +

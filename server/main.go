@@ -851,6 +851,7 @@ func main() {
 	mux.HandleFunc("GET /api/events/previous", route(a.previousEvent))
 	mux.HandleFunc("GET /api/events/renewals", route(a.sponsorRenewals))
 	mux.HandleFunc("GET /api/contacts/usage", route(a.contactUsage))
+	mux.HandleFunc("GET /api/contacts/last-transfer", route(a.lastTransfer))
 	mux.HandleFunc("POST /api/contacts/merge", route(a.mergeContact))
 	mux.HandleFunc("GET /api/years/budget", route(a.budget))
 	mux.HandleFunc("POST /api/years/budget", route(a.saveBudget))
