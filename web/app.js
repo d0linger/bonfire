@@ -365,7 +365,7 @@ function closeEditor() {
 function dismissEditor() {
   if (entryDialog.querySelector('[data-act="resumeRecord"]')) suspendedRecord = null;
   const form = entryDialog.querySelector("#record");
-  const files = [...(form?.elements.file?.files || [])];
+  const files = form ? entryFiles(form) : [];
   const lost = !offlineEnabled && form && onlineUser && s && !suspendedRecord && (files.length || recordChanged())
     ? { draft: recordDraft(form, unconfirmedWrites.has(s.event.ID)), files, label: form.elements.Label?.value.trim(), amount: form.elements.amount?.value.trim() }
     : null;
@@ -466,11 +466,13 @@ function storedDraft() {
     return null;
   }
 }
+// The files chosen for an entry, also while its type shows no field for them.
+const entryFiles = (form) => [...(form.elements.file?.files || form.heldFiles || [])];
 // The entry open in the dialog, as a session end or a reload keeps it. An
 // attempt whose save is unconfirmed goes along, so resuming checks the server
 // before anything is saved again.
 function recordDraft(form, withAttempt) {
-  const files = [...(form.elements.file?.files || [])];
+  const files = entryFiles(form);
   return {
     user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
     page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
@@ -512,8 +514,8 @@ entryDialog.addEventListener("input", (e) => {
   if (e.target.type === "file" && e.target.name && e.target.form) delete e.target.form.dataset.filesGone;
 });
 entryDialog.addEventListener("input", keepDraft);
-// A shared receipt waits while another entry is open, such as a resumed
-// draft, and is taken once that closes.
+// A shared receipt or a shortcut waits while another entry is open, such as a
+// resumed draft, and is taken once that closes.
 entryDialog.addEventListener("close", () => {
   // A shared receipt leaves the device once its document is saved or
   // discarded; until then a reload brings it back.
@@ -526,7 +528,7 @@ entryDialog.addEventListener("close", () => {
   // Removed before the next one is looked for, so it is not opened again. The
   // action that takes one holds back every click meanwhile, so it starts only
   // when there is one.
-  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(sharedReceiptStored).then((stored) => stored && offerSharedReceipt());
+  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(sharedReceiptStored).then((stored) => (stored || shortcutWanted()) && offerSharedReceipt());
   else void done;
 });
 // A field that refuses the save is shown, also where its part was folded away.
@@ -4860,12 +4862,12 @@ async function askNews() {
 // The shortcuts of the installed app, on a long press of its icon, open an
 // entry: ?record=expense or ?record=income (manifest.webmanifest).
 const shortcutEntries = { expense: "expense+receipt", income: "income" };
+const shortcutWanted = () => shortcutEntries[new URLSearchParams(location.search).get("record")];
 function takeShortcut() {
-  const wanted = shortcutEntries[new URLSearchParams(location.search).get("record")];
-  if (!wanted) return;
-  history.replaceState(history.state, "", location.pathname + location.hash);
+  const wanted = shortcutWanted();
   // An entry left open is dealt with first.
-  if (entryDialog.open) return;
+  if (!wanted || entryDialog.open) return;
+  history.replaceState(history.state, "", location.pathname + location.hash);
   const [quickPage] = quickRecordChoices().find(([, k]) => k === wanted) || [];
   if (!quickPage) return void (notice.textContent = "Nothing can be recorded in this workspace.");
   quickRecord({ dataset: { quickPage, quickKind: wanted } });
@@ -5334,6 +5336,7 @@ async function resumeRecord(files = []) {
   if (draft.sharedReceipt && (receipt || takenOut) && fileInput) entryDialog.dataset.sharedReceipt = draft.sharedReceipt;
   // Said again at every resumption until files are chosen.
   if (files.length && fileInput) putFiles(fileInput, files);
+  else form.heldFiles = files;
   // Pages missing before the entry was closed are missing still.
   const filesGone = files.length ? (draft.filesGone === "pages" ? "pages" : "") : receipt && fileInput ? (draft.files > 1 || draft.filesGone === "pages" ? "pages" : "") : draft.file || draft.filesGone ? "all" : "";
   if (filesGone) form.dataset.filesGone = filesGone;
@@ -11638,7 +11641,7 @@ document.addEventListener("change", (e) => {
     // A shared receipt belongs to a supporting document: another type leaves
     // it held, and it opens again once this entry is closed.
     // Any other file chosen goes along to a type that takes one.
-    const chosen = entryDialog.dataset.sharedReceipt ? [] : [...(previous.elements.file?.files || [])];
+    const chosen = entryDialog.dataset.sharedReceipt ? [] : entryFiles(previous);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));
@@ -11664,10 +11667,10 @@ document.addEventListener("change", (e) => {
       restored.add(input.name);
     }
     if (chosen.length && current.elements.file) putFiles(current.elements.file, chosen);
-    // A receipt still missing is asked for in the new type too, and one that
-    // a type without a file field left behind in the next that has one.
-    const gone = previous.dataset.filesGone || (chosen.length && !current.elements.file ? "all" : "");
-    if (gone) current.dataset.filesGone = gone;
+    // A type without a file field holds the files for the next that has one.
+    else current.heldFiles = chosen;
+    // A receipt still missing is asked for in the new type too.
+    if (previous.dataset.filesGone) current.dataset.filesGone = previous.dataset.filesGone;
     updateNewContact(current);
     suggestDefaults(current, restored);
     // Denominations taken over keep counting the amount.

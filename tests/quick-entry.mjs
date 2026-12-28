@@ -198,6 +198,8 @@ async function broughtBack(phone) {
   await form.locator("details.record-extra > summary").click();
   await form.getByRole("button", { name: "Add a new contact" }).click();
   await form.locator("[name=newContactName]").fill("Turned contact " + tag);
+  // One without a field for it on the way holds it.
+  await dialog.locator("[name=type]").selectOption("sponsorship");
   await dialog.locator("[name=type]").selectOption("donation");
   assert.equal(await form.locator("[name=donorMode]:checked").inputValue(), "contact");
   assert.ok(await form.locator("[name=newContactName]").isVisible());
@@ -495,6 +497,15 @@ async function oneTap() {
     await by.form.waitFor();
     assert.equal(await by.dialog.locator("[name=type]").inputValue(), new URL(url, base).searchParams.get("record"));
     assert.equal(new URL(by.page.url()).search, "", "a reload does not open it again");
+    if (i === 0) {
+      // An entry left open comes first, and what the icon asked for after it.
+      await by.form.locator("[name=Label]").fill("Left open");
+      await by.page.goto(new URL("/?record=income", base).href);
+      await by.page.getByRole("button", { name: "Discard draft" }).click();
+      await by.form.waitFor();
+      assert.equal(await by.dialog.locator("[name=type]").inputValue(), "income");
+      assert.equal(new URL(by.page.url()).search, "");
+    }
     assert.deepEqual(by.errors, []);
     await by.context.close();
   }));
