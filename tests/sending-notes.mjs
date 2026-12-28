@@ -216,6 +216,19 @@ try {
     await save();
     assert.equal(await state(third), "Handed over in person " + shown(day) + " Given to the owner Change");
 
+    // A donation's receipt is handed out once its details are unlocked, which
+    // reads the page anew: the question stays open and the note is saved.
+    note = await noteOf(gift);
+    await call(path, { Ops: [{ ID: randomUUID(), Kind: "dispatch", Target: note.ID, Base: note.Revision, Data: { Label: note.Data.Label, Date: day, Reference: note.Data.Reference, Status: "Vermerk aufgehoben", Note: "Note removed" } }] });
+    await open(page, "Dokumente");
+    const receipt = String(number["Third banner"] + 1);
+    assert.equal(await state(receipt), "Not sent yet Record sending");
+    await prepare(receipt);
+    await dialog.getByRole("heading", { name: "Was the email sent?" }).waitFor();
+    await save();
+    assert.equal(await state(receipt), "By email " + shown(today) + " Change");
+    assert.ok(await row(receipt).locator("[data-sending]").evaluate((b) => b === document.activeElement));
+
     // A Read account sees what is missing and notes nothing.
     const reader = "mailing-reader-" + tag, secret = "read " + randomUUID();
     await createUser(admin, { Name: reader, Password: secret, Role: "Read", Event: fair.ID });

@@ -11,8 +11,8 @@ import (
 func TestSendingNotes(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	const day, closed = "2094-12-20", "2094-12-21"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic mailing", Starts: "2094-01-01", Ends: "2094-12-31"}).(fiscalYear)
+	const day, closed = "2203-12-20", "2203-12-21"
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic mailing", Starts: "2203-01-01", Ends: "2203-12-31"}).(fiscalYear)
 	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	save := func(o op) error {
 		o.ID = uuid()
@@ -58,8 +58,8 @@ func TestSendingNotes(t *testing.T) {
 	must(note("Sent within the closed period", receipt, "post", "Extern versandt", closed, 0))
 	refused(note("Sent and handed over at once", receipt, "hand", "Extern versandt", closed, 1))
 	refused(note("Way unknown", receipt, "pigeon", "Extern versandt", closed, 1))
-	must(note("Handed over after the year", receipt, "hand", "Extern übergeben", "2095-01-08", 1))
-	must(note("Taken back", receipt, "", "Vermerk aufgehoben", "2095-01-09", 2))
+	must(note("Handed over after the year", receipt, "hand", "Extern übergeben", "2204-01-08", 1))
+	must(note("Taken back", receipt, "", "Vermerk aufgehoben", "2204-01-09", 2))
 	refused(note("Not issued", "original:"+uuid(), "post", "Extern versandt", day, 0))
 	refused(note("No document for a recipient", other, "post", "Extern versandt", day, 0))
 	if got := f.value("SELECT revision::text||' '||(data->>'Status') FROM entries WHERE event=$1 AND kind='dispatch'", f.event); got != "3 Vermerk aufgehoben" {

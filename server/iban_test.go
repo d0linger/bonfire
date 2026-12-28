@@ -47,9 +47,9 @@ func TestPossibleIBAN(t *testing.T) {
 func TestAccountAPaymentGoesTo(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	const first, second, day = "AT611904300234573201", "DE89370400440532013000", "2092-03-01"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic accounts", Starts: "2092-01-01", Ends: "2092-12-31"}).(fiscalYear)
-	next := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic accounts later", Starts: "2093-01-01", Ends: "2093-12-31"}).(fiscalYear)
+	const first, second, day = "AT611904300234573201", "DE89370400440532013000", "2201-03-01"
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic accounts", Starts: "2201-01-01", Ends: "2201-12-31"}).(fiscalYear)
+	next := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic accounts later", Starts: "2202-01-01", Ends: "2202-12-31"}).(fiscalYear)
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	later := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", next.ID)
 	save := func(event string, ops ...op) error {
@@ -74,8 +74,8 @@ func TestAccountAPaymentGoesTo(t *testing.T) {
 		}
 	}
 	if err := save(ledger,
-		op{Kind: "contact", Target: supplier, Data: data{Label: "Synthetic supplier", Date: day, Fields: account(first)}},
-		op{Kind: "contact", Target: other, Data: data{Label: "Synthetic other supplier", Date: day}},
+		op{Kind: "contact", Target: supplier, Data: data{Label: "Synthetic hose supplier", Date: day, Fields: account(first)}},
+		op{Kind: "contact", Target: other, Data: data{Label: "Synthetic pump supplier", Date: day}},
 		op{Kind: "bill", Target: bill, Data: data{Label: "Synthetic hoses", Date: day, Amount: amount(5000), Contact: supplier, Fields: account(second)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -103,26 +103,26 @@ func TestAccountAPaymentGoesTo(t *testing.T) {
 	}
 	// The latest day counts, in whichever year; of one day the payment entered
 	// last. One without an account, and another contact's, say nothing.
-	pay(later, "2093-02-01", first, supplier)
-	pay(ledger, "2092-06-01", second, supplier)
-	if got := last(supplier); got != `{"iban":"`+first+`","date":"2093-02-01"}` {
+	pay(later, "2202-02-01", first, supplier)
+	pay(ledger, "2201-06-01", second, supplier)
+	if got := last(supplier); got != `{"iban":"`+first+`","date":"2202-02-01"}` {
 		t.Fatalf("the latest day: %s", got)
 	}
-	pay(later, "2093-02-01", second, supplier)
-	pay(later, "2093-05-01", "", supplier)
-	pay(later, "2093-06-01", first, other)
-	if got := last(supplier); got != `{"iban":"`+second+`","date":"2093-02-01"}` {
+	pay(later, "2202-02-01", second, supplier)
+	pay(later, "2202-05-01", "", supplier)
+	pay(later, "2202-06-01", first, other)
+	if got := last(supplier); got != `{"iban":"`+second+`","date":"2202-02-01"}` {
 		t.Fatalf("of one day: %s", got)
 	}
 	// What was paid to a duplicate counts for the contact it was merged into.
 	kept := uuid()
-	if err := save(ledger, op{Kind: "contact", Target: kept, Data: data{Label: "Synthetic supplier kept", Date: day}}); err != nil {
+	if err := save(ledger, op{Kind: "contact", Target: kept, Data: data{Label: "Synthetic hose supplier kept", Date: day}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.owner.Exec(t.Context(), "UPDATE directory SET data=jsonb_set(data,'{Fields,mergedInto}',to_jsonb($1::text)) WHERE id=$2", kept, supplier); err != nil {
 		t.Fatal(err)
 	}
-	if got := last(kept); got != `{"iban":"`+second+`","date":"2093-02-01"}` {
+	if got := last(kept); got != `{"iban":"`+second+`","date":"2202-02-01"}` {
 		t.Fatalf("after a merge: %s", got)
 	}
 	// Whose account a payment goes to concerns those who pay.
