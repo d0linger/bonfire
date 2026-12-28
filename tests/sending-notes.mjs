@@ -6,13 +6,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { today as dayInVienna } from "../web/domain.js";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL;
 // Documents are never dated ahead, so these years are past.
 const years = await unusedYears(call, 1981, 2015, 2);
-const now = new Date(), today = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+// The page's day is Vienna's, whatever the clock where this runs says.
+const today = dayInVienna();
 const shown = (day) => day.slice(8, 10) + "/" + day.slice(5, 7) + "/" + day.slice(0, 4);
 const plain = (text) => text.replace(/\s+/g, " ").trim();
 
