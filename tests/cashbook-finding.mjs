@@ -75,6 +75,15 @@ try {
     assert.deepEqual(await lines(), []);
     await form.locator("[data-pick-none]").getByText("No entries.", { exact: true }).waitFor();
     await search.fill("4.");
+    // With the search emptied, or the entry clicked, the choice stands.
+    for (const settle of [() => search.fill(""), () => form.locator(".pick-row").filter({ hasText: "Hose test" }).click()]) {
+      await search.fill("87,5");
+      await settle();
+      await search.fill("no such entry");
+      assert.equal(await chosen.inputValue(), hose.Target);
+      await search.fill("");
+      await form.locator(".pick-row").filter({ hasText: "Membership" }).click();
+    }
     // Chosen by hand it stays, in view under any search; Enter saves nothing.
     await search.fill("");
     await form.locator(".pick-row").filter({ hasText: "Membership" }).click();

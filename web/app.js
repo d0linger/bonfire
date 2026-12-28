@@ -540,6 +540,10 @@ entryDialog.addEventListener("input", (e) => {
   const byID = new Map(rows().map((r) => [r.ID, r])), found = listSearch(e.target.value, journalNumberOf());
   narrowPicker(e.target.closest("fieldset"), (id) => byID.has(id) && !!found(byID.get(id)), !!e.target.value.trim());
 });
+// An entry clicked is chosen by hand, also one the search had chosen already.
+entryDialog.addEventListener("click", (e) => {
+  if (e.target.matches(".pick-row input")) delete e.target.closest("fieldset").dataset.proposed;
+});
 // Enter looks no further there; it must not save.
 entryDialog.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.matches("[data-pick-search]")) e.preventDefault();
@@ -1763,10 +1767,11 @@ function presetBar() {
     "</div>"
   );
 }
-// Keeps the search and filters in force under a name.
+// Keeps the search and filters in force under a name. With no room for another
+// one, those there are can be deleted.
 function openKeepFilter(trigger) {
+  if (allKept().length >= keptAtMost) return openKeptFilters(trigger);
   const now = listInForce(), bound = boundToSpace(now.filters);
-  if (allKept().length >= keptAtMost) throw Error("You have saved " + keptAtMost + " filters, the most there can be. Delete one first.");
   openEditor(trigger, "Save this filter",
     "<p>" + esc(activeFilters().map(([, text]) => text).join(" · ")) + "</p>" +
       form("keep-filter", label("Name", '<input name="name" required maxlength="' + keptName + '">'), "Save", button("cancel", "Cancel", true)) +
@@ -1788,11 +1793,14 @@ function openKeepFilter(trigger) {
 }
 const focusKept = (name) =>
   ([...article.querySelectorAll("[data-kept]")].find((b) => b.dataset.kept === name) || article.querySelector("#filter [name=filter]"))?.focus();
-// Renames and deletes kept filters, those of other workspaces included.
+// Renames and deletes kept filters, those of other workspaces included. One
+// that another tab saved or renamed meanwhile stays as it is.
 function openKeptFilters(trigger) {
+  const listed = allKept();
   openEditor(trigger, "Saved filters",
+    (listed.length >= keptAtMost ? "<p>You have saved " + keptAtMost + " filters, the most there can be. Delete one first.</p>" : "") +
     '<form id="kept-filters">' +
-      allKept().map((one, i) =>
+      listed.map((one, i) =>
         '<div class="kept-filter">' + label("Name", '<input name="name' + i + '" maxlength="' + keptName + '" value="' + esc(one.name) + '">') +
         '<label><input type="checkbox" name="drop' + i + '"> Delete</label>' +
         (one.space && one.space !== s.event.ID ? "<small>Belongs to another workspace</small>" : "") + "</div>").join("") +
@@ -1802,12 +1810,13 @@ function openKeptFilters(trigger) {
     event.stopPropagation();
     action(async () => {
       const typed = new FormData(event.target), list = [];
-      allKept().forEach((one, i) => {
-        if (typed.get("drop" + i)) return;
-        const name = String(typed.get("name" + i) || "").trim(), problem = keptNameProblem(name, list.map((other) => other.name));
+      for (const one of allKept()) {
+        const i = listed.findIndex((was) => was.name === one.name);
+        if (typed.get("drop" + i)) continue;
+        const name = String(typed.get("name" + i) ?? one.name).trim(), problem = keptNameProblem(name, list.map((other) => other.name));
         if (problem) throw Object.assign(Error(problem), { field: "name" + i });
         list.push({ ...one, name });
-      });
+      }
       keepFilters(onlineUser.user, list);
       show();
       closeEditor();
@@ -2817,6 +2826,7 @@ function lastPaid(form, contact) {
       const untouched = !recordChanged();
       if (last?.iban && !form.elements.field_iban.value) fillTransfer(form);
       if (untouched) recordBaseline = recordValues(form);
+      else keepDraft();
       showTransfer(form);
     });
   }
@@ -12075,7 +12085,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (b.dataset.clearFilter || b.dataset.preset || b.dataset.kept) return changeFilters(b);
-  if (b.dataset.act === "keepFilter") return void action(() => openKeepFilter(b));
+  if (b.dataset.act === "keepFilter") return openKeepFilter(b);
   if (b.dataset.act === "keptFilters") return openKeptFilters(b);
   if (b.dataset.act === "journalSort") {
     journalSort = journalSort === "desc" ? "asc" : "desc";

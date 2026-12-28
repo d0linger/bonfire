@@ -48,7 +48,7 @@ test("a booking is with the contact it names, that of what it settles, or whom w
     row("dues", "income", { Fields: { payer: "Anna Example" } }),
     row("again", "income", { Fields: { payer: "anna example" } }),
     row("rent", "expense", { Fields: { issuer: "Town Hall" } }),
-    row("gift", "donation"),
+    row("gift", "donation", { Status: "Anonym", Contact: hall }),
     row("slip", "attachment", { Reference: "bill" }),
   ];
   const partner = partnerOf(rows), of = (id) => partner(rows.find((r) => r.ID === id));

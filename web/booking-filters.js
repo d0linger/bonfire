@@ -57,7 +57,7 @@ export function partnerOf(rows) {
   // Of two contacts with one name, one in use counts before an archived one.
   const named = new Map([true, false].flatMap((retired) => contacts.filter((r) => !!r.Data.Retired === retired)).map((r) => [sameWords(r.Data.Label), r.ID]));
   return ({ Kind, Data }) => {
-    if (Kind === "attachment") return "";
+    if (Kind === "attachment" || Data.Status === "Anonym") return "";
     const settled = byID.get(Data.Reference) || byID.get(Data.Fields?.bill), typed = sameWords(Data.Fields?.issuer || Data.Fields?.payer);
     return Data.Contact || settled?.Data.Contact || named.get(typed) || typed;
   };

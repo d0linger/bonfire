@@ -158,6 +158,17 @@ try {
     // What was filled in is no change, the day of the last booking included: Escape closes unasked.
     await page.keyboard.press("Escape");
     await form.waitFor({ state: "detached" });
+    // Filled in by an answer that comes later, it is in the draft as well. The
+    // page starts anew, without the method of the booking before.
+    await page.reload();
+    await pay(ledger, changed);
+    await shows("Hose supply", moved, 9000, "R-18");
+    await form.locator("[name=field_bill]").selectOption(next.Target);
+    await shows("Pump works", pumps, 3000, "P-2");
+    await page.reload();
+    await page.getByRole("button", { name: "Resume entry" }).click();
+    await shows("Pump works", pumps, 3000, "P-2");
+    await leave();
     // The last payment cannot always be asked for, which says so and stops nothing.
     await page.route("**/api/contacts/last-transfer*", (route) => route.abort());
     await pay(ledger, changed);

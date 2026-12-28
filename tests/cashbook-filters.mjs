@@ -189,6 +189,29 @@ try {
     await box.waitFor();
     await settled();
     assert.deepEqual(await texts("[data-kept]"), ["★ Bills of the pump works"]);
+    // What another tab saved meanwhile stays, and each name goes to its own filter.
+    const store = (more) => page.evaluate((more) => {
+      const key = Object.keys(localStorage).find((name) => name.startsWith("bonfire-filters:"));
+      localStorage.setItem(key, JSON.stringify([...more, ...JSON.parse(localStorage.getItem(key))]));
+    }, more);
+    await page.getByRole("button", { name: "Rename or delete …" }).click();
+    await store([{ name: "Other tab", space: "", query: "?kind=income" }]);
+    await dialog.locator("[name=name0]").fill("Pump works");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await texts("[data-kept]"), ["★ Other tab", "★ Pump works"]);
+    // With no room for another, saving one offers those there are.
+    await store(Array.from({ length: 18 }, (_, i) => ({ name: "Filter " + i, space: "", query: "?kind=income" })));
+    await star("Pump works").click();
+    await show(["min", "1,00"]);
+    await page.getByRole("button", { name: "Save this filter …" }).click();
+    await dialog.getByText("You have saved 20 filters, the most there can be. Delete one first.", { exact: true }).waitFor();
+    for (let i = 0; i < 19; i++) await dialog.getByLabel("Delete").nth(i).check();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await keep("From one euro");
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await texts("[data-kept]"), ["★ Pump works", "★ From one euro"]);
 
     // The details name the partner and lead to its bookings.
     await page.goto(base + "/" + at(ledger));

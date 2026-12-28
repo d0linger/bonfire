@@ -46,7 +46,8 @@ export function bookingPicker(entries, chosen, numberOf) {
 
 // Shows the entries a search finds and the chosen one, which never leaves the
 // list unseen. A search that leaves a single entry chooses it, until it goes on
-// to one that no longer fits. found: whether the entry of an ID is found.
+// to one that no longer fits; emptied, it leaves the choice as it is.
+// found: whether the entry of an ID is found.
 export function narrowPicker(box, found, searching) {
   const lines = [...box.querySelectorAll(".pick-row")].map((label) => ({ label, input: label.querySelector("input") }));
   const hits = lines.filter((x) => !searching || found(x.input.value));
@@ -61,6 +62,7 @@ export function narrowPicker(box, found, searching) {
     x.input.checked = x === pick;
     x.label.hidden = x !== pick && !hits.includes(x);
   }
+  if (!searching) delete box.dataset.proposed;
   box.querySelector("[data-pick-none]").hidden = hits.length > 0;
 }
 // The chosen entry in view within the list, which alone is scrolled.

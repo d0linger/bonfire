@@ -65,8 +65,8 @@ try {
       await view.locator("article h1").waitFor();
       await view.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
     };
-    const rows = page.locator(".originals tbody tr"), row = (text) => rows.filter({ hasText: String(text) }).first();
-    const state = async (text) => plain(await row(text).locator(".sending").innerText());
+    const rows = page.locator(".originals tbody tr"), row = (number) => rows.filter({ has: page.locator("td:first-child", { hasText: new RegExp("^" + number + "$") }) });
+    const state = async (number) => plain(await row(number).locator(".sending").innerText());
     const waiting = page.locator('[data-act="unsentOnly"]');
     const save = async () => {
       await form.locator("button:not([type])").click();
@@ -101,7 +101,8 @@ try {
     assert.ok(await issued.locator("[data-sending]").evaluate((b) => b === document.activeElement));
     let note = await noteOf(gift);
     assert.deepEqual([note.Data.Status, note.Data.Fields.way, note.Data.Date, note.Data.Note], ["Extern übergeben", "hand", today, "Handed over in person"]);
-    assert.equal(await state("Synthetic Donor"), "Handed over in person " + shown(today) + " Change");
+    const receipt = String(number["Third banner"] + 1);
+    assert.equal(await state(receipt), "Handed over in person " + shown(today) + " Change");
     assert.equal(await waiting.innerText(), "Not sent yet (3)");
 
     // Those not sent yet, one click away. The search goes with it.
@@ -221,7 +222,6 @@ try {
     note = await noteOf(gift);
     await call(path, { Ops: [{ ID: randomUUID(), Kind: "dispatch", Target: note.ID, Base: note.Revision, Data: { Label: note.Data.Label, Date: day, Reference: note.Data.Reference, Status: "Vermerk aufgehoben", Note: "Note removed" } }] });
     await open(page, "Dokumente");
-    const receipt = String(number["Third banner"] + 1);
     assert.equal(await state(receipt), "Not sent yet Record sending");
     await prepare(receipt);
     await dialog.getByRole("heading", { name: "Was the email sent?" }).waitFor();
