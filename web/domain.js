@@ -426,6 +426,13 @@ export function openAdvances(rows, correcting = null) {
     .map((advance) => ({ advance, open: (advance.Data.Amount ?? 0) - (repaid.get(advance.ID) || 0) }))
     .filter((a) => a.open > 0 || Object.hasOwn(named, a.advance.ID));
 }
+// A contact merged into another is that one, wherever the former is still
+// named: a merge leaves the bookings of a closed period as they are.
+/** @param {Map<string, Record<string, any>>} contacts the contacts' data by ID @param {string} id */
+export function mergedContact(contacts, id) {
+  for (let left = 32; left && contacts.get(id)?.Retired && contacts.get(id).Fields?.mergedInto; left--) id = contacts.get(id).Fields.mergedInto;
+  return id;
+}
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
 // The email address an issued original may be sent to: the contact's, only

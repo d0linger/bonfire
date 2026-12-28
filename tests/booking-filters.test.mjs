@@ -31,6 +31,9 @@ test("an address carries the filters, and neither the search nor a typed name", 
   assert.equal(addressQuery("?search=hofer"), "");
   assert.equal(addressQuery(listQuery({ filters: { partner: "anna hofer", min: "500" } })), "?min=500");
   assert.equal(addressQuery(listQuery({ filters: { partner: firm } })), "?partner=" + firm);
+  // Nor does an account that was typed as a source: it can name a person too.
+  assert.equal(addressQuery(listQuery({ filters: { account: "Hofer's account", max: "500" } })), "?max=500");
+  assert.equal(addressQuery(listQuery({ filters: { account: hall } })), "?account=" + hall);
   // The order they were set in makes no difference.
   assert.ok(sameList({ search: "", filters: { kind: "bill", from: "2043-01-01" } }, { search: "", filters: { from: "2043-01-01", kind: "bill", bar: "" } }));
   assert.ok(!sameList({ search: "x", filters: {} }, { search: "", filters: {} }));
@@ -66,6 +69,25 @@ test("a booking is with the contact it names, that of what it settles, or whom w
   // The number is what the list with this filter alone shows.
   for (const { key, count } of bookingPartners(rows, kinds))
     assert.equal(rows.filter((r) => kinds.includes(r.Kind) && journalMatches(r, { partner: key }, undefined, partner)).length, count);
+});
+
+test("a contact merged into another is that one, also in closed periods", () => {
+  // One merged into another that was merged in its turn, and one archived without a merge.
+  const rows = [
+    row(firm, "contact", { Label: "Pump Works Ltd" }),
+    row("former", "contact", { Label: "Pump Works", Retired: true, Fields: { mergedInto: hall } }),
+    row(hall, "contact", { Label: "Pumps and more", Retired: true, Fields: { mergedInto: firm } }),
+    row("gone", "contact", { Label: "Old bakery", Retired: true }),
+    row("bill", "bill", { Contact: "former" }),
+    row("settled", "expense", { Fields: { bill: "bill" } }),
+    row("typed", "expense", { Fields: { issuer: "pump works" } }),
+    row("today", "expense", { Contact: firm }),
+    row("bread", "expense", { Contact: "gone" }),
+    row("lost", "expense", { Contact: "unknown" }),
+  ];
+  const partner = partnerOf(rows);
+  assert.deepEqual(["bill", "settled", "typed", "today", "bread", "lost"].map((id) => partner(rows.find((r) => r.ID === id))), [firm, firm, firm, firm, "gone", "unknown"]);
+  assert.deepEqual(bookingPartners(rows, recordKinds("Journal", true)).find(({ key }) => key === firm), { key: firm, name: "Pump Works Ltd", count: 4 });
 });
 
 test("amounts and what a booking counts as narrow the list", () => {

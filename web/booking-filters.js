@@ -1,6 +1,6 @@
 // What narrows a booking list: its filters, whom each booking is with, how an
 // address carries the filters, and those an account keeps by name.
-import { byName, sameWords, types } from "./domain.js";
+import { byName, mergedContact, sameWords, types } from "./domain.js";
 
 // Each filter with its caption, in the order of the form and the chips.
 export const filterTitles = {
@@ -41,11 +41,12 @@ export function queriedList(query) {
   return { search: (named.search || "").slice(0, longest), filters: knownFilters(named) };
 }
 // The part of it an address may carry: a browser keeps addresses in its
-// history and may copy them to other devices, so the search and the typed name
-// of a partner, which can name a person, stay out. A contact is its number.
+// history and may copy them to other devices, so the search and a partner or
+// an account as typed, which can name a person, stay out. Those that are
+// entries go by their number.
 export function addressQuery(query) {
   const { filters } = queriedList(query);
-  if (!/^[0-9a-f-]{36}$/.test(filters.partner || "")) delete filters.partner;
+  for (const key of ["partner", "account"]) if (!/^[0-9a-f-]{36}$/.test(filters[key] || "")) delete filters[key];
   return listQuery({ filters });
 }
 
@@ -53,13 +54,15 @@ export function addressQuery(query) {
 // invoice it settles, else the payer or issuer as typed. A typed name that is
 // a contact's leads to the contact. "" for none, as for an anonymous donation.
 export function partnerOf(rows) {
-  const byID = new Map(rows.map((r) => [r.ID, r])), contacts = rows.filter((r) => r.Kind === "contact");
+  const byID = new Map(rows.map((r) => [r.ID, r])), contacts = rows.filter((r) => r.Kind === "contact"), data = new Map(contacts.map((r) => [r.ID, r.Data]));
+  const kept = (id, last = mergedContact(data, id)) => (data.has(last) ? last : id);
   // Of two contacts with one name, one in use counts before an archived one.
   const named = new Map([true, false].flatMap((retired) => contacts.filter((r) => !!r.Data.Retired === retired)).map((r) => [sameWords(r.Data.Label), r.ID]));
   return ({ Kind, Data }) => {
     if (Kind === "attachment" || Data.Status === "Anonym") return "";
     const settled = byID.get(Data.Reference) || byID.get(Data.Fields?.bill), typed = sameWords(Data.Fields?.issuer || Data.Fields?.payer);
-    return Data.Contact || settled?.Data.Contact || named.get(typed) || typed;
+    const contact = Data.Contact || settled?.Data.Contact || named.get(typed);
+    return contact ? kept(contact) : typed;
   };
 }
 // The partners of the entries of these kinds, by name, each with its number of

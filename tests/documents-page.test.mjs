@@ -13,7 +13,7 @@ import {
   templateGroups,
   templateState,
 } from "../web/documents.js";
-import { sendingEntry, sendingNotes, sendingState, unsent } from "../web/sending.js";
+import { sendingEntry, sendingNotes, sendingState, stillToNote, unsent } from "../web/sending.js";
 import { samplePrices, sampleRows, sampleSubject } from "../web/template-samples.js";
 
 const row = (ID, Kind, Data, Revision = 1) => ({ ID, Kind, Revision, Data: { Date: "2026-06-01", ...Data } });
@@ -193,6 +193,23 @@ test("an original waits to be sent until it is noted, replaced or followed by a 
   const [kind, data, target, base] = sendingEntry(by(2006), notes, { way: "hand", date: "2041-06-02" });
   assert.deepEqual([kind, target, base, data.Status, data.Fields, data.Note], ["dispatch", "dispatch:g2", notes.get("g2").Revision, "Extern übergeben", { way: "hand" }, "Handed over in person"]);
   assert.deepEqual([sendingEntry(by(2005), notes, { date: "2041-06-02" })[1].Status, sendingEntry(by(2004), notes, { way: "email", date: "2041-06-02" })[3]], ["Vermerk aufgehoben", 0]);
+});
+
+test("a note made elsewhere while the form was open stays, and one that says the same was saved before", () => {
+  const items = [2001, 2002, 2003, 2004].map((number) => ({ row: original("n" + number, number, "claim"), number }));
+  const given = { way: "post", date: "2041-06-02", text: "" }, note = (item, notes, how, Revision = 1) => {
+    const [Kind, Data, ID] = sendingEntry(item, notes, how);
+    return { ID, Kind, Revision, Data };
+  };
+  const opened = sendingNotes([note(items[2], new Map(), { way: "hand", date: "2041-06-01" })]);
+  const now = sendingNotes([
+    note(items[1], new Map(), { way: "email", date: "2041-06-02" }),
+    note(items[2], new Map(), { date: "2041-06-02" }, 2),
+    note(items[3], new Map(), given),
+  ]);
+  const { open, taken } = stillToNote(items, opened, now, given);
+  assert.deepEqual([open, taken].map((list) => list.map((item) => item.number)), [[2001], [2002, 2003]]);
+  assert.deepEqual(stillToNote(items, opened, opened, given), { open: items, taken: [] });
 });
 
 test("the list shows what the archived original says, not the booking as it stands now", () => {

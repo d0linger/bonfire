@@ -255,6 +255,30 @@ try {
     assert.equal(await page.locator('[data-sending], [data-act="unsentOnly"], [data-act="sendingSeveral"]').count(), 0);
     assert.equal(await state(second), "By post " + shown(today));
     assert.equal(plain(await rows.first().locator(".sending").innerText()), "No dispatch record");
+    await page.unroute("**/api/online?*");
+
+    // What is noted elsewhere while the form is open stays as it is and is
+    // named; the others are noted all the same.
+    const elsewhere = async (claim, Data) => {
+      const now = await noteOf(claim);
+      await call(path, { Ops: [{ ID: randomUUID(), Kind: "dispatch", Target: now.ID, Base: now.Revision, Data: { Label: now.Data.Label, Date: day, Reference: now.Data.Reference, ...Data } }] });
+    };
+    const none = { Status: "Vermerk aufgehoben", Note: "Note removed" }, post = { Status: "Extern versandt", Note: "By post", Fields: { way: "post" } };
+    for (const claim of [claims[1], claims[2]]) await elsewhere(claim, none);
+    await open(page, "Dokumente");
+    await page.locator('[data-act="sendingSeveral"]').click();
+    await form.getByRole("button", { name: "All" }).click();
+    await form.locator("[name=way]").selectOption("hand");
+    await elsewhere(claims[1], post);
+    await save();
+    await page.locator("#confirmation").getByText("The sending is recorded. Changed meanwhile and left as it is: no. " + second + ".", { exact: true }).waitFor();
+    assert.deepEqual([await state(second), await state(third)], ["By post " + shown(day) + " Change", "Handed over in person " + shown(today) + " Change"]);
+    await row(third).getByRole("button", { name: "Change" }).click();
+    await form.locator("[name=way]").selectOption("email");
+    await elsewhere(claims[2], post);
+    await save();
+    await page.locator("#confirmation").getByText("Changed meanwhile and left as it is: no. " + third + ".", { exact: true }).waitFor();
+    assert.equal(await state(third), "By post " + shown(day) + " Change");
     assert.deepEqual(errors, []);
     await context.close();
   }));

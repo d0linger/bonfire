@@ -45,22 +45,24 @@ export function bookingPicker(entries, chosen, numberOf) {
 }
 
 // Shows the entries a search finds and the chosen one, which never leaves the
-// list unseen. A search that leaves a single entry chooses it, until it goes on
-// to one that no longer fits; emptied, it leaves the choice as it is.
+// list unseen and stays chosen. Where none is chosen yet, a search that leaves
+// a single entry chooses it, until it goes on to one that no longer fits;
+// emptied, it leaves the choice as it is.
 // found: whether the entry of an ID is found.
 export function narrowPicker(box, found, searching) {
   const lines = [...box.querySelectorAll(".pick-row")].map((label) => ({ label, input: label.querySelector("input") }));
   const hits = lines.filter((x) => !searching || found(x.input.value));
   let pick = lines.find((x) => x.input.checked);
-  if (pick?.input.value === box.dataset.proposed && !hits.includes(pick)) pick = lines.find((x) => x.input.value === box.dataset.before);
-  if (searching && hits.length === 1 && hits[0] !== pick) {
-    box.dataset.before = pick?.input.value || "";
-    box.dataset.proposed = hits[0].input.value;
+  if (pick?.input.value === box.dataset.proposed && !hits.includes(pick)) pick = undefined;
+  if (searching && !pick && hits.length === 1) {
     pick = hits[0];
+    box.dataset.proposed = pick.input.value;
   }
   for (const x of lines) {
     x.input.checked = x === pick;
     x.label.hidden = x !== pick && !hits.includes(x);
+    // The browser can ask for a choice only among entries it shows.
+    x.input.required = !x.label.hidden;
   }
   if (!searching) delete box.dataset.proposed;
   box.querySelector("[data-pick-none]").hidden = hits.length > 0;

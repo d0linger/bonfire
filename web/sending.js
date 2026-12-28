@@ -76,6 +76,20 @@ export function bindTicks(form) {
   count();
 }
 
+// Which of the chosen originals are still to be noted, by the notes there were
+// when the form opened and those there are now. One made or changed elsewhere
+// meanwhile stays as it is, unless it says the same: then it is this one, saved
+// before with its answer lost.
+/** @param {Original[]} chosen @param {Map<string, Row>} opened @param {Map<string, Row>} notes @param {{ way?: string, date: string, text?: string }} given */
+export function stillToNote(chosen, opened, notes, given) {
+  const same = (item) => opened.get(item.row.ID)?.Revision === notes.get(item.row.ID)?.Revision;
+  const says = (item) => {
+    const now = notes.get(item.row.ID)?.Data, [, then] = sendingEntry(item, notes, given);
+    return ["Status", "Date", "Note"].every((key) => now?.[key] === then[key]) && now?.Fields?.way === then.Fields?.way;
+  };
+  return { open: chosen.filter(same), taken: chosen.filter((item) => !same(item) && !says(item)) };
+}
+
 // The entry that notes it, for the saves of web/app.js. Without a way the note
 // is taken back.
 /** @param {Original} item @param {Map<string, Row>} notes @param {{ way?: string, date: string, text?: string }} given */

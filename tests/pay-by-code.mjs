@@ -33,8 +33,8 @@ try {
     const first = bill("Hoses", 48000, known.Target, "R-17"), changed = bill("Nozzles", 9000, known.Target, "R-18", { iban: moved });
     const bare = bill("Pump", 7000, unknown.Target, ""), next = bill("Pump check", 3000, unknown.Target, "P-2"), nobody = bill("Rope", 2000, undefined, "S-1");
     await send(ledger, known, unknown, first, changed, bare, next, nobody);
-    const tent = bill("Tent", 5000, known.Target, "T-1");
-    await send(fair, tent);
+    const tent = bill("Tent", 5000, known.Target, "T-1"), poles = bill("Poles", 5000, unknown.Target, "T-2");
+    await send(fair, tent, poles);
 
     const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone }), errors = [];
     assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: admin } })).status(), 200);
@@ -195,11 +195,39 @@ try {
     await (phone ? dialog : page.locator("article")).locator('[data-edit="' + payment.ID + '"]').click();
     await form.waitFor();
     assert.deepEqual([await box.count(), await form.locator("[name=field_iban]").inputValue()], [0, grouped(hoses)]);
+    // Corrected to another invoice or payee it takes that one's account, and
+    // with the saved ones chosen again the saved one.
+    const account = (iban) => page.waitForFunction((shown) => document.querySelector("#record [name=field_iban]").value === shown, grouped(iban));
+    await form.locator("[name=field_bill]").selectOption(changed.Target);
+    await account(moved);
+    await form.locator("[name=field_bill]").selectOption(first.Target);
+    await account(hoses);
+    await form.locator("details.record-extra").evaluate((extra) => (extra.open = true));
+    await form.locator("[name=Contact]").selectOption(unknown.Target);
+    await account(pumps);
+    await form.locator("[name=Contact]").selectOption("");
+    await account("");
+    await form.locator("[name=Contact]").selectOption(known.Target);
+    await account(hoses);
     await form.locator("[name=Label]").fill("Hoses, first part " + tag);
     await form.locator("[name=Note]").fill("Wording made clearer");
     await save();
     stored = (await entries(ledger)).find((r) => r.ID === payment.ID).Data;
     assert.deepEqual([stored.Label, stored.Fields.iban, stored.Fields.bill], ["Hoses, first part " + tag, hoses, first.Target]);
+    // In an event the payee goes with the invoice, and the account with both.
+    const wrong = (await entries(fair)).find((r) => r.Data.Fields?.bill === tent.Target && r.Kind === "expense");
+    await open(fair, "Zahlungen");
+    await page.locator('[data-booking-detail="' + wrong.ID + '"]').click();
+    if (!phone) await page.keyboard.press("Escape");
+    await (phone ? dialog : page.locator("article")).locator('[data-edit="' + wrong.ID + '"]').click();
+    await form.waitFor();
+    await form.locator("[name=field_bill]").selectOption(poles.Target);
+    await account(pumps);
+    await form.locator("[name=Note]").fill("Paid the other invoice");
+    await save();
+    stored = (await entries(fair)).find((r) => r.ID === wrong.ID).Data;
+    assert.deepEqual([stored.Contact, stored.Fields.bill, stored.Fields.iban], [unknown.Target, poles.Target, pumps]);
+    await open(ledger, "Journal");
     // Copied as a new booking it neither pays the invoice nor names the account.
     await page.locator('[data-booking-detail="' + payment.ID + '"]').click();
     await dialog.getByRole("button", { name: "Use as new booking" }).click();

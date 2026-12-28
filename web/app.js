@@ -71,7 +71,7 @@ import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedRec
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
-import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, unsent } from "./sending.js";
+import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -2034,8 +2034,10 @@ function journalNumberOf(list = rows()) {
 function listFilter(kinds) {
   if (!isBookingList()) return (r) => kinds.includes(r.Kind);
   const documented = journalFilters.document ? documentedBookings(rows()) : undefined, partner = journalFilters.partner ? partnerOf(rows()) : undefined;
+  // The contact of a kept filter or an address may have been merged since.
+  const filters = partner ? { ...journalFilters, partner: partner({ Data: { Contact: journalFilters.partner } }) } : journalFilters;
   const event = (r) => assignmentOf(r.Kind === "attachment" && r.Data.Reference ? { ID: r.Data.Reference } : r)?.Event || "none";
-  return (r) => kinds.includes(r.Kind) && journalMatches(r, journalFilters, documented, partner) && (!journalFilters.event || event(r) === journalFilters.event);
+  return (r) => kinds.includes(r.Kind) && journalMatches(r, filters, documented, partner) && (!filters.event || event(r) === filters.event);
 }
 // The documents this list shows with their booking. One whose booking the
 // filters leave out keeps its line, and asked for by their type they all do.
@@ -2834,15 +2836,20 @@ function lastPaid(form, contact) {
 }
 // The account a payment goes to belongs to its invoice and its payee: with
 // another one it is another account, whatever was typed before. With one, the
-// payment starts as a transfer. A booking already saved keeps what it says.
+// payment starts as a transfer. A booking already saved keeps its method, and
+// its account as long as it names the same invoice and payee.
 function fillTransfer(form) {
   const f = form.elements;
-  if (edit || !f.field_bill) return;
+  if (!f.field_bill) return;
   const bill = chosenBill(form), payee = payeeOf(form);
+  if (edit && f.field_bill.value === (edit.Data.Fields?.bill || "") && (!f.Contact || (payee?.ID || "") === (edit.Data.Contact || ""))) {
+    f.field_iban.value = groupedIBAN(edit.Data.Fields?.iban);
+    return;
+  }
   const paid = bill && payee && lastPaid(form, payee.ID);
   const iban = bill && (bill.Data.Fields?.iban || (f.newContact?.checked ? f.newContactIban?.value : payee?.Data.Fields?.iban) || paid?.iban);
   f.field_iban.value = groupedIBAN(iban);
-  if (form.dataset.methodChosen) return;
+  if (edit || form.dataset.methodChosen) return;
   if (iban) {
     form.dataset.methodBefore ??= f.Method.value;
     f.Method.value = "Überweisung";
@@ -7111,19 +7118,22 @@ function openSending(trigger, items, said = "") {
     (said ? "<p>" + esc(said) + "</p>" : "") +
       form("sending", sendingFields(items, note, said ? "email" : "", today()), note ? "Save" : "Record sending",
         (note ? '<button type="button" class="secondary" data-sending-remove>Remove record</button>' : "") + button("cancel", said ? "Not yet" : "Cancel", true)));
-  const f = entryDialog.querySelector("#sending");
+  const f = entryDialog.querySelector("#sending"), opened = sendingNotes(rows());
   bindTicks(f);
   const save = (given) => action(async () => {
     const ticked = new FormData(f).getAll("original"), chosen = one ? items : items.filter((item) => ticked.includes(item.row.ID));
     if (!chosen.length) throw Error("Tick at least one document.");
-    // The notes as they stand now: a save whose answer was lost may have arrived.
-    const notes = sendingNotes(rows());
-    await queueBatch(chosen.map((item) => sendingEntry(item, notes, given)));
+    // The notes as they stand now: another account may have made some of them
+    // meanwhile, and a save whose answer was lost may have arrived.
+    await sync();
+    const notes = sendingNotes(rows()), { open, taken } = stillToNote(chosen, opened, notes, given);
+    if (open.length) await queueBatch(open.map((item) => sendingEntry(item, notes, given)));
     show();
     // The keyboard continues at the note, in the place it was made from.
     if (one) entryTrigger = article.querySelector(place + '[data-sending="' + CSS.escape(one.row.ID) + '"]');
     closeEditor();
-    confirmDone(given.way ? "The sending is recorded." : "The record of the sending is removed.");
+    const left = taken.length && "Changed meanwhile and left as it is: no. " + taken.map((item) => item.number).join(", ") + ".";
+    confirmDone([taken.length < chosen.length && (given.way ? "The sending is recorded." : "The record of the sending is removed."), left].filter(Boolean).join(" "));
   });
   f.addEventListener("submit", (event) => {
     event.preventDefault();

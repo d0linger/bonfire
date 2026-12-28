@@ -77,12 +77,15 @@ try {
     await search.fill("4.");
     // With the search emptied, or the entry clicked, the choice stands.
     for (const settle of [() => search.fill(""), () => form.locator(".pick-row").filter({ hasText: "Hose test" }).click()]) {
+      // Another type and back: nothing is chosen any more.
+      for (const type of ["bill", "attachment"]) await dialog.locator("[name=type]").selectOption(type);
+      assert.equal(await chosen.count(), 0);
       await search.fill("87,5");
       await settle();
-      await search.fill("no such entry");
-      assert.equal(await chosen.inputValue(), hose.Target);
-      await search.fill("");
-      await form.locator(".pick-row").filter({ hasText: "Membership" }).click();
+      for (const words of ["no such entry", "membership"]) {
+        await search.fill(words);
+        assert.equal(await chosen.inputValue(), hose.Target);
+      }
     }
     // Chosen by hand it stays, in view under any search; Enter saves nothing.
     await search.fill("");
@@ -92,8 +95,10 @@ try {
     await search.press("Enter");
     assert.deepEqual((await lines()).map((text) => text.split(" ")[1]), ["Membership"]);
     assert.equal(await form.locator("[data-pick-none]").isVisible(), true);
+    // Nor does a search that finds a single other entry take its place.
     await search.fill("3." + y);
-    assert.equal(await chosen.inputValue(), hose.Target);
+    assert.equal(await chosen.inputValue(), dues.Target);
+    assert.deepEqual((await lines()).map((text) => text.split(" ")[1]), ["Membership", "Hose"]);
     await search.fill("");
     // A chosen entry is no text: it leaves the invoice number of another type empty.
     await dialog.locator("[name=type]").selectOption("bill");
@@ -115,6 +120,7 @@ try {
     });
     assert.ok(await inView(), "the resumed choice lies outside the list's view");
     await search.fill("hose 5.3.");
+    await form.locator(".pick-row").filter({ hasText: "Hose test" }).click();
     assert.equal(await chosen.inputValue(), hose.Target);
     await form.locator("[name=file]").setInputFiles({ name: "hose.pdf", mimeType: "application/pdf", buffer: pdf });
     await button("Save").click();
@@ -146,6 +152,14 @@ try {
     await button("Save correction").click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await stored()).find((r) => r.ID === slip.ID).Data.Reference, radio.Target);
+    // With nothing chosen and nothing found, saving says what is missing.
+    await settled();
+    await record("attachment");
+    await form.locator("[name=Label]").fill("Lost slip");
+    await form.locator("[name=file]").setInputFiles({ name: "lost.pdf", mimeType: "application/pdf", buffer: pdf });
+    await search.fill("no such entry");
+    await button("Save").click();
+    await dialog.locator(".entry-error").getByText("Select the associated transaction.").waitFor();
     assert.deepEqual(errors, [], width);
     await context.close();
   }));
