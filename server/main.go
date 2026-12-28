@@ -853,7 +853,7 @@ func main() {
 	mux.HandleFunc("POST /share/receipt", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?share=lost#Journal", http.StatusSeeOther)
 	})
-	protected := http.NewCrossOriginProtection().Handler(mux)
+	protected := http.NewCrossOriginProtection().Handler(a.ownSignIn(mux))
 	server := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, Handler: observe(frontDoor(protected))}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -894,6 +894,36 @@ func main() {
 		log.Fatal(err)
 	}
 	<-drained
+}
+
+// ownSignIn answers a page as signed out once another account signed in beside
+// it. Tabs share the session cookie, so a page left open would go on in the
+// other's name; it names the account it was opened in with every request.
+func (a *app) ownSignIn(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie("bonfire_session")
+		if page := r.Header.Get("X-Bonfire-Account"); page != "" && err == nil {
+			// Percent-encoded, as a header is read as Latin-1.
+			if name, broken := url.PathUnescape(page); broken == nil {
+				page = name
+			}
+			var user string
+			err = a.db.QueryRow(r.Context(), "SELECT username FROM sessions WHERE token=$1", hash(cookie.Value)).Scan(&user)
+			// A session that is gone is refused where the request is handled.
+			if err == nil && page != user {
+				err = problem{401, "Sign in again."}
+			}
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) {
+					// Read to its end, so the browser takes the answer.
+					_, _ = io.Copy(io.Discard, r.Body)
+					return nil, err
+				})(w, r)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // frontDoor sets the headers every answer carries. Every API answer, also a

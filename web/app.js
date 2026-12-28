@@ -398,7 +398,7 @@ function offerBringBack(entry) {
 }
 async function bringBack() {
   if (!discarded || entryDialog.open) return;
-  const entry = discarded, { draft, files } = entry;
+  const entry = discarded, { draft, files } = entry, turn = endedSignIns;
   dropDiscarded();
   // The files come back from this page, a shared receipt too: its copy on the
   // device went as the entry was closed.
@@ -409,7 +409,8 @@ async function bringBack() {
   } catch (error) {
     // Once its form is open, the entry is there, whatever its check says.
     if (entryDialog.querySelector("#record")) throw error;
-    if (error.signedOut) throw error;
+    // A sign-in that ended meanwhile keeps the entry itself, for its account.
+    if (error.signedOut || turn !== endedSignIns) throw error;
     suspendedRecord = null;
     dropDraft();
     // The offer stands again, as without a connection.
@@ -611,8 +612,10 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
   const saving = mayChange(body), turn = endedSignIns;
   const own = signal ? null : new AbortController();
   // Tabs share one sign-in: the server refuses this page once another account
-  // signed in elsewhere, so nothing is saved or read here in its name.
-  const sent = body ? JSON.stringify(onlineUser && path.startsWith("online?") ? { ...body, Actor: onlineUser.user } : body) : undefined;
+  // signed in elsewhere, so nothing is saved or read here in its name. Signing
+  // out ends whichever it is.
+  if (onlineUser && path !== "logout") headers["X-Bonfire-Account"] = encodeURIComponent(onlineUser.user);
+  const sent = body ? JSON.stringify(body) : undefined;
   const sending = reach("/api/" + path, {
     method: body ? "POST" : "GET",
     headers,

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,23 +68,44 @@ func TestPageOfAnotherSignInIsRefused(t *testing.T) {
 	a := f.app
 	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic two tabs", Starts: "2092-01-01", Ends: "2092-12-31"}).(fiscalYear)
 	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
-	path := "/api/online?event=" + f.event
-	const own = "leitung"
-	save := request{ReceiptOnly: true, Ops: []op{{ID: uuid(), Target: uuid(), Kind: "expense", Data: data{Label: "Synthetic", Date: "2092-05-01", Amount: amount(100)}}}}
-	before := f.value("SELECT count(*)::text FROM operations")
-	for name, body := range map[string]request{"save": save, "lookup": {CheckOperation: save.Ops[0].ID}, "reading": {}} {
-		body.Actor = own + " before"
-		_, err := f.request(t.Context(), a.syncEvent, path, body)
-		var refused problem
-		if !errors.As(err, &refused) || refused.code != 401 {
-			t.Errorf("%s of another sign-in: %v, want 401", name, err)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/online", route(a.syncEvent))
+	mux.HandleFunc("POST /api/news", route(a.news))
+	send := func(page, path, body string) int {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
+		if page != "" {
+			r.Header.Set("X-Bonfire-Account", page)
+		}
+		w := httptest.NewRecorder()
+		a.ownSignIn(mux).ServeHTTP(w, r)
+		return w.Code
+	}
+	online := "/api/online?event=" + f.event
+	save := `{"ReceiptOnly":true,"Ops":[{"ID":"` + uuid() + `","Target":"` + uuid() + `","Kind":"expense","Data":{"Label":"Synthetic","Date":"2092-05-01","Amount":100}}]}`
+	stored := func() string {
+		return f.value("SELECT (SELECT count(*) FROM operations)||' '||(SELECT count(*) FROM news_seen WHERE edition=77)")
+	}
+	before := stored()
+	for name, request := range map[string][2]string{
+		"save": {online, save}, "lookup": {online, `{"CheckOperation":"` + uuid() + `"}`}, "reading": {online, "{}"}, "news": {"/api/news", `{"Seen":77}`},
+	} {
+		// The second is the account's name in another spelling, which is another one.
+		for _, page := range []string{"other", "Leitung", "leit%C3%BCng"} {
+			if code := send(page, request[0], request[1]); code != http.StatusUnauthorized {
+				t.Errorf("%s of a page of %s: %d, want 401", name, page, code)
+			}
 		}
 	}
-	if now := f.value("SELECT count(*)::text FROM operations"); now != before {
-		t.Fatalf("operations: %s, want %s", now, before)
+	if now := stored(); now != before {
+		t.Fatalf("operations and news: %s, want %s", now, before)
 	}
-	save.Actor = own
-	f.atomic(a.syncEvent, path, save)
+	// Its own page, percent-encoded or not, and a client that names none go on.
+	for _, page := range []string{"leitung", "%6Ceitung", ""} {
+		if code := send(page, online, save); code != http.StatusOK {
+			t.Errorf("a save of a page of %q: %d, want 200", page, code)
+		}
+	}
 }
 
 // Looking a lost entry up and printing slips wait for the installation lock

@@ -410,6 +410,9 @@ async function otherTab() {
   await page.locator("#login [name=user]").waitFor();
   assert.deepEqual([...new Set(answers)], [401]);
   assert.equal((await named("Other tab " + tag)).length, 0);
+  // Nor do the news count as read for the other account.
+  const news = await at.context.request.post(base + "/api/news", { data: { Seen: 1 }, headers: { "X-Bonfire-Account": "leitung" } });
+  assert.equal(news.status(), 401);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
