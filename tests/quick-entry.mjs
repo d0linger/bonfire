@@ -85,11 +85,6 @@ async function together(phone) {
   assert.equal(await list.count(), 1);
   await receipt.getByRole("button", { name: "Remove the receipt" }).click();
   assert.equal(await list.count(), 0);
-  // Nothing is photographed onto a PDF.
-  await receipt.locator("[name=file]").setInputFiles(file("bill.pdf", Buffer.from("%PDF-1.4\n"), "application/pdf"));
-  assert.equal(await receipt.locator(".take-photo").isVisible(), false);
-  await receipt.getByRole("button", { name: "Remove the receipt" }).click();
-  assert.equal(await receipt.locator(".take-photo").isVisible(), phone);
   // A picture pasted into the form is added; cells of a spreadsheet are not.
   const paste = (text) => page.evaluate(async ([bytes, text]) => {
     const data = new DataTransfer();
@@ -99,6 +94,13 @@ async function together(phone) {
   }, [[...pages[0].buffer], text]);
   await paste("48,20");
   assert.equal(await list.count(), 0);
+  // Nothing is added to a PDF.
+  await receipt.locator("[name=file]").setInputFiles(file("bill.pdf", Buffer.from("%PDF-1.4\n"), "application/pdf"));
+  assert.equal(await receipt.locator(".take-photo").isVisible(), false);
+  await paste("");
+  assert.equal(await list.count(), 1);
+  await receipt.getByRole("button", { name: "Remove the receipt" }).click();
+  assert.equal(await receipt.locator(".take-photo").isVisible(), phone);
   await paste("");
   assert.equal(await list.count(), 1);
   await receipt.locator("[data-add-pages]:not([data-take-photo])").setInputFiles(pages[1]);
@@ -363,7 +365,13 @@ async function reloaded() {
   await taken;
   await page.unroute("**/api/online?*");
   await page.reload();
+  // Resumed without a server, it is looked up as soon as there is one.
+  let gone = true;
+  await page.route("**/api/online?*", (r) => (gone && r.request().postDataJSON()?.CheckOperation ? r.abort("failed") : r.continue()));
   await button("Resume entry").click();
+  await dialog.getByRole("alert").getByText("The server cannot be reached.", { exact: false }).waitFor();
+  gone = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await dialog.getByRole("alert").getByText("Choose its file again and save", { exact: false }).waitFor();
   assert.ok(await form.locator(".receipt-field").isVisible());
   assert.ok(await form.locator("[name=amount]").evaluate((i) => i.inert), "only the file is missing");

@@ -5368,7 +5368,7 @@ function lockRecordForm(form, locked) {
   form.inert = locked;
   // A save that only lacks its file goes out as it was: nothing else changes.
   const fileOnly = !locked && !!recordAttempt?.Trimmed;
-  for (const input of form.querySelectorAll("input:not([type=file]):not([name=fullPhoto]), select, textarea")) input.inert = fileOnly;
+  for (const input of form.querySelectorAll("input:not([type=file]):not([name=fullPhoto]), select, textarea, button[type=button]:not([data-act=cancel], [data-page-up], [data-page-remove])")) input.inert = fileOnly;
   for (const save of form.querySelectorAll("button:not([type=button])")) save.disabled = locked;
   const type = entryDialog.querySelector("[name=type]");
   if (type) type.disabled = locked || fileOnly || !!edit;
@@ -5407,7 +5407,9 @@ async function checkRecordSave(retry = false, resend = false) {
   } catch (error) {
     // Still open whether it is saved: the next answer is waited for as before.
     if (recordAttempt && !error.signedOut && !refusedEntry(error))
-      awaitsServer = since && error.resent && !noAnswer(error) && error.code !== "interrupted" ? checkOnly : since;
+      awaitsServer = error.resent && !noAnswer(error) && error.code !== "interrupted" ? checkOnly
+        // Asked for just now, it may go out again; one resumed may be old.
+        : since || (error.resent ? Date.now() : checkOnly);
     throw error;
   }
 }

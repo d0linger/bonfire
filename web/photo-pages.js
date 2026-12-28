@@ -130,6 +130,8 @@ document.addEventListener("change", (event) => {
 document.addEventListener("paste", (event) => {
   const form = event.target.closest?.("dialog")?.querySelector("form:has(.photo-pages)"), files = [...(event.clipboardData?.files || [])];
   if (!form || form.inert || !files.length || event.clipboardData.types.includes("text/plain")) return;
+  // Nothing is joined to a PDF.
+  if (form.querySelector(".photo-pages [data-add-pages]").closest("label").hidden) return;
   event.preventDefault();
   changePages(form.elements.file, [...form.elements.file.files, ...files]);
 });
