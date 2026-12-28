@@ -52,6 +52,7 @@ import {
   sum,
   monthCount,
   monthlySummary,
+  flowKinds,
   groups,
   types,
   poolCount,
@@ -1079,6 +1080,9 @@ const periodPicker = (periods, chosen) => !periods.length ? "" :
   '<label class="period-picker">Reporting period<select name="overview-period"><option value="">Entire workspace</option>' +
   periods.map((r) => '<option translate="no" value="' + esc(r.ID) + '" ' + (r.ID === chosen ? "selected" : "") + ">" +
     esc(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To) + "</option>").join("") + "</select></label>";
+// Amounts as a sum is written out: 8.420,00 + 21,00 − 5,00.
+const sumOf = (...amounts) =>
+  amounts.map((n, i) => (n < 0 ? (i ? " − " : "−") : i ? " + " : "") + eur(Math.abs(n)).replace(/[^\d.,]/g, "")).join("");
 export function overview(
   e,
   rows,
@@ -1134,7 +1138,22 @@ export function overview(
       ),
     )
     .join("");
-  const kpi = (t, v, n, cl) =>
+  // A cashbook's figure leads to the entries it counts, or says what it is made
+  // of and leads to all of them; a reporting period brings its days.
+  const linked = online && !eventMode && e.General, days = period ? { from: period.Data.Date, until: period.Data.To } : {};
+  const toList = (text, filters = {}) =>
+    '<button type="button" class="text-button kpi-link" data-page="Journal" data-filters="' + esc(JSON.stringify({ ...filters, ...days })) + '"><span>' + text + "</span>" + icon("ChevronRight") + "</button>";
+  const entriesOf = (flow) => {
+    const n = linked ? rows.filter((r) => flowKinds[flow].includes(r.Kind)).length : 0;
+    return n ? toList(n === 1 ? "Show 1 booking" : "Show " + n + " bookings", { flow }) : "";
+  };
+  const made = (book) => {
+    if (!linked || book == null || start == null || duplicateOpening) return "";
+    // What is neither in the opening balance nor in the result is deposits held.
+    const deposits = book - start - result;
+    return toList("Calculated: " + sumOf(start, result, ...(deposits ? [deposits] : [])) + (deposits ? " in deposits" : ""));
+  };
+  const kpi = (t, v, n, cl, link = "") =>
     '<div class="kpi ' +
     cl +
     '"><span>' +
@@ -1143,6 +1162,7 @@ export function overview(
     esc(v) +
     "</strong>" +
     (n ? "<small>" + n + "</small>" : "") +
+    link +
     "</div>";
   const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online) : "";
   return (
@@ -1178,10 +1198,10 @@ export function overview(
       : "") +
     scope +
     '<div class="kpis' + (sheet ? "" : " four") + '">' +
-    (sheet ? "" : kpi("Book balance", balance, openingText, "featured")) +
+    (sheet ? "" : kpi("Book balance", balance, openingText, "featured", made(reconciliation.book_balance_cents))) +
     // Cashbook receipts allocated to the event's counts, handed over or assigned; they count in its income.
-    kpi("Income", eur(money.receipts), handed ? "In the general cashbook: " + eur(handed) : "", "") +
-    kpi("Expenses", eur(money.paid), "", "") +
+    kpi("Income", eur(money.receipts), handed ? "In the general cashbook: " + eur(handed) : "", "", entriesOf("income")) +
+    kpi("Expenses", eur(money.paid), "", "", entriesOf("expense")) +
     // A result is judged once income is booked or the workspace is closed:
     // costs before the first takings are no shortfall yet.
     kpi(
@@ -1191,6 +1211,7 @@ export function overview(
         ? "Receipts less direct and other costs"
         : "Income less expenses",
       result < 0 && (money.receipts || e.Closed) ? "negative" : "result",
+      linked && (money.receipts || money.paid) ? toList("Calculated: " + sumOf(money.receipts, -money.paid)) : "",
     ) +
     "</div>" +
     (online && !eventMode && e.General && !period ? openEventsSlot(events) : "") +

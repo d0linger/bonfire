@@ -519,7 +519,8 @@ test("the overview's next steps count what waits and lead to it", () => {
   const fair = { ID: "f", Name: "Fair", General: false }, ball = { ID: "b", Name: "Ball", General: false, Closed: true };
   const shown = (extra = {}, e = ledger, list = rows, role = "Admin", period = "") =>
     overview(e, list, 0, 0, true, false, role, period, true, false, { remindDay: "2043-03-31", events: [ledger, fair, ball], ...extra });
-  const filters = (html) => [...html.matchAll(/data-page="Journal" data-filters="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"')));
+  // The figures' own links are tests/booking-filters.test.mjs's.
+  const filters = (html) => [...html.matchAll(/class="(?!text-button kpi-link)[^"]*"[^>]* data-page="Journal" data-filters="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"')));
   const html = shown();
   // Income and expenses each have a tile of their own beside the balance and the result.
   assert.deepEqual([...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span><strong>(.*?)<\/strong>/g)].map((m) => [m[1], m[2]]).slice(1, 3),

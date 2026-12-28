@@ -32,7 +32,8 @@ export function sourceDetails(row, entries) {
 
 // assigned: the event a booking of the general cashbook is assigned to.
 // canAttach: whether a receipt can be attached to the booking here.
-export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number) {
+// partner: whom it is with, with the number of entries and the page of the list.
+export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number, partner) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -74,7 +75,11 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
     given("Category", v.Category) +
     given("Account / source", lookup.get(v.Account)?.Data.Label || v.Account) +
     (v.To ? said("Destination", lookup.get(v.To)?.Data.Label || v.To) : "") +
-    (contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : v.Contact ? pair("Contact", "Linked contact") : "") +
+    (partner?.name
+      ? fact(v.Contact ? "Contact" : "Business partner", own(partner.name) + (partner.count > 1
+          ? ' <button type="button" class="text-button" data-page="' + esc(partner.page) + '" data-filters="' + esc(JSON.stringify({ partner: partner.key })) + '">Show all ' + partner.count + " entries</button>"
+          : ""))
+      : contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : v.Contact ? pair("Contact", "Linked contact") : "") +
     (assigned ? fact("Event", assigned.Name ? own(assigned.Name) : "Assigned to an event") : "") +
     (v.Wallet ? said("Wallet", lookup.get(v.Wallet)?.Data.Label) : "") +
     (v.Bar ? said("Bar", lookup.get(v.Bar)?.Data.Label) : "") +

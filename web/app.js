@@ -5,6 +5,10 @@ import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
 import { bookingPicker, narrowPicker, showPicked } from "./booking-picker.js";
+import {
+  addressQuery, bookingPartners, boundToSpace, documentChoices, filterTitles, flowChoices, keepFilters, keptAtMost, keptFilters, keptName, keptNameProblem,
+  knownFilters, listQuery, partnerOf, queriedList, sameList,
+} from "./booking-filters.js";
 import { correctionDifferences, hold, recordValues, restoreValues, travelling } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
@@ -1674,30 +1678,15 @@ const journalWindow = 200;
 let journalShown = { key: "", count: journalWindow };
 // A booking opened from the search, which the next journal drawn includes.
 let journalReveal = "";
-const filterTitles = {
-  from: "From",
-  until: "To",
-  kind: "Transaction type",
-  category: "Category",
-  method: "Payment method",
-  account: "Account",
-  bar: "Bar",
-  event: "Event",
-  document: "Supporting document",
-};
 // The filters a button names for the booking list, as its data-filters or
-// data-preset attribute writes them: only the known ones, as text.
+// data-preset attribute writes them; "{}" asks for the whole list.
 function namedFilters(written) {
   if (!written) return null;
-  let named;
   try {
-    named = JSON.parse(written);
+    return knownFilters(JSON.parse(written));
   } catch {
     return null;
   }
-  if (!named || typeof named !== "object" || Array.isArray(named)) return null;
-  const known = Object.entries(named).filter(([key, value]) => Object.hasOwn(filterTitles, key) && typeof value === "string" && value);
-  return known.length ? Object.fromEntries(known) : null;
 }
 // Filters one click sets, above the booking list: each a set of the journal's
 // own filters. One is offered while the list holds an entry for it, whatever
@@ -1718,9 +1707,19 @@ function filterPresets() {
   );
 }
 const presetOn = (preset) => presetSet(preset, journalFilters);
+// The search and filters in force, and those this account keeps by name for
+// the open workspace. One of them is set only while it is exactly in force.
+const listInForce = () => ({ search: filter.trim(), filters: isBookingList() ? journalFilters : {} });
+const allKept = () => (offlineEnabled || !onlineUser ? [] : keptFilters(onlineUser.user));
+const keptHere = () => allKept().filter((kept) => !kept.space || kept.space === s.event.ID);
+const keptOn = (kept) => sameList(kept, listInForce());
 function presetBar() {
-  const presets = filterPresets();
-  if (!presets.length) return "";
+  const presets = filterPresets(), kept = keptHere();
+  // What is in force can be kept, unless it is already; else the kept ones can be changed.
+  const more = !offlineEnabled && listQuery(listInForce()) && !kept.some(keptOn)
+    ? ["keepFilter", "Save this filter …"]
+    : allKept().length ? ["keptFilters", "Rename or delete …"] : null;
+  if (!presets.length && !kept.length && !more) return "";
   return (
     '<div class="presets" role="group" aria-label="Quick filters">' +
     presets
@@ -1729,8 +1728,62 @@ function presetBar() {
           '<button type="button" class="preset" aria-pressed="' + presetOn(preset) + '" data-preset="' + esc(JSON.stringify(preset)) + '">' + title + "</button>",
       )
       .join("") +
+    kept.map((one) => '<button type="button" class="preset" aria-pressed="' + keptOn(one) + '" data-kept="' + esc(one.name) + '"><span aria-hidden="true">★ </span>' + own(one.name) + "</button>").join("") +
+    (more ? '<button type="button" class="text-button" data-act="' + more[0] + '" aria-haspopup="dialog">' + more[1] + "</button>" : "") +
     "</div>"
   );
+}
+// Keeps the search and filters in force under a name.
+function openKeepFilter(trigger) {
+  const now = listInForce(), bound = boundToSpace(now.filters);
+  if (allKept().length >= keptAtMost) throw Error("You have saved " + keptAtMost + " filters, the most there can be. Delete one first.");
+  openEditor(trigger, "Save this filter",
+    "<p>" + esc(activeFilters().map(([, text]) => text).join(" · ")) + "</p>" +
+      form("keep-filter", label("Name", '<input name="name" required maxlength="' + keptName + '">'), "Save", button("cancel", "Cancel", true)) +
+      '<p class="muted">' + (bound ? "Offered in this workspace, as its days, accounts and events belong here. " : "Offered in every workspace. ") + "</p>" +
+      '<p class="muted">Saved filters stay in this browser, for your account only.</p>');
+  entryDialog.querySelector("#keep-filter").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const name = String(new FormData(event.target).get("name") || "").trim(), list = allKept();
+      const problem = keptNameProblem(name, list.map((one) => one.name));
+      if (problem) throw Object.assign(Error(problem), { field: "name" });
+      keepFilters(onlineUser.user, [...list, { ...now, name, space: bound ? s.event.ID : "" }]);
+      show();
+      closeEditor();
+      focusKept(name);
+    });
+  });
+}
+const focusKept = (name) =>
+  ([...article.querySelectorAll("[data-kept]")].find((b) => b.dataset.kept === name) || article.querySelector("#filter [name=filter]"))?.focus();
+// Renames and deletes kept filters, those of other workspaces included.
+function openKeptFilters(trigger) {
+  openEditor(trigger, "Saved filters",
+    '<form id="kept-filters">' +
+      allKept().map((one, i) =>
+        '<div class="kept-filter">' + label("Name", '<input name="name' + i + '" maxlength="' + keptName + '" value="' + esc(one.name) + '">') +
+        '<label><input type="checkbox" name="drop' + i + '"> Delete</label>' +
+        (one.space && one.space !== s.event.ID ? "<small>Belongs to another workspace</small>" : "") + "</div>").join("") +
+      '<div class="actions"><button>Save</button>' + button("cancel", "Cancel", true) + "</div></form>");
+  entryDialog.querySelector("#kept-filters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const typed = new FormData(event.target), list = [];
+      allKept().forEach((one, i) => {
+        if (typed.get("drop" + i)) return;
+        const name = String(typed.get("name" + i) || "").trim(), problem = keptNameProblem(name, list.map((other) => other.name));
+        if (problem) throw Object.assign(Error(problem), { field: "name" + i });
+        list.push({ ...one, name });
+      });
+      keepFilters(onlineUser.user, list);
+      show();
+      closeEditor();
+      article.querySelector("#filter [name=filter]")?.focus();
+    });
+  });
 }
 // What a booking list opens with: the filters the button names, from the top
 // of the list, else the search, filters and place it was left with.
@@ -1741,10 +1794,11 @@ function bookingListStart(b, again) {
   return !again && bookingReturn?.scope === bookingScope() ? bookingReturn : null;
 }
 // A chip removes its filter or all of them; a preset sets its filters, or
-// removes them when they are set.
+// removes them when they are set. A kept filter takes the place of all.
 function changeFilters(b) {
-  const key = b.dataset.clearFilter, preset = namedFilters(b.dataset.preset);
-  if (key === "*") {
+  const key = b.dataset.clearFilter, preset = namedFilters(b.dataset.preset), kept = keptHere().find((one) => one.name === b.dataset.kept);
+  if (kept) ({ search: filter, filters: journalFilters } = keptOn(kept) ? queriedList("") : kept);
+  else if (key === "*") {
     filter = "";
     journalFilters = {};
   } else if (key === "filter") filter = "";
@@ -1763,15 +1817,12 @@ function changeFilters(b) {
   lastBookingRow = "";
   show();
   if (key) article.querySelector("#filter [name=filter]")?.focus();
+  else if (kept) focusKept(kept.name);
   // A preset taken back is gone when the list has no entry for it; the search takes the focus then.
   else ([...article.querySelectorAll(".presets [data-preset]")].find((button) => button.dataset.preset === b.dataset.preset) || article.querySelector("#filter [name=filter]"))?.focus();
 }
 // The bookings a duplicate is looked for in before saving.
 const duplicateKinds = new Set(["income", "expense", "bill", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
-const documentChoices = [
-  ["missing", "Without a document"],
-  ["present", "With a document"],
-];
 // The event a booking of the general cashbook is assigned to, if any.
 const assignmentOf = (r) => (!offlineEnabled && s?.event.General ? s.assignments?.[r.ID] : undefined);
 function eventMark(r) {
@@ -1790,28 +1841,24 @@ function eventChoices() {
 function activeFilters() {
   const active = filter ? [["filter", "Search: “" + verbatim(filter) + "”"]] : [];
   if (!isBookingList()) return active;
-  const labels = new Map(rows().map((r) => [r.ID, r.Data.Label]));
+  const labels = new Map(rows().map((r) => [r.ID, r.Data.Label])), chosen = (choices) => (value) => choices.find(([v]) => v === value)?.[1] || value;
+  const said = {
+    kind: (value) => types[value], method: financialLabel, from: dat, until: dat, min: (value) => eur(Number(value)), max: (value) => eur(Number(value)),
+    flow: chosen(flowChoices), document: chosen(documentChoices),
+    event: (value) => value === "none" ? "No event" : verbatim(events.find((e) => e.ID === value)?.Name || "Unknown event"),
+    partner: (value) => partnerName(value),
+  };
   for (const [key, title] of Object.entries(filterTitles)) {
     const value = journalFilters[key];
-    if (!value) continue;
-    const text =
-      key === "kind"
-        ? types[value]
-        : key === "method"
-          ? financialLabel(value)
-          : key === "from" || key === "until"
-            ? dat(value)
-            : key === "document"
-              ? documentChoices.find(([v]) => v === value)?.[1] || value
-              : key === "event"
-              ? value === "none"
-                ? "No event"
-                : verbatim(events.find((e) => e.ID === value)?.Name || "Unknown event")
-              : verbatim(labels.get(value) || value);
-    active.push([key, title + ": " + text]);
+    if (value) active.push([key, title + ": " + (said[key] ? said[key](value) : verbatim(labels.get(value) || value))]);
   }
   return active;
 }
+// A partner's name as the filter shows it: also one without an entry here.
+const partnerName = (key, partners = bookingPartners(rows(), listedKinds())) => {
+  const name = partners.find((one) => one.key === key)?.name || rows().find((r) => r.Kind === "contact" && r.ID === key)?.Data.Label;
+  return name ? verbatim(name) : /^[0-9a-f-]{36}$/.test(key) ? "Linked contact" : verbatim(key);
+};
 function filterChips() {
   const active = activeFilters();
   if (!active.length) return "";
@@ -1947,9 +1994,9 @@ function journalNumberOf(list = rows()) {
 // the search aside. A document belongs to the event of its booking.
 function listFilter(kinds) {
   if (!isBookingList()) return (r) => kinds.includes(r.Kind);
-  const documented = journalFilters.document ? documentedBookings(rows()) : undefined;
+  const documented = journalFilters.document ? documentedBookings(rows()) : undefined, partner = journalFilters.partner ? partnerOf(rows()) : undefined;
   const event = (r) => assignmentOf(r.Kind === "attachment" && r.Data.Reference ? { ID: r.Data.Reference } : r)?.Event || "none";
-  return (r) => kinds.includes(r.Kind) && journalMatches(r, journalFilters, documented) && (!journalFilters.event || event(r) === journalFilters.event);
+  return (r) => kinds.includes(r.Kind) && journalMatches(r, journalFilters, documented, partner) && (!journalFilters.event || event(r) === journalFilters.event);
 }
 // The documents this list shows with their booking. One whose booking the
 // filters leave out keeps its line, and asked for by their type they all do.
@@ -3961,55 +4008,33 @@ function recordDateField(k, phase) {
     (s.event.General ? '' : ' · Event: ' + dat(s.event.Starts) + ' – ' + dat(s.event.Ends)) + '</small></div>';
 }
 function journalFilterFields() {
-  const all = rows(),
+  const all = rows(), kinds = listedKinds(),
     labels = new Map(all.map((r) => [r.ID, r.Data.Label]));
-  let fields =
-    field("from", "From", "date", false, journalFilters.from || "") +
-    field("until", "To", "date", false, journalFilters.until || "");
-  for (const [key, title, values] of [
-    [
-      "kind",
-      "Transaction type",
-      listedKinds().map((k) => [k, types[k]]),
-    ],
-    ...[
-      ["category", "Category", "Category"],
-      ["method", "Payment method", "Method"],
-      ["account", "Account", "Account"],
-      ["bar", "Bar", "Bar"],
-    ].map(([key, title, attr]) => [
-      key,
-      title,
-      [...new Set(all.map((r) => r.Data[attr]).filter(Boolean))]
-        .sort()
-        .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]),
-    ]),
-    ...(eventChoices().length ? [["event", "Event", eventChoices()]] : []),
-    ["document", "Supporting document", documentChoices],
-  ]) {
-    fields += label(
-      title,
-      '<select name="' +
-        key +
-        '"><option value="">All</option>' +
-        values
-          .map(
-            ([v, t, mine]) =>
-              "<option" +
-              wording(mine) +
-              ' value="' +
-              esc(v) +
-              '"' +
-              (journalFilters[key] === v ? " selected" : "") +
-              ">" +
-              esc(t) +
-              "</option>",
-          )
+  const choice = (key, values) =>
+    label(
+      filterTitles[key],
+      '<select name="' + key + '"><option value="">All</option>' +
+        // One in force that the list no longer offers stays chosen, as its chip says.
+        (journalFilters[key] && !values.some(([v]) => v === journalFilters[key]) ? [...values, [journalFilters[key], activeFilters().find(([name]) => name === key)[1].split(": ").slice(1).join(": ")]] : values)
+          .map(([v, t, mine]) => "<option" + wording(mine) + ' value="' + esc(v) + '"' + (journalFilters[key] === v ? " selected" : "") + ">" + esc(t) + "</option>")
           .join("") +
         "</select>",
     );
-  }
-  return fields;
+  const held = (key, attr) =>
+    choice(key, [...new Set(all.map((r) => r.Data[attr]).filter(Boolean))].sort()
+      .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]));
+  const amount = (key) => amountField(key, filterTitles[key], false, journalFilters[key] ? amountInput(Number(journalFilters[key])) : "");
+  const day = (key) => field(key, filterTitles[key], "date", false, journalFilters[key] || "");
+  const partners = bookingPartners(all, kinds);
+  return (
+    (offlineEnabled ? "" : choice("partner", partners.map(({ key, count }) => [key, partnerName(key, partners) + " (" + count + ")"])) + amount("min") + amount("max")) +
+    day("from") + day("until") +
+    choice("kind", kinds.map((k) => [k, types[k]])) +
+    (offlineEnabled ? "" : choice("flow", flowChoices)) +
+    held("category", "Category") + held("method", "Method") + held("account", "Account") + held("bar", "Bar") +
+    (eventChoices().length ? choice("event", eventChoices()) : "") +
+    choice("document", documentChoices)
+  );
 }
 function isBookingList() {
   return page === "Journal" || (!offlineEnabled && page === "Zahlungen");
@@ -4092,7 +4117,8 @@ function inspectBooking(trigger) {
   const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID)) +
+  const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
@@ -8978,6 +9004,7 @@ async function onlineStart(user) {
         if (requested.space || (knownYear && requested.year !== selectedYear))
           await selectFiscalWorkspace(requested.year, requested.space);
         page = destination = requested.page;
+        restoreList(requested.list);
       } catch (error) {
         // The workspace is gone or not this account's: the default one stays.
         // A start that got no answer is tried again and ends up here.
@@ -9323,15 +9350,22 @@ let closingReturn = null;
 let closingReload = "";
 // Each page of a workspace has its own entry in the browser's history and its
 // own address, such as #Journal/<fiscal year>/<workspace>, so Back returns to
-// the previous page and a reload opens the same one.
+// the previous page and a reload opens the same one. A booking list brings its
+// filters, as in ...?kind=bill; its search stays in the history entry, which
+// serves the account that left it there.
 let restoringPlace = false;
-const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "" });
+const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "", list: isBookingList() ? listQuery(listInForce()) : "", user: onlineUser?.user || "" });
+const samePlace = (a, b) => a?.page === b.page && a.year === b.year && a.space === b.space;
+const listOf = (place) => (place.user === onlineUser?.user ? place.list : addressQuery(place.list)) || "";
+function restoreList(list) {
+  ({ search: filter, filters: journalFilters } = queriedList(isBookingList() ? list : ""));
+}
 // The address names a page in German, as the navigation does; the one page
 // with an English key gets its German name there.
 const fragmentNames = { "Wallet list": "Geldtaschenliste" };
 const fragmentPages = Object.fromEntries(Object.entries(fragmentNames).map(([key, name]) => [name, key]));
 const hashOf = (place) =>
-  "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/");
+  "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/") + addressQuery(place.list);
 // The page an entry of the navigation opens: online, Events in the sidebar
 // and the quick navigation opens the list of events.
 const pageTarget = (requested, sidebar) =>
@@ -9374,13 +9408,14 @@ const knownPage = (p) =>
   (!consolePages.some(([key]) => key === p) || canOpenConsole(p, onlineUser?.role));
 function rememberPlace() {
   if (offlineEnabled || !logged || restoringPlace) return;
-  const place = placeOf(),
-    current = history.state;
-  if (current?.page === place.page && current.year === place.year && current.space === place.space) return;
-  history.pushState(place, "", hashOf(place));
+  const place = placeOf(), current = history.state;
+  if (!samePlace(current, place)) return history.pushState(place, "", hashOf(place));
+  // Another filter is no other page: Back leaves the list.
+  if ((current.list || "") !== place.list || current.user !== place.user) history.replaceState(place, "", hashOf(place));
 }
 function requestedPlace() {
-  const parts = location.hash.slice(1).split("/").map((part) => {
+  const [path, ...query] = location.hash.slice(1).split("?");
+  const parts = path.split("/").map((part) => {
     try {
       return decodeURIComponent(part);
     } catch {
@@ -9390,7 +9425,9 @@ function requestedPlace() {
   const [named, year = "", space = ""] = parts;
   const requested = fragmentPages[named] || named;
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
-  return { page: requested, year, space };
+  const place = { page: requested, year, space };
+  // A reload finds the search with this page's entry in the history.
+  return { ...place, list: samePlace(history.state, place) ? listOf(history.state) : addressQuery(query.join("?")) };
 }
 // Three parts of an overview say what the fiscal year's events are: the
 // cashbook chart's event results, which need each event's figures, the money
@@ -10919,9 +10956,11 @@ async function submit(f) {
   if (id === "filter") {
     if (vals.from && vals.until && vals.from > vals.until)
       throw Error("Check the date range.");
+    const cents = (typed) => (typed?.trim() ? String(typedCents(typed)) : ""), min = cents(vals.min), max = cents(vals.max);
+    if (min && max && Number(min) > Number(max)) throw Error("Check the amounts: the first is higher than the second.");
     filter = vals.filter;
     if (isBookingList()) {
-      journalFilters = vals;
+      journalFilters = knownFilters({ ...vals, min, max });
       lastBookingRow = "";
     }
   }
@@ -11831,7 +11870,9 @@ document.addEventListener("click", (e) => {
     if (hit) openSearchHit(hit);
     return;
   }
-  if (b.dataset.clearFilter || b.dataset.preset) return changeFilters(b);
+  if (b.dataset.clearFilter || b.dataset.preset || b.dataset.kept) return changeFilters(b);
+  if (b.dataset.act === "keepFilter") return void action(() => openKeepFilter(b));
+  if (b.dataset.act === "keptFilters") return openKeptFilters(b);
   if (b.dataset.act === "journalSort") {
     journalSort = journalSort === "desc" ? "asc" : "desc";
     redrawJournal(article);
@@ -13038,6 +13079,7 @@ window.addEventListener("popstate", (event) => {
         page: requested.page,
         year: requested.year || selectedYear || "",
         space: requested.space || (requested.year && requested.year !== selectedYear ? "" : s?.event.ID || ""),
+        list: requested.list,
       };
   }
   if (!target?.page) {
@@ -13053,8 +13095,7 @@ window.addEventListener("popstate", (event) => {
       await selectFiscalWorkspace(target.year, target.space);
     page = target.page;
     edit = null;
-    filter = "";
-    journalFilters = {};
+    restoreList(listOf(target));
     show();
     restored = true;
   }).finally(() => {

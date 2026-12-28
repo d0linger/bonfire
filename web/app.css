@@ -1054,6 +1054,24 @@ details > summary + section {
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
+/* The entries behind a figure, or the sum it is made of. */
+.kpi .kpi-link {
+  justify-self: start;
+  max-width: 100%;
+  margin-left: -6px;
+  gap: 4px;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+.kpi-link span {
+  font-size: inherit;
+  font-weight: inherit;
+}
+.kpi-link .ui-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
 .open-events {
   display: flex;
   flex-wrap: wrap;
@@ -1367,6 +1385,21 @@ tbody tr:last-child > * {
   border-color: var(--ink);
   background: var(--ink);
   color: var(--surface);
+}
+/* A row per saved filter: its name, and the tick that deletes it. */
+.kept-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+}
+.kept-filter > label:first-child {
+  flex: 1 1 200px;
+}
+.kept-filter small {
+  flex: 1 1 100%;
+  color: var(--muted);
 }
 /* The paperclip of a booking with a document. */
 .doc-mark {
@@ -2240,6 +2273,9 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .booking-facts dd {
   overflow-wrap: anywhere;
   white-space: pre-line;
+}
+.booking-facts dd > .text-button {
+  margin-left: -6px;
 }
 .booking-amount {
   margin: 0 0 12px;
