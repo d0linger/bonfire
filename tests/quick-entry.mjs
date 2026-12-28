@@ -227,7 +227,13 @@ async function broughtBack(phone) {
 
 // A save whose answer is lost is looked up, and sent again only if it is missing.
 async function lost() {
-  const tag = randomUUID().slice(0, 8), at = await open(false), { page, form, button, dialog } = at;
+  // The page asks every 30 seconds whether the server answers, and clicks wait
+  // for nothing meanwhile. Here it asks only when told to.
+  const at = await open(false, "/", (page) => page.addInitScript(() => {
+    const every = window.setInterval;
+    window.setInterval = (run, time, ...more) => (time === 30000 ? 0 : every(run, time, ...more));
+  }));
+  const tag = randomUUID().slice(0, 8), { page, form, button, dialog } = at;
   const note = "Saved. The connection was gone for a moment; BONFIRE checked that the entry is stored once.";
   const writes = [];
   page.on("request", (r) => r.url().includes("/api/online?") && r.postDataJSON()?.Ops && writes.push(r.postDataJSON()));
@@ -290,6 +296,10 @@ async function lost() {
   await button("Save").click();
   await button("Refresh entries").waitFor();
   assert.ok(await form.evaluate((f) => f.inert));
+  // Escape asks first, and can be answered although the form is locked.
+  await page.keyboard.press("Escape");
+  await button("Keep editing").click();
+  assert.equal(await dialog.locator(".discard-check").count(), 0);
   // Asked by hand meanwhile, it is still waited for.
   await button("Refresh entries").click();
   await dialog.getByRole("alert").getByText("The server cannot be reached.", { exact: false }).waitFor();

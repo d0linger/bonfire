@@ -540,8 +540,10 @@ entryDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   if (busy) return;
   if (recordChanged() && !entryDialog.querySelector(".discard-check")) {
-    entryDialog.querySelector("#record .actions")?.insertAdjacentHTML(
-      "beforebegin",
+    // A form locked until its save is confirmed answers nothing: it asks below.
+    const form = entryDialog.querySelector("#record");
+    (form.inert ? form : form.querySelector(".actions"))?.insertAdjacentHTML(
+      form.inert ? "afterend" : "beforebegin",
       '<div class="discard-check" role="alert"><p>Discard the entry you typed?</p><div class="actions">' +
         button("keepRecord", "Keep editing") + button("cancel", "Discard entry", true) + "</div></div>",
     );
