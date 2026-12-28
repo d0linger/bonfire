@@ -407,9 +407,10 @@ async function reloaded() {
   await dialog.getByText("Select the attachment again.", { exact: false }).waitFor();
   // Nor in another type.
   await dialog.locator("[name=type]").selectOption("sponsorship");
-  await dialog.locator("[name=type]").selectOption("expense");
+  await dialog.locator("[name=type]").selectOption("income");
   await button("Save").click();
   await dialog.getByRole("alert").getByText("The receipt of this booking is missing.", { exact: false }).waitFor();
+  assert.ok(await form.locator(".receipt-field").isVisible(), "the field is folded away");
   await button("Save").click();
   await at.saved();
   const [without] = await named("Without " + tag);

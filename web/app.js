@@ -4861,6 +4861,15 @@ async function askNews() {
     // Asked again with the next sign-in or reload.
   }
 }
+async function readNews() {
+  const turn = endedSignIns;
+  await api("news", { Seen: newsEdition });
+  // Whoever signed in meanwhile has news of their own.
+  if (turn !== endedSignIns) return;
+  newsSeen = newsEdition;
+  article.querySelector("#news")?.replaceChildren();
+  article.focus();
+}
 // The shortcuts of the installed app, on a long press of its icon, open an
 // entry: ?record=expense or ?record=income (manifest.webmanifest).
 const shortcutEntries = { expense: "expense+receipt", income: "income" };
@@ -9993,6 +10002,8 @@ const fieldInputs = { Amount: "amount" };
 function usableInput(form, name) {
   let input = form.elements.namedItem(name);
   if (input instanceof RadioNodeList) input = [...input].find((i) => i.checked) || input[0];
+  // One in a part folded away is brought into view.
+  if (input instanceof HTMLElement && !input.disabled) input.closest("details:not([open])")?.setAttribute("open", "");
   return input instanceof HTMLElement && input.type !== "hidden" && !input.disabled && input.offsetParent !== null
     ? input
     : null;
@@ -12831,10 +12842,7 @@ document.addEventListener("click", (e) => {
         await resumeRecord();
         return;
       case "newsSeen":
-        await api("news", { Seen: newsEdition });
-        newsSeen = newsEdition;
-        article.querySelector("#news")?.replaceChildren();
-        article.focus();
+        await readNews();
         return;
       case "bringBack":
         await bringBack();
