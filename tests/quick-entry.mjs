@@ -193,6 +193,13 @@ async function broughtBack(phone) {
   assert.ok(all.some((r) => r.Kind === "attachment" && r.Data.Reference === booking.ID));
   assert.equal(all.find((r) => r.ID === booking.Data.Contact).Data.Label, "Returned " + tag);
   // Another type keeps the photo and the new contact, and shows both.
+  await at.start("expense", "Without a field " + tag, "2,10");
+  await form.locator("[name=file]").setInputFiles(pages[0]);
+  await dialog.locator("[name=type]").selectOption("sponsorship");
+  await button("Save").click();
+  await dialog.getByRole("alert").getByText("This type of transaction takes no receipt.", { exact: false }).waitFor();
+  await page.keyboard.press("Escape");
+  await button("Discard entry").click();
   await at.start("expense", "Turned " + tag, "2,00");
   await form.locator("[name=file]").setInputFiles(pages[0]);
   await form.locator("details.record-extra > summary").click();

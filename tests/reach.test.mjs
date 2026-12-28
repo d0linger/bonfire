@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { answerOf, asking, listening, mayChange, noAnswer, reach, refusal, silence } from "../web/reach.js";
+import { answerOf, asking, listening, mayChange, noAnswer, patience, reach, refusal, silence } from "../web/reach.js";
 
 const url = "https://bonfire.example/api/years";
 const reading = "The server cannot be reached. Check the connection and try again.";
@@ -112,6 +112,13 @@ test("a request given up after a silence counts as one without an answer, in the
       await given;
     }
   });
+});
+
+test("a large file has the time a poor connection takes to send it", () => {
+  assert.equal(patience(65000), 65000);
+  assert.ok(patience(20000, 2000) < 20500, "an entry alone is not waited for longer");
+  // The largest receipt, as base64, at 80 kbit a second.
+  assert.ok(patience(65000, 5600000) >= 560000);
 });
 
 test("an answer comes through as it is", async () => {

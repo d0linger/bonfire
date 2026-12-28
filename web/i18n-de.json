@@ -826,6 +826,7 @@
   "Draft prices": "Preisentwurf",
   "Draft print preview": "Druckvorschau des Entwurfs",
   "Draft restored. Review it before saving.": "Entwurf wiederhergestellt. Vor dem Speichern prüfen.",
+  "This type of transaction takes no receipt. Save once more to enter it without the one chosen; it can be added as a supporting document afterwards.": "Dieser Vorgang nimmt keinen Beleg auf. Nochmals speichern, um ohne den gewählten zu buchen; er lässt sich danach als Beleg hinzufügen.",
   "The receipt of this booking is missing. Choose it again, or save once more to enter the booking without it.": "Der Beleg dieser Buchung fehlt. Erneut wählen, oder nochmals speichern, um ohne ihn zu buchen.",
   "The other pages of this document are missing. Add them again, or save once more to keep this page alone.": "Die weiteren Seiten dieses Belegs fehlen. Erneut hinzufügen, oder nochmals speichern, um nur diese Seite zu behalten.",
   "Draft restored. Review it before saving. Only the shared photo is still here: add the other pages again.": "Entwurf wiederhergestellt. Vor dem Speichern prüfen. Nur das geteilte Foto ist noch da: Die weiteren Seiten erneut hinzufügen.",

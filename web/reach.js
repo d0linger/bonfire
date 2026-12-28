@@ -62,6 +62,10 @@ export async function listening(sending, stop, wait, reason = undefined) {
   }), response);
 }
 
+// How long a silence may last while so many characters go out: nothing is heard
+// until the last has arrived, over a poor connection at ten a millisecond.
+export const patience = (wait, sent = 0) => wait + sent / 10;
+
 // What a request fails with that was given up on after a long silence: to the
 // page it is one that got no answer.
 export const silence = (saving) => new TypeError(unanswered(saving), { cause: new DOMException("No answer in time.", "TimeoutError") });

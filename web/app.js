@@ -117,7 +117,7 @@ import {
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
-import { answerOf, listening, mayChange, noAnswer, reach, refusal, silence } from "./reach.js";
+import { answerOf, listening, mayChange, noAnswer, patience, reach, refusal, silence } from "./reach.js";
 import {
   receiptForm,
   cashPayments,
@@ -610,16 +610,17 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
     headers["X-Bonfire-Donor"] = "true";
   const saving = mayChange(body), turn = endedSignIns;
   const own = signal ? null : new AbortController();
+  const sent = body ? JSON.stringify(body) : undefined;
   const sending = reach("/api/" + path, {
     method: body ? "POST" : "GET",
     headers,
     cache: "no-store",
-    body: body ? JSON.stringify(body) : undefined,
+    body: sent,
     signal: signal || own.signal,
   }, saving);
   // A server that takes a request of the start and falls silent is not there.
   // Any other request ends as one without an answer instead of holding the page.
-  const response = await (startStop ? listening(sending, startStop, signInWait) : own ? listening(sending, own, wait, () => silence(saving)) : sending);
+  const response = await (startStop ? listening(sending, startStop, signInWait) : own ? listening(sending, own, patience(wait, sent?.length), () => silence(saving)) : sending);
   // Every answer names the release the server runs. It is taken as each answer
   // arrives, so the last answer is the current one and none applies late.
   const release = response.headers.get("X-Bonfire-Release");
@@ -11172,6 +11173,11 @@ async function submit(f) {
     if (kind !== "attachment" && f.elements.file && !picked.length && f.dataset.filesGone && !f.dataset.receiptAsked) {
       f.dataset.receiptAsked = "true";
       throw Object.assign(Error("The receipt of this booking is missing. Choose it again, or save once more to enter the booking without it."), { field: "file" });
+    }
+    // And once more where the type chosen since takes none.
+    if (kind !== "attachment" && !f.elements.file && f.heldFiles?.length && !f.dataset.receiptAsked) {
+      f.dataset.receiptAsked = "true";
+      throw Error("This type of transaction takes no receipt. Save once more to enter it without the one chosen; it can be added as a supporting document afterwards.");
     }
     if (kind !== "attachment" && picked.length) {
       const file = await documentOf(f, picked, !!vals.fullPhoto);
