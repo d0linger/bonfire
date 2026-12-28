@@ -75,7 +75,7 @@ try {
   await tab(page, "Record").click();
   const record = page.getByRole("dialog", { name: "Record" });
   await record.waitFor();
-  await record.getByRole("button", { name: /Record transaction/ }).click();
+  await record.getByRole("button", { name: /Another transaction/ }).click();
   await record.locator('#record [name="amount"]').fill("12,34");
   await page.goBack();
   await record.locator(".discard-check").waitFor();

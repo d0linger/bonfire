@@ -470,7 +470,7 @@ function storedDraft() {
 // attempt whose save is unconfirmed goes along, so resuming checks the server
 // before anything is saved again.
 function recordDraft(form, withAttempt) {
-  const files = [...(form.querySelector('input[type="file"]')?.files || [])];
+  const files = [...(form.elements.file?.files || [])];
   return {
     user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
     page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
@@ -1058,7 +1058,8 @@ async function lookUp(path, body) {
     } catch (error) {
       if (error.signedOut) throw error;
       if (noAnswer(error) || error.code === "interrupted") continue;
-      if (resent && refusedEntry(error)) throw error;
+      if (!refusedEntry(error)) break;
+      if (resent) throw error;
       return false;
     }
   }
@@ -4838,9 +4839,10 @@ async function askNews() {
   newsSeen = null;
   try {
     let { seen } = await api("news");
+    const same = () => user === onlineUser && turn === endedSignIns;
     // Nothing is new to an account created since the last news.
-    if (seen === null) ({ seen } = await api("news", { Seen: newsEdition }));
-    if (user !== onlineUser || turn !== endedSignIns || !Number.isInteger(seen)) return;
+    if (seen === null && same()) ({ seen } = await api("news", { Seen: newsEdition }));
+    if (!same() || !Number.isInteger(seen)) return;
     newsSeen = seen;
     const place = article.querySelector("#news");
     if (place) place.innerHTML = newsHere();
@@ -5357,9 +5359,12 @@ async function resumeRecord(files = []) {
 
 function lockRecordForm(form, locked) {
   form.inert = locked;
+  // A save that only lacks its file goes out as it was: nothing else changes.
+  const fileOnly = !locked && !!recordAttempt?.Trimmed;
+  for (const input of form.querySelectorAll("input:not([type=file]):not([name=fullPhoto]), select, textarea")) input.inert = fileOnly;
   for (const save of form.querySelectorAll("button:not([type=button])")) save.disabled = locked;
   const type = entryDialog.querySelector("[name=type]");
-  if (type) type.disabled = locked || !!edit;
+  if (type) type.disabled = locked || fileOnly || !!edit;
   const openingMethod = entryDialog.querySelector(".opening-method");
   if (openingMethod) openingMethod.disabled = locked;
 }
@@ -5393,8 +5398,8 @@ async function checkRecordSave(retry = false, resend = false) {
   try {
     await settleRecord(retry, resend);
   } catch (error) {
-    // Still nobody there: the next answer is waited for as before.
-    if (noAnswer(error) && recordAttempt) awaitsServer = since;
+    // Still open whether it is saved: the next answer is waited for as before.
+    if (recordAttempt && !error.signedOut && !refusedEntry(error)) awaitsServer = since;
     throw error;
   }
 }
@@ -11137,7 +11142,12 @@ async function submit(f) {
     if (!edit && d.Fields?.renews) await stillToRenew([{ ID: d.Fields.renews, Label: d.Label }]);
     // Its receipt belongs to the booking just entered, whose identity is chosen here.
     const further = [...settled];
-    if (kind !== "attachment" && (picked.length || f.dataset.filesGone === "pages")) {
+    // Asked once: the draft came back without its receipt.
+    if (kind !== "attachment" && !picked.length && f.dataset.filesGone && !f.dataset.receiptAsked) {
+      f.dataset.receiptAsked = "true";
+      throw Object.assign(Error("The receipt of this booking is missing. Choose it again, or save once more to enter the booking without it."), { field: "file" });
+    }
+    if (kind !== "attachment" && picked.length) {
       const file = await documentOf(f, picked, !!vals.fullPhoto);
       target ??= crypto.randomUUID();
       further.push(["attachment", { Label: corrected.Label, Date: corrected.Date, Reference: target, ...file }]);
@@ -11648,11 +11658,11 @@ document.addEventListener("change", (e) => {
     suggestDefaults(current, restored);
     // Denominations taken over keep counting the amount.
     if (current.elements.withPieces) updateBookingPieces(current);
-    // A donation that takes over a contact names it as its donor; otherwise
+    // A donation that takes over a contact, a new one too, names it as its donor; otherwise
     // the donor choice made before stays.
     if (current.elements.donorMode) {
       const before = values.get("donorMode");
-      current.elements.donorMode.value = current.elements.Contact?.value ? "contact" : typeof before === "string" ? before : "person";
+      current.elements.donorMode.value = current.elements.Contact?.value || current.elements.newContact?.checked ? "contact" : typeof before === "string" ? before : "person";
       updateChoices(current);
     }
     // The invoice still chosen keeps its supplier and what it filled in.

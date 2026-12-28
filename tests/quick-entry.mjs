@@ -191,6 +191,9 @@ async function broughtBack(phone) {
   await form.locator("details.record-extra > summary").click();
   await form.getByRole("button", { name: "Add a new contact" }).click();
   await form.locator("[name=newContactName]").fill("Turned contact " + tag);
+  await dialog.locator("[name=type]").selectOption("donation");
+  assert.equal(await form.locator("[name=donorMode]:checked").inputValue(), "contact");
+  assert.ok(await form.locator("[name=newContactName]").isVisible());
   await dialog.locator("[name=type]").selectOption("income");
   assert.ok(await form.locator(".photo-pages li").isVisible());
   assert.ok(await form.locator("[name=newContactName]").isVisible());
@@ -286,6 +289,19 @@ async function lost() {
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await at.saved();
   assert.equal((await named("Long gap " + tag)).length, 1);
+  await page.unroute("**/api/online?*");
+  // So it does after an answer of the server that settles nothing.
+  await at.start("expense", "Fault " + tag, "3,45");
+  let fault = true;
+  await page.route("**/api/online?*", (r) => (!fault ? r.continue() : r.request().postDataJSON()?.Ops ? r.abort("failed") : r.fulfill({ status: 500, body: "The database operation failed." })));
+  await button("Save").click();
+  await button("Refresh entries").waitFor();
+  await button("Refresh entries").click();
+  await dialog.getByRole("alert").getByText("The database operation failed.", { exact: false }).waitFor();
+  fault = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await at.saved();
+  assert.equal((await named("Fault " + tag)).length, 1);
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }
@@ -329,6 +345,8 @@ async function reloaded() {
   await button("Resume entry").click();
   await dialog.getByRole("alert").getByText("Choose its file again and save", { exact: false }).waitFor();
   assert.ok(await form.locator(".receipt-field").isVisible());
+  assert.ok(await form.locator("[name=amount]").evaluate((i) => i.inert), "only the file is missing");
+  assert.ok(await dialog.locator("[name=type]").isDisabled());
   // Another file would be another save.
   await form.locator("[name=file]").setInputFiles(pages[0]);
   await button("Save").click();
@@ -339,6 +357,18 @@ async function reloaded() {
   const [booking, ...more] = await named("Reloaded " + tag);
   assert.equal(more.length, 0);
   assert.equal((await entries()).filter((r) => r.Kind === "attachment" && r.Data.Reference === booking.ID).length, 1);
+  // A draft that lost its receipt is not saved without it unasked.
+  await at.start("expense", "Without " + tag, "3,70");
+  await form.locator("[name=file]").setInputFiles(pages[0]);
+  await page.reload();
+  await button("Resume entry").click();
+  await dialog.getByText("Select the attachment again.", { exact: false }).waitFor();
+  await button("Save").click();
+  await dialog.getByRole("alert").getByText("The receipt of this booking is missing.", { exact: false }).waitFor();
+  await button("Save").click();
+  await at.saved();
+  const [without] = await named("Without " + tag);
+  assert.ok(!(await entries()).some((r) => r.Kind === "attachment" && r.Data.Reference === without.ID));
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }
