@@ -3245,5 +3245,9 @@
   "When a receipt is filed under a booking, those without a document come first, with their date and amount, and can be searched.": "Beim Zuordnen eines Belegs stehen Buchungen ohne Beleg zuerst, mit Datum und Betrag, und lassen sich durchsuchen.",
   "An expense that pays an invoice shows a code to scan. BONFIRE says when the IBAN is not the one of the last payment.": "Eine Ausgabe, die eine Rechnung bezahlt, zeigt einen Code zum Scannen. BONFIRE weist darauf hin, wenn die IBAN nicht die der letzten Zahlung ist.",
   "Sent or not sent yet": "Versandt oder noch nicht versandt",
-  "The documents page says how and when each issued document went out. Those issued earlier can be recorded several at once.": "Die Seite „Dokumente“ nennt bei jedem ausgestellten Dokument, wie und wann es hinausging. Früher ausgestellte lassen sich auf einmal vermerken."
+  "The documents page says how and when each issued document went out. Those issued earlier can be recorded several at once.": "Die Seite „Dokumente“ nennt bei jedem ausgestellten Dokument, wie und wann es hinausging. Früher ausgestellte lassen sich auf einmal vermerken.",
+  "Saved on this device, in its downloads.": "Auf diesem Gerät gespeichert, bei den Downloads.",
+  "Photo of the receipt": "Foto des Belegs",
+  "Receipts in the installed app": "Belege in der installierten App",
+  "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.": "„Beleg öffnen“ funktioniert jetzt auch in der App am Handy. Ein Foto erscheint in BONFIRE, ein PDF wird auf dem Gerät gespeichert."
 }

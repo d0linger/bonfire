@@ -8,6 +8,11 @@ import { esc, icon } from "./workplace.js";
 export const news = [
   {
     edition: 2,
+    title: "Receipts in the installed app",
+    text: "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.",
+  },
+  {
+    edition: 2,
     title: "Overview and cashbook",
     text: "The overview's figures lead to the entries they count, and below them stands what open events have not handed over yet. The cashbook lists the opening balance with its number.",
   },

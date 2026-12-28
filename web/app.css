@@ -2820,6 +2820,18 @@ dialog.entry-modal.confirm-step {
 .confirm-step .actions {
   margin-top: 16px;
 }
+/* The photo of a receipt above its booking's details: as large as it fits. */
+dialog.entry-modal.receipt-photo {
+  width: fit-content;
+}
+.receipt-photo h2 {
+  overflow-wrap: anywhere;
+}
+.receipt-photo img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
 dialog.entry-modal::backdrop {
   background: var(--scrim);
 }

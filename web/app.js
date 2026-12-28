@@ -4225,6 +4225,52 @@ function refersTo(r, id) {
   const allocations = d.Allocations;
   return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
 }
+// A file the server keeps, fetched by this page in its account's name.
+async function storedFile(url) {
+  const own = new AbortController();
+  const response = await listening(reach(url, { cache: "no-store", headers: ofThisPage(), signal: own.signal }), own, answerWait, () => silence(false));
+  if (response.ok) return response.blob();
+  // A sign-in that has ended signs out here, as with any other request.
+  if (response.status === 401) await watchSession();
+  throw Error((await refusal(response)).slice(0, 240));
+}
+// On a phone a link to a file leaves the installed app: its window counts as
+// another site's, and the sign-in goes only with requests that come from a
+// page of BONFIRE. There the page fetches a receipt itself: a photo to open
+// shows above the details, any other file goes to the device.
+entryDialog.addEventListener("click", (e) => {
+  const link = e.target.closest("a[data-receipt]");
+  if (!link || !matchMedia("(display-mode: standalone) and (any-pointer: coarse)").matches) return;
+  e.preventDefault();
+  action(async () => {
+    const said = link.closest("li").querySelector("[role=status]");
+    entryDialog.querySelector(".entry-error").textContent = "";
+    said.textContent = "Loading…";
+    const file = await storedFile(link.href).finally(() => (said.textContent = ""));
+    // The details were closed meanwhile.
+    if (!link.getClientRects().length) return;
+    const name = evidenceName(rows().find((r) => r.ID === link.dataset.receipt)?.Data.Filename, file.type);
+    if (file.type.startsWith("image/") && !link.hasAttribute("download")) return showPhoto(file, name);
+    download(file, name);
+    said.textContent = "Saved on this device, in its downloads.";
+  });
+});
+// Closed by its button, by Escape or by Back, and with the details below it.
+function showPhoto(blob, name) {
+  const d = document.createElement("dialog"), url = URL.createObjectURL(blob), withdraw = () => d.close();
+  d.className = "entry-modal receipt-photo";
+  d.setAttribute("aria-labelledby", "receipt-photo-title");
+  d.innerHTML = '<div class="panel-head"><h2 id="receipt-photo-title" translate="no">' + esc(name) + '</h2><button type="button" class="entry-close" aria-label="Close" title="Close">×</button></div><img alt="Photo of the receipt" src="' + url + '">';
+  d.querySelector("button").addEventListener("click", withdraw);
+  entryDialog.addEventListener("close", withdraw, { once: true });
+  d.addEventListener("close", () => {
+    entryDialog.removeEventListener("close", withdraw);
+    d.remove();
+    URL.revokeObjectURL(url);
+  }, { once: true });
+  document.body.append(d);
+  d.showModal();
+}
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
@@ -12693,10 +12739,7 @@ document.addEventListener("click", (e) => {
         const mime = evidenceMime(v.File);
         download(from64(v.File, mime), evidenceName(v.Filename, mime));
       } else {
-        const query = new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision });
-        const response = await reach("/api/attachment?" + query, {cache: "no-store", headers: ofThisPage()});
-        if (!response.ok) throw Error((await refusal(response)).slice(0, 240));
-        const file = await response.blob();
+        const file = await storedFile("/api/attachment?" + new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision }));
         download(file, evidenceName(v.Filename, file.type));
       }
       return;
