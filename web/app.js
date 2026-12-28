@@ -11204,8 +11204,9 @@ async function submit(f) {
     }
     const d = { ...vals };
     delete d.fullPhoto;
-    if (d.field_iban) d.field_iban = checkedIBAN("field_iban", d.field_iban);
+    // A new contact's account comes first: the payment only repeats it.
     const contacts = newContact(f, d);
+    if (d.field_iban) d.field_iban = checkedIBAN("field_iban", d.field_iban);
     if (kind === "donation" && "donorMode" in vals) donorMode(d);
     if (quickLabelKinds.has(kind) && !offlineEnabled && !String(d.Label ?? "").trim()) d.Label = defaultLabel(kind, d);
     if (kind === "contact" && "contactType" in d) contactName(d);

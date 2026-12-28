@@ -224,6 +224,21 @@ try {
     await save();
     const maker = (await entries(ledger)).find((r) => r.Kind === "contact" && r.Data.Label === "Ladder makers " + tag);
     assert.equal(maker.Data.Fields.iban, moved);
+    // Entered with a payment, the new payee's account is the one paid to; a
+    // wrong number is told where it was typed.
+    await pay(ledger, nobody);
+    await form.locator("details.record-extra > summary").click();
+    await form.getByRole("button", { name: "Add a new contact" }).click();
+    await form.locator("[name=newContactName]").fill("Rope maker " + tag);
+    await type("newContactIban", "AT99 0000");
+    await form.locator("button:not([type=button]):not([data-next])").click();
+    await dialog.locator(".entry-error").getByText("This IBAN is not valid. Check its characters.").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("name")), "newContactIban");
+    await type("newContactIban", pumps);
+    await shows("Rope maker", pumps, 2000, "S-1");
+    await save();
+    stored = await paid(ledger, nobody);
+    assert.deepEqual([stored.Method, stored.Fields.iban], ["Überweisung", pumps]);
     // The contact shows it in groups of four and keeps it plain.
     await open(ledger, "Kontakte");
     await page.locator('[data-edit="' + maker.ID + '"]').first().click();
