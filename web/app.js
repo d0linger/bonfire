@@ -1025,6 +1025,8 @@ function onlineSnapshot(out, previous = {}) {
     ops: [],
     prints: [],
     seq: out.last,
+    // The sign-in it was read in. What is prepared from it carries this along.
+    signIn: endedSignIns,
     pinnedTemplates: out.entries.filter((r) => r.Kind === "template"),
   };
 }
@@ -1231,6 +1233,8 @@ async function commit(next) {
     return;
   }
   if (next.ops.length || next.prints?.length) {
+    // The sign-in may have ended while the entry was being prepared.
+    if (next.signIn !== turn) throw signInEnded();
     const body = {
       Ops: next.ops,
       Prints: next.prints || [],

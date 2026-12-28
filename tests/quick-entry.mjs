@@ -373,7 +373,9 @@ async function lost() {
 
 // A sign-in that ends while the entry is on its way: whoever signs in next
 // does not send it, and nothing asks for it meanwhile.
-async function signedOut() {
+// preparing: the sign-in ends before the entry has gone out, while its receipt
+// is still being prepared. Then nothing is sent at all.
+async function signedOut(preparing) {
   const tag = randomUUID().slice(0, 8);
   let over = false;
   const at = await open(false, "/", (page) => page.route("**/api/session", (r) =>
@@ -381,15 +383,30 @@ async function signedOut() {
   const { page, button } = at;
   await at.book();
   await at.start("expense", "Signed out " + tag, "3,55");
-  const taken = page.waitForRequest("**/api/online?*"), gone = Promise.withResolvers();
-  await page.route("**/api/online?*", async (r) => { await gone.promise; await r.abort("failed"); }, { times: 1 });
-  await button("Save").click();
-  await taken;
+  const gone = Promise.withResolvers();
+  if (preparing) {
+    await at.form.locator("[name=file]").setInputFiles(file("late.pdf", Buffer.from("%PDF-1.4\n"), "application/pdf"));
+    await page.evaluate(() => {
+      const digest = crypto.subtle.digest.bind(crypto.subtle);
+      crypto.subtle.digest = async (kind, data) => {
+        if (data.byteLength < 200 && new TextDecoder().decode(data).endsWith("|1")) await new Promise((goOn) => { window.goOn = goOn; });
+        return digest(kind, data);
+      };
+    });
+    await button("Save").click();
+    await page.waitForFunction(() => window.goOn);
+  } else {
+    const taken = page.waitForRequest("**/api/online?*");
+    await page.route("**/api/online?*", async (r) => { await gone.promise; await r.abort("failed"); }, { times: 1 });
+    await button("Save").click();
+    await taken;
+  }
   over = true;
   await page.locator("#login [name=user]").waitFor();
   const asked = [];
   page.on("request", (r) => r.url().includes("/api/online?") && asked.push(r.postData()));
-  gone.resolve();
+  if (preparing) await page.evaluate(() => window.goOn());
+  else gone.resolve();
   await page.waitForTimeout(2500);
   assert.deepEqual(asked, []);
   assert.equal((await named("Signed out " + tag)).length, 0);
@@ -660,7 +677,7 @@ async function oneTap() {
 }
 
 try {
-  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), signedOut(), otherTab(), silent(), reloaded(), contacts(), oneTap()]);
+  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), signedOut(false), signedOut(true), otherTab(), silent(), reloaded(), contacts(), oneTap()]);
   for (const { reason } of results) if (reason) console.error(reason);
   assert.ok(results.every((r) => r.status === "fulfilled"), "a part of the quick entry failed");
   console.log("PASS quick entry");
