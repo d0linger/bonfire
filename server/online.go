@@ -20,7 +20,15 @@ func lockOnline(ctx context.Context, tx pgx.Tx, r *http.Request) (device, error)
 	return lockOnlineEvent(ctx, tx, r, eventID)
 }
 
+// lockOnlineEvent holds the workspace for a write or for a check that waits for
+// one. The installation lock always comes first, whoever calls: giving an
+// account access holds that lock and the account while it waits for the
+// workspace, and this one waits for the account. A caller that already has the
+// lock, shared or exclusive, gets it again at once.
 func lockOnlineEvent(ctx context.Context, tx pgx.Tx, r *http.Request, eventID string) (device, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
+		return device{}, err
+	}
 	return onlineWorkspace(ctx, tx, r, eventID, false)
 }
 

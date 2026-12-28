@@ -44,10 +44,10 @@ export async function reach(url, options = {}, saving = false) {
 // Gives a request up through its controller once the server has said nothing for
 // so long, before its answer or in the middle of it: a connection can stay open
 // although nobody is there. An answer whose parts keep arriving takes the time
-// it needs.
-export async function listening(sending, stop, wait) {
+// it needs. reason() makes the error such a request fails with.
+export async function listening(sending, stop, wait, reason = undefined) {
   const heard = (awaited) => {
-    const silent = setTimeout(() => stop.abort(), wait);
+    const silent = setTimeout(() => stop.abort(reason?.()), wait);
     return awaited.finally(() => clearTimeout(silent));
   };
   const response = await heard(sending);
@@ -62,14 +62,25 @@ export async function listening(sending, stop, wait) {
   }), response);
 }
 
+// How long a silence may last while so many characters go out: nothing is heard
+// until the last has arrived, over a poor connection at ten a millisecond.
+export const patience = (wait, sent = 0) => wait + sent / 10;
+
+// What a request fails with that was given up on after a long silence: to the
+// page it is one that got no answer.
+export const silence = (saving) => new TypeError(unanswered(saving), { cause: new DOMException("No answer in time.", "TimeoutError") });
+
 // Whether an error says that BONFIRE itself did not answer, or not to the
 // end: the errors made here keep what caused them, and a proxy has its own.
 export const noAnswer = (error) => !!error.cause || [502, 503, 504].includes(error.status);
 
-// The words of a refusal. A web page is not an answer of BONFIRE: a proxy
-// shows one while the server restarts. Nor is one without words, or cut off.
+// A web page is not an answer of BONFIRE: a proxy shows one while the server
+// restarts.
+export const isPage = (response) => (response.headers.get("Content-Type") || "").toLowerCase().startsWith("text/html");
+
+// The words of a refusal. A web page has none, nor has one cut off.
 export async function refusal(response, saving = false) {
-  if ((response.headers.get("Content-Type") || "").toLowerCase().startsWith("text/html")) return unanswered(saving);
+  if (isPage(response)) return unanswered(saving);
   return (await response.text().catch(() => "")) || unanswered(saving);
 }
 

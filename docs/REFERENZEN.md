@@ -4,7 +4,7 @@ Geprüft wurden die lokal bereitgestellten Git-Bäume von Parkrr und Treckrr auf
 
 | Baustein | Nachweis | Entscheidung für BONFIRE |
 | --- | --- | --- |
-| PostgreSQL-Treiber | Parkrr, `go.mod`, pgx v5.13.0 | Version übernehmen. Eigene Ereignis- und Abgleichtransaktionen implementieren. |
+| PostgreSQL-Treiber | Parkrr, `go.mod`, pgx v5.14.1 | Version übernehmen. Eigene Ereignis- und Abgleichtransaktionen implementieren. |
 | Passwort und Wiederherstellung | Parkrr, `internal/auth/backupcodes.go`; in `go.mod` sind OTP und WebAuthn aufgeführt | Eigene Rollen-, Sitzungs- und Recoverylogik. Die Offlinefreigabe ist an Benutzer, Veranstaltung und Gerät gebunden. |
 | Sicherung | Treckrr, `internal/backup/durability.go`, `ops_integration_test.go`; Parkrr, `internal/backup/audit_test.go` | Eigene PostgreSQL-Sicherung mit Wiederherstellungstest und zusätzlicher lokaler Gerätesicherung. |
 | Deployment und Tests | Treckrr, `Dockerfile`, `compose.e2e.yml`, `e2e/` | Compose-Testinstallation und getrennte Browserprofile. |

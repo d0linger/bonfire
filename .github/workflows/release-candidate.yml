@@ -133,8 +133,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
-          curl --fail --silent --show-error --location -o "$RUNNER_TEMP/trivy.tgz" https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
-          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  $RUNNER_TEMP/trivy.tgz" | sha256sum --check
+          curl --fail --silent --show-error --location -o "$RUNNER_TEMP/trivy.tgz" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tgz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP" trivy
           "$RUNNER_TEMP/trivy" image --image-src remote --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$REPOSITORY@$DIGEST"
           "$RUNNER_TEMP/trivy" image --image-src remote --format cyclonedx --output sbom.json "$REPOSITORY@$DIGEST"

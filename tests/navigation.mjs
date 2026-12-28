@@ -38,3 +38,15 @@ export async function chooseFiscalYear(page, id) {
     id,
   );
 }
+
+// Holds back the page's own question whether an entry arrived, so what it says
+// meanwhile can be looked at for as long as it takes. Returns the release.
+export async function holdCheck(page) {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route("**/api/online?*", async (route) => {
+    if (route.request().method() === "POST" && route.request().postDataJSON()?.CheckOperation) await held;
+    await route.fallback();
+  });
+  return release;
+}
