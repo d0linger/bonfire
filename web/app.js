@@ -11661,8 +11661,9 @@ document.addEventListener("change", (e) => {
     // it held, and it opens again once this entry is closed.
     // Any other file chosen goes along to a type that takes one.
     const chosen = entryDialog.dataset.sharedReceipt ? [] : entryFiles(previous);
-    // So does a new contact, through a type without contacts too.
-    const contact = newContactIn(recordValues(previous));
+    // So does a new contact, through a type without contacts too, until an
+    // existing one is chosen.
+    const contact = previous.elements.Contact?.value ? [] : newContactIn(recordValues(previous));
     if (!current.elements.newContact) current.heldContact = contact;
     for (const [name, value] of contact) values.set(name, value === true ? "on" : value);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;

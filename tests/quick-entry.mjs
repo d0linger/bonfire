@@ -469,6 +469,23 @@ async function contacts() {
     const contact = (await entries()).find((r) => r.ID === booking.Data.Contact);
     assert.equal(contact?.Data.Label, "New " + kind + " " + tag);
   }
+  // An existing contact chosen in the type between replaces the new one.
+  await at.start("expense", "Replaced " + tag, "2,00");
+  await form.locator("details.record-extra > summary").click();
+  await form.getByRole("button", { name: "Add a new contact" }).click();
+  await form.locator("[name=newContactName]").fill("Not wanted " + tag);
+  await dialog.locator("[name=type]").selectOption("payment");
+  assert.equal(await form.locator("[name=newContactName]").count(), 0);
+  const chosen = await form.locator("[name=Contact]").evaluate((select) => {
+    select.value = [...select.options].find((o) => o.value).value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return select.value;
+  });
+  await dialog.locator("[name=type]").selectOption("expense");
+  assert.equal(await form.locator("[name=Contact]").inputValue(), chosen);
+  assert.equal(await form.locator("[name=newContact]").isChecked(), false);
+  await page.keyboard.press("Escape");
+  await button("Discard entry").click();
   await page.evaluate(() => document.querySelector('nav [data-page="Kontakte"]').click());
   await at.settled();
   await page.locator('article [data-act="focusEntry"]').first().click();
