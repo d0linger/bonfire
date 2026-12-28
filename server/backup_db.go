@@ -976,7 +976,7 @@ var backupAppRoles = []string{"bonfire_runtime", "bonfire_disclosure"}
 var backupTLSStrength = map[string]int{"disable": 0, "allow": 1, "prefer": 2, "require": 3, "verify-ca": 4, "verify-full": 5}
 
 // pgxTLSMode reads the effective sslmode back from a parsed pgx configuration
-// (pgconn/config.go configTLS in v5.13). sslsni sets ServerName in every mode,
+// (pgconn/config.go configTLS in v5.14). sslsni sets ServerName in every mode,
 // so only InsecureSkipVerify and VerifyPeerCertificate mark verification.
 func pgxTLSMode(cfg *pgx.ConnConfig) string {
 	plainFallback, tlsFallback := false, false
@@ -1003,7 +1003,7 @@ func pgxTLSMode(cfg *pgx.ConnConfig) string {
 	}
 }
 
-// clientCertDir finds the default certificate directory the way pgconn v5.13
+// clientCertDir finds the default certificate directory the way pgconn v5.14
 // and libpq do: %APPDATA%\postgresql on Windows, otherwise ~/.postgresql
 // with the home directory from os.UserHomeDir, not the account database.
 // samePgxRoots confirms the result against pgx at run time.
