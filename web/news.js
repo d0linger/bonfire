@@ -1,10 +1,36 @@
 // What changed in BONFIRE, for the people who work with it: the overview lists
 // it until an account confirms it (server/news.go). Whoever changes something
-// people will notice adds it here under the next edition, in plain words.
+// people will notice adds it here under the next edition, in plain words, the
+// newest first.
 import { esc, icon } from "./workplace.js";
 
 // place: where the button leads, as the data of the action behind it.
 export const news = [
+  {
+    edition: 2,
+    title: "Overview and cashbook",
+    text: "The overview's figures lead to the entries they count, and below them stands what open events have not handed over yet. The cashbook lists the opening balance with its number.",
+  },
+  {
+    edition: 2,
+    title: "Filter by business partner and amount",
+    text: "The filter shows what was paid to one supplier or received from one sponsor. It stays after a reload and can be saved under a name.",
+  },
+  {
+    edition: 2,
+    title: "Find the booking of a receipt",
+    text: "When a receipt is filed under a booking, those without a document come first, with their date and amount, and can be searched.",
+  },
+  {
+    edition: 2,
+    title: "Pay with the banking app",
+    text: "An expense that pays an invoice shows a code to scan. BONFIRE says when the IBAN is not the one of the last payment.",
+  },
+  {
+    edition: 2,
+    title: "Sent or not sent yet",
+    text: "The documents page says how and when each issued document went out. Those issued earlier can be recorded several at once.",
+  },
   {
     edition: 1,
     title: "Receipt together with the booking",

@@ -25,7 +25,13 @@ import {
   paidFromTakings,
 } from "../web/domain.js";
 import { pickOrder } from "../web/booking-picker.js";
+import { news, newsCard, newsEdition } from "../web/news.js";
 import { openEventsMoney, overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
+test("an account is told what is new since the edition it confirmed, the newest first", () => {
+  const editions = news.map((item) => item.edition), told = (seen) => (newsCard(seen, "Journal").match(/<li>/g) || []).length;
+  assert.deepEqual(editions, [...editions].sort((a, b) => b - a));
+  assert.deepEqual([told(0), told(1), told(newsEdition), newsCard(newsEdition, "Journal")], [news.length, editions.filter((edition) => edition > 1).length, 0, ""]);
+});
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});

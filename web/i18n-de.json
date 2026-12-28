@@ -3236,5 +3236,14 @@
   "The sending is recorded.": "Der Versand ist vermerkt.",
   "The record of the sending is removed.": "Der Versandvermerk ist entfernt.",
   "Note removed": "Vermerk entfernt",
-  "Select how the document was sent.": "Auswählen, wie das Dokument versandt wurde."
+  "Select how the document was sent.": "Auswählen, wie das Dokument versandt wurde.",
+  "Overview and cashbook": "Übersicht und Kassenbuch",
+  "The overview's figures lead to the entries they count, and below them stands what open events have not handed over yet. The cashbook lists the opening balance with its number.": "Die Zahlen der Übersicht führen zu den Einträgen, die sie zählen. Darunter steht, was offene Veranstaltungen noch nicht übergeben haben. Das Kassenbuch führt den Anfangsbestand mit seiner Nummer.",
+  "Filter by business partner and amount": "Nach Geschäftspartner und Betrag filtern",
+  "The filter shows what was paid to one supplier or received from one sponsor. It stays after a reload and can be saved under a name.": "Der Filter zeigt, was an einen Lieferanten ging oder von einem Sponsor kam. Er bleibt nach dem Neuladen erhalten und lässt sich unter einem Namen merken.",
+  "Find the booking of a receipt": "Die Buchung zu einem Beleg finden",
+  "When a receipt is filed under a booking, those without a document come first, with their date and amount, and can be searched.": "Beim Zuordnen eines Belegs stehen Buchungen ohne Beleg zuerst, mit Datum und Betrag, und lassen sich durchsuchen.",
+  "An expense that pays an invoice shows a code to scan. BONFIRE says when the IBAN is not the one of the last payment.": "Eine Ausgabe, die eine Rechnung bezahlt, zeigt einen Code zum Scannen. BONFIRE weist darauf hin, wenn die IBAN nicht die der letzten Zahlung ist.",
+  "Sent or not sent yet": "Versandt oder noch nicht versandt",
+  "The documents page says how and when each issued document went out. Those issued earlier can be recorded several at once.": "Die Seite „Dokumente“ nennt bei jedem ausgestellten Dokument, wie und wann es hinausging. Früher ausgestellte lassen sich auf einmal vermerken."
 }
