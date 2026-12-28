@@ -240,6 +240,10 @@ func validate(o op, accounts bool) error {
 		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || short(v.Note, 3)) {
 		return fail("Select the original document and enter the handover status and evidence.")
 	}
+	// How it was sent goes with the status, which older pages read alone.
+	if way := v.Fields["way"]; o.Kind == "dispatch" && way != "" && map[string]string{"email": "Extern versandt", "post": "Extern versandt", "hand": "Extern übergeben"}[way] != v.Status {
+		return failField("way", "way_invalid", "Select how the document was sent.")
+	}
 	if o.Kind == "organization" && o.Target != "organization" {
 		return fail("Invalid organization profile.")
 	}

@@ -2606,6 +2606,41 @@ img.pdf-proof {
 .doc-archive-head input {
   width: min(320px, 100%);
 }
+/* How an original went out: the way above the day, then what can be done. */
+.sending {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.sending .text-button {
+  min-height: 24px;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.doc-archive > .presets {
+  margin-bottom: 10px;
+}
+.doc-issued .sending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 10px;
+}
+.claim-original {
+  display: flex;
+  gap: 4px 10px;
+}
+.claim-original > span {
+  white-space: nowrap;
+}
+#sending .whole {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#sending .ticked {
+  color: var(--muted);
+}
 .originals td small {
   display: block;
   color: var(--muted);
@@ -3909,7 +3944,7 @@ details.trend-table {
   .originals tbody tr {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "number name amount" "number recipient date" "actions actions actions";
+    grid-template-areas: "number name amount" "number recipient date" "sending sending sending" "actions actions actions";
     gap: 3px 12px;
     padding: 11px 0;
     border-bottom: 1px solid var(--line);
@@ -3947,7 +3982,22 @@ details.trend-table {
     font-weight: 600;
   }
   .originals td:nth-child(6) {
+    grid-area: sending;
+  }
+  .originals td:nth-child(7) {
     grid-area: actions;
+  }
+  .originals .sending {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 10px;
+  }
+  .sending .text-button {
+    min-height: 44px;
+  }
+  .originals .sending small {
+    flex-basis: 100%;
   }
   .originals .entry-actions {
     justify-content: flex-start;

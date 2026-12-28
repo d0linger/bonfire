@@ -71,6 +71,7 @@ import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedRec
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
+import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, unsent } from "./sending.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -363,6 +364,7 @@ function closeEditor() {
     "data-settle",
     "data-open-form",
     "data-original",
+    "data-sending",
     "data-act",
   ].find((k) => entryTrigger?.hasAttribute(k));
   const target = entryTrigger?.isConnected
@@ -1253,7 +1255,7 @@ async function reprint(row, format, mail) {
     ),
     documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()),
   );
-  if (mail) mailOriginal(mail);
+  return mail ? mailOriginal(mail) : "";
 }
 // The workspace after a save. The line that lost the entry's answer may be
 // gone for a moment longer, which is no reason to stop the person.
@@ -1373,15 +1375,16 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
   for (const [Kind, Data] of further) await add(Kind, crypto.randomUUID(), 0, Data);
   await commit(next);
 }
-// New entries go to the server together, in as few requests as its limit allows.
+// Entries go to the server together, in as few requests as its limit allows;
+// one that follows on from an earlier version names it.
 // What one request takes: the server saves it whole or not at all.
 const batchSize = 255;
 async function queueBatch(list) {
   canWrite();
   for (let start = 0; start < list.length; start += batchSize) {
     const next = structuredClone(s);
-    for (const [Kind, Data, Target] of list.slice(start, start + batchSize))
-      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base: 0, Data });
+    for (const [Kind, Data, Target, Base = 0] of list.slice(start, start + batchSize))
+      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base, Data });
     await commit(next);
   }
 }
@@ -4630,6 +4633,7 @@ function records() {
   if (page === "Sponsoring" || (!offlineEnabled && page === "Zahlungen")) {
     const claims = sponsorshipStatus(rows());
     if (claims.length) {
+      const notes = sendingNotes(rows()), issued = new Map(issuedOriginals(rows()).map((item) => [item.row.ID, item]));
       const originals = claims.flatMap((c) =>
         c.originals.map((doc) => [
           doc.id,
@@ -4654,8 +4658,9 @@ function records() {
                 eur(c.outstanding) +
                 "</td><td>" +
                 (c.originals
-                  .map((o) => "No. " + o.number + " · " + esc(financialLabel(o.dispatch)))
-                  .join("<br>") || "No original issued") +
+                  .map((o) => offlineEnabled ? "No. " + o.number + " · " + esc(financialLabel(o.dispatch)) + "<br>"
+                    : '<div class="claim-original"><span>No. ' + o.number + "</span>" + sendingOf(issued.get(o.id), notes) + "</div>")
+                  .join("") || "No original issued") +
                 (page === "Zahlungen"
                   ? ' <button type="button" class="secondary" data-claim-invoice="' +
                     esc(c.claim.ID) +
@@ -4665,7 +4670,7 @@ function records() {
             )
             .join("") +
           "</table></div>" +
-          (keepsBooks(s.role) && !s.closed && originals.length
+          (offlineEnabled && keepsBooks(s.role) && !s.closed && originals.length
             ? popupForm(
                 "dispatch",
                 "Record handover",
@@ -6934,7 +6939,9 @@ function documentActions(kind, request) {
       dat(issued.date) +
       ' and is archived.</p><div class="actions">' +
       originalButtons(issued) +
-      "</div></div>"
+      "</div>" +
+      sendingOf(issued) +
+      "</div>"
     );
   if (!kind.original || !writableWorkspace())
     return (
@@ -6976,11 +6983,6 @@ function documentActions(kind, request) {
     "</p>"
   );
 }
-// A reminder sent again stands in place of the rounds before it: an earlier
-// round is kept as it was, and only the latest is corrected.
-const laterRound = (item) =>
-  item.series === "reminder" &&
-  rows().some((r) => r.Kind === "original" && r.Data.Reference === item.subject && r.Data.Fields?.series === "reminder" && (Number(r.Data.Fields?.round) || 1) > item.round);
 // Saving and correcting an issued original, in the list and next to the form.
 function originalButtons(item) {
   const key = esc(item.row.ID),
@@ -7002,7 +7004,8 @@ function originalButtons(item) {
     (allowed
       ? '<button type="button" class="secondary" data-file="' + key + '" data-format="PDF" data-mail="">Prepare email</button>'
       : "") +
-    (allowed && writableWorkspace() && item.replacedBy === null && !laterRound(item) && [0, 1, 2, 11, 12, 13].includes(item.profile)
+    // Of the rounds of a reminder only the latest is corrected.
+    (allowed && writableWorkspace() && item.replacedBy === null && !item.overtaken && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
@@ -7032,10 +7035,80 @@ function mailOriginal(item) {
   // Mail programs read the address with its "@" as typed.
   link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
   link.click();
-  confirmDone(address ? "The PDF is saved; attach it to the email that opened."
+  const next = address ? "The PDF is saved; attach it to the email that opened."
     : renamed && unrecorded ? "The PDF is saved. This document does not record its recipient: enter the recipient in the email that opened."
     : renamed ? "The PDF is saved. The contact's name or address changed since this document was issued: enter the recipient in the email that opened."
-    : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
+    : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.";
+  confirmDone(next);
+  return next;
+}
+// How an original reached its recipient, in the lists and next to the form.
+const sendingOf = (item, notes = sendingNotes(rows())) =>
+  offlineEnabled || !item ? "" : sendingState(item, notes, { closed: s.closed, writable: writableWorkspace() });
+// Notes that originals went out: one of them, or several at once. said: what
+// is left to do for the email just prepared, which is asked about.
+function openSending(trigger, items, said = "") {
+  if (!items.length) throw Error("This original is no longer available.");
+  const one = items.length === 1 ? items[0] : null, note = one && noteOf(one, sendingNotes(rows()));
+  const place = trigger.closest("#doc-actions") ? "#doc-actions " : trigger.closest(".originals") ? ".originals " : "";
+  openEditor(trigger, said ? "Was the email sent?" : "Record sending",
+    (said ? "<p>" + esc(said) + "</p>" : "") +
+      form("sending", sendingFields(items, note, said ? "email" : "", today()), note ? "Save" : "Record sending",
+        (note ? '<button type="button" class="secondary" data-sending-remove>Remove record</button>' : "") + button("cancel", said ? "Not yet" : "Cancel", true)));
+  const f = entryDialog.querySelector("#sending");
+  bindTicks(f);
+  const save = (given) => action(async () => {
+    const ticked = new FormData(f).getAll("original"), chosen = one ? items : items.filter((item) => ticked.includes(item.row.ID));
+    if (!chosen.length) throw Error("Tick at least one document.");
+    // The notes as they stand now: a save whose answer was lost may have arrived.
+    const notes = sendingNotes(rows());
+    await queueBatch(chosen.map((item) => sendingEntry(item, notes, given)));
+    show();
+    // The keyboard continues at the note, in the place it was made from.
+    if (one) entryTrigger = article.querySelector(place + '[data-sending="' + CSS.escape(one.row.ID) + '"]');
+    closeEditor();
+    confirmDone(given.way ? "The sending is recorded." : "The record of the sending is removed.");
+  });
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const given = new FormData(f);
+    save({ way: String(given.get("way")), date: String(given.get("date")), text: String(given.get("note")).trim() });
+  });
+  f.querySelector("[data-sending-remove]")?.addEventListener("click", () => save({ date: today() }));
+}
+// Those not sent yet which the search leaves in the list, or all where it shows none.
+function openUnsent(trigger) {
+  const notes = sendingNotes(rows()), waiting = issuedOriginals(rows()).filter((item) => unsent(item, notes));
+  const seen = new Set([...article.querySelectorAll(".originals tr:not([hidden]) [data-sending]")].map((b) => b.dataset.sending));
+  const shown = waiting.filter((item) => seen.has(item.row.ID));
+  openSending(trigger, shown.length ? shown : waiting);
+}
+// Hands out the file of an issued original, for an email as well.
+async function handOut(b) {
+  const id = b.dataset.file, ext = b.dataset.format, mail = b.dataset.mail !== undefined, item = issuedOriginal(id);
+  // A donation original is only delivered with the reporting data unlocked.
+  let reread = item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
+  // After a request the server did not confirm, such as a print entry whose
+  // answer was lost, the records are read again before the next one.
+  if (!reread && !offlineEnabled && unconfirmedWrites.has(s.event.ID)) {
+    await sync();
+    reread = true;
+  }
+  try {
+    const next = await reprint(rows().find((r) => r.ID === id), ext, mail && issuedOriginal(id));
+    // Whether it went out only the person knows, once back from the mail program.
+    if (next && !offlineEnabled && writableWorkspace() && unsent(issuedOriginal(id), sendingNotes(rows()))) openSending(b, [issuedOriginal(id)], next);
+  } finally {
+    if (reread) {
+      // The list and the preview now show what the records read from the server say.
+      const place = b.closest("#doc-actions") ? "#doc-actions" : ".originals";
+      show();
+      const again = article.querySelector(place + ' [data-file="' + CSS.escape(id) + '"][data-format="' + ext + '"]' + (mail ? "[data-mail]" : ""));
+      if (entryDialog.open) entryTrigger = again;
+      else again?.focus();
+    }
+  }
 }
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
@@ -7654,16 +7727,21 @@ function searchOriginals() {
   const query = field.value.trim().toLocaleLowerCase("de");
   let shown = 0;
   for (const row of article.querySelectorAll(".originals tbody tr")) {
-    row.hidden = !!query && !row.textContent.toLocaleLowerCase("de").includes(query);
+    // Not its buttons, which every line has.
+    const text = [...row.cells].slice(0, -1).map((cell) => cell.textContent).join(" ");
+    row.hidden = (!!query && !text.toLocaleLowerCase("de").includes(query)) || (!!chosenDocument().unsent && !row.hasAttribute("data-unsent"));
     if (!row.hidden) shown++;
   }
   article.querySelector("#original-none").hidden = shown > 0;
-  // The keyboard does not stay in a row that the search has hidden.
-  if (document.activeElement?.closest(".originals tr[hidden]")) field.focus();
+  // The keyboard does not stay in a row that was hidden now.
+  if (document.activeElement?.closest(".originals tr[hidden]")) (chosenDocument().unsent ? article.querySelector('[data-act="unsentOnly"]') : field).focus();
 }
 function originalsPanel() {
   const list = issuedOriginals(rows()),
-    numbers = availableNumbers(s);
+    numbers = availableNumbers(s),
+    notes = sendingNotes(rows()),
+    waiting = new Set(offlineEnabled || s.closed ? [] : list.filter((item) => unsent(item, notes)));
+  if (!waiting.size) chosenDocument().unsent = false;
   return (
     '<section class="doc-archive"><div class="doc-archive-head"><h2>Issued originals</h2>' +
     (list.length
@@ -7672,12 +7750,17 @@ function originalsPanel() {
         '">'
       : "") +
     "</div>" +
+    (waiting.size
+      ? '<div class="presets" role="group" aria-label="Quick filters"><button type="button" class="preset" data-act="unsentOnly" aria-pressed="' + !!chosenDocument().unsent + '">Not sent yet (' + waiting.size + ")</button>" +
+        (waiting.size > 1 && writableWorkspace() ? '<button type="button" class="text-button" data-act="sendingSeveral" aria-haspopup="dialog">Record several at once …</button>' : "") + "</div>"
+      : "") +
     (list.length
-      ? '<div class="list originals"><table><thead><tr><th scope="col" class="num">No.</th><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Recipient</th><th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+      ? '<div class="list originals"><table><thead><tr><th scope="col" class="num">No.</th><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Recipient</th><th scope="col" class="num">Amount</th>' +
+        (offlineEnabled ? "" : '<th scope="col">Sending</th>') + '<th aria-label="Actions"></th></tr></thead><tbody>' +
         list
           .map(
             (item) =>
-              '<tr><td class="num">' +
+              "<tr" + (waiting.has(item) ? " data-unsent" : "") + '><td class="num">' +
               item.number +
               "</td><td>" +
               dat(item.date) +
@@ -7694,7 +7777,7 @@ function originalsPanel() {
               (item.recipient ? own(item.recipient) : "—") +
               '</td><td class="num">' +
               (item.amount == null ? "" : eur(item.amount)) +
-              '</td><td><div class="entry-actions">' +
+              "</td>" + (offlineEnabled ? "" : "<td>" + sendingOf(item, notes) + "</td>") + '<td><div class="entry-actions">' +
               originalButtons(item) +
               "</div></td></tr>",
           )
@@ -10020,7 +10103,7 @@ function show() {
     paintDocumentForm();
     refreshProof();
     // The list keeps its search. It is applied once the new rows read in the language shown.
-    if (chosenDocument().search) queueMicrotask(searchOriginals);
+    if (chosenDocument().search || chosenDocument().unsent) queueMicrotask(searchOriginals);
   }
   const periodSelect = article.querySelector("[name=reportPeriod]");
   if (periodSelect) periodSelect.value = chosenPeriod;
@@ -12605,32 +12688,8 @@ document.addEventListener("click", (e) => {
       }
       return;
     }
-    if (b.dataset.file) {
-      const ext = b.dataset.format,
-        item = issuedOriginals(rows()).find((entry) => entry.row.ID === b.dataset.file);
-      // A donation original is only delivered with the reporting data unlocked.
-      let reread =
-        item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
-      // After a request the server did not confirm, such as a print entry whose
-      // answer was lost, the records are read again before the next one.
-      if (!reread && !offlineEnabled && unconfirmedWrites.has(s.event.ID)) {
-        await sync();
-        reread = true;
-      }
-      try {
-        await reprint(rows().find((r) => r.ID === b.dataset.file), ext, b.dataset.mail !== undefined && issuedOriginal(b.dataset.file));
-      } finally {
-        if (reread) {
-          // The list and the preview now show what the records read from the server say.
-          const place = b.closest("#doc-actions") ? "#doc-actions" : ".originals";
-          show();
-          article
-            .querySelector(place + ' [data-file="' + CSS.escape(b.dataset.file) + '"][data-format="' + ext + '"]')
-            ?.focus();
-        }
-      }
-      return;
-    }
+    if (b.dataset.file) return handOut(b);
+    if (b.dataset.sending) return openSending(b, issuedOriginals(rows()).filter((item) => item.row.ID === b.dataset.sending));
     if (b.dataset.template) {
       templateChoice = b.dataset.template;
       show();
@@ -12841,6 +12900,13 @@ document.addEventListener("click", (e) => {
         }
         return;
       }
+      case "unsentOnly":
+        chosenDocument().unsent = !chosenDocument().unsent;
+        b.setAttribute("aria-pressed", String(chosenDocument().unsent));
+        searchOriginals();
+        return;
+      case "sendingSeveral":
+        return openUnsent(b);
       case "docCorrect": {
         const item = issuedOriginals(rows()).find(
           (entry) => entry.row.ID === b.dataset.original,
@@ -13421,7 +13487,7 @@ function openSearchHit(h) {
     journalFilters = {};
     // The list opens narrowed to the hit, so its row is at hand.
     filter = h.Kind === "original" ? "" : h.Label;
-    if (h.Kind === "original" && s) chosenDocument().search = String(h.Number);
+    if (h.Kind === "original" && s) Object.assign(chosenDocument(), { search: String(h.Number), unsent: false });
     // A hit beyond the entries the journal lists at first is drawn as well.
     journalReveal = h.Kind === "booking" ? h.ID : "";
     show();
