@@ -7738,7 +7738,9 @@ function searchOriginals() {
   let shown = 0;
   for (const row of article.querySelectorAll(".originals tbody tr")) {
     // Not its buttons, which every line has.
-    const text = [...row.cells].slice(0, -1).map((cell) => cell.textContent).join(" ");
+    const line = row.cloneNode(true);
+    line.querySelectorAll("button").forEach((button) => button.remove());
+    const text = [...line.cells].map((cell) => cell.textContent).join(" ");
     row.hidden = (!!query && !text.toLocaleLowerCase("de").includes(query)) || (!!chosenDocument().unsent && !row.hasAttribute("data-unsent"));
     if (!row.hidden) shown++;
   }

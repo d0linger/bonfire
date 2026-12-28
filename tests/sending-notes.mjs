@@ -105,6 +105,11 @@ try {
     assert.equal(await state(receipt), "Handed over in person " + shown(today) + " Change");
     assert.equal(await waiting.innerText(), "Not sent yet (3)");
 
+    // The search reads what a line says, not the buttons every line has.
+    for (const [words, found] of [["record sending", 0], ["correct", 0], ["in person", 1], ["", 4]]) {
+      await page.locator("#original-search").fill(words);
+      assert.equal((await visible()).length, found, words);
+    }
     // Those not sent yet, one click away. The search goes with it.
     await waiting.click();
     assert.equal(await waiting.getAttribute("aria-pressed"), "true");
