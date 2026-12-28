@@ -318,8 +318,9 @@ async function lost() {
   await button("Refresh entries").waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await button("Retry original entry").waitFor();
+  const asked = page.waitForResponse("**/health");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await page.waitForResponse("**/health");
+  await asked;
   assert.equal(writes.length, 2);
   await page.unroute("**/api/online?*");
   await button("Retry original entry").click();
