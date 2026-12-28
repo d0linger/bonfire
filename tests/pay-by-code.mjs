@@ -13,7 +13,7 @@ const call = await onlineClient(), base = process.env.BONFIRE_URL;
 const op = (Kind, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data });
 const years = await unusedYears(call, 6100, 6700, 2);
 const plain = (text) => text.replace(/\s+/g, " ").trim();
-const hoses = "AT611904300234573201", moved = "DE89370400440532013000", pumps = "AT021234500000000061";
+const hoses = "AT611904300234573201", moved = "DE89370400440532013000", pumps = "AT021234500000000061", tents = "BE68539007547034";
 const grouped = (iban) => iban.replace(/.{4}(?=.)/g, "$& ");
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
@@ -33,6 +33,12 @@ try {
     const first = bill("Hoses", 48000, known.Target, "R-17"), changed = bill("Nozzles", 9000, known.Target, "R-18", { iban: moved });
     const bare = bill("Pump", 7000, unknown.Target, ""), next = bill("Pump check", 3000, unknown.Target, "P-2"), nobody = bill("Rope", 2000, undefined, "S-1");
     await send(ledger, known, unknown, first, changed, bare, next, nobody);
+    // Payments entered before BONFIRE asked for an account, or without a contact.
+    const maker = contact("Tent makers"), couplings = bill("Couplings", 2500, known.Target, "R-9"), knots = bill("Knots", 1500, undefined, "S-2");
+    const transfer = (name, amount, more) => op("expense", { Date: day("02-15"), Label: name + " " + tag, Amount: amount, Method: "Überweisung", ...more });
+    const early = transfer("Couplings paid", 1000, { Contact: known.Target, Fields: { bill: couplings.Target } });
+    const loose = transfer("Knots paid", 500, { Fields: { bill: knots.Target, issuer: "Knot maker " + tag, iban: pumps } });
+    await send(ledger, maker, couplings, knots, early, loose, transfer("Old tent", 4000, { Contact: maker.Target, Fields: { iban: tents } }));
     const tent = bill("Tent", 5000, known.Target, "T-1"), poles = bill("Poles", 5000, unknown.Target, "T-2");
     await send(fair, tent, poles);
 
@@ -118,8 +124,18 @@ try {
     await form.locator("[name=field_bill]").selectOption(nobody.Target);
     await box.getByText("For a code to scan, choose the recipient as the contact or enter the invoice issuer.").waitFor();
     assert.equal(await form.locator("[name=field_iban]").inputValue(), "");
-    // A contact chosen here brings its own account; without it there is none again.
+    // Nor does the account an invoice names go with a payee other than its own.
     await form.locator("details.record-extra > summary").click();
+    await form.locator("[name=field_bill]").selectOption(changed.Target);
+    await shows("Hose supply", moved, 9000, "R-18");
+    await form.locator("[name=Contact]").selectOption(maker.Target);
+    await shows("Tent makers", tents, 9000, "R-18");
+    await check.getByText(/^Same IBAN as in the last payment/).waitFor();
+    await form.locator("[name=Contact]").selectOption(known.Target);
+    await shows("Hose supply", moved, 9000, "R-18");
+    await form.locator("[name=Contact]").selectOption("");
+    await form.locator("[name=field_bill]").selectOption(nobody.Target);
+    // A contact chosen here brings its own account; without it there is none again.
     await form.locator("[name=Contact]").selectOption(known.Target);
     await shows("Hose supply", hoses, 2000, "S-1");
     await form.locator("[name=Contact]").selectOption("");
@@ -185,15 +201,20 @@ try {
     stored = await paid(fair, tent);
     assert.deepEqual([stored.Contact, stored.Fields.iban], [known.Target, hoses]);
 
+    const correct = async (id) => {
+      await page.locator('[data-booking-detail="' + id + '"]').click();
+      // A phone keeps the button in the details, a computer in the line of the list.
+      if (!phone) await page.keyboard.press("Escape");
+      await (phone ? dialog : page.locator("article")).locator('[data-edit="' + id + '"]').click();
+      await form.waitFor();
+    };
     // The account stays with a corrected payment, which shows no code, and its details name it.
     const payment = (await entries(ledger)).find((r) => r.Data.Fields?.bill === first.Target && r.Kind === "expense");
     await open(ledger, "Journal");
     await page.locator('[data-booking-detail="' + payment.ID + '"]').click();
     assert.match(plain(await dialog.locator(".booking-facts").first().innerText()), new RegExp("IBAN " + grouped(hoses)));
-    // A phone keeps the button in the details, a computer in the line of the list.
-    if (!phone) await page.keyboard.press("Escape");
-    await (phone ? dialog : page.locator("article")).locator('[data-edit="' + payment.ID + '"]').click();
-    await form.waitFor();
+    await page.keyboard.press("Escape");
+    await correct(payment.ID);
     assert.deepEqual([await box.count(), await form.locator("[name=field_iban]").inputValue()], [0, grouped(hoses)]);
     // Corrected to another invoice or payee it takes that one's account, and
     // with the saved ones chosen again the saved one.
@@ -217,10 +238,7 @@ try {
     // In an event the payee goes with the invoice, and the account with both.
     const wrong = (await entries(fair)).find((r) => r.Data.Fields?.bill === tent.Target && r.Kind === "expense");
     await open(fair, "Zahlungen");
-    await page.locator('[data-booking-detail="' + wrong.ID + '"]').click();
-    if (!phone) await page.keyboard.press("Escape");
-    await (phone ? dialog : page.locator("article")).locator('[data-edit="' + wrong.ID + '"]').click();
-    await form.waitFor();
+    await correct(wrong.ID);
     await form.locator("[name=field_bill]").selectOption(poles.Target);
     await account(pumps);
     await form.locator("[name=Note]").fill("Paid the other invoice");
@@ -228,6 +246,28 @@ try {
     stored = (await entries(fair)).find((r) => r.ID === wrong.ID).Data;
     assert.deepEqual([stored.Contact, stored.Fields.bill, stored.Fields.iban], [unknown.Target, poles.Target, pumps]);
     await open(ledger, "Journal");
+    // One saved without an account asks for none, until it pays another invoice.
+    await correct(early.Target);
+    const asked = form.locator("[name=field_iban]");
+    assert.ok(await asked.isHidden());
+    await form.locator("[name=field_bill]").selectOption(changed.Target);
+    await account(moved);
+    assert.ok(await asked.isVisible());
+    await form.locator("[name=field_bill]").selectOption(couplings.Target);
+    await asked.waitFor({ state: "hidden" });
+    await form.locator("[name=field_bill]").selectOption(changed.Target);
+    await form.locator("[name=Note]").fill("Paid the nozzles");
+    await save();
+    stored = (await entries(ledger)).find((r) => r.ID === early.Target).Data;
+    assert.deepEqual([stored.Contact, stored.Fields.bill, stored.Fields.iban], [known.Target, changed.Target, moved]);
+    // The payee of one saved without a contact is the contact it gets.
+    await correct(loose.Target);
+    await form.locator("details.record-extra").evaluate((extra) => (extra.open = true));
+    await form.locator("[name=Contact]").selectOption(maker.Target);
+    await form.locator("[name=Note]").fill("The payee is in the contacts");
+    await save();
+    stored = (await entries(ledger)).find((r) => r.ID === loose.Target).Data;
+    assert.deepEqual([stored.Contact, stored.Fields.iban], [maker.Target, pumps]);
     // Copied as a new booking it neither pays the invoice nor names the account.
     await page.locator('[data-booking-detail="' + payment.ID + '"]').click();
     await dialog.getByRole("button", { name: "Use as new booking" }).click();
@@ -250,8 +290,8 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("name")), "newContactIban");
     await type("newContactIban", moved);
     await save();
-    const maker = (await entries(ledger)).find((r) => r.Kind === "contact" && r.Data.Label === "Ladder makers " + tag);
-    assert.equal(maker.Data.Fields.iban, moved);
+    const ladders = (await entries(ledger)).find((r) => r.Kind === "contact" && r.Data.Label === "Ladder makers " + tag);
+    assert.equal(ladders.Data.Fields.iban, moved);
     // Entered with a payment, the new payee's account is the one paid to; a
     // wrong number is told where it was typed.
     await pay(ledger, nobody);
@@ -269,14 +309,14 @@ try {
     assert.deepEqual([stored.Method, stored.Fields.iban], ["Überweisung", pumps]);
     // The contact shows it in groups of four and keeps it plain.
     await open(ledger, "Kontakte");
-    await page.locator('[data-edit="' + maker.ID + '"]').first().click();
+    await page.locator('[data-edit="' + ladders.ID + '"]').first().click();
     await form.waitFor();
     assert.equal(await form.locator("[name=field_iban]").inputValue(), grouped(moved));
     await audit("the contact");
     await type("field_town", "Synthetic town");
     await form.locator("[name=Note]").fill("Town added");
     await save();
-    const kept = (await entries(ledger)).find((r) => r.ID === maker.ID).Data.Fields;
+    const kept = (await entries(ledger)).find((r) => r.ID === ladders.ID).Data.Fields;
     assert.deepEqual([kept.iban, kept.town], [moved, "Synthetic town"]);
 
     // A Read account gets no account number, and may not ask for one.
@@ -284,7 +324,7 @@ try {
     await createUser(admin, { Name: reader, Password: secret, Role: "Read", Event: ledger.ID });
     const reading = await onlineClient(basic(reader, secret));
     const seen = JSON.stringify((await reading("online?event=" + ledger.ID, {})).entries);
-    assert.ok(seen.includes("Hoses " + tag) && ![hoses, moved, pumps].some((iban) => seen.includes(iban)), "A Read account received an IBAN.");
+    assert.ok(seen.includes("Hoses " + tag) && ![hoses, moved, pumps, tents].some((iban) => seen.includes(iban)), "A Read account received an IBAN.");
     await reading("contacts/last-transfer?contact=" + known.Target, undefined, 403);
     assert.deepEqual(errors, []);
     await context.close();

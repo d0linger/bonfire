@@ -88,6 +88,8 @@ test("a contact merged into another is that one, also in closed periods", () => 
   const partner = partnerOf(rows);
   assert.deepEqual(["bill", "settled", "typed", "today", "bread", "lost"].map((id) => partner(rows.find((r) => r.ID === id))), [firm, firm, firm, firm, "gone", "unknown"]);
   assert.deepEqual(bookingPartners(rows, recordKinds("Journal", true)).find(({ key }) => key === firm), { key: firm, name: "Pump Works Ltd", count: 4 });
+  // The partner of a filter kept before a merge, or before the typed name became a contact's.
+  assert.deepEqual(["former", hall, firm, "pump works ltd", "anna example", "gone"].map((Contact) => partner({ Data: { Contact } })), [firm, firm, firm, firm, "anna example", "gone"]);
 });
 
 test("amounts and what a booking counts as narrow the list", () => {
@@ -125,6 +127,8 @@ test("saved filters stay with their account and are read with care", () => {
   assert.deepEqual([boundToSpace({ kind: "bill", partner: firm, min: "1" }), boundToSpace({ bar: "till" }), boundToSpace({ from: "2043-01-01" })], [false, true, true]);
   assert.equal(keptNameProblem("Bills", ["Fuel"]), "");
   assert.match(keptNameProblem("", []), /Enter a name/);
+  // The last place may have been taken in another tab meanwhile.
+  assert.match(keptNameProblem("Bills", Array.from({ length: keptAtMost }, (_, i) => "Filter " + i)), /the most there can be/);
   assert.match(keptNameProblem("open  bills", ["Open Bills"]), /exists already/);
 });
 

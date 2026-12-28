@@ -55,14 +55,16 @@ export function addressQuery(query) {
 // a contact's leads to the contact. "" for none, as for an anonymous donation.
 export function partnerOf(rows) {
   const byID = new Map(rows.map((r) => [r.ID, r])), contacts = rows.filter((r) => r.Kind === "contact"), data = new Map(contacts.map((r) => [r.ID, r.Data]));
-  const kept = (id, last = mergedContact(data, id)) => (data.has(last) ? last : id);
   // Of two contacts with one name, one in use counts before an archived one.
   const named = new Map([true, false].flatMap((retired) => contacts.filter((r) => !!r.Data.Retired === retired)).map((r) => [sameWords(r.Data.Label), r.ID]));
+  const known = (partner) => {
+    const contact = mergedContact(data, data.has(partner) ? partner : named.get(partner));
+    return data.has(contact) ? contact : partner;
+  };
   return ({ Kind, Data }) => {
     if (Kind === "attachment" || Data.Status === "Anonym") return "";
-    const settled = byID.get(Data.Reference) || byID.get(Data.Fields?.bill), typed = sameWords(Data.Fields?.issuer || Data.Fields?.payer);
-    const contact = Data.Contact || settled?.Data.Contact || named.get(typed);
-    return contact ? kept(contact) : typed;
+    const settled = byID.get(Data.Reference) || byID.get(Data.Fields?.bill);
+    return known(Data.Contact || settled?.Data.Contact || sameWords(Data.Fields?.issuer || Data.Fields?.payer));
   };
 }
 // The partners of the entries of these kinds, by name, each with its number of
@@ -85,6 +87,7 @@ export function bookingPartners(rows, kinds) {
 export const boundToSpace = (filters) => ["from", "until", "account", "bar", "event"].some((key) => filters[key]);
 export const sameList = (a, b) => listQuery(a) === listQuery(b);
 export const keptAtMost = 20, keptName = 40;
+export const keptFull = "You have saved " + keptAtMost + " filters, the most there can be. Delete one first.";
 const storeKey = (user) => "bonfire-filters:" + user;
 export function keptFilters(user) {
   let list = null;
@@ -109,6 +112,7 @@ export function keepFilters(user, list) {
 }
 // A name for a kept filter, or why it cannot be one.
 export function keptNameProblem(name, others) {
+  if (others.length >= keptAtMost) return keptFull;
   if (!name) return "Enter a name for the filter.";
   if (others.some((other) => sameWords(other) === sameWords(name))) return "A saved filter with this name exists already.";
   return "";

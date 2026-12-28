@@ -6,7 +6,7 @@ import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidB
 import { closure } from "./context.js";
 import { bookingPicker, narrowPicker, showPicked } from "./booking-picker.js";
 import {
-  addressQuery, bookingPartners, boundToSpace, documentChoices, filterTitles, flowChoices, keepFilters, keptAtMost, keptFilters, keptName, keptNameProblem,
+  addressQuery, bookingPartners, boundToSpace, documentChoices, filterTitles, flowChoices, keepFilters, keptAtMost, keptFilters, keptFull, keptName, keptNameProblem,
   knownFilters, listQuery, partnerOf, queriedList, sameList,
 } from "./booking-filters.js";
 import { correctionDifferences, hold, recordValues, restoreValues, travelling } from "./record-recovery.js";
@@ -1798,7 +1798,7 @@ const focusKept = (name) =>
 function openKeptFilters(trigger) {
   const listed = allKept();
   openEditor(trigger, "Saved filters",
-    (listed.length >= keptAtMost ? "<p>You have saved " + keptAtMost + " filters, the most there can be. Delete one first.</p>" : "") +
+    (listed.length >= keptAtMost ? "<p>" + keptFull + "</p>" : "") +
     '<form id="kept-filters">' +
       listed.map((one, i) =>
         '<div class="kept-filter">' + label("Name", '<input name="name' + i + '" maxlength="' + keptName + '" value="' + esc(one.name) + '">') +
@@ -2034,7 +2034,8 @@ function journalNumberOf(list = rows()) {
 function listFilter(kinds) {
   if (!isBookingList()) return (r) => kinds.includes(r.Kind);
   const documented = journalFilters.document ? documentedBookings(rows()) : undefined, partner = journalFilters.partner ? partnerOf(rows()) : undefined;
-  // The contact of a kept filter or an address may have been merged since.
+  // The partner of a kept filter or an address may have been merged since, or
+  // entered as a contact where it was only typed.
   const filters = partner ? { ...journalFilters, partner: partner({ Data: { Contact: journalFilters.partner } }) } : journalFilters;
   const event = (r) => assignmentOf(r.Kind === "attachment" && r.Data.Reference ? { ID: r.Data.Reference } : r)?.Event || "none";
   return (r) => kinds.includes(r.Kind) && journalMatches(r, filters, documented, partner) && (!filters.event || event(r) === filters.event);
@@ -2834,20 +2835,23 @@ function lastPaid(form, contact) {
   }
   return asked.get(contact);
 }
+// Whether a correction still pays the invoice it was saved with, to the same payee.
+function paysAsSaved(form) {
+  const f = form.elements, saved = edit?.Data;
+  return !!saved && f.field_bill.value === (saved.Fields?.bill || "") && (!f.Contact || !saved.Contact || f.Contact.value === saved.Contact);
+}
 // The account a payment goes to belongs to its invoice and its payee: with
-// another one it is another account, whatever was typed before. With one, the
-// payment starts as a transfer. A booking already saved keeps its method, and
-// its account as long as it names the same invoice and payee.
+// another one it is another account, whatever was typed before. The one an
+// invoice names is its own contact's. With an account the payment starts as a
+// transfer; a booking already saved keeps its method.
 function fillTransfer(form) {
   const f = form.elements;
   if (!f.field_bill) return;
-  const bill = chosenBill(form), payee = payeeOf(form);
-  if (edit && f.field_bill.value === (edit.Data.Fields?.bill || "") && (!f.Contact || (payee?.ID || "") === (edit.Data.Contact || ""))) {
-    f.field_iban.value = groupedIBAN(edit.Data.Fields?.iban);
-    return;
-  }
+  const bill = chosenBill(form), payee = payeeOf(form), added = f.newContact?.checked;
+  const issuer = bill?.Data.Contact, other = issuer && (added || payee && payee.ID !== issuer);
   const paid = bill && payee && lastPaid(form, payee.ID);
-  const iban = bill && (bill.Data.Fields?.iban || (f.newContact?.checked ? f.newContactIban?.value : payee?.Data.Fields?.iban) || paid?.iban);
+  const iban = paysAsSaved(form) ? edit.Data.Fields?.iban
+    : bill && (!other && bill.Data.Fields?.iban || (added ? f.newContactIban?.value : payee?.Data.Fields?.iban) || paid?.iban);
   f.field_iban.value = groupedIBAN(iban);
   if (edit || form.dataset.methodChosen) return;
   if (iban) {
@@ -2863,12 +2867,13 @@ const payFields = () =>
   kind !== "expense" || edit || offlineEnabled || !openBills(rows()).length ? ""
     : '<div class="pay-code" hidden><div class="pay-picture"></div><div class="pay-text"><div></div>' + ibanField("field_iban", "IBAN") + '<p></p></div><div role="status"></div></div>';
 // An expense that pays an invoice by transfer asks for the account and shows
-// what the banking app needs. One already saved only keeps the account.
+// what the banking app needs. One already saved shows no code, and asks for an
+// account it was saved without only where it pays another invoice or payee now.
 function showTransfer(form) {
   const f = form.elements;
   if (!f.field_bill) return;
   const bill = chosenBill(form), box = form.querySelector(".pay-code"), transfer = !!bill && f.Method.value === "Überweisung";
-  f.field_iban.disabled = f.field_iban.closest("label").hidden = !transfer || !!edit && !edit.Data.Fields?.iban;
+  f.field_iban.disabled = f.field_iban.closest("label").hidden = !transfer || paysAsSaved(form) && !edit.Data.Fields?.iban;
   if (!box) return;
   box.hidden = !transfer;
   if (!transfer) return;

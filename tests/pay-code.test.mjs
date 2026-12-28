@@ -16,7 +16,7 @@ test("an IBAN is checked along the common table", () => {
   assert.ok(vectors.length > 50);
   for (const { iban, possible, code } of vectors) assert.deepEqual([possibleIBAN(iban), codeIBAN(iban)], [possible, code], iban);
   // Typed or pasted as it stands on the invoice.
-  for (const typed of ["AT61 1904 3002 3457 3201", " at611904300234573201 ", "IBAN: AT61 1904 3002 3457 3201", "IBAN AT611904300234573201"]) {
+  for (const typed of ["AT61 1904 3002 3457 3201", " at611904300234573201 ", "IBAN: AT61 1904 3002 3457 3201", "IBAN AT611904300234573201", "IBAN: IBAN: AT61 1904 3002 3457 3201"]) {
     assert.equal(plainIBAN(typed), "AT611904300234573201", typed);
     assert.ok(possibleIBAN(typed), typed);
   }

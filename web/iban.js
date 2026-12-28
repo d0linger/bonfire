@@ -11,7 +11,7 @@ const lengths = {
 
 // As it is kept. Copied from an invoice, it often comes with its caption.
 /** @param {unknown} value */
-export const plainIBAN = (value) => String(value || "").replace(/\s+/g, "").toUpperCase().replace(/^IBAN:?/, "");
+export const plainIBAN = (value) => String(value || "").replace(/\s+/g, "").toUpperCase().replace(/^(IBAN:?)+/, "");
 /** @param {unknown} value */
 export const groupedIBAN = (value) => plainIBAN(value).replace(/.{4}(?=.)/g, "$& ");
 
