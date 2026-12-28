@@ -60,10 +60,21 @@ type request struct {
 	CheckOperation                                        string
 	Resolve, Choice, Reason, Action, Account, Destination string
 	Last                                                  int64
-	ReceiptOnly                                           bool
-	ClosingPreview                                        bool
-	EvidenceSnapshot                                      bool
-	ClosingNote                                           string
+	// Whose sign-in the page was opened in. Tabs share the session, so a sign-in
+	// in one of them must not take over what another still sends.
+	Actor            string
+	ReceiptOnly      bool
+	ClosingPreview   bool
+	EvidenceSnapshot bool
+	ClosingNote      string
+}
+
+// sentBy refuses a request of a page that was opened in another account's sign-in.
+func (q request) sentBy(d device) error {
+	if q.Actor != "" && q.Actor != d.User {
+		return problem{401, "Sign in again."}
+	}
+	return nil
 }
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
@@ -863,6 +874,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
+		if err = q.sentBy(d); err != nil {
+			return nil, err
+		}
 		var applied bool
 		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM operations WHERE id=$1 AND event=$2 AND device=$3 AND outcome='Übernommen')",
 			q.CheckOperation, d.Event, d.ID).Scan(&applied)
@@ -877,6 +891,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		d, err = lock(ctx, tx, r)
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err = q.sentBy(d); err != nil {
 		return nil, err
 	}
 	if d.Online && q.Action == "Ende" {

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
 import { chromium } from "./english-browser.mjs";
-import { admin, onlineClient, unusedYears } from "./local-api.mjs";
+import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { holdCheck } from "./navigation.mjs";
 import { testPassword } from "./test-password.mjs";
 
@@ -390,6 +390,34 @@ async function signedOut() {
   await at.context.close();
 }
 
+// Another account signs in in a second tab while an entry is on its way. The
+// first tab neither saves nor looks anything up in its name, and keeps the
+// entry for its own account.
+async function otherTab() {
+  const tag = randomUUID().slice(0, 8), other = "tab-" + tag, password = randomUUID();
+  await createUser(admin, { Name: other, Password: password, Role: "Write", Event: ledger.ID });
+  const at = await open(false, "/", async () => {}, false), { page, button } = at;
+  await at.book();
+  await at.start("expense", "Other tab " + tag, "3,60");
+  await page.route("**/api/online?*", async (r) => {
+    const basic = "Basic " + Buffer.from(other + ":" + password).toString("base64");
+    assert.equal((await at.context.request.post(base + "/api/login", { headers: { Authorization: basic } })).status(), 200);
+    await r.abort("failed");
+  }, { times: 1 });
+  const answers = [];
+  page.on("response", (r) => r.url().includes("/api/online?") && answers.push(r.status()));
+  await button("Save").click();
+  await page.locator("#login [name=user]").waitFor();
+  assert.deepEqual([...new Set(answers)], [401]);
+  assert.equal((await named("Other tab " + tag)).length, 0);
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login button:not([type=button])").click();
+  await button("Resume entry").waitFor();
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
 // A server that takes the entry and then says nothing is given up on.
 async function silent() {
   const tag = randomUUID().slice(0, 8), at = await open(false), { page, button } = at;
@@ -600,7 +628,7 @@ async function oneTap() {
 }
 
 try {
-  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), signedOut(), silent(), reloaded(), contacts(), oneTap()]);
+  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), signedOut(), otherTab(), silent(), reloaded(), contacts(), oneTap()]);
   for (const { reason } of results) if (reason) console.error(reason);
   assert.ok(results.every((r) => r.status === "fulfilled"), "a part of the quick entry failed");
   console.log("PASS quick entry");

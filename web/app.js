@@ -610,7 +610,9 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
     headers["X-Bonfire-Donor"] = "true";
   const saving = mayChange(body), turn = endedSignIns;
   const own = signal ? null : new AbortController();
-  const sent = body ? JSON.stringify(body) : undefined;
+  // Tabs share one sign-in: the server refuses this page once another account
+  // signed in elsewhere, so nothing is saved or read here in its name.
+  const sent = body ? JSON.stringify(onlineUser && path.startsWith("online?") ? { ...body, Actor: onlineUser.user } : body) : undefined;
   const sending = reach("/api/" + path, {
     method: body ? "POST" : "GET",
     headers,
