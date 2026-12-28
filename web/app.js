@@ -4,6 +4,7 @@ import { countSummary, countTitle, nextWallet, savedCount } from "./closing-coun
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
+import { bookingPicker, narrowPicker, showPicked } from "./booking-picker.js";
 import { correctionDifferences, hold, recordValues, restoreValues, travelling } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
@@ -510,6 +511,17 @@ entryDialog.addEventListener("input", (e) => {
   const form = e.target.form, name = e.target.name;
   if (form?.id !== "record" || !["payment", "reimbursement"].includes(kind) || edit || !["Contact", "amount"].includes(name)) return;
   form.dataset.claimFilled = JSON.stringify({ ...JSON.parse(form.dataset.claimFilled || "{}"), [name]: null });
+});
+// The search among the entries a document can belong to. Its choice is made
+// before the draft is kept.
+entryDialog.addEventListener("input", (e) => {
+  if (!e.target.matches("[data-pick-search]")) return;
+  const byID = new Map(rows().map((r) => [r.ID, r])), found = listSearch(e.target.value, journalNumberOf());
+  narrowPicker(e.target.closest("fieldset"), (id) => byID.has(id) && !!found(byID.get(id)), !!e.target.value.trim());
+});
+// Enter looks no further there; it must not save.
+entryDialog.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches("[data-pick-search]")) e.preventDefault();
 });
 // Files chosen by hand settle what a resumed entry was missing.
 entryDialog.addEventListener("input", (e) => {
@@ -1506,7 +1518,9 @@ function choices(kinds, name) {
               .filter(Boolean)
               .join(" · ")
           : // Keeps a name inside a description the application wrote, such as "Bar settlement Nord".
-            describedText(r),
+            describedText(r) +
+            // Receivables of one sponsor are told apart by their day and what is still open.
+            (name === "Reference" && kind === "payment" && !offlineEnabled ? " · " + dat(r.Data.Date) + " · open " + eur(r.Data.Amount - paidOn(rows(), r.ID)) : ""),
         r.Kind === "contact",
       ]),
   ];
@@ -3743,11 +3757,13 @@ function formFields(k, countPhase = "") {
       : '<p class="hint">Every personal advance recorded here has been repaid.</p>';
   } else if (k === "attachment")
     f +=
-      refs(
-        "Reference",
-        "Associated transaction",
-        Object.keys(types).filter((n) => n !== "attachment"),
-      ) +
+      (offlineEnabled
+        ? refs(
+            "Reference",
+            "Associated transaction",
+            Object.keys(types).filter((n) => n !== "attachment"),
+          )
+        : bookingPicker(rows(), edit?.Data.Reference || "", journalNumberOf())) +
       documentField +
       '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived. Several photos become one PDF, a page each.</p>' +
       '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>';
@@ -4405,8 +4421,8 @@ function walletSettlementSummary(entries) {
 // entry with the texts its details show, a booking also with its journal
 // number. A contact is found by its name, group and address: its note, which
 // shows nowhere, may be the reason of a correction.
-function listSearch(query) {
-  const byID = new Map(rows().map((r) => [r.ID, r])), numbers = isBookingList() ? journalNumberOf() : new Map(), find = bookingSearch(query);
+function listSearch(query, numbers = isBookingList() ? journalNumberOf() : new Map()) {
+  const byID = new Map(rows().map((r) => [r.ID, r])), find = bookingSearch(query);
   const text = (id) => byID.get(id)?.Data.Label;
   return (r) => {
     const v = r.Data, imported = isImportedBooking(r), linked = byID.get(v.Reference);
@@ -5128,7 +5144,7 @@ function openRecord(trigger, item = null, copy = null) {
   const record = entryDialog.querySelector("#record");
   if (item) fillRecord(record);
   if (attachTo) {
-    record.elements.Reference.value = attachTo.ID;
+    setField(record, "Reference", attachTo.ID);
     if (record.elements.Label && !record.elements.Label.value) record.elements.Label.value = attachTo.Data.Label || "";
     if (record.elements.Date && attachTo.Data.Date) record.elements.Date.value = attachTo.Data.Date;
     record.querySelector("[name=file]")?.focus();
@@ -5188,6 +5204,7 @@ function openRecord(trigger, item = null, copy = null) {
   }
   bindLineEditor(record);
   updateChoices(record);
+  showPicked(record);
   recordBaseline = recordValues(record);
 }
 // What is left to enter for a count, in view on a phone too, where the form is
@@ -5382,6 +5399,7 @@ async function resumeRecord(files = []) {
   // The field to choose them again is in view.
   if (filesGone || draft.attempt?.Trimmed) fileInput?.closest("details")?.setAttribute("open", "");
   bindLineEditor(form);
+  showPicked(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.withPieces) updateBookingPieces(form);
@@ -9915,9 +9933,16 @@ function show() {
   }
 }
 
+// A field's value, or the button of a choice that has it, also of one with a
+// single button, whose own value stays what it is.
+function setField(form, name, value) {
+  const field = form.elements.namedItem(name);
+  if (field?.type === "radio") field.checked = field.value === value;
+  else if (field) field.value = value;
+}
 function fillRecord(f, from = edit) {
   for (const [k, v] of Object.entries(from.Data)) {
-    if (f.elements.namedItem(k)) f.elements.namedItem(k).value = v ?? "";
+    setField(f, k, v ?? "");
     if (k === "Amount" && f.elements.amount)
       f.elements.amount.value =
         v == null
@@ -11707,6 +11732,8 @@ document.addEventListener("change", (e) => {
     for (const input of current.elements) {
       if (!input.name || !values.has(input.name) || input.name === "type" ||
           ["hidden", "file", "password", "radio"].includes(input.type)) continue;
+      // An entry chosen from a list is no reference to read: its ID stays out of a text field.
+      if (input.name === "Reference" && input.type === "text" && previous.elements.namedItem("Reference").type !== "text") continue;
       if (input.type === "checkbox") {
         input.checked = values.getAll(input.name).includes(input.value);
         continue;

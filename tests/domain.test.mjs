@@ -24,6 +24,7 @@ import {
   eur,
   paidFromTakings,
 } from "../web/domain.js";
+import { pickOrder } from "../web/booking-picker.js";
 import { openEventsMoney, overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
@@ -851,4 +852,25 @@ test("a document goes with its booking only where the list shows that booking", 
   assert.deepEqual([...documentsOnBookings(entries, () => true)], [["invoice", "november"]]);
   // Left out by a filter, the booking leaves its document in sight.
   assert.deepEqual([...documentsOnBookings(entries, (r) => r.Data.Date >= "2043-12-01")], []);
+});
+test("a document is filed under a booking without one first, the newest on top", () => {
+  const row = (ID, Kind, Data) => ({ ID, Kind, Data: { Label: ID, ...Data } });
+  const paper = (ID, Reference, Data = {}) => row(ID, "attachment", { Reference, File: "x", ...Data });
+  const rows = [
+    row("firm", "contact", {}),
+    row("start", "opening", { Date: "2031-01-01", Amount: 1 }),
+    row("old", "expense", { Date: "2031-02-01", Amount: 1 }),
+    row("slip", "income", { Date: "2031-03-01", Amount: 1 }),
+    row("first", "expense", { Date: "2031-03-04", Amount: 1, PostingOrder: "9" }),
+    row("second", "expense", { Date: "2031-03-04", Amount: 1, PostingOrder: "10" }),
+    row("till", "wallet", {}),
+    row("gone", "wallet", { Retired: true }),
+    paper("a", "slip"),
+    // Its file has not arrived, so the booking still lacks one.
+    paper("b", "old", { File: "" }),
+    row("sent", "dispatch", {}),
+  ];
+  assert.deepEqual(pickOrder(rows).map(({ row, missing }) => row.ID + (missing ? "!" : "")), ["second!", "first!", "old!", "slip", "start", "till"]);
+  // The entry a document belongs to stays offered.
+  assert.deepEqual(pickOrder(rows, "gone").map(({ row }) => row.ID).slice(-3), ["start", "till", "gone"]);
 });

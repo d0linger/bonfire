@@ -40,6 +40,16 @@ export function correctionDifferences(form, original, proposed) {
   for (const [name, value] of proposed) {
     if (original.get(name) === value) continue;
     const input = form.elements.namedItem(name);
+    // A choice among buttons is captioned by its group, each by its own text.
+    const buttons = [...form.querySelectorAll('input[type="radio"]')].filter((button) => button.name === name);
+    if (buttons.length) {
+      const said = (chosen) => {
+        const label = buttons.find((button) => (chosen === undefined ? button.checked : button.value === chosen))?.closest("label");
+        return label ? sourceText(label.querySelector(".pick-text") || label, true).trim() : "—";
+      };
+      changes.push({ caption: sourceText(buttons[0].closest("fieldset")?.querySelector("legend")).trim() || name, saved: said(), proposed: said(value) });
+      continue;
+    }
     if (!input?.labels?.length) continue;
     // Captions and options are read as written, not as translated on the page.
     // A checkbox stands before its caption, a field after it.

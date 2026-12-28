@@ -173,7 +173,7 @@ try {
       await btn(dialog,"Attach receipt").click();
       const attach = page.getByRole("dialog",{name:"Attach receipt"});
       await attach.locator("[name=file]").setInputFiles({name:"attached-receipt.pdf",mimeType:"application/pdf",buffer:pdf});
-      assert.equal(await attach.locator("[name=Reference]").inputValue(), recorded.ID);
+      assert.equal(await attach.locator("[name=Reference]:checked").inputValue(), recorded.ID);
       await btn(attach,"Save").click();
       await attach.waitFor({state:"hidden"});
       const attached = (await call(path, {})).entries.find(r => r.Kind === "attachment" && r.Data.Reference === recorded.ID);

@@ -131,7 +131,7 @@ try {
   await page.locator('[data-booking-detail="' + paid.Target + '"]').first().click();
   await page.locator("#entry-dialog [data-attach-to]").click();
   await form.waitFor();
-  assert.equal(await reference.inputValue(), paid.Target);
+  assert.equal(await form.locator("[name=Reference]:checked").inputValue(), paid.Target);
   await form.locator('[name="file"]').setInputFiles({ name: "contract.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n") });
   await save();
   await dialog.locator("#record").waitFor({ state: "detached" });

@@ -4301,6 +4301,50 @@ details.trend-table {
 .assign-row small.warning {
   color: var(--warn);
 }
+/* One booking of many: the whole line is the button, the chosen one marked. */
+.booking-pick {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.booking-pick > legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: 500;
+}
+.booking-pick .assign-list {
+  max-height: min(42vh, 340px);
+}
+.pick-row {
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+.pick-row > input {
+  position: absolute;
+  opacity: 0;
+}
+.pick-row .num {
+  font-weight: 600;
+}
+.pick-row:hover {
+  background: var(--soft);
+}
+.pick-row:has(input:checked) {
+  background: var(--tint);
+  box-shadow: inset 4px 0 0 var(--red);
+}
+.pick-row:has(input:checked) .pick-text {
+  font-weight: 600;
+}
+.pick-row:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 /* Removing everything of an event at once sits apart from the single steps. */
 .event-clear {
   margin-top: 1.25rem;
