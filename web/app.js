@@ -1811,7 +1811,7 @@ function openKeptFilters(trigger) {
     action(async () => {
       const typed = new FormData(event.target), list = [];
       for (const one of allKept()) {
-        const i = listed.findIndex((was) => was.name === one.name);
+        const i = listed.findIndex((was) => was.name === one.name && sameList(was, one));
         if (typed.get("drop" + i)) continue;
         const name = String(typed.get("name" + i) ?? one.name).trim(), problem = keptNameProblem(name, list.map((other) => other.name));
         if (problem) throw Object.assign(Error(problem), { field: "name" + i });

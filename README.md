@@ -104,8 +104,8 @@ with a Go server and PostgreSQL.
 - Search by text, amount and date, filters with live totals, a detail panel showing each booking's
   source and supporting documents, and corrections that require a reason.
 - Filters by period, business partner, amount and more. The address carries them,
-  so a reload or a link opens the same list, and those used often are saved
-  under a name.
+  so a link opens the same list; the search and typed names stay in the tab, where
+  a reload brings them back. Those used often are saved under a name.
 - Incoming invoices with their due date, paid by scanning a payment code with the
   banking app. BONFIRE points out an IBAN other than the one paid last, and moves
   no money itself.

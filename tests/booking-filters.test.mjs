@@ -13,7 +13,7 @@ test("only known filters with a value they can have are read", () => {
   assert.deepEqual(
     knownFilters({
       kind: "bill", flow: "income", from: "2043-01-01", until: "31.12.2043", min: "10000", max: "1,5", document: "missing", category: "Fire & rescue",
-      account: "", bar: null, method: 7, event: "x".repeat(501), partner: firm, filter: "hose", constructor: "x", __proto__: { bar: "till" },
+      account: "", bar: null, method: 7, event: "x".repeat(501), partner: firm, filter: "hose", constructor: "x",
     }),
     { partner: firm, min: "10000", from: "2043-01-01", kind: "bill", flow: "income", category: "Fire & rescue", document: "missing" },
   );

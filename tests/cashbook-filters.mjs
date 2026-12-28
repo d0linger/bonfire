@@ -200,6 +200,16 @@ try {
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(await texts("[data-kept]"), ["★ Other tab", "★ Pump works"]);
+    // So does another list it saved under the name of one deleted here.
+    await page.getByRole("button", { name: "Rename or delete …" }).click();
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((name) => name.startsWith("bonfire-filters:"));
+      localStorage.setItem(key, localStorage.getItem(key).replace("?kind=income", "?kind=expense"));
+    });
+    await dialog.getByLabel("Delete").nth(0).check();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await texts("[data-kept]"), ["★ Other tab", "★ Pump works"]);
     // With no room for another, saving one offers those there are.
     await store(Array.from({ length: 18 }, (_, i) => ({ name: "Filter " + i, space: "", query: "?kind=income" })));
     await star("Pump works").click();
