@@ -74,10 +74,13 @@ export const silence = (saving) => new TypeError(unanswered(saving), { cause: ne
 // end: the errors made here keep what caused them, and a proxy has its own.
 export const noAnswer = (error) => !!error.cause || [502, 503, 504].includes(error.status);
 
-// The words of a refusal. A web page is not an answer of BONFIRE: a proxy
-// shows one while the server restarts. Nor is one without words, or cut off.
+// A web page is not an answer of BONFIRE: a proxy shows one while the server
+// restarts.
+export const isPage = (response) => (response.headers.get("Content-Type") || "").toLowerCase().startsWith("text/html");
+
+// The words of a refusal. A web page has none, nor has one cut off.
 export async function refusal(response, saving = false) {
-  if ((response.headers.get("Content-Type") || "").toLowerCase().startsWith("text/html")) return unanswered(saving);
+  if (isPage(response)) return unanswered(saving);
   return (await response.text().catch(() => "")) || unanswered(saving);
 }
 

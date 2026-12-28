@@ -295,18 +295,20 @@ async function lost() {
   await at.saved();
   assert.equal((await named("Refused " + tag)).length, 1);
   // Another request got in the way of the second try: that refuses nothing.
-  await at.start("expense", "Collided " + tag, "3,35");
-  tries = 0;
-  await page.route("**/api/online?*", (r) => {
-    if (!r.request().postDataJSON()?.Ops || ++tries > 2) return r.continue();
-    return tries === 1 ? r.abort("failed")
-      : r.fulfill({ status: 409, json: { message: "A concurrent change interrupted this request. Refresh and try again.", code: "interrupted" } });
-  });
-  await button("Save").click();
-  await at.saved();
-  assert.equal(tries, 3);
-  await page.unroute("**/api/online?*");
-  assert.equal((await named("Collided " + tag)).length, 1);
+  // One whose reason was cut off on the way is none either.
+  for (const [label, met] of [["Collided ", { json: { message: "A concurrent change interrupted this request. Refresh and try again.", code: "interrupted" } }], ["Cut off ", { contentType: "application/json", body: '{"message":"A conc' }]]) {
+    await at.start("expense", label + tag, "3,35");
+    tries = 0;
+    await page.route("**/api/online?*", (r) => {
+      if (!r.request().postDataJSON()?.Ops || ++tries > 2) return r.continue();
+      return tries === 1 ? r.abort("failed") : r.fulfill({ status: 409, ...met });
+    });
+    await button("Save").click();
+    await at.saved();
+    assert.equal(tries, 3);
+    await page.unroute("**/api/online?*");
+    assert.equal((await named(label + tag)).length, 1);
+  }
   // No answer for longer: the person can check, and BONFIRE does so by itself
   // as soon as the server answers again.
   await at.start("expense", "Long gap " + tag, "3,40");
@@ -319,6 +321,7 @@ async function lost() {
   await page.keyboard.press("Escape");
   await button("Keep editing").click();
   assert.equal(await dialog.locator(".discard-check").count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Refresh entries");
   // Asked by hand meanwhile, it is still waited for.
   await button("Refresh entries").click();
   await dialog.getByRole("alert").getByText("The server cannot be reached.", { exact: false }).waitFor();
@@ -357,6 +360,32 @@ async function lost() {
   await button("Retry original entry").click();
   await at.saved();
   assert.equal((await named("Failing " + tag)).length, 1);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
+// A sign-in that ends while the entry is on its way: whoever signs in next
+// does not send it, and nothing asks for it meanwhile.
+async function signedOut() {
+  const tag = randomUUID().slice(0, 8);
+  let over = false;
+  const at = await open(false, "/", (page) => page.route("**/api/session", (r) =>
+    r.request().method() !== "GET" ? r.continue() : over ? r.fulfill({ status: 401, body: "Sign in again." }) : r.fulfill({ json: { seconds: 3, renewable: true } })));
+  const { page, button } = at;
+  await at.book();
+  await at.start("expense", "Signed out " + tag, "3,55");
+  const taken = page.waitForRequest("**/api/online?*"), gone = Promise.withResolvers();
+  await page.route("**/api/online?*", async (r) => { await gone.promise; await r.abort("failed"); }, { times: 1 });
+  await button("Save").click();
+  await taken;
+  over = true;
+  await page.locator("#login [name=user]").waitFor();
+  const asked = [];
+  page.on("request", (r) => r.url().includes("/api/online?") && asked.push(r.postData()));
+  gone.resolve();
+  await page.waitForTimeout(2500);
+  assert.deepEqual(asked, []);
+  assert.equal((await named("Signed out " + tag)).length, 0);
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }
@@ -469,6 +498,16 @@ async function contacts() {
     const contact = (await entries()).find((r) => r.ID === booking.Data.Contact);
     assert.equal(contact?.Data.Label, "New " + kind + " " + tag);
   }
+  // A donor who is no contact after all takes the new one back.
+  await at.start("donation", "Person " + tag, "2,00");
+  await form.locator('[name=donorMode][value="contact"]').check();
+  await form.getByRole("button", { name: "Add a new contact" }).click();
+  await form.locator("[name=newContactName]").fill("Taken back " + tag);
+  await form.locator('[name=donorMode][value="person"]').check();
+  await dialog.locator("[name=type]").selectOption("expense");
+  assert.equal(await form.locator("[name=newContact]").isChecked(), false);
+  await page.keyboard.press("Escape");
+  await button("Discard entry").click();
   // An existing contact chosen in the type between replaces the new one.
   await at.start("expense", "Replaced " + tag, "2,00");
   await form.locator("details.record-extra > summary").click();
@@ -561,7 +600,7 @@ async function oneTap() {
 }
 
 try {
-  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), silent(), reloaded(), contacts(), oneTap()]);
+  const results = await Promise.allSettled([together(false), together(true), broughtBack(false), broughtBack(true), lost(), signedOut(), silent(), reloaded(), contacts(), oneTap()]);
   for (const { reason } of results) if (reason) console.error(reason);
   assert.ok(results.every((r) => r.status === "fulfilled"), "a part of the quick entry failed");
   console.log("PASS quick entry");

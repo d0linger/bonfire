@@ -117,7 +117,7 @@ import {
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
-import { answerOf, listening, mayChange, noAnswer, patience, reach, refusal, silence } from "./reach.js";
+import { answerOf, isPage, listening, mayChange, noAnswer, patience, reach, refusal, silence } from "./reach.js";
 import {
   receiptForm,
   cashPayments,
@@ -637,12 +637,13 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
     const late = () => response.status === 401 && turn !== endedSignIns;
     const raw = late() ? "" : await refusal(response, saving);
     if (late()) throw signInEnded();
-    let answer = null;
+    let answer = null, unread = isPage(response);
     if ((response.headers.get("Content-Type") || "").startsWith("application/json"))
       try {
         answer = JSON.parse(raw);
       } catch {
-        answer = null;
+        // Cut off on the way: what was refused, and whether it was, is unknown.
+        unread = true;
       }
     let message = String(answer?.message ?? raw).slice(0, 240);
     // A server error names the request, so the log line can be found.
@@ -677,7 +678,7 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       status: response.status,
       reference,
       field: typeof answer?.field === "string" ? answer.field : "",
-      code: typeof answer?.code === "string" ? answer.code : "",
+      code: unread ? "unread" : typeof answer?.code === "string" ? answer.code : "",
       walletBatchCommitted: path === "events/wallet-batch" && response.headers.get("X-Bonfire-Wallet-Batch") === "committed",
     });
   }
@@ -1039,17 +1040,17 @@ let awaitsServer = 0;
 // later the person may have entered it elsewhere, and decides.
 // So does one the server failed on: it is only looked up from then on.
 const resendWithin = 600000, checkOnly = 1;
-async function settleSave(path, body) {
+async function settleSave(path, body, turn) {
   const says = entryDialog.querySelector(".entry-status");
   if (says) says.textContent = "The connection was interrupted. BONFIRE is checking whether the entry was saved…";
   try {
-    return await lookUp(path, body);
+    return await lookUp(path, body, turn);
   } finally {
     says?.replaceChildren();
   }
 }
-async function lookUp(path, body) {
-  const turn = endedSignIns;
+// turn: the sign-in the entry was sent in, the only one it is sent again in.
+async function lookUp(path, body, turn) {
   awaitsServer = 0;
   for (const pause of settlePauses) {
     await new Promise((resolve) => setTimeout(resolve, pause));
@@ -1068,7 +1069,7 @@ async function lookUp(path, body) {
       return true;
     } catch (error) {
       if (error.signedOut) throw error;
-      if (noAnswer(error) || error.code === "interrupted") continue;
+      if (undecided(error)) continue;
       if (resent && refusedEntry(error)) throw error;
       if (refusedEntry(error)) return false;
       if (resent) awaitsServer = checkOnly;
@@ -1078,9 +1079,12 @@ async function lookUp(path, body) {
   awaitsServer ||= Date.now();
   return false;
 }
-// Whether an entry sent again is refused for good. One that only met another
-// request on the server is not: the first attempt may still arrive.
-const refusedEntry = (error) => [400, 403, 409, 422].includes(error.status) && error.code !== "interrupted";
+// Whether a request came to nothing without saying anything about the entry: no
+// answer, one that could not be read, or it only met another one on the server.
+const undecided = (error) => noAnswer(error) || ["interrupted", "unread"].includes(error.code);
+// Whether an entry sent again is refused for good. As long as that is open the
+// first attempt may still arrive.
+const refusedEntry = (error) => [400, 403, 409, 422].includes(error.status) && !undecided(error);
 const entryOpen = (id) => entryDialog.open && entryDialog.dataset.recordWorkspace === id;
 async function workspaceRequest(id, body) {
   if (!navigator.onLine)
@@ -1105,6 +1109,7 @@ async function workspaceRequest(id, body) {
   // it is given up sooner; a photo takes its time to go out, though, and
   // nothing is heard meanwhile.
   const settles = !!recordAttempt && recordAttempt === body && body.ReceiptOnly && entryOpen(id);
+  const turn = endedSignIns;
   const soon = settles && !body.Ops.some((o) => o.Data?.File);
   try {
     const sent = ++readsSent;
@@ -1121,7 +1126,7 @@ async function workspaceRequest(id, body) {
       let settled = false, refused = null;
       if (settles)
         try {
-          settled = await settleSave(path, body);
+          settled = await settleSave(path, body, turn);
         } catch (error) {
           if (error.signedOut) throw error;
           refused = error;
@@ -5422,7 +5427,7 @@ async function checkRecordSave(retry = false, resend = false) {
   } catch (error) {
     // Still open whether it is saved: the next answer is waited for as before.
     if (recordAttempt && !error.signedOut && !refusedEntry(error))
-      awaitsServer = error.resent && !noAnswer(error) && error.code !== "interrupted" ? checkOnly
+      awaitsServer = error.resent && !undecided(error) ? checkOnly
         // Asked for just now, it may go out again; one resumed may be old.
         : since || (error.resent ? Date.now() : checkOnly);
     throw error;
@@ -11662,8 +11667,8 @@ document.addEventListener("change", (e) => {
     // Any other file chosen goes along to a type that takes one.
     const chosen = entryDialog.dataset.sharedReceipt ? [] : entryFiles(previous);
     // So does a new contact, through a type without contacts too, until an
-    // existing one is chosen.
-    const contact = previous.elements.Contact?.value ? [] : newContactIn(recordValues(previous));
+    // existing one is chosen or the donor is not to be a contact.
+    const contact = previous.elements.Contact?.value || previous.elements.newContact?.disabled ? [] : newContactIn(recordValues(previous));
     if (!current.elements.newContact) current.heldContact = contact;
     for (const [name, value] of contact) values.set(name, value === true ? "on" : value);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
@@ -12843,7 +12848,8 @@ document.addEventListener("click", (e) => {
         return;
       case "keepRecord":
         entryDialog.querySelector(".discard-check")?.remove();
-        entryDialog.querySelector("#record input:not([type=hidden]), #record select, #record textarea")?.focus();
+        // A locked form takes no focus; the way on is in the message.
+        entryDialog.querySelector(entryDialog.querySelector("#record[inert]") ? ".entry-error button" : "#record :is(input:not([type=hidden]), select, textarea)")?.focus();
         return;
       case "staySignedIn":
         await watchSession(true);
