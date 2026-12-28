@@ -4,7 +4,7 @@ import { countSummary, countTitle, nextWallet, savedCount } from "./closing-coun
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
-import { correctionDifferences, newContactIn, recordValues, restoreValues } from "./record-recovery.js";
+import { correctionDifferences, hold, recordValues, restoreValues, travelling } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
@@ -11674,9 +11674,10 @@ document.addEventListener("change", (e) => {
     const chosen = entryDialog.dataset.sharedReceipt ? [] : entryFiles(previous);
     // So does a new contact, through a type without contacts too, until an
     // existing one is chosen or the donor is not to be a contact.
-    const contact = previous.elements.Contact?.value || previous.elements.newContact?.disabled ? [] : newContactIn(recordValues(previous));
-    if (!current.elements.newContact) current.heldContact = contact;
-    for (const [name, value] of contact) values.set(name, value === true ? "on" : value);
+    const goes = recordValues(previous);
+    if (previous.elements.Contact?.value || previous.elements.newContact?.disabled) goes.delete("newContact");
+    hold(current, goes);
+    for (const [name, value] of travelling(goes)) values.set(name, value === true ? "on" : value);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));

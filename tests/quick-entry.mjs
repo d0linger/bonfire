@@ -195,6 +195,13 @@ async function broughtBack(phone) {
   // Another type keeps the photo and the new contact, and shows both.
   await at.start("expense", "Without a field " + tag, "2,10");
   await form.locator("[name=file]").setInputFiles(pages[0]);
+  // The wish for the full resolution goes along with the file.
+  const full = form.locator("[name=fullPhoto]");
+  await full.evaluate((box) => { box.checked = true; });
+  await dialog.locator("[name=type]").selectOption("sponsorship");
+  assert.equal(await full.count(), 0);
+  await dialog.locator("[name=type]").selectOption("income");
+  assert.equal(await full.isChecked(), true);
   await dialog.locator("[name=type]").selectOption("sponsorship");
   await button("Save").click();
   await dialog.getByRole("alert").getByText("This type of transaction takes no receipt.", { exact: false }).waitFor();
