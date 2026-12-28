@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // A booking, its new contact and its receipt go out as one request: all of
@@ -81,4 +83,43 @@ func TestPageOfAnotherSignInIsRefused(t *testing.T) {
 	}
 	save.Actor = own
 	f.atomic(a.syncEvent, path, save)
+}
+
+// Looking a lost entry up and printing slips wait for the installation lock
+// before they take the workspace. Taken the other way round, an account given
+// access to the workspace at that moment ended one of the two as a deadlock.
+func TestWorkspaceIsLockedAfterTheInstallation(t *testing.T) {
+	f := newTxFixture(t)
+	a, ctx := f.app, t.Context()
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic lock order", Starts: "2093-01-01", Ends: "2093-12-31"}).(fiscalYear)
+	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	holder, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(context.Background())
+	if _, err = holder.Exec(ctx, "SELECT pg_advisory_xact_lock(751025)"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.request(ctx, a.syncEvent, "/api/online?event="+f.event, request{CheckOperation: uuid()})
+		done <- err
+	}()
+	for i := 0; f.value("SELECT count(*)::text FROM pg_locks WHERE locktype='advisory' AND NOT granted") == "0"; i++ {
+		if i > 200 {
+			t.Fatal("the lookup never waited for the installation lock")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	// The workspace is still free for the one that holds the installation lock.
+	if _, err = holder.Exec(ctx, "SELECT 1 FROM events WHERE id=$1 FOR UPDATE NOWAIT", f.event); err != nil {
+		t.Fatalf("the waiting lookup holds the workspace: %v", err)
+	}
+	if err = holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
 }
