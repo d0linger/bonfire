@@ -11655,6 +11655,9 @@ document.addEventListener("change", (e) => {
     // it held, and it opens again once this entry is closed.
     // Any other file chosen goes along to a type that takes one.
     const chosen = entryDialog.dataset.sharedReceipt ? [] : entryFiles(previous);
+    // So does a new contact, through a type without contacts too.
+    current.heldContact = previous.elements.newContact ? [...values].filter(([name]) => name.startsWith("newContact")) : previous.heldContact || [];
+    for (const [name, value] of current.heldContact) values.set(name, value);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));

@@ -198,11 +198,14 @@ async function broughtBack(phone) {
   await form.locator("details.record-extra > summary").click();
   await form.getByRole("button", { name: "Add a new contact" }).click();
   await form.locator("[name=newContactName]").fill("Turned contact " + tag);
-  // One without a field for it on the way holds it.
+  // Types without a field for one of them on the way hold it.
+  await dialog.locator("[name=type]").selectOption("fee");
+  assert.equal(await form.locator("[name=newContactName]").count(), 0);
   await dialog.locator("[name=type]").selectOption("sponsorship");
+  assert.equal(await form.locator("[name=file]").count(), 0);
   await dialog.locator("[name=type]").selectOption("donation");
   assert.equal(await form.locator("[name=donorMode]:checked").inputValue(), "contact");
-  assert.ok(await form.locator("[name=newContactName]").isVisible());
+  assert.equal(await form.locator("[name=newContactName]:visible").inputValue(), "Turned contact " + tag);
   await dialog.locator("[name=type]").selectOption("income");
   assert.ok(await form.locator(".photo-pages li").isVisible());
   assert.ok(await form.locator("[name=newContactName]").isVisible());
