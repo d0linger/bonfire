@@ -4,7 +4,7 @@ import { countSummary, countTitle, nextWallet, savedCount } from "./closing-coun
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
-import { correctionDifferences, recordValues, restoreValues } from "./record-recovery.js";
+import { correctionDifferences, newContactIn, recordValues, restoreValues } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
@@ -423,7 +423,7 @@ function recordChanged() {
   const form = entryDialog.querySelector("#record");
   // Pages photographed one after the other are work as well; a single file is chosen again at once.
   return !!form && !!recordBaseline &&
-    (form.elements.file?.files?.length > 1 || !!form.dataset.filesGone || JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]));
+    (entryFiles(form).length > 1 || !!form.dataset.filesGone || JSON.stringify([...recordValues(form)]) !== JSON.stringify([...recordBaseline]));
 }
 // A booking typed in this tab outlives a reload or a crashed tab: its values
 // stay in the tab's session storage, which ends with the tab, until it is
@@ -11175,7 +11175,7 @@ async function submit(f) {
       throw Object.assign(Error("The receipt of this booking is missing. Choose it again, or save once more to enter the booking without it."), { field: "file" });
     }
     // And once more where the type chosen since takes none.
-    if (kind !== "attachment" && !f.elements.file && f.heldFiles?.length && !f.dataset.receiptAsked) {
+    if (kind !== "attachment" && !f.elements.file && (f.heldFiles?.length || f.dataset.filesGone) && !f.dataset.receiptAsked) {
       f.dataset.receiptAsked = "true";
       throw Error("This type of transaction takes no receipt. Save once more to enter it without the one chosen; it can be added as a supporting document afterwards.");
     }
@@ -11662,8 +11662,9 @@ document.addEventListener("change", (e) => {
     // Any other file chosen goes along to a type that takes one.
     const chosen = entryDialog.dataset.sharedReceipt ? [] : entryFiles(previous);
     // So does a new contact, through a type without contacts too.
-    current.heldContact = previous.elements.newContact ? [...values].filter(([name]) => name.startsWith("newContact")) : previous.heldContact || [];
-    for (const [name, value] of current.heldContact) values.set(name, value);
+    const contact = newContactIn(recordValues(previous));
+    if (!current.elements.newContact) current.heldContact = contact;
+    for (const [name, value] of contact) values.set(name, value === true ? "on" : value);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));

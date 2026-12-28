@@ -208,6 +208,15 @@ async function broughtBack(phone) {
   // Types without a field for one of them on the way hold it.
   await dialog.locator("[name=type]").selectOption("fee");
   assert.equal(await form.locator("[name=newContactName]").count(), 0);
+  // Closed or reloaded there, it is still a part of the entry.
+  await page.reload();
+  await button("Resume entry").click();
+  await form.waitFor();
+  assert.equal(await dialog.locator("[name=type]").inputValue(), "fee");
+  await form.locator("[name=file]").setInputFiles(pages[0]);
+  await button("Cancel").click();
+  await offer.getByRole("button", { name: "Bring back" }).click();
+  await form.waitFor();
   await dialog.locator("[name=type]").selectOption("sponsorship");
   assert.equal(await form.locator("[name=file]").count(), 0);
   await dialog.locator("[name=type]").selectOption("donation");
@@ -415,8 +424,10 @@ async function reloaded() {
   await page.reload();
   await button("Resume entry").click();
   await dialog.getByText("Select the attachment again.", { exact: false }).waitFor();
-  // Nor in another type.
+  // Nor in another type, one without a field for it included.
   await dialog.locator("[name=type]").selectOption("sponsorship");
+  await button("Save").click();
+  await dialog.getByRole("alert").getByText("This type of transaction takes no receipt.", { exact: false }).waitFor();
   await dialog.locator("[name=type]").selectOption("income");
   await button("Save").click();
   await dialog.getByRole("alert").getByText("The receipt of this booking is missing.", { exact: false }).waitFor();
