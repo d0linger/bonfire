@@ -93,6 +93,46 @@ func paidFromTakings(rows []row, wallet string, counted int64) int64 {
 	return max(0, min(paid, counted))
 }
 
+// waitingCents is what an open event holds that the general cashbook does not:
+// its own receipts less its payments, and the takings of a closing count that
+// are not posted yet. Takings handed over are in the cashbook, and so are the
+// bookings assigned to the event from there, which are no rows of its own.
+func waitingCents(rows []row) int64 {
+	var total int64
+	posted := map[string]int64{}
+	pooled := false
+	for _, r := range rows {
+		pooled = pooled || r.Kind == "count" && r.Data.Fields["countScope"] == "all" && r.Data.Phase != "Zwischenstand"
+		if r.Data.Amount == nil {
+			continue
+		}
+		switch r.Kind {
+		case "income", "donation", "payment", "presale", "card":
+			total += *r.Data.Amount
+			posted[r.ID] = *r.Data.Amount
+		case "refund", "expense", "reimbursement", "fee":
+			total -= *r.Data.Amount
+		}
+	}
+	// A posted settlement stands for its count's takings and is no movement of its own.
+	counted := func(wallet, settlement string, revenue func([]row) (int64, bool)) {
+		movements := slices.DeleteFunc(slices.Clone(rows), func(r row) bool { return r.ID == settlement })
+		if takings, known := revenue(movements); known {
+			total += takings - linkedReceipts(rows, wallet) - posted[settlement]
+		}
+	}
+	if pooled {
+		counted("", pooledSettlement, pooledRevenue)
+		return total
+	}
+	for _, r := range rows {
+		if r.Kind == "wallet" {
+			counted(r.ID, "settlement:"+r.ID, func(movements []row) (int64, bool) { return walletRevenue(movements, r.ID) })
+		}
+	}
+	return total
+}
+
 func withinCount(movement, closing data) bool {
 	if closing.Date == "" || movement.Date != closing.Date {
 		return closing.Date == "" || movement.Date < closing.Date

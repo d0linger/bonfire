@@ -24,7 +24,7 @@ import {
   eur,
   paidFromTakings,
 } from "../web/domain.js";
-import { overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
+import { openEventsMoney, overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -198,6 +198,9 @@ test("Journalfilter kombinieren Zeitraum, Kategorie, Konto, Bar und Zahlungsart"
     method: "Bar",
   };
   assert.equal(journalMatches(row, filters), true);
+  // The opening balance needs no document, so neither choice lists it.
+  for (const document of ["missing", "present"])
+    assert.equal(journalMatches({ ...row, Kind: "opening" }, { document }, new Set(document === "present" ? [row.ID] : [])), false);
   for (const key of Object.keys(filters))
     assert.equal(
       journalMatches(row, {
@@ -417,6 +420,21 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
     overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger] }),
     /<section class="trend trend-alone" aria-labelledby="trend-events" hidden><div class="trend-results"><\/div><\/section>/,
   );
+  // The money of open events is named once the server has said what they hold:
+  // not for the cashbook, a closed event or a reporting period.
+  const place = (events, period = "") => overview(ledger, rows, 0, 0, true, false, "Admin", period, true, false, { events })
+    .match(/<section id="open-events"[^>]*>.*?<\/section>/)?.[0];
+  assert.match(place([ledger, fair]), / hidden><\/section>$/);
+  const holding = { ...fair, WaitingCents: 15000 }, closed = { ...fair, ID: "g", Closed: true, WaitingCents: 700 };
+  assert.match(place([ledger, holding, closed]), /data-space="f".*Fair.*<strong>€\s150,00<\/strong><\/section>$/);
+  assert.doesNotMatch(place([ledger, holding, closed]), /hidden|data-space="g"/);
+  assert.match(place([ledger, { ...fair, WaitingCents: 0 }]), / hidden><\/section>$/);
+  // Several events are named with their parts, many are counted.
+  const several = (n) => openEventsMoney(Array.from({ length: n }, (_, i) => ({ ...fair, ID: "e" + i, WaitingCents: i ? 1000 : -500 })));
+  assert.equal([...several(3).matchAll(/data-space=/g)].length, 3);
+  assert.match(several(3), /-€\s5,00.*<strong>€\s15,00<\/strong>/);
+  assert.match(several(4), /<span>4 open events<\/span>.*<strong>€\s25,00<\/strong>/);
+  assert.equal(openEventsMoney([ledger, closed]), "");
   // Income below zero hangs below a zero line instead of looking like no income.
   const refunded = [r("income", 3000, "2027-03-01"), r("refund", 1000, "2027-04-01")];
   const signed = overview(ledger, refunded, 0, 0, true, false, "Admin", "", true, false, { events: [ledger] });

@@ -1054,6 +1054,31 @@ export function openEventsNote(events) {
   if (!open.length) return "All events closed";
   return [open.length + " open", ...(open.length > 3 ? [] : open.map((item) => verbatim(item.Name)))].join(" · ");
 }
+// Its place under the figures: as of now, so beside the year's balance and no
+// reporting period's.
+const openEventsSlot = (events) => {
+  const shown = openEventsMoney(events);
+  return '<section id="open-events" class="open-events" aria-labelledby="open-events-title"' + (shown ? "" : " hidden") + ">" + shown + "</section>";
+};
+// The money of events still open, which the cashbook does not hold yet: each
+// event's own bookings and its counted takings, as the server states them.
+export function openEventsMoney(events) {
+  const open = events.filter((item) => !item.General && !item.Closed && item.WaitingCents);
+  if (!open.length) return "";
+  const name = (item) => '<button type="button" class="text-button" data-space="' + esc(item.ID) + '">' + named(item) + "</button>" +
+    (open.length > 1 ? " " + esc(eur(item.WaitingCents)) : "");
+  return (
+    '<div><h2 id="open-events-title">Still in open events</h2><p>' +
+    (open.length > 3 ? "<span>" + open.length + " open events</span>" : open.map(name).join(" · ")) +
+    " · <span>not handed over to the cashbook yet, not part of the book balance</span></p></div><strong>" +
+    esc(eur(open.reduce((n, item) => n + item.WaitingCents, 0))) + "</strong>"
+  );
+}
+// The reporting periods an overview can be narrowed to.
+const periodPicker = (periods, chosen) => !periods.length ? "" :
+  '<label class="period-picker">Reporting period<select name="overview-period"><option value="">Entire workspace</option>' +
+  periods.map((r) => '<option translate="no" value="' + esc(r.ID) + '" ' + (r.ID === chosen ? "selected" : "") + ">" +
+    esc(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To) + "</option>").join("") + "</select></label>";
 export function overview(
   e,
   rows,
@@ -1085,26 +1110,7 @@ export function overview(
         (["account", "wallet", "bar"].includes(r.Kind) && (!r.Data.Date || r.Data.Date <= period.Data.To)) ||
         (r.Data.Date >= period.Data.Date && r.Data.Date <= period.Data.To),
     );
-  const scope = periods.length
-    ? '<label class="period-picker">Reporting period<select name="overview-period"><option value="">Entire workspace</option>' +
-      periods
-        .map(
-          (r) =>
-            '<option translate="no" value="' +
-            esc(r.ID) +
-            '" ' +
-            (r.ID === periodID ? "selected" : "") +
-            ">" +
-            esc(r.Data.Label) +
-            " · " +
-            dat(r.Data.Date) +
-            " – " +
-            dat(r.Data.To) +
-            "</option>",
-        )
-        .join("") +
-      "</select></label>"
-    : "";
+  const scope = periodPicker(periods, periodID);
   // Takings an event handed over to the cashbook stay its income, as in the event list.
   const money = eventMode || !e.General ? eventStatementSummary(rows) : summary(rows), handed = e.General ? 0 : sum(rows, ["wallet-link"]);
   const result = eventMode ? money.result : money.ear;
@@ -1187,6 +1193,7 @@ export function overview(
       result < 0 && (money.receipts || e.Closed) ? "negative" : "result",
     ) +
     "</div>" +
+    (online && !eventMode && e.General && !period ? openEventsSlot(events) : "") +
     lead +
     (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + transfersPanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
     // The cashbook's months; with a reporting period, its months and no event results.

@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -464,6 +465,8 @@ type listedEvent struct {
 	ReceiptsCents    *int64 `json:",omitempty"`
 	PaidCents        *int64 `json:",omitempty"`
 	OutstandingCents *int64 `json:",omitempty"`
+	// What an open event holds that the general cashbook does not.
+	WaitingCents *int64 `json:",omitempty"`
 	// A closing record exists. A closed event without one was added to a
 	// closed fiscal year and can still be deleted.
 	Documented bool `json:",omitempty"`
@@ -524,12 +527,51 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (listedEvent, error) {
+	listed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (listedEvent, error) {
 		var e listedEvent
 		err := row.Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year,
 			&e.ReceiptsCents, &e.PaidCents, &e.OutstandingCents, &e.Documented, &e.SheetResult, &e.Assigned)
 		return e, err
 	})
+	if err != nil || !overview {
+		return listed, err
+	}
+	return listed, a.addWaiting(ctx, listed)
+}
+
+// addWaiting adds to each open event what it still holds beside the cashbook.
+func (a *app) addWaiting(ctx context.Context, listed []listedEvent) error {
+	var open []string
+	for _, e := range listed {
+		if !e.General && !e.Closed {
+			open = append(open, e.ID)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	rows, err := a.db.Query(ctx, `SELECT event::text,id,kind,device::text,revision,data FROM settlement_entries
+		WHERE event=ANY($1::uuid[]) AND (kind IN ('wallet','count','wallet-link') OR kind=ANY($2))`, open, journalKinds)
+	if err != nil {
+		return err
+	}
+	entries := map[string][]row{}
+	var event string
+	var r row
+	if _, err = pgx.ForEachRow(rows, []any{&event, &r.ID, &r.Kind, &r.Device, &r.Revision, &r.Data}, func() error {
+		entries[event] = append(entries[event], r)
+		r = row{}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i := range listed {
+		if e := &listed[i]; slices.Contains(open, e.ID) {
+			waiting := waitingCents(entries[e.ID])
+			e.WaitingCents = &waiting
+		}
+	}
+	return nil
 }
 func audit(ctx context.Context, tx pgx.Tx, event, user, act, subject string) error {
 	_, err := tx.Exec(ctx, "INSERT INTO audit(event,username,action,subject) VALUES($1,$2,$3,$4)", event, user, act, subject)

@@ -486,8 +486,9 @@ export function documentsOnBookings(entries, listed) {
 export function journalMatches(row, filters, documented = new Set()) {
   const data = row.Data;
   return (
-    // Only money bookings carry a supporting document; the documents themselves never match.
-    (!filters.document || (monetary.has(row.Kind) && (filters.document === "missing") !== documented.has(row.ID))) &&
+    // Only money bookings carry a supporting document; the documents themselves
+    // and the opening balance, which needs none, never match.
+    (!filters.document || (monetary.has(row.Kind) && row.Kind !== "opening" && (filters.document === "missing") !== documented.has(row.ID))) &&
     (!filters.from || data.Date >= filters.from) &&
     (!filters.until || data.Date <= filters.until) &&
     (!filters.kind || row.Kind === filters.kind) &&

@@ -105,6 +105,8 @@ async function checkQuiet(page, where) {
   const event = page.locator(".trend-alone .trend-events li").filter({ hasText: quietFair.Name });
   await event.waitFor();
   assert.match(await event.innerText(), /30,00/, where);
+  // One open event is named without repeating the sum.
+  assert.match((await page.locator("#open-events").innerText()).replace(/\s+/g, " "), new RegExp("^Still in open events " + quietFair.Name + " · not handed over .* € 30,00$"), where);
   assert.equal(await page.locator(".trend-months").count(), 0, where);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + " is wider than the screen.");
   const report = await new AxeBuilder({ page }).include(".trend-alone").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -134,10 +136,18 @@ try {
   const eventsStep = desk.page.locator('.task[data-page="Veranstaltungsliste"] small');
   assert.match(await eventsStep.innerText(), /^2 open · /);
   const late = await call("events", { Year: year.ID, Name: "Chart late " + randomUUID().slice(0, 6), Starts: day("10-03"), Ends: day("10-03") });
+  // What the open events hold beside the cashbook stands under its figures,
+  // with each event's part and a way to it.
+  const held = desk.page.locator("#open-events");
+  assert.equal(money(await held.locator(":scope > strong").innerText()), 1237567);
+  assert.match(await held.innerText(), /30,00/);
+  await held.getByText("not handed over to the cashbook yet, not part of the book balance").waitFor();
+  assert.deepEqual((await held.getByRole("button").allInnerTexts()).sort(), [dinner.Name, fair.Name].sort());
   // A reporting period narrows the chart to its months and leaves out the events.
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
   await desk.page.waitForFunction(() => document.querySelectorAll(".trend-months > li").length === 1);
   assert.equal(await desk.page.locator(".trend-events").count(), 0);
+  assert.equal(await held.count(), 0);
   // The step still learns of the event recorded since: the page asks for the
   // events each time it is drawn, with or without the chart's event results.
   await eventsStep.filter({ hasText: "3 open" }).filter({ hasText: late.Name }).waitFor();
@@ -151,6 +161,7 @@ try {
   await desk.page.locator("select[name=overview-period]").selectOption("");
   await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();
   await eventsStep.filter({ hasText: "3 open" }).filter({ hasText: late.Name }).waitFor();
+  await held.locator(":scope > strong").filter({ hasText: "12.395,67" }).waitFor();
   // A month with bookings leads to them: March, clicked and so kept in the
   // line, opens the cashbook on its days, which the chips name.
   await desk.page.locator(".trend-months > li").nth(2).click();
@@ -159,6 +170,9 @@ try {
   assert.equal(await desk.page.locator(".journal tbody tr").count(), 2);
   assert.deepEqual(await desk.page.locator(".chips .chip").allInnerTexts(), ["From: 01/03/" + chartYear, "To: 31/03/" + chartYear]);
   await checkQuiet(desk.page, "1360 light, no cashbook bookings");
+  // The name leads to the event.
+  await desk.page.locator("#open-events").getByRole("button", { name: quietFair.Name, exact: true }).click();
+  await desk.page.waitForFunction((id) => location.hash.endsWith(id), quietFair.ID);
   await desk.context.close();
 
   const phone = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });

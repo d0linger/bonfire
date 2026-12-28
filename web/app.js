@@ -50,6 +50,7 @@ import {
   appNamed,
   outgoing,
   trendEvents,
+  openEventsMoney,
   openEventsNote,
   eventsStepNote,
 } from "./workplace.js";
@@ -1275,6 +1276,17 @@ function editableKinds() {
   return (!offlineEnabled && onOverview() ? ["opening"] : recordKinds(page, !offlineEnabled))
     .filter((kind) => kind !== "organization" || s.role === "Admin");
 }
+// What the page lists: the cashbook also shows its opening balance, the entry
+// its numbers start with. It is no booking to choose for a new entry there.
+const listedKinds = () => {
+  const kinds = recordKinds(page, !offlineEnabled);
+  return page === "Journal" && !offlineEnabled ? [...kinds, "opening"] : kinds;
+};
+// Whose rows can be corrected from the page's list.
+function correctableKinds() {
+  const kinds = editableKinds();
+  return kinds.length && listedKinds().includes("opening") && !kinds.includes("opening") ? [...kinds, "opening"] : kinds;
+}
 function canWrite() {
   if (!writableWorkspace())
     throw Error(
@@ -1687,7 +1699,7 @@ function filterPresets() {
       ["Sponsorships", { kind: "sponsorship" }],
     ],
     rows(),
-    recordKinds(page, !offlineEnabled),
+    listedKinds(),
     journalFilters,
   );
 }
@@ -1880,7 +1892,7 @@ function chooseSlips(trigger) {
   const f = entryDialog.querySelector("form");
   // The cashbook's own search, so both find the same.
   bindSlips(f, (query) => {
-    const found = searchWithDocuments(query, listedWithBooking(recordKinds(page, !offlineEnabled)));
+    const found = searchWithDocuments(query, listedWithBooking(listedKinds()));
     return (id) => found(byID.get(id));
   });
   // Not the search: on a phone its keyboard would cover the list.
@@ -1935,7 +1947,7 @@ function journalTable(list, editable = []) {
   // A table that lists part of the entries says that the totals cover all of them.
   const totalsOf =
     list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
-  const kinds = recordKinds(page, !offlineEnabled),
+  const kinds = listedKinds(),
     // What the list holds without a filter. Documents asked for by their type,
     // which it lists with their bookings otherwise, can be more than that.
     whole = (r) => kinds.includes(r.Kind),
@@ -2001,7 +2013,7 @@ function journalTable(list, editable = []) {
     basis +
     slipActions(sorted, numberOf) +
     (outside
-      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
+      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.</p>'
       : "") +
     '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
     (journalSort === "desc" ? "descending" : "ascending") +
@@ -3942,7 +3954,7 @@ function journalFilterFields() {
     [
       "kind",
       "Transaction type",
-      recordKinds(page, !offlineEnabled).map((k) => [k, types[k]]),
+      listedKinds().map((k) => [k, types[k]]),
     ],
     ...[
       ["category", "Category", "Category"],
@@ -4085,7 +4097,7 @@ function inspectBooking(trigger) {
         "</details>"
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
-    '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
+    '<div class="actions phone-actions">' + entryActions(row, correctableKinds()) + "</div>" +
     '<div class="actions">' + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -4419,8 +4431,8 @@ function searchWithDocuments(query, held) {
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
-  const passes = listFilter(kinds);
-  const held = listedWithBooking(kinds);
+  const listed = listedKinds(), passes = listFilter(listed);
+  const held = listedWithBooking(listed);
   const searched = filter.trim() ? searchWithDocuments(filter, held) : null;
   const set = rows().filter(
     (r) =>
@@ -4695,7 +4707,7 @@ function records() {
       : "") +
     "</form>" +
     (isBookingList()
-      ? journalTable(set, editableKinds())
+      ? journalTable(set, correctableKinds())
       : page === "Kontakte"
         ? contactsTable(set, editableKinds())
         : page === "Preise"
@@ -5055,7 +5067,7 @@ function bookingTypeSelector(kinds) {
 // a new booking takes over.
 function openRecord(trigger, item = null, copy = null) {
   canWrite();
-  const kinds = editableKinds();
+  const kinds = item ? correctableKinds() : editableKinds();
   if (!kinds.length || (item && !kinds.includes(item.Kind)) || (copy && !kinds.includes(copy.Kind))) return;
   edit = item;
   const [walletKind, countPhase] = (trigger?.dataset.walletAction || "").split(
@@ -5323,7 +5335,7 @@ async function resumeRecord(files = []) {
     throw error;
   }
   page = draft.page;
-  if (!writableWorkspace() || !editableKinds().includes(draft.kind)) {
+  if (!writableWorkspace() || !(draft.edited ? correctableKinds() : editableKinds()).includes(draft.kind)) {
     throw Error("This entry can no longer be edited in this workspace.");
   }
   const latest = draft.edited && rows().find(row => row.ID === draft.edited);
@@ -9362,30 +9374,34 @@ function requestedPlace() {
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
   return { page: requested, year, space };
 }
-// Two parts of an overview say what the fiscal year's events are: the
-// cashbook chart's event results, which need each event's figures, and the
-// Events step, which names the open events. Only the events list for the
-// overview carries both. The page shows what is known and asks for the
+// Three parts of an overview say what the fiscal year's events are: the
+// cashbook chart's event results, which need each event's figures, the money
+// still in open events, and the Events step, which names the open events. Only
+// the events list for the overview carries all of it. The page shows what is known and asks for the
 // current list each time it is drawn, as a booking in an event or an event
 // recorded or closed elsewhere changes it; it then fills in those parts
-// alone, so focus and scrolling stay where they are. Either part may be
+// alone, so focus and scrolling stay where they are. Any part may be
 // missing: an event's overview and a reporting period have no event results.
 // Only the latest answer is used.
 let eventFiguresAsked = 0;
 async function fillEventResults() {
-  const host = article.querySelector(".trend-results"), note = article.querySelector(eventsStepNote);
+  const host = article.querySelector(".trend-results"), note = article.querySelector(eventsStepNote), money = article.querySelector("#open-events");
   const year = selectedYear;
-  if ((!host && !note) || !year) return;
+  if ((!host && !note && !money) || !year) return;
   const asked = ++eventFiguresAsked;
   host?.setAttribute("aria-busy", "true");
   try {
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
     // An answer for a page no longer shown changes nothing: the events may
     // have changed meanwhile, as when one was deleted.
-    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || note).isConnected) return;
+    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || note || money).isConnected) return;
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
     if (note) note.textContent = openEventsNote(spaces);
+    if (money) {
+      money.innerHTML = openEventsMoney(spaces);
+      money.hidden = !money.innerHTML;
+    }
     if (!host) return;
     host.innerHTML = trendEvents(spaces);
     // Results without a monthly chart stand alone, hidden while there are none.
