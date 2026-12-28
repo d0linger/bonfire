@@ -84,6 +84,12 @@ try {
       // The details stay open below it, and the keyboard returns to the link.
       assert.ok(await receipt(picture).evaluate((link) => link === document.activeElement));
     }
+    // Back once more closes the details, and the cashbook stays.
+    const list = page.url();
+    await page.evaluate(() => history.back());
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(page.url(), list);
+    await page.locator('[data-booking-detail="' + booking.Target + '"]').click();
     // What the server says is said in the details.
     await page.route("**/api/booking-evidence?*", (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "This supporting file is unavailable." }));
     await receipt(picture).click();

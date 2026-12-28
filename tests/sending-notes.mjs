@@ -18,7 +18,8 @@ const plain = (text) => text.replace(/\s+/g, " ").trim();
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 try {
-  await Promise.all([[1360, 900, false], [390, 844, true]].map(async ([width, height, phone], n) => {
+  // One after the other: originals are rendered here, which takes its time.
+  for (const [n, [width, height, phone]] of [[1360, 900, false], [390, 844, true]].entries()) {
     const y = years[n], day = y + "-06-01", tag = randomUUID().slice(0, 6);
     const op = (Kind, Label, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data: { Label, Date: day, ...Data } });
     const year = await call("years", { Name: "Mailing exercise " + y, Starts: y + "-01-01", Ends: y + "-12-31" });
@@ -281,7 +282,7 @@ try {
     assert.equal(await state(third), "By post " + shown(day) + " Change");
     assert.deepEqual(errors, []);
     await context.close();
-  }));
+  }
 } finally {
   await browser.close();
 }
