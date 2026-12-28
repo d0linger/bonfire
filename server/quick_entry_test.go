@@ -24,8 +24,8 @@ func TestBookingWithContactAndReceiptIsOneSave(t *testing.T) {
 		}}, booking
 	}
 	stored := func(booking string) string {
-		return f.value(`SELECT (SELECT count(*) FROM entries WHERE id=$1)||' '||(SELECT count(*) FROM entries WHERE kind='attachment' AND data->>'Reference'=$1)||' '||
-			(SELECT count(*) FROM directory d JOIN entries e ON e.data->>'Contact'=d.id WHERE e.id=$1)`, booking)
+		return f.value(`SELECT (SELECT count(*) FROM entries WHERE id=$1)||' '||(SELECT count(*) FROM entries WHERE kind='attachment' AND data->>'Reference'=$1 AND data->>'File'=$2)||' '||
+			(SELECT count(*) FROM directory d JOIN entries e ON e.data->>'Contact'=d.id WHERE e.id=$1)`, booking, encoded)
 	}
 	path := "/api/online?event=" + ledger
 	good, booking := entry("Synthetic supplier", digestHex(raw))

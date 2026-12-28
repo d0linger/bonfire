@@ -106,7 +106,8 @@ export function showPages(form) {
   if (optional) box.hidden = !files.length;
   // A receipt taken along to a type that keeps the field folded away stays in view.
   if (optional && files.length) box.closest("details")?.setAttribute("open", "");
-  box.querySelector("[data-add-pages]").closest("label").hidden = files.length === 1 && !photo(files[0]);
+  // Nothing is joined to a PDF, by the camera either.
+  for (const add of form.querySelectorAll("[data-add-pages]")) add.closest("label").hidden = files.length === 1 && !photo(files[0]);
   if (files.length === 1 && optional)
     list.innerHTML = '<li><span class="page-no" translate="no">' + esc(files[0].name) + "</span>" + button("remove", 0, "Remove the receipt", "Remove") + "</li>";
   else list.innerHTML = files.length < 2 ? "" : files.map((_, i) =>

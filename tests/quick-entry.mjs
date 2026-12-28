@@ -15,7 +15,7 @@ const [y] = await unusedYears(call, 6000, 6900), day = y + "-04-08";
 const year = await call("years", { Name: "Quick entry " + y, Starts: y + "-01-01", Ends: y + "-12-31" });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General), route = "online?event=" + ledger.ID;
 const photo = (background) => sharp({ create: { width: 300, height: 400, channels: 3, background } }).jpeg().toBuffer();
-const file = (name, buffer) => ({ name, mimeType: "image/jpeg", buffer });
+const file = (name, buffer, mimeType = "image/jpeg") => ({ name, mimeType, buffer });
 const pages = [file("till.jpg", await photo("#ffffff")), file("back.jpg", await photo("#dddddd"))];
 const entries = async () => (await call(route, {})).entries;
 
@@ -85,6 +85,11 @@ async function together(phone) {
   assert.equal(await list.count(), 1);
   await receipt.getByRole("button", { name: "Remove the receipt" }).click();
   assert.equal(await list.count(), 0);
+  // Nothing is photographed onto a PDF.
+  await receipt.locator("[name=file]").setInputFiles(file("bill.pdf", Buffer.from("%PDF-1.4\n"), "application/pdf"));
+  assert.equal(await receipt.locator(".take-photo").isVisible(), false);
+  await receipt.getByRole("button", { name: "Remove the receipt" }).click();
+  assert.equal(await receipt.locator(".take-photo").isVisible(), phone);
   // A picture pasted into the form is added; cells of a spreadsheet are not.
   const paste = (text) => page.evaluate(async ([bytes, text]) => {
     const data = new DataTransfer();
@@ -302,6 +307,22 @@ async function lost() {
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await at.saved();
   assert.equal((await named("Fault " + tag)).length, 1);
+  await page.unroute("**/api/online?*");
+  // One the server fails on is not sent over and over: the person decides.
+  await at.start("expense", "Failing " + tag, "3,46");
+  writes.length = 0;
+  await page.route("**/api/online?*", (r) => (r.request().postDataJSON()?.Ops ? r.fulfill({ status: 500, body: "The database operation failed." }) : r.continue()));
+  await button("Save").click();
+  await button("Refresh entries").waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await button("Retry original entry").waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForResponse("**/health");
+  assert.equal(writes.length, 2);
+  await page.unroute("**/api/online?*");
+  await button("Retry original entry").click();
+  await at.saved();
+  assert.equal((await named("Failing " + tag)).length, 1);
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }
@@ -312,10 +333,10 @@ async function silent() {
   await at.book();
   await at.start("expense", "Silent " + tag, "3,50");
   await page.clock.install();
-  const taken = Promise.withResolvers();
-  await page.route("**/api/online?*", () => taken.resolve(), { times: 1 });
+  const taken = page.waitForRequest("**/api/online?*");
+  await page.route("**/api/online?*", () => {}, { times: 1 });
   await button("Save").click();
-  await taken.promise;
+  await taken;
   await page.clock.runFor(19000);
   assert.ok(await at.dialog.getByText("Saving…").first().isVisible(), "given up too early");
   await page.clock.runFor(1500);
@@ -334,12 +355,12 @@ async function reloaded() {
   await page.evaluate(() => sessionStorage.setItem("filler", "x".repeat(4900000)));
   await at.start("expense", "Reloaded " + tag, "3,60");
   await form.locator("[name=file]").setInputFiles(file("large.jpg", large));
-  const taken = Promise.withResolvers();
-  await page.route("**/api/online?*", (r) => (r.request().postDataJSON()?.Ops ? taken.resolve() : r.continue()));
+  const saves = (r) => r.url().includes("/api/online?") && r.postDataJSON()?.Ops, taken = page.waitForRequest(saves);
+  await page.route("**/api/online?*", (r) => (saves(r.request()) ? undefined : r.continue()));
   // An income keeps the field folded away: it opens for the choice.
   await dialog.locator("[name=type]").selectOption("income");
   await button("Save").click();
-  await taken.promise;
+  await taken;
   await page.unroute("**/api/online?*");
   await page.reload();
   await button("Resume entry").click();
@@ -363,6 +384,9 @@ async function reloaded() {
   await page.reload();
   await button("Resume entry").click();
   await dialog.getByText("Select the attachment again.", { exact: false }).waitFor();
+  // Nor in another type.
+  await dialog.locator("[name=type]").selectOption("sponsorship");
+  await dialog.locator("[name=type]").selectOption("expense");
   await button("Save").click();
   await dialog.getByRole("alert").getByText("The receipt of this booking is missing.", { exact: false }).waitFor();
   await button("Save").click();

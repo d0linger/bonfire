@@ -1032,7 +1032,8 @@ let savedAfterAll = false;
 let awaitsServer = 0;
 // So long an entry that did not arrive is also sent again without asking;
 // later the person may have entered it elsewhere, and decides.
-const resendWithin = 600000;
+// So does one the server failed on: it is only looked up from then on.
+const resendWithin = 600000, checkOnly = 1;
 async function settleSave(path, body) {
   const says = entryDialog.querySelector(".entry-status");
   if (says) says.textContent = "The connection was interrupted. BONFIRE is checking whether the entry was saved…";
@@ -1043,13 +1044,18 @@ async function settleSave(path, body) {
   }
 }
 async function lookUp(path, body) {
+  const turn = endedSignIns;
+  awaitsServer = 0;
   for (const pause of settlePauses) {
     await new Promise((resolve) => setTimeout(resolve, pause));
+    // Whoever signs in next does not send the entry of this sign-in.
+    if (turn !== endedSignIns) throw signInEnded();
     let resent = false;
     try {
       const { applied } = await api(path, { CheckOperation: body.Ops[0].ID }, auth, undefined, entryWait);
       if (applied !== true) {
         if (applied !== false) return false;
+        if (turn !== endedSignIns) throw signInEnded();
         resent = true;
         await api(path, body);
       }
@@ -1058,12 +1064,13 @@ async function lookUp(path, body) {
     } catch (error) {
       if (error.signedOut) throw error;
       if (noAnswer(error) || error.code === "interrupted") continue;
-      if (!refusedEntry(error)) break;
-      if (resent) throw error;
-      return false;
+      if (resent && refusedEntry(error)) throw error;
+      if (refusedEntry(error)) return false;
+      if (resent) awaitsServer = checkOnly;
+      break;
     }
   }
-  awaitsServer = Date.now();
+  awaitsServer ||= Date.now();
   return false;
 }
 // Whether an entry sent again is refused for good. One that only met another
@@ -5399,7 +5406,8 @@ async function checkRecordSave(retry = false, resend = false) {
     await settleRecord(retry, resend);
   } catch (error) {
     // Still open whether it is saved: the next answer is waited for as before.
-    if (recordAttempt && !error.signedOut && !refusedEntry(error)) awaitsServer = since;
+    if (recordAttempt && !error.signedOut && !refusedEntry(error))
+      awaitsServer = since && error.resent && !noAnswer(error) && error.code !== "interrupted" ? checkOnly : since;
     throw error;
   }
 }
@@ -5419,7 +5427,7 @@ async function settleRecord(retry, resend) {
         lockRecordForm(entryDialog.querySelector("#record"), false);
         keepDraft();
       }
-      throw error;
+      throw Object.assign(error, { resent: true });
     }
   } else {
     const receipt = await api(path, { CheckOperation: body.Ops[0].ID });
@@ -11143,7 +11151,7 @@ async function submit(f) {
     // Its receipt belongs to the booking just entered, whose identity is chosen here.
     const further = [...settled];
     // Asked once: the draft came back without its receipt.
-    if (kind !== "attachment" && !picked.length && f.dataset.filesGone && !f.dataset.receiptAsked) {
+    if (kind !== "attachment" && f.elements.file && !picked.length && f.dataset.filesGone && !f.dataset.receiptAsked) {
       f.dataset.receiptAsked = "true";
       throw Object.assign(Error("The receipt of this booking is missing. Choose it again, or save once more to enter the booking without it."), { field: "file" });
     }
@@ -11654,6 +11662,10 @@ document.addEventListener("change", (e) => {
       restored.add(input.name);
     }
     if (chosen.length && current.elements.file) putFiles(current.elements.file, chosen);
+    // A receipt still missing is asked for in the new type too, and one that
+    // a type without a file field left behind in the next that has one.
+    const gone = previous.dataset.filesGone || (chosen.length && !current.elements.file ? "all" : "");
+    if (gone) current.dataset.filesGone = gone;
     updateNewContact(current);
     suggestDefaults(current, restored);
     // Denominations taken over keep counting the amount.
