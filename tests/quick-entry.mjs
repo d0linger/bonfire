@@ -546,6 +546,17 @@ async function contacts() {
   assert.equal(await form.locator("[name=newContact]").isChecked(), false);
   await page.keyboard.press("Escape");
   await button("Discard entry").click();
+  // One that an invoice fills in beside the new contact, unusable, does not replace it.
+  await at.start("expense", "Beside " + tag, "2,00");
+  await form.locator("details.record-extra > summary").click();
+  await form.getByRole("button", { name: "Add a new contact" }).click();
+  await form.locator("[name=newContactName]").fill("Still wanted " + tag);
+  await form.locator("[name=Contact]").evaluate((select) => { select.value = [...select.options].find((o) => o.value).value; });
+  await dialog.locator("[name=type]").selectOption("fee");
+  await dialog.locator("[name=type]").selectOption("income");
+  assert.equal(await form.locator("[name=newContactName]").inputValue(), "Still wanted " + tag);
+  await page.keyboard.press("Escape");
+  await button("Discard entry").click();
   // An existing contact chosen in the type between replaces the new one.
   await at.start("expense", "Replaced " + tag, "2,00");
   await form.locator("details.record-extra > summary").click();

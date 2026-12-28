@@ -596,6 +596,9 @@ let startStop = null;
 // answers up after a minute; an entry without a file is answered in moments,
 // and one given up too early is looked up (settleSave).
 const answerWait = 65000, entryWait = 20000;
+// Tabs share one sign-in: the server refuses this page once another account
+// signed in elsewhere, so nothing is saved or read here in its name.
+const ofThisPage = () => (onlineUser ? { "X-Bonfire-Account": encodeURIComponent(onlineUser.user) } : {});
 async function api(path, body, token = auth, signal = startStop?.signal, wait = answerWait) {
   // A refusal then names the field it concerns, beside its message.
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
@@ -611,10 +614,8 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
     headers["X-Bonfire-Donor"] = "true";
   const saving = mayChange(body), turn = endedSignIns;
   const own = signal ? null : new AbortController();
-  // Tabs share one sign-in: the server refuses this page once another account
-  // signed in elsewhere, so nothing is saved or read here in its name. Signing
-  // out ends whichever it is.
-  if (onlineUser && path !== "logout") headers["X-Bonfire-Account"] = encodeURIComponent(onlineUser.user);
+  // Signing out ends whichever sign-in it is.
+  if (path !== "logout") Object.assign(headers, ofThisPage());
   const sent = body ? JSON.stringify(body) : undefined;
   const sending = reach("/api/" + path, {
     method: body ? "POST" : "GET",
@@ -11675,7 +11676,7 @@ document.addEventListener("change", (e) => {
     // So does a new contact, through a type without contacts too, until an
     // existing one is chosen or the donor is not to be a contact.
     const goes = recordValues(previous);
-    if (previous.elements.Contact?.value || previous.elements.newContact?.disabled) goes.delete("newContact");
+    if (previous.querySelector("[name=Contact]:enabled")?.value || previous.elements.newContact?.disabled) goes.delete("newContact");
     hold(current, goes);
     for (const [name, value] of travelling(goes)) values.set(name, value === true ? "on" : value);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
@@ -12388,7 +12389,7 @@ document.addEventListener("click", (e) => {
         download(from64(v.File, mime), evidenceName(v.Filename, mime));
       } else {
         const query = new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision });
-        const response = await reach("/api/attachment?" + query, {cache: "no-store"});
+        const response = await reach("/api/attachment?" + query, {cache: "no-store", headers: ofThisPage()});
         if (!response.ok) throw Error((await refusal(response)).slice(0, 240));
         const file = await response.blob();
         download(file, evidenceName(v.Filename, file.type));
