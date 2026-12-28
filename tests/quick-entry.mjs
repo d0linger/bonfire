@@ -628,6 +628,17 @@ async function oneTap() {
     assert.deepEqual(by.errors, []);
     await by.context.close();
   }));
+  // A year with two cashbooks opens none by itself: the shortcut takes the one chosen.
+  const two = await open(true, "/?record=income", (page) => page.route("**/api/events", async (r) => {
+    const response = await r.fetch(), events = await response.json();
+    await r.fulfill({ response, json: [...events, { ...ledger, ID: randomUUID(), Name: "Second cashbook" }] });
+  }));
+  await two.page.evaluate(() => document.querySelector('#tabbar [data-page="Journal"]').click());
+  await two.page.locator('article [data-space="' + ledger.ID + '"]').first().click();
+  await two.form.waitFor();
+  assert.equal(await two.dialog.locator("[name=type]").inputValue(), "income");
+  assert.deepEqual(two.errors, []);
+  await two.context.close();
 }
 
 try {

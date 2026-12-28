@@ -8601,7 +8601,7 @@ async function selectFiscalWorkspace(yearID, eventID) {
     : defaultLedger(spaces);
   if (eventID && !chosen)
     throw Error("This workspace is unavailable in the selected fiscal year.");
-  const turn = endedSignIns;
+  const turn = endedSignIns, hadNone = logged && !s;
   const out = chosen ? await workspaceRequest(chosen.ID, {}) : null;
   // An answer for a sign-in that has ended opens nothing for the next one.
   if (turn !== endedSignIns) throw signInEnded();
@@ -8635,10 +8635,11 @@ async function selectFiscalWorkspace(yearID, eventID) {
   } catch {
     // The current workspace also works when browser storage is disabled.
   }
-  // A receipt that waited for a general cashbook to open takes this one:
-  // after the action under way, or at once.
-  if (receiptAwaitsCashbook && s?.event.General && !offlineEnabled) {
-    receiptAwaitsCashbook = false;
+  // A receipt that waited for a general cashbook to open takes this one, and a
+  // shortcut the first workspace chosen: after the action under way, or at once.
+  const receiptGoes = receiptAwaitsCashbook && s?.event.General;
+  if (!offlineEnabled && (receiptGoes || (hadNone && s && shortcutWanted()))) {
+    if (receiptGoes) receiptAwaitsCashbook = false;
     offerSharedReceipt();
   }
 }
