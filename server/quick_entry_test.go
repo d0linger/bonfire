@@ -91,7 +91,7 @@ func TestPageOfAnotherSignInIsRefused(t *testing.T) {
 func TestWorkspaceIsLockedAfterTheInstallation(t *testing.T) {
 	f := newTxFixture(t)
 	a, ctx := f.app, t.Context()
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic lock order", Starts: "2093-01-01", Ends: "2093-12-31"}).(fiscalYear)
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic lock order", Starts: "2090-01-01", Ends: "2090-12-31"}).(fiscalYear)
 	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	holder, err := f.owner.Begin(ctx)
 	if err != nil {
