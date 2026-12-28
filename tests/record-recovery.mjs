@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, createUser } from "./local-api.mjs";
-import { openPage, openSidebar } from "./navigation.mjs";
+import { holdCheck, openPage, openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), date = "2538-02-15";
@@ -26,7 +26,7 @@ async function login(page, user="leitung", secret=testPassword()) {
 }
 async function workspace(width, clock=false) {
   const page = await browser.newPage({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390});
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(12000);
   if (clock) await page.clock.install();
   await page.goto(origin);
   await login(page);
@@ -52,11 +52,12 @@ try {
   await button(dialog,"Save").click();
   await cell(label).waitFor();
   await fill(desktop,label);
+  // The connection stays away for longer than the page's own checks.
   let payload;
   await desktop.route("**/api/online?*",async route => {
-    payload = route.request().postDataJSON();
+    payload ||= route.request().postDataJSON();
     await route.abort("failed");
-  },{times:1});
+  });
   // The same values again: the dialog asks once, and a second Save records it.
   await button(dialog,"Save").click();
   await dialog.getByRole("alert").getByText("This looks like a booking already recorded",{exact:false}).waitFor();
@@ -65,6 +66,7 @@ try {
   await button(dialog,"Refresh entries").waitFor();
   assert.ok(await dialog.locator("#record").evaluate(form => form.inert));
   assert.ok(await dialog.locator("[name=type]").isDisabled());
+  await desktop.unroute("**/api/online?*");
   await button(dialog,"Refresh entries").click();
   await button(dialog,"Retry original entry").waitFor();
   assert.equal(await desktop.locator("#record [name=Label]").inputValue(),label);
@@ -84,16 +86,20 @@ try {
     assert.equal(response.status(), 200);
     await route.fulfill({status: 200, contentType: "application/json", body: "{"});
   }, {times: 1});
+  const checked = await holdCheck(desktop);
   await button(dialog,"Save").click();
-  await button(dialog,"Refresh entries").waitFor();
+  // The entry arrived: the page finds it by itself.
+  await dialog.getByText("BONFIRE is checking whether the entry was saved",{exact:false}).waitFor();
   assert.ok(await dialog.locator("#record").evaluate(form => form.inert));
-  await button(dialog,"Refresh entries").click();
+  checked();
   await cell(unreadable).waitFor();
   assert.equal(await cell(unreadable).count(), 1);
 
   await fill(desktop,"Rejected " + run);
-  await desktop.route("**/api/online?*",route => route.abort("failed"),{times:1});
+  await desktop.route("**/api/online?*",route => route.abort("failed"));
   await button(dialog,"Save").click();
+  await button(dialog,"Refresh entries").waitFor();
+  await desktop.unroute("**/api/online?*");
   await button(dialog,"Refresh entries").click();
   await button(dialog,"Retry original entry").waitFor();
   await desktop.route("**/api/online?*",route => route.fulfill({status:422,body:"Validation rejected this entry."}),{times:1});

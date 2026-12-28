@@ -9,6 +9,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { holdCheck } from "./navigation.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
@@ -130,7 +131,7 @@ try {
   await page.locator("dialog[open]").getByText("Select the wallet that received the cash.").waitFor();
   await record.locator("[name=payWallet]").selectOption(wallet.Target);
   // The server saves the claim and its cash, but the answer is lost: the
-  // form saves nothing more until the entries are read again, which show the
+  // form looks the save up by itself instead of sending it again, so there is
   // one claim with its one cash payment.
   let lost;
   const answered = new Promise((done) => (lost = done));
@@ -141,16 +142,20 @@ try {
     lost();
   });
   const save = record.locator("button:not([type=button]):not([data-next])");
+  const checked = await holdCheck(page);
   try {
     await save.click();
     await Promise.race([answered, new Promise((_, fail) => setTimeout(() => fail(Error("The save sent no request.")), 15000))]);
   } finally {
     await page.unroute("**/api/online?event=*");
   }
-  await page.locator("dialog[open] .entry-error").filter({ hasText: "The server did not confirm this operation." }).waitFor();
   assert.equal(await save.isDisabled(), true);
-  await page.locator("dialog[open]").getByRole("button", { name: "Refresh entries" }).click();
+  checked();
   await record.waitFor({ state: "detached" });
+  // Its document is offered, as after any other save.
+  await page.locator("dialog[open]").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog[open]").waitFor({ state: "detached" });
   const now = await entries();
   const claim = now.find((r) => r.Kind === "sponsorship" && r.Data.Label === "Cash banner " + tag);
   assert.ok(claim, "The cash sponsorship was not saved.");

@@ -81,7 +81,11 @@ try {
 
     // A server error leaves the save unconfirmed and names the first part of
     // the request's ID.
-    await answerOnce(page, 500, { message: "The database operation failed." }, { "X-Request-ID": "0123abcd-0000-4000-8000-000000000000" });
+    // It fails the page's own check as well, so the person is asked to look.
+    await page.route("**/api/online?*", (route) => route.fulfill({
+      status: 500, contentType: "application/json", headers: { "X-Request-ID": "0123abcd-0000-4000-8000-000000000000" },
+      body: JSON.stringify({ message: "The database operation failed." }),
+    }));
     await button(dialog, "Save").click();
     await alert.getByText("Check the server records after reconnecting. · Reference 0123abcd", { exact: false }).waitFor();
     assert.equal(await page.locator('#record [aria-invalid="true"]').count(), 0, "A server error marked a field.");

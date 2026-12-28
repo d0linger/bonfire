@@ -1,0 +1,52 @@
+// What changed in BONFIRE, for the people who work with it: the overview lists
+// it until an account confirms it (server/news.go). Whoever changes something
+// people will notice adds it here under the next edition, in plain words.
+import { esc, icon } from "./workplace.js";
+
+// place: where the button leads, as the data of the action behind it.
+export const news = [
+  {
+    edition: 1,
+    title: "Receipt together with the booking",
+    text: "Take the photo or choose the file right in the form. Booking and receipt are saved in one step.",
+    place: { act: "docRecord", quickKind: "expense", label: "Open the form" },
+  },
+  {
+    edition: 1,
+    title: "New contact inside the form",
+    text: "A supplier or sponsor who is not in the list yet is entered there and saved with the booking.",
+  },
+  {
+    edition: 1,
+    title: "Expense with one tap",
+    text: "The plus button on the phone offers “Expense with receipt”, which opens the camera at once, and “Income received”.",
+    place: { act: "quickRecord", label: "Show the choice" },
+  },
+  {
+    edition: 1,
+    title: "Closed by mistake",
+    text: "After Cancel or ×, an entry can be brought back for 20 seconds.",
+  },
+  {
+    edition: 1,
+    title: "Connection lost while saving",
+    text: "BONFIRE checks by itself whether the booking arrived, and says so.",
+  },
+];
+export const newsEdition = Math.max(...news.map((item) => item.edition));
+
+/** The news an account has not confirmed yet. book: the page its entries go to. */
+export function newsCard(seen, book) {
+  const fresh = news.filter((item) => item.edition > seen);
+  if (!fresh.length) return "";
+  const way = ({ act, quickKind, label }, title) =>
+    '<button type="button" class="secondary" data-act="' + act + '" aria-haspopup="dialog" aria-label="' + esc(label + ": " + title) + '"' +
+    (quickKind ? ' data-quick-kind="' + quickKind + '" data-quick-page="' + esc(book) + '"' : "") + ">" + esc(label) + "</button>";
+  return (
+    '<section class="news" aria-labelledby="news-title"><div class="panel-head"><h2 id="news-title">New in BONFIRE</h2></div><ul>' +
+    fresh.map((item) =>
+      "<li>" + icon("Check") + "<div><strong>" + esc(item.title) + "</strong><p>" + esc(item.text) + "</p></div>" +
+      (item.place && book ? way(item.place, item.title) : "") + "</li>").join("") +
+    '</ul><div class="actions"><button type="button" data-act="newsSeen">Got it</button></div></section>'
+  );
+}

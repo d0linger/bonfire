@@ -4933,3 +4933,140 @@ input[readonly] {
   background: var(--neutral);
   color: var(--ink);
 }
+/* The receipt of a booking being entered. The camera is offered where there
+   is one to hold over the paper, pasting where there is a keyboard. */
+.receipt-field,
+.new-contact {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.receipt-field > legend,
+.new-contact > legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.receipt-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.receipt-field .photo-pages,
+.receipt-field .photo-size {
+  margin-top: 10px;
+}
+@media (pointer: coarse) {
+  .receipt-ways .file-button {
+    flex: 1 1 130px;
+  }
+  .paste-hint {
+    display: none;
+  }
+}
+@media (pointer: fine) {
+  .take-photo {
+    display: none;
+  }
+}
+.photo-pages .page-no {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A contact entered where it is needed, in place of the list. */
+.contact-cell {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+.contact-cell > label {
+  width: 100%;
+}
+.contact-cell[hidden],
+.new-contact[hidden] {
+  display: none;
+}
+.new-contact > .form {
+  padding: 0;
+}
+.new-contact > .hint {
+  margin: 10px 0 0;
+}
+/* An entry closed by mistake is brought back from here for a moment. */
+#discarded:not(:empty) {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+#discarded p {
+  min-width: 0;
+  margin: 0;
+}
+#discarded small {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#discarded button {
+  flex: none;
+}
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  #discarded:not(:empty) {
+    right: 12px;
+    bottom: calc(var(--tabbar-height, 70px) + 12px);
+    left: 12px;
+    max-width: none;
+  }
+}
+/* What changed in BONFIRE, until it is confirmed. */
+.news ul {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.news li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 4px 12px;
+}
+.news li > .ui-icon {
+  flex: none;
+  width: 18px;
+  margin-top: 2px;
+  color: var(--ok);
+}
+.news li > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.news li p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+@media print {
+  #discarded,
+  .news {
+    display: none !important;
+  }
+}

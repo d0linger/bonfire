@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears, within } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { holdCheck } from "./navigation.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const tag = randomUUID().slice(0, 8);
@@ -239,19 +240,21 @@ try {
     assert.equal(await stored(refused), 1);
 
     // The proxy's page says nothing about the save: it may have arrived. The
-    // entries are checked first, and it is booked once.
+    // page looks it up by itself, and it is booked once.
     const lost = "Lost answer " + viewport.width + " " + tag;
     await fill(lost);
     await page.route(later, async (route) => {
       await route.fetch();
       await route.fulfill(proxyPage);
     }, { times: 1 });
+    const checked = await holdCheck(page);
     await button(dialog, "Save").click();
-    await button(dialog, "Refresh entries").waitFor();
+    await dialog.getByText("BONFIRE is checking whether the entry was saved", { exact: false }).waitFor();
     assert.ok(await form.evaluate((f) => f.inert), "An unconfirmed entry can be changed" + at);
     await plain("A save without an answer");
-    await button(dialog, "Refresh entries").click();
+    checked();
     await dialog.waitFor({ state: "detached" });
+    await page.locator("#confirmation").getByText("BONFIRE checked that the entry is stored once.", { exact: false }).waitFor();
     assert.equal(await stored(lost), 1);
 
     // Reading again without a connection says so in the page's words.

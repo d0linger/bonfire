@@ -5,9 +5,19 @@ import { esc } from "./workplace.js";
 
 const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
 
-export const documentField =
-  '<label>PDF, JPEG or PNG<input type="file" name="file" accept="' + types + '" multiple required></label>' +
+const pages =
   '<div class="photo-pages" hidden><ol></ol><label class="file-button">Add a page<input type="file" data-add-pages accept="' + types + '" multiple></label></div>';
+
+export const documentField =
+  '<label>PDF, JPEG or PNG<input type="file" name="file" accept="' + types + '" multiple required></label>' + pages;
+
+// The receipt of a booking being entered: photographed, chosen or pasted.
+export const receiptField =
+  '<fieldset class="receipt-field"><legend>Receipt (optional)</legend><div class="receipt-ways">' +
+  '<label class="file-button take-photo">Take a photo<input type="file" data-add-pages data-take-photo accept="image/*" capture="environment"></label>' +
+  '<label class="file-button">Choose a file<input type="file" name="file" accept="' + types + '" multiple></label>' +
+  '<span class="muted paste-hint">or paste a picture</span></div>' + pages +
+  '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div></fieldset>';
 
 /** Files chosen for an input, as if picked by hand. */
 export function putFiles(input, files) {
@@ -91,11 +101,20 @@ export function showPages(form) {
   const button = (what, i, name, text) =>
     '<button type="button" class="secondary" data-page-' + what + '="' + i + '" aria-label="' + esc(name) + '">' + text + "</button>";
   const list = box.querySelector("ol");
-  list.innerHTML = files.length < 2 ? "" : files.map((_, i) =>
+  // Where the receipt is optional, a single file shows too, and can be taken out again.
+  const optional = !form.elements.file.required;
+  if (optional) box.hidden = !files.length;
+  // A receipt taken along to a type that keeps the field folded away stays in view.
+  if (optional && files.length) box.closest("details")?.setAttribute("open", "");
+  // Nothing is joined to a PDF, by the camera either.
+  for (const add of form.querySelectorAll("[data-add-pages]")) add.closest("label").hidden = files.length === 1 && !photo(files[0]);
+  if (files.length === 1 && optional)
+    list.innerHTML = '<li><span class="page-no" translate="no">' + esc(files[0].name) + "</span>" + button("remove", 0, "Remove the receipt", "Remove") + "</li>";
+  else list.innerHTML = files.length < 2 ? "" : files.map((_, i) =>
     '<li><span class="page-no">' + esc("Page " + (i + 1)) + "</span>" +
     (i ? button("up", i, "Move page " + (i + 1) + " forward", "Forward") : "") +
     button("remove", i, "Remove page " + (i + 1), "Remove") + "</li>").join("");
-  [...list.children].forEach((li, i) => li.prepend(thumb(files[i])));
+  [...list.children].forEach((li, i) => photo(files[i]) && li.prepend(thumb(files[i])));
 }
 
 document.addEventListener("change", (event) => {
@@ -105,6 +124,16 @@ document.addEventListener("change", (event) => {
   // Emptied, so the same photo can be chosen again.
   add.value = "";
   changePages(input, files);
+});
+// A picture on the clipboard, as from an e-mail or a screenshot, is added too.
+// Cells copied from a spreadsheet bring one along with their text: that is typed.
+document.addEventListener("paste", (event) => {
+  const form = event.target.closest?.("dialog")?.querySelector("form:has(.photo-pages)"), files = [...(event.clipboardData?.files || [])];
+  if (!form || form.inert || !files.length || event.clipboardData.types.includes("text/plain")) return;
+  // Nothing is joined to a PDF.
+  if (form.querySelector(".photo-pages [data-add-pages]").closest("label").hidden) return;
+  event.preventDefault();
+  changePages(form.elements.file, [...form.elements.file.files, ...files]);
 });
 document.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-page-up],[data-page-remove]");
@@ -120,6 +149,7 @@ document.addEventListener("click", (event) => {
     files.splice(Number(b.dataset.pageRemove), 1);
     changePages(form.elements.file, files);
     // Only a PDF left: no page is added to it.
-    (form.querySelector(".photo-pages").hidden ? form.elements.file : form.querySelector("[data-add-pages]")).focus();
+    const add = form.querySelector(".photo-pages [data-add-pages]");
+    (add.closest("[hidden]") ? form.elements.file : add).focus();
   }
 });
