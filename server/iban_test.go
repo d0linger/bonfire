@@ -48,8 +48,8 @@ func TestAccountAPaymentGoesTo(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
 	const first, second, day = "AT611904300234573201", "DE89370400440532013000", "2201-03-01"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic accounts", Starts: "2201-01-01", Ends: "2201-12-31"}).(fiscalYear)
-	next := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic accounts later", Starts: "2202-01-01", Ends: "2202-12-31"}).(fiscalYear)
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic payees", Starts: "2201-01-01", Ends: "2201-12-31"}).(fiscalYear)
+	next := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic payees later", Starts: "2202-01-01", Ends: "2202-12-31"}).(fiscalYear)
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	later := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", next.ID)
 	save := func(event string, ops ...op) error {
