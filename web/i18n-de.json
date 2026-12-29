@@ -3487,5 +3487,6 @@
   "The copy in S3 is tested too": "Auch die Kopie in S3 wird getestet",
   "The scheduled restore test now takes the local backup and the one in S3 storage in turn. The page Backup says for each when a test last passed.": "Der geplante Wiederherstellungstest nimmt jetzt abwechselnd das lokale Backup und das im S3-Speicher. Die Seite „Backup“ nennt für beide den letzten gelungenen Test.",
   "The audit log is checked every week": "Das Audit-Log wird jede Woche geprüft",
-  "BONFIRE logs every change to your books. Every Sunday it checks that no line of that log was altered or removed, keeps the result, and warns the administrators if something is wrong.": "BONFIRE hält jede Änderung an den Büchern im Audit-Log fest. Jeden Sonntag prüft es, ob darin eine Zeile verändert oder entfernt wurde, merkt sich das Ergebnis und warnt die Admins, wenn etwas nicht stimmt."
+  "BONFIRE logs every change to your books. Every Sunday it checks that no line of that log was altered or removed, keeps the result, and warns the administrators if something is wrong.": "BONFIRE hält jede Änderung an den Büchern im Audit-Log fest. Jeden Sonntag prüft es, ob darin eine Zeile verändert oder entfernt wurde, merkt sich das Ergebnis und warnt die Admins, wenn etwas nicht stimmt.",
+  "The audit log is being checked already. Try again in a moment.": "Das Audit-Log wird gerade schon geprüft. Bitte gleich noch einmal versuchen."
 }

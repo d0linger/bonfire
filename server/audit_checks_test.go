@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -288,9 +289,10 @@ func TestWeeklyAuditCheckRunsOncePerTurn(t *testing.T) {
 	kept("the app stopped", "")
 }
 
-// A check that began later must not be followed by the result of an earlier one,
-// which knows nothing of what happened to the log since.
-func TestAuditChecksRunOneAfterTheOther(t *testing.T) {
+// Of two checks at once, the one that read the log earlier could be kept as the
+// latest and hide what the other found. So the second is refused at once; it does
+// not hold a connection to the database until the first is done.
+func TestAuditChecksDoNotOverlap(t *testing.T) {
 	f := newTxFixture(t)
 	ctx := t.Context()
 	first, err := f.owner.Begin(ctx)
@@ -298,36 +300,22 @@ func TestAuditChecksRunOneAfterTheOther(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer first.Rollback(context.Background())
-	_, before, err := checkAuditLog(ctx, first, "", time.Now())
-	if err != nil {
+	if free, err := auditCheckFree(ctx, first); err != nil || !free {
+		t.Fatal(free, err)
+	}
+	before := f.value("SELECT count(*)::text FROM audit_checks")
+	_, err = f.request(ctx, f.app.startAuditCheck, "/api/admin/audit/integrity", map[string]string{})
+	var refused problem
+	if !errors.As(err, &refused) || refused.code != 409 {
+		t.Fatalf("a second check at the same time came to %v", err)
+	}
+	if after := f.value("SELECT count(*)::text FROM audit_checks"); after != before {
+		t.Fatalf("%s results are kept instead of %s", after, before)
+	}
+	if err = first.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	var out any
-	second := make(chan error, 1)
-	go func() {
-		var err error
-		out, err = f.request(ctx, f.app.startAuditCheck, "/api/admin/audit/integrity", map[string]string{})
-		second <- err
-	}()
-	for i := 0; f.value("SELECT count(*)::text FROM pg_locks WHERE locktype='advisory' AND NOT granted") == "0"; i++ {
-		if i == 200 {
-			t.Fatal("the second check does not wait for the first")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	// Written while it waits, this line belongs to what it reads.
-	if _, err = f.owner.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES('leitung','Synthetic','meanwhile')"); err != nil {
-		t.Fatal(err)
-	}
-	if err = first.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err = <-second; err != nil {
-		t.Fatal(err)
-	}
-	if after := out.(map[string]any)["Chains"].([]auditChainCheck); after[0].Lane != "Operations" || after[0].Entries != before[0].Entries+1 {
-		t.Fatalf("the second check read %+v, the first %+v", after, before)
-	}
+	f.intact("after the first check ended")
 }
 
 func TestAuditChecksAreKeptAndListed(t *testing.T) {
@@ -392,7 +380,8 @@ func TestAuditChecksAreKeptAndListed(t *testing.T) {
 	if metric("bonfire_audit_log_broken") != "0" || metric("bonfire_audit_log_checked_timestamp_seconds") != f.value("SELECT extract(epoch FROM max(at))::bigint::text FROM audit_checks") {
 		t.Fatal("the metrics do not tell the last check")
 	}
-	if _, err = f.owner.Exec(ctx, "INSERT INTO audit_checks(at,outcome) VALUES(now(),'broken'),(now()+interval '1 day','unfinished')"); err != nil {
+	// The time belongs to the same check, also where the clock ran ahead before.
+	if _, err = f.owner.Exec(ctx, "INSERT INTO audit_checks(at,outcome) VALUES('2999-01-01','intact'),(now(),'broken'),(now()+interval '1 day','unfinished')"); err != nil {
 		t.Fatal(err)
 	}
 	if metric("bonfire_audit_log_broken") != "1" || metric("bonfire_audit_log_checked_timestamp_seconds") != f.value("SELECT extract(epoch FROM at)::bigint::text FROM audit_checks WHERE outcome='broken'") {

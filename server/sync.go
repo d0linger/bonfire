@@ -1377,7 +1377,7 @@ func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
 	var open, clashes int
 	err := a.db.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed),(SELECT count(*) FROM operations WHERE outcome='Konflikt'),pg_database_size(current_database()),(SELECT coalesce(extract(epoch FROM max(completed_at)),0)::bigint FROM backup_history),(SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed AND last_seen<now()-interval '24 hours'),"+
 		"coalesce((SELECT (outcome='broken')::int FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),0),"+
-		"(SELECT coalesce(extract(epoch FROM max(at)),0)::bigint FROM audit_checks WHERE outcome<>'unfinished')").Scan(&open, &clashes, &dbBytes, &backupAt, &stale, &broken, &checked)
+		"coalesce((SELECT extract(epoch FROM at)::bigint FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),0)").Scan(&open, &clashes, &dbBytes, &backupAt, &stale, &broken, &checked)
 	if err != nil {
 		http.Error(w, "unavailable", 503)
 		return

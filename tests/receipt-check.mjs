@@ -54,9 +54,13 @@ const visit = async (width, height, touch, storageState) => {
   });
   const press = (name) => dialog.getByRole("button", { name, exact: true }), count = dialog.locator(".check-count"), title = dialog.locator(".check-booking strong");
   const open = async () => {
-    await page.getByRole("button", { name: "Check receipts" }).click();
-    await page.getByRole("dialog", { name: "Check receipts" }).waitFor();
+    const button = page.getByRole("button", { name: "Check receipts" });
+    await button.waitFor();
+    // The page itself has asked for all it needs.
+    await page.waitForLoadState("networkidle");
     sent.length = 0;
+    await button.click();
+    await page.getByRole("dialog", { name: "Check receipts" }).waitFor();
   };
   const plain = async (what) => {
     const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();

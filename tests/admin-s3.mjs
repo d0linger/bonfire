@@ -68,7 +68,8 @@ assert.equal(bytes.subarray(0, 8).toString(), "BONFIRE2");
 const verified = await run("probe", name);
 assert.equal(verified.receipt.Name, name);
 assert.match(verified.receipt.Hash, /^[a-f0-9]{64}$/);
-assert.deepEqual([verified.tests.s3.outcome, verified.tests.s3.name, verified.recent[0].name], ["ok", name, name]);
+assert.ok(verified.tests.s3.passed);
+assert.deepEqual([verified.tests.s3.failed, verified.recent[0].name], [undefined, name]);
 
 // One byte of the newest copy changes in the storage. The next scheduled test is
 // the local backup's turn, which was not tested yet; the one after it finds it.
@@ -97,7 +98,7 @@ const first = await tested("local");
 assert.deepEqual([first.recent[0].outcome, first.recent[0].name, first.testTurn], ["ok", local, ["s3", "local"]]);
 const second = await tested("s3");
 assert.deepEqual([second.recent[0].outcome, second.recent[0].name, second.recent[0].message], ["failed", name, "The backup is incomplete, unreadable or encrypted with another key."]);
-assert.deepEqual([second.probe.outcome, second.tests.s3.outcome, second.tests.s3.passed, second.testTurn], ["failed", "failed", verified.tests.s3.passed, ["local", "s3"]]);
+assert.deepEqual([second.probe.outcome, second.tests.s3.failed, second.tests.s3.passed, second.testTurn], ["failed", second.recent[0].at, verified.tests.s3.passed, ["local", "s3"]]);
 await schedule("probe", "");
 console.log(
   "PASS S3-Verbindung, verschlüsseltes Objekt, Prüfung nach dem Hochladen, Download, Wiederherstellungsproben im Wechsel und eine beschädigte Kopie",

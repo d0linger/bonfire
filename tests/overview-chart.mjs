@@ -181,6 +181,9 @@ try {
   await phone.page.locator("#trend > summary").tap();
   await phone.page.locator(".trend-months").waitFor();
   await check(phone.page, "390 dark");
+  // Each open event has a line of its own there, apart enough for a finger.
+  const lines = await phone.page.locator("#open-events button").evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).map((r) => [Math.round(r.top), Math.round(r.bottom)]));
+  assert.ok(lines.length === 2 && lines[1][0] - lines[0][1] >= 4, "The names of the open events touch: " + lines);
   // Without a pointer that hovers, a tap shows a month's figures in the line
   // under the bars, and they stay there.
   assert.equal(await phone.page.evaluate(() => matchMedia("(hover: hover)").matches), false);

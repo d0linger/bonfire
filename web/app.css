@@ -1104,6 +1104,7 @@ details > summary + section {
 }
 .open-events .held {
   display: inline-block;
+  margin-bottom: 4px;
 }
 .open-events .text-button {
   padding-inline: 0;
@@ -2220,8 +2221,8 @@ section .statement-line {
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
-/* A count the focus moves to comes into view above that bar. */
-:is(#record > .form-body, dialog.entry-modal):has(.count-bar) {
+/* While counting, what the focus moves to comes into view above that bar. */
+:is(#record > .form-body, dialog.entry-modal):has(.count-pieces:not([hidden], [hidden] *)) {
   scroll-padding-bottom: calc(110px + var(--save-row, 0px));
 }
 .count-bar > * {

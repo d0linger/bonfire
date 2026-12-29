@@ -12341,6 +12341,7 @@ document.addEventListener("change", (e) => {
     const previous = entryDialog.querySelector("#record");
     const values = new FormData(previous);
     kind = e.target.value;
+    countingIn(previous, false);
     previous.outerHTML = recordForm();
     const current = entryDialog.querySelector("#record");
     // A shared receipt belongs to a supporting document: another type leaves

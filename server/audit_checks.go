@@ -67,13 +67,17 @@ func verifyAuditChains(ctx context.Context, tx pgx.Tx) ([]auditChainCheck, error
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[auditChainCheck])
 }
 
+// auditCheckFree says whether no other check runs, also in a second instance, and
+// keeps others out until tx ends: so the latest result is also the one that read
+// the log last.
+func auditCheckFree(ctx context.Context, tx pgx.Tx) (free bool, err error) {
+	err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended('audit-check',0))").Scan(&free)
+	return free, err
+}
+
 // checkAuditLog runs a check and keeps what it found, by the account that asked
-// for it or, without one, as the weekly check. Checks run one after the other, so
-// the latest result is also the one that read the log last.
+// for it or, without one, as the weekly check.
 func checkAuditLog(ctx context.Context, tx pgx.Tx, by string, at time.Time) (string, []auditChainCheck, error) {
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('audit-check',0))"); err != nil {
-		return "", nil, err
-	}
 	chains, err := verifyAuditChains(ctx, tx)
 	if err != nil {
 		return "", nil, err
@@ -124,14 +128,12 @@ func (a *app) weeklyAuditCheck(ctx context.Context, now time.Time) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	// While another check runs, also that of a second instance, this one waits for
-	// its next minute. A row from the future comes from a clock that was wrong and
-	// counts for nothing.
-	var mine, due bool
-	err = tx.QueryRow(limited, "SELECT pg_try_advisory_xact_lock(hashtextextended('audit-check',0))").Scan(&mine)
-	if err != nil || !mine {
+	// While another check runs, this one waits for its next minute.
+	if free, err := auditCheckFree(limited, tx); err != nil || !free {
 		return err
 	}
+	// A row from the future comes from a clock that was wrong and counts for nothing.
+	var due bool
 	err = tx.QueryRow(limited, `SELECT NOT EXISTS(SELECT FROM audit_checks WHERE username IS NULL AND at<=$1
 		AND CASE outcome WHEN 'unfinished' THEN at>$2 ELSE at>=$3 END)`, now, now.Add(-auditCheckRetry), auditCheckTurn(now)).Scan(&due)
 	if err != nil || !due {
@@ -165,6 +167,11 @@ func (a *app) startAuditCheck(ctx context.Context, w http.ResponseWriter, r *htt
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if free, err := auditCheckFree(ctx, tx); err != nil {
+		return nil, err
+	} else if !free {
+		return nil, problem{409, "The audit log is being checked already. Try again in a moment."}
+	}
 	at := time.Now().UTC()
 	outcome, chains, err := checkAuditLog(ctx, tx, user, at)
 	if err != nil {

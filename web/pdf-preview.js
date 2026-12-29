@@ -91,7 +91,10 @@ export async function displayPages(host, blob, named, turned) {
     const mine = ++asked;
     await look(async (file) => {
       const [canvas, words] = await file.draw(number, () => large.clientWidth || 600);
-      if (mine !== asked) return;
+      // Phones limit the memory of all pictures: the one not shown gives its back.
+      const gone = mine === asked ? large.querySelector("canvas") : canvas;
+      if (gone) gone.width = 0;
+      if (gone === canvas) return;
       canvas.setAttribute("role", "img");
       canvas.setAttribute("aria-label", named(number));
       large.replaceChildren(canvas, words);

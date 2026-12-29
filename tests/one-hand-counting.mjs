@@ -214,7 +214,7 @@ async function bulk() {
 // A collection counted at the table: its amount follows the keys, on a screen
 // of 320 pixels too.
 async function booking() {
-  const { context, page, dialog, key, undo, last, total } = await open(320, 640, ledger, "Journal");
+  const { context, page, dialog, key, undo, last, total, kept } = await open(320, 640, ledger, "Journal");
   await page.locator('article [data-act="focusEntry"]').first().click();
   const amount = dialog.locator("[name=amount]");
   await dialog.locator("[name=withPieces]").check();
@@ -230,6 +230,10 @@ async function booking() {
   }
   assert.ok(await dialog.locator("#record > .form-body").evaluate((e) => e.scrollWidth <= e.clientWidth + 1), "The lines are wider than the form.");
   await check(page, "A booking counted in coins and notes");
+  // Another type without coins in the same window lets the screen go dark again.
+  assert.deepEqual(await kept(), [1, 1]);
+  await dialog.locator("[name=type]").selectOption("bill");
+  await page.waitForFunction(() => !window.screenKept.held());
   await context.close();
 }
 
