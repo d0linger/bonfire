@@ -82,14 +82,16 @@ test("a contact merged into another is that one, also in closed periods", () => 
     row("gone", "contact", { Label: "Old bakery", Retired: true }),
     row("bill", "bill", { Contact: "former" }),
     row("settled", "expense", { Fields: { bill: "bill" } }),
+    row("statement", "import-source"),
+    row("imported", "expense", { Reference: "statement", Fields: { bill: "bill" } }),
     row("typed", "expense", { Fields: { issuer: "pump works" } }),
     row("today", "expense", { Contact: firm }),
     row("bread", "expense", { Contact: "gone" }),
     row("lost", "expense", { Contact: "unknown" }),
   ];
   const partner = partnerOf(rows);
-  assert.deepEqual(["bill", "settled", "typed", "today", "bread", "lost"].map((id) => partner(rows.find((r) => r.ID === id))), [firm, firm, firm, firm, "gone", "unknown"]);
-  assert.deepEqual(bookingPartners(rows, recordKinds("Journal", true)).find(({ key }) => key === firm), { key: firm, name: "Pump Works Ltd", count: 4 });
+  assert.deepEqual(["bill", "settled", "imported", "typed", "today", "bread", "lost"].map((id) => partner(rows.find((r) => r.ID === id))), [firm, firm, firm, firm, firm, "gone", "unknown"]);
+  assert.deepEqual(bookingPartners(rows, recordKinds("Journal", true)).find(({ key }) => key === firm), { key: firm, name: "Pump Works Ltd", count: 5 });
   // The partner of a filter kept before a merge, or before the typed name became a contact's.
   assert.deepEqual(["former", hall, firm, "pump works ltd", "anna example", "gone"].map((Contact) => partner({ Data: { Contact } })), [firm, firm, firm, firm, "anna example", "gone"]);
   // However many merges came one after another; two that name each other end all the same.

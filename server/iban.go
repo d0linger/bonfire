@@ -68,7 +68,8 @@ func (a *app) lastTransfer(ctx context.Context, w http.ResponseWriter, r *http.R
 	err = a.db.QueryRow(ctx, `WITH RECURSIVE same(id) AS (
 			SELECT $1::text UNION SELECT c.id FROM directory c JOIN same ON c.data->'Fields'->>'mergedInto'=same.id)
 		SELECT e.data->'Fields'->>'iban',e.data->>'Date' FROM entries e
-		WHERE e.kind='expense' AND e.data->>'Contact' IN (SELECT id FROM same) AND coalesce(e.data->'Fields'->>'iban','')<>''
+		WHERE e.kind='expense' AND e.data->>'Method'='Überweisung'
+			AND e.data->>'Contact' IN (SELECT id FROM same) AND coalesce(e.data->'Fields'->>'iban','')<>''
 		-- Of several on one day the one entered last.
 		ORDER BY e.data->>'Date' DESC,(SELECT min(h.id) FROM journal_history h WHERE h.event=e.event AND h.target=e.id) DESC LIMIT 1`,
 		contact).Scan(&last.IBAN, &last.Date)

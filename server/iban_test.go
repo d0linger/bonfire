@@ -114,6 +114,13 @@ func TestAccountAPaymentGoesTo(t *testing.T) {
 	if got := last(supplier); got != `{"iban":"`+second+`","date":"2202-02-01"}` {
 		t.Fatalf("of one day: %s", got)
 	}
+	// A cash payment goes to no account, whatever it names.
+	if err := save(later, op{Kind: "expense", Target: uuid(), Data: data{Label: "Synthetic cash payment", Date: "2202-07-01", Amount: amount(100), Contact: supplier, Method: "Bar", Fields: account(first)}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(supplier); got != `{"iban":"`+second+`","date":"2202-02-01"}` {
+		t.Fatalf("a cash payment: %s", got)
+	}
 	// What was paid to a duplicate counts for the contact it was merged into.
 	kept := uuid()
 	if err := save(ledger, op{Kind: "contact", Target: kept, Data: data{Label: "Synthetic hose supplier kept", Date: day}}); err != nil {

@@ -106,7 +106,15 @@ try {
     // A receivable says its day and what is open of it.
     await dialog.locator("[name=type]").selectOption("payment");
     assert.deepEqual((await form.locator("[name=Reference] option").allTextContents()).slice(1).map((text) => text.replace(/\s+/g, " ")), ["Banner · " + said("02-03") + " · open € 70,00"]);
+    // Chosen for its payment, it stays chosen for a document, in view.
+    const inView = () => chosen.evaluate((input) => {
+      const row = input.closest("label").getBoundingClientRect(), list = input.closest(".assign-list").getBoundingClientRect();
+      return row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
+    });
+    await form.locator("[name=Reference]").selectOption(banner.Target);
     await dialog.locator("[name=type]").selectOption("attachment");
+    assert.equal(await chosen.inputValue(), banner.Target);
+    assert.ok(await inView(), "the choice taken over lies outside the list's view");
     await form.locator("[name=Label]").fill("Hose receipt");
     await form.locator(".pick-row").filter({ hasText: "Opening balance" }).click();
     // Resumed after a reload, the choice is back and in view.
@@ -114,10 +122,6 @@ try {
     await page.getByRole("button", { name: "Resume entry" }).click();
     await form.waitFor();
     assert.equal(await form.locator("[name=Label]").inputValue(), "Hose receipt");
-    const inView = () => chosen.evaluate((input) => {
-      const row = input.closest("label").getBoundingClientRect(), list = input.closest(".assign-list").getBoundingClientRect();
-      return row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
-    });
     assert.ok(await inView(), "the resumed choice lies outside the list's view");
     await search.fill("hose 5.3.");
     await form.locator(".pick-row").filter({ hasText: "Hose test" }).click();

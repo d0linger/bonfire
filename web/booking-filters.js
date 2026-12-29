@@ -71,8 +71,9 @@ export function partnerOf(rows) {
   };
   return ({ Kind, Data }) => {
     if (Kind === "attachment" || Data.Status === "Anonym") return "";
-    const settled = byID.get(Data.Reference) || byID.get(Data.Fields?.bill);
-    return known(Data.Contact || settled?.Data.Contact || sameWords(Data.Fields?.issuer || Data.Fields?.payer));
+    // An imported payment refers to its statement and names its invoice beside it.
+    const settled = [Data.Reference, Data.Fields?.bill].map((id) => byID.get(id)?.Data.Contact).find(Boolean);
+    return known(Data.Contact || settled || sameWords(Data.Fields?.issuer || Data.Fields?.payer));
   };
 }
 // The partners of the entries of these kinds, by name, each with its number of

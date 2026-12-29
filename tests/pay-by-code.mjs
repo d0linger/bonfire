@@ -98,13 +98,17 @@ try {
     await type("amount", "");
     await box.getByText("For a code to scan, enter the amount.").waitFor();
     assert.equal(await box.locator("img").count(), 0);
-    // An amount that is counted is in the code as well, at once.
+    // Notes and coins are no transfer: no code while they are counted, and none
+    // with the amount before afterwards.
+    await type("amount", "300");
+    await shows("Hose supply", hoses, 30000, "R-17");
     await form.locator("[name=withPieces]").check();
+    await box.waitFor({ state: "hidden" });
+    assert.equal(await form.locator("[name=field_iban]").isEnabled(), false);
     await type("coin1000", "2");
-    await shows("Hose supply", hoses, 2000, "R-17");
-    await type("coin1000", "3");
-    await shows("Hose supply", hoses, 3000, "R-17");
+    assert.equal(await box.isVisible(), false);
     await form.locator("[name=withPieces]").uncheck();
+    await shows("Hose supply", hoses, 2000, "R-17");
     await type("amount", "300,00");
     await form.locator("[name=Method]").selectOption("Bar");
     await box.waitFor({ state: "hidden" });
@@ -217,24 +221,28 @@ try {
     await page.getByRole("button", { name: "Resume entry" }).click();
     await shows("Pump works", pumps, 3000, "P-2");
     await leave();
-    // An account taken out by hand is not put back by an answer that comes later.
-    let answer;
-    const held = new Promise((go) => (answer = go));
-    await page.route("**/api/contacts/last-transfer*", async (route) => {
-      await held;
-      await route.continue();
-    });
-    await pay(ledger, changed);
-    await shows("Hose supply", moved, 9000, "R-18");
-    await type("field_iban", "");
-    const answered = page.waitForResponse("**/api/contacts/last-transfer*");
-    answer();
-    await (await answered).finished();
-    await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
-    assert.equal(await form.locator("[name=field_iban]").inputValue(), "");
-    await box.getByText("For a code to scan, enter the IBAN from the invoice.").waitFor();
-    await page.unroute("**/api/contacts/last-transfer*");
-    await leave();
+    // What was typed or taken out by hand is not filled in again by an answer
+    // that comes later, whether the invoice names an account or not.
+    for (const one of [changed, next]) {
+      let answer;
+      const held = new Promise((go) => (answer = go));
+      await page.route("**/api/contacts/last-transfer*", async (route) => {
+        await held;
+        await route.continue();
+      });
+      await pay(ledger, one);
+      await form.locator("[name=Method]").selectOption("Überweisung");
+      await type("field_iban", tents);
+      await type("field_iban", "");
+      const arrived = page.waitForResponse("**/api/contacts/last-transfer*");
+      answer();
+      await (await arrived).finished();
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+      await page.unroute("**/api/contacts/last-transfer*");
+      assert.equal(await form.locator("[name=field_iban]").inputValue(), "");
+      await box.getByText("For a code to scan, enter the IBAN from the invoice.").waitFor();
+      await leave();
+    }
     // The last payment cannot always be asked for, which says so and stops
     // nothing. The contact's own account is compared all the same.
     await page.route("**/api/contacts/last-transfer*", (route) => route.abort());

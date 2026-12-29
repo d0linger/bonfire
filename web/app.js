@@ -555,11 +555,13 @@ entryDialog.addEventListener("input", (e) => {
   if (e.target.type === "file" && e.target.name && e.target.form) delete e.target.form.dataset.filesGone;
 });
 // What is typed into a payment shows in its code at once. A method chosen by
-// hand stays, whichever invoice is chosen afterwards.
+// hand stays, whichever invoice is chosen afterwards, and an account typed or
+// taken out by hand stays until another invoice or payee is chosen.
 entryDialog.addEventListener("input", (e) => {
   const form = e.target.form, name = e.target.name;
   if (form?.id !== "record" || name === "field_bill") return;
   if (name === "Method") form.dataset.methodChosen = "true";
+  if (name === "field_iban") form.dataset.ibanTyped = "true";
   if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
   const box = form.querySelector(".pay-code[hidden]");
   showTransfer(form);
@@ -2829,7 +2831,7 @@ function lastPaid(form, contact) {
       asked.set(contact, last);
       if (!form.isConnected || payeeOf(form)?.ID !== contact) return;
       const untouched = !recordChanged();
-      if (last?.iban && !form.elements.field_iban.value && !namedIBAN(form)) fillTransfer(form);
+      if (last?.iban && !form.elements.field_iban.value && !form.dataset.ibanTyped) fillTransfer(form);
       if (untouched) recordBaseline = recordValues(form);
       else keepDraft();
       showTransfer(form);
@@ -2844,26 +2846,22 @@ function paysAsSaved(form) {
   const f = form.elements, saved = edit?.Data;
   return !!saved && f.field_bill.value === (saved.Fields?.bill || "") && (!f.Contact || !saved.Contact || f.Contact.value === saved.Contact);
 }
-// The account the invoice or its payee names, or the booking was saved with.
-// The one an invoice names is its own contact's; where it has none yet, it
-// stays the invoice's with whom is chosen here, and showTransfer says when the
-// contact has another.
-function namedIBAN(form) {
-  if (paysAsSaved(form)) return edit.Data.Fields?.iban;
-  const f = form.elements, bill = chosenBill(form), payee = payeeOf(form), added = f.newContact?.checked;
-  const issuer = bill?.Data.Contact, other = issuer && (added || payee && payee.ID !== issuer);
-  return bill && (!other && bill.Data.Fields?.iban || (added ? f.newContactIban?.value : payee?.Data.Fields?.iban));
-}
 // The account a payment goes to belongs to its invoice and its payee: with
-// another one it is another account, whatever was typed before. Where neither
-// names one, it is the account paid last. With an account the payment starts
-// as a transfer; a booking already saved keeps its method.
+// another one it is another account, whatever was typed before. The one an
+// invoice names is its own contact's; where it has none yet, it stays the
+// invoice's with whom is chosen here, and showTransfer says when the contact
+// has another. With an account the payment starts as a transfer; a booking
+// already saved keeps its method.
 function fillTransfer(form) {
   const f = form.elements;
   if (!f.field_bill) return;
-  const payee = chosenBill(form) && payeeOf(form), paid = payee && lastPaid(form, payee.ID);
-  const iban = namedIBAN(form) || !paysAsSaved(form) && paid?.iban;
+  const bill = chosenBill(form), payee = payeeOf(form), added = f.newContact?.checked;
+  const issuer = bill?.Data.Contact, other = issuer && (added || payee && payee.ID !== issuer);
+  const paid = bill && payee && lastPaid(form, payee.ID);
+  const iban = paysAsSaved(form) ? edit.Data.Fields?.iban
+    : bill && (!other && bill.Data.Fields?.iban || (added ? f.newContactIban?.value : payee?.Data.Fields?.iban) || paid?.iban);
   f.field_iban.value = groupedIBAN(iban);
+  delete form.dataset.ibanTyped;
   if (edit || form.dataset.methodChosen) return;
   if (iban) {
     form.dataset.methodBefore ??= f.Method.value;
@@ -2878,12 +2876,13 @@ const payFields = () =>
   kind !== "expense" || edit || offlineEnabled || !openBills(rows()).length ? ""
     : '<div class="pay-code" hidden><div class="pay-picture"></div><div class="pay-text"><div></div>' + ibanField("field_iban", "IBAN") + '<p></p></div><div role="status"></div></div>';
 // An expense that pays an invoice by transfer asks for the account and shows
-// what the banking app needs. One already saved shows no code, and asks for an
-// account it was saved without only where it pays another invoice or payee now.
+// what the banking app needs; one counted in notes and coins is none. One
+// already saved shows no code, and asks for an account it was saved without
+// only where it pays another invoice or payee now.
 function showTransfer(form) {
   const f = form.elements;
   if (!f.field_bill) return;
-  const bill = chosenBill(form), box = form.querySelector(".pay-code"), transfer = !!bill && f.Method.value === "Überweisung";
+  const bill = chosenBill(form), box = form.querySelector(".pay-code"), transfer = !!bill && f.Method.value === "Überweisung" && !f.withPieces?.checked;
   f.field_iban.disabled = f.field_iban.closest("label").hidden = !transfer || paysAsSaved(form) && !edit.Data.Fields?.iban;
   if (!box) return;
   box.hidden = !transfer;
@@ -5626,8 +5625,8 @@ async function resumeRecord(files = []) {
   if (filesGone || draft.attempt?.Trimmed) fileInput?.closest("details")?.setAttribute("open", "");
   bindLineEditor(form);
   showPicked(form);
-  // The method is the one the entry was left with.
-  form.dataset.methodChosen = "true";
+  // The method and the account are the ones the entry was left with.
+  form.dataset.methodChosen = form.dataset.ibanTyped = "true";
   showTransfer(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
@@ -11856,7 +11855,6 @@ function updateBookingPieces(form) {
     updateCount(form);
     form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
   } else if (computed) saleProceeds(form);
-  // A payment code never stays with the amount before.
   showTransfer(form);
 }
 // An advance sale's proceeds: the tickets times their price, empty until both are given.
@@ -12059,6 +12057,8 @@ document.addEventListener("change", (e) => {
     if (current.elements.field_countMode) updateCountOptions(current);
     const restored = new Set();
     for (const input of current.elements) {
+      // A receivable chosen for its payment is chosen for its document as well.
+      if (input.closest(".pick-row")) input.checked = input.value === values.get(input.name);
       if (!input.name || !values.has(input.name) || input.name === "type" ||
           ["hidden", "file", "password", "radio"].includes(input.type)) continue;
       // An entry chosen from a list is no reference to read: its ID stays out of a text field.
@@ -12108,6 +12108,7 @@ document.addEventListener("change", (e) => {
       })));
     if (previous.dataset.methodChosen) current.dataset.methodChosen = "true";
     bindLineEditor(current);
+    showPicked(current);
     showTransfer(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());
