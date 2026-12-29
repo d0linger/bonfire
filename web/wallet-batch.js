@@ -89,6 +89,7 @@ function refreshBatch(form) {
   if (alreadySaved) {
     const inputs = form.querySelector(".bulk-inputs");
     inputs.disabled = inputs.hidden = true;
+    countingIn(form, false);
     form.querySelector(".bulk-preview").hidden = true;
     const acknowledge = form.querySelector(".actions button");
     acknowledge.disabled = false;

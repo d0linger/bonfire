@@ -20,8 +20,8 @@ const made = {
   s3: { enabled: true, outcome: "ok", lastSuccess: at("28", "01:30"), upload: "same" },
   probe: { enabled: true, outcome: "ok", lastSuccess: at("27", "03:05"), lastAttempt: at("27", "03:00"), next: "2827-01-03T03:00:00Z" },
   tests: {
-    local: { outcome: "ok", tried: at("27", "03:00"), passed: at("27", "03:05"), name: archive(7) },
-    s3: { outcome: "ok", tried: at("20", "03:00"), passed: at("20", "03:12"), name: archive(0) },
+    local: { tried: at("27", "03:00"), passed: at("27", "03:05") },
+    s3: { tried: at("20", "03:00"), passed: at("20", "03:12") },
   },
   testTurn: ["s3", "local"],
   recent: [
@@ -30,7 +30,7 @@ const made = {
   ],
 };
 // The test of S3 failed on Sunday; the one a week before passed.
-const failed = { ...made, probe: { ...made.probe, outcome: "ok" }, testTurn: ["local", "s3"], tests: { ...made.tests, s3: { ...made.tests.s3, outcome: "failed", tried: at("24", "03:00"), untested: 36 } } };
+const failed = { ...made, probe: { ...made.probe, outcome: "ok" }, testTurn: ["local", "s3"], tests: { ...made.tests, s3: { ...made.tests.s3, tried: at("24", "03:00"), failed: at("24", "03:00"), untested: 36 } } };
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 try {
@@ -114,7 +114,7 @@ try {
     await status.getByText("Backup or restore test failed.").waitFor();
     assert.match(await status.innerText(), /Restore test\s+Failed · 24 Dec 2826, 04:00:00/);
     // Both failed: neither is named alone.
-    answer = { ...failed, tests: { local: { ...failed.tests.local, outcome: "failed" }, s3: { ...failed.tests.s3, untested: undefined } } };
+    answer = { ...failed, tests: { local: { ...failed.tests.local, failed: at("27", "03:00") }, s3: { ...failed.tests.s3, untested: undefined } } };
     await page.goto("about:blank");
     await page.goto(origin + "/#Übersicht");
     await box.waitFor();

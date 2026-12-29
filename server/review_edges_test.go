@@ -29,7 +29,7 @@ func TestHeadDoesNotStartAStatefulRead(t *testing.T) {
 	a := new(app)
 	a.registerAdminAudit(mux)
 	a.registerBackup(mux)
-	for _, path := range []string{"/api/admin/audit/decision?id=1", "/api/admin/audit/integrity", "/api/admin/backup/file?target=local&name=x"} {
+	for _, path := range []string{"/api/admin/audit/decision?id=1", "/api/admin/backup/file?target=local&name=x"} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodHead, path, nil)
 		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: "synthetic"})

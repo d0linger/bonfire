@@ -672,7 +672,7 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	}
 	tested := maps.Clone(b.state.Tests)
 	if q.Action == "probe" {
-		b.noteTest(q.Target, q.Name, "running", now)
+		b.noteTest(q.Target, "running", now)
 	}
 	if err := b.persist(); errors.Is(err, errBackupStatePublished) {
 		log.Print("Backup start record published with uncertain directory durability")
@@ -806,13 +806,10 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 		}
 		b.state.Last[key] = h
 	}
-	switch {
-	case opened:
-		b.noteTest(q.Target, q.Name, "ok", at)
-	case q.Action == "probe" && b.service.Err() != nil:
-		b.noteTest(q.Target, q.Name, "interrupted", at)
-	case q.Action == "probe":
-		b.noteTest(q.Target, q.Name, "failed", at)
+	if opened {
+		b.noteTest(q.Target, "ok", at)
+	} else if q.Action == "probe" && b.service.Err() == nil {
+		b.noteTest(q.Target, "failed", at)
 	}
 	if q.Action == "probe" {
 		b.state.Probe = receipt
@@ -1488,12 +1485,6 @@ func runBackupWorker() error {
 		}
 	}
 	b.seedTests(backupNow())
-	for target, t := range b.state.Tests {
-		if t.Outcome == "running" {
-			t.Outcome = "interrupted"
-			b.state.Tests[target] = t
-		}
-	}
 	// Reported, and the sends ended, before anything below can fail or save
 	// the failure: the next start no longer sees a saved job as interrupted.
 	// A start that fails before saving reports it again.

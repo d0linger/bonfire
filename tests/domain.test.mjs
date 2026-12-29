@@ -801,23 +801,22 @@ test("the state of a backup target counts its last run with or without a schedul
 
 test("a failed restore test counts until one of the same target passes", async () => {
   const { backupNotices, backupState, failedTests } = await import("../web/domain.js");
-  const answer = (local, s3, turn = ["local", "s3"], probe = "ok") => ({ probe: { outcome: probe }, testTurn: turn, tests: { local: { outcome: local }, s3: { outcome: s3 } } });
+  const at = "2827-03-01T04:00:00Z", ok = { passed: at }, bad = { passed: at, failed: at };
+  const answer = (local, s3, turn = ["local", "s3"], probe = "ok") => ({ probe: { outcome: probe }, testTurn: turn, tests: { local, s3 } });
   for (const [state, failed, shown] of [
-    [answer("ok", "ok"), [], ""],
+    [answer(ok, ok), [], ""],
     // The local one passed since; the failure in S3 stays.
-    [answer("ok", "failed"), ["s3"], "failed"],
-    [answer("failed", "failed"), ["local", "s3"], "failed"],
-    // A stopped worker says nothing about the archive, and a target without a
-    // schedule gets no turn that could settle an old failure.
-    [answer("ok", "interrupted"), [], ""],
-    [answer("ok", "failed", ["local"]), [], ""],
-    [answer("ok", "ok", undefined, "failed"), [], "failed"],
+    [answer(ok, bad), ["s3"], "failed"],
+    [answer(bad, bad), ["local", "s3"], "failed"],
+    // A target without a schedule gets no turn that could settle an old failure.
+    [answer(ok, bad, ["local"]), [], ""],
+    [answer(ok, ok, undefined, "failed"), [], "failed"],
     [{ probe: { outcome: "ok" } }, [], ""],
   ]) assert.deepEqual([failedTests(state), backupState(state, "probe")], [failed, shown], JSON.stringify(state));
   assert.deepEqual([null, {}].map((state) => failedTests(state)), [[], []]);
-  assert.equal(backupState(answer("ok", "failed"), "s3"), "");
+  assert.equal(backupState(answer(ok, bad), "s3"), "");
   const told = (s3) => backupNotices({ tests: { s3 } });
-  assert.deepEqual([told({ outcome: "ok" }), told({ untested: 36 })], [[], ["No restore test has passed with the S3 backup for 36 days. Test it by hand."]]);
+  assert.deepEqual([told(ok), told({ untested: 36 })], [[], ["No restore test has passed with the S3 backup for 36 days. Test it by hand."]]);
 });
 
 test("an altered audit log stays reported until a later check finds it intact", async () => {

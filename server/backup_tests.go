@@ -20,14 +20,14 @@ import (
 type backupTest struct {
 	// Since is when the worker began to watch the target's tests.
 	Since time.Time `json:"since"`
-	// Tried is the start of the last test and Passed the end of the last one that
-	// passed; a restore opens an archive too.
-	Tried  *time.Time `json:"tried,omitempty"`
+	// Tried is the start of the last test, whatever became of it: one that takes the
+	// worker down leaves the next turn to the other target.
+	Tried *time.Time `json:"tried,omitempty"`
+	// Passed is the end of the last test that passed; a restore opens an archive too.
 	Passed *time.Time `json:"passed,omitempty"`
-	// Outcome is ok, failed, running or interrupted, which says nothing about the
-	// archive. Name is the archive of the last test.
-	Outcome string `json:"outcome,omitempty"`
-	Name    string `json:"name,omitempty"`
+	// Failed is the end of the last test that failed, until one passes. A test that
+	// was interrupted says nothing about the archive and changes neither.
+	Failed *time.Time `json:"failed,omitempty"`
 	// Untested counts the days without a test that passed, once they are too many
 	// (offsiteTestDue). It is not part of the saved state.
 	Untested int `json:"untested,omitempty"`
@@ -55,9 +55,9 @@ func (b *backupWorker) seedTests(now time.Time) {
 			}
 			passed := r.Outcome != "failed"
 			if t.Tried == nil {
-				t.Tried, t.Outcome = &r.At, "failed"
-				if passed {
-					t.Outcome = "ok"
+				t.Tried = &r.At
+				if !passed {
+					t.Failed = &r.At
 				}
 			}
 			if passed {
@@ -66,24 +66,25 @@ func (b *backupWorker) seedTests(now time.Time) {
 			}
 		}
 		if pr := b.state.Probe; pr != nil && pr.Target == target && t.Passed == nil {
-			t.Tried, t.Passed, t.Outcome, t.Name = &pr.At, &pr.At, "ok", pr.Name
+			t.Tried, t.Passed = &pr.At, &pr.At
 		}
 		b.state.Tests[target] = t
 	}
 }
 
-// noteTest records a test of a target's archive: running, or how it ended. Call under mu.
-func (b *backupWorker) noteTest(target, name, outcome string, at time.Time) {
+// noteTest records a test of a target's archive: running, ok or failed. Call under mu.
+func (b *backupWorker) noteTest(target, outcome string, at time.Time) {
 	t, watched := b.state.Tests[target]
 	if !watched {
 		return
 	}
-	t.Outcome, t.Name = outcome, name
 	switch outcome {
 	case "running":
 		t.Tried = &at
 	case "ok":
-		t.Passed = &at
+		t.Passed, t.Failed = &at, nil
+	case "failed":
+		t.Failed = &at
 	}
 	b.state.Tests[target] = t
 }

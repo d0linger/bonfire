@@ -192,7 +192,7 @@ function testsTile({ probe, tests = {}, testTurn = ["local"] }) {
   const rows = [["local", "Local"], ["s3", "S3"]].map(([k, label]) => {
     const test = tests[k] || {};
     return "<dt>" + label + "</dt><dd><strong>" + esc(test.passed ? stamp(test.passed) : "Not tested yet") + "</strong>" +
-      (test.outcome === "failed" ? '<span class="bk-late">' + esc("Failed · " + stamp(test.tried)) + "</span>" : "") + "</dd>";
+      (test.failed ? '<span class="bk-late">' + esc("Failed · " + stamp(test.failed)) + "</span>" : "") + "</dd>";
   });
   return "<div><small>Restore tested</small><dl>" + rows.join("") + "</dl><span>" +
     esc(probe?.outcome === "running" ? "Running"

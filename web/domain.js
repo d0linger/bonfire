@@ -784,7 +784,7 @@ export function pooledRevenue(rows) {
 // at a time, so a failure counts until a test of the same target passes, not only
 // until the other one had its turn. A target without a schedule has no turn.
 export function failedTests(answer) {
-  return (answer?.testTurn || []).filter((target) => answer.tests?.[target]?.outcome === "failed");
+  return (answer?.testTurn || []).filter((target) => answer.tests?.[target]?.failed);
 }
 // How a backup target stands, for the overview and the system status alike: its
 // last run failed, it is late by more than the 15 minutes the alert rules allow,

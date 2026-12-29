@@ -189,9 +189,24 @@ async function bulk() {
   const [bar, row] = await page.evaluate(() => [document.querySelector(".count-bar"), document.querySelector("dialog[open] form > .actions")].map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]));
   assert.ok(bar[1] <= row[0] + 1 && row[1] <= 668, "The total " + bar + " lies behind the save row " + row);
   await check(page, "The entry for several wallets");
+  // The answer to a batch gets lost, and it turns out to be saved with other
+  // counts: there is nothing to count any more, though the dialog stays open.
+  let sent;
+  await page.route("**/api/events/wallet-batch", (route) => {
+    sent = route.request().postDataJSON();
+    return route.abort("failed");
+  }, { times: 1 });
+  await dialog.locator('[name="wallet"]').first().check();
+  await dialog.getByRole("button", { name: "Save wallet entries", exact: true }).click();
+  const again = dialog.getByRole("button", { name: "Retry wallet entries", exact: true });
+  await again.waitFor();
+  assert.deepEqual(await kept(), [1, 1]);
+  await call("events/wallet-batch", { ...sent, Pieces: { 500: 3 } });
+  await again.click();
+  await dialog.getByRole("button", { name: "Acknowledge saved batch", exact: true }).waitFor();
+  await page.waitForFunction(() => !window.screenKept.held());
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  await page.waitForFunction(() => !window.screenKept.held());
   assert.deepEqual(await kept(), [1, 0]);
   await context.close();
 }
@@ -199,7 +214,7 @@ async function bulk() {
 // A collection counted at the table: its amount follows the keys, on a screen
 // of 320 pixels too.
 async function booking() {
-  const { context, page, dialog, key, undo, last } = await open(320, 640, ledger, "Journal");
+  const { context, page, dialog, key, undo, last, total } = await open(320, 640, ledger, "Journal");
   await page.locator('article [data-act="focusEntry"]').first().click();
   const amount = dialog.locator("[name=amount]");
   await dialog.locator("[name=withPieces]").check();
@@ -208,6 +223,11 @@ async function booking() {
   assert.equal(await amount.inputValue(), "60,00");
   await undo.tap();
   assert.deepEqual([await amount.inputValue(), await last()], ["50,00", "€ 2,00 · Roll +25"]);
+  // With half a coin there is no amount, not the one from before.
+  for (const [count, stands, sum] of [["1.5", "Check quantities", ""], ["3", "€ 6,00", "6,00"]]) {
+    await dialog.locator("[name=coin200]").fill(count);
+    assert.deepEqual([await total(), await amount.inputValue()], [stands, sum]);
+  }
   assert.ok(await dialog.locator("#record > .form-body").evaluate((e) => e.scrollWidth <= e.clientWidth + 1), "The lines are wider than the form.");
   await check(page, "A booking counted in coins and notes");
   await context.close();

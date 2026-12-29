@@ -407,7 +407,7 @@ function backupStatus(answer, target) {
   switch (backupState(answer, target)) {
     case "failed": {
       const test = target === "probe" && answer.tests?.[failedTests(answer)[0]];
-      return "Failed · " + when(test ? test.tried : health.lastAttempt);
+      return "Failed · " + when(test ? test.failed : health.lastAttempt);
     }
     case "overdue":
       return "Overdue · last success " + when(health.lastSuccess);

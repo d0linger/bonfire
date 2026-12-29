@@ -12170,8 +12170,8 @@ function updateBookingPieces(form) {
   const computed = form.elements.amount.dataset.computed === "sale";
   form.elements.amount.readOnly = on || computed;
   if (on) {
-    showPieces(form);
-    form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
+    const total = showPieces(form);
+    form.elements.amount.value = total == null ? "" : amountInput(total);
   } else if (computed) saleProceeds(form);
   showTransfer(form);
 }

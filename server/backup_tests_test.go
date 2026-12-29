@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5" // #nosec G501 -- the checksum S3 asks for, not a protection
 	"encoding/base64"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // fakeS3 answers as a storage does that keeps what it is sent. tamper changes what
@@ -176,18 +180,29 @@ func TestRestoreTestsTakeTurns(t *testing.T) {
 			t.Fatalf("a test of %+v, want %s %s", q, target, newest[target])
 		}
 		now = now.Add(time.Hour)
-		b.noteTest(q.Target, q.Name, "running", now)
-		b.noteTest(q.Target, q.Name, outcome, now)
+		b.noteTest(q.Target, "running", now)
+		if outcome != "interrupted" {
+			b.noteTest(q.Target, outcome, now)
+		}
 	}
 	test("local", "ok")
 	test("s3", "failed")
-	// The next one, of the other target, does not hide the failure.
-	if test("local", "ok"); b.tests(now)["s3"].Outcome != "failed" {
-		t.Fatalf("the failure is gone: %+v", b.tests(now))
+	// Neither the next one, of the other target, nor one that was interrupted
+	// hides the failure.
+	since := now
+	for _, next := range [][2]string{{"local", "ok"}, {"s3", "interrupted"}, {"local", "ok"}} {
+		test(next[0], next[1])
+		if failed := b.tests(now)["s3"].Failed; failed == nil || !failed.Equal(since) {
+			t.Fatalf("the failure is gone after %v: %+v", next, b.tests(now))
+		}
 	}
-	test("s3", "interrupted")
+	if test("s3", "ok"); b.tests(now)["s3"].Failed != nil {
+		t.Fatalf("the failure stays: %+v", b.tests(now))
+	}
 	// One started by hand counts as well.
-	b.noteTest("local", newest["local"], "running", now.Add(time.Minute))
+	b.noteTest("s3", "running", now.Add(time.Minute))
+	test("local", "ok")
+	b.noteTest("local", "running", now.Add(time.Minute))
 	test("s3", "ok")
 	test("local", "ok")
 	// A storage that does not answer leaves the test to the other target, and is
@@ -198,7 +213,7 @@ func TestRestoreTestsTakeTurns(t *testing.T) {
 	test("s3", "ok")
 	// A file uploaded for a test is nobody's turn.
 	before := b.state.Tests["local"]
-	b.noteTest("upload", archiveOf(1), "running", now.Add(time.Hour))
+	b.noteTest("upload", "running", now.Add(time.Hour))
 	if b.state.Tests["local"] != before || len(b.state.Tests) != 2 {
 		t.Fatalf("an upload is counted: %+v", b.state.Tests)
 	}
@@ -210,6 +225,42 @@ func TestRestoreTestsTakeTurns(t *testing.T) {
 	}
 }
 
+// A test that cannot open the archive failed. One during which the worker stops
+// says nothing about it, so an earlier failure stays.
+func TestStoppedRestoreTestChangesNoResult(t *testing.T) {
+	cfg, err := pgx.ParseConfig("postgres://worker@127.0.0.1/bonfire?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &backupWorker{db: cfg, storageDir: t.TempDir(), state: backupState{Schedules: map[string]backupSchedule{}, Last: map[string]backupHealth{}}}
+	b.seedTests(backupNow())
+	test := func(stops bool) backupTest {
+		t.Helper()
+		service, stop := context.WithCancel(t.Context())
+		defer stop()
+		b.service = service
+		b.noteTest("local", "running", backupNow())
+		cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+			if stops {
+				stop()
+			}
+			return nil, errors.New("out of reach")
+		}
+		b.run(backupCommand{Action: "probe", Target: "local", Name: archiveOf(1)}, "test", "probe", "JOB", backupSchedule{}, backupAttempt{}, nil)
+		return b.state.Tests["local"]
+	}
+	if got := test(true); got.Tried == nil || got.Failed != nil || got.Passed != nil {
+		t.Fatalf("stopped: %+v", got)
+	}
+	failed := test(false)
+	if failed.Failed == nil || failed.Passed != nil || failed.Failed.Before(*failed.Tried) {
+		t.Fatalf("failed: %+v", failed)
+	}
+	if got := test(true); got.Failed != failed.Failed || got.Passed != nil || got.Tried == failed.Tried {
+		t.Fatalf("stopped after a failure: %+v, before %+v", got, failed)
+	}
+}
+
 // The first start of this release knows from the history what the last one tested.
 func TestEarlierRestoreTestsCount(t *testing.T) {
 	now := backupNow()
@@ -218,18 +269,17 @@ func TestEarlierRestoreTestsCount(t *testing.T) {
 		return backupResult{Action: "probe", Target: target, Outcome: outcome, At: ago(days)}
 	}
 	for _, tc := range []struct {
-		label         string
-		recent        []backupResult
-		receipt       *backupReceipt
-		outcome       string
-		tried, passed int
+		label                 string
+		recent                []backupResult
+		receipt               *backupReceipt
+		tried, passed, failed int
 	}{
-		{"never", []backupResult{{Action: "backup", Target: "s3", Outcome: "ok", At: ago(1)}, ran("local", "ok", 2), ran("upload", "ok", 3)}, nil, "", 0, 0},
-		{"passed twice", []backupResult{ran("s3", "ok", 4), ran("s3", "ok", 8), ran("s3", "failed", 9)}, nil, "ok", 4, 4},
-		{"with a note", []backupResult{ran("s3", "warning", 4)}, nil, "ok", 4, 4},
-		{"failed since", []backupResult{ran("local", "ok", 1), ran("s3", "failed", 4), ran("s3", "ok", 9)}, nil, "failed", 4, 9},
-		{"known by its receipt", nil, &backupReceipt{Target: "s3", Name: "archive", At: ago(60)}, "ok", 60, 60},
-		{"a receipt of the other target", nil, &backupReceipt{Target: "local", At: ago(60)}, "", 0, 0},
+		{"never", []backupResult{{Action: "backup", Target: "s3", Outcome: "ok", At: ago(1)}, ran("local", "ok", 2), ran("upload", "ok", 3)}, nil, 0, 0, 0},
+		{"passed twice", []backupResult{ran("s3", "ok", 4), ran("s3", "ok", 8), ran("s3", "failed", 9)}, nil, 4, 4, 0},
+		{"with a note", []backupResult{ran("s3", "warning", 4)}, nil, 4, 4, 0},
+		{"failed since", []backupResult{ran("local", "ok", 1), ran("s3", "failed", 4), ran("s3", "failed", 6), ran("s3", "ok", 9)}, nil, 4, 9, 4},
+		{"known by its receipt", nil, &backupReceipt{Target: "s3", Name: "archive", At: ago(60)}, 60, 60, 0},
+		{"a receipt of the other target", nil, &backupReceipt{Target: "local", At: ago(60)}, 0, 0, 0},
 	} {
 		b := &backupWorker{state: backupState{Recent: tc.recent, Probe: tc.receipt}}
 		b.seedTests(now)
@@ -237,12 +287,12 @@ func TestEarlierRestoreTestsCount(t *testing.T) {
 		for what, pair := range map[string]struct {
 			at   *time.Time
 			days int
-		}{"tried": {got.Tried, tc.tried}, "passed": {got.Passed, tc.passed}} {
+		}{"tried": {got.Tried, tc.tried}, "passed": {got.Passed, tc.passed}, "failed": {got.Failed, tc.failed}} {
 			if pair.at == nil != (pair.days == 0) || pair.at != nil && !pair.at.Equal(ago(pair.days)) {
 				t.Errorf("%s: %s at %v, want %d days ago", tc.label, what, pair.at, pair.days)
 			}
 		}
-		if got.Outcome != tc.outcome || !got.Since.Equal(now) {
+		if !got.Since.Equal(now) {
 			t.Errorf("%s: %+v", tc.label, got)
 		}
 		// A later start leaves it as it is.
@@ -288,10 +338,10 @@ func TestUntestedOffsiteCopyIsReported(t *testing.T) {
 	}
 
 	passed := days(20)
-	b.noteTest("s3", archiveOf(1), "ok", passed)
+	b.noteTest("s3", "ok", passed)
 	expect("tested on the 20th day", days(54), 0)
 	expect("not tested since", days(56), 36)
-	b.noteTest("s3", archiveOf(1), "failed", days(55))
+	b.noteTest("s3", "failed", days(55))
 	expect("a test that failed", days(56), 36)
 	if got := metrics(); !strings.Contains(got, fmt.Sprintf("bonfire_backup_test_success_timestamp_seconds{target=\"s3\"} %d\n", passed.Unix())) ||
 		!strings.Contains(got, "bonfire_backup_test_overdue_seconds{target=\"s3\"} ") {
@@ -403,9 +453,9 @@ func TestRestoreTestsAreSaved(t *testing.T) {
 	at := backupNow()
 	b := &backupWorker{storageDir: t.TempDir(), state: backupState{Last: map[string]backupHealth{"s3": {LastSuccess: &at, Upload: uploadSame}}}}
 	b.seedTests(at)
-	name := archiveOf(1)
-	b.noteTest("s3", name, "running", at)
-	b.noteTest("s3", name, "ok", at)
+	b.noteTest("s3", "running", at)
+	b.noteTest("s3", "ok", at)
+	b.noteTest("s3", "failed", at)
 	if err := b.persist(); err != nil && !errors.Is(err, errBackupStatePublished) {
 		t.Fatal(err)
 	}
@@ -421,8 +471,13 @@ func TestRestoreTestsAreSaved(t *testing.T) {
 	if err = errors.Join(json.Unmarshal(raw, &state), json.Unmarshal(raw, &plain)); err != nil {
 		t.Fatal(err)
 	}
-	if s3 := state.Tests["s3"]; s3.Name != name || s3.Outcome != "ok" || !s3.Passed.Equal(at) || state.Last["s3"].Upload != uploadSame {
+	if state.Last["s3"].Upload != uploadSame {
 		t.Errorf("read back as %+v", state)
+	}
+	for what, read := range map[string]*time.Time{"tried": state.Tests["s3"].Tried, "passed": state.Tests["s3"].Passed, "failed": state.Tests["s3"].Failed} {
+		if read == nil || !read.Equal(at) {
+			t.Errorf("%s: %v read back as %v", what, at, read)
+		}
 	}
 	if _, known := plain.Last["probe s3"]; known || len(plain.Last) != 1 || plain.Tests["s3"]["untested"] != nil {
 		t.Errorf("written as %s", raw)
