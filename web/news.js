@@ -32,6 +32,11 @@ export const news = [
     text: "In the app on the phone, a PDF receipt opens above its booking, page by page, and can be enlarged. One that cannot be shown is saved on the device.",
   },
   {
+    edition: 3,
+    title: "Delete a booking and bring it back",
+    text: "A booking can now be deleted together with its receipt. For 20 seconds this can be undone, and later the booking can be entered again from “Deleted bookings” at the end of the list. A receipt moves to another booking without choosing its file again.",
+  },
+  {
     edition: 2,
     title: "Receipts in the installed app",
     text: "“Open receipt” now also works in the app on the phone, where a photo appears in BONFIRE.",

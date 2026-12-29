@@ -170,7 +170,7 @@ async function broughtBack(phone) {
   await form.locator("[name=newContactName]").fill("Returned " + tag);
   await button("Cancel").click();
   await at.saved();
-  await offer.getByText("Closed " + tag + ", € 7,30").waitFor();
+  await offer.getByText("Closed " + tag + " · € 7,30").waitFor();
   assert.ok(await at.plain());
   await at.accessible("#discarded", (phone ? "phone" : "computer") + " bring back");
   if (phone) {

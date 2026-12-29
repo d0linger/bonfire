@@ -8,8 +8,10 @@ const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
 const pages =
   '<div class="photo-pages" hidden><ol></ol><label class="file-button">Add a page<input type="file" data-add-pages accept="' + types + '" multiple></label></div>';
 
-export const documentField =
-  '<label>PDF, JPEG or PNG<input type="file" name="file" accept="' + types + '" multiple required></label>' + pages;
+// stored: the name of the file a corrected document keeps unless another one is chosen.
+export const documentField = (stored) =>
+  '<label>PDF, JPEG or PNG<input type="file" name="file" accept="' + types + '" multiple' + (stored == null ? " required>" : ">" +
+  '<small><span>The stored file stays unless another one is chosen:</span> <strong translate="no">' + esc(stored) + "</strong></small>") + "</label>" + pages;
 
 // The receipt of a booking being entered: photographed, chosen or pasted.
 export const receiptField =

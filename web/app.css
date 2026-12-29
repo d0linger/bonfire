@@ -5473,36 +5473,75 @@ input[readonly] {
 .new-contact > .hint {
   margin: 10px 0 0;
 }
-/* An entry closed by mistake is brought back from here for a moment. */
+/* An entry closed by mistake or a booking just deleted comes back from here
+   for a moment, on the anthracite of the navigation in both modes. */
 #discarded:not(:empty) {
   position: fixed;
   right: 24px;
   bottom: 24px;
   z-index: 4;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  max-width: min(420px, calc(100vw - 24px));
+  gap: 8px 16px;
+  max-width: min(440px, calc(100vw - 24px));
   padding: 10px 12px 10px 16px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--nav-line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--nav);
+  color: var(--nav-ink);
   box-shadow: var(--shadow-menu);
 }
+/* A long description ends after three lines. */
 #discarded p {
+  display: -webkit-box;
+  flex: 1 1 160px;
+  overflow: hidden;
   min-width: 0;
   margin: 0;
-}
-#discarded small {
-  display: block;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 #discarded button {
   flex: none;
+  margin-left: auto;
+  border-color: var(--yellow);
+  background: var(--yellow);
+  color: var(--nav);
+  font-variant-numeric: tabular-nums;
+}
+/* The page's end scrolls clear of it. */
+#discarded:not(:empty) + #content {
+  margin-bottom: 140px;
+}
+/* Deleted bookings, to be entered again. */
+.removed-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.removed-list li {
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--line);
+}
+.removed-list p {
+  max-width: none;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.removed-booking {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.removed-booking > :last-child {
+  flex: none;
+}
+.removed-list .actions {
+  align-items: center;
+  margin-top: 8px;
 }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   #discarded:not(:empty) {

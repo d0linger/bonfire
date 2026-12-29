@@ -19,10 +19,12 @@ func attachmentValid(o op) error {
 	}
 	size, err := strconv.Atoi(v.Fields["size"])
 	digest := v.Fields["sha256"]
-	if digest != "" || o.Kind == "attachment-file" || v.File == "" {
+	// Whether a correction may name no file is told by the stored one (keepFile).
+	unnamed := o.Kind == "attachment" && o.Base > 0 && v.File == "" && digest == ""
+	if !unnamed && (digest != "" || o.Kind == "attachment-file" || v.File == "") {
 		expected, e := hex.DecodeString(digest)
 		if e != nil || len(expected) != 32 || size <= 0 || size > 4<<20 || err != nil {
-			return fail("The document size and SHA-256 checksum are required.")
+			return errUnnamedFile
 		}
 	}
 	if o.Kind == "attachment-file" {
@@ -52,6 +54,33 @@ func attachmentMetadataMatches(size, digest string, fields map[string]string) bo
 	storedDigest, e3 := hex.DecodeString(digest)
 	incomingDigest, e4 := hex.DecodeString(fields["sha256"])
 	return e1 == nil && e2 == nil && storedSize > 0 && storedSize == incomingSize && e3 == nil && e4 == nil && len(storedDigest) == sha256.Size && bytes.Equal(storedDigest, incomingDigest)
+}
+
+var errUnnamedFile = fail("The document size and SHA-256 checksum are required.")
+
+// keepFile leaves a corrected document its file: a correction that names the
+// file already stored need not send it again, nor one of a document stored
+// without a checksum, which names none. Any other file follows on its own
+// (attachBody).
+func keepFile(ctx context.Context, tx pgx.Tx, d device, o *op) error {
+	var digest, size string
+	var stored bool
+	err := tx.QueryRow(ctx, `SELECT coalesce(data->'Fields'->>'sha256',''),coalesce(data->'Fields'->>'size',''),coalesce(data->>'File','')<>''
+		FROM entries WHERE event=$1 AND id=$2 AND kind='attachment'`, d.Event, o.Target).Scan(&digest, &size, &stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if o.Data.Fields["sha256"] == "" {
+		if digest != "" || !stored {
+			return errUnnamedFile
+		}
+	} else if !attachmentMetadataMatches(size, digest, o.Data.Fields) {
+		return nil
+	}
+	return tx.QueryRow(ctx, "SELECT coalesce(data->>'File','') FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&o.Data.File)
 }
 
 func attachBody(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {

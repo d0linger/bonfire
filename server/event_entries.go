@@ -49,8 +49,8 @@ type eventEntryChange struct {
 	Event, Target, Request, Action, Destination, Reason string
 	Account, Wallet, Bar, To                            string
 	Revision                                            int64
-	// With lists entries removed with the target in the same transaction:
-	// a wallet's counts and change top-ups go with it or not at all.
+	// With lists entries removed with the target in the same transaction, all
+	// or none: a wallet's counts and change top-ups, a booking's receipts.
 	// Left out when empty, so a request without them keeps its digest.
 	With []entryRemoval `json:",omitempty"`
 }
@@ -59,14 +59,28 @@ type eventEntryChange struct {
 // on the wallet are moved or deleted on their own first.
 var walletOwnKinds = []string{"count", "plan", "supply"}
 
+// bookingKinds are the entries of a booking list: their receipts go with them,
+// and deleted they can be entered again (removed_bookings.go).
+var bookingKinds = append(slices.Clone(journalKinds), "bill", "sponsorship", "outlay")
+
 type entryRemoval struct {
 	Target, Request string
 	Revision        int64
 }
 
+// goesWith tells whether an entry is removed together with the target: a
+// wallet's own entries, or a booking's receipts. A receipt is never removed
+// without its booking.
+func goesWith(target, kind string, item row) bool {
+	if kind == "wallet" {
+		return item.Data.Wallet == target && slices.Contains(walletOwnKinds, item.Kind)
+	}
+	return slices.Contains(bookingKinds, kind) && item.Kind == "attachment" && item.Data.Reference == target
+}
+
 // removeWith removes an entry that goes with the request's target, under the
 // same checks as the target itself, and advances the actor's sequence.
-func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bool, wallet string, item entryRemoval, reason string) error {
+func removeWith(ctx context.Context, tx pgx.Tx, source *device, target, kind string, item entryRemoval, reason string) error {
 	var current row
 	err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2", source.Event, item.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Revision != item.Revision {
@@ -75,13 +89,14 @@ func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bo
 	if err != nil {
 		return err
 	}
-	if ledgerBooking {
-		return problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
+	if !goesWith(target, kind, current) {
+		return problem{409, "Only a wallet's own entries or a booking's receipts are removed with it."}
 	}
-	if current.Data.Wallet != wallet || !slices.Contains(walletOwnKinds, current.Kind) {
-		return problem{409, "Only the wallet's own entries are removed with it."}
+	allowed := entryChangeAllowed
+	if current.Kind == "attachment" {
+		allowed = entryUnbound
 	}
-	if err = entryChangeAllowed(ctx, tx, *source, current, false); err != nil {
+	if err = allowed(ctx, tx, *source, current, false); err != nil {
 		return err
 	}
 	action := "Eintrag entfernt"
@@ -104,7 +119,7 @@ func removeWith(ctx context.Context, tx pgx.Tx, source *device, ledgerBooking bo
 	if _, err = tx.Exec(ctx, `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, item.Request, source.Event, source.ID, source.Last+1, hash(string(raw)), item.Target, current.Revision, current.Kind, current.Data, action); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO entry_removals(event,target,operation) VALUES($1,$2,$3)", source.Event, item.Target, item.Request); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO entry_removals(event,target,operation,cash_order,went_with) SELECT event,id,$3,cash_order,$4 FROM entries WHERE event=$1 AND id=$2", source.Event, item.Target, item.Request, target); err != nil {
 		return err
 	}
 	source.Last++
@@ -140,6 +155,13 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		strings.HasPrefix(current.ID, "import:") || current.ID == "settlement:"+v.Wallet || current.ID == pooledSettlement || v.Fields["previous"] != "" {
 		return problem{409, "This entry belongs to a dedicated workflow. Use that workflow to preserve the history of documents, transfers and settlements."}
 	}
+	return entryUnbound(ctx, tx, source, current, moving)
+}
+
+// entryUnbound refuses a change to an entry something else rests on: an
+// approved period, a settlement, a review, a document or another entry.
+func entryUnbound(ctx context.Context, tx pgx.Tx, source device, current row, moving bool) error {
+	v := current.Data
 	if current.Kind == "donation" {
 		if err := lockDonationPeriod(ctx, tx, donationPeriod(v)); err != nil {
 			return err
@@ -167,7 +189,8 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 		WHEN EXISTS(SELECT FROM operations WHERE event=$1 AND outcome='Konflikt') THEN 'Resolve open conflicts for this event first.'
 		WHEN EXISTS(SELECT FROM devices WHERE event=$1 AND NOT online_actor AND NOT sealed) THEN 'Complete entry on all prepared devices first.'
 		WHEN EXISTS(SELECT FROM originals WHERE event=$1 AND (subject=$2 OR snapshot->>'subject'=$2))
-		  OR EXISTS(SELECT FROM entries WHERE event=$1 AND id<>$2 AND ($2 IN (data->>'Bar',data->>'Wallet',data->>'Account',data->>'To',data->>'Reference',data->'Fields'->>'sale',data->'Fields'->>'bill') OR data->'Allocations' ? $2))
+		  OR EXISTS(SELECT FROM (SELECT coalesce(attachment_metadata,data) AS data FROM entries WHERE event=$1 AND id<>$2) other
+			WHERE $2 IN (data->>'Bar',data->>'Wallet',data->>'Account',data->>'To',data->>'Reference',data->'Fields'->>'sale',data->'Fields'->>'bill') OR data->'Allocations' ? $2)
 		  THEN 'Other entries or original documents reference this entry. Review the linked records first.'
 		WHEN EXISTS(SELECT FROM fire_account_links WHERE event=$1 AND local_id=$2) THEN 'This account is linked to a fire brigade account.'
 		WHEN $6 AND EXISTS(SELECT FROM event_catalog_wallets WHERE event=$1 AND local_id=$2) THEN 'Add this physical wallet from the catalogue in the destination event.'
@@ -317,13 +340,14 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
-		if kind != "wallet" {
-			return nil, problem{409, "Only the wallet's own entries are removed with it."}
+		// A cashbook has no wallets of its own to remove.
+		if ledgerBooking && kind == "wallet" {
+			return nil, problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
 		}
-	}
-	for _, item := range q.With {
-		if err = removeWith(ctx, tx, &source, ledgerBooking, q.Target, item, q.Reason); err != nil {
-			return nil, err
+		for _, item := range q.With {
+			if err = removeWith(ctx, tx, &source, q.Target, kind, item, q.Reason); err != nil {
+				return nil, err
+			}
 		}
 	}
 	var current row
@@ -439,7 +463,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO entry_removals(event,target,operation,destination_operation) VALUES($1,$2,$3,$4)", q.Event, q.Target, q.Request, destinationOp); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO entry_removals(event,target,operation,destination_operation,cash_order) SELECT event,id,$3,$4,cash_order FROM entries WHERE event=$1 AND id=$2", q.Event, q.Target, q.Request, destinationOp); err != nil {
 		return nil, err
 	}
 

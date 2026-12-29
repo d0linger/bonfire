@@ -155,7 +155,7 @@ try {
     assert.equal(await chosen.inputValue(), dues.Target);
     await form.locator(".pick-row").filter({ hasText: "Radio service" }).click();
     await form.locator("[name=Note]").fill("The invoice after all");
-    await form.locator("[name=file]").setInputFiles({ name: "hose.pdf", mimeType: "application/pdf", buffer: pdf });
+    // Its file stays; it is not chosen again.
     await button("Save correction").click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await stored()).find((r) => r.ID === slip.ID).Data.Reference, radio.Target);

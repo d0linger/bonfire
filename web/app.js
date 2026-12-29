@@ -90,6 +90,7 @@ import { bookOn, checkedBalances } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { showReceipt } from "./receipt-view.js";
+import { deletion, removedList } from "./removed-bookings.js";
 import {
   createVault,
   readVault,
@@ -398,37 +399,41 @@ function dismissEditor() {
   const form = entryDialog.querySelector("#record");
   const files = form ? entryFiles(form) : [];
   const lost = !offlineEnabled && form && onlineUser && s && !suspendedRecord && (files.length || recordChanged())
-    ? { draft: recordDraft(form, unconfirmedWrites.has(s.event.ID)), files, label: form.elements.Label?.value.trim(), amount: form.elements.amount?.value.trim() }
+    ? { draft: recordDraft(form, unconfirmedWrites.has(s.event.ID)), files, what: own([form.elements.Label?.value.trim(), form.elements.amount?.value.trim() && "€ " + form.elements.amount.value.trim()].filter(Boolean).join(" · ")) }
     : null;
   closeEditor();
   if (lost) offerBringBack(lost);
 }
 // An entry closed with something in it, by mistake perhaps, can be brought back
-// for a moment, its chosen files included. It is held by this page alone.
+// for a moment, its chosen files included, and so can a booking just deleted:
+// removal names its deletion. The offer is held by this page alone.
 const discardedNote = document.querySelector("#discarded");
-const bringBackWait = 20000;
+const bringBackSeconds = 20;
 let discarded = null;
 function dropDiscarded() {
-  clearTimeout(discarded?.timer);
+  clearInterval(discarded?.timer);
   discarded = null;
   discardedNote.replaceChildren();
 }
 function offerBringBack(entry) {
   dropDiscarded();
   discarded = entry;
+  let left = bringBackSeconds;
+  // The seconds are for the eye: read out, they would never stop.
   discardedNote.innerHTML =
-    "<p><span>Entry discarded</span>" +
-    (entry.label || entry.amount ? '<small translate="no">' + esc([entry.label, entry.amount && "€ " + entry.amount].filter(Boolean).join(", ")) + "</small>" : "") +
-    "</p>" + button("bringBack", "Bring back", true);
-  // Not taken away under the finger or the keyboard's focus.
-  const end = () => {
-    if (discardedNote.matches(":focus-within") || (matchMedia("(hover: hover)").matches && discardedNote.matches(":hover"))) entry.timer = setTimeout(end, 2000);
+    "<p><span>" + (entry.removal ? "Deleted" : "Entry discarded") + "</span>" + (entry.what ? ": <strong>" + entry.what + "</strong>" : "") + "</p>" +
+    '<button type="button" data-act="bringBack"><span>' + (entry.removal ? "Undo" : "Bring back") + '</span> <span aria-hidden="true" translate="no">(' + left + " s)</span></button>";
+  const seconds = discardedNote.querySelector("[aria-hidden]");
+  entry.timer = setInterval(() => {
+    // Not taken away under the finger or the keyboard's focus.
+    if (discardedNote.matches(":focus-within") || (matchMedia("(hover: hover)").matches && discardedNote.matches(":hover"))) return;
+    if (--left > 0) seconds.textContent = "(" + left + " s)";
     else dropDiscarded();
-  };
-  entry.timer = setTimeout(end, bringBackWait);
+  }, 1000);
 }
 async function bringBack() {
   if (!discarded || entryDialog.open) return;
+  if (discarded.removal) return undoDeletion(discarded);
   const entry = discarded, { draft, files } = entry, turn = endedSignIns;
   dropDiscarded();
   // The files come back from this page, a shared receipt too: its copy on the
@@ -1082,6 +1087,8 @@ function onlineSnapshot(out, previous = {}) {
     closingNote: out.closingNote || "",
     sheetAllowed: !!out.sheetAllowed,
     sheetBlocker: out.sheetBlocker || "",
+    // How many deleted bookings could be entered again.
+    removed: out.removed || 0,
     ops: [],
     prints: [],
     seq: out.last,
@@ -1380,9 +1387,10 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
       Base,
       Data,
     });
-  // A document goes as two parts: what it is, and its file.
+  // A document goes as two parts: what it is, and its file. One that keeps
+  // its file goes without the second.
   const add = async (Kind, Target, Base, Data) => {
-    if (Kind !== "attachment") return append(Kind, Target, Base, Data);
+    if (Kind !== "attachment" || !Data.File) return append(Kind, Target, Base, Data);
     const { File, ...metadata } = Data;
     append(Kind, Target, Base, metadata);
     const revision = String(Base + 1);
@@ -4091,7 +4099,7 @@ function formFields(k, countPhase = "") {
             Object.keys(types).filter((n) => n !== "attachment"),
           )
         : bookingPicker(rows(), edit?.Data.Reference || "", journalNumberOf())) +
-      documentField +
+      documentField(keepsFile(edit) ? edit.Data.Filename || edit.Data.Label : null) +
       '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived. Several photos become one PDF, a page each.</p>' +
       '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>';
   else if (k === "template")
@@ -4331,20 +4339,23 @@ function rememberBookingList() {
   bookingReturn = {scope: bookingScope(), filter, journalFilters, row: lastBookingRow, scroll: window.scrollY};
 }
 // A booking in the open cashbook can be deleted with a reason by anyone who
-// keeps the books, while nothing refers to it; the server checks the rest.
-// An open event deletes its own bookings the same way, a receivable included;
-// a settlement's booking or a correction's replacement keeps its workflow.
-function deletableBooking(row) {
+// keeps the books, while nothing refers to it but its receipts, which go with
+// it; the server checks the rest. An open event deletes its own bookings the
+// same way, a receivable included; a settlement's booking or a correction's
+// replacement keeps its workflow.
+const receiptsOf = (row) => rows().filter((r) => r.Kind === "attachment" && r.Data.Reference === row.ID);
+function deletableBooking(row, receipts = []) {
   const general = s.event.General;
   return (
     !offlineEnabled && !!row && !s.closed && keepsBooks(s.role) &&
     (journalKinds.has(row.Kind) || row.Kind === "bill" || (!general && row.Kind === "sponsorship")) &&
     !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
     !isImportedBooking(row) && (general ? !assignmentOf(row) : !row.ID.startsWith("settlement") && !row.Data.Fields?.previous) &&
-    !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
+    !rows().some((r) => r.ID !== row.ID && !receipts.includes(r) && refersTo(r, row.ID))
   );
 }
-// One of one's own is corrected without a typed reason under the same limit.
+// One of one's own is corrected without a typed reason under the same limit,
+// and one without a receipt.
 function ownOpenBooking(row) {
   return s.event.General && deletableBooking(row) && row.Device === s.device;
 }
@@ -4438,7 +4449,7 @@ function inspectBooking(trigger) {
   const pay = open > 0 && editableKinds().includes("payment")
     ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
     : "";
-  const removable = deletableBooking(row);
+  const receipts = receiptsOf(row), removable = deletableBooking(row, receipts), { act, kept } = deletion(receipts.length);
   const destinations = moveDestinations(row);
   const slip = canPrintSlips() && slippable(row)
     ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '">' + (s.slips?.[row.ID] ? "Print receipt slip again" : "Print receipt slip") + "</button>"
@@ -4451,12 +4462,13 @@ function inspectBooking(trigger) {
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
+        (removable && kept ? '<p class="muted">' + kept + "</p>" : "") +
         "<p class=\"muted\">Later bookings move up one journal number. The reason is recorded in the audit trail.</p>" +
         (removable
           ? '<form id="booking-delete" class="booking-manage-step">' +
             // The prefilled reason is stored as written, so it takes the interface language.
             field("reason", "Reason for deleting", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
-            '<div class="actions"><button class="secondary">Delete booking</button></div></form>'
+            '<div class="actions"><button class="secondary">' + act + "</button></div></form>"
           : "") +
         (destinations.length
           ? '<form id="booking-move" class="booking-manage-step">' +
@@ -4481,8 +4493,10 @@ function inspectBooking(trigger) {
         "<p><strong>" + (number ? "<span>" + esc("No. " + number) + "</span> · " : "") + described(row) + "</strong>" +
           (row.Data.Amount == null ? "" : " · " + esc(eur(row.Data.Amount))) + (row.Data.Date ? " · " + esc(dat(row.Data.Date)) : "") + "</p>" +
           '<p><span>Reason for deleting</span>: <span translate="no">' + esc(reason) + "</span></p>" +
-          "<p>Deleting cannot be undone. Later bookings move up one journal number; the reason is recorded in the audit trail.</p>",
-        "Delete booking"))) return;
+          (kept ? "<p>" + kept + "</p>" : "") +
+          "<p>You can undo this for 20 seconds, and enter the booking again later under “Deleted bookings”. Later bookings move up one journal number; the reason is recorded in the audit trail.</p>",
+        act))) return;
+      const removal = crypto.randomUUID();
       await api("events/entries", {
         Event: s.event.ID,
         Target: row.ID,
@@ -4490,13 +4504,14 @@ function inspectBooking(trigger) {
         Action: "remove",
         Destination: "",
         Reason: reason,
-        Request: crypto.randomUUID(),
+        Request: removal,
+        ...(receipts.length ? { With: receipts.map((r) => ({ Target: r.ID, Revision: r.Revision, Request: crypto.randomUUID() })) } : {}),
       });
       lastBookingRow = "";
       await sync();
       show();
       closeEditor();
-      confirmDone("The booking was deleted.");
+      offerBringBack({ removal, what: described(row) + (row.Data.Amount == null ? "" : " · " + esc(eur(row.Data.Amount))) });
     });
   });
   const mover = entryDialog.querySelector("#booking-move");
@@ -4567,8 +4582,58 @@ function inspectBooking(trigger) {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
   });
 }
+// Enters a deleted booking again. Asked for once more, as after a lost answer,
+// it is the same booking.
+async function enterAgain(removal) {
+  const { ID } = await api("events/removed", { Event: s.event.ID, Removal: removal });
+  await sync();
+  return ID;
+}
+async function undoDeletion(offer) {
+  const turn = endedSignIns;
+  dropDiscarded();
+  try {
+    lastBookingRow = await enterAgain(offer.removal);
+  } catch (error) {
+    // Without an answer the offer stands again; a refusal is final.
+    if (!error.signedOut && turn === endedSignIns && noAnswer(error)) offerBringBack(offer);
+    throw error;
+  }
+  show();
+  article.querySelector('[data-booking-detail="' + CSS.escape(lastBookingRow) + '"]')?.focus({ preventScroll: true });
+  confirmDone("The booking is back.");
+}
+// The bookings deleted from this workspace stand folded at the end of its
+// list, once there are any. They are read when they are looked at.
+let removedShown = {}, removedAsked = 0;
+const removedHere = () =>
+  removedShown.event === s.event.ID && removedShown.turn === endedSignIns ? removedList(removedShown.list, rows()) : '<p class="muted">Loading…</p>';
+const removedPanel = () =>
+  !offlineEnabled && s.removed && writableWorkspace()
+    ? foldable("removed-bookings", "Deleted bookings", "<div>" + removedHere() + "</div>", unfolded, { hint: String(s.removed) })
+    : "";
+async function fillRemoved() {
+  const host = article.querySelector("#removed-bookings");
+  if (!host?.open) return;
+  const event = s.event.ID, turn = endedSignIns, mine = ++removedAsked;
+  // Only the latest answer is shown, and only to the sign-in that asked.
+  const current = () => mine === removedAsked && turn === endedSignIns && s?.event.ID === event && host.isConnected;
+  try {
+    const list = await api("events/removed?event=" + encodeURIComponent(event));
+    if (!current()) return;
+    removedShown = { event, turn, list };
+    host.lastElementChild.innerHTML = removedHere();
+  } catch (error) {
+    if (current()) host.lastElementChild.textContent = error.message;
+  }
+}
+article.addEventListener("toggle", ({ target }) => {
+  if (target.id === "removed-bookings") void fillRemoved();
+}, true);
 // The bookings of the journal, as the server names them.
 const journalKinds = new Set("income expense refund deposit deposit-return transfer payment donation reimbursement card fee payout presale supply skim return cashback".split(" "));
+// What the list of deleted bookings holds, and can be entered again.
+const returnable = (kind) => journalKinds.has(kind) || ["bill", "sponsorship", "outlay"].includes(kind);
 const paidOn = (list, claim) =>
   list.filter((r) => r.Kind === "payment" && r.Data.Reference === claim).reduce((n, r) => n + (r.Data.Amount || 0), 0);
 // A payment for a claim starts from the claim: its label, contact and the
@@ -5087,7 +5152,8 @@ function records() {
           ? pricesTable(set, editableKinds())
           : donationSum + table(set, editableKinds())) +
     detail +
-    "</section>"
+    "</section>" +
+    (isBookingList() ? removedPanel() : "")
   );
 }
 // The organization profile is one record: it is shown as the profile it is,
@@ -8786,7 +8852,9 @@ async function openEventCleanup(trigger, workspace, message = "") {
       if (removing && !(await confirmStep("Remove this entry?",
         "<p><strong><span>" + esc(types[item.Kind] || item.Kind) + "</span> · " + own(item.Label) + "</strong>" +
           (item.Amount == null ? "" : " · " + esc(eur(item.Amount))) + (item.Date ? " · " + esc(dat(item.Date)) : "") + "</p>" +
-          "<p>Removing cannot be undone. The reason is recorded in the audit trail.</p>",
+          "<p>" + (returnable(item.Kind)
+            ? "You can enter the booking again later under “Deleted bookings”. The reason is recorded in the audit trail."
+            : "Removing cannot be undone. The reason is recorded in the audit trail.") + "</p>",
         "Remove entry"))) return;
       await api("events/entries", {
         ...values,
@@ -10321,6 +10389,7 @@ function show() {
   void fillRenewals();
   void fillBudget();
   void fillCashCheck();
+  void fillRemoved();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
@@ -10598,6 +10667,19 @@ async function action(fn, waitIfBusy = false) {
     // So is one that waited for a sign-in that has ended: what it pointed at is gone.
     if (next && !entryDialog.open && turn === endedSignIns) action(next);
   }
+}
+// A corrected document keeps the file the server has of it unless another one
+// is chosen: naming the stored checksum and size, if there are any, says so.
+const keepsFile = (row) => !offlineEnabled && row?.Kind === "attachment" && attachmentAvailable(row.Data);
+async function fileOf(form, picked, full) {
+  if (picked.length || !keepsFile(edit)) return documentOf(form, picked, full);
+  // Asked once: the draft came back without the file chosen in place of the stored one.
+  if (form.dataset.filesGone && !form.dataset.receiptAsked) {
+    form.dataset.receiptAsked = "true";
+    throw Object.assign(Error("The file you chose is missing. Choose it again, or save once more to keep the stored one."), { field: "file" });
+  }
+  const { Filename = "", Fields: { sha256, size } = {} } = edit.Data;
+  return { Filename, Fields: sha256 ? { sha256, size } : {} };
 }
 // The chosen files as the one document that is stored, checked as the server
 // checks it.
@@ -11497,7 +11579,7 @@ async function submit(f) {
       delete d.logo;
     }
     if (kind === "attachment") {
-      const { Fields, ...file } = await documentOf(f, picked, !!vals.fullPhoto);
+      const { Fields, ...file } = await fileOf(f, picked, !!vals.fullPhoto);
       Object.assign(d, file, { Fields: { ...d.Fields, ...Fields } });
     }
     if (d.positions) {
@@ -12325,6 +12407,22 @@ document.addEventListener("click", (e) => {
   }
   if (b.dataset.decision) {
     action(() => toggleDecision(b, api));
+    return;
+  }
+  if (b.dataset.returnBooking) {
+    action(async () => {
+      let back;
+      try {
+        back = await enterAgain(b.dataset.returnBooking);
+      } catch (error) {
+        // Somebody else may have entered it again meanwhile.
+        void fillRemoved();
+        throw error;
+      }
+      // Its details open over the list, for a look at what came back.
+      showBooking(back);
+      confirmDone("The booking is back.");
+    });
     return;
   }
   if (b.dataset.act === "backToClosing" && closingReturn?.user === s?.user && closingReturn.year === selectedYear) {

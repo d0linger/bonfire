@@ -39,7 +39,7 @@ Each table listed below has a row trigger for inserts, updates and deletes. A si
 | Workflows | Audited database tables |
 |---|---|
 | Year, event and period setup and closure | `fiscal_years`, `event_records`, `period_closures`, `event_closures` |
-| Bookings, corrections, imports, contacts, organisation and master data | `entries`, `operations`, `entry_removals`, `directory` |
+| Bookings, corrections, imports, contacts, organisation and master data | `entries`, `operations`, `entry_removals`, `directory`. A deleted booking that comes back is a new entry; the event "Gelöschte Buchung erneut erfasst" names it. |
 | Brigade accounts and reconciliation | `fire_accounts`, `fire_account_links`, `fire_year_counts`, `balance_checks` |
 | Event wallets, reusable wallets and bulk cash movements | `wallet_catalog`, `event_catalog_wallets`, `wallet_batch_receipts`, `wallet_receipt_revisions`, plus the underlying `entries` |
 | Cashbook bookings assigned to events and results of settlement sheets | `event_booking_revisions`, `event_result_revisions` |

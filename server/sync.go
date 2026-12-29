@@ -476,6 +476,11 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	if o.Kind == "attachment" && o.Data.Fields["sha256"] != "" {
 		o.Data.Fields["uploadDevice"] = d.ID
 	}
+	if o.Kind == "attachment" && o.Base > 0 && o.Data.File == "" {
+		if err := keepFile(ctx, tx, d, &o); err != nil {
+			return "", err
+		}
+	}
 	var rev int64
 	var kind, named string
 	err = tx.QueryRow(ctx, "SELECT revision,kind,coalesce(data->>'Contact','') FROM entries WHERE event=$1 AND id=$2", d.Event, o.Target).Scan(&rev, &kind, &named)
@@ -699,6 +704,10 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	_, err = tx.Exec(ctx, "INSERT INTO entries(event,id,revision,device,kind,data) VALUES($1,$2,1,$3,$4,$5) ON CONFLICT(event,id) DO UPDATE SET revision=entries.revision+1,data=excluded.data", d.Event, o.Target, d.ID, o.Kind, o.Data)
 	return "Übernommen", err
 }
+
+// What an entry that no longer fits the records is refused with.
+const conflictRefused = "This entry conflicts with the current records. Refresh and check its details."
+
 func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 	if !o.yearCarry && slices.ContainsFunc(yearLink, func(name string) bool { return o.Data.Fields[name] != "" }) {
 		return fail("Select the prior-year source through the confirmed carry-forward.")
@@ -768,7 +777,7 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 		}
 	}
 	if d.Online && outcome == "Konflikt" {
-		return problem{409, "This entry conflicts with the current records. Refresh and check its details."}
+		return problem{409, conflictRefused}
 	}
 	if o.Kind == "organization" && outcome == "Übernommen" {
 		if err = profileChangeInTurn(ctx, tx, d.Event); err != nil {
@@ -1179,6 +1188,14 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return nil, err
 		}
 		out["slips"] = slips
+	}
+	// How many deleted bookings could be entered again.
+	if d.Online && keepsBooks(d.Role) && !d.Closed {
+		var removed int64
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM "+removedBookingRows, d.Event, bookingKinds).Scan(&removed); err != nil {
+			return nil, err
+		}
+		out["removed"] = removed
 	}
 	// Documents of every workspace name the organization as last recorded.
 	if profile, found, err := installationProfile(ctx, tx); err != nil {
