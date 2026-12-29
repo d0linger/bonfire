@@ -101,18 +101,27 @@ export const news = [
 ];
 export const newsEdition = Math.max(...news.map((item) => item.edition));
 
-/** The news an account has not confirmed yet. book: the page its entries go to. folds: as for the overview it stands on. */
-export function newsCard(seen, book, folds = null) {
+/**
+ * The news an account has not confirmed yet: those of the last edition, and
+ * the older ones folded under them. book: the page its entries go to. folds:
+ * as for the overview it stands on. older: whether the older ones are open.
+ */
+export function newsCard(seen, book, folds = null, older = false) {
   const fresh = news.filter((item) => item.edition > seen);
   if (!fresh.length) return "";
   const way = ({ act, quickKind, label }, title) =>
     '<button type="button" class="secondary" data-act="' + act + '" aria-haspopup="dialog" aria-label="' + esc(label + ": " + title) + '"' +
     (quickKind ? ' data-quick-kind="' + quickKind + '" data-quick-page="' + esc(book) + '"' : "") + ">" + esc(label) + "</button>";
-  return foldable("whats-new", "New in BONFIRE",
+  const list = (items) =>
     "<ul>" +
-    fresh.map((item) =>
+    items.map((item) =>
       "<li>" + icon("Check") + "<div><strong>" + esc(item.title) + "</strong><p>" + esc(item.text) + "</p></div>" +
       (item.place && book ? way(item.place, item.title) : "") + "</li>").join("") +
-    '</ul><div class="actions"><button type="button" data-act="newsSeen">Got it</button></div>',
+    "</ul>";
+  const before = fresh.filter((item) => item.edition < newsEdition);
+  return foldable("whats-new", "New in BONFIRE",
+    list(fresh.filter((item) => item.edition === newsEdition)) +
+    (before.length ? '<details id="older-news"' + (older ? " open" : "") + "><summary>" + esc("Older changes (" + before.length + ")") + "</summary>" + list(before) + "</details>" : "") +
+    '<div class="actions"><button type="button" data-act="newsSeen">Got it</button></div>',
     folds, { cl: "news", hint: fresh.length === 1 ? "1 change" : fresh.length + " changes" });
 }

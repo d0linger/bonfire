@@ -31,6 +31,13 @@ test("an account is told what is new since the edition it confirmed, the newest 
   const editions = news.map((item) => item.edition), told = (seen) => (newsCard(seen, "Journal").match(/<li>/g) || []).length;
   assert.deepEqual(editions, [...editions].sort((a, b) => b - a));
   assert.deepEqual([told(0), told(1), told(newsEdition), newsCard(newsEdition, "Journal")], [news.length, editions.filter((edition) => edition > 1).length, 0, ""]);
+  // Those of the last edition are seen at once, older ones wait under their number.
+  const [now, before] = newsCard(0, "Journal").split('<details id="older-news">'), count = (html) => (html.match(/<li>/g) || []).length;
+  const latest = editions.filter((edition) => edition === newsEdition).length;
+  assert.deepEqual([count(now), count(before)], [latest, news.length - latest]);
+  assert.ok(before.startsWith("<summary>Older changes (" + (news.length - latest) + ")</summary>"));
+  assert.doesNotMatch(newsCard(newsEdition - 1, "Journal"), /older-news/);
+  assert.match(newsCard(0, "Journal", null, true), /<details id="older-news" open>/);
 });
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};

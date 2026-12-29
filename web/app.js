@@ -1340,11 +1340,11 @@ function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
 // On a phone the general cashbook's overview is short (workplace.js). What was
-// unfolded there stays so while the page is drawn anew.
+// unfolded on an overview stays so while the page is drawn anew.
 const phoneScreen = matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)"), unfolded = new Set();
 const shortOverview = () => !offlineEnabled && page === "Übersicht" && s.event.General && phoneScreen.matches;
 article.addEventListener("toggle", ({ target }) => {
-  if (target instanceof HTMLDetailsElement && target.matches(".fold")) unfolded[target.open ? "add" : "delete"](target.id);
+  if (target instanceof HTMLDetailsElement && target.matches(".fold, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
 }, true);
 phoneScreen.addEventListener("change", () => {
   if (s && !offlineEnabled && page === "Übersicht" && !entryDialog.open) show();
@@ -5326,7 +5326,7 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
 // Which news this account has read; null while that is not known, and on a
 // server that cannot say, when the overview lists none.
 let newsSeen = null;
-const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null));
+const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null, unfolded.has("older-news")));
 async function askNews() {
   const user = onlineUser, turn = endedSignIns;
   newsSeen = null;
@@ -12372,7 +12372,7 @@ document.addEventListener("click", (e) => {
     closeMenu();
     return;
   }
-  const b = e.target.closest("button, a[data-page]");
+  const b = e.target.closest("button, a[data-page]") || e.target.closest(".opens tbody tr")?.querySelector("button");
   const pageLink = b instanceof HTMLAnchorElement;
   if (pageLink) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)

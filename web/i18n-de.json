@@ -3410,5 +3410,6 @@
   "The receipt goes with it.": "Der Beleg geht mit.",
   "The receipts go with it.": "Die Belege gehen mit.",
   "1 receipt goes with its booking.": "1 Beleg wird mit seiner Buchung entfernt.",
-  "{} receipts go with their bookings.": "{} Belege werden mit ihren Buchungen entfernt."
+  "{} receipts go with their bookings.": "{} Belege werden mit ihren Buchungen entfernt.",
+  "Older changes ({})": "Ältere Neuerungen ({})"
 }

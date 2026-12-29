@@ -1175,6 +1175,30 @@ details > summary + section {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* A table whose rows open their booking wherever they are clicked. */
+.opens tbody tr {
+  cursor: pointer;
+}
+.opens tbody tr:hover {
+  background: var(--soft);
+}
+.opens tbody tr:hover .booking-description {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.opens th.num {
+  padding-right: 36px;
+}
+.opens td.num {
+  white-space: nowrap;
+}
+.opens td.num > .ui-icon {
+  width: 16px;
+  margin-left: 8px;
+  color: var(--muted);
+  vertical-align: -3px;
+}
 /* A booking in two lines that opens on a tap. */
 .booking-lines {
   margin: 0;
@@ -4236,6 +4260,9 @@ details.trend-table {
   .ledger-list td:last-child {
     width: 104px;
   }
+  .opens :is(th, td):last-child {
+    width: 128px;
+  }
   .ledger-list th:nth-child(3),
   .ledger-list td:nth-child(3) {
     display: none;
@@ -5185,7 +5212,8 @@ dialog > .session-warning,
     background: none !important;
     color: inherit;
   }
-  .chip svg {
+  .chip svg,
+  .opens svg {
     display: none;
   }
   table {
@@ -5825,6 +5853,14 @@ input[readonly] {
 .news li p {
   margin: 2px 0 0;
   color: var(--muted);
+}
+.news details {
+  margin: 10px 0 14px;
+  padding: 8px 12px;
+  background: var(--soft);
+}
+.news details ul {
+  margin: 12px 0 6px;
 }
 @media print {
   #discarded,

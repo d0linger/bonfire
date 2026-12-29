@@ -397,25 +397,28 @@ export function flowAmount(r) {
     ? "—"
     : (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
 }
-export function ledger(rows) {
+// opens: a click anywhere on a row opens its booking, as its button does.
+export function ledger(rows, opens = false) {
   if (!rows.length)
     return '<p class="empty">No transactions recorded yet.</p>';
+  const text = (r) => (opens ? '<button type="button" class="booking-description" data-show-booking="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>" : "<span>" + described(r) + "</span>");
   return (
-    '<div class="list ledger-list"><table><thead><tr><th>Date</th><th>Description</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>' +
+    '<div class="list ledger-list' + (opens ? " opens" : "") + '"><table><thead><tr><th>Date</th><th>Description</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>' +
     rows
       .map(
         (r) =>
           "<tr><td>" +
           dat(r.Data.Date) +
-          "</td><td><span>" +
-          described(r) +
-          '</span><small class="mobile-kind">' +
+          "</td><td>" +
+          text(r) +
+          '<small class="mobile-kind">' +
           esc(types[r.Kind] || r.Kind) +
           "</small>" +
           "</td><td>" +
           esc(types[r.Kind] || r.Kind) +
           '</td><td class="num">' +
           flowAmount(r) +
+          (opens ? icon("ChevronRight") : "") +
           "</td></tr>",
       )
       .join("") +
@@ -1185,7 +1188,7 @@ export function overview(
   // originals, the day open invoices are judged overdue by. checks: the
   // accounts as last checked, in place of the opening balance. folds: on a
   // phone the general cashbook's overview is short: small figures, the last
-  // bookings, and the charts folded except those named here.
+  // bookings in two lines, and the charts folded except those named here.
   { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
@@ -1225,7 +1228,7 @@ export function overview(
     .join("");
   // A cashbook's figure leads to the entries it counts, or says what it is made
   // of and leads to all of them; a reporting period brings its days.
-  const linked = online && !eventMode && e.General, days = period ? { from: period.Data.Date, until: period.Data.To } : {};
+  const cashbook = !eventMode && e.General, linked = online && cashbook, days = period ? { from: period.Data.Date, until: period.Data.To } : {};
   const toList = (text, filters = {}) =>
     '<button type="button" class="text-button kpi-link" data-page="Journal" data-filters="' + esc(JSON.stringify({ ...filters, ...days })) + '"><span>' + text + "</span>" + icon("ChevronRight") + "</button>";
   const entriesOf = (flow) => {
@@ -1269,10 +1272,10 @@ export function overview(
     " – " +
     dat(e.Ends) +
     "</p></div>";
-  const heldInEvents = online && !eventMode && e.General && !period ? openEventsSlot(events) : "";
+  const heldInEvents = linked && !period ? openEventsSlot(events) : "";
   const waiting = remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + transfersPanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "";
   // The cashbook's months; with a reporting period, its months and no event results.
-  const charts = !eventMode && e.General && !sheet
+  const charts = cashbook && !sheet
     ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events, folds) + (period ? "" : budgetSlot)
     : "";
   const balances =
@@ -1323,6 +1326,8 @@ export function overview(
       // The page's closing buttons, at hand but last.
       '<div class="actions page-end"></div>'
     );
+  // The cashbook's last bookings come right after its figures; an event has its result there.
+  const last = recent(ledger(bookings(rows).slice(0, 6), online));
   return (
     '<div class="page-head">' +
     title +
@@ -1363,6 +1368,7 @@ export function overview(
       linked && (money.receipts || money.paid) ? toList("Calculated: " + sumOf(money.receipts, -money.paid)) : "",
     ) +
     "</div>" +
+    (cashbook ? last : "") +
     heldInEvents +
     lead +
     waiting +
@@ -1383,6 +1389,6 @@ export function overview(
           "secondary",
         ) +
         "</section>") +
-    recent(ledger(bookings(rows).slice(0, 6))))
+    (cashbook ? "" : last))
   );
 }
