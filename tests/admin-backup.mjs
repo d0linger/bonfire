@@ -115,10 +115,15 @@ await api("admin/backup", {
   days: 14,
 });
 assert.equal((await api("admin/backup")).schedules.local.days, 14);
+// The backup below follows this one, and the restore leaves it as it is.
+await api("admin/backup", { action: "schedule", target: "local", bookings: true, steps: true });
+const follows = ({ schedules: { local } }) => [local.cron, local.days, local.bookings, local.steps];
+assert.deepEqual(follows(await api("admin/backup")), ["0 3 * * 0", 0, true, true]);
 await api("admin/backup", { action: "backup", target: "local" }, 202);
 const saved = await waitJob("backup"),
   name = saved.recent[0].message;
 assert.ok(saved.files.some((f) => f.name === name));
+assert.ok(Date.parse(saved.local.saved.at) <= Date.parse(saved.local.lastSuccess) && !saved.local.new, JSON.stringify(saved.local));
 const download = await fetch(
   base + "/api/admin/backup/file?target=local&name=" + encodeURIComponent(name),
   { headers: { Cookie: cookie } },
@@ -244,6 +249,7 @@ for (let i = 0; i < 30; i++) {
 const restored = await waitJob("promote");
 assert.ok(!(await api("years")).some((y) => y.Name === marker));
 assert.equal(restored.receipt, null);
+assert.deepEqual(follows(restored), ["0 3 * * 0", 0, true, true]);
 assert.equal((await book({})).nextNumber, number + 1);
 await api("password-change", { Ticket: ticket, Password: randomUUID() }, 410);
 console.log(

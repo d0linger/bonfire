@@ -141,9 +141,13 @@ func regularRun(s backupSchedule, h backupHealth) time.Time {
 // spaceHorizon is how far ahead a full disk is told.
 const spaceHorizon = 30 * 24 * time.Hour
 
-// forecastRuns bounds the forecast, enough for a run every five minutes. More
-// frequent ones are foreseen for a shorter time.
-const forecastRuns = 10000
+// forecastRuns bounds the forecast, enough for a run every five minutes, and
+// forecastSteps the one of archives kept in steps, enough for a run every three
+// quarters of an hour. More frequent ones are foreseen for a shorter time.
+const (
+	forecastRuns  = 10000
+	forecastSteps = 1000
+)
 
 // spareArchives is how many more must fit where no schedule says when they come.
 const spareArchives = 3
@@ -159,8 +163,9 @@ type backupSpace struct {
 }
 
 // forecastSpace follows the local schedule: each run needs room for one archive
-// like the newest and then removes those past their retention. What else fills
-// the disk is not foreseen; it shows in the free space of the next look.
+// like the newest and then removes those past their retention. After bookings,
+// as many as in the last week are taken to come, one a day at least. What else
+// fills the disk is not foreseen; it shows in the free space of the next look.
 func forecastSpace(free, total uint64, files []backupFile, s backupSchedule, now time.Time) *backupSpace {
 	space := &backupSpace{Free: free, Total: total}
 	left, size := int64(min(free, 1<<62))-storageReserve-spaceStep, int64(0) // #nosec G115 -- bounded by min.
@@ -179,12 +184,26 @@ func forecastSpace(free, total uint64, files []backupFile, s backupSchedule, now
 	if size <= 0 {
 		return space
 	}
-	// Oldest first, as the retention removes them.
+	// Oldest first, as the retention takes them.
 	kept := slices.Clone(files)
 	slices.Reverse(kept)
+	runs, next := forecastRuns, schedule.Next
+	if s.Steps {
+		runs = forecastSteps
+	}
+	if s.Bookings {
+		const week = 7 * 24 * time.Hour
+		lately := 0
+		for _, f := range files {
+			if now.Sub(f.At) < week {
+				lately++
+			}
+		}
+		next = func(at time.Time) time.Time { return at.Add(week / time.Duration(max(lately, 7))) }
+	}
 	at := now.In(time.Local)
-	for range forecastRuns {
-		if at = schedule.Next(at); at.IsZero() || at.Sub(now) > spaceHorizon {
+	for range runs {
+		if at = next(at); at.IsZero() || at.Sub(now) > spaceHorizon {
 			return space
 		}
 		if left < size {
@@ -193,9 +212,10 @@ func forecastSpace(free, total uint64, files []backupFile, s backupSchedule, now
 			return space
 		}
 		left -= size
-		kept = append(kept, backupFile{Bytes: size, At: at})
-		for cutoff := at.AddDate(0, 0, -s.Days); s.Days > 0 && len(kept) > 1 && kept[0].At.Before(cutoff); kept = kept[1:] {
-			left += kept[0].Bytes
+		var gone []backupFile
+		kept, gone = s.retain(append(kept, backupFile{Bytes: size, At: at}), at)
+		for _, f := range gone {
+			left += f.Bytes
 		}
 	}
 	return space
@@ -288,7 +308,12 @@ func (b *backupWorker) didNotStart(target string, now time.Time) bool {
 	if s.Cron == "" || target == "probe" && operatorBackupsOnly() {
 		return false
 	}
-	next := regularRun(s, b.state.Last[target])
+	h := b.last(target)
+	next := regularRun(s, h)
+	// While a repeat waits, the run after new bookings did start.
+	if run := bookingRun(s, h); h.RetryAt == nil && !run.IsZero() && (next.IsZero() || run.Before(next)) {
+		next = run
+	}
 	return !next.IsZero() && now.Sub(next) > lateAfter
 }
 

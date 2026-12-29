@@ -5,7 +5,10 @@ groups:
         expr: up{job="bonfire"} == 0
         for: 2m
       - alert: BonfireBackupOverdue
-        expr: time() - bonfire_last_backup_timestamp_seconds > 86400
+        # For backups made by hand or by the host's own scripts. A schedule of the
+        # worker knows when its next one is due, which can be days ahead; the
+        # alert for late schedules below watches it.
+        expr: time() - bonfire_last_backup_timestamp_seconds > 86400 unless on() bonfire_backup_overdue_seconds{target!="probe"}
         for: 15m
       - alert: BonfireBackupWorkerUnavailable
         expr: up{job="bonfire-backup"} == 0

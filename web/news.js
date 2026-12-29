@@ -37,6 +37,11 @@ export const news = [
     text: "A booking can now be deleted together with its receipt. For 20 seconds this can be undone, and later the booking can be entered again from “Deleted bookings” at the end of the list. A receipt moves to another booking without choosing its file again.",
   },
   {
+    edition: 3,
+    title: "Backups right after the bookings",
+    text: "On the page Backup, an administrator can have BONFIRE save 15 minutes after the last booking. Older backups are thinned out in steps, and one of each year stays for 8 years. The present schedule stays until someone changes it.",
+  },
+  {
     edition: 2,
     title: "Receipts in the installed app",
     text: "“Open receipt” now also works in the app on the phone, where a photo appears in BONFIRE.",
