@@ -163,6 +163,17 @@ func TestAuditCheckFindsWhatWasChanged(t *testing.T) {
 		return id
 	}, quietly(`UPDATE journal_history SET data=jsonb_set(data,'{Amount}','1') WHERE id=(SELECT min(id) FROM journal_history WHERE event=$1)`, ledger))
 	check("a line without its seal", "Operations", at(operations[2]), quietly("DELETE FROM audit_seals WHERE audit_id=$1", operations[2]))
+	var apart int64
+	check("a line sealed in a chain of its own", "Finance", func() int64 { return apart }, func() {
+		run("SET LOCAL session_replication_role='replica'")
+		run("INSERT INTO audit_chain_heads(lane) VALUES('Daneben')")
+		if err := tx.QueryRow(ctx, "INSERT INTO audit(username,action,subject,event) VALUES('leitung','Synthetic','Line',$1) RETURNING id", ledger).Scan(&apart); err != nil {
+			t.Fatal(err)
+		}
+		run("INSERT INTO audit_seals SELECT a.id,'Daneben',1,audit_row_hash('','Daneben',1,a,0,false),0,false FROM audit a WHERE a.id=$1", apart)
+		run("UPDATE audit_chain_heads SET position=1,digest=(SELECT digest FROM audit_seals WHERE audit_id=$1) WHERE lane='Daneben'", apart)
+		run("SET LOCAL session_replication_role='origin'")
+	})
 	check("a line removed, its seal left", "Operations", at(operations[2]), quietly("DELETE FROM audit WHERE id=$1", operations[2]))
 	check("a line removed with its seal", "Finance", at(finance[2]), func() {
 		quietly("DELETE FROM audit_seals WHERE audit_id=$1", finance[3])()

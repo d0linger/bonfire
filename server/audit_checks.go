@@ -42,7 +42,9 @@ func verifyAuditChains(ctx context.Context, tx pgx.Tx) ([]auditChainCheck, error
 	  SELECT s.*,lag(s.digest,1,''::bytea) OVER chain AS previous,row_number() OVER chain AS expected
 	  FROM audit_seals s WINDOW chain AS (PARTITION BY s.lane ORDER BY s.position)
 	), lines AS (
-	  SELECT l.lane,l.audit_id,(l.position=l.expected
+	  -- One sealed in a chain of its own is listed where it belongs and does not match.
+	  SELECT CASE WHEN l.lane IN ('Betrieb','Finanzen') THEN l.lane WHEN a.event IS NULL THEN 'Betrieb' ELSE 'Finanzen' END AS lane,
+	    l.audit_id,(l.position=l.expected
 	    AND l.digest=audit_row_hash(l.previous,l.lane,l.position,a,l.history_limit,l.has_operation)
 	    AND l.lane=CASE WHEN a.event IS NULL THEN 'Betrieb' ELSE 'Finanzen' END) IS TRUE AS matches
 	  FROM links l LEFT JOIN audit a ON a.id=l.audit_id

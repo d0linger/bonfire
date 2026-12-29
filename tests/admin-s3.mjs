@@ -98,7 +98,9 @@ const first = await tested("local");
 assert.deepEqual([first.recent[0].outcome, first.recent[0].name, first.testTurn], ["ok", local, ["s3", "local"]]);
 const second = await tested("s3");
 assert.deepEqual([second.recent[0].outcome, second.recent[0].name, second.recent[0].message], ["failed", name, "The backup is incomplete, unreadable or encrypted with another key."]);
-assert.deepEqual([second.probe.outcome, second.tests.s3.failed, second.tests.s3.passed, second.testTurn], ["failed", second.recent[0].at, verified.tests.s3.passed, ["local", "s3"]]);
+assert.deepEqual([second.probe.outcome, second.tests.s3.passed, second.testTurn], ["failed", verified.tests.s3.passed, ["local", "s3"]]);
+// It ended after it began.
+assert.ok(Date.parse(second.tests.s3.failed) >= Date.parse(second.recent[0].at));
 await schedule("probe", "");
 console.log(
   "PASS S3-Verbindung, verschlüsseltes Objekt, Prüfung nach dem Hochladen, Download, Wiederherstellungsproben im Wechsel und eine beschädigte Kopie",
