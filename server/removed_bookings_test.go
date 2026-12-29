@@ -36,7 +36,7 @@ func TestDeletedBookingComesBackWithItsReceipts(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
 	const day = "2342-05-02"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic removals", Starts: "2342-01-01", Ends: "2342-12-31"}).(fiscalYear)
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic comeback", Starts: "2342-01-01", Ends: "2342-12-31"}).(fiscalYear)
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	f.event = ledger
 	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})

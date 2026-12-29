@@ -84,9 +84,13 @@ for (const script of ["app.js", "export.js", "word-renderer.js", "../render-orig
   assert.ok(kept && notices.includes(kept.trim()), `The third-party notices lack those kept in ${script}`);
 }
 // The workers themselves are not part of the page: sw.js caches it, and
-// share-sw.js only takes shared receipts under /share/.
-for (const script of scripts.filter((file) => file !== "sw.js" && file !== "share-sw.js")) {
-  assert.ok(shell.includes("/" + script.replaceAll("\\", "/")), `Uncached script ${script}`);
+// share-sw.js only takes shared receipts under /share/. What a few PDFs need to
+// be drawn is fetched with such a PDF, which comes from the server as well.
+const forPdfs = files.filter((file) => file.startsWith("pdf/"));
+for (const file of ["jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js", "LiberationSans-Regular.ttf", "FoxitSymbol.pfb"])
+  assert.ok(forPdfs.includes("pdf/" + file), `Missing ${file} for the PDFs that need it`);
+for (const script of scripts.filter((file) => file !== "sw.js" && file !== "share-sw.js" && !forPdfs.includes(file))) {
+  assert.ok(shell.includes("/" + script), `Uncached script ${script}`);
 }
 globalThis.location = new URL("https://bonfire.example.test");
 handlers.get("fetch")({
