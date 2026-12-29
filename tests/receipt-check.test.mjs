@@ -35,11 +35,17 @@ test("a booking is documented by its own files and those of what it settles", ()
 });
 
 test("a mark holds for what was looked at and for nothing later", () => {
-  const files = [{ file: row("f", "attachment", {}, 1), booking: "a" }], stamp = stampOf(row("a", "expense"), files);
+  const held = (Data, Revision = 1) => [{ file: row("f", "attachment", Data, Revision), booking: "a" }];
+  const files = held({ FileAvailable: true }), stamp = stampOf(row("a", "expense"), files);
   assert.equal(stateOf(undefined, stamp), "open");
   assert.equal(stateOf({ stamp }, stamp), "checked");
-  for (const later of [stampOf(row("a", "expense", {}, 2), files), stampOf(row("a", "expense"), []), stampOf(row("a", "expense"), [{ file: row("f", "attachment", {}, 2), booking: "a" }])])
+  for (const later of [stampOf(row("a", "expense", {}, 2), files), stampOf(row("a", "expense"), []), stampOf(row("a", "expense"), held({ FileAvailable: true }, 2))])
     assert.equal(stateOf({ stamp }, later), "changed");
+  // The file of a receipt may arrive after the check, which had only its name.
+  assert.equal(stateOf({ stamp: stampOf(row("a", "expense"), held({})) }, stamp), "changed");
+  // Whether donor data may be shown changes with the view, not with the document.
+  const original = (Data) => stampOf(row("a", "donation"), [{ file: row("o", "original", Data), booking: "a" }]);
+  assert.equal(original({ PDF: "" }), original({ PDF: "JVBERi0=" }));
   // What was unclear stays on the list until it is settled.
   assert.equal(stateOf({ stamp, query: "Whose is it?" }, "later"), "query");
 });

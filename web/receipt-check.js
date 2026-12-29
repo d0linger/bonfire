@@ -22,8 +22,10 @@ export function evidenceOf(entries) {
       (held.get(booking) || []).map((file) => ({ file, booking })));
 }
 // What was looked at: a mark holds for this version of the booking and its
-// files and for no later one.
-export const stampOf = (row, evidence) => [row.Revision, ...evidence.map(({ file }) => file.ID + ":" + file.Revision)].join(" ");
+// files and for no later one. A receipt whose file is still to come gets it
+// without a new version.
+const pending = ({ Kind, Data }) => Kind === "attachment" && !attachmentAvailable(Data);
+export const stampOf = (row, evidence) => [row.Revision, ...evidence.map(({ file }) => file.ID + ":" + file.Revision + (pending(file) ? "?" : ""))].join(" ");
 
 /** @typedef {{ stamp: string, query?: string }} Mark a booking looked at: checked, or with what is unclear about it */
 /** @param {Mark | undefined} mark @param {string} stamp @returns {"open" | "query" | "checked" | "changed"} */
@@ -110,7 +112,7 @@ function shelf(load) {
 function evidencePlace(dialog, evidence, load) {
   const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load);
   // An original with donor data comes without its file to who may not see them.
-  const ready = ({ file: { Kind, Data } }) => (Kind === "original" ? !!Data.PDF : attachmentAvailable(Data));
+  const ready = ({ file }) => (file.Kind === "original" ? !!file.Data.PDF : !pending(file));
   const missing = (one) => (!one ? "No receipt is attached to this booking." : one.file.Kind === "original" ? "This original holds donor data and is not shown here." : "File pending");
   const nameOf = ({ file }) => (file.Kind === "original" ? described(file) + " · " + esc(file.Data.Number) : own(file.Data.Filename || file.Data.Label));
   let turn = 0;
@@ -246,9 +248,8 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
   const ways = { signal: over.signal };
   dialog.addEventListener("click", (e) => {
     const b = e.target.closest("[data-check], [data-check-show], [data-file-turn], .receipt-pages button");
-    if (!b) return;
     // The second half of a double click would mark a booking nobody has seen yet.
-    if (b.dataset.check === "done" && e.detail > 1) return;
+    if (!b || (b.dataset.check === "done" && e.detail > 1)) return;
     if (b.dataset.check) return void doing[b.dataset.check](!e.detail);
     if (b.dataset.checkShow) return step(list.findIndex((row) => row.ID === b.dataset.checkShow));
     if (b.dataset.fileTurn) {

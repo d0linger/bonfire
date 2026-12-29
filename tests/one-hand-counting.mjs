@@ -174,6 +174,16 @@ async function counting() {
   await mode.selectOption("pieces");
   await key(1000, 1).tap();
   assert.deepEqual([await total(), await dialog.locator("[data-awake]").isVisible()], ["€ 10,00", false]);
+
+  // With the last wallet saved nothing is counted any more, though a window
+  // with the takings of all follows.
+  await page.evaluate(() => (window.screenKept.refuse = false));
+  await mode.selectOption("amount");
+  await mode.selectOption("pieces");
+  await says(true);
+  await form.getByRole("button", { name: "Save", exact: true }).tap();
+  await dialog.getByRole("heading", { name: "All wallets are counted", exact: true }).waitFor();
+  await page.waitForFunction(() => !window.screenKept.held());
   await context.close();
 }
 
