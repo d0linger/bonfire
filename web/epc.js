@@ -18,6 +18,9 @@ const field = (text, limit) =>
     .slice(0, limit)
     .join("");
 
+// A recipient's name as a transfer carries it, which takes 70 characters.
+export const epcName = (name) => field(name, 70);
+
 // The text a banking app reads, or "" where no valid transfer can be named:
 // without a name, with an IBAN that fails its check, or with an amount
 // outside 0,01 to 999.999.999,99 euro. The reference travels as unstructured
@@ -27,7 +30,7 @@ const field = (text, limit) =>
 // letter keeps its bank details in both cases.
 export function epcPayload({ name, iban, cents, reference }) {
   const account = plainIBAN(iban);
-  const holder = field(name, 70);
+  const holder = epcName(name);
   const amount = Math.round(Number(cents));
   // The reference goes as the letter prints it, inner spaces included; a line
   // break or another control character in it gets no code.

@@ -2,7 +2,7 @@
 // details to read, and whether the account is the one paid before. BONFIRE
 // moves no money; the transfer is released in the banking app.
 import { eur } from "./domain.js";
-import { epcPayload, epcPNG } from "./epc.js";
+import { epcName, epcPayload, epcPNG } from "./epc.js";
 import { groupedIBAN, possibleIBAN } from "./iban.js";
 import { dat, esc, icon, own } from "./workplace.js";
 
@@ -27,7 +27,7 @@ export function payBox(pay) {
   const row = (title, markup) => (markup ? "<dt>" + title + "</dt><dd>" + markup + "</dd>" : "");
   return {
     picture: code && '<img src="data:image/png;base64,' + epcPNG(code) + '" alt="Payment code for the banking app">',
-    facts: "<h3>Pay with the banking app</h3><dl>" + row("Recipient", own(pay.name)) + row("Amount", pay.cents ? eur(pay.cents) : "") + row("Purpose of payment", own(pay.reference)) + "</dl>",
+    facts: "<h3>Pay with the banking app</h3><dl>" + row("Recipient", own(epcName(pay.name))) + row("Amount", pay.cents ? eur(pay.cents) : "") + row("Purpose of payment", own(pay.reference)) + "</dl>",
     hint: code ? "BONFIRE moves no money: release the transfer in the banking app, then save this entry." : hint(pay),
   };
 }

@@ -2829,7 +2829,7 @@ function lastPaid(form, contact) {
       asked.set(contact, last);
       if (!form.isConnected || payeeOf(form)?.ID !== contact) return;
       const untouched = !recordChanged();
-      if (last?.iban && !form.elements.field_iban.value) fillTransfer(form);
+      if (last?.iban && !form.elements.field_iban.value && !namedIBAN(form)) fillTransfer(form);
       if (untouched) recordBaseline = recordValues(form);
       else keepDraft();
       showTransfer(form);
@@ -2844,20 +2844,25 @@ function paysAsSaved(form) {
   const f = form.elements, saved = edit?.Data;
   return !!saved && f.field_bill.value === (saved.Fields?.bill || "") && (!f.Contact || !saved.Contact || f.Contact.value === saved.Contact);
 }
+// The account the invoice or its payee names, or the booking was saved with.
+// The one an invoice names is its own contact's; where it has none yet, it
+// stays the invoice's with whom is chosen here, and showTransfer says when the
+// contact has another.
+function namedIBAN(form) {
+  if (paysAsSaved(form)) return edit.Data.Fields?.iban;
+  const f = form.elements, bill = chosenBill(form), payee = payeeOf(form), added = f.newContact?.checked;
+  const issuer = bill?.Data.Contact, other = issuer && (added || payee && payee.ID !== issuer);
+  return bill && (!other && bill.Data.Fields?.iban || (added ? f.newContactIban?.value : payee?.Data.Fields?.iban));
+}
 // The account a payment goes to belongs to its invoice and its payee: with
-// another one it is another account, whatever was typed before. The one an
-// invoice names is its own contact's; where it has none yet, it stays the
-// invoice's with whom is chosen here, and showTransfer says when the contact
-// has another. With an account the payment starts as a transfer; a booking
-// already saved keeps its method.
+// another one it is another account, whatever was typed before. Where neither
+// names one, it is the account paid last. With an account the payment starts
+// as a transfer; a booking already saved keeps its method.
 function fillTransfer(form) {
   const f = form.elements;
   if (!f.field_bill) return;
-  const bill = chosenBill(form), payee = payeeOf(form), added = f.newContact?.checked;
-  const issuer = bill?.Data.Contact, other = issuer && (added || payee && payee.ID !== issuer);
-  const paid = bill && payee && lastPaid(form, payee.ID);
-  const iban = paysAsSaved(form) ? edit.Data.Fields?.iban
-    : bill && (!other && bill.Data.Fields?.iban || (added ? f.newContactIban?.value : payee?.Data.Fields?.iban) || paid?.iban);
+  const payee = chosenBill(form) && payeeOf(form), paid = payee && lastPaid(form, payee.ID);
+  const iban = namedIBAN(form) || !paysAsSaved(form) && paid?.iban;
   f.field_iban.value = groupedIBAN(iban);
   if (edit || form.dataset.methodChosen) return;
   if (iban) {
@@ -11851,6 +11856,8 @@ function updateBookingPieces(form) {
     updateCount(form);
     form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
   } else if (computed) saleProceeds(form);
+  // A payment code never stays with the amount before.
+  showTransfer(form);
 }
 // An advance sale's proceeds: the tickets times their price, empty until both are given.
 function saleProceeds(form) {

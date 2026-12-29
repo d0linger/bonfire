@@ -30,6 +30,10 @@ test("the payment box carries the code of what it says", () => {
   assert.ok(box.picture.includes('src="data:image/png;base64,' + epcPNG(epcPayload(pay)) + '"'));
   assert.match(text(box.facts), /Recipient Synthetic Hoses Amount € 480,00 Purpose of payment R-2041-17 /);
   assert.match(box.hint, /^BONFIRE moves no money/);
+  // A transfer takes 70 characters of a name: the box shows the ones its code carries.
+  const long = { ...pay, name: "Synthetic association for the upkeep of historic fire engines and hand pumps" }, carried = epcPayload(long).split("\n")[5];
+  assert.equal(carried, long.name.slice(0, 70));
+  assert.ok(text(payBox(long).facts).includes(" Recipient " + carried + " Amount "));
   // Names and references are the user's words, never markup.
   assert.ok(!payBox({ ...pay, name: "<b>Hoses</b>", reference: '"><i>' }).facts.match(/<b>|<i>/));
 });
