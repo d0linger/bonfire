@@ -237,12 +237,22 @@ await bundle({
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
 });
-// pdf.js, which draws the preview of a receipt on the LFK form, loads only then.
+// pdf.js, which draws the preview of a receipt on the LFK form and the PDF
+// receipts a phone opens, loads only then, with its parser as a worker.
+const pdfRoot = "node_modules/pdfjs-dist/";
 await bundle({
-  entryPoints: ["web/pdf-preview.js"],
+  entryPoints: { "pdf-preview": "web/pdf-preview.js", "pdf-worker": pdfRoot + "legacy/build/pdf.worker.mjs" },
   bundle: true, minify: true, format: "esm", target: "es2022",
-  outfile: "dist/pdf-preview.js",
+  outdir: "dist",
 });
+// What some PDFs need beside it, fetched for those only: the letters a PDF
+// names without carrying them, and the decoders of scans as plain scripts,
+// since the page's policy runs no WebAssembly.
+await mkdir("dist/pdf", { recursive: true });
+for (const file of (await readdir(pdfRoot + "standard_fonts")).filter((name) => /\.(?:pfb|ttf)$/.test(name)))
+  await copyFile(pdfRoot + "standard_fonts/" + file, "dist/pdf/" + file);
+for (const file of ["jbig2", "openjpeg"])
+  await copyFile(pdfRoot + "wasm/" + file + "_nowasm_fallback.js", "dist/pdf/" + file + "_nowasm_fallback.js");
 await bundle({
   entryPoints: ["web/word-renderer.js", "web/theme.js"],
   bundle: true,
@@ -286,16 +296,21 @@ for (const root of [...shipped].sort()) {
   if (!texts.length || texts.some((text) => !text.trim())) throw Error("Missing third-party notice for " + pkg.name);
   notices.set(pkg.name + "@" + pkg.version, pkg.name + " " + pkg.version + " (" + pkg.license + ")\n\n" + texts.join("\n\n").trim());
 }
+// The letters and decoders that come with pdf.js are the work of others.
+for (const name of ["standard_fonts/LICENSE_FOXIT", "standard_fonts/LICENSE_LIBERATION", "wasm/LICENSE_JBIG2", "wasm/LICENSE_PDFJS_JBIG2", "wasm/LICENSE_OPENJPEG", "wasm/LICENSE_PDFJS_OPENJPEG"])
+  notices.set("pdfjs-dist/" + name, "pdfjs-dist " + name + "\n\n" + (await readFile(pdfRoot + name, "utf8")).trim());
+// Its build for older browsers carries core-js, whose notice comes from that package.
+if (![...notices.keys()].some((name) => name.startsWith("core-js@"))) throw Error("Missing third-party notice for core-js");
 // Prebuilt packages such as docx also carry code of others with its own
 // notices. esbuild keeps those at the end of each script; they travel here too.
 const kept = [];
-for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
+for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
   const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }
 await writeFile("dist/third-party-notices.txt", [...notices.values(), ...kept].join("\n\n--------------------\n\n") + "\n");
 const files = [...staticFiles, ...[...iconSizes, "maskable-512"].map((n) => "icon-" + n + ".png"),
-  "app.css", "app.js", "export.js", "pdf-preview.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
+  "app.css", "app.js", "export.js", "pdf-preview.js", "pdf-worker.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
   "ibm-plex-sans-license.txt", "third-party-notices.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(await readFile("dist/" + f));

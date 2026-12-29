@@ -22,9 +22,10 @@ func TestRemoteBackupSelectionAndRetention(t *testing.T) {
 	const first = "bonfire-20260101T000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dump.enc"
 	const newest = "bonfire-20260103T000000Z-cccccccccccccccccccccccccccccccc.dump.enc"
 	const middle = "bonfire-20260102T000000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.dump.enc"
+	const later = "bonfire-20260101T120000Z-dddddddddddddddddddddddddddddddd.dump.enc"
 	const other = "bonfire-ledger.csv"
 	base := time.Now().UTC().AddDate(0, 0, -30)
-	times := map[string]time.Time{first: base, newest: base.Add(2 * time.Hour), middle: base.Add(time.Hour), other: base}
+	times := map[string]time.Time{first: base.AddDate(0, 0, -2), later: base.AddDate(0, 0, -1), newest: base.Add(2 * time.Hour), middle: base.Add(time.Hour), other: base}
 	const content = "sample-encrypted-file"
 	var mu sync.Mutex
 	var removed []string
@@ -38,7 +39,7 @@ func TestRemoteBackupSelectionAndRetention(t *testing.T) {
 			w.Header().Set("Content-Type", "application/xml")
 			fmt.Fprint(w, "<ListBucketResult><Name>practice</Name><IsTruncated>false</IsTruncated>")
 			// Most recent appears in the middle of the response.
-			for _, key := range []string{first, newest, middle, other} {
+			for _, key := range []string{first, newest, later, middle, other} {
 				fmt.Fprintf(w, "<Contents><Key>%s%s</Key><LastModified>%s</LastModified><ETag>&quot;0123456789abcdef0123456789abcdef&quot;</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Contents>", prefix, key, times[key].Format(time.RFC3339Nano), len(content))
 			}
 			fmt.Fprint(w, "</ListBucketResult>")
@@ -88,7 +89,7 @@ func TestRemoteBackupSelectionAndRetention(t *testing.T) {
 			t.Fatalf("wrong archive metadata: %+v", file)
 		}
 	}
-	if !slices.Equal(names, []string{newest, middle, first}) {
+	if !slices.Equal(names, []string{newest, middle, later, first}) {
 		t.Fatalf("listed %v", names)
 	}
 	file, err := b.openArchive(t.Context(), "s3", middle)
@@ -100,14 +101,25 @@ func TestRemoteBackupSelectionAndRetention(t *testing.T) {
 	if err != nil || closeErr != nil || string(body) != content {
 		t.Fatalf("download %q: %v, %v", body, err, closeErr)
 	}
-	if err = b.prune(t.Context(), "s3", 7); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	slices.Sort(removed)
-	if !slices.Equal(removed, []string{first, middle}) {
-		t.Fatalf("removed %v; most recent backup and unrelated objects must survive", removed)
+	for _, tc := range []struct {
+		rule backupSchedule
+		gone []string
+	}{
+		{backupSchedule{}, nil},
+		{backupSchedule{Days: 7}, []string{first, later, middle}},
+		// In steps the last one of each day stays.
+		{backupSchedule{Steps: true}, []string{first}},
+	} {
+		if err = b.prune(t.Context(), "s3", tc.rule); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		slices.Sort(removed)
+		if !slices.Equal(removed, tc.gone) {
+			t.Errorf("%+v removed %v, want %v; most recent backup and unrelated objects must survive", tc.rule, removed, tc.gone)
+		}
+		removed = nil
+		mu.Unlock()
 	}
 }
 
@@ -118,6 +130,10 @@ func TestBackupCommandsRejectUnverifiedOperations(t *testing.T) {
 		{Action: "schedule", Target: "local", Days: -1},
 		{Action: "schedule", Target: "local", Cron: "60 * * * *"},
 		{Action: "schedule", Target: "s3", Cron: "30 12 * * *"},
+		{Action: "schedule", Target: "s3", Bookings: true},
+		{Action: "schedule", Target: "local", Bookings: true, Cron: "0 2 * * *"},
+		{Action: "schedule", Target: "probe", Bookings: true},
+		{Action: "schedule", Target: "probe", Cron: "0 4 * * 0", Steps: true},
 		{Action: "backup", Target: "unknown"},
 		{Action: "test", Target: "local"},
 		{Action: "probe", Target: "local", Name: "unselected"},

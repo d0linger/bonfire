@@ -2,14 +2,49 @@
 // it until an account confirms it (server/news.go). Whoever changes something
 // people will notice adds it here under the next edition, in plain words, the
 // newest first.
-import { esc, icon } from "./workplace.js";
+import { esc, foldable, icon } from "./workplace.js";
 
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 3,
+    title: "The yearly report as an Excel file",
+    text: "The page Closing saves the year's bookings in the columns of the annual report. Its sums calculate, and the auditors have their lines.",
+  },
+  {
+    edition: 3,
+    title: "Bookings for your own spreadsheet",
+    text: "Above the list of bookings, “Copy rows” and “Save as Excel” take along what the list shows, with every filter applied.",
+  },
+  {
+    edition: 3,
+    title: "Check the cash at any time",
+    text: "On the overview, enter what the accounts hold today. BONFIRE compares the sum with the book balance and remembers the day. A booking that was missing settles the difference once it is entered.",
+  },
+  {
+    edition: 3,
+    title: "A shorter overview on the phone",
+    text: "Four figures and the last bookings come first, and a tap opens a booking. The chart and the plan open with a tap on their title.",
+  },
+  {
+    edition: 3,
+    title: "PDF receipts on the phone",
+    text: "In the app on the phone, a PDF receipt opens above its booking, page by page, and can be enlarged. One that cannot be shown is saved on the device.",
+  },
+  {
+    edition: 3,
+    title: "Delete a booking and bring it back",
+    text: "A booking can now be deleted together with its receipt. For 20 seconds this can be undone, and later the booking can be entered again from “Deleted bookings” at the end of the list. A receipt moves to another booking without choosing its file again.",
+  },
+  {
+    edition: 3,
+    title: "Backups right after the bookings",
+    text: "On the page Backup, an administrator can have BONFIRE save 15 minutes after the last booking. Older backups are thinned out in steps, and one of each year stays for 8 years. The present schedule stays until someone changes it.",
+  },
+  {
     edition: 2,
     title: "Receipts in the installed app",
-    text: "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.",
+    text: "“Open receipt” now also works in the app on the phone, where a photo appears in BONFIRE.",
   },
   {
     edition: 2,
@@ -66,18 +101,18 @@ export const news = [
 ];
 export const newsEdition = Math.max(...news.map((item) => item.edition));
 
-/** The news an account has not confirmed yet. book: the page its entries go to. */
-export function newsCard(seen, book) {
+/** The news an account has not confirmed yet. book: the page its entries go to. folds: as for the overview it stands on. */
+export function newsCard(seen, book, folds = null) {
   const fresh = news.filter((item) => item.edition > seen);
   if (!fresh.length) return "";
   const way = ({ act, quickKind, label }, title) =>
     '<button type="button" class="secondary" data-act="' + act + '" aria-haspopup="dialog" aria-label="' + esc(label + ": " + title) + '"' +
     (quickKind ? ' data-quick-kind="' + quickKind + '" data-quick-page="' + esc(book) + '"' : "") + ">" + esc(label) + "</button>";
-  return (
-    '<section class="news" aria-labelledby="news-title"><div class="panel-head"><h2 id="news-title">New in BONFIRE</h2></div><ul>' +
+  return foldable("whats-new", "New in BONFIRE",
+    "<ul>" +
     fresh.map((item) =>
       "<li>" + icon("Check") + "<div><strong>" + esc(item.title) + "</strong><p>" + esc(item.text) + "</p></div>" +
       (item.place && book ? way(item.place, item.title) : "") + "</li>").join("") +
-    '</ul><div class="actions"><button type="button" data-act="newsSeen">Got it</button></div></section>'
-  );
+    '</ul><div class="actions"><button type="button" data-act="newsSeen">Got it</button></div>',
+    folds, { cl: "news", hint: fresh.length === 1 ? "1 change" : fresh.length + " changes" });
 }

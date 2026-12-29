@@ -1,4 +1,4 @@
-import { eur, financialLabel, summary, types } from "./domain.js";
+import { byName, eur, financialLabel, summary, types } from "./domain.js";
 import { attachmentAvailable } from "./evidence.js";
 import { groupedIBAN } from "./iban.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
@@ -41,7 +41,9 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
   const contact = lookup.get(v.Contact);
   const effect = summary([row]);
   const claimPaid = entries.filter((r) => r.Kind === "payment" && r.Data.Reference === row.ID).reduce((n, r) => n + (r.Data.Amount || 0), 0);
-  const docs = related.filter(item => item.Kind === "attachment").map(item => {
+  // Entries come in the order of their random IDs; receipts are read by name.
+  const receipts = related.filter(item => item.Kind === "attachment").sort((a, b) => byName(a.Data.Filename || a.Data.Label, b.Data.Filename || b.Data.Label));
+  const docs = receipts.map(item => {
     const file = item.Data;
     const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID, revision: item.Revision});
     const opens = 'data-receipt="' + esc(item.ID) + '" href="' + esc(url);

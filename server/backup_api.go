@@ -21,6 +21,9 @@ type backupCommand struct {
 	Cron         string `json:"cron"`
 	Days         int    `json:"days"`
 	Confirmation string `json:"confirmation"`
+	// Bookings and Steps belong to a schedule (backupSchedule).
+	Bookings bool `json:"bookings,omitempty"`
+	Steps    bool `json:"steps,omitempty"`
 	// Copy is the SHA-256 of the operator's copy of the key (checkKeyCopy).
 	Copy string `json:"copy,omitempty"`
 }

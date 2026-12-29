@@ -1115,7 +1115,7 @@ details > summary + section {
   font-size: var(--text-sm);
   font-weight: 400;
 }
-.kpi .opening-action {
+:is(.kpi, .kpi-note) .opening-action {
   min-height: 0;
   padding: 2px 0;
   border: 0;
@@ -1125,8 +1125,119 @@ details > summary + section {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.kpi .opening-action:hover {
+:is(.kpi, .kpi-note) .opening-action:hover {
   color: var(--ink);
+}
+/* The short overview of a phone: a figure is one key, two in a row, held
+   sideways all four. */
+.kpis.short {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+@media (min-width: 601px) {
+  .kpis.short {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.kpis.short .kpi {
+  justify-content: stretch;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+}
+.kpis.short .kpi:hover {
+  background: var(--soft);
+}
+.kpis.short .kpi.featured {
+  border-top: 3px solid var(--brand);
+}
+.kpis.short .kpi.negative {
+  color: var(--red);
+}
+.kpis.short .kpi span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.kpis.short .kpi strong {
+  font-size: 20px;
+}
+.kpis.short .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.kpi-note {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* A booking in two lines that opens on a tap. */
+.booking-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.booking-line {
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.booking-line:hover {
+  background: var(--soft);
+}
+.booking-line > span {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.booking-line strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.booking-line strong + strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.booking-line small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.booking-line > svg {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+}
+/* A panel folded to its title. */
+.fold {
+  padding-block: 0;
+}
+.fold[open] {
+  padding-bottom: 14px;
+}
+.fold > summary {
+  padding: 13px 0;
+}
+.fold > summary h2 {
+  display: inline;
+  margin: 0;
+}
+.fold > summary small {
+  margin-left: 10px;
+  color: var(--muted);
+  font-weight: 400;
 }
 .kpi.negative strong,
 .negative {
@@ -1157,6 +1268,50 @@ details > summary + section {
   margin-left: auto;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+.balance-row.total {
+  font-weight: 600;
+}
+.balance-row .apart {
+  color: var(--red);
+}
+.balance-row .even {
+  color: var(--ok);
+}
+.form > .form-wide {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+/* What the last check of the cash found. */
+.cash-check {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+.cash-check:is(.agrees, .differs) {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--okbg);
+  color: var(--ok);
+}
+.cash-check.differs {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+.cash-check > svg {
+  flex: none;
+}
+.cash-check small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.cash-check p {
+  margin: 6px 0 0;
+  color: var(--ink);
+}
+.cash-check p:empty {
+  display: none;
 }
 .task {
   justify-content: flex-start;
@@ -2827,13 +2982,64 @@ dialog.entry-modal.confirm-step {
 dialog.entry-modal.receipt-photo {
   width: fit-content;
 }
-.receipt-photo h2 {
+:is(.receipt-photo, .receipt-pdf) h2 {
   overflow-wrap: anywhere;
 }
 .receipt-photo img {
   display: block;
   max-width: 100%;
   height: auto;
+}
+/* A PDF there: one page on a dark ground that scrolls once it is enlarged,
+   with its keys below. */
+dialog.entry-modal.receipt-pdf[open] {
+  display: flex;
+  flex-direction: column;
+}
+.receipt-pdf > :not(.pdf-page) {
+  flex: none;
+}
+.pdf-page {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: min(50dvh, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--nav-hover);
+  color: var(--nav-ink);
+}
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--print-paper);
+}
+.pdf-page[aria-busy="true"] canvas {
+  opacity: 0.6;
+}
+.pdf-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pdf-keys span {
+  flex: 1 1 100px;
+  max-width: 160px;
+  text-align: center;
+}
+.pdf-keys [data-turn],
+.pdf-keys [data-zoom] {
+  width: 46px;
+  padding: 0;
+  font-size: var(--text-lg);
+}
+.receipt-pdf > .hint:not(:empty) {
+  margin: 8px 0 0;
 }
 dialog.entry-modal::backdrop {
   background: var(--scrim);
@@ -3400,6 +3606,11 @@ details.trend-table {
     grid-column: 1 / -1;
     justify-self: start;
   }
+  /* Its one short key fits under the amount. */
+  #bills button {
+    grid-area: 2 / 2;
+    justify-self: end;
+  }
 }
 /* Read by screen readers, not shown. */
 .visually-hidden {
@@ -3672,7 +3883,7 @@ details.trend-table {
   .page-head {
     margin: 8px 0 14px;
   }
-  .page-head > button,
+  :is(.page-head, .page-end) > button,
   .page-head > [data-open-form] {
     flex: 1 1 100%;
   }
@@ -4693,7 +4904,7 @@ dialog > .session-warning,
   .chips li:has([data-clear-filter="*"]),
   .actions:not(.journal-more),
   .journal-more button,
-  .page-head button,
+  :is(.page-head, .page-end) button,
   .panel-head button,
   .phone-actions {
     display: none !important;
@@ -5021,8 +5232,26 @@ nav .nav-search kbd {
 .slip-count {
   margin: 0;
 }
-.slip-actions {
+.list-actions {
   margin: 8px 0 0;
+}
+/* What became of the rows copied or saved. */
+.rows-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 0;
+  color: var(--ok);
+  font-weight: 600;
+}
+.rows-done:not(:empty) {
+  margin: 8px 0 0;
+}
+.rows-done small {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-weight: 400;
 }
 /* Deleting or moving a booking waits folded below its details. */
 .booking-manage {
@@ -5247,36 +5476,75 @@ input[readonly] {
 .new-contact > .hint {
   margin: 10px 0 0;
 }
-/* An entry closed by mistake is brought back from here for a moment. */
+/* An entry closed by mistake or a booking just deleted comes back from here
+   for a moment, on the anthracite of the navigation in both modes. */
 #discarded:not(:empty) {
   position: fixed;
   right: 24px;
   bottom: 24px;
   z-index: 4;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  max-width: min(420px, calc(100vw - 24px));
+  gap: 8px 16px;
+  max-width: min(440px, calc(100vw - 24px));
   padding: 10px 12px 10px 16px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--nav-line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--nav);
+  color: var(--nav-ink);
   box-shadow: var(--shadow-menu);
 }
+/* A long description ends after three lines. */
 #discarded p {
+  display: -webkit-box;
+  flex: 1 1 160px;
+  overflow: hidden;
   min-width: 0;
   margin: 0;
-}
-#discarded small {
-  display: block;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
 }
 #discarded button {
   flex: none;
+  margin-left: auto;
+  border-color: var(--yellow);
+  background: var(--yellow);
+  color: var(--nav);
+  font-variant-numeric: tabular-nums;
+}
+/* The page's end scrolls clear of it. */
+#discarded:not(:empty) + #content {
+  margin-bottom: 140px;
+}
+/* Deleted bookings, to be entered again. */
+.removed-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.removed-list li {
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--line);
+}
+.removed-list p {
+  max-width: none;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.removed-booking {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.removed-booking > :last-child {
+  flex: none;
+}
+.removed-list .actions {
+  align-items: center;
+  margin-top: 8px;
 }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   #discarded:not(:empty) {

@@ -76,15 +76,25 @@ export function partnerOf(rows) {
     return known(Data.Contact || settled || sameWords(Data.Fields?.issuer || Data.Fields?.payer));
   };
 }
+// What to call a partner: by the contact's name, else as an entry has it.
+function partnerNaming(rows) {
+  const contacts = new Map(rows.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data.Label]));
+  return (key, { Fields } = {}) =>
+    !key ? "" : contacts.get(key) || [Fields?.issuer, Fields?.payer].find((name) => name && sameWords(name) === key) || "";
+}
+// The name of whom a booking is with, "" for none.
+export function partnerNames(rows) {
+  const partner = partnerOf(rows), name = partnerNaming(rows);
+  return (row) => name(partner(row), row.Data);
+}
 // The partners of the entries of these kinds, by name, each with its number of
 // entries: what a list with this filter alone shows.
 export function bookingPartners(rows, kinds) {
-  const partner = partnerOf(rows), contacts = new Map(rows.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data.Label])), found = new Map();
+  const partner = partnerOf(rows), name = partnerNaming(rows), found = new Map();
   for (const row of rows) {
     const key = kinds.includes(row.Kind) ? partner(row) : "";
     if (!key) continue;
-    const { issuer, payer } = row.Data.Fields || {}, typed = [issuer, payer].find((name) => name && sameWords(name) === key);
-    const known = found.get(key) || { key, name: contacts.get(key) || typed || "", count: 0 };
+    const known = found.get(key) || { key, name: name(key, row.Data), count: 0 };
     known.count++;
     found.set(key, known);
   }

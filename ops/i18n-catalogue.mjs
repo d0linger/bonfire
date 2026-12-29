@@ -4,7 +4,8 @@
 // expression, keeps the literal text and replaces computed parts with "{}". The result is the
 // list of templates a translation has to cover, for example
 // "Closing count pending for {} of {} wallets:". Server messages come from fail("…") and
-// problem{…, "…"} in the Go sources, and http.Error(…, "…") of the backup service. Run this file directly to print the catalogue as JSON, or with
+// problem{…, "…"} in the Go sources, from the sentences a query chooses with THEN '…',
+// and http.Error(…, "…") of the backup service. Run this file directly to print the catalogue as JSON, or with
 // --untranslated <file> to list collected screen texts the German dictionary does not cover.
 import { readdir, readFile } from "node:fs/promises";
 import { parse } from "acorn";
@@ -230,6 +231,8 @@ function readServer(found, name, source) {
       addTemplate(found, template, name);
     }
   }
+  // A query that finds out why something is refused names the reason as a full sentence.
+  for (const [, reason] of source.matchAll(/\bTHEN\s+'([A-Z](?:[^']|'')*\.)'/g)) addTemplate(found, reason.replaceAll("''", "'"), name);
   // Errors written as a full sentence are shown to the person; terse ones only reach the log.
   for (const match of source.matchAll(new RegExp("\\b(?:errors\\.New|fmt\\.Errorf)\\(\\s*" + text, "g"))) {
     const message = JSON.parse('"' + match[1] + '"');

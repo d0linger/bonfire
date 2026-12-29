@@ -4,7 +4,10 @@ import { verbatim } from "./i18n.js";
 import { answerOf, reach, refusal } from "./reach.js";
 
 const stamp = (time) => (time ? clockTime(time) : "No runs yet");
-const figure = (n) => n.toLocaleString("en-GB", { maximumFractionDigits: 1 });
+const clock = (time) => clockTime(time).slice(-5);
+const todayAt = (time) => (today(new Date(time)) === today() ? "today, " + clock(time) : clockTime(time));
+// Written as in German in either language, like the amounts.
+const figure = (n) => n.toLocaleString("de-AT", { maximumFractionDigits: 1 });
 const size = (bytes) =>
   bytes >= 1073741824
     ? figure(bytes / 1073741824) + " GB"
@@ -68,6 +71,54 @@ function stateText(h) {
             : h?.enabled
               ? "Scheduled"
               : "Manual";
+}
+
+// What the last archive holds and what came since, where the worker follows it.
+function sinceThen(h, cfg) {
+  if (!cfg?.bookings || h?.outcome !== "ok" || h.due || !h.next) return stateText(h);
+  return h.new ? "Newer entries will be saved at " + clock(h.next) : "Nothing new since then";
+}
+function plan(cfg) {
+  const schedule = cfg.bookings
+    ? "<dt>Schedule</dt><dd>15 minutes after the last booking,<br>after 2 hours at the latest</dd><dt>Without new bookings</dt><dd>Once a week</dd>"
+    : "<dt>Schedule</dt><dd>" + esc(cfg.cron || "Manual") + "</dd>";
+  const kept = cfg.steps ? "Daily for 14 days<br>Monthly for 13 months<br>Yearly for 8 years" : cfg.days ? esc(cfg.days + " days") : "Unlimited";
+  return schedule + "<dt>Retention</dt><dd>" + kept + "</dd>";
+}
+const pick = (label, name, value, options) =>
+  "<label>" + label + '<select name="' + name + '">' +
+  options.map(([v, text]) => '<option value="' + v + '"' + (v === value ? " selected" : "") + ">" + text + "</option>").join("") +
+  "</select></label>";
+// The form of one schedule. A part named "field:value" belongs to that choice.
+function scheduleForm(k, cfg, off) {
+  const when = cfg.bookings ? "bookings" : cfg.cron ? "times" : "hand", probe = k === "probe";
+  return (
+    '<form data-bk-form="schedule"><input type="hidden" name="target" value="' + k + '"><fieldset' + (off ? " disabled" : "") + '><div class="bk-pair"><div>' +
+    pick(probe ? "Test a restore" : "Back up", "when", when, [
+      ...(probe ? [] : [["bookings", "After new bookings"]]), ["times", "At fixed times"], ["hand", "By hand only"],
+    ]) +
+    (probe ? "" : '<p class="muted" data-part="when:bookings">15 minutes after the last booking or other change, after 2 hours at the latest. Without anything new once a week, on Sunday at 03:00.</p>') +
+    '<label data-part="when:times">Schedule (Cron)<input name="cron" required value="' + esc(cfg.cron || "") + '" placeholder="0 2 * * *"></label>' +
+    (probe ? note("The test restores the newest local backup.") + "</div>"
+      : "</div><div>" + pick("Keep", "keep", cfg.steps ? "steps" : "days", [["steps", "In steps"], ["days", "For a number of days"]]) +
+        '<p class="muted" data-part="keep:steps">Every backup of the last 24 hours, then one for each of 14 days, 13 months and 8 years. The next backup deletes the others.</p>' +
+        '<label data-part="keep:days">Retention in days (0 = unlimited)<input type="number" name="days" min="0" max="3650" required value="' + (cfg.days ?? 30) + '"></label></div>') +
+    "</div><button>Save schedule</button></fieldset></form>"
+  );
+}
+// Shows what belongs to the choices made, and leaves the rest out of the form.
+function arrange(form) {
+  for (const part of form.querySelectorAll("[data-part]")) {
+    const [name, value] = part.dataset.part.split(":");
+    part.hidden = form.elements[name].value !== value;
+    for (const input of part.querySelectorAll("input")) input.disabled = part.hidden;
+  }
+}
+function nextRun(h, cfg) {
+  if (!h?.next) return "Next run: None scheduled";
+  return cfg.bookings && !h.new
+    ? "Next run: 15 minutes after the next booking, otherwise " + stamp(h.next)
+    : "Next run: " + stamp(h.next);
 }
 
 function keyCopyPanel(copy) {
@@ -170,20 +221,23 @@ export async function mountBackup(host, { api }) {
         ["s3", "Last S3 backup"],
         ["probe", "Last restore test"],
       ]
-        .map(
-          ([k, label]) =>
+        .map(([k, label]) => {
+          // An archive says to the minute what it holds since this is recorded.
+          const saved = k === "local" && state.local?.saved;
+          return (
             "<div><small>" +
-            label +
+            (saved ? "Everything is saved up to" : label) +
             "</small><strong>" +
             esc(
               k === "s3" && !state.s3Configured
                 ? "Not configured"
-                : stamp(state[k]?.lastSuccess),
+                : saved ? todayAt(saved.at) : stamp(state[k]?.lastSuccess),
             ) +
             "</strong><span>" +
-            esc(stateText(state[k])) +
-            "</span></div>",
-        )
+            esc(sinceThen(state[k], state.schedules[k])) +
+            "</span></div>"
+          );
+        })
         .join("") +
       "</div>"
     );
@@ -201,11 +255,8 @@ export async function mountBackup(host, { api }) {
           ["failed", "warning"].includes(state[k]?.outcome),
         ),
       ) +
-      "<dl><dt>Schedule</dt><dd>" +
-      esc(cfg.cron || "Manual") +
-      "</dd><dt>Retention</dt><dd>" +
-      esc(cfg.days ? cfg.days + " days" : "Unlimited") +
-      "</dd>" +
+      "<dl>" +
+      plan(cfg) +
       (state[k]?.retryAt ? "<dt>Next attempt</dt><dd>" + esc(stamp(state[k].retryAt)) + "</dd>" : "") +
       (k === "local" && state.space ? "<dt>Free space</dt><dd>" + size(state.space.free) + "</dd>" : "") +
       "</dl></section>"
@@ -250,7 +301,7 @@ export async function mountBackup(host, { api }) {
     return (
       "<p>Time zone " +
       esc(state.timezone) +
-      ". Leave the schedule empty to run backups manually.</p>" +
+      "</p>" +
       ["local", "s3", "probe"]
         .map((k) => {
           const cfg = state.schedules[k] || {},
@@ -263,23 +314,8 @@ export async function mountBackup(host, { api }) {
                   "Configure the S3 endpoint, bucket and credentials in your deployment.",
                 )
               : "") +
-            '<form data-bk-form="schedule"><input type="hidden" name="target" value="' +
-            k +
-            '"><fieldset ' +
-            (disabled ? "disabled" : "") +
-            '><label>Schedule (Cron)<input name="cron" value="' +
-            esc(cfg.cron || "") +
-            '" placeholder="0 2 * * *"></label>' +
-            (k === "probe"
-              ? note("The test restores the newest local backup.")
-              : '<label>Retention in days (0 = unlimited)<input type="number" name="days" min="0" max="3650" required value="' +
-                (cfg.days ?? 30) +
-                '"></label>') +
-            "<button>Save schedule</button></fieldset></form>" +
-            note(
-              "Next run: " +
-                (state[k]?.next ? stamp(state[k].next) : "None scheduled"),
-            ) +
+            scheduleForm(k, cfg, disabled) +
+            note(nextRun(state[k], cfg)) +
             "</section>"
           );
         })
@@ -306,10 +342,14 @@ export async function mountBackup(host, { api }) {
           ? schedules()
           : historyPanel(state.recent)) +
       button("refresh", "Refresh");
+    host.querySelectorAll('[data-bk-form="schedule"]').forEach(arrange);
   }
   let scheduleDirty = false, refreshRevision = 0, outage = "";
   host.addEventListener("input", (e) => {
-    if (e.target.closest('[data-bk-form="schedule"]')) scheduleDirty = true;
+    const form = e.target.closest('[data-bk-form="schedule"]');
+    if (!form) return;
+    scheduleDirty = true;
+    arrange(form);
   });
   // A failed reading leaves what a failed save or start said where it is.
   const reread = (poll = false) => refresh(poll).catch((e) => ["", "Job accepted.", "Schedule saved.", outage].includes(notice) && message(e.message, true));
@@ -478,8 +518,10 @@ export async function mountBackup(host, { api }) {
           await api("admin/backup", {
             action: "schedule",
             target: v.target,
-            cron: v.cron.trim(),
+            cron: v.cron?.trim() || "",
             days: Number(v.days || 0),
+            bookings: v.when === "bookings",
+            steps: v.keep === "steps",
           });
           scheduleDirty = false;
           notice = "Schedule saved.";

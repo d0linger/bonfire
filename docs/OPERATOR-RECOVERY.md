@@ -10,9 +10,10 @@ Use the same Compose files and project as the production stack to manage the wor
 docker compose exec backup /app/bonfire operator-backup status
 docker compose exec backup /app/bonfire operator-backup backup local
 docker compose exec backup /app/bonfire operator-backup schedule local "0 2 * * *" 30
+docker compose exec backup /app/bonfire operator-backup schedule local bookings steps
 ```
 
-Use `s3` when the worker has an approved S3 destination. The example schedule runs at 02:00 in the configured worker timezone, with 30 days of local retention. Use your approved retention period. These commands cannot probe or promote an archive.
+Use `s3` when the worker has an approved S3 destination. The first schedule runs at 02:00 in the configured worker timezone, with 30 days of local retention. The second one follows what is entered and keeps the archives in steps, as described in [the administration guide](VERWALTUNG-BACKUP.md#wann-gesichert-wird-und-was-bleibt). `bookings` stands in the place of the cron expression and `steps` in that of the days; either can be used without the other. Use your approved retention period. These commands cannot probe or promote an archive.
 
 ## Restore an archive from the host
 

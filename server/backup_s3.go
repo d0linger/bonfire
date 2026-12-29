@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,21 @@ type backupFile struct {
 	Target string    `json:"target"`
 	Bytes  int64     `json:"bytes"`
 	At     time.Time `json:"at"`
+}
+
+// archiveTime is how the name of an archive says when it was made.
+const archiveTime = "20060102T150405Z"
+
+// made is when an archive was made, by its name: At is the time of the file,
+// which a move to another disk or bucket may set anew.
+func (f backupFile) made() time.Time {
+	// Only names of the form backupName are listed.
+	if stamp, found := strings.CutPrefix(f.Name, "bonfire-"); found && len(stamp) > len(archiveTime) {
+		if at, err := time.Parse(archiveTime, stamp[:len(archiveTime)]); err == nil {
+			return at
+		}
+	}
+	return f.At
 }
 
 func newS3() (*minio.Client, string, string, error) {
@@ -48,7 +64,14 @@ func (b *backupWorker) putS3(ctx context.Context, name, path string) error {
 	return err
 }
 
+// listFiles lists a target's archives, newest first, up to what a page can show.
 func (b *backupWorker) listFiles(ctx context.Context, target string) ([]backupFile, error) {
+	return b.archives(ctx, target, 10000)
+}
+
+// archives reads what a target holds, newest first. More than most S3 objects
+// are refused; 0 takes any number.
+func (b *backupWorker) archives(ctx context.Context, target string, most int) ([]backupFile, error) {
 	files := []backupFile{}
 	if target == "s3" {
 		if b.s3 == nil {
@@ -62,7 +85,7 @@ func (b *backupWorker) listFiles(ctx context.Context, target string) ([]backupFi
 				return nil, obj.Err
 			}
 			n++
-			if n > 10000 {
+			if most > 0 && n > most {
 				return nil, errors.New("Too many S3 objects under the prefix.")
 			}
 			name := strings.TrimPrefix(obj.Key, b.prefix)
@@ -138,48 +161,72 @@ func (b *backupWorker) openArchive(ctx context.Context, target, name string) (io
 	return nil, errors.New("Invalid backup destination.")
 }
 
-func (b *backupWorker) prune(ctx context.Context, target string, days int) error {
-	// 0 keeps every archive. A negative number, which only a damaged state file
-	// can hold, would put the limit into the future and remove all but one.
-	if days <= 0 {
+// Kept in steps are the archives of the last day and the last one of each day,
+// month and year, for so many of them as have one: a gap without backups or a
+// clock that ran wrong takes none of the earlier ones away.
+const keptDays, keptMonths, keptYears = 14, 13, 8
+
+// retain splits archives, oldest first, into those a schedule keeps and the
+// rest. The newest always stays.
+func (s backupSchedule) retain(files []backupFile, now time.Time) (kept, gone []backupFile) {
+	if !s.Steps {
+		// 0 keeps every archive. A negative number, which only a damaged state file
+		// can hold, would put the limit into the future and remove all but one.
+		n, cutoff := 0, now.AddDate(0, 0, -s.Days)
+		for s.Days > 0 && n < len(files)-1 && files[n].At.Before(cutoff) {
+			n++
+		}
+		return files[n:], files[:n]
+	}
+	// The last day goes by the time of the file, not by the name: an older archive
+	// put here to be restored would else be gone with the next backup. After a move
+	// to another disk all of them stay for that day.
+	var newest time.Time
+	for _, f := range files {
+		if f.At.After(newest) {
+			newest = f.At
+		}
+	}
+	latest := slices.Clone(files)
+	slices.SortStableFunc(latest, func(a, b backupFile) int { return b.made().Compare(a.made()) })
+	// The days, months and years seen last, and how many more may stay.
+	last, more := [3]int{}, [3]int{keptDays, keptMonths, keptYears}
+	for _, f := range latest {
+		stays := newest.Sub(f.At) < 24*time.Hour
+		year, month, day := f.made().In(time.Local).Date()
+		date := year*10000 + int(month)*100 + day
+		for i, period := range [3]int{date, date / 100, date / 10000} {
+			if period != last[i] && more[i] > 0 {
+				last[i], stays = period, true
+				more[i]--
+			}
+		}
+		if stays {
+			kept = append(kept, f)
+		} else {
+			gone = append(gone, f)
+		}
+	}
+	return kept, gone
+}
+
+// prune removes the archives a schedule keeps no longer.
+func (b *backupWorker) prune(ctx context.Context, target string, s backupSchedule) error {
+	if !s.Steps && s.Days <= 0 {
 		return nil
 	}
-	cutoff := time.Now().AddDate(0, 0, -days)
-	if target == "s3" {
-		if b.s3 == nil {
-			return errors.New("S3 is not configured")
-		}
-		ctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		var newest minio.ObjectInfo
-		objects := b.s3.ListObjects(ctx, b.bucket, minio.ListObjectsOptions{Prefix: b.prefix + "bonfire-"})
-		for object := range objects {
-			if object.Err != nil {
-				return object.Err
-			}
-			if !backupName.MatchString(strings.TrimPrefix(object.Key, b.prefix)) {
-				continue
-			}
-			if newest.Key == "" || object.LastModified.After(newest.LastModified) {
-				object, newest = newest, object
-			}
-			if object.Key != "" && object.LastModified.Before(cutoff) {
-				if err := b.s3.RemoveObject(ctx, b.bucket, object.Key, minio.RemoveObjectOptions{}); err != nil {
-					return err
-				}
-			}
-		}
-		return ctx.Err()
-	}
-	files, err := b.listFiles(ctx, target)
+	files, err := b.archives(ctx, target, 0)
 	if err != nil {
 		return err
 	}
-	for i, f := range files {
-		if i == 0 || !f.At.Before(cutoff) {
-			continue
+	slices.Reverse(files)
+	_, gone := s.retain(files, time.Now())
+	for _, f := range gone {
+		if target == "s3" {
+			err = b.s3.RemoveObject(ctx, b.bucket, b.prefix+f.Name, minio.RemoveObjectOptions{})
+		} else {
+			err = os.Remove(filepath.Join(b.storageRoot(), f.Name))
 		}
-		err = os.Remove(filepath.Join(b.storageRoot(), f.Name))
 		if err != nil {
 			return err
 		}

@@ -58,7 +58,7 @@ func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	}
 	// A negative number, as in a damaged state file, keeps everything too.
 	for _, days := range []int{0, -1} {
-		if err := b.prune(t.Context(), "local", days); err != nil {
+		if err := b.prune(t.Context(), "local", backupSchedule{Days: days}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,7 +66,7 @@ func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	if err != nil || len(files) != 2 || files[0].Name != second || files[1].Name != first {
 		t.Fatalf("zero retention, newest first: %+v, %v", files, err)
 	}
-	if err = b.prune(t.Context(), "local", 1); err != nil {
+	if err = b.prune(t.Context(), "local", backupSchedule{Days: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(b.storageDir, first)); !os.IsNotExist(err) {

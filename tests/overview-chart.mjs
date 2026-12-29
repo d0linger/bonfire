@@ -175,7 +175,11 @@ try {
   await desk.page.waitForFunction((id) => location.hash.endsWith(id), quietFair.ID);
   await desk.context.close();
 
+  // On a phone the chart is folded to its title until that is tapped.
   const phone = await open({ viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true });
+  assert.equal(await phone.page.locator(".trend-months").isVisible(), false);
+  await phone.page.locator("#trend > summary").tap();
+  await phone.page.locator(".trend-months").waitFor();
   await check(phone.page, "390 dark");
   // Without a pointer that hovers, a tap shows a month's figures in the line
   // under the bars, and they stay there.

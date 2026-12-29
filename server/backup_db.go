@@ -204,44 +204,52 @@ func (b *backupWorker) loadDump(ctx context.Context, db string, dump *archiveRea
 	return err
 }
 
-func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (string, string, error) {
+// makeArchive writes an archive and returns its name, its digest and how far it reaches.
+func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (string, string, *savedBooks, error) {
 	c, err := b.connect(ctx, db)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer c.Close(ctx)
 	tx, err := c.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer tx.Rollback(ctx)
 	var schema int
 	if err = tx.QueryRow(ctx, "SELECT max(version) FROM migrations").Scan(&schema); err != nil {
-		return "", "", err
+		return "", "", nil, err
+	}
+	// The backup before a migration may read a schema without the chains.
+	var saved *savedBooks
+	if schema >= 20 {
+		if saved, err = booksOf(ctx, tx); err != nil {
+			return "", "", nil, err
+		}
 	}
 	m, err := stateManifest(ctx, tx, schema)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	m.Created = time.Now().UTC().Format(time.RFC3339Nano)
 	var snap string
 	if err = tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snap); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
-	name := "bonfire-" + time.Now().UTC().Format("20060102T150405Z") + "-" + uuid() + ".dump.enc"
+	name := "bonfire-" + time.Now().UTC().Format(archiveTime) + "-" + uuid() + ".dump.enc"
 	// The archive grows on the backup volume, so publication uses an atomic rename.
 	dir, err := os.MkdirTemp(b.storageRoot(), ".job-")
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	defer os.RemoveAll(dir)
 	tmp := filepath.Join(dir, name)
 	digest, err := b.sealDump(ctx, db, snap, tmp, m)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if target == "s3" {
 		err = b.putS3(ctx, name, tmp)
@@ -255,7 +263,7 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 			}
 		}
 	}
-	return name, digest, err
+	return name, digest, saved, err
 }
 
 // removeUnfinished removes what jobs of a killed worker left behind: archives
