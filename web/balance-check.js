@@ -11,6 +11,8 @@ import { balanceLine, dat, esc, icon } from "./workplace.js";
 // The book balance of a cashbook kept as a total, as its overview states it;
 // null without an opening balance.
 const bookOf = (rows) => closure(rows, false, false)["report.closing"].book_balance_cents;
+// What one entry adds to it.
+const effectOf = (row) => closure([row], false, false, [row], undefined, true)["report.closing"].book_balance_cents;
 export const bookOn = (rows, day) => bookOf(rows.filter((r) => !r.Data.Date || r.Data.Date <= day));
 
 // check: { Day, Order, Accounts: [{ Amount }] }. A check that agreed with the
@@ -18,17 +20,22 @@ export const bookOn = (rows, day) => bookOf(rows.filter((r) => !r.Data.Date || r
 // new. Otherwise that one counts, as it was missing; one of the same day only
 // where it settles the difference, since it may as well be new. The later ones
 // are added in turn, and the first to settle the difference is the last to
-// count. since: the bookings the compared balance does not hold.
+// count. The opening balance always counts, also one entered anew. since: the
+// bookings the compared balance does not hold.
 export function checked({ Day, Order, Accounts }, rows) {
   const held = Accounts.reduce((n, account) => n + account.Amount, 0);
-  const place = ({ Data }) => Number(Data.PostingOrder || 0), agrees = (part) => bookOf(part) === held;
+  const place = ({ Data }) => Number(Data.PostingOrder || 0), missing = (r) => r.Data.Date < Day;
   const all = rows.filter(({ Data }) => !Data.Date || Data.Date <= Day).sort((a, b) => place(a) - place(b));
-  let compared = all.filter((r) => place(r) <= Number(Order)), sameDayToo = compared;
-  for (const row of all.slice(compared.length)) {
-    if (agrees(compared)) break;
-    sameDayToo = [...sameDayToo, row];
-    if (row.Data.Date < Day) compared = [...compared, row];
-    if (!agrees(compared) && agrees(sameDayToo)) compared = sameDayToo;
+  const known = (r) => r.Kind === "opening" || place(r) <= Number(Order);
+  const entered = all.filter(known), later = all.filter((r) => !known(r));
+  // What is left of the difference with those of earlier days, and with all.
+  let left = held - bookOf(entered), leftOfAll = left;
+  let compared = left ? [...entered, ...later.filter(missing)] : entered;
+  for (let i = 0; left && leftOfAll && i < later.length; i++) {
+    const effect = effectOf(later[i]);
+    leftOfAll -= effect;
+    if (missing(later[i])) left -= effect;
+    if (!left || !leftOfAll) compared = [...entered, ...later.slice(0, i + 1).filter((r) => left || missing(r))];
   }
   const book = bookOf(compared);
   return {

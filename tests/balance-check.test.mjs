@@ -42,13 +42,23 @@ test("a booking entered later settles a difference, and a new one makes none", (
   assert.deepEqual(checked(check(114500), [...books, missing, next]), { held: 114500, book: 115000, difference: -500, since: 2 });
   // Once settled it stays so: what follows is new, of the same day or an earlier one.
   const more = row("expense", day, 300, 13), older = row("expense", "2043-05-02", 300, 14), settled = { held: 114000, book: 114000, difference: 0 };
-  const half = [row("expense", "2043-05-02", 400, 13), row("expense", "2043-05-03", 600, 14)];
-  for (const [entered, since] of [[[missing, more], 1], [[earlier, older], 1], [[missing, more, older, next], 3], [[row("expense", day, 300, 11), earlier], 1], [[missing, ...half], 2]]) {
+  const half = [row("expense", "2043-05-02", 400, 13), row("expense", "2043-05-03", 600, 14)], unpaid = row("bill", "2043-05-20", 99999, 11);
+  for (const [entered, since] of [[[missing, more], 1], [[earlier, older], 1], [[missing, more, older, next], 3], [[row("expense", day, 300, 11), earlier], 1], [[missing, ...half], 2], [[unpaid, earlier, older], 1]]) {
     assert.deepEqual(checked(check(114000), [...books, ...entered]), { ...settled, since });
     assert.deepEqual(checked(check(114000), [...entered, ...books].reverse()), { ...settled, since });
   }
   // A booking corrected or deleted after the check changes what it is compared with.
   assert.deepEqual(checked(check(115000), books.slice(0, -1)), { held: 115000, book: 120000, difference: -5000, since: 0 });
+  // An opening balance entered anew is no booking since.
+  const anew = [row("opening", "2043-01-01", 100000, 15), ...books.slice(1)];
+  assert.deepEqual(checked(check(115000), anew), { held: 115000, book: 115000, difference: 0, since: 0 });
+  assert.deepEqual(checked(check(115000), [...anew, next]), { held: 115000, book: 115000, difference: 0, since: 1 });
+});
+
+test("many bookings entered after a check do not hold the overview up", () => {
+  const late = Array.from({ length: 4000 }, (_, i) => row("expense", "2043-04-01", 2, 20 + i)), start = performance.now();
+  assert.deepEqual(checked(check(1), [...books, ...late]), { held: 1, book: 107000, difference: -106999, since: 0 });
+  assert.ok(performance.now() - start < 1000);
 });
 
 test("the overview names the accounts, and what the check found", () => {
