@@ -831,6 +831,22 @@ export async function countID(kind, wallet, phase) {
     ).join("")
   );
 }
+// The change money the wallet list suggests for a wallet, as its event keeps
+// it: the amount and, where they were given, the pieces it is made of.
+export function floatSuggestion(fields) {
+  if (!/^\d+$/.test(fields?.suggestedFloatCents || "")) return null;
+  let pieces = null;
+  try {
+    pieces = JSON.parse(fields.suggestedPieces || "null");
+  } catch {
+    // Older event records can have a free-text suggestion.
+  }
+  const known = denom.filter((cent) => Number.isSafeInteger(pieces?.[cent]) && pieces[cent] > 0);
+  return {
+    Amount: Number(fields.suggestedFloatCents),
+    Pieces: known.length ? Object.fromEntries(known.map((cent) => [cent, pieces[cent]])) : null,
+  };
+}
 export function denominationNeeds(rows) {
   const stock = rows.find((r) => r.Kind === "reserve")?.Data.Pieces;
   const plans = rows.filter(

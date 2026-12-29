@@ -143,6 +143,7 @@ import {
   documentGroups,
   documentKind,
   documentKinds,
+  folderSheets,
   documentRequest,
   issuedOriginals,
   templateGroups,
@@ -7129,6 +7130,19 @@ function documentFields(kind) {
       ])
     );
   }
+  if (kind.id === "folder")
+    return (
+      '<fieldset class="doc-checks doc-sheets wide"><legend class="visually-hidden">Sheets</legend>' +
+      folderSheets(list)
+        .map(
+          ({ id, name, lacks }) =>
+            '<label><input type="checkbox" name="sheets" value="' + id + '"' +
+            (lacks ? " disabled" : values.leftOut?.includes(id) ? "" : " checked") +
+            "><span>" + name + '</span><small data-sheet="' + id + '">' + (lacks || pageCount(chosenDocument().pages?.[id])) + "</small></label>",
+        )
+        .join("") +
+      "</fieldset>"
+    );
   if (kind.id === "count")
     return documentSelect(
       "count",
@@ -7175,7 +7189,10 @@ function documentRequestOf(form) {
   for (const name of new Set(
     [...form.querySelectorAll("#doc-fields [name]")].map((el) => el.name),
   ))
-    choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
+    // Of the folder's sheets those left out are kept, so one that has nothing
+    // to show yet comes along once it has.
+    if (name === "sheets") choice.values.leftOut = [...form.querySelectorAll('[name="sheets"]:enabled:not(:checked)')].map((el) => el.value);
+    else choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
   return documentRequest(choice.doc, choice.values, rows());
 }
 // What an original is made from: the booking, the claim it pays, their contact,
@@ -7207,7 +7224,9 @@ function documentActions(kind, request) {
     ready =
       kind.id === "letter"
         ? request.recipients.length > 0
-        : !kind.original || !!request.subject;
+        : kind.id === "folder"
+          ? request.sheets.length > 0
+          : !kind.original || !!request.subject;
   const save = (format, text, secondary = true) =>
     '<button type="button" data-act="docDownload" data-format="' +
     format +
@@ -7217,6 +7236,10 @@ function documentActions(kind, request) {
     ">" +
     text +
     "</button>";
+  if (kind.id === "folder") {
+    const pages = request.sheets.reduce((n, id) => n + (choice.pages?.[id] || 0), 0);
+    return '<div class="actions">' + save("PDF", !pages ? "Download PDF" : pages === 1 ? "Download PDF (1 page)" : "Download PDF (" + pages + " pages)", false) + "</div>";
+  }
   if (several)
     return (
       '<div class="actions">' +
@@ -7520,6 +7543,8 @@ async function refreshProof() {
       originalBlocked = null;
       if (kind.id === "letter" && !request.recipients.length)
         return tell("Choose at least one recipient.");
+      if (kind.id === "folder" && !request.sheets.length)
+        return tell("Choose at least one sheet.");
       if (kind.original && !request.subject)
         return tell("Nothing to preview yet.");
       // The sheet of the choice before is not shown next to the new choice.
@@ -7527,6 +7552,10 @@ async function refreshProof() {
       status.textContent = "Loading…";
       note.hidden = true;
       article.querySelector("#doc-actions .doc-note")?.remove();
+      if (kind.id === "folder") {
+        await showFolder(request, host, status, () => revision === proofRevision && host.isConnected);
+        return;
+      }
       issued = kind.original ? originalStanding(request.subject, request.profile) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
@@ -7591,6 +7620,36 @@ async function refreshProof() {
       tell(err.message || "Could not load the print preview.");
   }
 }
+const pageCount = (n) => (!n ? "" : n === 1 ? "1 page" : n + " pages");
+// The event folder as it is printed now.
+async function makeFolder(sheets) {
+  const { eventFolder } = await import("./export.js");
+  return eventFolder({
+    event: s.event.Name,
+    organization: rows().find((r) => r.Kind === "organization")?.Data.Label,
+    starts: s.event.Starts,
+    ends: s.event.Ends,
+    rows: rows(),
+    release: pageRelease.split(" · ")[0],
+  }, sheets, interfaceLanguage());
+}
+// Shows its pages, and beside each sheet how many it has.
+async function showFolder(request, host, status, wanted) {
+  const language = interfaceLanguage(), made = await makeFolder(request.sheets);
+  const { displayPages } = await import("./pdf-preview.js");
+  if (!wanted()) return;
+  chosenDocument().pages = made.pages;
+  for (const said of article.querySelectorAll("#doc-fields [data-sheet]"))
+    if (made.pages[said.dataset.sheet]) said.textContent = pageCount(made.pages[said.dataset.sheet]);
+  article.querySelector("#doc-actions").innerHTML = documentActions(documentKind("folder"), request);
+  const sheet = document.createElement("div");
+  host.replaceChildren(sheet);
+  await displayPages(sheet, made.pdf, (n) => translatedIn(language, "Page " + n), (n, count) => {
+    if (!sheet.isConnected) return;
+    host.removeAttribute("aria-busy");
+    status.textContent = "Event folder · A4 · Page " + n + " of " + count;
+  });
+}
 function previewPanel(hint) {
   return (
     '<section class="proof"><div class="doc-preview-head"><h2>Preview</h2><span id="proof-status"></span></div><div role="status"><p id="proof-note" class="muted" hidden></p></div><div id="proof-sheet" translate="no"></div><p class="doc-hint">' +
@@ -7604,6 +7663,11 @@ async function exportDocument(vals, workspace = "") {
   const { snapshot, render: renderDocument } = await import("./export.js");
   if (workspace && workspace !== s.event.ID)
     throw Error("The selected workspace has changed.");
+  if (vals.sheets) {
+    const { pdf } = await makeFolder(vals.sheets);
+    download(pdf, fileName([translatedIn(interfaceLanguage(), "Event folder"), s.event.Name, today()], "pdf"));
+    return;
+  }
   if (vals.recipients?.length > 1) {
     const files = {};
     for (const subject of vals.recipients) {
@@ -8095,7 +8159,7 @@ function originalsPanel() {
 // Price cards and lists belong to an event; the cashbook has no prices to print.
 // The general cashbook has no prices, no wallets to count and no event to
 // settle: those documents belong to events.
-const offeredDocument = (k) => !(s.event.General && (k.group === "Prices" || k.id === "count" || k.id === "statement"));
+const offeredDocument = (k) => !(s.event.General && (k.group === "Prices" || ["folder", "count", "statement"].includes(k.id)));
 function docs() {
   if (!offeredDocument(documentKind(chosenDocument().doc))) chosenDocument().doc = "invoice";
   const kind = documentKind(chosenDocument().doc);

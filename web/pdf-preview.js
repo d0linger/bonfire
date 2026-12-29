@@ -72,6 +72,56 @@ export async function displayPdf(host, blob) {
   }
 }
 
+// Every page of a PDF BONFIRE made: the first as wide as the host and, below
+// it, all of them small; a press shows one of those large instead. named says
+// what a page is called, and turned is told which one is shown.
+export async function displayPages(host, blob, named, turned) {
+  const large = document.createElement("div"), strip = document.createElement("div");
+  let asked = 0;
+  // Each look at the file ends with it, as nothing tells when the place is gone.
+  const look = async (work) => {
+    const file = await openPdf(blob);
+    try {
+      return await work(file);
+    } finally {
+      await file.close();
+    }
+  };
+  const show = async (number) => {
+    const mine = ++asked;
+    await look(async (file) => {
+      const [canvas, words] = await file.draw(number, () => large.clientWidth || 600);
+      if (mine !== asked) return;
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", named(number));
+      large.replaceChildren(canvas, words);
+      for (const [i, b] of [...strip.children].entries()) b.setAttribute("aria-current", i + 1 === number ? "page" : "false");
+      turned(number, file.pages);
+    });
+  };
+  large.className = "pdf-large";
+  strip.className = "pdf-strip";
+  strip.addEventListener("click", ({ target }) => {
+    const b = target.closest("button");
+    if (b) show([...strip.children].indexOf(b) + 1).then(() => large.scrollIntoView({ block: "nearest" }));
+  });
+  host.classList.add("pdf-pages");
+  host.replaceChildren(large, strip);
+  await look(async (file) => {
+    for (let n = 1; n <= file.pages; n++)
+      strip.append(Object.assign(document.createElement("button"), { type: "button", textContent: named(n) }));
+  });
+  await show(1);
+  // The small ones follow one after the other, as long as they are wanted.
+  await look(async (file) => {
+    for (const [i, b] of [...strip.children].entries()) {
+      if (!host.isConnected) return;
+      const [canvas] = await file.draw(i + 1, () => b.clientWidth || 120);
+      b.prepend(canvas);
+    }
+  });
+}
+
 // Phones give a canvas about 16 million pixels at most.
 const mostPixels = 12e6;
 // Opens a PDF for the receipt viewer; one that is damaged or asks for a

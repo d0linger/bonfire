@@ -2673,6 +2673,21 @@ th > label > input[type="checkbox"] {
   height: 18px;
   margin: 0;
 }
+/* The event folder's sheets, each with how many pages it has. */
+.doc-sheets {
+  gap: 10px;
+}
+.doc-sheets span {
+  flex: 1 1 auto;
+}
+.doc-sheets :is(input, small) {
+  flex: none;
+}
+.doc-sheets small {
+  max-width: 45%;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 #doc-actions > .actions,
 .doc-confirm,
 .doc-issued {
@@ -3071,6 +3086,50 @@ dialog.entry-modal.receipt-pdf[open],
 }
 .receipt-pages > .hint:not(:empty) {
   margin: 8px 0 0;
+}
+/* The event folder on the same ground: one page large and all of them small
+   below it. */
+.pdf-pages {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--nav-hover);
+  color: var(--nav-ink);
+}
+.pdf-pages canvas,
+.pdf-strip button:not(:has(canvas))::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 210 / 297;
+  background: var(--print-paper);
+}
+.pdf-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 340px;
+  margin-top: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pdf-strip button {
+  display: block;
+  min-height: 0;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.pdf-strip button:is(:hover, [aria-current="page"]) {
+  background: var(--nav-muted);
+  color: var(--nav);
+}
+.pdf-strip button:focus-visible {
+  outline-color: var(--nav-focus);
+  outline-offset: -2px;
 }
 /* Checking the books: a booking on the left, its receipt on the right, and
    the keys below. */

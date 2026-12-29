@@ -1,4 +1,4 @@
-import { amountInput, byName, denom, eur, totalPieces, typedCents } from "./domain.js";
+import { amountInput, byName, denom, eur, floatSuggestion, totalPieces, typedCents } from "./domain.js";
 import { amountBox } from "./amount-field.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
@@ -58,18 +58,10 @@ export function suggestedFloat(form) {
 }
 
 export function openingFloatHint(fields) {
-  if (!fields || !/^\d+$/.test(fields.suggestedFloatCents)) return "";
-  let breakdown = [];
-  if (fields.suggestedPieces) {
-    try {
-      const pieces = JSON.parse(fields.suggestedPieces);
-      breakdown = floatDenominations.filter((coin) => Number.isSafeInteger(pieces?.[coin]) && pieces[coin] > 0)
-        .map((coin) => pieces[coin] + " × " + eur(coin));
-    } catch {
-      // Older event records can have a free-text suggestion.
-    }
-  }
-  return "Suggested opening float: " + eur(Number(fields.suggestedFloatCents)) +
+  const suggested = floatSuggestion(fields);
+  if (!suggested) return "";
+  const breakdown = denom.filter((coin) => suggested.Pieces?.[coin]).map((coin) => suggested.Pieces[coin] + " × " + eur(coin));
+  return "Suggested opening float: " + eur(suggested.Amount) +
     (breakdown.length ? " (" + breakdown.join(", ") + ")" : "") + ". Enter the amount you actually counted.";
 }
 
