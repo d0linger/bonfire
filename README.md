@@ -103,6 +103,12 @@ with a Go server and PostgreSQL.
   an opening already recorded stays.
 - Search by text, amount and date, filters with live totals, a detail panel showing each booking's
   source and supporting documents, and corrections that require a reason.
+- Filters by period, business partner, amount and more. The address carries them,
+  so a link opens the same list; the search and typed names stay in the tab, where
+  a reload brings them back. Those used often are saved under a name.
+- Incoming invoices with their due date, paid by scanning a payment code with the
+  banking app. BONFIRE points out an IBAN other than the one paid last, and moves
+  no money itself.
 
 **Events, claims and closing**
 
@@ -123,8 +129,8 @@ with a Go server and PostgreSQL.
   DOCX.
 - A documents page that asks what to create, shows the choices for that
   document with a preview beside them, and lists the issued originals with
-  search, reprint and correction. Numbered originals, working copies and
-  reprints serve different purposes.
+  search, reprint, correction and a note of how and when each was sent.
+  Numbered originals, working copies and reprints serve different purposes.
 - A templates page for administrators: eleven templates, one at a time, with a
   draft while editing, a preview with sample data and an approval that puts the
   new version into use. The guest price list prints on A4 or Letter.

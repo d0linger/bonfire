@@ -4,6 +4,11 @@ import { countSummary, countTitle, nextWallet, savedCount } from "./closing-coun
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
+import { bookingPicker, narrowPicker, showPicked } from "./booking-picker.js";
+import {
+  addressQuery, bookingPartners, boundToSpace, documentChoices, filterTitles, flowChoices, keepFilters, keptAtMost, keptFilters, keptFull, keptName, keptNameProblem,
+  knownFilters, listQuery, partnerOf, queriedList, sameList,
+} from "./booking-filters.js";
 import { correctionDifferences, hold, recordValues, restoreValues, travelling } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
@@ -50,6 +55,7 @@ import {
   appNamed,
   outgoing,
   trendEvents,
+  openEventsMoney,
   openEventsNote,
   eventsStepNote,
 } from "./workplace.js";
@@ -63,6 +69,9 @@ import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mail
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
+import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
+import { payBox, payCheck } from "./pay-code.js";
+import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
@@ -203,8 +212,23 @@ const field = (n, t, type = "text", req = false, value = "") =>
       esc(value) +
       '" ' +
       (req ? "required" : "") +
+      // A year of more digits is a typing error, which the browser then names.
+      (type === "date" ? ' max="9999-12-31"' : "") +
       ">",
   );
+// An account number is typed or pasted as it stands on the invoice and shown
+// in groups of four once its field is left.
+const ibanField = (n, t) =>
+  label(t, '<input name="' + n + '" type="text" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" data-iban>');
+document.addEventListener("change", (e) => {
+  if (e.target.matches?.("[data-iban]")) e.target.value = groupedIBAN(e.target.value);
+});
+// It is saved without spaces, and not at all where it cannot be right.
+function checkedIBAN(name, value) {
+  const iban = plainIBAN(value);
+  if (iban && !possibleIBAN(iban)) throw Object.assign(Error("This IBAN is not valid. Check its characters."), { field: name });
+  return iban;
+}
 const amountField = (n, t, req = false, value = "") =>
   label(t, amountBox('name="' + n + '" placeholder="0,00" value="' + esc(value) + '"' + (req ? " required" : "")));
 watchAmounts();
@@ -342,6 +366,7 @@ function closeEditor() {
     "data-settle",
     "data-open-form",
     "data-original",
+    "data-sending",
     "data-act",
   ].find((k) => entryTrigger?.hasAttribute(k));
   const target = entryTrigger?.isConnected
@@ -510,9 +535,38 @@ entryDialog.addEventListener("input", (e) => {
   if (form?.id !== "record" || !["payment", "reimbursement"].includes(kind) || edit || !["Contact", "amount"].includes(name)) return;
   form.dataset.claimFilled = JSON.stringify({ ...JSON.parse(form.dataset.claimFilled || "{}"), [name]: null });
 });
+// The search among the entries a document can belong to. Its choice is made
+// before the draft is kept.
+entryDialog.addEventListener("input", (e) => {
+  if (!e.target.matches("[data-pick-search]")) return;
+  const byID = new Map(rows().map((r) => [r.ID, r])), found = listSearch(e.target.value, journalNumberOf());
+  narrowPicker(e.target.closest("fieldset"), (id) => byID.has(id) && !!found(byID.get(id)), !!e.target.value.trim());
+});
+// An entry clicked is chosen by hand, also one the search had chosen already.
+entryDialog.addEventListener("click", (e) => {
+  if (e.target.matches(".pick-row input")) delete e.target.closest("fieldset").dataset.proposed;
+});
+// Enter looks no further there; it must not save.
+entryDialog.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches("[data-pick-search]")) e.preventDefault();
+});
 // Files chosen by hand settle what a resumed entry was missing.
 entryDialog.addEventListener("input", (e) => {
   if (e.target.type === "file" && e.target.name && e.target.form) delete e.target.form.dataset.filesGone;
+});
+// What is typed into a payment shows in its code at once. A method chosen by
+// hand stays, whichever invoice is chosen afterwards, and an account typed or
+// taken out by hand stays until another invoice or payee is chosen.
+entryDialog.addEventListener("input", (e) => {
+  const form = e.target.form, name = e.target.name;
+  if (form?.id !== "record" || name === "field_bill") return;
+  if (name === "Method") form.dataset.methodChosen = "true";
+  if (name === "field_iban") form.dataset.ibanTyped = "true";
+  if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
+  const box = form.querySelector(".pay-code[hidden]");
+  showTransfer(form);
+  // The method stands at the end of the form, what a transfer needs above it.
+  if (box && !box.hidden) box.scrollIntoView({ block: "nearest" });
 });
 entryDialog.addEventListener("input", keepDraft);
 // A shared receipt or a shortcut waits while another entry is open, such as a
@@ -1209,7 +1263,7 @@ async function reprint(row, format, mail) {
     ),
     documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()),
   );
-  if (mail) mailOriginal(mail);
+  return mail ? mailOriginal(mail) : "";
 }
 // The workspace after a save. The line that lost the entry's answer may be
 // gone for a moment longer, which is no reason to stop the person.
@@ -1275,6 +1329,17 @@ function editableKinds() {
   return (!offlineEnabled && onOverview() ? ["opening"] : recordKinds(page, !offlineEnabled))
     .filter((kind) => kind !== "organization" || s.role === "Admin");
 }
+// What the page lists: the cashbook also shows its opening balance, the entry
+// its numbers start with. It is no booking to choose for a new entry there.
+const listedKinds = () => {
+  const kinds = recordKinds(page, !offlineEnabled);
+  return page === "Journal" && !offlineEnabled ? [...kinds, "opening"] : kinds;
+};
+// Whose rows can be corrected from the page's list.
+function correctableKinds() {
+  const kinds = editableKinds();
+  return kinds.length && listedKinds().includes("opening") && !kinds.includes("opening") ? [...kinds, "opening"] : kinds;
+}
 function canWrite() {
   if (!writableWorkspace())
     throw Error(
@@ -1318,15 +1383,16 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
   for (const [Kind, Data] of further) await add(Kind, crypto.randomUUID(), 0, Data);
   await commit(next);
 }
-// New entries go to the server together, in as few requests as its limit allows.
+// Entries go to the server together, in as few requests as its limit allows;
+// one that follows on from an earlier version names it.
 // What one request takes: the server saves it whole or not at all.
 const batchSize = 255;
 async function queueBatch(list) {
   canWrite();
   for (let start = 0; start < list.length; start += batchSize) {
     const next = structuredClone(s);
-    for (const [Kind, Data, Target] of list.slice(start, start + batchSize))
-      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base: 0, Data });
+    for (const [Kind, Data, Target, Base = 0] of list.slice(start, start + batchSize))
+      next.ops.push({ LocalTime: new Date().toISOString(), ID: crypto.randomUUID(), Seq: ++next.seq, Kind, Target, Base, Data });
     await commit(next);
   }
 }
@@ -1494,7 +1560,9 @@ function choices(kinds, name) {
               .filter(Boolean)
               .join(" · ")
           : // Keeps a name inside a description the application wrote, such as "Bar settlement Nord".
-            describedText(r),
+            describedText(r) +
+            // Receivables of one sponsor are told apart by their day and what is still open.
+            (name === "Reference" && kind === "payment" && !offlineEnabled ? " · " + dat(r.Data.Date) + " · open " + eur(r.Data.Amount - paidOn(rows(), r.ID)) : ""),
         r.Kind === "contact",
       ]),
   ];
@@ -1648,30 +1716,15 @@ const journalWindow = 200;
 let journalShown = { key: "", count: journalWindow };
 // A booking opened from the search, which the next journal drawn includes.
 let journalReveal = "";
-const filterTitles = {
-  from: "From",
-  until: "To",
-  kind: "Transaction type",
-  category: "Category",
-  method: "Payment method",
-  account: "Account",
-  bar: "Bar",
-  event: "Event",
-  document: "Supporting document",
-};
 // The filters a button names for the booking list, as its data-filters or
-// data-preset attribute writes them: only the known ones, as text.
+// data-preset attribute writes them; "{}" asks for the whole list.
 function namedFilters(written) {
   if (!written) return null;
-  let named;
   try {
-    named = JSON.parse(written);
+    return knownFilters(JSON.parse(written));
   } catch {
     return null;
   }
-  if (!named || typeof named !== "object" || Array.isArray(named)) return null;
-  const known = Object.entries(named).filter(([key, value]) => Object.hasOwn(filterTitles, key) && typeof value === "string" && value);
-  return known.length ? Object.fromEntries(known) : null;
 }
 // Filters one click sets, above the booking list: each a set of the journal's
 // own filters. One is offered while the list holds an entry for it, whatever
@@ -1687,14 +1740,24 @@ function filterPresets() {
       ["Sponsorships", { kind: "sponsorship" }],
     ],
     rows(),
-    recordKinds(page, !offlineEnabled),
+    listedKinds(),
     journalFilters,
   );
 }
 const presetOn = (preset) => presetSet(preset, journalFilters);
+// The search and filters in force, and those this account keeps by name for
+// the open workspace. One of them is set only while it is exactly in force.
+const listInForce = () => ({ search: filter.trim(), filters: isBookingList() ? journalFilters : {} });
+const allKept = () => (offlineEnabled || !onlineUser ? [] : keptFilters(onlineUser.user));
+const keptHere = () => allKept().filter((kept) => !kept.space || kept.space === s.event.ID);
+const keptOn = (kept) => sameList(kept, listInForce());
 function presetBar() {
-  const presets = filterPresets();
-  if (!presets.length) return "";
+  const presets = filterPresets(), kept = keptHere();
+  // What is in force can be kept, unless it is already; else the kept ones can be changed.
+  const more = !offlineEnabled && listQuery(listInForce()) && !kept.some(keptOn)
+    ? ["keepFilter", "Save this filter …"]
+    : allKept().length ? ["keptFilters", "Rename or delete …"] : null;
+  if (!presets.length && !kept.length && !more) return "";
   return (
     '<div class="presets" role="group" aria-label="Quick filters">' +
     presets
@@ -1703,8 +1766,67 @@ function presetBar() {
           '<button type="button" class="preset" aria-pressed="' + presetOn(preset) + '" data-preset="' + esc(JSON.stringify(preset)) + '">' + title + "</button>",
       )
       .join("") +
+    kept.map((one) => '<button type="button" class="preset" aria-pressed="' + keptOn(one) + '" data-kept="' + esc(one.name) + '"><span aria-hidden="true">★ </span>' + own(one.name) + "</button>").join("") +
+    (more ? '<button type="button" class="text-button" data-act="' + more[0] + '" aria-haspopup="dialog">' + more[1] + "</button>" : "") +
     "</div>"
   );
+}
+// Keeps the search and filters in force under a name. With no room for another
+// one, those there are can be deleted.
+function openKeepFilter(trigger) {
+  if (allKept().length >= keptAtMost) return openKeptFilters(trigger);
+  const now = listInForce(), bound = boundToSpace(now.filters);
+  openEditor(trigger, "Save this filter",
+    "<p>" + esc(activeFilters().map(([, text]) => text).join(" · ")) + "</p>" +
+      form("keep-filter", label("Name", '<input name="name" required maxlength="' + keptName + '">'), "Save", button("cancel", "Cancel", true)) +
+      '<p class="muted">' + (bound ? "Offered in this workspace, as its days, accounts and events belong here. " : "Offered in every workspace. ") + "</p>" +
+      '<p class="muted">Saved filters stay in this browser, for your account only.</p>');
+  entryDialog.querySelector("#keep-filter").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const name = String(new FormData(event.target).get("name") || "").trim(), list = allKept();
+      const problem = keptNameProblem(name, list.map((one) => one.name));
+      if (problem) throw Object.assign(Error(problem), { field: "name" });
+      keepFilters(onlineUser.user, [...list, { ...now, name, space: bound ? s.event.ID : "" }]);
+      show();
+      closeEditor();
+      focusKept(name);
+    });
+  });
+}
+const focusKept = (name) =>
+  ([...article.querySelectorAll("[data-kept]")].find((b) => b.dataset.kept === name) || article.querySelector("#filter [name=filter]"))?.focus();
+// Renames and deletes kept filters, those of other workspaces included. One
+// that another tab saved or renamed meanwhile stays as it is.
+function openKeptFilters(trigger) {
+  const listed = allKept();
+  openEditor(trigger, "Saved filters",
+    (listed.length >= keptAtMost ? "<p>" + keptFull + "</p>" : "") +
+    '<form id="kept-filters">' +
+      listed.map((one, i) =>
+        '<div class="kept-filter">' + label("Name", '<input name="name' + i + '" maxlength="' + keptName + '" value="' + esc(one.name) + '">') +
+        '<label><input type="checkbox" name="drop' + i + '"> Delete</label>' +
+        (one.space && one.space !== s.event.ID ? "<small>Belongs to another workspace</small>" : "") + "</div>").join("") +
+      '<div class="actions"><button>Save</button>' + button("cancel", "Cancel", true) + "</div></form>");
+  entryDialog.querySelector("#kept-filters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const typed = new FormData(event.target), list = [];
+      for (const one of allKept()) {
+        const i = listed.findIndex((was) => was.name === one.name && was.space === one.space && sameList(was, one));
+        if (typed.get("drop" + i)) continue;
+        const name = String(typed.get("name" + i) ?? one.name).trim(), problem = keptNameProblem(name, list.map((other) => other.name));
+        if (problem) throw Object.assign(Error(problem), { field: "name" + i });
+        list.push({ ...one, name });
+      }
+      keepFilters(onlineUser.user, list);
+      show();
+      closeEditor();
+      article.querySelector("#filter [name=filter]")?.focus();
+    });
+  });
 }
 // What a booking list opens with: the filters the button names, from the top
 // of the list, else the search, filters and place it was left with.
@@ -1715,10 +1837,11 @@ function bookingListStart(b, again) {
   return !again && bookingReturn?.scope === bookingScope() ? bookingReturn : null;
 }
 // A chip removes its filter or all of them; a preset sets its filters, or
-// removes them when they are set.
+// removes them when they are set. A kept filter takes the place of all.
 function changeFilters(b) {
-  const key = b.dataset.clearFilter, preset = namedFilters(b.dataset.preset);
-  if (key === "*") {
+  const key = b.dataset.clearFilter, preset = namedFilters(b.dataset.preset), kept = keptHere().find((one) => one.name === b.dataset.kept);
+  if (kept) ({ search: filter, filters: journalFilters } = keptOn(kept) ? queriedList("") : kept);
+  else if (key === "*") {
     filter = "";
     journalFilters = {};
   } else if (key === "filter") filter = "";
@@ -1737,15 +1860,12 @@ function changeFilters(b) {
   lastBookingRow = "";
   show();
   if (key) article.querySelector("#filter [name=filter]")?.focus();
+  else if (kept) focusKept(kept.name);
   // A preset taken back is gone when the list has no entry for it; the search takes the focus then.
   else ([...article.querySelectorAll(".presets [data-preset]")].find((button) => button.dataset.preset === b.dataset.preset) || article.querySelector("#filter [name=filter]"))?.focus();
 }
 // The bookings a duplicate is looked for in before saving.
 const duplicateKinds = new Set(["income", "expense", "bill", "donation", "payment", "refund", "reimbursement", "fee", "outlay"]);
-const documentChoices = [
-  ["missing", "Without a document"],
-  ["present", "With a document"],
-];
 // The event a booking of the general cashbook is assigned to, if any.
 const assignmentOf = (r) => (!offlineEnabled && s?.event.General ? s.assignments?.[r.ID] : undefined);
 function eventMark(r) {
@@ -1764,28 +1884,24 @@ function eventChoices() {
 function activeFilters() {
   const active = filter ? [["filter", "Search: “" + verbatim(filter) + "”"]] : [];
   if (!isBookingList()) return active;
-  const labels = new Map(rows().map((r) => [r.ID, r.Data.Label]));
+  const labels = new Map(rows().map((r) => [r.ID, r.Data.Label])), chosen = (choices) => (value) => choices.find(([v]) => v === value)?.[1] || value;
+  const said = {
+    kind: (value) => types[value], method: financialLabel, from: dat, until: dat, min: (value) => eur(Number(value)), max: (value) => eur(Number(value)),
+    flow: chosen(flowChoices), document: chosen(documentChoices),
+    event: (value) => value === "none" ? "No event" : verbatim(events.find((e) => e.ID === value)?.Name || "Unknown event"),
+    partner: (value) => partnerName(value),
+  };
   for (const [key, title] of Object.entries(filterTitles)) {
     const value = journalFilters[key];
-    if (!value) continue;
-    const text =
-      key === "kind"
-        ? types[value]
-        : key === "method"
-          ? financialLabel(value)
-          : key === "from" || key === "until"
-            ? dat(value)
-            : key === "document"
-              ? documentChoices.find(([v]) => v === value)?.[1] || value
-              : key === "event"
-              ? value === "none"
-                ? "No event"
-                : verbatim(events.find((e) => e.ID === value)?.Name || "Unknown event")
-              : verbatim(labels.get(value) || value);
-    active.push([key, title + ": " + text]);
+    if (value) active.push([key, title + ": " + (said[key] ? said[key](value) : verbatim(labels.get(value) || value))]);
   }
   return active;
 }
+// A partner's name as the filter shows it: also one without an entry here.
+const partnerName = (key, partners = bookingPartners(rows(), listedKinds())) => {
+  const name = partners.find((one) => one.key === key)?.name || rows().find((r) => r.Kind === "contact" && r.ID === key)?.Data.Label;
+  return name ? verbatim(name) : /^[0-9a-f-]{36}$/.test(key) ? "Linked contact" : verbatim(key);
+};
 function filterChips() {
   const active = activeFilters();
   if (!active.length) return "";
@@ -1880,7 +1996,7 @@ function chooseSlips(trigger) {
   const f = entryDialog.querySelector("form");
   // The cashbook's own search, so both find the same.
   bindSlips(f, (query) => {
-    const found = searchWithDocuments(query, listedWithBooking(recordKinds(page, !offlineEnabled)));
+    const found = searchWithDocuments(query, listedWithBooking(listedKinds()));
     return (id) => found(byID.get(id));
   });
   // Not the search: on a phone its keyboard would cover the list.
@@ -1921,9 +2037,12 @@ function journalNumberOf(list = rows()) {
 // the search aside. A document belongs to the event of its booking.
 function listFilter(kinds) {
   if (!isBookingList()) return (r) => kinds.includes(r.Kind);
-  const documented = journalFilters.document ? documentedBookings(rows()) : undefined;
+  const documented = journalFilters.document ? documentedBookings(rows()) : undefined, partner = journalFilters.partner ? partnerOf(rows()) : undefined;
+  // The partner of a kept filter or an address may have been merged since, or
+  // entered as a contact where it was only typed.
+  const filters = partner ? { ...journalFilters, partner: partner({ Data: { Contact: journalFilters.partner } }) } : journalFilters;
   const event = (r) => assignmentOf(r.Kind === "attachment" && r.Data.Reference ? { ID: r.Data.Reference } : r)?.Event || "none";
-  return (r) => kinds.includes(r.Kind) && journalMatches(r, journalFilters, documented) && (!journalFilters.event || event(r) === journalFilters.event);
+  return (r) => kinds.includes(r.Kind) && journalMatches(r, filters, documented, partner) && (!filters.event || event(r) === filters.event);
 }
 // The documents this list shows with their booking. One whose booking the
 // filters leave out keeps its line, and asked for by their type they all do.
@@ -1935,7 +2054,7 @@ function journalTable(list, editable = []) {
   // A table that lists part of the entries says that the totals cover all of them.
   const totalsOf =
     list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
-  const kinds = recordKinds(page, !offlineEnabled),
+  const kinds = listedKinds(),
     // What the list holds without a filter. Documents asked for by their type,
     // which it lists with their bookings otherwise, can be more than that.
     whole = (r) => kinds.includes(r.Kind),
@@ -2001,7 +2120,7 @@ function journalTable(list, editable = []) {
     basis +
     slipActions(sorted, numberOf) +
     (outside
-      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as receivables and transfers, are listed without entering the totals.</p>'
+      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.</p>'
       : "") +
     '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
     (journalSort === "desc" ? "descending" : "ascending") +
@@ -2642,7 +2761,8 @@ function settlementFields() {
 }
 // An incoming invoice: its number, category and the day it is due.
 const billFields = () =>
-  field("Category", "Category") + field("Reference", "Invoice number") + field("field_due", "Due date", "date");
+  field("Category", "Category") + field("Reference", "Invoice number") + field("field_due", "Due date", "date") +
+  ibanField("field_iban", "IBAN (if not the contact's)");
 // The open incoming invoices an expense can pay; one it already pays stays listed.
 function billChoice() {
   const open = openBills(rows());
@@ -2675,6 +2795,8 @@ function fillFromBill(form) {
       if (input?.value === value) input.value = "";
     }
     form.dataset.billFilled = "{}";
+    fillTransfer(form);
+    showTransfer(form);
     return;
   }
   const { bill, open } = found, set = (name, value) => {
@@ -2688,6 +2810,99 @@ function fillFromBill(form) {
   set("Contact", bill.Data.Contact);
   set("Category", bill.Data.Category);
   form.dataset.billFilled = JSON.stringify(now);
+  fillTransfer(form);
+  showTransfer(form);
+}
+const chosenBill = (form) => rows().find((r) => r.Kind === "bill" && r.ID === form.elements.field_bill.value);
+// Whom the payment of an invoice is booked to: the contact chosen in the form,
+// or the invoice's own where the form has no such field.
+function payeeOf(form) {
+  const field = form.elements.namedItem("Contact"), id = field ? !field.disabled && field.value : form.dataset.billContact;
+  return id ? rows().find((r) => r.Kind === "contact" && r.ID === id) : undefined;
+}
+// The last payment to a contact, asked for once per form: undefined until the
+// answer is there, null where none came. An account paid before is taken where
+// neither the invoice nor the contact names one.
+function lastPaid(form, contact) {
+  const asked = (form.lastPaid ??= new Map());
+  if (!asked.has(contact)) {
+    asked.set(contact, undefined);
+    api("contacts/last-transfer?contact=" + encodeURIComponent(contact)).catch(() => null).then((last) => {
+      asked.set(contact, last);
+      if (!form.isConnected || payeeOf(form)?.ID !== contact) return;
+      const untouched = !recordChanged();
+      if (last?.iban && !form.elements.field_iban.value && !form.dataset.ibanTyped) fillTransfer(form);
+      if (untouched) recordBaseline = recordValues(form);
+      else keepDraft();
+      showTransfer(form);
+    });
+  }
+  return asked.get(contact);
+}
+// Whether a correction still pays the invoice it was saved with, to the same
+// payee. A contact chosen for a payment saved without one says whom the money
+// went to, so the account it went to stays.
+function paysAsSaved(form) {
+  const f = form.elements, saved = edit?.Data;
+  return !!saved && f.field_bill.value === (saved.Fields?.bill || "") && (!f.Contact || !saved.Contact || f.Contact.value === saved.Contact);
+}
+// The account a payment goes to belongs to its invoice and its payee: with
+// another one it is another account, whatever was typed before. The one an
+// invoice names is its own contact's; where it has none yet, it stays the
+// invoice's with whom is chosen here, and showTransfer says when the contact
+// has another. With an account the payment starts as a transfer; a booking
+// already saved keeps its method.
+function fillTransfer(form) {
+  const f = form.elements;
+  if (!f.field_bill) return;
+  const bill = chosenBill(form), payee = payeeOf(form), added = f.newContact?.checked;
+  const issuer = bill?.Data.Contact, other = issuer && (added || payee && payee.ID !== issuer);
+  const paid = bill && payee && lastPaid(form, payee.ID);
+  const iban = paysAsSaved(form) ? edit.Data.Fields?.iban
+    : bill && (!other && bill.Data.Fields?.iban || (added ? f.newContactIban?.value : payee?.Data.Fields?.iban) || paid?.iban);
+  f.field_iban.value = groupedIBAN(iban);
+  delete form.dataset.ibanTyped;
+  if (edit || form.dataset.methodChosen) return;
+  if (iban) {
+    form.dataset.methodBefore ??= f.Method.value;
+    f.Method.value = "Überweisung";
+  } else if (form.dataset.methodBefore !== undefined) {
+    f.Method.value = form.dataset.methodBefore;
+    delete form.dataset.methodBefore;
+  }
+}
+// What a transfer needs stands above the expense that pays an invoice.
+const payFields = () =>
+  kind !== "expense" || edit || offlineEnabled || !openBills(rows()).length ? ""
+    : '<div class="pay-code" hidden><div class="pay-picture"></div><div class="pay-text"><div></div>' + ibanField("field_iban", "IBAN") + '<p></p></div><div role="status"></div></div>';
+// An expense that pays an invoice by transfer asks for the account and shows
+// what the banking app needs; one counted in notes and coins is none. One
+// already saved shows no code, and asks for an account it was saved without
+// only where it pays another invoice or payee now.
+function showTransfer(form) {
+  const f = form.elements;
+  if (!f.field_bill) return;
+  const bill = chosenBill(form), box = form.querySelector(".pay-code"), transfer = !!bill && f.Method.value === "Überweisung" && !f.withPieces?.checked;
+  f.field_iban.disabled = f.field_iban.closest("label").hidden = !transfer || paysAsSaved(form) && !edit.Data.Fields?.iban;
+  if (!box) return;
+  box.hidden = !transfer;
+  if (!transfer) return;
+  const payee = payeeOf(form), iban = plainIBAN(f.field_iban.value), last = payee ? lastPaid(form, payee.ID) : { iban: "", date: "" };
+  const noted = payee ? payee.Data.Fields?.iban : f.newContact?.checked && f.newContactIban?.value;
+  let cents = 0;
+  try {
+    cents = typedCents(f.amount.value);
+  } catch {
+    // An amount still being typed gives no code.
+  }
+  const name = payee?.Data.Label || (f.newContact?.checked && f.newContactName.value.trim()) || f.field_issuer?.value.trim() || "";
+  const [picture, text, check] = box.children, shown = payBox({ name, iban, cents, reference: bill.Data.Reference?.trim() || bill.Data.Label });
+  picture.innerHTML = shown.picture;
+  text.firstElementChild.innerHTML = shown.facts;
+  text.lastElementChild.textContent = shown.hint;
+  // Said again only when it changes.
+  const found = last === undefined ? "" : payCheck(iban, last, plainIBAN(noted));
+  if (box.dataset.found !== found) check.innerHTML = box.dataset.found = found;
 }
 // The payment of an incoming invoice starts from it: an expense that names it.
 function openBillPayment(trigger) {
@@ -3443,7 +3658,7 @@ function formFields(k, countPhase = "") {
       eventBooking,
     );
     // A payment's contact is the one its receivable names.
-    if (!edit && !offlineEnabled && k !== "payment") contact = withNewContact(contact);
+    if (!edit && !offlineEnabled && k !== "payment") contact = withNewContact(contact, ["bill", "expense"].includes(k));
     if (donorChoice) donorPicker = contact;
     else if (simpleBooking && k !== "donation") extra += contact;
     else f += contact;
@@ -3635,7 +3850,8 @@ function formFields(k, countPhase = "") {
       field("field_zip", "Postal code") +
       field("field_town", "Town or city") +
       (contactChoice ? "" : field("Category", "Person / company")) +
-      field("field_email", "Email address (optional)", "email");
+      field("field_email", "Email address (optional)", "email") +
+      ibanField("field_iban", "IBAN (optional)");
     if (contactChoice) extra += field("Category", "Group (optional)");
   }
   if (monetary.has(k) && !["price", "cashback", "skim", "return", "bill"].includes(k)) {
@@ -3677,7 +3893,8 @@ function formFields(k, countPhase = "") {
         );
   if (k === "bill") f += billFields();
   // An expense can pay an incoming invoice; choosing one fills in what is open.
-  if (k === "expense" && !offlineEnabled) f += billChoice();
+  const bills = k === "expense" && !offlineEnabled ? billChoice() : "";
+  f += bills;
   if (
     [
       "income",
@@ -3701,6 +3918,7 @@ function formFields(k, countPhase = "") {
         ? [["", "Not specified"]]
         : []),
     ]);
+  if (bills && edit) f += ibanField("field_iban", "IBAN");
   if (
     [
       "income",
@@ -3731,11 +3949,13 @@ function formFields(k, countPhase = "") {
       : '<p class="hint">Every personal advance recorded here has been repaid.</p>';
   } else if (k === "attachment")
     f +=
-      refs(
-        "Reference",
-        "Associated transaction",
-        Object.keys(types).filter((n) => n !== "attachment"),
-      ) +
+      (offlineEnabled
+        ? refs(
+            "Reference",
+            "Associated transaction",
+            Object.keys(types).filter((n) => n !== "attachment"),
+          )
+        : bookingPicker(rows(), edit?.Data.Reference || "", journalNumberOf())) +
       documentField +
       '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived. Several photos become one PDF, a page each.</p>' +
       '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>';
@@ -3857,7 +4077,7 @@ const receiptKinds = new Map([
 ]);
 // A contact not in the directory yet is entered where it is needed: its fields
 // take the place of the list and are saved with the booking.
-const withNewContact = (contact) =>
+const withNewContact = (contact, payee) =>
   '<input type="checkbox" name="newContact" hidden><div class="contact-cell">' + contact + '<button type="button" class="text-button" data-new-contact="open">Add a new contact</button></div>' +
   '<fieldset class="new-contact" hidden disabled><legend>New contact</legend><div class="form">' +
   field("newContactName", "Name of the person, company or club", "text", true) +
@@ -3865,6 +4085,7 @@ const withNewContact = (contact) =>
   field("newContactZip", "Postal code") +
   field("newContactTown", "Town or city") +
   field("newContactEmail", "Email address (optional)", "email") +
+  (payee ? ibanField("newContactIban", "IBAN (optional)") : "") +
   '</div><p class="hint">The contact is saved together with this entry.</p>' +
   '<button type="button" class="text-button" data-new-contact="close">Choose from the contacts instead</button></fieldset>';
 function updateNewContact(form) {
@@ -3892,6 +4113,8 @@ entryDialog.addEventListener("click", (e) => {
     if (!f.newContactName.value) f.newContactName.value = form.querySelector(".contact-cell .picker-search")?.value.trim() || "";
   }
   updateNewContact(form);
+  fillTransfer(form);
+  showTransfer(form);
   (open ? f.newContactName : form.querySelector('[data-new-contact="open"]')).focus();
   keepDraft();
 });
@@ -3900,7 +4123,7 @@ entryDialog.addEventListener("click", (e) => {
 // after a refusal names the same one.
 function newContact(form, d) {
   const given = {};
-  for (const name of ["Name", "Street", "Zip", "Town", "Email"]) {
+  for (const name of ["Name", "Street", "Zip", "Town", "Email", "Iban"]) {
     given[name] = String(d["newContact" + name] ?? "").trim();
     delete d["newContact" + name];
   }
@@ -3912,7 +4135,7 @@ function newContact(form, d) {
   if (rows().some((r) => r.Kind === "contact" && same(r.Data.Label) === same(given.Name)))
     throw Object.assign(Error("A contact with this name exists already. Choose it from the contacts, or add what tells the two apart to the name."), { field: "newContactName" });
   d.Contact = form.dataset.newContact ||= crypto.randomUUID();
-  const Fields = Object.fromEntries([["street", given.Street], ["zip", given.Zip], ["town", given.Town], ["email", given.Email]].filter(([, v]) => v));
+  const Fields = Object.fromEntries([["street", given.Street], ["zip", given.Zip], ["town", given.Town], ["email", given.Email], ["iban", checkedIBAN("newContactIban", given.Iban)]].filter(([, v]) => v));
   const Address = [given.Street, [given.Zip, given.Town].filter(Boolean).join(" ")].filter(Boolean).join("\n");
   return [["contact", { Label: given.Name, Date: d.Date || today(), ...(Address && { Address }), Fields }, d.Contact]];
 }
@@ -3933,55 +4156,33 @@ function recordDateField(k, phase) {
     (s.event.General ? '' : ' · Event: ' + dat(s.event.Starts) + ' – ' + dat(s.event.Ends)) + '</small></div>';
 }
 function journalFilterFields() {
-  const all = rows(),
+  const all = rows(), kinds = listedKinds(),
     labels = new Map(all.map((r) => [r.ID, r.Data.Label]));
-  let fields =
-    field("from", "From", "date", false, journalFilters.from || "") +
-    field("until", "To", "date", false, journalFilters.until || "");
-  for (const [key, title, values] of [
-    [
-      "kind",
-      "Transaction type",
-      recordKinds(page, !offlineEnabled).map((k) => [k, types[k]]),
-    ],
-    ...[
-      ["category", "Category", "Category"],
-      ["method", "Payment method", "Method"],
-      ["account", "Account", "Account"],
-      ["bar", "Bar", "Bar"],
-    ].map(([key, title, attr]) => [
-      key,
-      title,
-      [...new Set(all.map((r) => r.Data[attr]).filter(Boolean))]
-        .sort()
-        .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]),
-    ]),
-    ...(eventChoices().length ? [["event", "Event", eventChoices()]] : []),
-    ["document", "Supporting document", documentChoices],
-  ]) {
-    fields += label(
-      title,
-      '<select name="' +
-        key +
-        '"><option value="">All</option>' +
-        values
-          .map(
-            ([v, t, mine]) =>
-              "<option" +
-              wording(mine) +
-              ' value="' +
-              esc(v) +
-              '"' +
-              (journalFilters[key] === v ? " selected" : "") +
-              ">" +
-              esc(t) +
-              "</option>",
-          )
+  const choice = (key, values) =>
+    label(
+      filterTitles[key],
+      '<select name="' + key + '"><option value="">All</option>' +
+        // One in force that the list no longer offers stays chosen, as its chip says.
+        (journalFilters[key] && !values.some(([v]) => v === journalFilters[key]) ? [...values, [journalFilters[key], activeFilters().find(([name]) => name === key)[1].split(": ").slice(1).join(": ")]] : values)
+          .map(([v, t, mine]) => "<option" + wording(mine) + ' value="' + esc(v) + '"' + (journalFilters[key] === v ? " selected" : "") + ">" + esc(t) + "</option>")
           .join("") +
         "</select>",
     );
-  }
-  return fields;
+  const held = (key, attr) =>
+    choice(key, [...new Set(all.map((r) => r.Data[attr]).filter(Boolean))].sort()
+      .map((v) => [v, labels.get(v) || (attr === "Method" ? financialLabel(v) : v), attr !== "Method"]));
+  const amount = (key) => amountField(key, filterTitles[key], false, journalFilters[key] ? amountInput(Number(journalFilters[key])) : "");
+  const day = (key) => field(key, filterTitles[key], "date", false, journalFilters[key] || "");
+  const partners = bookingPartners(all, kinds);
+  return (
+    (offlineEnabled ? "" : choice("partner", partners.map(({ key, count }) => [key, partnerName(key, partners) + " (" + count + ")"])) + amount("min") + amount("max")) +
+    day("from") + day("until") +
+    choice("kind", kinds.map((k) => [k, types[k]])) +
+    (offlineEnabled ? "" : choice("flow", flowChoices)) +
+    held("category", "Category") + held("method", "Method") + held("account", "Account") + held("bar", "Bar") +
+    (eventChoices().length ? choice("event", eventChoices()) : "") +
+    choice("document", documentChoices)
+  );
 }
 function isBookingList() {
   return page === "Journal" || (!offlineEnabled && page === "Zahlungen");
@@ -4047,6 +4248,52 @@ function refersTo(r, id) {
   const allocations = d.Allocations;
   return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
 }
+// A file the server keeps, fetched by this page in its account's name.
+async function storedFile(url) {
+  const own = new AbortController();
+  const response = await listening(reach(url, { cache: "no-store", headers: ofThisPage(), signal: own.signal }), own, answerWait, () => silence(false));
+  if (response.ok) return response.blob();
+  // A sign-in that has ended signs out here, as with any other request.
+  if (response.status === 401) await watchSession();
+  throw Error((await refusal(response)).slice(0, 240));
+}
+// On a phone a link to a file leaves the installed app: its window counts as
+// another site's, and the sign-in goes only with requests that come from a
+// page of BONFIRE. There the page fetches a receipt itself: a photo to open
+// shows above the details, any other file goes to the device.
+entryDialog.addEventListener("click", (e) => {
+  const link = e.target.closest("a[data-receipt]");
+  if (!link || !matchMedia("(display-mode: standalone) and (any-pointer: coarse)").matches) return;
+  e.preventDefault();
+  action(async () => {
+    const said = link.closest("li").querySelector("[role=status]");
+    entryDialog.querySelector(".entry-error").textContent = "";
+    said.textContent = "Loading…";
+    const file = await storedFile(link.href).finally(() => (said.textContent = ""));
+    // The details were closed meanwhile.
+    if (!link.getClientRects().length) return;
+    const name = evidenceName(rows().find((r) => r.ID === link.dataset.receipt)?.Data.Filename, file.type);
+    if (file.type.startsWith("image/") && !link.hasAttribute("download")) return showPhoto(file, name);
+    download(file, name);
+    said.textContent = "Saved on this device, in its downloads.";
+  });
+});
+// Closed by its button, by Escape or by Back, and with the details below it.
+function showPhoto(blob, name) {
+  const d = document.createElement("dialog"), url = URL.createObjectURL(blob), withdraw = () => d.close();
+  d.className = "entry-modal receipt-photo";
+  d.setAttribute("aria-labelledby", "receipt-photo-title");
+  d.innerHTML = '<div class="panel-head"><h2 id="receipt-photo-title" translate="no">' + esc(name) + '</h2><button type="button" class="entry-close" aria-label="Close" title="Close">×</button></div><img alt="Photo of the receipt" src="' + url + '">';
+  d.querySelector("button").addEventListener("click", withdraw);
+  entryDialog.addEventListener("close", withdraw, { once: true });
+  d.addEventListener("close", () => {
+    entryDialog.removeEventListener("close", withdraw);
+    d.remove();
+    URL.revokeObjectURL(url);
+  }, { once: true });
+  document.body.append(d);
+  d.showModal();
+}
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
@@ -4064,7 +4311,8 @@ function inspectBooking(trigger) {
   const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID)) +
+  const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
@@ -4085,7 +4333,7 @@ function inspectBooking(trigger) {
         "</details>"
       : "") +
     // A phone lists bookings in two lines without their buttons; they are here.
-    '<div class="actions phone-actions">' + entryActions(row, editableKinds()) + "</div>" +
+    '<div class="actions phone-actions">' + entryActions(row, correctableKinds()) + "</div>" +
     '<div class="actions">' + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -4393,8 +4641,8 @@ function walletSettlementSummary(entries) {
 // entry with the texts its details show, a booking also with its journal
 // number. A contact is found by its name, group and address: its note, which
 // shows nowhere, may be the reason of a correction.
-function listSearch(query) {
-  const byID = new Map(rows().map((r) => [r.ID, r])), numbers = isBookingList() ? journalNumberOf() : new Map(), find = bookingSearch(query);
+function listSearch(query, numbers = isBookingList() ? journalNumberOf() : new Map()) {
+  const byID = new Map(rows().map((r) => [r.ID, r])), find = bookingSearch(query);
   const text = (id) => byID.get(id)?.Data.Label;
   return (r) => {
     const v = r.Data, imported = isImportedBooking(r), linked = byID.get(v.Reference);
@@ -4419,8 +4667,8 @@ function searchWithDocuments(query, held) {
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
-  const passes = listFilter(kinds);
-  const held = listedWithBooking(kinds);
+  const listed = listedKinds(), passes = listFilter(listed);
+  const held = listedWithBooking(listed);
   const searched = filter.trim() ? searchWithDocuments(filter, held) : null;
   const set = rows().filter(
     (r) =>
@@ -4464,6 +4712,7 @@ function records() {
   if (page === "Sponsoring" || (!offlineEnabled && page === "Zahlungen")) {
     const claims = sponsorshipStatus(rows());
     if (claims.length) {
+      const notes = sendingNotes(rows()), issued = new Map(issuedOriginals(rows()).map((item) => [item.row.ID, item]));
       const originals = claims.flatMap((c) =>
         c.originals.map((doc) => [
           doc.id,
@@ -4488,8 +4737,9 @@ function records() {
                 eur(c.outstanding) +
                 "</td><td>" +
                 (c.originals
-                  .map((o) => "No. " + o.number + " · " + esc(financialLabel(o.dispatch)))
-                  .join("<br>") || "No original issued") +
+                  .map((o) => offlineEnabled ? "No. " + o.number + " · " + esc(financialLabel(o.dispatch)) + "<br>"
+                    : '<div class="claim-original"><span>No. ' + o.number + "</span>" + sendingOf(issued.get(o.id), notes) + "</div>")
+                  .join("") || "No original issued") +
                 (page === "Zahlungen"
                   ? ' <button type="button" class="secondary" data-claim-invoice="' +
                     esc(c.claim.ID) +
@@ -4499,7 +4749,7 @@ function records() {
             )
             .join("") +
           "</table></div>" +
-          (keepsBooks(s.role) && !s.closed && originals.length
+          (offlineEnabled && keepsBooks(s.role) && !s.closed && originals.length
             ? popupForm(
                 "dispatch",
                 "Record handover",
@@ -4695,7 +4945,7 @@ function records() {
       : "") +
     "</form>" +
     (isBookingList()
-      ? journalTable(set, editableKinds())
+      ? journalTable(set, correctableKinds())
       : page === "Kontakte"
         ? contactsTable(set, editableKinds())
         : page === "Preise"
@@ -4746,7 +4996,9 @@ function organizationProfile(org) {
 const nextKinds = new Set(["income", "expense", "donation", "sponsorship", "payment", "refund", "deposit", "deposit-return"]);
 function recordForm(countPhase = "") {
   return (
-    '<form id="record"><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p><div class="form">' +
+    '<form id="record"><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p>' +
+    payFields() +
+    '<div class="form">' +
     formFields(kind, countPhase) +
     '</div></div><div class="actions"><button>' +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
@@ -5055,7 +5307,7 @@ function bookingTypeSelector(kinds) {
 // a new booking takes over.
 function openRecord(trigger, item = null, copy = null) {
   canWrite();
-  const kinds = editableKinds();
+  const kinds = item ? correctableKinds() : editableKinds();
   if (!kinds.length || (item && !kinds.includes(item.Kind)) || (copy && !kinds.includes(copy.Kind))) return;
   edit = item;
   const [walletKind, countPhase] = (trigger?.dataset.walletAction || "").split(
@@ -5116,7 +5368,7 @@ function openRecord(trigger, item = null, copy = null) {
   const record = entryDialog.querySelector("#record");
   if (item) fillRecord(record);
   if (attachTo) {
-    record.elements.Reference.value = attachTo.ID;
+    setField(record, "Reference", attachTo.ID);
     if (record.elements.Label && !record.elements.Label.value) record.elements.Label.value = attachTo.Data.Label || "";
     if (record.elements.Date && attachTo.Data.Date) record.elements.Date.value = attachTo.Data.Date;
     record.querySelector("[name=file]")?.focus();
@@ -5176,6 +5428,8 @@ function openRecord(trigger, item = null, copy = null) {
   }
   bindLineEditor(record);
   updateChoices(record);
+  showPicked(record);
+  showTransfer(record);
   recordBaseline = recordValues(record);
 }
 // What is left to enter for a count, in view on a phone too, where the form is
@@ -5323,7 +5577,7 @@ async function resumeRecord(files = []) {
     throw error;
   }
   page = draft.page;
-  if (!writableWorkspace() || !editableKinds().includes(draft.kind)) {
+  if (!writableWorkspace() || !(draft.edited ? correctableKinds() : editableKinds()).includes(draft.kind)) {
     throw Error("This entry can no longer be edited in this workspace.");
   }
   const latest = draft.edited && rows().find(row => row.ID === draft.edited);
@@ -5370,6 +5624,10 @@ async function resumeRecord(files = []) {
   // The field to choose them again is in view.
   if (filesGone || draft.attempt?.Trimmed) fileInput?.closest("details")?.setAttribute("open", "");
   bindLineEditor(form);
+  showPicked(form);
+  // The method and the account are the ones the entry was left with.
+  form.dataset.methodChosen = form.dataset.ibanTyped = "true";
+  showTransfer(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) updateCount(form);
   if (form.elements.withPieces) updateBookingPieces(form);
@@ -6760,7 +7018,9 @@ function documentActions(kind, request) {
       dat(issued.date) +
       ' and is archived.</p><div class="actions">' +
       originalButtons(issued) +
-      "</div></div>"
+      "</div>" +
+      sendingOf(issued) +
+      "</div>"
     );
   if (!kind.original || !writableWorkspace())
     return (
@@ -6802,11 +7062,6 @@ function documentActions(kind, request) {
     "</p>"
   );
 }
-// A reminder sent again stands in place of the rounds before it: an earlier
-// round is kept as it was, and only the latest is corrected.
-const laterRound = (item) =>
-  item.series === "reminder" &&
-  rows().some((r) => r.Kind === "original" && r.Data.Reference === item.subject && r.Data.Fields?.series === "reminder" && (Number(r.Data.Fields?.round) || 1) > item.round);
 // Saving and correcting an issued original, in the list and next to the form.
 function originalButtons(item) {
   const key = esc(item.row.ID),
@@ -6828,7 +7083,8 @@ function originalButtons(item) {
     (allowed
       ? '<button type="button" class="secondary" data-file="' + key + '" data-format="PDF" data-mail="">Prepare email</button>'
       : "") +
-    (allowed && writableWorkspace() && item.replacedBy === null && !laterRound(item) && [0, 1, 2, 11, 12, 13].includes(item.profile)
+    // Of the rounds of a reminder only the latest is corrected.
+    (allowed && writableWorkspace() && item.replacedBy === null && !item.overtaken && [0, 1, 2, 11, 12, 13].includes(item.profile)
       ? '<button type="button" class="secondary" data-act="docCorrect" data-original="' +
         key +
         '">Correct</button>'
@@ -6858,10 +7114,83 @@ function mailOriginal(item) {
   // Mail programs read the address with its "@" as typed.
   link.href = "mailto:" + encodeURIComponent(address).replaceAll("%40", "@") + "?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(body);
   link.click();
-  confirmDone(address ? "The PDF is saved; attach it to the email that opened."
+  const next = address ? "The PDF is saved; attach it to the email that opened."
     : renamed && unrecorded ? "The PDF is saved. This document does not record its recipient: enter the recipient in the email that opened."
     : renamed ? "The PDF is saved. The contact's name or address changed since this document was issued: enter the recipient in the email that opened."
-    : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.");
+    : "The PDF is saved. The contact has no email address: enter the recipient in the email that opened.";
+  confirmDone(next);
+  return next;
+}
+// How an original reached its recipient, in the lists and next to the form.
+const sendingOf = (item, notes = sendingNotes(rows())) =>
+  offlineEnabled || !item ? "" : sendingState(item, notes, { closed: s.closed, writable: writableWorkspace() });
+// Notes that originals went out: one of them, or several at once. said: what
+// is left to do for the email just prepared, which is asked about.
+function openSending(trigger, items, said = "") {
+  if (!items.length) throw Error("This original is no longer available.");
+  const one = items.length === 1 ? items[0] : null, note = one && noteOf(one, sendingNotes(rows()));
+  const place = trigger.closest("#doc-actions") ? "#doc-actions " : trigger.closest(".originals") ? ".originals " : "";
+  openEditor(trigger, said ? "Was the email sent?" : "Record sending",
+    (said ? "<p>" + esc(said) + "</p>" : "") +
+      form("sending", sendingFields(items, note, said ? "email" : "", today()), note ? "Save" : "Record sending",
+        (note ? '<button type="button" class="secondary" data-sending-remove>Remove record</button>' : "") + button("cancel", said ? "Not yet" : "Cancel", true)));
+  const f = entryDialog.querySelector("#sending"), opened = sendingNotes(rows());
+  bindTicks(f);
+  const save = (given) => action(async () => {
+    const ticked = new FormData(f).getAll("original"), chosen = one ? items : items.filter((item) => ticked.includes(item.row.ID));
+    if (!chosen.length) throw Error("Tick at least one document.");
+    // The notes as they stand now: another account may have made some of them
+    // meanwhile, and a save whose answer was lost may have arrived.
+    await sync();
+    const notes = sendingNotes(rows()), { open, taken } = stillToNote(chosen, opened, notes, given);
+    if (open.length) await queueBatch(open.map((item) => sendingEntry(item, notes, given)));
+    show();
+    // The keyboard continues at the note, in the place it was made from.
+    if (one) entryTrigger = article.querySelector(place + '[data-sending="' + CSS.escape(one.row.ID) + '"]');
+    closeEditor();
+    const left = taken.length && "Changed meanwhile and left as it is: no. " + taken.map((item) => item.number).join(", ") + ".";
+    confirmDone([taken.length < chosen.length && (given.way ? "The sending is recorded." : "The record of the sending is removed."), left].filter(Boolean).join(" "));
+  });
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const given = new FormData(f);
+    save({ way: String(given.get("way")), date: String(given.get("date")), text: String(given.get("note")).trim() });
+  });
+  f.querySelector("[data-sending-remove]")?.addEventListener("click", () => save({ date: today() }));
+}
+// Those not sent yet which the search leaves in the list, or all where it shows none.
+function openUnsent(trigger) {
+  const notes = sendingNotes(rows()), waiting = issuedOriginals(rows()).filter((item) => unsent(item, notes));
+  const seen = new Set([...article.querySelectorAll(".originals tr:not([hidden]) [data-sending]")].map((b) => b.dataset.sending));
+  const shown = waiting.filter((item) => seen.has(item.row.ID));
+  openSending(trigger, shown.length ? shown : waiting);
+}
+// Hands out the file of an issued original, for an email as well.
+async function handOut(b) {
+  const id = b.dataset.file, ext = b.dataset.format, mail = b.dataset.mail !== undefined, item = issuedOriginal(id);
+  // A donation original is only delivered with the reporting data unlocked.
+  let reread = item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
+  // After a request the server did not confirm, such as a print entry whose
+  // answer was lost, the records are read again before the next one.
+  if (!reread && !offlineEnabled && unconfirmedWrites.has(s.event.ID)) {
+    await sync();
+    reread = true;
+  }
+  try {
+    const next = await reprint(rows().find((r) => r.ID === id), ext, mail && issuedOriginal(id));
+    // Whether it went out only the person knows, once back from the mail program.
+    if (next && !offlineEnabled && writableWorkspace() && unsent(issuedOriginal(id), sendingNotes(rows()))) openSending(b, [issuedOriginal(id)], next);
+  } finally {
+    if (reread) {
+      // The list and the preview now show what the records read from the server say.
+      const place = b.closest("#doc-actions") ? "#doc-actions" : ".originals";
+      show();
+      const again = article.querySelector(place + ' [data-file="' + CSS.escape(id) + '"][data-format="' + ext + '"]' + (mail ? "[data-mail]" : ""));
+      if (entryDialog.open) entryTrigger = again;
+      else again?.focus();
+    }
+  }
 }
 // After the page was drawn anew, the keyboard continues at the first action of the document.
 const focusDocumentAction = () =>
@@ -7480,16 +7809,23 @@ function searchOriginals() {
   const query = field.value.trim().toLocaleLowerCase("de");
   let shown = 0;
   for (const row of article.querySelectorAll(".originals tbody tr")) {
-    row.hidden = !!query && !row.textContent.toLocaleLowerCase("de").includes(query);
+    // Not its buttons, which every line has.
+    const line = row.cloneNode(true);
+    line.querySelectorAll("button").forEach((button) => button.remove());
+    const text = [...line.cells].map((cell) => cell.textContent).join(" ");
+    row.hidden = (!!query && !text.toLocaleLowerCase("de").includes(query)) || (!!chosenDocument().unsent && !row.hasAttribute("data-unsent"));
     if (!row.hidden) shown++;
   }
   article.querySelector("#original-none").hidden = shown > 0;
-  // The keyboard does not stay in a row that the search has hidden.
-  if (document.activeElement?.closest(".originals tr[hidden]")) field.focus();
+  // The keyboard does not stay in a row that was hidden now.
+  if (document.activeElement?.closest(".originals tr[hidden]")) (chosenDocument().unsent ? article.querySelector('[data-act="unsentOnly"]') : field).focus();
 }
 function originalsPanel() {
   const list = issuedOriginals(rows()),
-    numbers = availableNumbers(s);
+    numbers = availableNumbers(s),
+    notes = sendingNotes(rows()),
+    waiting = new Set(offlineEnabled || s.closed ? [] : list.filter((item) => unsent(item, notes)));
+  if (!waiting.size) chosenDocument().unsent = false;
   return (
     '<section class="doc-archive"><div class="doc-archive-head"><h2>Issued originals</h2>' +
     (list.length
@@ -7498,12 +7834,17 @@ function originalsPanel() {
         '">'
       : "") +
     "</div>" +
+    (waiting.size
+      ? '<div class="presets" role="group" aria-label="Quick filters"><button type="button" class="preset" data-act="unsentOnly" aria-pressed="' + !!chosenDocument().unsent + '">Not sent yet (' + waiting.size + ")</button>" +
+        (waiting.size > 1 && writableWorkspace() ? '<button type="button" class="text-button" data-act="sendingSeveral" aria-haspopup="dialog">Record several at once …</button>' : "") + "</div>"
+      : "") +
     (list.length
-      ? '<div class="list originals"><table><thead><tr><th scope="col" class="num">No.</th><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Recipient</th><th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+      ? '<div class="list originals"><table><thead><tr><th scope="col" class="num">No.</th><th scope="col">Date</th><th scope="col">Document</th><th scope="col">Recipient</th><th scope="col" class="num">Amount</th>' +
+        (offlineEnabled ? "" : '<th scope="col">Sending</th>') + '<th aria-label="Actions"></th></tr></thead><tbody>' +
         list
           .map(
             (item) =>
-              '<tr><td class="num">' +
+              "<tr" + (waiting.has(item) ? " data-unsent" : "") + '><td class="num">' +
               item.number +
               "</td><td>" +
               dat(item.date) +
@@ -7520,7 +7861,7 @@ function originalsPanel() {
               (item.recipient ? own(item.recipient) : "—") +
               '</td><td class="num">' +
               (item.amount == null ? "" : eur(item.amount)) +
-              '</td><td><div class="entry-actions">' +
+              "</td>" + (offlineEnabled ? "" : "<td>" + sendingOf(item, notes) + "</td>") + '<td><div class="entry-actions">' +
               originalButtons(item) +
               "</div></td></tr>",
           )
@@ -8948,6 +9289,7 @@ async function onlineStart(user) {
         if (requested.space || (knownYear && requested.year !== selectedYear))
           await selectFiscalWorkspace(requested.year, requested.space);
         page = destination = requested.page;
+        restoreList(requested.list);
       } catch (error) {
         // The workspace is gone or not this account's: the default one stays.
         // A start that got no answer is tried again and ends up here.
@@ -9293,15 +9635,22 @@ let closingReturn = null;
 let closingReload = "";
 // Each page of a workspace has its own entry in the browser's history and its
 // own address, such as #Journal/<fiscal year>/<workspace>, so Back returns to
-// the previous page and a reload opens the same one.
+// the previous page and a reload opens the same one. A booking list brings its
+// filters, as in ...?kind=bill; its search stays in the history entry, which
+// serves the account that left it there.
 let restoringPlace = false;
-const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "" });
+const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "", list: isBookingList() ? listQuery(listInForce()) : "", user: onlineUser?.user || "" });
+const samePlace = (a, b) => a?.page === b.page && a.year === b.year && a.space === b.space;
+const listOf = (place) => (place.user === onlineUser?.user ? place.list : addressQuery(place.list)) || "";
+function restoreList(list) {
+  ({ search: filter, filters: journalFilters } = queriedList(isBookingList() ? list : ""));
+}
 // The address names a page in German, as the navigation does; the one page
 // with an English key gets its German name there.
 const fragmentNames = { "Wallet list": "Geldtaschenliste" };
 const fragmentPages = Object.fromEntries(Object.entries(fragmentNames).map(([key, name]) => [name, key]));
 const hashOf = (place) =>
-  "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/");
+  "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/") + addressQuery(place.list);
 // The page an entry of the navigation opens: online, Events in the sidebar
 // and the quick navigation opens the list of events.
 const pageTarget = (requested, sidebar) =>
@@ -9344,13 +9693,14 @@ const knownPage = (p) =>
   (!consolePages.some(([key]) => key === p) || canOpenConsole(p, onlineUser?.role));
 function rememberPlace() {
   if (offlineEnabled || !logged || restoringPlace) return;
-  const place = placeOf(),
-    current = history.state;
-  if (current?.page === place.page && current.year === place.year && current.space === place.space) return;
-  history.pushState(place, "", hashOf(place));
+  const place = placeOf(), current = history.state;
+  if (!samePlace(current, place)) return history.pushState(place, "", hashOf(place));
+  // Another filter is no other page: Back leaves the list.
+  if ((current.list || "") !== place.list || current.user !== place.user) history.replaceState(place, "", hashOf(place));
 }
 function requestedPlace() {
-  const parts = location.hash.slice(1).split("/").map((part) => {
+  const [path, ...query] = location.hash.slice(1).split("?");
+  const parts = path.split("/").map((part) => {
     try {
       return decodeURIComponent(part);
     } catch {
@@ -9360,32 +9710,38 @@ function requestedPlace() {
   const [named, year = "", space = ""] = parts;
   const requested = fragmentPages[named] || named;
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
-  return { page: requested, year, space };
+  const place = { page: requested, year, space };
+  // A reload finds the search with this page's entry in the history.
+  return { ...place, list: samePlace(history.state, place) ? listOf(history.state) : addressQuery(query.join("?")) };
 }
-// Two parts of an overview say what the fiscal year's events are: the
-// cashbook chart's event results, which need each event's figures, and the
-// Events step, which names the open events. Only the events list for the
-// overview carries both. The page shows what is known and asks for the
+// Three parts of an overview say what the fiscal year's events are: the
+// cashbook chart's event results, which need each event's figures, the money
+// still in open events, and the Events step, which names the open events. Only
+// the events list for the overview carries all of it. The page shows what is known and asks for the
 // current list each time it is drawn, as a booking in an event or an event
 // recorded or closed elsewhere changes it; it then fills in those parts
-// alone, so focus and scrolling stay where they are. Either part may be
+// alone, so focus and scrolling stay where they are. Any part may be
 // missing: an event's overview and a reporting period have no event results.
 // Only the latest answer is used.
 let eventFiguresAsked = 0;
 async function fillEventResults() {
-  const host = article.querySelector(".trend-results"), note = article.querySelector(eventsStepNote);
+  const host = article.querySelector(".trend-results"), note = article.querySelector(eventsStepNote), money = article.querySelector("#open-events");
   const year = selectedYear;
-  if ((!host && !note) || !year) return;
+  if ((!host && !note && !money) || !year) return;
   const asked = ++eventFiguresAsked;
   host?.setAttribute("aria-busy", "true");
   try {
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
     // An answer for a page no longer shown changes nothing: the events may
     // have changed meanwhile, as when one was deleted.
-    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || note).isConnected) return;
+    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || note || money).isConnected) return;
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
     if (note) note.textContent = openEventsNote(spaces);
+    if (money) {
+      money.innerHTML = openEventsMoney(spaces);
+      money.hidden = !money.innerHTML;
+    }
     if (!host) return;
     host.innerHTML = trendEvents(spaces);
     // Results without a monthly chart stand alone, hidden while there are none.
@@ -9831,7 +10187,7 @@ function show() {
     paintDocumentForm();
     refreshProof();
     // The list keeps its search. It is applied once the new rows read in the language shown.
-    if (chosenDocument().search) queueMicrotask(searchOriginals);
+    if (chosenDocument().search || chosenDocument().unsent) queueMicrotask(searchOriginals);
   }
   const periodSelect = article.querySelector("[name=reportPeriod]");
   if (periodSelect) periodSelect.value = chosenPeriod;
@@ -9899,9 +10255,16 @@ function show() {
   }
 }
 
+// A field's value, or the button of a choice that has it, also of one with a
+// single button, whose own value stays what it is.
+function setField(form, name, value) {
+  const field = form.elements.namedItem(name);
+  if (field?.type === "radio") field.checked = field.value === value;
+  else if (field) field.value = value;
+}
 function fillRecord(f, from = edit) {
   for (const [k, v] of Object.entries(from.Data)) {
-    if (f.elements.namedItem(k)) f.elements.namedItem(k).value = v ?? "";
+    setField(f, k, v ?? "");
     if (k === "Amount" && f.elements.amount)
       f.elements.amount.value =
         v == null
@@ -9926,7 +10289,7 @@ function fillRecord(f, from = edit) {
     if (k === "Fields")
       for (const [name, value] of Object.entries(v || {})) {
         if (f.elements["field_" + name])
-          f.elements["field_" + name].value = value;
+          f.elements["field_" + name].value = name === "iban" ? groupedIBAN(value) : value;
       }
     if (k === "Pieces")
       for (const [coin, n] of Object.entries(v || {}))
@@ -10878,9 +11241,11 @@ async function submit(f) {
   if (id === "filter") {
     if (vals.from && vals.until && vals.from > vals.until)
       throw Error("Check the date range.");
+    const cents = (typed) => (typed?.trim() ? String(typedCents(typed)) : ""), min = cents(vals.min), max = cents(vals.max);
+    if (min && max && Number(min) > Number(max)) throw Error("Check the amounts: the first is higher than the second.");
     filter = vals.filter;
     if (isBookingList()) {
-      journalFilters = vals;
+      journalFilters = knownFilters({ ...vals, min, max });
       lastBookingRow = "";
     }
   }
@@ -10911,7 +11276,9 @@ async function submit(f) {
     }
     const d = { ...vals };
     delete d.fullPhoto;
+    // A new contact's account comes first: the payment only repeats it.
     const contacts = newContact(f, d);
+    if (d.field_iban) d.field_iban = checkedIBAN("field_iban", d.field_iban);
     if (kind === "donation" && "donorMode" in vals) donorMode(d);
     if (quickLabelKinds.has(kind) && !offlineEnabled && !String(d.Label ?? "").trim()) d.Label = defaultLabel(kind, d);
     if (kind === "contact" && "contactType" in d) contactName(d);
@@ -11488,6 +11855,7 @@ function updateBookingPieces(form) {
     updateCount(form);
     form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
   } else if (computed) saleProceeds(form);
+  showTransfer(form);
 }
 // An advance sale's proceeds: the tickets times their price, empty until both are given.
 function saleProceeds(form) {
@@ -11689,8 +12057,12 @@ document.addEventListener("change", (e) => {
     if (current.elements.field_countMode) updateCountOptions(current);
     const restored = new Set();
     for (const input of current.elements) {
+      // A receivable chosen for its payment is chosen for its document as well.
+      if (input.closest(".pick-row")) input.checked = input.value === values.get(input.name);
       if (!input.name || !values.has(input.name) || input.name === "type" ||
           ["hidden", "file", "password", "radio"].includes(input.type)) continue;
+      // An entry chosen from a list is no reference to read: its ID stays out of a text field.
+      if (input.name === "Reference" && input.type === "text" && previous.elements.namedItem("Reference").type !== "text") continue;
       if (input.type === "checkbox") {
         input.checked = values.getAll(input.name).includes(input.value);
         continue;
@@ -11734,7 +12106,10 @@ document.addEventListener("change", (e) => {
         const field = current.elements.namedItem(name);
         return [name, value !== null && (!field || field.value === value) ? value : null];
       })));
+    if (previous.dataset.methodChosen) current.dataset.methodChosen = "true";
     bindLineEditor(current);
+    showPicked(current);
+    showTransfer(current);
     // The carry-forward choice belongs to the form it was made for.
     entryDialog.querySelectorAll(".opening-method, .opening-carry").forEach((n) => n.remove());
     if (kind === "opening") prepareOpening(current);
@@ -11788,7 +12163,9 @@ document.addEventListener("click", (e) => {
     if (hit) openSearchHit(hit);
     return;
   }
-  if (b.dataset.clearFilter || b.dataset.preset) return changeFilters(b);
+  if (b.dataset.clearFilter || b.dataset.preset || b.dataset.kept) return changeFilters(b);
+  if (b.dataset.act === "keepFilter") return openKeepFilter(b);
+  if (b.dataset.act === "keptFilters") return openKeptFilters(b);
   if (b.dataset.act === "journalSort") {
     journalSort = journalSort === "desc" ? "asc" : "desc";
     redrawJournal(article);
@@ -12392,40 +12769,13 @@ document.addEventListener("click", (e) => {
         const mime = evidenceMime(v.File);
         download(from64(v.File, mime), evidenceName(v.Filename, mime));
       } else {
-        const query = new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision });
-        const response = await reach("/api/attachment?" + query, {cache: "no-store", headers: ofThisPage()});
-        if (!response.ok) throw Error((await refusal(response)).slice(0, 240));
-        const file = await response.blob();
+        const file = await storedFile("/api/attachment?" + new URLSearchParams({ event: s.event.ID, file: row.ID, revision: row.Revision }));
         download(file, evidenceName(v.Filename, file.type));
       }
       return;
     }
-    if (b.dataset.file) {
-      const ext = b.dataset.format,
-        item = issuedOriginals(rows()).find((entry) => entry.row.ID === b.dataset.file);
-      // A donation original is only delivered with the reporting data unlocked.
-      let reread =
-        item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
-      // After a request the server did not confirm, such as a print entry whose
-      // answer was lost, the records are read again before the next one.
-      if (!reread && !offlineEnabled && unconfirmedWrites.has(s.event.ID)) {
-        await sync();
-        reread = true;
-      }
-      try {
-        await reprint(rows().find((r) => r.ID === b.dataset.file), ext, b.dataset.mail !== undefined && issuedOriginal(b.dataset.file));
-      } finally {
-        if (reread) {
-          // The list and the preview now show what the records read from the server say.
-          const place = b.closest("#doc-actions") ? "#doc-actions" : ".originals";
-          show();
-          article
-            .querySelector(place + ' [data-file="' + CSS.escape(b.dataset.file) + '"][data-format="' + ext + '"]')
-            ?.focus();
-        }
-      }
-      return;
-    }
+    if (b.dataset.file) return handOut(b);
+    if (b.dataset.sending) return openSending(b, issuedOriginals(rows()).filter((item) => item.row.ID === b.dataset.sending));
     if (b.dataset.template) {
       templateChoice = b.dataset.template;
       show();
@@ -12636,6 +12986,13 @@ document.addEventListener("click", (e) => {
         }
         return;
       }
+      case "unsentOnly":
+        chosenDocument().unsent = !chosenDocument().unsent;
+        b.setAttribute("aria-pressed", String(chosenDocument().unsent));
+        searchOriginals();
+        return;
+      case "sendingSeveral":
+        return openUnsent(b);
       case "docCorrect": {
         const item = issuedOriginals(rows()).find(
           (entry) => entry.row.ID === b.dataset.original,
@@ -12995,6 +13352,7 @@ window.addEventListener("popstate", (event) => {
         page: requested.page,
         year: requested.year || selectedYear || "",
         space: requested.space || (requested.year && requested.year !== selectedYear ? "" : s?.event.ID || ""),
+        list: requested.list,
       };
   }
   if (!target?.page) {
@@ -13010,8 +13368,7 @@ window.addEventListener("popstate", (event) => {
       await selectFiscalWorkspace(target.year, target.space);
     page = target.page;
     edit = null;
-    filter = "";
-    journalFilters = {};
+    restoreList(listOf(target));
     show();
     restored = true;
   }).finally(() => {
@@ -13216,7 +13573,7 @@ function openSearchHit(h) {
     journalFilters = {};
     // The list opens narrowed to the hit, so its row is at hand.
     filter = h.Kind === "original" ? "" : h.Label;
-    if (h.Kind === "original" && s) chosenDocument().search = String(h.Number);
+    if (h.Kind === "original" && s) Object.assign(chosenDocument(), { search: String(h.Number), unsent: false });
     // A hit beyond the entries the journal lists at first is drawn as well.
     journalReveal = h.Kind === "booking" ? h.ID : "";
     show();

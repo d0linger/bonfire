@@ -75,6 +75,8 @@ func TestEntryValidationPreservesFinancialContracts(t *testing.T) {
 		{"supply to different wallet", supply, func(o *op) { o.Data.Wallet = "south" }},
 		{"original without reference", original, func(o *op) { o.Data.Reference = "" }},
 		{"changed receipt reference", dispatch, func(o *op) { o.Data.Reference = "other" }},
+		{"sent and handed over at once", dispatch, func(o *op) { o.Data.Fields = map[string]string{"way": "post"} }},
+		{"unknown way of sending", dispatch, func(o *op) { o.Data.Fields = map[string]string{"way": "pigeon"} }},
 		{"changed source digest", src, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("different file")) }},
 		{"unknown source role", src, func(o *op) { o.Data.Status = "Statement" }},
 		{"changed bank statement digest", statement, func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString([]byte("other statement")) }},

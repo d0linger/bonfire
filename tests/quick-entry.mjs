@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
+import { news as whatsNew, newsEdition } from "../web/news.js";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { holdCheck } from "./navigation.mjs";
@@ -614,11 +615,11 @@ async function oneTap() {
   const seen = [];
   const at = await open(true, "/", (page) => page.route("**/api/news", (r) => {
     if (r.request().method() === "POST") seen.push(r.request().postDataJSON());
-    return r.fulfill({ json: { seen: r.request().method() === "POST" ? 1 : 0 } });
+    return r.fulfill({ json: { seen: r.request().method() === "POST" ? newsEdition : 0 } });
   })), { page, form, dialog } = at;
   const news = page.getByRole("region", { name: "New in BONFIRE" });
   await news.waitFor();
-  assert.equal(await news.locator("li").count(), 5);
+  assert.deepEqual(await news.locator("li strong").allInnerTexts(), whatsNew.map((item) => item.title));
   assert.ok(await at.plain());
   await at.accessible("#news", "what is new");
   await news.getByRole("button", { name: "Open the form: Receipt together with the booking" }).click();
@@ -629,7 +630,7 @@ async function oneTap() {
   await page.evaluate(() => document.querySelector('nav [data-page="Übersicht"], #tabbar [data-page="Übersicht"]').click());
   await news.getByRole("button", { name: "Got it" }).click();
   await news.waitFor({ state: "hidden" });
-  assert.deepEqual(seen, [{ Seen: 1 }]);
+  assert.deepEqual(seen, [{ Seen: newsEdition }]);
   const record = page.locator("#tabbar").getByRole("button", { name: "Record", exact: true });
   await record.click();
   const camera = page.waitForEvent("filechooser");

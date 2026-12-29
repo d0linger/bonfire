@@ -97,6 +97,12 @@ func TestEventBookingAssignments(t *testing.T) {
 	if got := totals(spring); got != "50000 12000" {
 		t.Fatalf("spring fair totals with its assigned bookings: %s", got)
 	}
+	// They are in the cashbook already, so the event holds nothing beside it.
+	for _, e := range call(a.events, "/api/events?overview=1&year="+y.ID, nil).([]listedEvent) {
+		if e.ID == spring && (e.WaitingCents == nil || *e.WaitingCents != 0) {
+			t.Fatalf("spring fair holds %v beside its assigned bookings", e.WaitingCents)
+		}
+	}
 	if got := totals(summer); got != "0 0" {
 		t.Fatalf("summer fair totals: %s", got)
 	}

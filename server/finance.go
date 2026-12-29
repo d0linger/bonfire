@@ -93,6 +93,46 @@ func paidFromTakings(rows []row, wallet string, counted int64) int64 {
 	return max(0, min(paid, counted))
 }
 
+// waitingCents is what an open event holds that the general cashbook does not:
+// its own receipts less its payments, and the takings of a closing count that
+// are not posted yet. Takings handed over are in the cashbook, and so are the
+// bookings assigned to the event from there, which are no rows of its own.
+func waitingCents(rows []row) int64 {
+	var total int64
+	posted := map[string]int64{}
+	pooled := false
+	for _, r := range rows {
+		pooled = pooled || r.Kind == "count" && r.Data.Fields["countScope"] == "all" && r.Data.Phase != "Zwischenstand"
+		if r.Data.Amount == nil {
+			continue
+		}
+		switch r.Kind {
+		case "income", "donation", "payment", "presale", "card":
+			total += *r.Data.Amount
+			posted[r.ID] = *r.Data.Amount
+		case "refund", "expense", "reimbursement", "fee":
+			total -= *r.Data.Amount
+		}
+	}
+	// A posted settlement stands for its count's takings and is no movement of its own.
+	if pooled {
+		if takings, known := pooledRevenue(rows); known {
+			total += takings - linkedReceipts(rows, "") - posted[pooledSettlement]
+		}
+		return total
+	}
+	movements := slices.DeleteFunc(slices.Clone(rows), func(r row) bool { return strings.HasPrefix(r.ID, "settlement:") })
+	for _, r := range rows {
+		if r.Kind != "wallet" {
+			continue
+		}
+		if takings, known := walletRevenue(movements, r.ID); known {
+			total += takings - linkedReceipts(rows, r.ID) - posted["settlement:"+r.ID]
+		}
+	}
+	return total
+}
+
 func withinCount(movement, closing data) bool {
 	if closing.Date == "" || movement.Date != closing.Date {
 		return closing.Date == "" || movement.Date < closing.Date
@@ -389,7 +429,7 @@ func preconditions(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error)
 	if o.Kind == "dispatch" {
 		var ok bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries j JOIN entries parent ON parent.event=j.event AND parent.id=j.data->>'Reference'
-			WHERE j.event=$1 AND j.id=$2 AND j.kind='original' AND parent.kind IN ('sponsorship','payment'))`, d.Event, v.Reference).Scan(&ok)
+			WHERE j.event=$1 AND j.id=$2 AND j.kind='original' AND parent.kind IN ('sponsorship','payment','donation'))`, d.Event, v.Reference).Scan(&ok)
 		return ok, err
 	}
 	if strings.HasPrefix(o.Target, "import:") || strings.HasPrefix(v.Reference, "source:") {

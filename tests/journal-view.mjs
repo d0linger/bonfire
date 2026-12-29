@@ -83,8 +83,17 @@ try {
   const sums = async () => (await page.locator(".sums dd").allInnerTexts()).map(compact);
   const bodyRows = page.locator(".journal tbody tr");
   const count = () => page.locator(".journal-basis strong").innerText();
-  assert.equal(await count(), "3 entries");
+  assert.equal(await count(), "4 entries");
   assert.deepEqual(await sums(), ["€50,00", "€12,50", "€37,50"]);
+  // The opening balance is number 1, which the bookings count on from; it is
+  // listed outside the totals and leads to its own details.
+  const opening = page.getByRole("row").filter({ hasText: "Opening balance " + tag });
+  assert.equal(compact(await opening.locator("td.outside-totals").first().innerText()), "€100,00*");
+  await opening.locator("[data-booking-detail]").click();
+  const numbered = page.getByRole("dialog", { name: "Booking details" });
+  assert.equal(await numbered.locator('dt:text-is("Journal number") + dd').innerText(), "1");
+  await numbered.getByRole("button", { name: "Back to entries", exact: true }).click();
+  await numbered.waitFor({ state: "hidden" });
   const resultLabel = () => page.locator(".sums dt").nth(2).innerText();
   assert.equal(await resultLabel(), "Net receipts");
   // A receivable is listed, but it is not cash and stays outside the totals.
@@ -93,7 +102,7 @@ try {
   assert.equal(compact(await pledge.locator("td.outside-totals").first().innerText()), "€70,00*");
   assert.equal(await page.getByRole("row").filter({ hasText: receipt.Data.Label }).locator("td.outside-totals").count(), 0);
   assert.deepEqual((await page.locator(".journal tfoot td.num").allInnerTexts()).map(compact), ["€50,00", "€12,50"]);
-  await page.getByText("Muted amounts, such as receivables and transfers, are listed without entering the totals.").waitFor();
+  await page.getByText("Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.").waitFor();
 
   // Newest first by default. The date header reverses the order.
   const sort = page.locator('[data-act="journalSort"]');
@@ -144,7 +153,7 @@ try {
   // A filtered part of the year shows a difference, not the year's shortfall.
   assert.equal(await resultLabel(), "Difference");
   await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
-  assert.equal(await count(), "3 entries");
+  assert.equal(await count(), "4 entries");
   assert.equal(await page.locator(".chips").count(), 0);
 
   // The kind of a booking reads as a mark: money that came in and counts,
@@ -173,7 +182,7 @@ try {
   await audit("cashbook with a preset");
   // A second click removes what the preset set.
   await preset("Sponsorships").click();
-  assert.equal(await count(), "3 entries");
+  assert.equal(await count(), "4 entries");
   assert.equal(await page.locator(".chips").count(), 0);
   // A filter set in the filter box shows its quick filter as pressed, so that
   // one click takes it back. With no such booking it is gone again, and the
@@ -184,7 +193,7 @@ try {
   await page.getByText("No entries.", { exact: true }).waitFor();
   assert.equal(await preset("Incoming invoices").getAttribute("aria-pressed"), "true");
   await preset("Incoming invoices").click();
-  assert.equal(await count(), "3 entries");
+  assert.equal(await count(), "4 entries");
   assert.equal(await preset("Incoming invoices").count(), 0);
   assert.ok(await page.locator("#filter [name=filter]").evaluate((el) => el === document.activeElement));
 
@@ -203,6 +212,8 @@ try {
   await page.getByRole("button", { name: "Record transaction", exact: true }).click();
   await page.getByRole("dialog", { name: "Record transaction" }).waitFor();
   assert.equal(await editor.evaluate((el) => el.classList.contains("detail-drawer")), false);
+  // A new booking is no opening balance: a second one would leave the balance unknown.
+  assert.equal(await editor.locator('[data-kind="opening"], option[value="opening"]').count(), 0);
   await page.keyboard.press("Escape");
 
   // At phone width nothing scrolls sideways, amounts stay visible and the save action stays in view.
@@ -223,6 +234,17 @@ try {
   await page.keyboard.press("Escape");
 
   assert.equal((await call(route, {})).entries.length, stored, "Viewing and filtering must not write records.");
+
+  // The opening balance is corrected from the list, with a reason, as any booking.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await opening.locator("[data-edit]").click();
+  const correction = page.getByRole("dialog");
+  assert.equal(await correction.locator("#record [name=amount]").inputValue(), "100,00");
+  await correction.locator("#record [name=Note]").fill("Checked against the closing");
+  await correction.getByRole("button", { name: "Save correction", exact: true }).click();
+  await correction.waitFor({ state: "detached" }).catch(() => {});
+  assert.equal(await count(), "4 entries");
+  assert.deepEqual((await call(route, {})).entries.filter((e) => e.Kind === "opening").map((e) => [e.Revision, e.Data.Amount]), [[2, 10000]]);
 
   // Closing: an unknown actual balance is not a zero difference, and a balanced total does not hide open checks.
   await page.setViewportSize({ width: 1440, height: 900 });

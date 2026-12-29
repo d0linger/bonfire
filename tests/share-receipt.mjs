@@ -137,7 +137,7 @@ try {
   // same reference, with that file only.
   await share(["kept-receipt.pdf"]);
   await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "kept-receipt.pdf");
-  await form.locator("[name=Reference]").selectOption(booked);
+  await form.locator('[name=Reference][value="' + booked + '"]').check();
   await form.locator("[name=Label]").fill("Shared receipt");
   await page.evaluate(() => {
     const store = Storage.prototype.setItem;
@@ -200,7 +200,7 @@ try {
   await page.locator("#entry-dialog .entry-status").getByText("Only the shared photo is still here: add the other pages again.", { exact: false }).waitFor();
   assert.deepEqual(await names(), ["front.jpg"]);
   // Nor is that page saved alone without a question.
-  await form.locator("[name=Reference]").selectOption(booked);
+  await form.locator('[name=Reference][value="' + booked + '"]').check();
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await page.locator("#entry-dialog .entry-error").getByText("The other pages of this document are missing.", { exact: false }).waitFor();
   await form.locator("[data-add-pages]").setInputFiles(picture);

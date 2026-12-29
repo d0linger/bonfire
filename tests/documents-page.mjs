@@ -212,7 +212,7 @@ try {
   assert.ok(issued.name.endsWith("-" + number + ".pdf"));
   await settled();
   await actions.getByText("Original no. " + number + " was issued on").waitFor();
-  assert.deepEqual(await buttons(), ["PDF", "Word", "Prepare email", "Correct"]);
+  assert.deepEqual(await buttons(), ["PDF", "Word", "Prepare email", "Correct", "Record sending"]);
   // The keyboard continues at the archived original, and the preview shows that document.
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), "PDF");
   await previewed("Sponsorship invoice · No. " + number + " · Archived original");
@@ -240,7 +240,13 @@ try {
       else click.call(this);
     };
   });
+  // Whether it went out is asked then (tests/sending-notes.mjs).
+  const notSent = async () => {
+    await page.getByRole("dialog", { name: "Was the email sent?" }).getByRole("button", { name: "Not yet" }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+  };
   const mailed = await saved(originals.first().getByRole("button", { name: "Prepare email" }));
+  await notSent();
   assert.equal(mailed.bytes.toString("base64"), archived.Data.PDF);
   const [mail] = await page.evaluate(() => window.mailOpened);
   assert.ok(mail?.startsWith("mailto:?subject="), mail);
@@ -713,8 +719,8 @@ try {
   await refused(number + 3, stand.Target, "invoice_transfer_a4", number + 6);
   // The same holds for a donation receipt whose details are locked again after a reload.
   await open(page);
-  // A search that only finds originals that can be corrected hides the row once it is replaced.
-  await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7, "correct");
+  // A search for originals not sent yet hides the row once it is replaced.
+  await refused(number + 5, gift.Target, "donation_lfk_a6", number + 7, "not sent yet");
   // Opening a locked donation original unlocks reporting data; the page then shows what it reads.
   await open(page);
   await pick("receipt");
@@ -776,7 +782,7 @@ try {
 
   // A search that no longer finds the corrected original hides its row. The keyboard
   // then continues in the search field, not at a button that is not shown.
-  await search.fill("correct");
+  await search.fill("not sent yet");
   await listed(number + 9).getByRole("button", { name: "Correct" }).click();
   await dialog.getByLabel("Reason").fill("Betrag berichtigt");
   await saved(dialog.locator("button:not([type=button])"));
@@ -871,6 +877,8 @@ try {
     await choose("sponsorship", claim.Target);
     const invoice = originals.filter({ has: page.locator("td.num", { hasText: new RegExp("^" + number + "$") }) });
     await saved(invoice.getByRole("button", { name: "Prepare email" }));
+    // One that a correction replaced is not asked about.
+    assert.equal(await page.getByRole("dialog").count(), 0);
     return (await page.evaluate(() => window.mailOpened))[0] || "";
   };
   const renameSponsor = async (data) => {

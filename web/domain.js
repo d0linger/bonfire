@@ -262,8 +262,10 @@ export function summary(rows) {
     outstanding: sum(rows, ["outlay"]) - sum(rows, ["reimbursement"]),
   };
 }
-// The kinds the income and expense tiles count.
-const tileKinds = ["income", "donation", "payment", "presale", "card", "refund", "expense", "reimbursement", "fee"];
+// The kinds the income and the expense tile count, as summary() does.
+/** @type {Record<string, string[]>} */
+export const flowKinds = { income: ["income", "donation", "payment", "presale", "card", "refund"], expense: ["expense", "reimbursement", "fee"] };
+const tileKinds = Object.values(flowKinds).flat();
 // A day's month as a number, so that months are counted, not spelled out.
 const monthOf = (/** @type {string} */ day) => {
   const found = /^(\d{4})-(0[1-9]|1[0-2])/.exec(day);
@@ -424,6 +426,17 @@ export function openAdvances(rows, correcting = null) {
     .map((advance) => ({ advance, open: (advance.Data.Amount ?? 0) - (repaid.get(advance.ID) || 0) }))
     .filter((a) => a.open > 0 || Object.hasOwn(named, a.advance.ID));
 }
+// A contact merged into another is that one, wherever the former is still
+// named: a merge leaves the bookings of a closed period as they are.
+/** @param {Map<string, Record<string, any>>} contacts the contacts' data by ID @param {string} id */
+export function mergedContact(contacts, id) {
+  const seen = new Set();
+  for (let next = id; next && !seen.has(next); next = contacts.get(next)?.Retired && contacts.get(next)?.Fields?.mergedInto) {
+    seen.add(next);
+    id = next;
+  }
+  return id;
+}
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
 // The email address an issued original may be sent to: the contact's, only
@@ -482,12 +495,17 @@ export function documentsOnBookings(entries, listed) {
     if (Kind === "attachment" && (Data.File || Data.FileAvailable) && Data.Reference && bookings.has(Data.Reference)) held.set(ID, Data.Reference);
   return held;
 }
-/** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document */
-export function journalMatches(row, filters, documented = new Set()) {
+/** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document @param {(row: Row) => string} [partner] whom a booking is with, asked when a partner is filtered */
+export function journalMatches(row, filters, documented = new Set(), partner = () => "") {
   const data = row.Data;
   return (
-    // Only money bookings carry a supporting document; the documents themselves never match.
-    (!filters.document || (monetary.has(row.Kind) && (filters.document === "missing") !== documented.has(row.ID))) &&
+    (!filters.flow || flowKinds[filters.flow]?.includes(row.Kind)) &&
+    (!filters.min || (data.Amount != null && data.Amount >= Number(filters.min))) &&
+    (!filters.max || (data.Amount != null && data.Amount <= Number(filters.max))) &&
+    (!filters.partner || partner(row) === filters.partner) &&
+    // Only money bookings carry a supporting document; the documents themselves
+    // and the opening balance, which needs none, never match.
+    (!filters.document || (monetary.has(row.Kind) && row.Kind !== "opening" && (filters.document === "missing") !== documented.has(row.ID))) &&
     (!filters.from || data.Date >= filters.from) &&
     (!filters.until || data.Date <= filters.until) &&
     (!filters.kind || row.Kind === filters.kind) &&

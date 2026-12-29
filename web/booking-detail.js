@@ -1,5 +1,6 @@
 import { eur, financialLabel, summary, types } from "./domain.js";
 import { attachmentAvailable } from "./evidence.js";
+import { groupedIBAN } from "./iban.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
 
 export const isImportedBooking = (r) => r?.ID.startsWith("import:") && ["income", "expense"].includes(r.Kind);
@@ -32,7 +33,8 @@ export function sourceDetails(row, entries) {
 
 // assigned: the event a booking of the general cashbook is assigned to.
 // canAttach: whether a receipt can be attached to the booking here.
-export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number) {
+// partner: whom it is with, with the number of entries and the page of the list.
+export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number, partner) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -42,13 +44,13 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
   const docs = related.filter(item => item.Kind === "attachment").map(item => {
     const file = item.Data;
     const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID, revision: item.Revision});
+    const opens = 'data-receipt="' + esc(item.ID) + '" href="' + esc(url);
     // Its own words, where they say more than the booking and the file name.
     const words = file.Label && file.Label !== v.Label && file.Label !== file.Filename ? " · " + own(file.Label) : "";
     // The document has no line of its own in the list to correct it from.
     const correct = canAttach ? '<button type="button" class="secondary" data-edit="' + esc(item.ID) + '" aria-haspopup="dialog">Edit</button>' : "";
     return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" + words +
-      (attachmentAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" href="' + esc(url) +
-        '">Open receipt</a><a download href="' + esc(url + "&download=1") + '">Download</a>' + correct + "</div>"
+      (attachmentAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" ' + opens + '">Open receipt</a><a download ' + opens + '&amp;download=1">Download</a>' + correct + '</div><div class="hint" role="status"></div>'
         : " · File pending" + (correct && '<div class="actions">' + correct + "</div>")) + "</li>";
   });
   for (const item of related.filter(item => item.Kind === "original" && item.Data.PDF)) {
@@ -74,7 +76,12 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
     given("Category", v.Category) +
     given("Account / source", lookup.get(v.Account)?.Data.Label || v.Account) +
     (v.To ? said("Destination", lookup.get(v.To)?.Data.Label || v.To) : "") +
-    (contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : v.Contact ? pair("Contact", "Linked contact") : "") +
+    (partner?.name
+      ? fact(v.Contact ? "Contact" : "Business partner", own(partner.name) + (partner.count > 1
+          ? ' <button type="button" class="text-button" data-page="' + esc(partner.page) + '" data-filters="' + esc(JSON.stringify({ partner: partner.key })) + '">Show all ' + partner.count + " entries</button>"
+          : ""))
+      : contact?.Kind === "contact" ? said("Contact", contact.Data.Label) : v.Contact ? pair("Contact", "Linked contact") : "") +
+    given("IBAN", groupedIBAN(v.Fields?.iban)) +
     (assigned ? fact("Event", assigned.Name ? own(assigned.Name) : "Assigned to an event") : "") +
     (v.Wallet ? said("Wallet", lookup.get(v.Wallet)?.Data.Label) : "") +
     (v.Bar ? said("Bar", lookup.get(v.Bar)?.Data.Label) : "") +

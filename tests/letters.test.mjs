@@ -6,7 +6,8 @@ import { PDFArray, PDFDocument, decodePDFRawStream } from "pdf-lib";
 import { euro, germanDate, headingFits, letterFace, letterTables, renderLetter } from "../web/letter.js";
 import { parsedLines } from "../web/line-editor.js";
 import sharp from "sharp";
-import { epcModules, epcPayload, validIBAN } from "../web/epc.js";
+import { epcModules, epcPayload } from "../web/epc.js";
+import { codeIBAN } from "../web/iban.js";
 
 const font = (path) => readFileSync("node_modules/@expo-google-fonts/carlito/" + path).toString("base64");
 const fonts = { regular: font("400Regular/Carlito_400Regular.ttf"), bold: font("700Bold/Carlito_700Bold.ttf") };
@@ -206,9 +207,9 @@ const checkedIBAN = "AT93 1234 5000 0012 3456";
 const withAccount = { ...organization, Data: { ...organization.Data, Fields: { ...organization.Data.Fields, IBAN: checkedIBAN } } };
 
 test("an open transfer invoice carries the EPC payment code of what is still due", () => {
-  assert.ok(validIBAN(checkedIBAN));
-  assert.ok(!validIBAN("AT94 1234 5000 0012 3456"));
-  assert.ok(!validIBAN(organization.Data.Fields.IBAN));
+  assert.ok(codeIBAN(checkedIBAN));
+  assert.ok(!codeIBAN("AT94 1234 5000 0012 3456"));
+  assert.ok(!codeIBAN(organization.Data.Fields.IBAN));
   const payment = row("paid", "payment", { Reference: "claim", Amount: 2550, Method: "Überweisung" });
   const spec = letter(0, [withAccount, contact, claim, payment], "claim");
   const code = spec.closing.filter((block) => block.epc);
@@ -248,14 +249,14 @@ test("an open transfer invoice carries the EPC payment code of what is still due
   assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: " AB  CD " }).split("\n")[10], "AB  CD");
   assert.equal(epcPayload({ name: "X", iban: checkedIBAN, cents: 100, reference: "AB\nCD" }), "");
   // Outside the EEA the code would need the BIC: a valid Swiss IBAN gets none.
-  assert.ok(!validIBAN("CH93 0076 2011 6238 5295 7"));
+  assert.ok(!codeIBAN("CH93 0076 2011 6238 5295 7"));
   assert.equal(epcPayload({ name: "X", iban: "CH9300762011623852957", cents: 100 }), "");
   // A text over 331 bytes in UTF-8 gets no code, though each field keeps its limit.
   assert.equal(epcPayload({ name: "Ä".repeat(70), iban: checkedIBAN, cents: 100, reference: "Ö".repeat(140) }), "");
   // An IBAN needs its country's length, and a country the schemes know.
-  assert.ok(!validIBAN("DE36" + "0".repeat(11)), "A German IBAN of 15 characters passed.");
-  assert.ok(!validIBAN("XX" + "00" + "1".repeat(16)), "An unknown country passed.");
-  assert.ok(validIBAN("DE89 3704 0044 0532 0130 00"), "The standard German example failed.");
+  assert.ok(!codeIBAN("DE36" + "0".repeat(11)), "A German IBAN of 15 characters passed.");
+  assert.ok(!codeIBAN("XX" + "00" + "1".repeat(16)), "An unknown country passed.");
+  assert.ok(codeIBAN("DE89 3704 0044 0532 0130 00"), "The standard German example failed.");
 });
 
 // Reads the code back from a PNG: one sample in the middle of every module.

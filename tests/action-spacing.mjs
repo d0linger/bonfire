@@ -361,7 +361,7 @@ try {
           if (type === "payment") {
             await dialog
               .locator("[name=Reference]")
-              .selectOption({ label: "Bannerrechnung" });
+              .selectOption({ index: await dialog.locator("[name=Reference] option").evaluateAll((opts) => opts.findIndex((opt) => opt.textContent.startsWith("Bannerrechnung · "))) });
             const method = dialog.getByLabel("Payment method", { exact: true });
             await method.selectOption({ label: "Bank transfer" });
             assert.equal(await method.inputValue(), "Überweisung");

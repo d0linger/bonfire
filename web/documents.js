@@ -162,6 +162,10 @@ const addressBlock = (lines) => {
 export function issuedOriginals(rows) {
   const byID = new Map(rows.map((r) => [r.ID, r]));
   const originals = rows.filter((r) => r.Kind === "original" && Number.isSafeInteger(r.Data.Number));
+  // A reminder sent again stands in place of the rounds before it.
+  const roundOf = (row) => Number(row.Data.Fields?.round) || 1, latest = new Map();
+  for (const row of originals)
+    if (seriesOf(row) === "reminder") latest.set(row.Data.Reference, Math.max(roundOf(row), latest.get(row.Data.Reference) || 1));
   // The correction that replaced an original, by booking, series and the number it names.
   const series = (row, number) => row.Data.Reference + "\n" + seriesOf(row) + "\n" + number;
   const successors = new Map();
@@ -210,7 +214,8 @@ export function issuedOriginals(rows) {
         reason: previous ? row.Data.Fields?.reason || "" : "",
         replacedBy: successor?.Data.Number ?? null,
         series: seriesOf(row),
-        round: Number(row.Data.Fields?.round) || 1,
+        round: roundOf(row),
+        overtaken: seriesOf(row) === "reminder" && roundOf(row) < latest.get(row.Data.Reference),
         confirmation: seriesOf(row) === "confirmation",
       };
     })

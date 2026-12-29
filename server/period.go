@@ -163,7 +163,9 @@ const approvedPeriods = `period_closures p WHERE p.reopened_at IS NULL
 const inApprovedPeriod = "This entry belongs to a closed period."
 
 func protectedPeriod(ctx context.Context, tx pgx.Tx, d device, o op) (bool, error) {
-	if !date(o.Data.Date) {
+	// How a document was sent is often noted later, and no part of what a
+	// closing holds (closureEvidence).
+	if o.Kind == "dispatch" || !date(o.Data.Date) {
 		return false, nil
 	}
 	var frozen bool

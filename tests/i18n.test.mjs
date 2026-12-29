@@ -274,6 +274,11 @@ test("the text read back from the page drops name frames unless they are asked f
   assert.equal(sourceText(text), "Move to Cash");
   assert.equal(sourceText(element), "Move to Cash now");
   assert.equal(sourceText(element, true), "Move to " + verbatim("Cash") + " now");
+  // A name marked in the page, as own() marks it, is protected the same way.
+  const marked = { nodeType: 1, getAttribute: (name) => (name === "translate" ? "no" : null), childNodes: [{ nodeType: 3, data: "Income" }] };
+  const line = { nodeType: 1, getAttribute: () => null, childNodes: [{ nodeType: 3, data: "Handover " }, marked] };
+  assert.equal(sourceText(line), "Handover Income");
+  assert.equal(sourceText(line, true), "Handover " + verbatim("Income"));
 });
 
 test("the German page is read back to the English it was built from", async () => {

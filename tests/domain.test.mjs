@@ -24,7 +24,14 @@ import {
   eur,
   paidFromTakings,
 } from "../web/domain.js";
-import { overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
+import { pickOrder } from "../web/booking-picker.js";
+import { news, newsCard, newsEdition } from "../web/news.js";
+import { openEventsMoney, overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
+test("an account is told what is new since the edition it confirmed, the newest first", () => {
+  const editions = news.map((item) => item.edition), told = (seen) => (newsCard(seen, "Journal").match(/<li>/g) || []).length;
+  assert.deepEqual(editions, [...editions].sort((a, b) => b - a));
+  assert.deepEqual([told(0), told(1), told(newsEdition), newsCard(newsEdition, "Journal")], [news.length, editions.filter((edition) => edition > 1).length, 0, ""]);
+});
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
   const movement=(order,amount,kind="return")=>({Kind:kind,Data:{Date:closing.Date,PostingOrder:order,Amount:amount,Wallet:"blue",Account:"blue",To:"main"}});
@@ -198,6 +205,9 @@ test("Journalfilter kombinieren Zeitraum, Kategorie, Konto, Bar und Zahlungsart"
     method: "Bar",
   };
   assert.equal(journalMatches(row, filters), true);
+  // The opening balance needs no document, so neither choice lists it.
+  for (const document of ["missing", "present"])
+    assert.equal(journalMatches({ ...row, Kind: "opening" }, { document }, new Set(document === "present" ? [row.ID] : [])), false);
   for (const key of Object.keys(filters))
     assert.equal(
       journalMatches(row, {
@@ -417,6 +427,21 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
     overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger] }),
     /<section class="trend trend-alone" aria-labelledby="trend-events" hidden><div class="trend-results"><\/div><\/section>/,
   );
+  // The money of open events is named once the server has said what they hold:
+  // not for the cashbook, a closed event or a reporting period.
+  const place = (events, period = "") => overview(ledger, rows, 0, 0, true, false, "Admin", period, true, false, { events })
+    .match(/<section id="open-events"[^>]*>.*?<\/section>/)?.[0];
+  assert.match(place([ledger, fair]), / hidden><\/section>$/);
+  const holding = { ...fair, WaitingCents: 15000 }, closed = { ...fair, ID: "g", Closed: true, WaitingCents: 700 };
+  assert.match(place([ledger, holding, closed]), /data-space="f".*Fair.*<strong>€\s150,00<\/strong><\/section>$/);
+  assert.doesNotMatch(place([ledger, holding, closed]), /hidden|data-space="g"/);
+  assert.match(place([ledger, { ...fair, WaitingCents: 0 }]), / hidden><\/section>$/);
+  // Several events are named, each with its part.
+  const several = (n) => openEventsMoney(Array.from({ length: n }, (_, i) => ({ ...fair, ID: "e" + i, WaitingCents: i ? 1000 : -500 })));
+  assert.equal([...several(3).matchAll(/data-space=/g)].length, 3);
+  assert.match(several(3), /<span class="held"><button[^>]*data-space="e0".*?<\/button> -€\s5,00 ·<\/span>.*<strong>€\s15,00<\/strong>/);
+  assert.equal([...several(9).matchAll(/data-space=/g)].length, 9);
+  assert.equal(openEventsMoney([ledger, closed]), "");
   // Income below zero hangs below a zero line instead of looking like no income.
   const refunded = [r("income", 3000, "2027-03-01"), r("refund", 1000, "2027-04-01")];
   const signed = overview(ledger, refunded, 0, 0, true, false, "Admin", "", true, false, { events: [ledger] });
@@ -500,7 +525,8 @@ test("the overview's next steps count what waits and lead to it", () => {
   const fair = { ID: "f", Name: "Fair", General: false }, ball = { ID: "b", Name: "Ball", General: false, Closed: true };
   const shown = (extra = {}, e = ledger, list = rows, role = "Admin", period = "") =>
     overview(e, list, 0, 0, true, false, role, period, true, false, { remindDay: "2043-03-31", events: [ledger, fair, ball], ...extra });
-  const filters = (html) => [...html.matchAll(/data-page="Journal" data-filters="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"')));
+  // The figures' own links are tests/booking-filters.test.mjs's.
+  const filters = (html) => [...html.matchAll(/class="(?!text-button kpi-link)[^"]*"[^>]* data-page="Journal" data-filters="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"')));
   const html = shown();
   // Income and expenses each have a tile of their own beside the balance and the result.
   assert.deepEqual([...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span><strong>(.*?)<\/strong>/g)].map((m) => [m[1], m[2]]).slice(1, 3),
@@ -833,4 +859,25 @@ test("a document goes with its booking only where the list shows that booking", 
   assert.deepEqual([...documentsOnBookings(entries, () => true)], [["invoice", "november"]]);
   // Left out by a filter, the booking leaves its document in sight.
   assert.deepEqual([...documentsOnBookings(entries, (r) => r.Data.Date >= "2043-12-01")], []);
+});
+test("a document is filed under a booking without one first, the newest on top", () => {
+  const row = (ID, Kind, Data) => ({ ID, Kind, Data: { Label: ID, ...Data } });
+  const paper = (ID, Reference, Data = {}) => row(ID, "attachment", { Reference, File: "x", ...Data });
+  const rows = [
+    row("firm", "contact", {}),
+    row("start", "opening", { Date: "2031-01-01", Amount: 1 }),
+    row("old", "expense", { Date: "2031-02-01", Amount: 1 }),
+    row("slip", "income", { Date: "2031-03-01", Amount: 1 }),
+    row("first", "expense", { Date: "2031-03-04", Amount: 1, PostingOrder: "9" }),
+    row("second", "expense", { Date: "2031-03-04", Amount: 1, PostingOrder: "10" }),
+    row("till", "wallet", {}),
+    row("gone", "wallet", { Retired: true }),
+    paper("a", "slip"),
+    // Its file has not arrived, so the booking still lacks one.
+    paper("b", "old", { File: "" }),
+    row("sent", "dispatch", {}),
+  ];
+  assert.deepEqual(pickOrder(rows).map(({ row, missing }) => row.ID + (missing ? "!" : "")), ["second!", "first!", "old!", "slip", "start", "till"]);
+  // The entry a document belongs to stays offered.
+  assert.deepEqual(pickOrder(rows, "gone").map(({ row }) => row.ID).slice(-3), ["start", "till", "gone"]);
 });

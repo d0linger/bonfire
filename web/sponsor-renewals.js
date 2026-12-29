@@ -1,7 +1,7 @@
 // Last year's sponsors, offered where this year's receivables are entered: in
 // the general cashbook those of last year's cashbook, under an event's
 // payments and costs those of last year's event and the cashbook's for it.
-import { amountInput, eur, renewedSponsors, sameWords, typedCents } from "./domain.js";
+import { amountInput, eur, mergedContact, renewedSponsors, sameWords, typedCents } from "./domain.js";
 import { amountBox } from "./amount-field.js";
 import { esc, named, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
@@ -9,8 +9,8 @@ import { verbatim } from "./i18n.js";
 // A contact as the server gives those of other workspaces: one merged into
 // another is that one, any other archived one is none.
 function contactOf(contacts, id) {
-  for (let left = 32; left && contacts.get(id)?.Retired; left--) id = contacts.get(id).Fields?.mergedInto;
-  return contacts.get(id)?.Retired ? "" : id || "";
+  const kept = mergedContact(contacts, id);
+  return contacts.get(kept)?.Retired ? "" : kept || "";
 }
 
 // The sponsors listed here, each with the receivable of this year that renewed

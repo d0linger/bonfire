@@ -1054,6 +1054,60 @@ details > summary + section {
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
+/* The entries behind a figure, or the sum it is made of. */
+.kpi .kpi-link {
+  justify-self: start;
+  max-width: 100%;
+  margin-left: -6px;
+  gap: 4px;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+.kpi-link span {
+  font-size: inherit;
+  font-weight: inherit;
+}
+.kpi-link .ui-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.open-events {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 18px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+}
+.open-events[hidden] {
+  display: none;
+}
+.open-events > div {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.open-events h2 {
+  margin: 0 0 2px;
+  font-size: var(--text-md);
+}
+.open-events p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.open-events .held {
+  display: inline-block;
+}
+.open-events .text-button {
+  padding-inline: 0;
+}
+.open-events > strong {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .kpi small,
 .task small {
   display: block;
@@ -1334,6 +1388,21 @@ tbody tr:last-child > * {
   border-color: var(--ink);
   background: var(--ink);
   color: var(--surface);
+}
+/* A row per saved filter: its name, and the tick that deletes it. */
+.kept-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+}
+.kept-filter > label:first-child {
+  flex: 1 1 200px;
+}
+.kept-filter small {
+  flex: 1 1 100%;
+  color: var(--muted);
 }
 /* The paperclip of a booking with a document. */
 .doc-mark {
@@ -2208,6 +2277,9 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
+.booking-facts dd > .text-button {
+  margin-left: -6px;
+}
 .booking-amount {
   margin: 0 0 12px;
   font-size: 28px;
@@ -2537,6 +2609,41 @@ img.pdf-proof {
 .doc-archive-head input {
   width: min(320px, 100%);
 }
+/* How an original went out: the way above the day, then what can be done. */
+.sending {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.sending .text-button {
+  min-height: 24px;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.doc-archive > .presets {
+  margin-bottom: 10px;
+}
+.doc-issued .sending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 10px;
+}
+.claim-original {
+  display: flex;
+  gap: 4px 10px;
+}
+.claim-original > span {
+  white-space: nowrap;
+}
+#sending .whole {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#sending .ticked {
+  color: var(--muted);
+}
 .originals td small {
   display: block;
   color: var(--muted);
@@ -2715,6 +2822,18 @@ dialog.entry-modal.confirm-step {
 }
 .confirm-step .actions {
   margin-top: 16px;
+}
+/* The photo of a receipt above its booking's details: as large as it fits. */
+dialog.entry-modal.receipt-photo {
+  width: fit-content;
+}
+.receipt-photo h2 {
+  overflow-wrap: anywhere;
+}
+.receipt-photo img {
+  display: block;
+  max-width: 100%;
+  height: auto;
 }
 dialog.entry-modal::backdrop {
   background: var(--scrim);
@@ -3840,7 +3959,7 @@ details.trend-table {
   .originals tbody tr {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "number name amount" "number recipient date" "actions actions actions";
+    grid-template-areas: "number name amount" "number recipient date" "sending sending sending" "actions actions actions";
     gap: 3px 12px;
     padding: 11px 0;
     border-bottom: 1px solid var(--line);
@@ -3878,7 +3997,22 @@ details.trend-table {
     font-weight: 600;
   }
   .originals td:nth-child(6) {
+    grid-area: sending;
+  }
+  .originals td:nth-child(7) {
     grid-area: actions;
+  }
+  .originals .sending {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 10px;
+  }
+  .sending .text-button {
+    min-height: 44px;
+  }
+  .originals .sending small {
+    flex-basis: 100%;
   }
   .originals .entry-actions {
     justify-content: flex-start;
@@ -4267,6 +4401,50 @@ details.trend-table {
 }
 .assign-row small.warning {
   color: var(--warn);
+}
+/* One booking of many: the whole line is the button, the chosen one marked. */
+.booking-pick {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.booking-pick > legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: 500;
+}
+.booking-pick .assign-list {
+  max-height: min(42vh, 340px);
+}
+.pick-row {
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+.pick-row > input {
+  position: absolute;
+  opacity: 0;
+}
+.pick-row .num {
+  font-weight: 600;
+}
+.pick-row:hover {
+  background: var(--soft);
+}
+.pick-row:has(input:checked) {
+  background: var(--tint);
+  box-shadow: inset 4px 0 0 var(--red);
+}
+.pick-row:has(input:checked) .pick-text {
+  font-weight: 600;
+}
+.pick-row:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 /* Removing everything of an event at once sits apart from the single steps. */
 .event-clear {
@@ -4932,6 +5110,78 @@ nav .nav-search kbd {
 input[readonly] {
   background: var(--neutral);
   color: var(--ink);
+}
+/* What a banking app needs to pay the invoice chosen: its code beside the same
+   details to read, and below whether the account is the one paid before. The
+   code stands on white in the dark theme too. */
+.pay-code {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.pay-code[hidden],
+.pay-code > :empty {
+  display: none;
+}
+.pay-picture img {
+  display: block;
+  image-rendering: pixelated;
+}
+.pay-text {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+.pay-text > label {
+  margin-top: 10px;
+}
+.pay-code > [role="status"] {
+  flex-basis: 100%;
+}
+.pay-code h3 {
+  margin: 0 0 6px;
+  font-size: var(--text-md);
+}
+.pay-code dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.pay-code dt {
+  color: var(--muted);
+}
+.pay-code dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.pay-code p {
+  margin: 0;
+  color: var(--muted);
+}
+.pay-text > p {
+  margin-top: 8px;
+}
+.pay-code .note :is(dt, p) {
+  color: inherit;
+}
+.pay-code .note dl {
+  margin: 6px 0;
+}
+/* One number above the other, so that a changed digit shows. */
+@media (max-width: 600px) {
+  .pay-code .note dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .pay-code .note dd {
+    margin-bottom: 6px;
+  }
 }
 /* The receipt of a booking being entered. The camera is offered where there
    is one to hold over the paper, pasting where there is a keyboard. */
