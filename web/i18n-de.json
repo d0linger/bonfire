@@ -3404,5 +3404,11 @@
   "Remove all marks": "Alle Markierungen entfernen",
   "Remove all marks?": "Alle Markierungen entfernen?",
   "Remove marks": "Markierungen entfernen",
-  "The marks and queries of this list are removed. The books stay as they are.": "Die Markierungen und Rückfragen zu dieser Liste werden entfernt. Die Bücher bleiben, wie sie sind."
+  "The marks and queries of this list are removed. The books stay as they are.": "Die Markierungen und Rückfragen zu dieser Liste werden entfernt. Die Bücher bleiben, wie sie sind.",
+  "Move booking and receipt": "Mit Beleg umbuchen",
+  "Move booking and receipts": "Mit Belegen umbuchen",
+  "The receipt goes with it.": "Der Beleg geht mit.",
+  "The receipts go with it.": "Die Belege gehen mit.",
+  "1 receipt goes with its booking.": "1 Beleg wird mit seiner Buchung entfernt.",
+  "{} receipts go with their bookings.": "{} Belege werden mit ihren Buchungen entfernt."
 }

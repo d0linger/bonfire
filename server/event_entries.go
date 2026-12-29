@@ -20,6 +20,11 @@ type eventEntryChoice struct {
 	Movable, Removable       bool
 	// Approved marks a released item price, which stays with its price version.
 	Approved bool
+	// Receipts go with their booking and have no line of their own.
+	Receipts []struct {
+		Target   string
+		Revision int64
+	}
 }
 
 func (a *app) eventInventory(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -34,11 +39,14 @@ func (a *app) eventInventory(ctx context.Context, w http.ResponseWriter, r *http
 	if !idPattern.MatchString(id) {
 		return nil, fail("Select a workspace.")
 	}
-	rows, err := a.db.Query(ctx, `SELECT j.id,j.kind,j.data->>'Label',j.data->>'Date',j.revision,(j.data->>'Amount')::bigint,
+	rows, err := a.db.Query(ctx, `WITH receipts AS MATERIALIZED (`+bookingReceipts+`)
+		SELECT j.id,j.kind,j.data->>'Label',j.data->>'Date',j.revision,(j.data->>'Amount')::bigint,
 		coalesce(j.data->>'Wallet',''),coalesce(j.data->>'Bar',''),coalesce(j.data->>'Account',''),coalesce(j.data->>'To',''),
 		j.kind=ANY($2) AND NOT EXISTS(SELECT FROM event_catalog_wallets w WHERE w.event=j.event AND w.local_id=j.id), j.kind=ANY($3),
-		j.kind='price' AND coalesce(j.data->>'Status','')='Freigegeben'
-		FROM entries j JOIN events e ON e.id=j.event WHERE j.event=$1 ORDER BY j.data->>'Date',j.data->>'Label',j.id`, id, portableKinds, removableKinds)
+		j.kind='price' AND coalesce(j.data->>'Status','')='Freigegeben',
+		coalesce((SELECT jsonb_agg(jsonb_build_object('Target',r.id,'Revision',r.revision) ORDER BY r.id) FROM receipts r WHERE r.booking=j.id),'[]')
+		FROM entries j JOIN events e ON e.id=j.event WHERE j.event=$1 AND NOT EXISTS(SELECT FROM receipts r WHERE r.id=j.id)
+		ORDER BY j.data->>'Date',j.data->>'Label',j.id`, id, portableKinds, removableKinds, bookingKinds)
 	if err != nil {
 		return nil, err
 	}
@@ -49,9 +57,10 @@ type eventEntryChange struct {
 	Event, Target, Request, Action, Destination, Reason string
 	Account, Wallet, Bar, To                            string
 	Revision                                            int64
-	// With lists entries removed with the target in the same transaction, all
-	// or none: a wallet's counts and change top-ups, a booking's receipts.
-	// Left out when empty, so a request without them keeps its digest.
+	// With lists entries that go with the target in the same transaction, all
+	// or none: a wallet's counts and change top-ups when it is removed, a
+	// booking's receipts wherever it goes. Left out when empty, so a request
+	// without them keeps its digest.
 	With []entryRemoval `json:",omitempty"`
 }
 
@@ -63,76 +72,95 @@ var walletOwnKinds = []string{"count", "plan", "supply"}
 // and deleted they can be entered again (removed_bookings.go).
 var bookingKinds = append(slices.Clone(journalKinds), "bill", "sponsorship", "outlay")
 
+// bookingReceipts are the receipts of the workspace $1 that belong to one of
+// its bookings, whose kinds are $4.
+const bookingReceipts = `SELECT r.id,r.revision,b.id AS booking FROM entries r
+	JOIN entries b ON b.event=r.event AND b.id=r.attachment_metadata->>'Reference' AND b.kind=ANY($4)
+	WHERE r.event=$1 AND r.kind='attachment'`
+
 type entryRemoval struct {
 	Target, Request string
 	Revision        int64
 }
 
-// goesWith tells whether an entry is removed together with the target: a
-// wallet's own entries, or a booking's receipts. A receipt is never removed
-// without its booking.
-func goesWith(target, kind string, item row) bool {
+// goesWith tells whether an entry goes together with the target: a wallet's
+// own entries when it is removed, or a booking's receipts. A receipt never
+// goes without its booking.
+func goesWith(target, kind string, item row, moving bool) bool {
 	if kind == "wallet" {
-		return item.Data.Wallet == target && slices.Contains(walletOwnKinds, item.Kind)
+		return !moving && item.Data.Wallet == target && slices.Contains(walletOwnKinds, item.Kind)
 	}
 	return slices.Contains(bookingKinds, kind) && item.Kind == "attachment" && item.Data.Reference == target
 }
 
 // removeWith removes an entry that goes with the request's target, under the
-// same checks as the target itself, and advances the actor's sequence.
-func removeWith(ctx context.Context, tx pgx.Tx, source *device, target, kind string, item entryRemoval, reason string) error {
+// same checks as the target itself, and advances the actor's sequence. It
+// gives what the entry held, which a move enters again in its destination.
+func removeWith(ctx context.Context, tx pgx.Tx, source *device, target, kind string, item entryRemoval, reason string, moving bool) (data, error) {
 	var current row
 	err := tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2", source.Event, item.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Revision != item.Revision {
-		return problem{409, "This entry has changed or been removed. Reopen the list."}
+		return data{}, problem{409, "This entry has changed or been removed. Reopen the list."}
 	}
 	if err != nil {
-		return err
+		return data{}, err
 	}
-	if !goesWith(target, kind, current) {
-		return problem{409, "Only a wallet's own entries or a booking's receipts are removed with it."}
+	if !goesWith(target, kind, current, moving) {
+		return data{}, problem{409, "Only a wallet's own entries or a booking's receipts are removed with it."}
 	}
 	allowed := entryChangeAllowed
 	if current.Kind == "attachment" {
 		allowed = entryUnbound
 	}
 	if err = allowed(ctx, tx, *source, current, false); err != nil {
-		return err
+		return data{}, err
 	}
 	action := "Eintrag entfernt"
-	if slices.Contains(journalKinds, current.Kind) {
+	switch {
+	case moving:
+		action = "Eintrag umgebucht"
+	case slices.Contains(journalKinds, current.Kind):
 		action = "Buchung storniert"
 	}
 	if _, err = tx.Exec(ctx, "SELECT set_config('bonfire.device',$1,true)", source.ID); err != nil {
-		return err
+		return data{}, err
 	}
 	if slices.Contains(journalKinds, current.Kind) {
 		if _, err = tx.Exec(ctx, `INSERT INTO journal_history(event,target,operation,revision,direction,kind,data,actor)
 		SELECT event,id,$3,revision,-1,kind,data,$4 FROM entries WHERE event=$1 AND id=$2`, source.Event, item.Target, item.Request, source.User); err != nil {
-			return err
+			return data{}, err
 		}
 	}
 	raw, err := json.Marshal(item)
 	if err != nil {
-		return err
+		return data{}, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, item.Request, source.Event, source.ID, source.Last+1, hash(string(raw)), item.Target, current.Revision, current.Kind, current.Data, action); err != nil {
-		return err
+		return data{}, err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO entry_removals(event,target,operation,cash_order,went_with) SELECT event,id,$3,cash_order,$4 FROM entries WHERE event=$1 AND id=$2", source.Event, item.Target, item.Request, target); err != nil {
-		return err
+		return data{}, err
 	}
 	source.Last++
-	return auditDecision(ctx, tx, source.Event, source.User, action+" · "+auditWithheld, item.Request, reason)
+	return current.Data, auditDecision(ctx, tx, source.Event, source.User, action+" · "+auditWithheld, item.Request, reason)
 }
 
-// withValid tells whether the entries removed with the target are well formed:
-// only on a removal, each named once with its own request.
-func withValid(q eventEntryChange) bool {
-	if len(q.With) == 0 {
-		return true
+// attachReceipts enters the receipts a booking had for the one that took its
+// place, in their order.
+func attachReceipts(ctx context.Context, tx pgx.Tx, d *device, booking string, receipts []data) error {
+	for _, receipt := range receipts {
+		receipt.Reference = booking
+		if err := accept(ctx, tx, d, op{ID: uuid(), Target: uuid(), Kind: "attachment", Data: receipt}); err != nil {
+			return err
+		}
 	}
-	if q.Action != "remove" || len(q.With) > 1000 {
+	return nil
+}
+
+// withValid tells whether the entries that go with the target are well formed:
+// each named once with its own request.
+func withValid(q eventEntryChange) bool {
+	if len(q.With) > 1000 {
 		return false
 	}
 	seen := map[string]bool{q.Target: true, "request:" + q.Request: true}
@@ -334,6 +362,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 	}
 	// What goes with the target is removed first, so the target's own check
 	// sees nothing left that refers to it.
+	var receipts []data
 	if len(q.With) > 0 {
 		var kind string
 		err = tx.QueryRow(ctx, "SELECT kind FROM entries WHERE event=$1 AND id=$2", q.Event, q.Target).Scan(&kind)
@@ -345,9 +374,11 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 			return nil, problem{409, "Only bookings can be deleted from or moved out of the cashbook."}
 		}
 		for _, item := range q.With {
-			if err = removeWith(ctx, tx, &source, q.Target, kind, item, q.Reason); err != nil {
+			held, err := removeWith(ctx, tx, &source, q.Target, kind, item, q.Reason, moving)
+			if err != nil {
 				return nil, err
 			}
+			receipts = append(receipts, held)
 		}
 	}
 	var current row
@@ -438,6 +469,9 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 			return nil, err
 		}
 		if err = accept(ctx, tx, &dest, replacement); err != nil {
+			return nil, err
+		}
+		if err = attachReceipts(ctx, tx, &dest, replacement.Target, receipts); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", dest.Last, dest.ID); err != nil {

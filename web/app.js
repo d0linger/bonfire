@@ -91,7 +91,7 @@ import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRow
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { checkFrame, checkReceipts } from "./receipt-check.js";
 import { showReceipt } from "./receipt-view.js";
-import { deletion, removedList } from "./removed-bookings.js";
+import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
   createVault,
   readVault,
@@ -4373,8 +4373,8 @@ function ownOpenBooking(row) {
 // The bookings a cashbook moves into an event, as the server carries them.
 const movableBookingKinds = new Set("income expense refund deposit deposit-return donation presale transfer".split(" "));
 // The open events of the cashbook's fiscal year a booking can move into.
-function moveDestinations(row) {
-  if (!s.event.General || !deletableBooking(row) || !movableBookingKinds.has(row.Kind) || row.Data.Fields?.bill) return [];
+function moveDestinations(row, receipts) {
+  if (!s.event.General || !deletableBooking(row, receipts) || !movableBookingKinds.has(row.Kind) || row.Data.Fields?.bill) return [];
   return events.filter((e) => e.Year && e.Year === s.event.Year && e.ID !== s.event.ID && !e.General && !e.Closed);
 }
 // What a moved entry has to be assigned to again in its destination.
@@ -4461,7 +4461,7 @@ function inspectBooking(trigger) {
     ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
     : "";
   const receipts = receiptsOf(row), removable = deletableBooking(row, receipts), { act, kept } = deletion(receipts.length);
-  const destinations = moveDestinations(row);
+  const destinations = moveDestinations(row, receipts), move = moving(receipts.length);
   const slip = canPrintSlips() && slippable(row)
     ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '">' + (s.slips?.[row.ID] ? "Print receipt slip again" : "Print receipt slip") + "</button>"
     : "";
@@ -4486,7 +4486,8 @@ function inspectBooking(trigger) {
             select("Destination", "Move to event", [["", "Choose an option"], ...destinations.map((e) => [e.ID, namedText(e)])]) +
             '<div class="form move-mapping" hidden></div>' +
             field("Reason", "Reason for moving", "text", true) +
-            '<div class="actions"><button class="secondary" disabled>Move booking</button></div></form>'
+            (move.along ? '<p class="muted">' + move.along + "</p>" : "") +
+            '<div class="actions"><button class="secondary" disabled>' + move.act + "</button></div></form>"
           : "") +
         "</details>"
       : "") +
@@ -4516,7 +4517,7 @@ function inspectBooking(trigger) {
         Destination: "",
         Reason: reason,
         Request: removal,
-        ...(receipts.length ? { With: receipts.map((r) => ({ Target: r.ID, Revision: r.Revision, Request: crypto.randomUUID() })) } : {}),
+        ...goingAlong(receipts),
       });
       lastBookingRow = "";
       await sync();
@@ -4567,6 +4568,7 @@ function inspectBooking(trigger) {
           Revision: row.Revision,
           Action: "move",
           Request: crypto.randomUUID(),
+          ...goingAlong(receipts),
         });
         lastBookingRow = "";
         await sync();
@@ -5442,7 +5444,7 @@ function openWalletRemoval(trigger) {
       await api("events/entries", {
         Event: s.event.ID, Target: wallet.ID, Revision: wallet.Revision,
         Action: "remove", Destination: "", Reason: reason, Request: crypto.randomUUID(),
-        With: mine.map((item) => ({ Target: item.ID, Revision: item.Revision, Request: crypto.randomUUID() })),
+        ...goingAlong(mine),
       });
       await sync();
       show();
@@ -8655,7 +8657,8 @@ async function openEventCleanup(trigger, workspace, message = "") {
         ...targets.map((e) => [e.ID, "Move to " + namedText(e)]),
       ]) +
       '<div class="form cleanup-mapping" hidden></div>' +
-      field("Reason", "Reason", "text", true)
+      field("Reason", "Reason", "text", true) +
+      '<p class="muted cleanup-along"></p>'
     : "";
   const description = items.length
     ? items.length +
@@ -8666,12 +8669,13 @@ async function openEventCleanup(trigger, workspace, message = "") {
       : "This event is empty. Delete it from the fiscal year?";
   // Everything can also go at once, with one reason: the entries are removed,
   // the cashbook bookings stay in the cashbook and only lose the assignment.
-  const approved = items.filter((i) => i.Approved);
+  const approved = items.filter((i) => i.Approved), papers = items.reduce((n, i) => n + i.Receipts.length, 0);
   const clearAll =
     items.length || assigned.bookings.length
       ? '<section class="event-clear"><h3>Remove everything and delete</h3><p>' +
         esc(items.length + (items.length === 1 ? " entry is removed." : " entries are removed.")) +
         "</p>" +
+        (papers ? "<p>" + (papers === 1 ? "1 receipt goes with its booking." : papers + " receipts go with their bookings.") + "</p>" : "") +
         (assigned.bookings.length
           ? "<p>" +
             esc(
@@ -8759,6 +8763,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
               Destination: "",
               Reason: reason,
               Request: crypto.randomUUID(),
+              ...goingAlong(item.Receipts),
             });
             progress = true;
           } catch (err) {
@@ -8785,12 +8790,13 @@ async function openEventCleanup(trigger, workspace, message = "") {
   const editor = entryDialog.querySelector("form");
   const submitButton = editor.querySelector("button:not([type=button])");
   const mapping = editor.querySelector(".cleanup-mapping");
-  let request = crypto.randomUUID();
+  // Sent once more after a lost answer, it is the same request.
+  let sent = null;
   let selection = 0;
   if (items.length) {
     submitButton.disabled = true;
     editor.addEventListener("input", () => {
-      request = crypto.randomUUID();
+      sent = null;
     });
     editor.addEventListener("change", async (event) => {
       if (!["Target", "Destination"].includes(event.target.name)) return;
@@ -8817,6 +8823,7 @@ async function openEventCleanup(trigger, workspace, message = "") {
       mapping.hidden = true;
       const alert = entryDialog.querySelector(".entry-error");
       alert.textContent = "";
+      editor.querySelector(".cleanup-along").textContent = moving(item.Receipts.length).along;
       if (!item.Removable && !item.Movable) {
         alert.textContent =
           "This entry belongs to a protected transaction.";
@@ -8865,16 +8872,19 @@ async function openEventCleanup(trigger, workspace, message = "") {
           (item.Amount == null ? "" : " · " + esc(eur(item.Amount))) + (item.Date ? " · " + esc(dat(item.Date)) : "") + "</p>" +
           "<p>" + (returnable(item.Kind)
             ? "You can enter the booking again later under “Deleted bookings”. The reason is recorded in the audit trail."
-            : "Removing cannot be undone. The reason is recorded in the audit trail.") + "</p>",
+            : "Removing cannot be undone. The reason is recorded in the audit trail.") + "</p>" +
+          (item.Receipts.length ? "<p>" + deletion(item.Receipts.length).kept + "</p>" : ""),
         "Remove entry"))) return;
-      await api("events/entries", {
+      sent ??= {
         ...values,
         Event: workspace.ID,
         Revision: item.Revision,
         Action: removing ? "remove" : "move",
         Destination: removing ? "" : values.Destination,
-        Request: request,
-      });
+        Request: crypto.randomUUID(),
+        ...goingAlong(item.Receipts),
+      };
+      await api("events/entries", sent);
       if ([workspace.ID, values.Destination].includes(preferredEvent)) {
         await sync();
         show();

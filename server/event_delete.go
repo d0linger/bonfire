@@ -103,8 +103,8 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 	// what that removal would stop at, before anything is removed.
 	if in.Check && blocker == "" {
 		err = tx.QueryRow(ctx, `SELECT CASE
-			WHEN EXISTS(SELECT FROM entries WHERE event=$1 AND (NOT kind=ANY($2) OR id LIKE 'import:%' OR id LIKE 'settlement:%'
-				OR id=$3 OR coalesce(data->'Fields'->>'previous','')<>''))
+			WHEN EXISTS(SELECT FROM entries WHERE event=$1 AND (NOT kind=ANY($2) AND id NOT IN (SELECT id FROM (`+bookingReceipts+`) receipts)
+				OR id LIKE 'import:%' OR id LIKE 'settlement:%' OR id=$3 OR coalesce(data->'Fields'->>'previous','')<>''))
 				THEN 'Some entries of this event belong to a dedicated workflow, such as documents, imports or settlements. Handle them there first.'
 			WHEN EXISTS(SELECT FROM entries WHERE event=$1 AND kind='price' AND coalesce(data->>'Status','')='Freigegeben')
 				THEN 'An approved item price remains linked to its price version. Set it back to Draft with Edit on the Prices page first.'
@@ -118,7 +118,7 @@ func (a *app) deleteEvent(ctx context.Context, w http.ResponseWriter, r *http.Re
 				THEN 'This entry belongs to a closed period.'
 			WHEN EXISTS(SELECT FROM period_closures c JOIN entries p ON p.event=$1 AND p.kind='period' AND p.id=c.period_id)
 				THEN 'A closing record already exists for this period.'
-			ELSE '' END`, in.Event, removableKinds, pooledSettlement).Scan(&blocker)
+			ELSE '' END`, in.Event, removableKinds, pooledSettlement, bookingKinds).Scan(&blocker)
 		if err != nil {
 			return nil, err
 		}
