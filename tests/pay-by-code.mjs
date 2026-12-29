@@ -32,7 +32,8 @@ try {
     const known = contact("Hose supply", { iban: hoses }), unknown = contact("Pump works");
     const first = bill("Hoses", 48000, known.Target, "R-17"), changed = bill("Nozzles", 9000, known.Target, "R-18", { iban: moved });
     const bare = bill("Pump", 7000, unknown.Target, ""), next = bill("Pump check", 3000, unknown.Target, "P-2"), nobody = bill("Rope", 2000, undefined, "S-1");
-    await send(ledger, known, unknown, first, changed, bare, next, nobody);
+    const roofer = contact("Roof builders", { iban: tents }), loner = bill("Roof", 6000, undefined, "L-1", { iban: moved, due: day("12-01") });
+    await send(ledger, known, unknown, roofer, first, changed, bare, next, nobody, loner);
     // Payments entered before BONFIRE asked for an account, or without a contact.
     const maker = contact("Tent makers"), couplings = bill("Couplings", 2500, known.Target, "R-9"), knots = bill("Knots", 1500, undefined, "S-2");
     const transfer = (name, amount, more) => op("expense", { Date: day("02-15"), Label: name + " " + tag, Amount: amount, Method: "Überweisung", ...more });
@@ -166,6 +167,30 @@ try {
     await shows("Pump works", pumps, 7000, "Pump " + tag);
     await save();
     assert.equal((await paid(ledger, bare)).Fields.iban, pumps);
+    // An invoice recorded without a contact keeps its own account with whom is
+    // chosen here, and one that is not the contact's is told apart, too.
+    await pay(ledger, next);
+    await form.locator("[name=field_bill]").selectOption(loner.Target);
+    assert.equal(await form.locator("[name=field_iban]").inputValue(), grouped(moved));
+    await form.locator("details.record-extra > summary").click();
+    await form.locator("[name=Contact]").selectOption(roofer.Target);
+    await shows("Roof builders", moved, 6000, "L-1");
+    await check.getByText("The IBAN differs from the contact's").waitFor();
+    assert.deepEqual([(await check.locator("dt").allInnerTexts()).map(plain), (await check.locator("dd").allInnerTexts()).map(plain)], [["Contact", "This invoice"], [grouped(tents), grouped(moved)]]);
+    await audit("an account that is not the contact's");
+    await type("field_iban", tents);
+    await check.getByText("No earlier payment to compare the IBAN with.").waitFor();
+    await form.locator("[name=Contact]").selectOption(known.Target);
+    await shows("Hose supply", moved, 6000, "L-1");
+    await check.getByText("The IBAN differs from the last payment").waitFor();
+    // So is the account typed for a contact that is only added here.
+    await form.locator("[name=Contact]").selectOption("");
+    await form.getByRole("button", { name: "Add a new contact" }).click();
+    await type("newContactName", "Roof repairs " + tag);
+    await type("newContactIban", pumps);
+    await check.getByText("The IBAN differs from the contact's").waitFor();
+    assert.deepEqual((await check.locator("dd").allInnerTexts()).map(plain), [grouped(pumps), grouped(moved)]);
+    await leave();
     // The next invoice of the same supplier takes the account paid last.
     await pay(ledger, next);
     await shows("Pump works", pumps, 3000, "P-2");
@@ -185,11 +210,15 @@ try {
     await page.getByRole("button", { name: "Resume entry" }).click();
     await shows("Pump works", pumps, 3000, "P-2");
     await leave();
-    // The last payment cannot always be asked for, which says so and stops nothing.
+    // The last payment cannot always be asked for, which says so and stops
+    // nothing. The contact's own account is compared all the same.
     await page.route("**/api/contacts/last-transfer*", (route) => route.abort());
     await pay(ledger, changed);
-    await check.getByText("The last payment could not be looked up. Compare the IBAN with an earlier invoice.").waitFor();
+    await check.getByText("The IBAN differs from the contact's").waitFor();
     await shows("Hose supply", moved, 9000, "R-18");
+    await form.locator("[name=field_bill]").selectOption(first.Target);
+    await check.getByText("The last payment could not be looked up. Compare the IBAN with an earlier invoice.").waitFor();
+    await shows("Hose supply", hoses, 18000, "R-17");
     await page.unroute("**/api/contacts/last-transfer*");
     await leave();
 

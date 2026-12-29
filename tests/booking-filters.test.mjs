@@ -17,7 +17,7 @@ test("only known filters with a value they can have are read", () => {
     }),
     { partner: firm, min: "10000", from: "2043-01-01", kind: "bill", flow: "income", category: "Fire & rescue", document: "missing" },
   );
-  for (const wrong of [{ kind: "toString" }, { kind: "cash" }, { flow: "both" }, { document: "yes" }, { min: "-5" }, null, undefined, "kind", ["bill"]]) assert.deepEqual(knownFilters(wrong), {});
+  for (const wrong of [{ kind: "toString" }, { kind: "cash" }, { flow: "both" }, { document: "yes" }, { min: "-5" }, { from: "2043-99-99" }, { until: "2043-02-30" }, { from: "12043-01-01" }, null, undefined, "kind", ["bill"]]) assert.deepEqual(knownFilters(wrong), {});
 });
 
 test("an address carries the filters, and neither the search nor a typed name", () => {
@@ -27,6 +27,8 @@ test("an address carries the filters, and neither the search nor a typed name", 
   assert.equal(listQuery({ search: "", filters: { kind: "", bar: "" } }), "");
   assert.deepEqual(queriedList(""), { search: "", filters: {} });
   assert.deepEqual(queriedList(undefined), { search: "", filters: {} });
+  // A search comes back whole, however long: it stays the one in force.
+  assert.equal(queriedList(listQuery({ search: "x".repeat(900), filters: {} })).search.length, 900);
   assert.deepEqual(queriedList(addressQuery(query)), { search: "", filters: list.filters });
   assert.equal(addressQuery("?search=hofer"), "");
   assert.equal(addressQuery(listQuery({ filters: { partner: "anna hofer", min: "500" } })), "?min=500");

@@ -250,7 +250,7 @@ function renderTree(node) {
 
 // The text the application wrote into a node, whatever language is shown.
 // The frames of verbatim() are left out unless the caller shows the text again
-// and wants the names in it to stay protected.
+// and wants the names in it to stay protected, those own() marked included.
 export function sourceText(node, framed = false) {
   if (!node) return "";
   if (node.nodeType === 3) {
@@ -259,7 +259,7 @@ export function sourceText(node, framed = false) {
   }
   let text = "";
   for (const child of node.childNodes) text += sourceText(child, framed);
-  return text;
+  return framed && node.getAttribute?.("translate") === "no" ? verbatim(text) : text;
 }
 
 function storedLanguage() {

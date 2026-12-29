@@ -115,19 +115,19 @@ func waitingCents(rows []row) int64 {
 		}
 	}
 	// A posted settlement stands for its count's takings and is no movement of its own.
-	counted := func(wallet, settlement string, revenue func([]row) (int64, bool)) {
-		movements := slices.DeleteFunc(slices.Clone(rows), func(r row) bool { return r.ID == settlement })
-		if takings, known := revenue(movements); known {
-			total += takings - linkedReceipts(rows, wallet) - posted[settlement]
-		}
-	}
 	if pooled {
-		counted("", pooledSettlement, pooledRevenue)
+		if takings, known := pooledRevenue(rows); known {
+			total += takings - linkedReceipts(rows, "") - posted[pooledSettlement]
+		}
 		return total
 	}
+	movements := slices.DeleteFunc(slices.Clone(rows), func(r row) bool { return strings.HasPrefix(r.ID, "settlement:") })
 	for _, r := range rows {
-		if r.Kind == "wallet" {
-			counted(r.ID, "settlement:"+r.ID, func(movements []row) (int64, bool) { return walletRevenue(movements, r.ID) })
+		if r.Kind != "wallet" {
+			continue
+		}
+		if takings, known := walletRevenue(movements, r.ID); known {
+			total += takings - linkedReceipts(rows, r.ID) - posted["settlement:"+r.ID]
 		}
 	}
 	return total

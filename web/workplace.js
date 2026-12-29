@@ -1070,7 +1070,7 @@ export function openEventsMoney(events) {
     (open.length > 1 ? " " + esc(eur(item.WaitingCents)) : "");
   return (
     '<div><h2 id="open-events-title">Still in open events</h2><p>' +
-    (open.length > 3 ? "<span>" + open.length + " open events</span>" : open.map(name).join(" · ")) +
+    open.map(name).join(" · ") +
     " · <span>not handed over to the cashbook yet, not part of the book balance</span></p></div><strong>" +
     esc(eur(open.reduce((n, item) => n + item.WaitingCents, 0))) + "</strong>"
   );

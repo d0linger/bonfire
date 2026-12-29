@@ -22,7 +22,15 @@ export const flowChoices = [["income", "Income"], ["expense", "Expenses"]];
 export const documentChoices = [["missing", "Without a document"], ["present", "With a document"]];
 // Text longer than any an entry holds is no filter.
 const longest = 500;
-const day = /^\d{4,6}-\d{2}-\d{2}$/, cents = /^\d{1,12}$/, oneOf = (choices) => new RegExp("^(?:" + choices.map(([value]) => value).join("|") + ")$");
+// A day of the calendar, as an address can name any.
+const day = {
+  /** @param {string} value */
+  test(value) {
+    const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(value + "T12:00:00Z") : new Date(NaN);
+    return !Number.isNaN(at.getTime()) && at.toISOString().startsWith(value);
+  },
+};
+const cents = /^\d{1,12}$/, oneOf = (choices) => new RegExp("^(?:" + choices.map(([value]) => value).join("|") + ")$");
 const forms = { from: day, until: day, min: cents, max: cents, flow: oneOf(flowChoices), document: oneOf(documentChoices) };
 const fits = (key, value) =>
   typeof value === "string" && !!value && value.length <= longest && (key === "kind" ? Object.hasOwn(types, value) : !forms[key] || forms[key].test(value));
@@ -38,7 +46,7 @@ export function listQuery({ search, filters }) {
 }
 export function queriedList(query) {
   const named = Object.fromEntries(new URLSearchParams(query || ""));
-  return { search: (named.search || "").slice(0, longest), filters: knownFilters(named) };
+  return { search: named.search || "", filters: knownFilters(named) };
 }
 // The part of it an address may carry: a browser keeps addresses in its
 // history and may copy them to other devices, so the search and a partner or

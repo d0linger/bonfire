@@ -1,4 +1,4 @@
-import { sourceText, unframed, verbatim } from "./i18n.js";
+import { sourceText, verbatim } from "./i18n.js";
 
 // What goes along with an entry through a type that has no field for it: a new
 // contact, where there is one, and the choice to keep a photo's resolution. A
@@ -59,9 +59,7 @@ export function correctionDifferences(form, original, proposed) {
     const display = v => {
       if (ticked) return v ? "On" : "Off";
       if (!input.options) return v ? verbatim(String(v)) : "—";
-      const option = [...input.options].find(o => o.value === v);
-      const text = sourceText(option, true).trim();
-      return !text ? "—" : option.getAttribute("translate") === "no" ? verbatim(unframed(text)) : text;
+      return sourceText([...input.options].find(o => o.value === v), true).trim() || "—";
     };
     changes.push({ caption, saved: display(ticked ? input.checked : input.value), proposed: display(value) });
   }

@@ -32,15 +32,17 @@ export function payBox(pay) {
   };
 }
 
-// Whether the account is the one the last payment to this contact went to. A
-// changed account is how a forged invoice shows. last is null where it could
-// not be asked for.
-/** @param {string} iban @param {LastTransfer | null} last */
-export function payCheck(iban, last) {
+// Whether the account is the one the last payment to this contact went to, or
+// before the first one the contact's own. A changed account is how a forged
+// invoice shows. last is null where it could not be asked for.
+/** @param {string} iban @param {LastTransfer | null} last @param {string} [noted] */
+export function payCheck(iban, last, noted = "") {
   if (!possibleIBAN(iban)) return "";
-  if (!last) return "<p>The last payment could not be looked up. Compare the IBAN with an earlier invoice.</p>";
-  if (!last.iban) return "<p>No earlier payment to compare the IBAN with.</p>";
-  if (last.iban === iban) return "<p>Same IBAN as in the last payment on " + esc(dat(last.date)) + ".</p>";
-  return '<div class="note warn">' + icon("TriangleAlert") + "<div><strong>The IBAN differs from the last payment</strong><dl><dt>Payment on " + esc(dat(last.date)) + "</dt><dd>" + esc(groupedIBAN(last.iban)) +
+  const paid = last?.iban, before = paid || (possibleIBAN(noted) ? noted : "");
+  if (paid === iban) return "<p>Same IBAN as in the last payment on " + esc(dat(last?.date)) + ".</p>";
+  if (!before || before === iban)
+    return last ? "<p>No earlier payment to compare the IBAN with.</p>" : "<p>The last payment could not be looked up. Compare the IBAN with an earlier invoice.</p>";
+  const [title, source] = paid ? ["The IBAN differs from the last payment", "Payment on " + dat(last?.date)] : ["The IBAN differs from the contact's", "Contact"];
+  return '<div class="note warn">' + icon("TriangleAlert") + "<div><strong>" + title + "</strong><dl><dt>" + esc(source) + "</dt><dd>" + esc(groupedIBAN(before)) +
     "</dd><dt>This invoice</dt><dd>" + esc(groupedIBAN(iban)) + "</dd></dl><p>Before paying, ask the recipient by a phone number already known, not by the one on the invoice.</p></div></div>";
 }

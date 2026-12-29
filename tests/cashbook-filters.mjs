@@ -210,6 +210,21 @@ try {
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(await texts("[data-kept]"), ["★ Other tab", "★ Pump works"]);
+    // Or in another workspace.
+    await store([{ name: "Hall", space: "", query: "?kind=income" }]);
+    await page.getByRole("button", { name: "Rename or delete …" }).click();
+    await page.evaluate((id) => {
+      const key = Object.keys(localStorage).find((name) => name.startsWith("bonfire-filters:"));
+      localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map((one) => (one.name === "Hall" ? { ...one, space: id } : one))));
+    }, fair.ID);
+    await dialog.getByLabel("Delete").nth(0).check();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(await texts("[data-kept]"), ["★ Hall", "★ Other tab", "★ Pump works"]);
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((name) => name.startsWith("bonfire-filters:"));
+      localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).filter((one) => one.name !== "Hall")));
+    });
     // With no room for another, saving one offers those there are.
     await store(Array.from({ length: 18 }, (_, i) => ({ name: "Filter " + i, space: "", query: "?kind=income" })));
     await star("Pump works").click();
@@ -223,6 +238,12 @@ try {
     await dialog.waitFor({ state: "hidden" });
     assert.deepEqual(await texts("[data-kept]"), ["★ Pump works", "★ From one euro"]);
 
+    // An address can name a day no calendar has: the list opens without it.
+    await page.goto("about:blank");
+    await page.goto(base + "/" + at(ledger, "?from=" + y + "-99-99&until=1" + y + "-01-01&kind=income"));
+    await box.waitFor();
+    await settled();
+    assert.deepEqual([await chips(), await listed()], [["Transaction type: Income received"], ["Hall rent", "Membership"]]);
     // The details name the partner and lead to its bookings.
     await page.goto(base + "/" + at(ledger));
     await page.waitForFunction((id) => location.hash.includes(id), ledger.ID);

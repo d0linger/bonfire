@@ -212,6 +212,8 @@ const field = (n, t, type = "text", req = false, value = "") =>
       esc(value) +
       '" ' +
       (req ? "required" : "") +
+      // A year of more digits is a typing error, which the browser then names.
+      (type === "date" ? ' max="9999-12-31"' : "") +
       ">",
   );
 // An account number is typed or pasted as it stands on the invoice and shown
@@ -1811,7 +1813,7 @@ function openKeptFilters(trigger) {
     action(async () => {
       const typed = new FormData(event.target), list = [];
       for (const one of allKept()) {
-        const i = listed.findIndex((was) => was.name === one.name && sameList(was, one));
+        const i = listed.findIndex((was) => was.name === one.name && was.space === one.space && sameList(was, one));
         if (typed.get("drop" + i)) continue;
         const name = String(typed.get("name" + i) ?? one.name).trim(), problem = keptNameProblem(name, list.map((other) => other.name));
         if (problem) throw Object.assign(Error(problem), { field: "name" + i });
@@ -2842,8 +2844,10 @@ function paysAsSaved(form) {
 }
 // The account a payment goes to belongs to its invoice and its payee: with
 // another one it is another account, whatever was typed before. The one an
-// invoice names is its own contact's. With an account the payment starts as a
-// transfer; a booking already saved keeps its method.
+// invoice names is its own contact's; where it has none yet, it stays the
+// invoice's with whom is chosen here, and showTransfer says when the contact
+// has another. With an account the payment starts as a transfer; a booking
+// already saved keeps its method.
 function fillTransfer(form) {
   const f = form.elements;
   if (!f.field_bill) return;
@@ -2878,6 +2882,7 @@ function showTransfer(form) {
   box.hidden = !transfer;
   if (!transfer) return;
   const payee = payeeOf(form), iban = plainIBAN(f.field_iban.value), last = payee ? lastPaid(form, payee.ID) : { iban: "", date: "" };
+  const noted = payee ? payee.Data.Fields?.iban : f.newContact?.checked && f.newContactIban?.value;
   let cents = 0;
   try {
     cents = typedCents(f.amount.value);
@@ -2890,7 +2895,7 @@ function showTransfer(form) {
   text.firstElementChild.innerHTML = shown.facts;
   text.lastElementChild.textContent = shown.hint;
   // Said again only when it changes.
-  const found = last === undefined ? "" : payCheck(iban, last);
+  const found = last === undefined ? "" : payCheck(iban, last, plainIBAN(noted));
   if (box.dataset.found !== found) check.innerHTML = box.dataset.found = found;
 }
 // The payment of an incoming invoice starts from it: an expense that names it.

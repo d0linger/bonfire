@@ -516,7 +516,6 @@
   "BONFIRE_DB_PASSWORD must use printable ASCII characters only.": "BONFIRE_DB_PASSWORD darf nur druckbare ASCII-Zeichen enthalten.",
   "Book balance": "Buchbestand",
   "Still in open events": "Noch in offenen Veranstaltungen",
-  "{} open events": "{} offene Veranstaltungen",
   "not handed over to the cashbook yet, not part of the book balance": "noch nicht ans Kassenbuch übergeben, im Buchbestand nicht enthalten",
   "Book balance and actual balance agree.": "Buchbestand und Istbestand stimmen überein.",
   "Book balance and actual balance differ by {}.": "Buchbestand und Istbestand weichen um {} voneinander ab.",
@@ -3251,5 +3250,6 @@
   "Changed meanwhile and left as it is: no. {}.": "Inzwischen geändert und so belassen: Nr. {}.",
   "The sending is recorded. Changed meanwhile and left as it is: no. {}.": "Der Versand ist vermerkt. Inzwischen geändert und so belassen: Nr. {}.",
   "Receipts in the installed app": "Belege in der installierten App",
-  "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.": "„Beleg öffnen“ funktioniert jetzt auch in der App am Handy. Ein Foto erscheint in BONFIRE, ein PDF wird auf dem Gerät gespeichert."
+  "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.": "„Beleg öffnen“ funktioniert jetzt auch in der App am Handy. Ein Foto erscheint in BONFIRE, ein PDF wird auf dem Gerät gespeichert.",
+  "The IBAN differs from the contact's": "Andere IBAN als beim Kontakt"
 }

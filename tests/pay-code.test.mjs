@@ -56,6 +56,16 @@ test("a changed account is named beside the one paid before", () => {
   assert.match(text(warned), /Payment on 12\/03\/2041 AT02 1234 5000 0000 0061 This invoice AT61 1904 3002 3457 3201/);
   assert.match(text(payCheck(pay.iban, { iban: "", date: "" })), /No earlier payment/);
   assert.match(text(payCheck(pay.iban, null)), /could not be looked up/);
+  // Before the first payment, and where it cannot be asked for, the contact's own account counts.
+  const none = { iban: "", date: "" };
+  for (const last of [none, null]) {
+    const differs = payCheck(pay.iban, last, other.iban);
+    assert.match(differs, /class="note warn"/);
+    assert.match(text(differs), /The IBAN differs from the contact's Contact AT02 1234 5000 0000 0061 This invoice AT61 1904 3002 3457 3201/);
+  }
+  assert.match(text(payCheck(pay.iban, none, pay.iban)), /No earlier payment/);
+  assert.match(text(payCheck(pay.iban, none, "AT0212345")), /No earlier payment/);
+  assert.match(text(payCheck(pay.iban, same, other.iban)), /Same IBAN as in the last payment/);
   // Nothing is said of a number still being typed.
   assert.equal(payCheck("AT6119", other), "");
 });
