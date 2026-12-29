@@ -109,6 +109,13 @@ with a Go server and PostgreSQL.
 - Incoming invoices with their due date, paid by scanning a payment code with the
   banking app. BONFIRE points out an IBAN other than the one paid last, and moves
   no money itself.
+- Rows for a spreadsheet: copy the bookings a list shows, or save them as an Excel
+  file. The yearly report comes as an Excel file too, with its sums as formulas
+  and lines for the auditors.
+- A cash check for a cashbook kept without account assignment: enter what each
+  account holds today, and the overview shows whether it matches the book balance.
+- Delete a booking together with its receipts. Undo takes it back for 20 seconds;
+  later it can be entered again from the list of deleted bookings.
 
 **Events, claims and closing**
 
@@ -124,6 +131,7 @@ with a Go server and PostgreSQL.
 **Contacts and documents**
 
 - A central contact directory for sponsors, donors and invoice issuers.
+- Receipts open above their booking, a PDF in the installed phone app too.
 - Outgoing invoices, payment confirmations and donation receipts straight from a
   booking. Once issued, the same button opens the archived original as PDF or
   DOCX.
@@ -144,8 +152,10 @@ with a Go server and PostgreSQL.
   management for every account.
 - An audit log with a [field-level change history](docs/change-audit.md) that
   withholds protected values.
-- Encrypted local or S3-compatible backups, restore probes in a separate
-  database, and a system status page with real runtime, database and backup data.
+- Encrypted local or S3-compatible backups, at fixed times or 15 minutes after the
+  last booking. Older ones can be kept in steps, up to one per year for eight
+  years. Restore probes run in a separate database, and a system status page shows
+  real runtime, database and backup data.
 
 **Language and look**
 

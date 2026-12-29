@@ -38,6 +38,7 @@ export { background } from "./lfk.js";
 export { cashSlips } from "./cash-slip.js";
 export { joinedPDF } from "./page-pdf.js";
 export { cashReport } from "./cash-report.js";
+export { bookingSheet, yearlyReport } from "./report-sheet.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
 import { pricesAt } from "./price-history.js";
 import { documentDate, inLanguage, interfaceLanguage, tr } from "./document-text.js";

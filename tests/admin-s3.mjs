@@ -39,8 +39,19 @@ async function run(action, name) {
 
 assert.equal((await state()).s3Configured, true);
 await run("test");
+// After new bookings and kept in steps: each backup cleans up the bucket, and
+// those of the last day stay.
+const plan = await fetch(endpoint, {
+  method: "POST",
+  headers: { Cookie: cookie, "Content-Type": "application/json" },
+  body: JSON.stringify({ action: "schedule", target: "s3", bookings: true, steps: true }),
+});
+assert.equal(plan.status, 200, await plan.text());
+const earlier = (await run("backup")).recent[0].message;
 const saved = await run("backup");
 const name = saved.recent[0].message;
+assert.ok(saved.files.some((file) => file.name === earlier && file.target === "s3"));
+assert.ok(Date.parse(saved.s3.saved.at) && !saved.local.saved, JSON.stringify([saved.s3, saved.local]));
 assert.ok(
   saved.files.some((file) => file.name === name && file.target === "s3"),
 );

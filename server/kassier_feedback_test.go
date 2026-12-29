@@ -199,7 +199,7 @@ func TestWalletRemovalAtomic(t *testing.T) {
 	f.atomic(a.syncEvent, "/api/online?event="+fair.ID, request{Ops: []op{other}})
 	stray := removal(1)
 	stray["With"] = append(stray["With"].([]map[string]any), map[string]any{"Target": other.Target, "Revision": 1, "Request": uuid()})
-	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", stray); fmt.Sprint(err) != "Only the wallet's own entries are removed with it." {
+	if _, err := f.request(t.Context(), a.changeEventEntry, "/api/events/entries", stray); fmt.Sprint(err) != "Only a wallet's own entries or a booking's receipts are removed with it." {
 		t.Fatalf("a booking on the wallet went with it: %v", err)
 	}
 	f.atomic(a.changeEventEntry, "/api/events/entries", map[string]any{"Action": "remove", "Event": fair.ID, "Target": other.Target, "Revision": 1, "Request": uuid(), "Reason": "Booked by mistake"})

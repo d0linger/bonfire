@@ -208,6 +208,12 @@ func TestBackupSpaceForecast(t *testing.T) {
 		}
 		return out
 	}
+	// A month of them, moved to this disk today.
+	var moved []backupFile
+	for d := range 30 {
+		name := "bonfire-" + now.AddDate(0, 0, -d).UTC().Format(archiveTime) + "-" + strings.Repeat("a", 32) + ".dump.enc"
+		moved = append(moved, backupFile{Name: name, Bytes: size, At: now})
+	}
 	// room leaves space for so many archives above what a backup never uses.
 	room := func(archives int) uint64 { return uint64(storageReserve + spaceStep + archives*size) }
 	nightly := func(days int) backupSchedule { return backupSchedule{Cron: "0 2 * * *", Days: days} }
@@ -226,6 +232,12 @@ func TestBackupSpaceForecast(t *testing.T) {
 		{"too little for the retention", room(4), files(0), nightly(14), true, 4},
 		{"no room now", storageReserve, files(0), nightly(7), true, 0},
 		{"no archive yet", room(0), nil, nightly(7), false, -1},
+		// After bookings as often as in the last week, and once a day at least.
+		{"after bookings", room(10), files(1), backupSchedule{Cron: weeklyRun, Bookings: true}, true, 11},
+		{"after many bookings", room(12), files(0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6), backupSchedule{Cron: weeklyRun, Bookings: true}, true, 4},
+		{"in steps there is room", room(17), files(0), backupSchedule{Cron: weeklyRun, Bookings: true, Steps: true}, false, -1},
+		{"in steps after a move", room(3), moved, backupSchedule{Cron: weeklyRun, Bookings: true, Steps: true}, false, -1},
+		{"too little for the steps", room(8), files(0), backupSchedule{Cron: "0 2 * * *", Steps: true}, true, 8},
 		{"by hand, enough", room(3), files(0), backupSchedule{}, false, -1},
 		{"by hand, too little", room(2), files(0), backupSchedule{}, true, -1},
 		{"by hand, full", 0, nil, backupSchedule{}, true, -1},
@@ -246,6 +258,11 @@ func TestBackupSpaceForecast(t *testing.T) {
 	})
 	if each > 2*forecastRuns {
 		t.Errorf("a run every second takes %v allocations", each)
+	}
+	begun := time.Now()
+	forecastSpace(1<<40, 1<<40, []backupFile{{Bytes: 1 << 16, At: now}}, backupSchedule{Cron: "@every 1s", Steps: true}, now)
+	if took := time.Since(begun); took > 5*time.Second {
+		t.Errorf("a run every second kept in steps takes %v", took)
 	}
 	for _, tc := range []struct {
 		full *time.Time

@@ -34,6 +34,12 @@ type backupSchedule struct {
 	Cron  string    `json:"cron"`
 	Days  int       `json:"days"`
 	Since time.Time `json:"since"`
+	// Bookings: also after something was entered (bookingRun). Cron is weeklyRun
+	// then, the run without anything new.
+	Bookings bool `json:"bookings,omitempty"`
+	// Steps: kept in steps (retain). Days is 0 then, so that a release that does
+	// not know the steps keeps every archive.
+	Steps bool `json:"steps,omitempty"`
 }
 type backupResult struct {
 	// Job is the identifier the worker issued when it accepted the job.
@@ -68,6 +74,10 @@ type backupHealth struct {
 	// failed one is repeated (planRetry). Both are part of the saved state.
 	Tries   int        `json:"tries,omitempty"`
 	RetryAt *time.Time `json:"retryAt,omitempty"`
+	// Saved is how far the last archive reaches, and New what was entered since,
+	// known while a schedule follows it. Only Saved is part of the saved state.
+	Saved *savedBooks   `json:"saved,omitempty"`
+	New   *enteredBooks `json:"new,omitempty"`
 }
 type backupState struct {
 	Schedules       map[string]backupSchedule `json:"schedules"`
@@ -112,6 +122,8 @@ type backupWorker struct {
 	keyTold    bool
 	// space is the room for archives at the last look between two jobs.
 	space *backupSpace
+	// entered is what each target's last archive does not hold (readEntered).
+	entered map[string]*enteredBooks
 	// historyRead: the database said when it listed the last archive,
 	// lastListed. Only the tick uses historyAsked.
 	historyRead  bool
@@ -152,6 +164,12 @@ func scheduleChanges(before, after backupSchedule) map[string]map[string]any {
 	}
 	if before.Days != after.Days {
 		changes["retention_days"] = map[string]any{"old_value": before.Days, "new_value": after.Days}
+	}
+	if before.Bookings != after.Bookings {
+		changes["after_bookings"] = map[string]any{"old_value": before.Bookings, "new_value": after.Bookings}
+	}
+	if before.Steps != after.Steps {
+		changes["kept_in_steps"] = map[string]any{"old_value": before.Steps, "new_value": after.Steps}
 	}
 	return changes
 }
@@ -215,6 +233,8 @@ func (b *backupWorker) effectiveReceipts(actor string) []scheduleChange {
 		changes := map[string]map[string]any{
 			"cron":           {"old_value": nil, "new_value": auditCron(s.Cron)},
 			"retention_days": {"old_value": nil, "new_value": s.Days},
+			"after_bookings": {"old_value": nil, "new_value": s.Bookings},
+			"kept_in_steps":  {"old_value": nil, "new_value": s.Steps},
 		}
 		receipts = append(receipts, scheduleChange{uuid(), actor, target, backupNow(), changes})
 	}
@@ -285,19 +305,20 @@ func (b *backupWorker) setSchedule(ctx context.Context, q backupCommand, actor s
 		return err
 	}
 	prev := b.state.Schedules[q.Target]
-	if prev.Cron == q.Cron && prev.Days == q.Days {
+	next := backupSchedule{Cron: q.Cron, Days: q.Days, Since: prev.Since, Bookings: q.Bookings, Steps: q.Steps}
+	if next == prev {
 		return nil
 	}
 	edited := backupNow()
-	next := backupSchedule{Cron: q.Cron, Days: q.Days, Since: prev.Since}
-	if next.Cron != prev.Cron {
+	replanned := next.Cron != prev.Cron || next.Bookings != prev.Bookings
+	if replanned {
 		next.Since = edited
 	}
 	b.state.PendingSchedule = &scheduleChange{uuid(), actor, q.Target, edited, scheduleChanges(prev, next)}
 	b.state.Schedules[q.Target] = next
 	// A changed schedule plans anew: a repeat under the earlier one is off.
 	last, ran := b.state.Last[q.Target]
-	if h := last; ran && next.Cron != prev.Cron {
+	if h := last; ran && replanned {
 		h.Tries, h.RetryAt = 0, nil
 		b.state.Last[q.Target] = h
 	}
@@ -335,7 +356,7 @@ func badBackup(w http.ResponseWriter, msg string) { http.Error(w, msg, http.Stat
 
 func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	sched := b.state.Schedules[target]
-	h := b.state.Last[target]
+	h := b.last(target)
 	h.Due = false
 	h.Next = nil
 	h.Overdue = 0
@@ -362,6 +383,9 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 		next = *h.RetryAt
 	} else {
 		h.RetryAt = nil
+		if run := bookingRun(sched, h); !run.IsZero() && (next.IsZero() || run.Before(next)) {
+			next = run
+		}
 	}
 	if next.IsZero() {
 		return h
@@ -371,9 +395,17 @@ func (b *backupWorker) health(target string, now time.Time) backupHealth {
 	return h
 }
 
+// last is what the saved state says of a target's runs, with what was entered
+// since the last archive.
+func (b *backupWorker) last(target string) backupHealth {
+	h := b.state.Last[target]
+	h.New = b.entered[target]
+	return h
+}
+
 // successDeadline is when a schedule's next success is due: its first run
-// after the later of its start and its last success. It is zero for a
-// schedule without a valid future run.
+// after the later of its start and its last success, or earlier with something
+// new to save. It is zero for a schedule without a valid future run.
 func successDeadline(s backupSchedule, h backupHealth) time.Time {
 	since := s.Since
 	if h.LastSuccess != nil && h.LastSuccess.After(since) {
@@ -383,7 +415,11 @@ func successDeadline(s backupSchedule, h backupHealth) time.Time {
 	if err != nil {
 		return time.Time{}
 	}
-	return cron.Next(since.In(time.Local))
+	deadline := cron.Next(since.In(time.Local))
+	if s.Bookings && h.New != nil && (deadline.IsZero() || h.New.due().Before(deadline)) {
+		return h.New.due()
+	}
+	return deadline
 }
 
 // readiness answers the health check with one value, whatever the size of
@@ -447,6 +483,16 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 			badBackup(w, "Invalid destination or retention period.")
 			return
 		}
+		if q.Bookings {
+			if q.Cron != "" {
+				badBackup(w, "Enter a valid schedule with a future occurrence.")
+				return
+			}
+			q.Cron = weeklyRun
+		}
+		if q.Steps {
+			q.Days = 0
+		}
 		if q.Cron != "" {
 			if len(q.Cron) > 256 {
 				badBackup(w, "The schedule must fit in 256 bytes.")
@@ -460,6 +506,11 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 		}
 		if q.Target == "s3" && q.Cron != "" && b.s3 == nil {
 			badBackup(w, "S3 is not configured.")
+			return
+		}
+		// A restore test follows its own times and has no archives to keep.
+		if q.Target == "probe" && (q.Bookings || q.Steps) {
+			badBackup(w, "Invalid destination or retention period.")
 			return
 		}
 		b.mu.Lock()
@@ -624,10 +675,10 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 	}
 	prev := b.state.Probe
 	b.promoting = q.Action == "promote" || q.Action == "restore"
-	days := b.state.Schedules[q.Target].Days
+	retention := b.state.Schedules[q.Target]
 	job := rand.Text()
 	b.running = job
-	b.jobs.Go(func() { b.run(q, actor, key, job, days, attempt, prev) })
+	b.jobs.Go(func() { b.run(q, actor, key, job, retention, attempt, prev) })
 	return job, nil
 }
 
@@ -640,10 +691,11 @@ type backupAttempt struct {
 	afterFailure bool
 }
 
-func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, attempt backupAttempt, pr *backupReceipt) {
+func (b *backupWorker) run(q backupCommand, actor, key, job string, retention backupSchedule, attempt backupAttempt, pr *backupReceipt) {
 	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
 	var archiveDigest string
+	var saved *savedBooks
 	archived := false
 	var receipt *backupReceipt
 	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor, Retry: attempt.retry}
@@ -666,7 +718,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, at
 			result.Message = "The S3 bucket is reachable."
 			return nil
 		case "backup":
-			result.Message, archiveDigest, err = b.makeArchive(ctx, b.db.Database, q.Target)
+			result.Message, archiveDigest, saved, err = b.makeArchive(ctx, b.db.Database, q.Target)
 			if errors.Is(err, syscall.ENOSPC) {
 				err = errBackupSpace
 			}
@@ -674,7 +726,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, at
 				return err
 			}
 			archived = true
-			return b.prune(ctx, q.Target, days)
+			return b.prune(ctx, q.Target, retention)
 		case "probe", "promote", "restore":
 			db, m, fingerprint, e := b.stage(ctx, q.Target, q.Name)
 			if e != nil {
@@ -728,6 +780,11 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, days int, at
 		if result.Outcome == "ok" || archived {
 			h.LastSuccess = &at
 			h.Tries, h.RetryAt = 0, nil
+			// It holds what is new, also where its record cannot be saved below.
+			if archived {
+				h.Saved = saved
+				delete(b.entered, key)
+			}
 		} else if attempt.scheduled {
 			h.planRetry(b.state.Schedules[key], at, err)
 			again = h.RetryAt
@@ -1162,6 +1219,7 @@ func (b *backupWorker) dueTargets(now time.Time) []string {
 func (b *backupWorker) tick() {
 	b.retryPendingSwap()
 	b.readHistory(backupNow())
+	b.readEntered(backupNow())
 	b.startDue()
 	// After the start of what is due, which is late no longer.
 	b.mu.Lock()
@@ -1206,7 +1264,7 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 		if s.Cron == "" || target == "probe" && operatorBackupsOnly() {
 			continue
 		}
-		h := b.state.Last[target]
+		h := b.last(target)
 		var success int64
 		if h.LastSuccess != nil {
 			success = h.LastSuccess.Unix()
@@ -1308,7 +1366,7 @@ func (b *backupWorker) upload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "A job is in progress.", 409)
 		return
 	}
-	name := "bonfire-" + backupNow().Format("20060102T150405Z") + "-" + uuid() + ".dump.enc"
+	name := "bonfire-" + backupNow().Format(archiveTime) + "-" + uuid() + ".dump.enc"
 	if err = b.audit(r.Header.Get("X-Bonfire-Actor"), "Datei zur Probe hochgeladen", "upload"); err != nil {
 		http.Error(w, "Could not write the audit record.", 503)
 		return

@@ -42,6 +42,7 @@ import {
   adminTabs,
   recordKinds,
   overview,
+  balanceLine,
   walletTable,
   uncountedWallets,
   walletsByBar,
@@ -55,6 +56,8 @@ import {
   appNamed,
   outgoing,
   trendEvents,
+  heldByEvents,
+  foldable,
   openEventsMoney,
   openEventsNote,
   eventsStepNote,
@@ -81,9 +84,13 @@ import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
-import { preview, csv, workbook, evidence, journalNumbers } from "./exchange.js";
+import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
+import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
+import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
+import { showReceipt } from "./receipt-view.js";
+import { deletion, removedList } from "./removed-bookings.js";
 import {
   createVault,
   readVault,
@@ -392,37 +399,41 @@ function dismissEditor() {
   const form = entryDialog.querySelector("#record");
   const files = form ? entryFiles(form) : [];
   const lost = !offlineEnabled && form && onlineUser && s && !suspendedRecord && (files.length || recordChanged())
-    ? { draft: recordDraft(form, unconfirmedWrites.has(s.event.ID)), files, label: form.elements.Label?.value.trim(), amount: form.elements.amount?.value.trim() }
+    ? { draft: recordDraft(form, unconfirmedWrites.has(s.event.ID)), files, what: own([form.elements.Label?.value.trim(), form.elements.amount?.value.trim() && "€ " + form.elements.amount.value.trim()].filter(Boolean).join(" · ")) }
     : null;
   closeEditor();
   if (lost) offerBringBack(lost);
 }
 // An entry closed with something in it, by mistake perhaps, can be brought back
-// for a moment, its chosen files included. It is held by this page alone.
+// for a moment, its chosen files included, and so can a booking just deleted:
+// removal names its deletion. The offer is held by this page alone.
 const discardedNote = document.querySelector("#discarded");
-const bringBackWait = 20000;
+const bringBackSeconds = 20;
 let discarded = null;
 function dropDiscarded() {
-  clearTimeout(discarded?.timer);
+  clearInterval(discarded?.timer);
   discarded = null;
   discardedNote.replaceChildren();
 }
 function offerBringBack(entry) {
   dropDiscarded();
   discarded = entry;
+  let left = bringBackSeconds;
+  // The seconds are for the eye: read out, they would never stop.
   discardedNote.innerHTML =
-    "<p><span>Entry discarded</span>" +
-    (entry.label || entry.amount ? '<small translate="no">' + esc([entry.label, entry.amount && "€ " + entry.amount].filter(Boolean).join(", ")) + "</small>" : "") +
-    "</p>" + button("bringBack", "Bring back", true);
-  // Not taken away under the finger or the keyboard's focus.
-  const end = () => {
-    if (discardedNote.matches(":focus-within") || (matchMedia("(hover: hover)").matches && discardedNote.matches(":hover"))) entry.timer = setTimeout(end, 2000);
+    "<p><span>" + (entry.removal ? "Deleted" : "Entry discarded") + "</span>" + (entry.what ? ": <strong>" + entry.what + "</strong>" : "") + "</p>" +
+    '<button type="button" data-act="bringBack"><span>' + (entry.removal ? "Undo" : "Bring back") + '</span> <span aria-hidden="true" translate="no">(' + left + " s)</span></button>";
+  const seconds = discardedNote.querySelector("[aria-hidden]");
+  entry.timer = setInterval(() => {
+    // Not taken away under the finger or the keyboard's focus.
+    if (discardedNote.matches(":focus-within") || (matchMedia("(hover: hover)").matches && discardedNote.matches(":hover"))) return;
+    if (--left > 0) seconds.textContent = "(" + left + " s)";
     else dropDiscarded();
-  };
-  entry.timer = setTimeout(end, bringBackWait);
+  }, 1000);
 }
 async function bringBack() {
   if (!discarded || entryDialog.open) return;
+  if (discarded.removal) return undoDeletion(discarded);
   const entry = discarded, { draft, files } = entry, turn = endedSignIns;
   dropDiscarded();
   // The files come back from this page, a shared receipt too: its copy on the
@@ -1076,6 +1087,10 @@ function onlineSnapshot(out, previous = {}) {
     closingNote: out.closingNote || "",
     sheetAllowed: !!out.sheetAllowed,
     sheetBlocker: out.sheetBlocker || "",
+    // How many deleted bookings could be entered again.
+    removed: out.removed || 0,
+    // What a check of the cash compares, with the latest one.
+    cash: out.cash || null,
     ops: [],
     prints: [],
     seq: out.last,
@@ -1323,6 +1338,16 @@ function writableWorkspace() {
 function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
+// On a phone the general cashbook's overview is short (workplace.js). What was
+// unfolded there stays so while the page is drawn anew.
+const phoneScreen = matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)"), unfolded = new Set();
+const shortOverview = () => !offlineEnabled && page === "Übersicht" && s.event.General && phoneScreen.matches;
+article.addEventListener("toggle", ({ target }) => {
+  if (target instanceof HTMLDetailsElement && target.matches(".fold")) unfolded[target.open ? "add" : "delete"](target.id);
+}, true);
+phoneScreen.addEventListener("change", () => {
+  if (s && !offlineEnabled && page === "Übersicht" && !entryDialog.open) show();
+});
 function editableKinds() {
   if (!writableWorkspace()) return [];
   // Only an administrator changes the installation's organization profile.
@@ -1364,9 +1389,10 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
       Base,
       Data,
     });
-  // A document goes as two parts: what it is, and its file.
+  // A document goes as two parts: what it is, and its file. One that keeps
+  // its file goes without the second.
   const add = async (Kind, Target, Base, Data) => {
-    if (Kind !== "attachment") return append(Kind, Target, Base, Data);
+    if (Kind !== "attachment" || !Data.File) return append(Kind, Target, Base, Data);
     const { File, ...metadata } = Data;
     append(Kind, Target, Base, metadata);
     const revision = String(Base + 1);
@@ -1937,17 +1963,56 @@ function staleSlips(numberOf = journalNumberOf()) {
 }
 let slipChoice = [];
 const slipLimit = 1000;
-function slipActions(list, numberOf) {
+function slipButtons(list, numberOf) {
   if (!canPrintSlips()) return "";
   slipChoice = list.filter(slippable).map((r) => r.ID);
   // Changed slips are printed again in batches the server takes at once.
   const stale = staleSlips(numberOf).slice(0, slipLimit);
-  if (!slipChoice.length && !stale.length) return "";
-  return '<div class="actions slip-actions">' +
-    (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
-    (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "") +
-    "</div>";
+  return (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
+    (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "");
 }
+// What the entries the list shows can become: slips, rows to paste into a
+// spreadsheet, and an Excel file.
+let listedEntries = [];
+function listActions(list, numberOf) {
+  listedEntries = list.map((r) => r.ID);
+  const buttons = slipButtons(list, numberOf) +
+    (list.some(reportable) ? '<button type="button" class="secondary" data-act="copyRows">Copy rows</button><button type="button" class="secondary" data-act="saveRows">Save as Excel</button>' : "");
+  return buttons && '<div class="actions list-actions">' + buttons + '</div><p class="rows-done" role="status"></p>';
+}
+// Takes the bookings on the list to a file or the clipboard, and says below
+// the buttons how many went and which entries stayed.
+async function takeRows(done, take) {
+  const byID = new Map(rows().map((r) => [r.ID, r])), listed = listedEntries.map((id) => byID.get(id)).filter(Boolean);
+  const lines = bookingLines(listed), left = new Map();
+  for (const r of listed) if (!reportable(r)) left.set(entryType(r), (left.get(entryType(r)) || 0) + 1);
+  // A list filtered anew meanwhile has a place of its own, which stays empty.
+  const place = article.querySelector(".rows-done");
+  if (!place) return;
+  place.innerHTML = notice.textContent = "";
+  await take(lines);
+  place.innerHTML = icon("Check") + "<span>" + esc(done(lines.length)) + "</span>" +
+    (left.size ? "<small>Not included, being neither income nor expense: " + [...left].map(([type, count]) => count + " × <span>" + type + "</span>").join(", ") + "</small>" : "");
+}
+async function copyRows(lines) {
+  try {
+    await navigator.clipboard.writeText(copiedRows(lines));
+  } catch {
+    throw Error("This browser did not let BONFIRE copy. Save the rows as Excel instead.");
+  }
+}
+async function saveRows(lines) {
+  const language = interfaceLanguage(), title = translatedIn(language, "Bookings") + " " + today();
+  const { bookingSheet } = await import("./export.js");
+  download(bookingSheet({ title, lines }, { language }), title + ".xlsx");
+}
+document.addEventListener("click", (e) => {
+  const act = e.target.closest?.('[data-act="copyRows"],[data-act="saveRows"]')?.dataset.act;
+  if (act === "saveRows") action(() => takeRows((n) => (n === 1 ? "1 booking saved as Excel" : n + " bookings saved as Excel"), saveRows));
+  // Not by way of action(), which may wait: a browser lets a page copy only right after the click.
+  if (act === "copyRows")
+    takeRows((n) => (n === 1 ? "1 booking copied" : n + " bookings copied"), copyRows).catch((error) => (notice.textContent = error.message));
+});
 function checkSlips(ids) {
   if (!ids.length) throw Error("Select the bookings to print.");
   if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
@@ -2118,7 +2183,7 @@ function journalTable(list, editable = []) {
   // The mark is explained above the table, where it is read before the rows.
   return (
     basis +
-    slipActions(sorted, numberOf) +
+    listActions(sorted, numberOf) +
     (outside
       ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.</p>'
       : "") +
@@ -2449,18 +2514,24 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-assembly-report]");
   if (b) action(() => openAssemblyReport(b));
   const report = event.target.closest?.("[data-cash-report]");
-  if (report) action(() => openCashReport(report, report.dataset.cashReport === "audit"));
+  if (report) action(() => openCashReport(report, report.dataset.cashReport));
 });
-// The status report and the cash audit report of the general cashbook, up
-// to a chosen day of the fiscal year.
-async function openCashReport(trigger, audit) {
+// The reports of the general cashbook up to a chosen day of the fiscal year:
+// the dialog's title, the file's name and its button.
+const cashReports = {
+  status: ["Status report", "Status report", "Download PDF"],
+  audit: ["Report for the cash audit", "Cash audit", "Download PDF"],
+  yearly: ["Yearly report as an Excel file", "Yearly report", "Save Excel file"],
+};
+async function openCashReport(trigger, kind) {
+  const [title, name, save] = cashReports[kind], audit = kind !== "status", sheet = kind === "yearly";
   const org = rows().find((r) => r.Kind === "organization")?.Data || {};
   // Today, or the year's last day when today lies outside it.
   const now = today(), day = now >= (s.event.Starts || "") && now <= (s.event.Ends || now) ? now : s.event.Ends || now;
   // Kept as a total, the cashbook does not know each account's balance on the
   // day: the audit states it as read from the statement or counted.
   const documented = audit && !s.event.Accounts ? await documentedAccounts() : [];
-  openEditor(trigger, audit ? "Report for the cash audit" : "Status report",
+  openEditor(trigger, title,
     form("cash-report",
       field("asOf", "Bookings up to", "date", true, day) +
       (audit
@@ -2469,10 +2540,10 @@ async function openCashReport(trigger, audit) {
           (documented.length
             ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
               documented.map((b) => amountField("balance-" + esc(b.ID), "Balance · " + verbatim(b.Name))).join("") +
-              "</div></fieldset>"
+              "</div>" + (sheet ? '<p class="muted">What stays empty can be typed into the Excel file. Its sums follow.</p>' : "") + "</fieldset>"
             : "")
         : ""),
-      "Download PDF", button("cancel", "Cancel", true)));
+      save, button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   f.elements.asOf.min = s.event.Starts || "";
   f.elements.asOf.max = s.event.Ends || "";
@@ -2484,16 +2555,18 @@ async function openCashReport(trigger, audit) {
       values.balances = new Map(documented.filter((b) => String(values["balance-" + b.ID] || "").trim()).map((b) => [b.ID, typedCents(values["balance-" + b.ID])]));
       if (!values.asOf || (s.event.Starts && values.asOf < s.event.Starts) || (s.event.Ends && values.asOf > s.event.Ends))
         throw Error("Choose a day of the fiscal year.");
-      const blob = await cashReportFile(values, audit, org);
-      download(blob, translatedIn(interfaceLanguage(), audit ? "Cash audit" : "Status report") + " " + values.asOf + ".pdf");
+      const file = translatedIn(interfaceLanguage(), name) + " ";
+      download(await cashReportFile(kind, values, org), sheet ? plainName(file + reportYear() + ".xlsx") : file + values.asOf + ".pdf");
       closeEditor();
     });
   });
 }
-// Money in and out of the cashbook, as the closing counts it: deposits and
-// their returns too, so the totals lead from the opening to the book balance.
-const reportIn = new Set(["income", "donation", "payment", "presale", "card", "deposit"]);
-const reportOut = new Set(["expense", "fee", "reimbursement", "refund", "deposit-return"]);
+const reportYear = () => years.find((y) => y.ID === s.event.Year)?.Name || translatedIn(interfaceLanguage(), namedText(s.event));
+// The bookings among these as the reports list them, in the interface's language.
+function bookingLines(chosen, all = rows()) {
+  const language = interfaceLanguage();
+  return reportLines(chosen, { numberOf: journalNumberOf(all), all, wording: (r) => translatedIn(language, describedText(r)) });
+}
 // The accounts whose balances the fiscal year documents for this cashbook.
 async function documentedAccounts() {
   if (!fiscalYear()) return [];
@@ -2538,37 +2611,37 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
       : "",
   };
 }
-async function cashReportFile(values, audit, org) {
-  const language = interfaceLanguage(), t = (text) => translatedIn(language, text);
-  const all = rows(), numberOf = journalNumberOf(all);
+async function cashReportFile(kind, values, org) {
+  const language = interfaceLanguage(), t = (text) => translatedIn(language, text), audit = kind === "audit";
+  const all = rows(), lines = bookingLines(all.filter((r) => r.Data.Date <= values.asOf), all);
   const money = (v) => (v == null ? "—" : eur(v));
-  const booked = all.filter((r) => !r.Data.Retired && r.Data.Date && r.Data.Date <= values.asOf && r.Data.Amount != null &&
-    (reportIn.has(r.Kind) || reportOut.has(r.Kind)))
-    .sort((a, b) => (numberOf.get(a.ID) || 0) - (numberOf.get(b.ID) || 0));
-  const income = booked.filter((r) => reportIn.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
-  const spent = booked.filter((r) => reportOut.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
+  const income = sumOf(lines, "in"), spent = sumOf(lines, "out");
   const { start, openings, closings, accounts, note } = await reportBalances(all, values.asOf, money, values.balances);
+  const auditors = { names: [values.auditorA || "", values.auditorB || ""], place: values.place || "", date: today() };
+  const { cashReport, yearlyReport } = await import("./export.js");
+  if (kind === "yearly")
+    return yearlyReport({
+      title: t("Yearly report") + " " + reportYear(), organization: org.Label || "", logo: org.File || "",
+      starts: s.event.Starts, asOf: values.asOf, opening: start, lines, accounts, audit: auditors,
+    }, { language });
   const end = start == null ? null : start + income - spent;
   // The audit ends with every account, its opening balance and its balance on
   // the day, as the annual report lists them, and what they differ from the book.
   const sum = (key) => (accounts.length && accounts.every((a) => a[key] != null) ? accounts.reduce((n, a) => n + a[key], 0) : null);
   const held = sum("current");
-  const { cashReport } = await import("./export.js");
-  const year = years.find((y) => y.ID === s.event.Year)?.Name || namedText(s.event);
   return cashReport({
-    title: (audit ? t("Cash audit") : t("Status report")) + " " + year,
+    title: t(cashReports[kind][1]) + " " + reportYear(),
     subtitle: t("Bookings up to") + " " + documentDate(values.asOf, language),
     organization: org.Label || "",
     logo: org.File || "",
     openingHeading: t("Opening balance on") + " " + documentDate(s.event.Starts, language),
     openings,
     opening: { label: t("Opening balance"), amount: money(start) },
-    lines: booked.map((r) => ({
-      number: numberOf.get(r.ID) || "",
-      date: r.Data.Date,
-      text: [t(describedText(r)), r.Data.Category].filter(Boolean).join(" · "),
-      out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
-      in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
+    lines: lines.map((line) => ({
+      ...line,
+      text: [line.text, line.category].filter(Boolean).join(" · "),
+      out: line.out == null ? "" : eur(line.out),
+      in: line.in == null ? "" : eur(line.in),
     })),
     totals: { out: eur(spent), in: eur(income) },
     result: { label: t(income - spent < 0 ? "Loss" : "Profit"), amount: eur(income - spent) },
@@ -2587,9 +2660,68 @@ async function cashReportFile(values, audit, org) {
       : null,
     // Balances stated for the audit leave nothing to explain.
     note: note && !(audit && held != null) ? t(note) : "",
-    audit: audit ? { names: [values.auditorA || "", values.auditorB || ""], place: values.place || "", date: today() } : null,
+    audit: audit ? auditors : null,
   }, { language });
 }
+// The accounts of the general cashbook with their last check, on its overview.
+// The server sends them with the bookings they are compared with, to those who
+// keep the books, for a cashbook kept as a total.
+const checksCash = () => page === "Übersicht" && !overviewPeriod && !!s.cash;
+function cashCheckHere() {
+  const now = today();
+  return checkedBalances(s.cash, rows(), {
+    opening: openingState(s.event, rows()).start,
+    // Balances are read today, so only a year under way can be checked.
+    mayCheck: writableWorkspace() && !s.yearClosed && now >= (s.event.Starts || "") && now <= (s.event.Ends || now),
+    waiting: heldByEvents(events),
+  });
+}
+function openCashCheck(trigger) {
+  const day = today(), event = s.event.ID, accounts = s.cash.Accounts;
+  let id = "", sent = "";
+  openEditor(trigger, "Check the cash",
+    form("cash-check-form",
+      '<p class="muted form-wide">Balance from the statement or counted, today</p>' +
+      accounts.map((account) => amountField(esc(account.ID), verbatim(account.Name), true)).join("") +
+      '<div class="form-wide">' + balanceLine("BookOpen", "Book balance", "") + balanceLine("Landmark", "Difference", "") + "</div>",
+      "Save check", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form"), [book, difference] = f.querySelectorAll(".balance-row strong");
+  const stated = () => Object.fromEntries(accounts.map((account) => [account.ID, typedCents(f.elements[account.ID].value)]));
+  const compare = () => {
+    const cents = bookOn(rows(), day);
+    let apart = null;
+    try {
+      const held = Object.values(stated()).reduce((n, amount) => n + amount, 0);
+      if (cents != null) apart = held - cents;
+    } catch {
+      // Something is still missing.
+    }
+    book.textContent = eur(cents);
+    difference.textContent = apart == null ? "—" : eur(apart);
+    difference.className = apart == null ? "" : apart ? "apart" : "even";
+  };
+  compare();
+  f.addEventListener("input", compare);
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    action(async () => {
+      // Sent again after a lost answer, it stays one check; with other amounts
+      // it is another one.
+      const Amounts = stated(), amounts = JSON.stringify(Amounts);
+      if (amounts !== sent) [id, sent] = [crypto.randomUUID(), amounts];
+      await api("balance-checks", { ID: id, Event: event, Day: day, Amounts });
+      await sync();
+      show();
+      closeEditor();
+      confirmDone("The check is saved.");
+    });
+  });
+}
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.('[data-act="checkCash"]');
+  if (b) action(() => openCashCheck(b));
+});
 // The general cashbook's plan for the fiscal year beside what has been
 // booked, per category: for accounts that keep the books, on the overview.
 let budgetShown = null, budgetActual = null, budgetRequest = 0;
@@ -2625,8 +2757,8 @@ function budgetPanel(plan, actual) {
   const writable = !s.closed && !s.yearClosed;
   const edit = writable ? '<button type="button" class="secondary" data-budget-edit aria-haspopup="dialog">' + (plan.Revision ? "Edit plan" : "Plan the year") + "</button>" : "";
   const planned = Object.keys(plan.Income).length + Object.keys(plan.Expenses).length;
-  if (!planned)
-    return '<section id="budget"><h2>Plan and actual</h2><p class="muted">No plan for this fiscal year yet. A plan per category shows here beside the bookings.</p>' + edit + "</section>";
+  const drawn = (inner) => foldable("budget", "Plan and actual", inner + edit, shortOverview() ? unfolded : null);
+  if (!planned) return drawn('<p class="muted">No plan for this fiscal year yet. A plan per category shows here beside the bookings.</p>');
   const side = (title, planKey, actualKey, outflow) => {
     const names = [...new Set([...Object.keys(plan[planKey]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
     return (
@@ -2647,7 +2779,7 @@ function budgetPanel(plan, actual) {
       "</tbody></table></div>"
     );
   };
-  return '<section id="budget"><h2>Plan and actual</h2>' + side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true) + edit + "</section>";
+  return drawn(side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true));
 }
 const budgetHead = '<div class="budget-line budget-head" aria-hidden="true"><span>Category</span><span>Planned amount in EUR</span></div>';
 // The plan's editor: one line per category on each side, with room for new
@@ -3956,7 +4088,7 @@ function formFields(k, countPhase = "") {
             Object.keys(types).filter((n) => n !== "attachment"),
           )
         : bookingPicker(rows(), edit?.Data.Reference || "", journalNumberOf())) +
-      documentField +
+      documentField(keepsFile(edit) ? edit.Data.Filename || edit.Data.Label : null) +
       '<p class="hint muted">Photos are saved without the place they were taken, large ones reduced. The saved picture is the one archived. Several photos become one PDF, a page each.</p>' +
       '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>';
   else if (k === "template")
@@ -4196,20 +4328,23 @@ function rememberBookingList() {
   bookingReturn = {scope: bookingScope(), filter, journalFilters, row: lastBookingRow, scroll: window.scrollY};
 }
 // A booking in the open cashbook can be deleted with a reason by anyone who
-// keeps the books, while nothing refers to it; the server checks the rest.
-// An open event deletes its own bookings the same way, a receivable included;
-// a settlement's booking or a correction's replacement keeps its workflow.
-function deletableBooking(row) {
+// keeps the books, while nothing refers to it but its receipts, which go with
+// it; the server checks the rest. An open event deletes its own bookings the
+// same way, a receivable included; a settlement's booking or a correction's
+// replacement keeps its workflow.
+const receiptsOf = (row) => rows().filter((r) => r.Kind === "attachment" && r.Data.Reference === row.ID);
+function deletableBooking(row, receipts = []) {
   const general = s.event.General;
   return (
     !offlineEnabled && !!row && !s.closed && keepsBooks(s.role) &&
     (journalKinds.has(row.Kind) || row.Kind === "bill" || (!general && row.Kind === "sponsorship")) &&
     !["card", "fee", "payout", "cashback"].includes(row.Kind) &&
     !isImportedBooking(row) && (general ? !assignmentOf(row) : !row.ID.startsWith("settlement") && !row.Data.Fields?.previous) &&
-    !rows().some((r) => r.ID !== row.ID && refersTo(r, row.ID))
+    !rows().some((r) => r.ID !== row.ID && !receipts.includes(r) && refersTo(r, row.ID))
   );
 }
-// One of one's own is corrected without a typed reason under the same limit.
+// One of one's own is corrected without a typed reason under the same limit,
+// and one without a receipt.
 function ownOpenBooking(row) {
   return s.event.General && deletableBooking(row) && row.Device === s.device;
 }
@@ -4259,41 +4394,41 @@ async function storedFile(url) {
 }
 // On a phone a link to a file leaves the installed app: its window counts as
 // another site's, and the sign-in goes only with requests that come from a
-// page of BONFIRE. There the page fetches a receipt itself: a photo to open
-// shows above the details, any other file goes to the device.
-entryDialog.addEventListener("click", (e) => {
-  const link = e.target.closest("a[data-receipt]");
-  if (!link || !matchMedia("(display-mode: standalone) and (any-pointer: coarse)").matches) return;
-  e.preventDefault();
-  action(async () => {
-    const said = link.closest("li").querySelector("[role=status]");
-    entryDialog.querySelector(".entry-error").textContent = "";
-    said.textContent = "Loading…";
-    const file = await storedFile(link.href).finally(() => (said.textContent = ""));
-    // The details were closed meanwhile.
-    if (!link.getClientRects().length) return;
-    const name = evidenceName(rows().find((r) => r.ID === link.dataset.receipt)?.Data.Filename, file.type);
-    if (file.type.startsWith("image/") && !link.hasAttribute("download")) return showPhoto(file, name);
-    download(file, name);
-    said.textContent = "Saved on this device, in its downloads.";
-  });
-});
-// Closed by its button, by Escape or by Back, and with the details below it.
-function showPhoto(blob, name) {
-  const d = document.createElement("dialog"), url = URL.createObjectURL(blob), withdraw = () => d.close();
-  d.className = "entry-modal receipt-photo";
-  d.setAttribute("aria-labelledby", "receipt-photo-title");
-  d.innerHTML = '<div class="panel-head"><h2 id="receipt-photo-title" translate="no">' + esc(name) + '</h2><button type="button" class="entry-close" aria-label="Close" title="Close">×</button></div><img alt="Photo of the receipt" src="' + url + '">';
-  d.querySelector("button").addEventListener("click", withdraw);
-  entryDialog.addEventListener("close", withdraw, { once: true });
-  d.addEventListener("close", () => {
-    entryDialog.removeEventListener("close", withdraw);
-    d.remove();
-    URL.revokeObjectURL(url);
-  }, { once: true });
-  document.body.append(d);
-  d.showModal();
+// page of BONFIRE. There the page fetches a receipt itself: one to open shows
+// above the details, any other goes to the device, as does a PDF that cannot
+// be shown. A phone's browser that shows no PDF itself opens them here too.
+function receiptOpensHere(link, name) {
+  if (!matchMedia("(any-pointer: coarse)").matches) return false;
+  return matchMedia("(display-mode: standalone)").matches || (!navigator.pdfViewerEnabled && !link.hasAttribute("download") && /\.pdf$/i.test(name));
 }
+// Loading one changes nothing, so the details can be left meanwhile; the
+// receipt asked for last is the one that shows.
+let receiptAsked = null;
+entryDialog.addEventListener("click", async (e) => {
+  const link = e.target.closest("a[data-receipt]"), stored = link && rows().find((r) => r.ID === link.dataset.receipt)?.Data.Filename;
+  if (!link || !receiptOpensHere(link, stored)) return;
+  e.preventDefault();
+  const said = link.closest("li").querySelector("[role=status]"), open = !link.hasAttribute("download");
+  if (receiptAsked === said) return;
+  receiptAsked = said;
+  const wanted = () => receiptAsked === said && link.getClientRects().length > 0;
+  entryDialog.querySelector(".entry-error").textContent = "";
+  said.textContent = "Loading…";
+  let result = "";
+  try {
+    const file = await storedFile(link.href), name = evidenceName(stored, file.type);
+    const shown = open && wanted() && (await showReceipt(file, name, entryDialog, wanted));
+    if (!shown && wanted()) {
+      download(file, name);
+      result = (open ? "This file cannot be shown here. " : "") + "Saved on this device, in its downloads.";
+    }
+  } catch (failed) {
+    if (wanted()) action(() => { throw failed; });
+  }
+  if (receiptAsked === said) receiptAsked = null;
+  said.textContent = result;
+  if (result) said.scrollIntoView({ block: "nearest" });
+});
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
@@ -4303,7 +4438,7 @@ function inspectBooking(trigger) {
   const pay = open > 0 && editableKinds().includes("payment")
     ? '<button type="button" data-pay-claim="' + esc(row.ID) + '">Record payment</button>'
     : "";
-  const removable = deletableBooking(row);
+  const receipts = receiptsOf(row), removable = deletableBooking(row, receipts), { act, kept } = deletion(receipts.length);
   const destinations = moveDestinations(row);
   const slip = canPrintSlips() && slippable(row)
     ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '">' + (s.slips?.[row.ID] ? "Print receipt slip again" : "Print receipt slip") + "</button>"
@@ -4316,12 +4451,13 @@ function inspectBooking(trigger) {
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
+        (removable && kept ? '<p class="muted">' + kept + "</p>" : "") +
         "<p class=\"muted\">Later bookings move up one journal number. The reason is recorded in the audit trail.</p>" +
         (removable
           ? '<form id="booking-delete" class="booking-manage-step">' +
             // The prefilled reason is stored as written, so it takes the interface language.
             field("reason", "Reason for deleting", "text", true, translatedIn(interfaceLanguage(), "Entered by mistake")) +
-            '<div class="actions"><button class="secondary">Delete booking</button></div></form>'
+            '<div class="actions"><button class="secondary">' + act + "</button></div></form>"
           : "") +
         (destinations.length
           ? '<form id="booking-move" class="booking-manage-step">' +
@@ -4346,8 +4482,10 @@ function inspectBooking(trigger) {
         "<p><strong>" + (number ? "<span>" + esc("No. " + number) + "</span> · " : "") + described(row) + "</strong>" +
           (row.Data.Amount == null ? "" : " · " + esc(eur(row.Data.Amount))) + (row.Data.Date ? " · " + esc(dat(row.Data.Date)) : "") + "</p>" +
           '<p><span>Reason for deleting</span>: <span translate="no">' + esc(reason) + "</span></p>" +
-          "<p>Deleting cannot be undone. Later bookings move up one journal number; the reason is recorded in the audit trail.</p>",
-        "Delete booking"))) return;
+          (kept ? "<p>" + kept + "</p>" : "") +
+          "<p>You can undo this for 20 seconds, and enter the booking again later under “Deleted bookings”. Later bookings move up one journal number; the reason is recorded in the audit trail.</p>",
+        act))) return;
+      const removal = crypto.randomUUID();
       await api("events/entries", {
         Event: s.event.ID,
         Target: row.ID,
@@ -4355,13 +4493,14 @@ function inspectBooking(trigger) {
         Action: "remove",
         Destination: "",
         Reason: reason,
-        Request: crypto.randomUUID(),
+        Request: removal,
+        ...(receipts.length ? { With: receipts.map((r) => ({ Target: r.ID, Revision: r.Revision, Request: crypto.randomUUID() })) } : {}),
       });
       lastBookingRow = "";
       await sync();
       show();
       closeEditor();
-      confirmDone("The booking was deleted.");
+      offerBringBack({ removal, what: described(row) + (row.Data.Amount == null ? "" : " · " + esc(eur(row.Data.Amount))) });
     });
   });
   const mover = entryDialog.querySelector("#booking-move");
@@ -4432,8 +4571,58 @@ function inspectBooking(trigger) {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
   });
 }
+// Enters a deleted booking again. Asked for once more, as after a lost answer,
+// it is the same booking.
+async function enterAgain(removal) {
+  const { ID } = await api("events/removed", { Event: s.event.ID, Removal: removal });
+  await sync();
+  return ID;
+}
+async function undoDeletion(offer) {
+  const turn = endedSignIns;
+  dropDiscarded();
+  try {
+    lastBookingRow = await enterAgain(offer.removal);
+  } catch (error) {
+    // Without an answer the offer stands again; a refusal is final.
+    if (!error.signedOut && turn === endedSignIns && noAnswer(error)) offerBringBack(offer);
+    throw error;
+  }
+  show();
+  article.querySelector('[data-booking-detail="' + CSS.escape(lastBookingRow) + '"]')?.focus({ preventScroll: true });
+  confirmDone("The booking is back.");
+}
+// The bookings deleted from this workspace stand folded at the end of its
+// list, once there are any. They are read when they are looked at.
+let removedShown = {}, removedAsked = 0;
+const removedHere = () =>
+  removedShown.event === s.event.ID && removedShown.turn === endedSignIns ? removedList(removedShown.list, rows()) : '<p class="muted">Loading…</p>';
+const removedPanel = () =>
+  !offlineEnabled && s.removed && writableWorkspace()
+    ? foldable("removed-bookings", "Deleted bookings", "<div>" + removedHere() + "</div>", unfolded, { hint: String(s.removed) })
+    : "";
+async function fillRemoved() {
+  const host = article.querySelector("#removed-bookings");
+  if (!host?.open) return;
+  const event = s.event.ID, turn = endedSignIns, mine = ++removedAsked;
+  // Only the latest answer is shown, and only to the sign-in that asked.
+  const current = () => mine === removedAsked && turn === endedSignIns && s?.event.ID === event && host.isConnected;
+  try {
+    const list = await api("events/removed?event=" + encodeURIComponent(event));
+    if (!current()) return;
+    removedShown = { event, turn, list };
+    host.lastElementChild.innerHTML = removedHere();
+  } catch (error) {
+    if (current()) host.lastElementChild.textContent = error.message;
+  }
+}
+article.addEventListener("toggle", ({ target }) => {
+  if (target.id === "removed-bookings") void fillRemoved();
+}, true);
 // The bookings of the journal, as the server names them.
 const journalKinds = new Set("income expense refund deposit deposit-return transfer payment donation reimbursement card fee payout presale supply skim return cashback".split(" "));
+// What the list of deleted bookings holds, and can be entered again.
+const returnable = (kind) => journalKinds.has(kind) || ["bill", "sponsorship", "outlay"].includes(kind);
 const paidOn = (list, claim) =>
   list.filter((r) => r.Kind === "payment" && r.Data.Reference === claim).reduce((n, r) => n + (r.Data.Amount || 0), 0);
 // A payment for a claim starts from the claim: its label, contact and the
@@ -4816,7 +5005,7 @@ function records() {
   }
   if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
     detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
-      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button></div>');
+      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign.</p><p>The yearly report has the same columns as an Excel file: it can still be changed, and its sums follow.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button><button type="button" class="secondary" data-cash-report="yearly" aria-haspopup="dialog">Yearly report as an Excel file</button></div>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
@@ -4952,7 +5141,8 @@ function records() {
           ? pricesTable(set, editableKinds())
           : donationSum + table(set, editableKinds())) +
     detail +
-    "</section>"
+    "</section>" +
+    (isBookingList() ? removedPanel() : "")
   );
 }
 // The organization profile is one record: it is shown as the profile it is,
@@ -5112,7 +5302,7 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
 // Which news this account has read; null while that is not known, and on a
 // server that cannot say, when the overview lists none.
 let newsSeen = null;
-const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : ""));
+const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null));
 async function askNews() {
   const user = onlineUser, turn = endedSignIns;
   newsSeen = null;
@@ -8651,7 +8841,9 @@ async function openEventCleanup(trigger, workspace, message = "") {
       if (removing && !(await confirmStep("Remove this entry?",
         "<p><strong><span>" + esc(types[item.Kind] || item.Kind) + "</span> · " + own(item.Label) + "</strong>" +
           (item.Amount == null ? "" : " · " + esc(eur(item.Amount))) + (item.Date ? " · " + esc(dat(item.Date)) : "") + "</p>" +
-          "<p>Removing cannot be undone. The reason is recorded in the audit trail.</p>",
+          "<p>" + (returnable(item.Kind)
+            ? "You can enter the booking again later under “Deleted bookings”. The reason is recorded in the audit trail."
+            : "Removing cannot be undone. The reason is recorded in the audit trail.") + "</p>",
         "Remove entry"))) return;
       await api("events/entries", {
         ...values,
@@ -9741,6 +9933,8 @@ async function fillEventResults() {
     if (money) {
       money.innerHTML = openEventsMoney(spaces);
       money.hidden = !money.innerHTML;
+      const waiting = article.querySelector("#cash-waiting");
+      if (waiting) waiting.textContent = waitingNote(heldByEvents(spaces));
     }
     if (!host) return;
     host.innerHTML = trendEvents(spaces);
@@ -10094,6 +10288,8 @@ function show() {
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
+            folds: shortOverview() ? unfolded : null,
+            checks: checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
           },
@@ -10176,13 +10372,13 @@ function show() {
             route("Dokumente", "Print price list and cards", "secondary", "Files").replace("<button ", '<button data-doc="guests" ')
           : "");
   if (!offlineEnabled && (onOverview() || page === "Perioden"))
-    article
-      .querySelector(".page-head")
+    (article.querySelector(".page-end") || article.querySelector(".page-head"))
       ?.insertAdjacentHTML("beforeend", closingControls());
   fillEventResults();
   fillPreviousEvent();
   void fillRenewals();
   void fillBudget();
+  void fillRemoved();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
@@ -10460,6 +10656,19 @@ async function action(fn, waitIfBusy = false) {
     // So is one that waited for a sign-in that has ended: what it pointed at is gone.
     if (next && !entryDialog.open && turn === endedSignIns) action(next);
   }
+}
+// A corrected document keeps the file the server has of it unless another one
+// is chosen: naming the stored checksum and size, if there are any, says so.
+const keepsFile = (row) => !offlineEnabled && row?.Kind === "attachment" && attachmentAvailable(row.Data);
+async function fileOf(form, picked, full) {
+  if (picked.length || !keepsFile(edit)) return documentOf(form, picked, full);
+  // Asked once: the draft came back without the file chosen in place of the stored one.
+  if (form.dataset.filesGone && !form.dataset.receiptAsked) {
+    form.dataset.receiptAsked = "true";
+    throw Object.assign(Error("The file you chose is missing. Choose it again, or save once more to keep the stored one."), { field: "file" });
+  }
+  const { Filename = "", Fields: { sha256, size } = {} } = edit.Data;
+  return { Filename, Fields: sha256 ? { sha256, size } : {} };
 }
 // The chosen files as the one document that is stored, checked as the server
 // checks it.
@@ -11359,7 +11568,7 @@ async function submit(f) {
       delete d.logo;
     }
     if (kind === "attachment") {
-      const { Fields, ...file } = await documentOf(f, picked, !!vals.fullPhoto);
+      const { Fields, ...file } = await fileOf(f, picked, !!vals.fullPhoto);
       Object.assign(d, file, { Fields: { ...d.Fields, ...Fields } });
     }
     if (d.positions) {
@@ -12189,6 +12398,22 @@ document.addEventListener("click", (e) => {
     action(() => toggleDecision(b, api));
     return;
   }
+  if (b.dataset.returnBooking) {
+    action(async () => {
+      let back;
+      try {
+        back = await enterAgain(b.dataset.returnBooking);
+      } catch (error) {
+        // Somebody else may have entered it again meanwhile.
+        void fillRemoved();
+        throw error;
+      }
+      // Its details open over the list, for a look at what came back.
+      showBooking(back);
+      confirmDone("The booking is back.");
+    });
+    return;
+  }
   if (b.dataset.act === "backToClosing" && closingReturn?.user === s?.user && closingReturn.year === selectedYear) {
     const origin = closingReturn;
     action(async () => {
@@ -12614,6 +12839,7 @@ document.addEventListener("click", (e) => {
       inspectBooking(b);
       return;
     }
+    if (b.dataset.showBooking) return showBooking(b.dataset.showBooking);
     if (b.dataset.repeatBooking) {
       const source = rows().find((r) => r.ID === b.dataset.repeatBooking) || renewalSource(b.dataset.repeatBooking);
       // Focus goes back to the booking in the list, as the details close.
@@ -13568,21 +13794,32 @@ function openSearchHit(h) {
     const missing = h.Kind === "booking" && h.Event === s?.event.ID && !rows().some((r) => r.ID === h.ID);
     if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear || missing)) await selectFiscalWorkspace(year, h.Event);
     closeEditor();
-    page = h.Kind === "contact" ? "Kontakte" : h.Kind === "original" ? "Dokumente" : s?.event.General ? "Journal" : "Zahlungen";
+    // The list opens narrowed to the hit, so its row is at hand.
+    if (h.Kind === "booking") return showBooking(h.ID, h.Label);
+    page = h.Kind === "contact" ? "Kontakte" : "Dokumente";
     edit = null;
     journalFilters = {};
-    // The list opens narrowed to the hit, so its row is at hand.
     filter = h.Kind === "original" ? "" : h.Label;
     if (h.Kind === "original" && s) Object.assign(chosenDocument(), { search: String(h.Number), unsent: false });
-    // A hit beyond the entries the journal lists at first is drawn as well.
-    journalReveal = h.Kind === "booking" ? h.ID : "";
     show();
-    journalReveal = "";
-    // Opened here: a click would be ignored while this action runs.
-    const row = h.Kind === "booking" && article.querySelector('[data-booking-detail="' + CSS.escape(h.ID) + '"]');
-    if (row) inspectBooking(row);
-    else article.focus();
+    article.focus();
   });
+}
+// A booking found elsewhere opens over its workspace's list, where it can be
+// corrected. search: what the list is narrowed to.
+function showBooking(id, search = "") {
+  page = s?.event.General ? "Journal" : "Zahlungen";
+  edit = null;
+  journalFilters = {};
+  filter = search;
+  // One beyond the entries the journal lists at first is drawn as well.
+  journalReveal = id;
+  show();
+  journalReveal = "";
+  // Opened here: a click would be ignored while an action runs.
+  const row = article.querySelector('[data-booking-detail="' + CSS.escape(id) + '"]');
+  if (row) inspectBooking(row);
+  else article.focus();
 }
 // Shortcuts for desk work. Ctrl+K (⌘K on a Mac) searches every workspace.
 // The single keys can be turned off: N records with the page's Record button,

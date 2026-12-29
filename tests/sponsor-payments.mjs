@@ -215,7 +215,7 @@ try {
   await details.locator("#booking-delete [name=reason]").fill("Test claim " + tag);
   await details.locator("#booking-delete").getByRole("button", { name: "Delete booking" }).click();
   await confirm.getByRole("button", { name: "Delete booking" }).click();
-  await page.getByText("The booking was deleted.").waitFor();
+  await page.locator("#discarded").getByText("Deleted: ").waitFor();
   assert.ok(!(await entries()).some((r) => r.ID === withdrawn.Target), "The withdrawn receivable is still there.");
   await desk.context.close();
 

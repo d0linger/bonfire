@@ -42,6 +42,7 @@ try {
   for (const [width, user, secret] of [[1440, "leitung", testPassword()], [390, reader, password]]) {
     const page = await browser.newPage({viewport:{width,height:844},hasTouch:width===390});
     page.setDefaultTimeout(20000);
+    if (width === 390) await page.addInitScript(() => Object.defineProperty(navigator, "pdfViewerEnabled", { get: () => false }));
     await page.goto(origin);
     await page.locator("#login [name=user]").fill(user);
     await page.locator("#login [name=pass]").fill(secret);
@@ -86,6 +87,8 @@ try {
     const opening = page.context().waitForEvent("response", res => res.url() === url.href);
     await open.click();
     assert.equal((await opening).status(),200);
+    // A phone's browser that shows no PDF itself has it above the details.
+    if (width === 390) await page.getByRole("dialog",{name:"First receipt.pdf"}).getByRole("button",{name:"Close"}).click();
     for (const tab of page.context().pages()) if (tab !== page) await tab.close();
     await page.bringToFront();
     const response = await page.request.get(url.href);

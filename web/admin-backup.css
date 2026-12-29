@@ -89,6 +89,16 @@
     white-space: normal;
   }
 }
+/* What to do and what to keep stand beside each other, their button below. */
+.bk fieldset > .bk-pair {
+  flex: 1 1 100%;
+}
+.bk .bk-pair p {
+  margin: 0.5rem 0 0;
+}
+.bk .bk-pair label ~ label {
+  margin-top: 0.7rem;
+}
 .bk dl {
   display: grid;
   grid-template-columns: auto 1fr;

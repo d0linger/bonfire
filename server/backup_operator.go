@@ -16,7 +16,7 @@ import (
 
 // This command runs inside the worker container via an operator's Docker session.
 func runOperatorBackup(args []string) error {
-	usage := errors.New("Use operator-backup status, ready, backup <local|s3>, schedule <local|s3> <cron> <retention days>, or restore <local|s3> <archive name> RESTORE")
+	usage := errors.New("Use operator-backup status, ready, backup <local|s3>, schedule <local|s3> <cron|bookings> <retention days|steps>, or restore <local|s3> <archive name> RESTORE")
 	if len(args) == 0 {
 		return usage
 	}
@@ -31,11 +31,16 @@ func runOperatorBackup(args []string) error {
 		switch {
 		case action == "backup" && len(args) == 2:
 		case action == "schedule" && len(args) == 4:
-			days, err := strconv.Atoi(args[3])
-			if err != nil {
-				return usage
+			if command.Bookings = args[2] == "bookings"; !command.Bookings {
+				command.Cron = args[2]
 			}
-			command.Cron, command.Days = args[2], days
+			if command.Steps = args[3] == "steps"; !command.Steps {
+				days, err := strconv.Atoi(args[3])
+				if err != nil {
+					return usage
+				}
+				command.Days = days
+			}
 		case action == "restore" && len(args) == 4:
 			command.Name, command.Confirmation = args[2], args[3]
 		default:
