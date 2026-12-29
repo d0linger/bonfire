@@ -89,6 +89,7 @@ import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
+import { showReceipt } from "./receipt-view.js";
 import {
   createVault,
   readVault,
@@ -4393,41 +4394,41 @@ async function storedFile(url) {
 }
 // On a phone a link to a file leaves the installed app: its window counts as
 // another site's, and the sign-in goes only with requests that come from a
-// page of BONFIRE. There the page fetches a receipt itself: a photo to open
-// shows above the details, any other file goes to the device.
-entryDialog.addEventListener("click", (e) => {
-  const link = e.target.closest("a[data-receipt]");
-  if (!link || !matchMedia("(display-mode: standalone) and (any-pointer: coarse)").matches) return;
-  e.preventDefault();
-  action(async () => {
-    const said = link.closest("li").querySelector("[role=status]");
-    entryDialog.querySelector(".entry-error").textContent = "";
-    said.textContent = "Loading…";
-    const file = await storedFile(link.href).finally(() => (said.textContent = ""));
-    // The details were closed meanwhile.
-    if (!link.getClientRects().length) return;
-    const name = evidenceName(rows().find((r) => r.ID === link.dataset.receipt)?.Data.Filename, file.type);
-    if (file.type.startsWith("image/") && !link.hasAttribute("download")) return showPhoto(file, name);
-    download(file, name);
-    said.textContent = "Saved on this device, in its downloads.";
-  });
-});
-// Closed by its button, by Escape or by Back, and with the details below it.
-function showPhoto(blob, name) {
-  const d = document.createElement("dialog"), url = URL.createObjectURL(blob), withdraw = () => d.close();
-  d.className = "entry-modal receipt-photo";
-  d.setAttribute("aria-labelledby", "receipt-photo-title");
-  d.innerHTML = '<div class="panel-head"><h2 id="receipt-photo-title" translate="no">' + esc(name) + '</h2><button type="button" class="entry-close" aria-label="Close" title="Close">×</button></div><img alt="Photo of the receipt" src="' + url + '">';
-  d.querySelector("button").addEventListener("click", withdraw);
-  entryDialog.addEventListener("close", withdraw, { once: true });
-  d.addEventListener("close", () => {
-    entryDialog.removeEventListener("close", withdraw);
-    d.remove();
-    URL.revokeObjectURL(url);
-  }, { once: true });
-  document.body.append(d);
-  d.showModal();
+// page of BONFIRE. There the page fetches a receipt itself: one to open shows
+// above the details, any other goes to the device, as does a PDF that cannot
+// be shown. A phone's browser that shows no PDF itself opens them here too.
+function receiptOpensHere(link, name) {
+  if (!matchMedia("(any-pointer: coarse)").matches) return false;
+  return matchMedia("(display-mode: standalone)").matches || (!navigator.pdfViewerEnabled && !link.hasAttribute("download") && /\.pdf$/i.test(name));
 }
+// Loading one changes nothing, so the details can be left meanwhile; the
+// receipt asked for last is the one that shows.
+let receiptAsked = null;
+entryDialog.addEventListener("click", async (e) => {
+  const link = e.target.closest("a[data-receipt]"), stored = link && rows().find((r) => r.ID === link.dataset.receipt)?.Data.Filename;
+  if (!link || !receiptOpensHere(link, stored)) return;
+  e.preventDefault();
+  const said = link.closest("li").querySelector("[role=status]"), open = !link.hasAttribute("download");
+  if (receiptAsked === said) return;
+  receiptAsked = said;
+  const wanted = () => receiptAsked === said && link.getClientRects().length > 0;
+  entryDialog.querySelector(".entry-error").textContent = "";
+  said.textContent = "Loading…";
+  let result = "";
+  try {
+    const file = await storedFile(link.href), name = evidenceName(stored, file.type);
+    const shown = open && wanted() && (await showReceipt(file, name, entryDialog, wanted));
+    if (!shown && wanted()) {
+      download(file, name);
+      result = (open ? "This file cannot be shown here. " : "") + "Saved on this device, in its downloads.";
+    }
+  } catch (failed) {
+    if (wanted()) action(() => { throw failed; });
+  }
+  if (receiptAsked === said) receiptAsked = null;
+  said.textContent = result;
+  if (result) said.scrollIntoView({ block: "nearest" });
+});
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
   if (!isBookingList() || !row || !monetary.has(row.Kind)) return;

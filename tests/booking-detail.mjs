@@ -86,6 +86,8 @@ try {
     const opening = page.context().waitForEvent("response", res => res.url() === url.href);
     await open.click();
     assert.equal((await opening).status(),200);
+    // A phone's browser that shows no PDF itself has it above the details.
+    if (width === 390) await page.getByRole("dialog",{name:"First receipt.pdf"}).getByRole("button",{name:"Close"}).click();
     for (const tab of page.context().pages()) if (tab !== page) await tab.close();
     await page.bringToFront();
     const response = await page.request.get(url.href);

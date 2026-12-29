@@ -2979,13 +2979,64 @@ dialog.entry-modal.confirm-step {
 dialog.entry-modal.receipt-photo {
   width: fit-content;
 }
-.receipt-photo h2 {
+:is(.receipt-photo, .receipt-pdf) h2 {
   overflow-wrap: anywhere;
 }
 .receipt-photo img {
   display: block;
   max-width: 100%;
   height: auto;
+}
+/* A PDF there: one page on a dark ground that scrolls once it is enlarged,
+   with its keys below. */
+dialog.entry-modal.receipt-pdf[open] {
+  display: flex;
+  flex-direction: column;
+}
+.receipt-pdf > :not(.pdf-page) {
+  flex: none;
+}
+.pdf-page {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: min(50dvh, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--nav-hover);
+  color: var(--nav-ink);
+}
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--print-paper);
+}
+.pdf-page[aria-busy="true"] canvas {
+  opacity: 0.6;
+}
+.pdf-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.pdf-keys span {
+  flex: 1 1 100px;
+  max-width: 160px;
+  text-align: center;
+}
+.pdf-keys [data-turn],
+.pdf-keys [data-zoom] {
+  width: 46px;
+  padding: 0;
+  font-size: var(--text-lg);
+}
+.receipt-pdf > .hint:not(:empty) {
+  margin: 8px 0 0;
 }
 dialog.entry-modal::backdrop {
   background: var(--scrim);

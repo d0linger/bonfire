@@ -27,9 +27,14 @@ export const news = [
     text: "Four figures and the last bookings come first, and a tap opens a booking. The chart and the plan open with a tap on their title.",
   },
   {
+    edition: 3,
+    title: "PDF receipts on the phone",
+    text: "In the app on the phone, a PDF receipt opens above its booking, page by page, and can be enlarged. One that cannot be shown is saved on the device.",
+  },
+  {
     edition: 2,
     title: "Receipts in the installed app",
-    text: "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.",
+    text: "“Open receipt” now also works in the app on the phone, where a photo appears in BONFIRE.",
   },
   {
     edition: 2,
