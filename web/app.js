@@ -2837,7 +2837,9 @@ function lastPaid(form, contact) {
   }
   return asked.get(contact);
 }
-// Whether a correction still pays the invoice it was saved with, to the same payee.
+// Whether a correction still pays the invoice it was saved with, to the same
+// payee. A contact chosen for a payment saved without one says whom the money
+// went to, so the account it went to stays.
 function paysAsSaved(form) {
   const f = form.elements, saved = edit?.Data;
   return !!saved && f.field_bill.value === (saved.Fields?.bill || "") && (!f.Contact || !saved.Contact || f.Contact.value === saved.Contact);

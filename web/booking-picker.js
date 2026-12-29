@@ -51,21 +51,21 @@ export function bookingPicker(entries, chosen, numberOf) {
 // found: whether the entry of an ID is found.
 export function narrowPicker(box, found, searching) {
   const lines = [...box.querySelectorAll(".pick-row")].map((label) => ({ label, input: label.querySelector("input") }));
-  const hits = lines.filter((x) => !searching || found(x.input.value));
+  const hits = new Set(lines.filter((x) => !searching || found(x.input.value)));
   let pick = lines.find((x) => x.input.checked);
-  if (pick?.input.value === box.dataset.proposed && !hits.includes(pick)) pick = undefined;
-  if (searching && !pick && hits.length === 1) {
-    pick = hits[0];
+  if (pick?.input.value === box.dataset.proposed && !hits.has(pick)) pick = undefined;
+  if (searching && !pick && hits.size === 1) {
+    [pick] = hits;
     box.dataset.proposed = pick.input.value;
   }
   for (const x of lines) {
     x.input.checked = x === pick;
-    x.label.hidden = x !== pick && !hits.includes(x);
+    x.label.hidden = x !== pick && !hits.has(x);
     // The browser can ask for a choice only among entries it shows.
     x.input.required = !x.label.hidden;
   }
   if (!searching) delete box.dataset.proposed;
-  box.querySelector("[data-pick-none]").hidden = hits.length > 0;
+  box.querySelector("[data-pick-none]").hidden = hits.size > 0;
 }
 // The chosen entry in view within the list, which alone is scrolled.
 export function showPicked(form) {
