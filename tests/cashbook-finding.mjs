@@ -118,10 +118,13 @@ try {
     await form.locator("[name=Label]").fill("Hose receipt");
     await form.locator(".pick-row").filter({ hasText: "Opening balance" }).click();
     // Resumed after a reload, the choice is back and in view.
+    const picked = await chosen.inputValue();
+    assert.notEqual(picked, banner.Target);
     await page.reload();
     await page.getByRole("button", { name: "Resume entry" }).click();
     await form.waitFor();
     assert.equal(await form.locator("[name=Label]").inputValue(), "Hose receipt");
+    assert.equal(await chosen.inputValue(), picked);
     assert.ok(await inView(), "the resumed choice lies outside the list's view");
     await search.fill("hose 5.3.");
     await form.locator(".pick-row").filter({ hasText: "Hose test" }).click();
