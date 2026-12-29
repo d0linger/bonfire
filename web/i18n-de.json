@@ -3473,5 +3473,19 @@
   "The weekly check of the audit log could not be completed. BONFIRE tries again by itself.": "Die wöchentliche Prüfung des Audit-Logs konnte nicht abgeschlossen werden. BONFIRE versucht es von selbst noch einmal.",
   "Weekly checks": "Wöchentliche Prüfungen",
   "Operations": "Betrieb",
-  "Finance": "Finanzen"
+  "Finance": "Finanzen",
+  "Check bookings beside their receipts": "Buchungen neben ihrem Beleg prüfen",
+  "“Check receipts” above the list of bookings shows each one beside its receipt. One key marks it as checked and shows the next. What is unclear goes on a list to copy. An account that may only read can do this too.": "„Belege prüfen“ über der Buchungsliste zeigt jede Buchung neben ihrem Beleg. Eine Taste markiert sie als geprüft und zeigt die nächste. Was unklar ist, kommt auf eine Liste zum Kopieren. Das geht auch mit einem Konto, das nur lesen darf.",
+  "Move a booking with its receipts": "Buchung mit ihren Belegen umbuchen",
+  "A booking entered in the wrong place goes to its event in one step, and its receipts go with it. An event whose bookings have receipts can now be cleared and deleted as well.": "Eine am falschen Ort erfasste Buchung kommt in einem Schritt in die richtige Veranstaltung, ihre Belege gehen mit. Auch eine Veranstaltung, deren Buchungen Belege haben, lässt sich jetzt leeren und löschen.",
+  "The last bookings on the overview": "Die letzten Buchungen auf der Übersicht",
+  "On a computer they now stand right below the figures, and a click opens the booking.": "Am Computer stehen sie jetzt gleich unter den Kennzahlen, und ein Klick öffnet die Buchung.",
+  "Every sheet for an event in one PDF": "Alle Blätter für eine Veranstaltung in einem PDF",
+  "“Event folder” on the page Documents holds a list to sign for the wallets, a count sheet for each of them, the prices, and lines to write on should the network fail.": "Die „Veranstaltungsmappe“ auf der Seite „Dokumente“ enthält eine Ausgabeliste mit Unterschriften, ein Zählblatt je Geldtasche, die Preise und Zeilen zum Ausfüllen, falls das Netz ausfällt.",
+  "Count with one hand": "Mit einer Hand zählen",
+  "On the phone, each note and coin has keys for 1, 5 and 10 pieces or a whole roll. “Undo” takes back the last tap, and the screen stays on while you count.": "Am Handy hat jeder Schein und jede Münze Tasten für 1, 5 und 10 Stück oder eine ganze Rolle. „Rückgängig“ nimmt den letzten Tipp zurück, und der Bildschirm bleibt beim Zählen an.",
+  "The copy in S3 is tested too": "Auch die Kopie in S3 wird getestet",
+  "The scheduled restore test now takes the local backup and the one in S3 storage in turn. The page Backup says for each when a test last passed.": "Der geplante Wiederherstellungstest nimmt jetzt abwechselnd das lokale Backup und das im S3-Speicher. Die Seite „Backup“ nennt für beide den letzten gelungenen Test.",
+  "The audit log is checked every week": "Das Audit-Log wird jede Woche geprüft",
+  "BONFIRE logs every change to your books. Every Sunday it checks that no line of that log was altered or removed, keeps the result, and warns the administrators if something is wrong.": "BONFIRE hält jede Änderung an den Büchern im Audit-Log fest. Jeden Sonntag prüft es, ob darin eine Zeile verändert oder entfernt wurde, merkt sich das Ergebnis und warnt die Admins, wenn etwas nicht stimmt."
 }
