@@ -220,7 +220,7 @@ a {
 .skip:focus {
   top: 10px;
 }
-:is(button, input, select, textarea, summary, a, .wallet-table):focus-visible {
+:is(button, input, select, textarea, summary, a, .list):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -2147,55 +2147,101 @@ section .statement-line {
 .catalog-choices label + label {
   margin-top: 0.25rem;
 }
+/* The pieces a suggestion is made of: a field for each. */
 .catalog-pieces .pieces {
-  margin-top: 0.75rem;
-}
-/* Denominations: one row per note or coin, the running total stays in view. */
-.pieces {
   display: grid;
+  margin-top: 0.75rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
   gap: 12px 16px;
 }
-.pieces small {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.pieces input {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+/* Counting: a line for each note or coin with its keys, in two columns where
+   the form is wide enough. What the last key did and the total stay in view. */
+.count-pieces .pieces {
+  columns: 2 310px;
+  column-gap: 28px;
 }
 .piece-row {
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
-}
-.piece-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(4.4rem, 1.7fr) repeat(5, minmax(0, 1fr));
+  align-items: center;
   gap: 6px;
-  margin-top: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  break-inside: avoid;
 }
-.piece-steps button {
-  padding-inline: 0;
-  background: var(--surface);
-  border-color: var(--line-strong);
-  color: var(--ink);
+.piece-name small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.piece-name,
+.piece-row :is(input, button) {
   font-variant-numeric: tabular-nums;
 }
-.piece-steps button:hover {
-  background: var(--soft);
+.piece-row :is(input, button) {
+  min-height: 50px;
+  width: 100%;
+  padding-inline: 0;
+  text-align: center;
 }
-.count-total {
+.piece-row input {
+  appearance: textfield;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.piece-row input::-webkit-inner-spin-button {
+  display: none;
+}
+/* Fast taps count and do not zoom the page. */
+.count-pieces button {
+  touch-action: manipulation;
+  user-select: none;
+}
+.piece-row button small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.count-bar {
   position: sticky;
-  bottom: 0;
+  bottom: var(--save-row, 0px);
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 28px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-top: 3px solid var(--brand);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+/* A count the focus moves to comes into view above that bar. */
+:is(#record > .form-body, dialog.entry-modal):has(.count-bar) {
+  scroll-padding-bottom: calc(110px + var(--save-row, 0px));
+}
+.count-bar > * {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+.count-last p {
+  margin: 0;
+}
+.count-last small {
+  display: block;
+  color: var(--muted);
+}
+.count-last small[hidden] {
+  display: none;
+}
+.count-last button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
+.count-total {
   font-size: var(--text-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -4330,7 +4376,7 @@ details.trend-table {
     overflow-wrap: anywhere;
   }
 
-  .pieces input {
+  .catalog-pieces input {
     min-height: 48px;
     font-size: var(--text-xl);
   }
@@ -4388,6 +4434,10 @@ details.trend-table {
   dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
     min-width: 0;
     text-align: center;
+  }
+  /* What was counted stays in view above that row. */
+  dialog.entry-modal:has(#bulk-wallets) {
+    --save-row: calc(53px + max(12px, env(safe-area-inset-bottom, 0px)));
   }
   dialog.entry-modal:not(.detail-drawer) > :is(.entry-status, .entry-error):not(:empty) {
     margin-bottom: 12px;
@@ -4813,6 +4863,20 @@ details.trend-table {
   dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
     flex: 1 1 auto;
   }
+  .count-bar {
+    position: static;
+  }
+  /* The keys of a coin stand below its name. */
+  .piece-row {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .piece-name {
+    grid-column: 1 / -1;
+  }
+  .piece-row button > span {
+    font-size: var(--text-2xs);
+    overflow-wrap: normal;
+  }
   #tabbar :is(button, a) {
     flex: 1 1 0;
     padding: 0;
@@ -5052,6 +5116,9 @@ dialog > .session-warning,
     z-index: 2;
     padding-block: 8px;
     background: var(--surface);
+  }
+  dialog.entry-modal:has(#record) {
+    --save-row: 61px;
   }
 }
 

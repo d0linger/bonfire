@@ -80,7 +80,8 @@ try {
             b.offsetHeight &&
             !b.closest("dialog:not([open])"),
         );
-        // A scrolled list can extend behind a dialog footer. Measure the visible part.
+        // A scrolled list can extend behind a dialog footer, and the lines of a
+        // count behind its total. Measure the visible part.
         const boxes = controls
           .map((control) => {
             let { top, bottom, left, right } = control.getBoundingClientRect();
@@ -100,6 +101,8 @@ try {
                 right = Math.min(right, bounds.right);
               }
             }
+            const bar = control.closest(".count-pieces")?.querySelector(".count-bar");
+            if (bar && !bar.contains(control)) bottom = Math.min(bottom, bar.getBoundingClientRect().top);
             return { control, top, bottom, left, right };
           })
           .filter((box) => box.bottom > box.top && box.right > box.left);
@@ -556,7 +559,7 @@ try {
         );
       await dialog.getByLabel("Amount in EUR").fill("99,00");
       await mode.selectOption("pieces");
-      await quick(1000, 2).click();
+      await quick(1000, 1).click({ clickCount: 2 });
       await quick(100, 5).click();
       assert.match(await dialog.locator("#count-total").innerText(), /25,00/);
       await check("Change top-up denominations", dialog);
@@ -609,7 +612,7 @@ try {
             await quick(200, 1).click();
             await quick(200, 1).click();
           } else {
-            for (const step of [10, 5, 2]) await quick(200, step).click();
+            for (const step of [5, 5, 5, 1, 1]) await quick(200, step).click();
           }
         }
         await dialog

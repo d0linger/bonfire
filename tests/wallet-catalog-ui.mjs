@@ -104,7 +104,7 @@ try {
       await form.getByLabel("Change source").selectOption("main-cashbox");
       await form.getByLabel("Enter amount", { exact: true }).selectOption("pieces");
       await form.locator('[data-denomination="1000"][data-step="1"]').click();
-      await form.locator('[data-denomination="100"][data-step="2"]').click();
+      await form.locator('[data-denomination="100"][data-step="1"]').click({ clickCount: 2 });
     }
     assert.match(await form.locator("#bulk-per-wallet").innerText(), perWallet);
     assert.match(await form.locator("#bulk-total").innerText(), aggregate);

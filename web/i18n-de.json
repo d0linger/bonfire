@@ -3440,5 +3440,12 @@
   "What for": "Wofür",
   "Payer": "Zahler",
   "Should BONFIRE be out of reach: note it here and enter it later.": "Falls BONFIRE nicht erreichbar ist: hier eintragen und später nachtragen.",
-  "Write the number of the line on the receipt.": "Die Zeilennummer auf den Beleg schreiben."
+  "Write the number of the line on the receipt.": "Die Zeilennummer auf den Beleg schreiben.",
+  "Roll {} at {}": "Rolle {} zu {}",
+  "Last:": "Zuletzt:",
+  "Roll": "Rolle",
+  "Roll {}": "Rolle {}",
+  "Screen stays on": "Bildschirm bleibt an",
+  "Take 1 away at {}": "1 Stück zu {} wegnehmen",
+  "Change across all wallets, scrollable sideways": "Wechselgeld über alle Geldtaschen, seitlich scrollbar"
 }

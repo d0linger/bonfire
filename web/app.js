@@ -11,7 +11,8 @@ import {
 } from "./booking-filters.js";
 import { correctionDifferences, hold, recordValues, restoreValues, travelling } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
-import { denominationFields, floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
+import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.js";
+import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { canOpenConsole, keepsBooks, openingState } from "./workplace.js";
@@ -5089,7 +5090,7 @@ function records() {
     if (plan.length)
       detail += panel(
         "Change across all wallets",
-        "<table><thead><tr><th>Denomination</th><th>Required</th><th>Available</th><th>Shortfall</th></tr></thead><tbody>" +
+        '<div class="list" tabindex="0" role="region" aria-label="Change across all wallets, scrollable sideways"><table><thead><tr><th>Denomination</th><th>Required</th><th>Available</th><th>Shortfall</th></tr></thead><tbody>' +
           plan
             .map(
               (r) =>
@@ -5104,7 +5105,7 @@ function records() {
                 "</td></tr>",
             )
             .join("") +
-          "</tbody></table>",
+          "</tbody></table></div>",
       );
   }
   if (offlineEnabled && page === "Geldtaschen" && writableWorkspace()) {
@@ -5844,7 +5845,7 @@ async function resumeRecord(files = []) {
   form.dataset.methodChosen = form.dataset.ibanTyped = "true";
   showTransfer(form);
   if (form.elements.field_countMode) updateCountOptions(form);
-  if (form.querySelector("#count-total")) updateCount(form);
+  if (form.querySelector("#count-total")) showPieces(form);
   if (form.elements.withPieces) updateBookingPieces(form);
   updateChoices(form);
   if (form.elements.sourceWallet) updateChangeSource(form);
@@ -10597,7 +10598,7 @@ function fillRecord(f, from = edit) {
   if (f.elements.withPieces) {
     f.elements.withPieces.checked = !!from.Data.Pieces;
     updateBookingPieces(f);
-  } else if (f.querySelector("#count-total")) updateCount(f);
+  } else if (f.querySelector("#count-total")) showPieces(f);
   // A donation taken over keeps its donor: the contact it named, or none.
   if (f.elements.donorMode) {
     f.elements.donorMode.value = from.Data.Status === "Anonym" ? "anonymous" : f.elements.Contact?.value ? "contact" : "person";
@@ -12153,11 +12154,12 @@ function updateBookingPieces(form) {
   if (!box) return;
   box.hidden = !on;
   for (const input of box.querySelectorAll(".pieces input")) input.disabled = !on;
+  countingIn(form, on);
   // An amount worked out from other fields stays so without denominations.
   const computed = form.elements.amount.dataset.computed === "sale";
   form.elements.amount.readOnly = on || computed;
   if (on) {
-    updateCount(form);
+    showPieces(form);
     form.elements.amount.value = amountInput(totalPieces(Object.fromEntries(denom.map((c) => [c, Number(form.elements["coin" + c].value || 0)]))));
   } else if (computed) saleProceeds(form);
   showTransfer(form);
@@ -12212,6 +12214,7 @@ function updateCountOptions(form) {
   form.querySelector(".count-pieces").hidden = manual;
   for (const input of form.querySelectorAll(".pieces input"))
     input.disabled = manual;
+  countingIn(form, !manual);
 }
 function updateChangeSource(form) {
   const account = form.elements.Account;
@@ -12230,28 +12233,11 @@ document.addEventListener("change", (e) => {
   if (e.target.form?.elements.field_countMode && e.target.matches('[name="Wallet"],[name="field_countMode"],[name="field_countScope"]'))
     updateCountOptions(e.target.form);
 });
-function updateCount(form) {
-  const pieces = {};
-  let valid = true;
-  for (const coin of denom) {
-    const input = form.elements["coin" + coin];
-    const count = Number(input.value || 0);
-    valid = valid && input.validity.valid;
-    pieces[coin] = count;
-    form.querySelector('[data-piece="' + coin + '"]').textContent = input
-      .validity.valid
-      ? eur(coin * count)
-      : "Check quantity";
-  }
-  form.querySelector("#count-total").textContent = valid
-    ? eur(totalPieces(pieces))
-    : "Check quantities";
-}
 document.addEventListener("input", (e) => {
   if (e.target.closest(".admin-console")) return;
   if (e.target.matches("#catalog-wallet .pieces input")) updateFloatInput(e.target.form);
   if (e.target.matches("#record .pieces input")) {
-    updateCount(e.target.form);
+    showPieces(e.target.form);
     if (e.target.form.elements.withPieces) updateBookingPieces(e.target.form);
   }
   if (e.target.id === "original-search") {
@@ -12644,22 +12630,7 @@ document.addEventListener("click", (e) => {
     };
     return;
   }
-  if (b.dataset.denomination) {
-    const input = b.form.elements["coin" + b.dataset.denomination];
-    const next = Number(input.value) + Number(b.dataset.step);
-    if (!input.validity.valid || next > Number(input.max)) {
-      input.focus();
-      input.setCustomValidity(
-        "Enter a whole number up to 1,000,000.",
-      );
-      input.reportValidity();
-      input.setCustomValidity("");
-      return;
-    }
-    input.value = String(next);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    return;
-  }
+  if (tapPiece(b)) return;
   if (
     b.dataset.adminRoute &&
     logged &&
