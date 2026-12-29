@@ -40,6 +40,13 @@ test("a booking entered later settles a difference, and a new one makes none", (
   assert.deepEqual(checked(check(115000), [...books, missing, earlier, next]), { held: 115000, book: 115000, difference: 0, since: 3 });
   // One of the same day that does not settle the difference is new as well.
   assert.deepEqual(checked(check(114500), [...books, missing, next]), { held: 114500, book: 115000, difference: -500, since: 2 });
+  // Once settled it stays so: what follows is new, of the same day or an earlier one.
+  const more = row("expense", day, 300, 13), older = row("expense", "2043-05-02", 300, 14), settled = { held: 114000, book: 114000, difference: 0 };
+  const half = [row("expense", "2043-05-02", 400, 13), row("expense", "2043-05-03", 600, 14)];
+  for (const [entered, since] of [[[missing, more], 1], [[earlier, older], 1], [[missing, more, older, next], 3], [[row("expense", day, 300, 11), earlier], 1], [[missing, ...half], 2]]) {
+    assert.deepEqual(checked(check(114000), [...books, ...entered]), { ...settled, since });
+    assert.deepEqual(checked(check(114000), [...entered, ...books].reverse()), { ...settled, since });
+  }
   // A booking corrected or deleted after the check changes what it is compared with.
   assert.deepEqual(checked(check(115000), books.slice(0, -1)), { held: 115000, book: 120000, difference: -5000, since: 0 });
 });

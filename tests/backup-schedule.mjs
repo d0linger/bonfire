@@ -12,7 +12,8 @@ import { disposableURL } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 const status = () => call("admin/backup?files=none");
-const plan = (target, { cron, days, bookings, steps }) => call("admin/backup", { action: "schedule", target, cron, days, bookings, steps });
+// A schedule after bookings has no times of its own; the worker keeps its weekly run as such.
+const plan = (target, { cron, days, bookings, steps }) => call("admin/backup", { action: "schedule", target, cron: bookings ? "" : cron, days, bookings, steps });
 // The worker looks every half minute at what was entered.
 const until = async (done, missing) => {
   for (let i = 0; i < 240; i++) {

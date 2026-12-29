@@ -16,9 +16,13 @@ async function check(y, width, height, phone) {
   const year = await call("years", { Name: "Check exercise " + y, Starts: day("01-01"), Ends: day("12-31") });
   const ledger = (await call("events?year=" + year.ID)).find((e) => e.General), inLedger = { "X-Bonfire-Event": ledger.ID };
   await call("manage", { Action: "accounts", Accounts: false }, 200, inLedger);
-  const book = (Kind, monthDay, Label, Amount) =>
-    call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date: day(monthDay), Label, Amount } }] });
-  await book("opening", "01-01", "Opening balance", 100000);
+  const enter = (o) => call("online?event=" + ledger.ID, { Ops: [o] });
+  const book = async (Kind, monthDay, Label, Amount) => {
+    const o = { ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date: day(monthDay), Label, Amount } };
+    await enter(o);
+    return o;
+  };
+  const opening = await book("opening", "01-01", "Opening balance", 100000);
   await book("income", "03-01", "Membership", 20000);
   // An event still open holds takings the cashbook does not know yet.
   const fair = await call("events", { Name: "Fair " + tag, Year: year.ID, Starts: day("06-01"), Ends: day("06-02") });
@@ -102,25 +106,38 @@ async function check(y, width, height, phone) {
   assert.equal(await lines(), shown + "Matches the book balance checked on 15/06/" + y + " Check the cash again");
   await audit("agreement");
 
-  // What is booked from then on is new and leaves the check as it was.
+  // What is booked from then on is new and leaves the check as it was, on the same day too.
+  await book("expense", "06-15", "Paper", 500);
+  await overview("06-15");
+  await says("1 booking since");
   await book("income", "06-20", "Collection", 7000);
   await overview("06-21");
-  await says("1 booking since");
-  assert.equal(await lines(), shown + "Matches the book balance checked on 15/06/" + y + " 1 booking since Check the cash again");
+  await says("2 bookings since");
+  assert.equal(await lines(), shown + "Matches the book balance checked on 15/06/" + y + " 2 bookings since Check the cash again");
   await again.click();
-  assert.equal(plain(await dialog.locator(".balance-row").first().innerText()), "Book balance € 1.220,00");
+  assert.equal(plain(await dialog.locator(".balance-row").first().innerText()), "Book balance € 1.215,00");
   await dialog.getByLabel(names[0]).fill("1000+7");
   await dialog.getByLabel(names[1]).fill("150");
   // Corrected after a lost answer, it is another check, and the corrected one counts.
   await loseAnswer();
-  await dialog.getByLabel(names[0]).fill("1000+70");
+  await dialog.getByLabel(names[0]).fill("1000+65");
   assert.equal(plain(await result.innerText()), "Difference € 0,00");
   await save.click();
   await dialog.waitFor({ state: "hidden" });
   assert.equal(sent.length, 4);
   assert.notEqual(sent[2].ID, sent[3].ID);
   await says("checked on 21/06/" + y);
-  assert.equal(await lines(), names[0] + " € 1.070,00 " + names[1] + " € 150,00 Total € 1.220,00 Matches the book balance checked on 21/06/" + y + " Check the cash again");
+  assert.equal(await lines(), names[0] + " € 1.065,00 " + names[1] + " € 150,00 Total € 1.215,00 Matches the book balance checked on 21/06/" + y + " Check the cash again");
+
+  // Before the day of the opening balance there is no book balance to differ from.
+  const starts = (monthDay, Base) => enter({ ...opening, ID: randomUUID(), Base, Data: { ...opening.Data, Date: day(monthDay), Note: "Day of the opening balance" } });
+  await starts("06-30", 1);
+  await overview("06-21");
+  await again.click();
+  for (const name of names) await dialog.getByLabel(name).fill("100");
+  assert.deepEqual((await dialog.locator(".balance-row").allInnerTexts()).map(plain), ["Book balance Pending", "Difference —"]);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await starts("01-01", 2);
 
   // Outside the fiscal year nothing is offered, and the last check stays.
   await page.clock.setFixedTime(new Date(y + 1 + "-01-02T12:00:00Z"));

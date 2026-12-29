@@ -30,19 +30,28 @@ export async function typedPdf(lines) {
   for (const line of lines) doc.addPage([595, 842]).drawText(line, { x: 60, y: 740, size: 28, font });
   return Buffer.from(await doc.save());
 }
-// A page for each scan named; "damaged" is one whose picture breaks off.
+// A page for each scan named; "damaged" is one whose picture breaks off, and
+// "tiles" fills an area with that picture instead of painting it.
 export async function scannedPdf(...kinds) {
   const doc = await PDFDocument.create();
   for (const named of kinds) {
-    const kind = named === "damaged" ? "jpeg2000" : named, data = Buffer.from(scans[kind], "base64");
-    const picture = doc.context.stream(named === "damaged" ? data.subarray(0, 150) : data, {
+    const broken = named === "damaged" || named === "tiles", kind = broken ? "jpeg2000" : named, data = Buffer.from(scans[kind], "base64");
+    const picture = doc.context.stream(broken ? data.subarray(0, 150) : data, {
       Type: "XObject", Subtype: "Image", Width: scanWidth, Height: scanHeight,
       BitsPerComponent: kind === "jpeg2000" ? 8 : 1, ColorSpace: "DeviceGray", Filter: filters[kind],
       ...(kind === "fax" ? { DecodeParms: { K: -1, Columns: scanWidth, Rows: scanHeight } } : {}),
     });
     const page = doc.addPage([scanWidth, scanHeight]);
-    page.node.setXObject(PDFName.of("Scan"), doc.context.register(picture));
-    page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.stream("q " + scanWidth + " 0 0 " + scanHeight + " 0 0 cm /Scan Do Q")));
+    const Scan = doc.context.register(picture);
+    page.node.setXObject(PDFName.of("Scan"), Scan);
+    const paint = (width, height) => "q " + width + " 0 0 " + height + " 0 0 cm /Scan Do Q";
+    let drawn = paint(scanWidth, scanHeight);
+    if (named === "tiles") {
+      const tile = doc.context.stream(paint(60, 80), { Type: "Pattern", PatternType: 1, PaintType: 1, TilingType: 1, BBox: [0, 0, 60, 80], XStep: 60, YStep: 80, Resources: { XObject: { Scan } } });
+      page.node.Resources().set(PDFName.of("Pattern"), doc.context.obj({ Tile: doc.context.register(tile) }));
+      drawn = "/Pattern cs /Tile scn 0 200 90 90 re f";
+    }
+    page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.stream(drawn)));
   }
   return Buffer.from(await doc.save());
 }

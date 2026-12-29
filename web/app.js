@@ -2691,7 +2691,8 @@ function openCashCheck(trigger) {
     const cents = bookOn(rows(), day);
     let apart = null;
     try {
-      apart = Object.values(stated()).reduce((n, amount) => n + amount, 0) - cents;
+      const held = Object.values(stated()).reduce((n, amount) => n + amount, 0);
+      if (cents != null) apart = held - cents;
     } catch {
       // Something is still missing.
     }

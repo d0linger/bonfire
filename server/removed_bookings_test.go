@@ -249,10 +249,12 @@ func TestDeletedBookingMeetsTodaysRecords(t *testing.T) {
 		return entry("income", data{Label: "Synthetic " + name, Amount: amount(1500), Method: "Bar", Wallet: wallet, Contact: contact})
 	}
 
-	// Its contact was merged into another one, or archived.
-	named, unnamed := income("merged", "", merged.Target), income("archived", "", archived.Target)
-	save(named, unnamed)
-	first, second := remove(named), remove(unnamed)
+	// Its contact was merged into another one, or archived. A slip that names the former contact is
+	// not taken over.
+	named, unnamed, same := income("merged", "", merged.Target), income("archived", "", archived.Target), income("same", "", kept.Target)
+	save(named, unnamed, same)
+	f.atomic(a.printSlips, "/api/slips", slipRequest{Event: fair.ID, Entries: []slipPrint{{ID: named.Target, Number: 1, Revision: 1}, {ID: same.Target, Number: 3, Revision: 1}}})
+	first, second, slipped := remove(named), remove(unnamed), remove(same)
 	for _, change := range []struct {
 		query string
 		args  []any
@@ -264,8 +266,12 @@ func TestDeletedBookingMeetsTodaysRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := f.value("SELECT data->>'Contact' FROM entries WHERE event=$1 AND id=$2", fair.ID, bring(first)); got != kept.Target {
-		t.Fatalf("the booking of a merged contact names %s, want the one kept", got)
+	const contactAndSlips = "SELECT data->>'Contact'||' '||(SELECT count(*) FROM slip_prints s WHERE s.event=e.event AND s.entry=e.id) FROM entries e WHERE event=$1 AND id=$2"
+	if got := f.value(contactAndSlips, fair.ID, bring(first)); got != kept.Target+" 0" {
+		t.Fatalf("the booking of a merged contact names %s, want the one kept without a slip", got)
+	}
+	if got := f.value(contactAndSlips, fair.ID, bring(slipped)); got != kept.Target+" 1" {
+		t.Fatalf("the booking of an unchanged contact names %s, want its slip too", got)
 	}
 	refused("The contact of this booking has been archived.", second)
 

@@ -107,6 +107,7 @@ func (a *app) returnBooking(ctx context.Context, _ http.ResponseWriter, r *http.
 	if d.Closed {
 		return nil, problem{409, "This workspace is closed."}
 	}
+	contact := booking.Data.Contact
 	if err = currentContact(ctx, tx, &booking.Data); err != nil {
 		return nil, err
 	}
@@ -139,13 +140,14 @@ func (a *app) returnBooking(ctx context.Context, _ http.ResponseWriter, r *http.
 	// Back in its place, no other booking changes its number, and a slip that
 	// was up to date still is. Without one it is the latest of its day: removed
 	// before places were kept, or new to a check of the cash made without it. Its
-	// slip then states an earlier number and is among those to print again.
+	// slip then states an earlier number and is among those to print again. One
+	// that names a contact merged since is not taken over.
 	if _, err = tx.Exec(ctx, "UPDATE entries SET cash_order=coalesce($3,cash_order) WHERE event=$1 AND id=$2", d.Event, booking.Target, place); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO slip_prints(id,event,entry,number,revision,printed_by,printed_at)
-		SELECT gen_random_uuid(),event,$3,number,1,printed_by,printed_at FROM slip_prints WHERE event=$1 AND entry=$2 AND revision=$4`,
-		d.Event, target, booking.Target, revision); err != nil {
+		SELECT gen_random_uuid(),event,$3,number,1,printed_by,printed_at FROM slip_prints WHERE event=$1 AND entry=$2 AND revision=$4 AND $5`,
+		d.Event, target, booking.Target, revision, contact == booking.Data.Contact); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "UPDATE entry_removals SET returned=$3 WHERE event=$1 AND target=$2", d.Event, target, booking.ID); err != nil {

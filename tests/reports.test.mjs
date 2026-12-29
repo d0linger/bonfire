@@ -750,6 +750,10 @@ test("the cash report says whom each booking is with, and the audit ends with ev
   // A long name or text goes on in the next line and loses no word.
   const words = [...plain.matchAll(/\((.*?)\) Tj/g)].map(([, text]) => text).join(" ");
   for (const text of ["Practice supplier with a name of several words", "of which the text is longer than its column is wide"]) assert.ok(words.includes(text), text);
+  // Line breaks of its own do not make its row taller than a page.
+  const broken = await text({ ...base, accounts: null, lines: [{ ...base.lines[0], text: "a\n".repeat(80) }] });
+  assert.equal([...broken.matchAll(/\((a[a ]*)\) Tj/g)].map(([, part]) => part.trim()).join(" "), Array(80).fill("a").join(" "));
+  assert.ok([...broken.matchAll(/\((a[a ]*)\) Tj/g)].length < 6);
   assert.doesNotMatch(plain, /Balances per account/);
   const audited = await text({
     ...base,

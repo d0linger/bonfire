@@ -11,7 +11,7 @@ import { sheetOf } from "./sheet.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL;
 const op = (Kind, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data });
-const years = await unusedYears(call, 2400, 2780, 2);
+const years = await unusedYears(call, 2171, 2224, 2);
 const plain = (text) => text.replace(/\s+/g, " ").trim();
 const serial = (day) => (Date.parse(day) - Date.UTC(1899, 11, 30)) / 86400000;
 

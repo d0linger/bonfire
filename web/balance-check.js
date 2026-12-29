@@ -16,14 +16,21 @@ export const bookOn = (rows, day) => bookOf(rows.filter((r) => !r.Data.Date || r
 // check: { Day, Order, Accounts: [{ Amount }] }. A check that agreed with the
 // bookings entered by then stays so: one entered later for an earlier day is
 // new. Otherwise that one counts, as it was missing; one of the same day only
-// where it settles the difference, since it may as well be new. since: the
-// bookings the compared balance does not hold.
+// where it settles the difference, since it may as well be new. The later ones
+// are added in turn, and the first to settle the difference is the last to
+// count. since: the bookings the compared balance does not hold.
 export function checked({ Day, Order, Accounts }, rows) {
   const held = Accounts.reduce((n, account) => n + account.Amount, 0);
-  const all = rows.filter(({ Data }) => !Data.Date || Data.Date <= Day);
-  const entered = ({ Data }) => Number(Data.PostingOrder || 0) <= Number(Order);
-  const balances = [all.filter(entered), all.filter((r) => entered(r) || r.Data.Date < Day), all];
-  const compared = balances.find((part) => bookOf(part) === held) || balances[1], book = bookOf(compared);
+  const place = ({ Data }) => Number(Data.PostingOrder || 0), agrees = (part) => bookOf(part) === held;
+  const all = rows.filter(({ Data }) => !Data.Date || Data.Date <= Day).sort((a, b) => place(a) - place(b));
+  let compared = all.filter((r) => place(r) <= Number(Order)), sameDayToo = compared;
+  for (const row of all.slice(compared.length)) {
+    if (agrees(compared)) break;
+    sameDayToo = [...sameDayToo, row];
+    if (row.Data.Date < Day) compared = [...compared, row];
+    if (!agrees(compared) && agrees(sameDayToo)) compared = sameDayToo;
+  }
+  const book = bookOf(compared);
   return {
     held,
     book,

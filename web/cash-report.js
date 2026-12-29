@@ -122,9 +122,11 @@ export function cashReport(report, opts = {}) {
     }
     y = tableHead(pdf, y + 2);
     pdf.setFont("helvetica", "normal").setFontSize(9);
+    // A long name or text goes on below itself, as one paragraph: line breaks of
+    // its own could make the row taller than a page.
+    const flat = (text) => (text || "").replace(/\s+/g, " ");
     for (const line of report.lines) {
-      // A long name or text goes on below itself.
-      const cells = [String(line.number), documentDate(line.date), line.partner || "", line.text, line.out, line.in]
+      const cells = [String(line.number), documentDate(line.date), flat(line.partner), flat(line.text), line.out, line.in]
         .map((text, i) => pdf.splitTextToSize(text, columns[i][0] - 2));
       const more = step * (Math.max(...cells.map((lines) => lines.length)) - 1);
       if (y + more > bottom) {

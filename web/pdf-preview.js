@@ -100,10 +100,15 @@ export async function openPdf(blob) {
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
         // A picture the parser could not decode is left out without an error.
+        // The page waits for each one it needs, however it is painted, and what
+        // arrives for such a picture is empty.
         let missing = false;
+        const lost = (id) => {
+          const arrived = id.startsWith("g_") ? page.commonObjs : page.objs;
+          return arrived.has(id) && !arrived.get(id);
+        };
         const complete = (i, { fnArray, argsArray }) => {
-          const id = fnArray[i] === OPS.paintImageXObject && argsArray[i][0];
-          if (id) missing ||= !(id.startsWith("g_") ? page.commonObjs : page.objs).get(id);
+          missing ||= fnArray[i] === OPS.dependency && argsArray[i].some(lost);
           return true;
         };
         drawing = page.render({ canvas, viewport, operationsFilter: complete });

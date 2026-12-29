@@ -22,7 +22,7 @@ const booking = op("expense", { Date: day, Label: "Lifting bags checked", Amount
 const attached = (Filename, File) => op("attachment", { Date: day, Label: Filename, Filename, Reference: booking.Target, File: File.toString("base64") });
 const paper = attached("90000001_CHECK.PDF", pdf), picture = attached("till slip.jpg", photo);
 const bill = attached("Rechnung 4711.pdf", await typedPdf(["Garage door repaired", "Terms of payment"]));
-const locked = attached("locked.pdf", await lockedPdf()), damaged = attached("damaged.pdf", await scannedPdf("damaged")), half = attached("half.pdf", await scannedPdf("fax", "damaged"));
+const locked = attached("locked.pdf", await lockedPdf()), damaged = attached("damaged.pdf", await scannedPdf("damaged")), half = attached("half.pdf", await scannedPdf("fax", "damaged", "tiles"));
 const scans = [];
 for (const kind of ["fax", "jbig2", "jpeg2000"]) scans.push(attached(kind + ".pdf", await scannedPdf(kind)));
 for (const one of [booking, paper, picture, bill, locked, damaged, half, ...scans]) await call(route, { Ops: [one] });
@@ -148,11 +148,16 @@ try {
     // Where only a later page cannot be read, the others can.
     const rest = page.getByRole("dialog", { name: half.Data.Filename });
     await receipt(half).click();
-    await rest.getByRole("img", { name: "Page 1 of 2" }).waitFor();
-    await rest.getByRole("button", { name: "Next page" }).click();
-    await rest.getByText("This page cannot be shown here. The downloaded file has it.").waitFor();
-    await rest.getByRole("button", { name: "Previous page" }).click();
-    await rest.getByRole("img", { name: "Page 1 of 2" }).waitFor();
+    const unread = rest.getByText("This page cannot be shown here. The downloaded file has it.");
+    await rest.getByRole("img", { name: "Page 1 of 3" }).waitFor();
+    for (const place of ["Page 2 of 3", "Page 3 of 3"]) {
+      await rest.getByRole("button", { name: "Next page" }).click();
+      await rest.getByText(place, { exact: true }).waitFor();
+      await rest.locator(".pdf-page:not([aria-busy])").waitFor();
+      assert.equal(await unread.count(), 1, place);
+    }
+    for (let i = 0; i < 2; i++) await rest.getByRole("button", { name: "Previous page" }).click();
+    await rest.getByRole("img", { name: "Page 1 of 3" }).waitFor();
     assert.deepEqual(await dark(page, [[160, 65], [60, 400]]), [true, false]);
     // The details closed below take the receipt with them.
     await dialog.evaluate((d) => d.close());
