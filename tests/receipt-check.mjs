@@ -115,7 +115,8 @@ try {
     await page.keyboard.press("Enter");
     await page.keyboard.type("No. 4711?");
     assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked · 1 query", "Garage door paid"]);
-    await main.click();
+    // A double click is one: the next booking has not been looked at yet.
+    await main.dblclick();
     assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked · 1 query", "Raffle"]);
     await dialog.getByText("No receipt is attached to this booking.").waitFor();
     // After a click beside every button the keys still work.
@@ -132,7 +133,7 @@ try {
     await press("Next page").click();
     await drawn(page, "Page 2 of 2");
     await plain("several files");
-    await main.click();
+    await main.dblclick();
     // The end says what is left, and nothing was sent but the requests for the files.
     assert.deepEqual([await count.textContent(), await dialog.locator(".check-end h3").allTextContents()], ["3 of 5 checked · 1 query", ["1 booking is not checked yet", "Queries"]]);
     await dialog.getByText("Not part of the check, being neither income nor expense: 2 entries").waitFor();

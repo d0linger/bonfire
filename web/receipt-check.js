@@ -247,6 +247,8 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
   dialog.addEventListener("click", (e) => {
     const b = e.target.closest("[data-check], [data-check-show], [data-file-turn], .receipt-pages button");
     if (!b) return;
+    // The second half of a double click would mark a booking nobody has seen yet.
+    if (b.dataset.check === "done" && e.detail > 1) return;
     if (b.dataset.check) return void doing[b.dataset.check](!e.detail);
     if (b.dataset.checkShow) return step(list.findIndex((row) => row.ID === b.dataset.checkShow));
     if (b.dataset.fileTurn) {
