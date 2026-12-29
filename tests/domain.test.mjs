@@ -439,7 +439,7 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   // Several events are named, each with its part.
   const several = (n) => openEventsMoney(Array.from({ length: n }, (_, i) => ({ ...fair, ID: "e" + i, WaitingCents: i ? 1000 : -500 })));
   assert.equal([...several(3).matchAll(/data-space=/g)].length, 3);
-  assert.match(several(3), /-€\s5,00.*<strong>€\s15,00<\/strong>/);
+  assert.match(several(3), /<span class="held"><button[^>]*data-space="e0".*?<\/button> -€\s5,00 ·<\/span>.*<strong>€\s15,00<\/strong>/);
   assert.equal([...several(9).matchAll(/data-space=/g)].length, 9);
   assert.equal(openEventsMoney([ledger, closed]), "");
   // Income below zero hangs below a zero line instead of looking like no income.

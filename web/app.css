@@ -1097,6 +1097,9 @@ details > summary + section {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+.open-events .held {
+  display: inline-block;
+}
 .open-events .text-button {
   padding-inline: 0;
 }

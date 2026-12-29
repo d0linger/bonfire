@@ -1066,12 +1066,14 @@ const openEventsSlot = (events) => {
 export function openEventsMoney(events) {
   const open = events.filter((item) => !item.General && !item.Closed && item.WaitingCents);
   if (!open.length) return "";
-  const name = (item) => '<button type="button" class="text-button" data-space="' + esc(item.ID) + '">' + named(item) + "</button>" +
-    (open.length > 1 ? " " + esc(eur(item.WaitingCents)) : "");
+  // On a narrow screen an event moves to the next line with its amount, which
+  // could be taken for its neighbour's otherwise.
+  const part = (item) => '<span class="held"><button type="button" class="text-button" data-space="' + esc(item.ID) + '">' + named(item) + "</button>" +
+    (open.length > 1 ? " " + esc(eur(item.WaitingCents)) : "") + " ·</span> ";
   return (
     '<div><h2 id="open-events-title">Still in open events</h2><p>' +
-    open.map(name).join(" · ") +
-    " · <span>not handed over to the cashbook yet, not part of the book balance</span></p></div><strong>" +
+    open.map(part).join("") +
+    "<span>not handed over to the cashbook yet, not part of the book balance</span></p></div><strong>" +
     esc(eur(open.reduce((n, item) => n + item.WaitingCents, 0))) + "</strong>"
   );
 }
