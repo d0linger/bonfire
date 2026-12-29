@@ -25,7 +25,7 @@ var auditLabels = func() map[string]string {
 		"Kassenbuch abgeschlossen": "Cashbook closed", "Periodenabschluss": "Accounting period closed",
 		"Periode wieder geöffnet": "Accounting period reopened",
 		"Feuerwehrkonto gepflegt": "Fire brigade account updated", "Feuerwehrkonto zugeordnet": "Fire brigade account linked",
-		"Jahreskontenstand erfasst": "Annual account balance recorded", "Kontozuordnung aktiviert": "Account assignment enabled",
+		"Jahreskontenstand erfasst": "Annual account balance recorded", "Kassa geprüft": "Cash checked", "Kontozuordnung aktiviert": "Account assignment enabled",
 		"Kontozuordnung deaktiviert": "Account assignment disabled", "Kontozuordnung geklärt": "Account assignment resolved",
 		"Eintrag entfernt": "Entry removed", "Buchung storniert": "Booking reversed", "Eintrag umgebucht": "Entry moved",
 		"Veranstaltung zugeordnet": "Assigned to an event", "Veranstaltungszuordnung aufgehoben": "Event assignment removed",

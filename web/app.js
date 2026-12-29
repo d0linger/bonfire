@@ -42,6 +42,7 @@ import {
   adminTabs,
   recordKinds,
   overview,
+  balanceLine,
   walletTable,
   uncountedWallets,
   walletsByBar,
@@ -55,6 +56,7 @@ import {
   appNamed,
   outgoing,
   trendEvents,
+  heldByEvents,
   openEventsMoney,
   openEventsNote,
   eventsStepNote,
@@ -83,6 +85,7 @@ import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
+import { bookOn, checkedBalances } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
@@ -2639,6 +2642,77 @@ async function cashReportFile(kind, values, org) {
     audit: audit ? auditors : null,
   }, { language });
 }
+// The accounts of the general cashbook with their last check, on its overview.
+let cashChecks = null, cashCheckRequest = 0;
+const checksCash = () => onOverview() && page === "Übersicht" && !overviewPeriod && s.event.General && !s.event.Accounts && keepsBooks(s.role);
+function cashCheckHere() {
+  const now = today();
+  return checkedBalances(cashChecks?.event === s.event.ID ? cashChecks : null, rows(), {
+    opening: openingState(s.event, rows()).start,
+    // Balances are read today, so only a year under way can be checked.
+    mayCheck: writableWorkspace() && !s.yearClosed && now >= (s.event.Starts || "") && now <= (s.event.Ends || now),
+    waiting: heldByEvents(events),
+  });
+}
+function drawCashCheck() {
+  const place = article.querySelector("#cash-check");
+  if (place) place.innerHTML = cashCheckHere();
+}
+function showCashCheck(event, answer) {
+  cashChecks = { event, ...answer };
+  drawCashCheck();
+}
+async function fillCashCheck() {
+  if (offlineEnabled || !article.querySelector("#cash-check")) return;
+  // Only the latest request's answer is shown; an earlier one may arrive later.
+  const event = s.event.ID, session = s, mine = ++cashCheckRequest;
+  try {
+    const answer = await api("balance-checks?event=" + encodeURIComponent(event));
+    if (mine === cashCheckRequest && s === session && checksCash()) showCashCheck(event, answer);
+  } catch {
+    // The opening balance stays; asked again with the next look at the page.
+  }
+}
+function openCashCheck(trigger) {
+  const day = today(), id = crypto.randomUUID(), { event, accounts } = cashChecks;
+  openEditor(trigger, "Check the cash",
+    form("cash-check-form",
+      '<p class="muted form-wide">Balance from the statement or counted, today</p>' +
+      accounts.map((account) => amountField(esc(account.ID), verbatim(account.Name), true)).join("") +
+      '<div class="form-wide">' + balanceLine("BookOpen", "Book balance", "") + balanceLine("Landmark", "Difference", "") + "</div>",
+      "Save check", button("cancel", "Cancel", true)));
+  const f = entryDialog.querySelector("form"), [book, difference] = f.querySelectorAll(".balance-row strong");
+  const stated = () => Object.fromEntries(accounts.map((account) => [account.ID, typedCents(f.elements[account.ID].value)]));
+  const compare = () => {
+    const cents = bookOn(rows(), day);
+    let apart = null;
+    try {
+      apart = Object.values(stated()).reduce((n, amount) => n + amount, 0) - cents;
+    } catch {
+      // Something is still missing.
+    }
+    book.textContent = eur(cents);
+    difference.textContent = apart == null ? "—" : eur(apart);
+    difference.className = apart == null ? "" : apart ? "apart" : "even";
+  };
+  compare();
+  f.addEventListener("input", compare);
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    action(async () => {
+      // Sent again after a lost answer, it stays one check.
+      const answer = await api("balance-checks", { ID: id, Event: event, Day: day, Amounts: stated() });
+      closeEditor();
+      if (s?.event.ID === event) showCashCheck(event, answer);
+      confirmDone("The check is saved.");
+    });
+  });
+}
+article.addEventListener("click", (event) => {
+  const b = event.target.closest?.('[data-act="checkCash"]');
+  if (b) action(() => openCashCheck(b));
+});
 // The general cashbook's plan for the fiscal year beside what has been
 // booked, per category: for accounts that keep the books, on the overview.
 let budgetShown = null, budgetActual = null, budgetRequest = 0;
@@ -9790,6 +9864,7 @@ async function fillEventResults() {
     if (money) {
       money.innerHTML = openEventsMoney(spaces);
       money.hidden = !money.innerHTML;
+      drawCashCheck();
     }
     if (!host) return;
     host.innerHTML = trendEvents(spaces);
@@ -10143,6 +10218,7 @@ function show() {
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
+            checks: !offlineEnabled && checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
           },
@@ -10232,6 +10308,7 @@ function show() {
   fillPreviousEvent();
   void fillRenewals();
   void fillBudget();
+  void fillCashCheck();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();

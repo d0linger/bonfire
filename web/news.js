@@ -17,6 +17,11 @@ export const news = [
     text: "Above the list of bookings, “Copy rows” and “Save as Excel” take along what the list shows, with every filter applied.",
   },
   {
+    edition: 3,
+    title: "Check the cash at any time",
+    text: "On the overview, enter what the accounts hold today. BONFIRE compares the sum with the book balance and remembers the day. A booking that was missing settles the difference once it is entered.",
+  },
+  {
     edition: 2,
     title: "Receipts in the installed app",
     text: "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.",

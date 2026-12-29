@@ -1158,6 +1158,47 @@ details > summary + section {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.balance-row.total {
+  font-weight: 600;
+}
+.balance-row .apart {
+  color: var(--red);
+}
+.balance-row .even {
+  color: var(--ok);
+}
+.form > .form-wide {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+/* What the last check of the cash found. */
+.cash-check {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+.cash-check:is(.agrees, .differs) {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--okbg);
+  color: var(--ok);
+}
+.cash-check.differs {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+.cash-check > svg {
+  flex: none;
+}
+.cash-check small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.cash-check p {
+  margin: 6px 0 0;
+  color: var(--ink);
+}
 .task {
   justify-content: flex-start;
   gap: 10px;

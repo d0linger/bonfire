@@ -649,7 +649,7 @@ function trendPanel(rows, from, to, events) {
 const head = (t, action = "") =>
   '<div class="panel-head"><h2>' + t + "</h2>" + action + "</div>";
 export { head as panelHeading };
-const line = (i, t, v) =>
+export const balanceLine = (i, t, v) =>
   '<div class="balance-row">' +
   icon(i) +
   "<span>" +
@@ -963,7 +963,7 @@ function eventCounts(rows, device, pending, conflicts, online) {
   const phase = (name, title) => {
     const pool = poolCount(rows, name);
     if (pool)
-      return line(
+      return balanceLine(
         "Wallet",
         title + " · all wallets combined",
         eur(pool.Data.Amount),
@@ -972,7 +972,7 @@ function eventCounts(rows, device, pending, conflicts, online) {
       counts.find((r) => r.Data.Wallet === w.ID && r.Data.Phase === name),
     );
     const found = selected.filter((r) => r?.Data.Amount != null);
-    return line(
+    return balanceLine(
       "Wallet",
       title + " · " + found.length + " from " + wallets.length + " Wallets",
       found.length
@@ -987,8 +987,8 @@ function eventCounts(rows, device, pending, conflicts, online) {
     phase("Ende", "Closing count") +
     (online
       ? ""
-      : line("RefreshCw", "Devices still recording", pending)) +
-    (conflicts ? line("CircleAlert", "Unresolved cases", conflicts) : "") +
+      : balanceLine("RefreshCw", "Devices still recording", pending)) +
+    (conflicts ? balanceLine("CircleAlert", "Unresolved cases", conflicts) : "") +
     '<div class="actions"><button type="button" class="secondary" data-act="' +
     (device ? "sync" : "refreshWorkplace") +
     '">' +
@@ -1063,8 +1063,10 @@ const openEventsSlot = (events) => {
 };
 // The money of events still open, which the cashbook does not hold yet: each
 // event's own bookings and its counted takings, as the server states them.
+const holding = (events) => events.filter((item) => !item.General && !item.Closed && item.WaitingCents);
+export const heldByEvents = (events) => holding(events).reduce((n, item) => n + item.WaitingCents, 0);
 export function openEventsMoney(events) {
-  const open = events.filter((item) => !item.General && !item.Closed && item.WaitingCents);
+  const open = holding(events);
   if (!open.length) return "";
   // On a narrow screen an event moves to the next line with its amount, which
   // could be taken for its neighbour's otherwise.
@@ -1074,7 +1076,7 @@ export function openEventsMoney(events) {
     '<div><h2 id="open-events-title">Still in open events</h2><p>' +
     open.map(part).join("") +
     "<span>not handed over to the cashbook yet, not part of the book balance</span></p></div><strong>" +
-    esc(eur(open.reduce((n, item) => n + item.WaitingCents, 0))) + "</strong>"
+    esc(eur(heldByEvents(events))) + "</strong>"
   );
 }
 // The reporting periods an overview can be narrowed to.
@@ -1102,8 +1104,9 @@ export function overview(
   // address: the address of each section tab, as for the navigation.
   // events: the fiscal year's workspaces with the figures of the event list,
   // for the general cashbook's chart. remindDay: for someone who may issue
-  // originals, the day open invoices are judged overdue by.
-  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "" } = {},
+  // originals, the day open invoices are judged overdue by. checks: the
+  // accounts as last checked, in place of the opening balance.
+  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "" } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -1130,7 +1133,7 @@ export function overview(
   const balance = eur(duplicateOpening ? null : reconciliation.book_balance_cents);
   const accounts = (start == null ? [] : reconciliation.account_lines || [])
     .map((account) =>
-      line(
+      balanceLine(
         "Wallet",
         // An assigned account carries the name the user gave it.
         account.account_id ? verbatim(account.label) : account.label,
@@ -1228,9 +1231,9 @@ export function overview(
       : '<div class="columns"><section>' +
     head("Account balances") +
     accounts +
-    line("Landmark", "Opening balance", eur(start)) +
-    (float != null ? line("Wallet", "Change money issued", eur(float)) : "") +
-    line("Wallet", "Unreimbursed expenses", eur(money.outstanding)) +
+    (checks || balanceLine("Landmark", "Opening balance", eur(start))) +
+    (float != null ? balanceLine("Wallet", "Change money issued", eur(float)) : "") +
+    balanceLine("Wallet", "Unreimbursed expenses", eur(money.outstanding)) +
     '<p class="panel-foot">' +
     esc(
       e.Accounts
