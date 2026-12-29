@@ -430,7 +430,11 @@ export function openAdvances(rows, correcting = null) {
 // named: a merge leaves the bookings of a closed period as they are.
 /** @param {Map<string, Record<string, any>>} contacts the contacts' data by ID @param {string} id */
 export function mergedContact(contacts, id) {
-  for (let left = 32; left && contacts.get(id)?.Retired && contacts.get(id).Fields?.mergedInto; left--) id = contacts.get(id).Fields.mergedInto;
+  const seen = new Set();
+  for (let next = id; next && !seen.has(next); next = contacts.get(next)?.Retired && contacts.get(next)?.Fields?.mergedInto) {
+    seen.add(next);
+    id = next;
+  }
   return id;
 }
 // A text as it is compared: lower case, with single spaces.

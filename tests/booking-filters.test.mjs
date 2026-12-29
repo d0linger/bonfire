@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   addressQuery, bookingPartners, boundToSpace, keepFilters, keptAtMost, keptFilters, keptNameProblem, knownFilters, listQuery, partnerOf, queriedList, sameList,
 } from "../web/booking-filters.js";
-import { eur, flowKinds, journalMatches, summary } from "../web/domain.js";
+import { eur, flowKinds, journalMatches, mergedContact, summary } from "../web/domain.js";
 import { overview, recordKinds } from "../web/workplace.js";
 
 const row = (ID, Kind, Data = {}) => ({ ID, Kind, Data: { Label: ID, Date: "2043-03-05", ...Data } });
@@ -92,6 +92,11 @@ test("a contact merged into another is that one, also in closed periods", () => 
   assert.deepEqual(bookingPartners(rows, recordKinds("Journal", true)).find(({ key }) => key === firm), { key: firm, name: "Pump Works Ltd", count: 4 });
   // The partner of a filter kept before a merge, or before the typed name became a contact's.
   assert.deepEqual(["former", hall, firm, "pump works ltd", "anna example", "gone"].map((Contact) => partner({ Data: { Contact } })), [firm, firm, firm, firm, "anna example", "gone"]);
+  // However many merges came one after another; two that name each other end all the same.
+  const merged = (mergedInto) => ({ Retired: true, Fields: { mergedInto } });
+  const chain = new Map([...Array.from({ length: 40 }, (_, i) => ["c" + i, merged("c" + (i + 1))]), ["c40", {}]]);
+  assert.equal(mergedContact(chain, "c0"), "c40");
+  assert.equal(mergedContact(new Map([["a", merged("b")], ["b", merged("a")]]), "a"), "b");
 });
 
 test("amounts and what a booking counts as narrow the list", () => {
