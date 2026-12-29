@@ -84,9 +84,10 @@ export async function openPdf(blob) {
     return {
       pages: pdf.numPages,
       close: () => task.destroy(),
-      // A page this many CSS pixels wide, as a canvas of its own, with its
-      // words. The next page asked for ends the drawing of this one.
-      async draw(number, width) {
+      // A page as a canvas of its own, as many CSS pixels wide as widthOf gives
+      // for its size, with its words. The next page asked for ends the drawing
+      // of this one.
+      async draw(number, widthOf) {
         const mine = ++asked;
         drawing?.cancel();
         const page = await pdf.getPage(number), size = page.getViewport({ scale: 1 });
@@ -94,7 +95,7 @@ export async function openPdf(blob) {
         // The page left gives its decoded pictures back, many megabytes for a scan.
         if (shown !== page) shown?.cleanup();
         shown = page;
-        const sharp = (width * (globalThis.devicePixelRatio || 1)) / size.width;
+        const sharp = (widthOf(size) * (globalThis.devicePixelRatio || 1)) / size.width;
         const viewport = page.getViewport({ scale: Math.min(sharp, Math.sqrt(mostPixels / (size.width * size.height))) });
         const canvas = document.createElement("canvas");
         canvas.width = Math.ceil(viewport.width);

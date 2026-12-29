@@ -2992,12 +2992,18 @@ dialog.entry-modal.receipt-photo {
 }
 /* A PDF there: one page on a dark ground that scrolls once it is enlarged,
    with its keys below. */
-dialog.entry-modal.receipt-pdf[open] {
+dialog.entry-modal.receipt-pdf[open],
+.receipt-pages {
   display: flex;
   flex-direction: column;
 }
-.receipt-pdf > :not(.pdf-page) {
+.receipt-pdf > .panel-head,
+.receipt-pages > :not(.pdf-page) {
   flex: none;
+}
+.receipt-pages {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .pdf-page {
   position: relative;
@@ -3011,13 +3017,14 @@ dialog.entry-modal.receipt-pdf[open] {
   background: var(--nav-hover);
   color: var(--nav-ink);
 }
-.pdf-page canvas {
+.pdf-page :is(canvas, img) {
   display: block;
   width: 100%;
   height: auto;
+  margin-inline: auto;
   background: var(--print-paper);
 }
-.pdf-page[aria-busy="true"] canvas {
+.pdf-page[aria-busy="true"] :is(canvas, img) {
   opacity: 0.6;
 }
 .pdf-keys {
@@ -3038,7 +3045,7 @@ dialog.entry-modal.receipt-pdf[open] {
   padding: 0;
   font-size: var(--text-lg);
 }
-.receipt-pdf > .hint:not(:empty) {
+.receipt-pages > .hint:not(:empty) {
   margin: 8px 0 0;
 }
 dialog.entry-modal::backdrop {
