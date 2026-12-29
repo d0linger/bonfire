@@ -13,6 +13,7 @@ import {
   templateGroups,
   templateState,
 } from "../web/documents.js";
+import { sendingEntry, sendingNotes, sendingState, stillToNote, unsent } from "../web/sending.js";
 import { samplePrices, sampleRows, sampleSubject } from "../web/template-samples.js";
 
 const row = (ID, Kind, Data, Revision = 1) => ({ ID, Kind, Revision, Data: { Date: "2026-06-01", ...Data } });
@@ -167,6 +168,48 @@ test("issued originals read newest first with recipient, amount and their correc
     original("low", 100, "claim", { Fields: { previous: "500", reason: "Nachtrag" } }),
   ];
   assert.equal(currentOriginal(lower, "claim").number, 100);
+});
+
+test("an original waits to be sent until it is noted, replaced or followed by a later reminder", () => {
+  const reminder = (id, number, round) => original(id, number, "claim", { Fields: { series: "reminder", ...(round && { round: String(round) }) } });
+  const rows = [
+    ...bookings,
+    original("o1", 2000, "claim"),
+    original("o2", 2001, "claim", { Fields: { previous: "2000", reason: "Adresse berichtigt" } }),
+    reminder("m1", 2002), reminder("m2", 2003, 2), reminder("m3", 2004, 3),
+    original("g1", 2005, "gift"), original("g2", 2006, "collection"),
+    row("dispatch:g1", "dispatch", { Reference: "g1", Date: "2041-06-01", Status: "Extern versandt", Note: "By post", Fields: { way: "post" } }),
+    row("dispatch:g2", "dispatch", { Reference: "g2", Date: "2041-06-01", Status: "Vermerk aufgehoben", Note: "Note removed" }),
+  ];
+  const list = issuedOriginals(rows), notes = sendingNotes(rows);
+  assert.deepEqual(list.filter((item) => item.overtaken).map((item) => item.number), [2003, 2002]);
+  assert.deepEqual(list.filter((item) => unsent(item, notes)).map((item) => item.number), [2006, 2004, 2001]);
+  const by = (number) => list.find((item) => item.number === number);
+  const said = (number, space = { closed: false, writable: true }) => sendingState(by(number), notes, space).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  assert.deepEqual([said(2005), said(2006), said(2000)], ["By post 01/06/2041 Change", "Not sent yet Record sending", ""]);
+  // Nothing can be added in a closed workspace, and nothing asks for it.
+  assert.deepEqual([said(2005, { closed: true, writable: false }), said(2006, { closed: true, writable: false })], ["By post 01/06/2041", "No dispatch record"]);
+  // The next save follows on from the note, one taken back included.
+  const [kind, data, target, base] = sendingEntry(by(2006), notes, { way: "hand", date: "2041-06-02" });
+  assert.deepEqual([kind, target, base, data.Status, data.Fields, data.Note], ["dispatch", "dispatch:g2", notes.get("g2").Revision, "Extern übergeben", { way: "hand" }, "Handed over in person"]);
+  assert.deepEqual([sendingEntry(by(2005), notes, { date: "2041-06-02" })[1].Status, sendingEntry(by(2004), notes, { way: "email", date: "2041-06-02" })[3]], ["Vermerk aufgehoben", 0]);
+});
+
+test("a note made elsewhere while the form was open stays, and one that says the same was saved before", () => {
+  const items = [2001, 2002, 2003, 2004].map((number) => ({ row: original("n" + number, number, "claim"), number }));
+  const given = { way: "post", date: "2041-06-02", text: "" }, note = (item, notes, how, Revision = 1) => {
+    const [Kind, Data, ID] = sendingEntry(item, notes, how);
+    return { ID, Kind, Revision, Data };
+  };
+  const opened = sendingNotes([note(items[2], new Map(), { way: "hand", date: "2041-06-01" })]);
+  const now = sendingNotes([
+    note(items[1], new Map(), { way: "email", date: "2041-06-02" }),
+    note(items[2], new Map(), { date: "2041-06-02" }, 2),
+    note(items[3], new Map(), given),
+  ]);
+  const { open, taken } = stillToNote(items, opened, now, given);
+  assert.deepEqual([open, taken].map((list) => list.map((item) => item.number)), [[2001], [2002, 2003]]);
+  assert.deepEqual(stillToNote(items, opened, opened, given), { open: items, taken: [] });
 });
 
 test("the list shows what the archived original says, not the booking as it stands now", () => {

@@ -539,8 +539,22 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 		return run(a.handOverEvent, path, q).(map[string]string)["Receipt"]
 	}
 
+	// What the event list says an open event holds beside the cashbook.
+	waiting := func(event string) string {
+		t.Helper()
+		for _, e := range run(a.events, "/api/events?overview=1&year="+year.ID, nil).([]listedEvent) {
+			if e.ID == event && e.WaitingCents != nil {
+				return strconv.FormatInt(*e.WaitingCents, 10)
+			}
+		}
+		return "none"
+	}
+
 	// 200.00 taken, 50.00 of it paid out by the till: 150.00 is there to hand over, and the event closes with it.
 	stand := start(count("Anfang", "till", 10000), paid(5000), count("Ende", "till", 25000))
+	if got := waiting(stand); got != "15000" {
+		t.Fatalf("before the handover the event holds %s", got)
+	}
 	refused(fresh(stand, 20000, 0), "The event changed")
 	both := fresh(stand, 20000, 5000)
 	both.Observe, both.ActualLabel, both.Close = true, "Observed balance after the handover", true
@@ -572,6 +586,9 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 	if totals != "20000 taken, 5000 paid" {
 		t.Fatalf("the event list counts %s", totals)
 	}
+	if got := waiting(stand) + " " + waiting(ledger); got != "none none" {
+		t.Fatalf("a closed event and the cashbook hold %s", got)
+	}
 
 	// Takings posted in full before are corrected to what stays. An expense by
 	// bank transfer or without a wallet did not come out of the till.
@@ -579,12 +596,24 @@ func TestEventHandoverLeavesWhatTheTillPaid(t *testing.T) {
 	posted.Target = "settlement:till"
 	fair := start(count("Anfang", "till", 10000), paid(5000), count("Ende", "till", 25000), posted,
 		entry("expense", 900, data{Method: "Überweisung"}), entry("expense", 700, data{Method: "Bar"}))
+	// Posted takings count once, beside the count they come from.
+	if got := waiting(fair); got != "13400" {
+		t.Fatalf("with its takings posted the event holds %s", got)
+	}
 	first := fresh(fair, 20000, 5000)
 	first.PostRevision = 1
 	receipt = hand(first)
 	// The reason stays with the allocation; the posting says only that it was corrected.
 	if got := posting(fair, "settlement:till"); receiptAmount(receipt) != 15000 || !strings.HasPrefix(got, "5000 ") || !strings.HasSuffix(got, " "+allocationNote) {
 		t.Fatalf("handed over %d beside %q", receiptAmount(receipt), posting(fair, "settlement:till"))
+	}
+	// The two payments the till did not make are still in the event alone.
+	if got := waiting(fair); got != "-1600" {
+		t.Fatalf("after the handover the event holds %s", got)
+	}
+	// All wallets counted together, and a till without its closing count.
+	if got := waiting(start(count("Anfang", "", 10000), paid(2000), count("Ende", "", 18000))) + " " + waiting(start(count("Anfang", "till", 10000))); got != "8000 0" {
+		t.Fatalf("counted together and not counted yet: %s", got)
 	}
 	// A later expense out of the till leaves less cash: receipt and posting follow.
 	post(fair, paid(1000))

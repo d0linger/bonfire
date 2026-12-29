@@ -7,9 +7,9 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 | Bereich | Inhalt | Zweck |
 |---|---|---|
 | Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt), Passkeys, Sitzungen, Anmeldeversuche | Zugang und Nachvollziehbarkeit |
-| Kontakte | Name, Anrede, Adresse, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung, verschlüsseltes bereichsspezifisches Personenkennzeichen für Steuern (vbPK SA) aus der Registerabfrage | Belege, Forderungen, Spendenmeldung |
-| Buchungen | Kontaktbezug und eine Kopie der Belegadresse | Buchhaltung |
-| Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse | Buchhaltung |
+| Kontakte | Name, Anrede, Adresse, IBAN, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung, verschlüsseltes bereichsspezifisches Personenkennzeichen für Steuern (vbPK SA) aus der Registerabfrage | Belege, Forderungen, Bezahlung von Rechnungen, Spendenmeldung |
+| Buchungen | Kontaktbezug und eine Kopie der Belegadresse; bei einer Rechnung und ihrer Bezahlung auch die IBAN des Empfängers | Buchhaltung |
+| Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse; Vermerk, wie und wann ein Original versandt wurde | Buchhaltung |
 | Spendenmeldungen | an das Finanzamt übermittelte Daten; jede für FinanzOnline erstellte Datei mit ihrer MessageRefId; je Spender und Jahr eine Referenznummer, die nur der Prüfsumme des Kennzeichens zugeordnet ist | Spendenabsetzbarkeit |
 | Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
 | Sicherungen | Kopien aller Daten: die Archive des Sicherungsdienstes verschlüsselt, eine manuelle Sicherung mit `ops/backup.ps1` unverschlüsselt | Wiederherstellung |
@@ -19,6 +19,10 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 **Aufnahmeort in Belegfotos.** Vor dem Speichern entfernt der Browser aus JPEG- und PNG-Fotos, was das Handy neben dem Bild hineinschreibt, etwa Aufnahmeort, Gerät und Uhrzeit. Fotos über 700 kB verkleinert er dabei, außer die volle Auflösung wird gewählt oder das Bild würde nicht kleiner. Früher gespeicherte oder abgeschickte Belege bleiben, wie sie sind.
 
 **Belege an Buchungen.** Einen hochgeladenen Beleg sieht jedes Konto, das den Arbeitsbereich öffnen darf, auch ein Konto mit der Rolle **Read**, denn die Kassenprüfung braucht ihn. Das gilt auch für Belege an Spenden. Der Zugriff auf Spendendaten schützt nur Geburtsdatum, Kennzeichen und ausgestellte Spendenbestätigungen, nicht den Inhalt hochgeladener Dateien. Deshalb nur hochladen, was die Buchung belegt, und Geburtsdatum oder Kontonummer auf einem Spendenformular vorher schwärzen, wenn nicht alle Lesenden sie sehen sollen.
+
+**IBAN.** Die IBAN eines Kontakts, einer Rechnung und einer Zahlung sehen nur Konten, die Buchungen erfassen (**Admin** und **Write**), nicht die Rolle **Read**. Zu einer neuen Zahlung zeigt BONFIRE ihnen auch die zuletzt für diesen Kontakt verwendete IBAN, aus welchem Arbeitsbereich sie auch stammt. Den Zahlungscode erzeugt der Browser; BONFIRE sendet nichts an eine Bank.
+
+**Filter und Verlauf.** Die Adresse einer Buchungsliste nennt ihre Filter, einen Kontakt oder ein Konto nur mit seiner Kennung. Suchtext und eingetippte Namen stehen nicht darin; sie bleiben im Verlauf des Tabs und gehören dort dem Konto, das gesucht hat: Meldet sich darin ein anderes an, bekommt es sie nicht zu sehen. Den Tab zu schließen beendet das nicht immer, denn der Browser kann ihn mitsamt dem Verlauf wieder öffnen. Gemerkte Filter speichert der Browser für das jeweilige Konto, auch nach dem Abmelden. Name und Suchtext eines gemerkten Filters können eine Person nennen: an einem gemeinsam genutzten Rechner mit **Umbenennen oder löschen …** entfernen, was nicht bleiben soll.
 
 **Angefangene Eingaben.** Läuft die Anmeldung ab, während ein Buchungsformular offen ist, bewahrt der Browser die Eingaben in diesem Tab auf und bietet sie nach der nächsten Anmeldung desselben Kontos wieder an. Darunter können Name, Anschrift und Geburtsdatum eines Spenders sein. Sie verlassen den Rechner nicht und bleiben, bis die Buchung gespeichert oder verworfen, der Tab geschlossen oder darin ein anderes Konto angemeldet wird. Hat das Konto inzwischen eine andere Rolle oder ist der Arbeitsbereich abgeschlossen, verwirft BONFIRE sie bei der nächsten Anmeldung. Nimmt der Speicher des Browsers sie nicht auf, gehen sie schon beim Neuladen der Seite verloren. Eine mit **Abbrechen** oder **×** geschlossene Eingabe hält die Seite 20 Sekunden lang zum Zurückholen, nur in ihrem Arbeitsspeicher (länger nur, solange der Mauszeiger oder die Tastatur auf dem Hinweis steht); beim Abmelden, beim Wechsel des Arbeitsbereichs und sobald die nächste Eingabe mit Änderungen oder Dateien so geschlossen wird, ist sie weg. Wer sich selbst abmeldet, hinterlässt keine Eingaben. An einem gemeinsam genutzten Rechner deshalb nach der Arbeit abmelden. Den Tab zu schließen genügt nicht immer: Der Browser kann ihn mitsamt den Eingaben wieder öffnen.
 
@@ -38,7 +42,7 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit 
 
 ## Anfragen betroffener Personen
 
-**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, Geburtsdatum, Buchungen und ausgestellte Belege zusammen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
+**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, IBAN, Geburtsdatum, Buchungen und ausgestellte Belege mit ihrem Versandvermerk zusammen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT data->'Fields'->>'vbpk' FROM directory WHERE id='<id>'"
@@ -120,7 +124,7 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 
 Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
-**Ergebnis.** Jeder dieser Kontakte heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung jeder Kennung mit dem Akteur `service/operator`, ohne Namen.
+**Ergebnis.** Jeder dieser Kontakte heißt danach „Gelöscht · “ mit den ersten acht Zeichen seiner Kennung und ist archiviert. Name, Adresse, IBAN, Geburtsdatum und alle weiteren Angaben sind in der aktuellen Fassung und in allen früheren Fassungen entfernt. Buchungen, die ihn nennen, bleiben gültig. Das Prüfprotokoll vermerkt die Löschung jeder Kennung mit dem Akteur `service/operator`, ohne Namen.
 
 **Vor Schema 67 gelöschte Kontakte.** Bis Dezember 2026 löschte dieser Weg nur die genannte Kennung; ihre Dubletten blieben mit allen Angaben im Archiv. Nur wenn damals ein Kontakt gelöscht wurde, einmal gleich nach der Aktualisierung nachsehen:
 
@@ -130,7 +134,7 @@ docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT d.id, d.data->>'Lab
 
 Der Grund nennt den Kontakt, in den die Dublette zusammengeführt wurde. Ist dieser gelöscht, auch die Dublette auf dem beschriebenen Weg löschen, von Schritt 1 an und mit ihrer eigenen Kennung. War die damals gelöschte Kennung selbst die einer Dublette, blieb der Kontakt, in den sie zusammengeführt wurde. Die Abfrage nennt ihn nicht: ihn nach Namen suchen und ebenso löschen.
 
-**Was bleibt.** Buchungen mit Adresskopie, ausgestellte Originalbelege und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Beiseitegelegte Archive in `verschlossen` und Rückfalldatenbanken `bf_rollback_…` entfernt nur der Betreiber.
+**Was bleibt.** Buchungen mit ihrer Kopie von Adresse und IBAN, ausgestellte Originalbelege mit Versandvermerk und Spendenmeldungen behalten ihre eigenen Angaben, solange ihr Geschäftsjahr aufbewahrt wird. Ältere Sicherungen enthalten den Kontakt, bis sie nach dem Aufbewahrungsplan entfallen. Beiseitegelegte Archive in `verschlossen` und Rückfalldatenbanken `bf_rollback_…` entfernt nur der Betreiber.
 
 **Nach einer Wiederherstellung.** Eine Wiederherstellung aus einer solchen Sicherung macht die Löschung rückgängig. Deshalb die Anwendung anhalten oder angehalten lassen und zuerst jeden „erledigten“ Eintrag des Löschverzeichnisses wiederholen, dessen Abschluss am selben Tag wie die Sicherung oder später liegt.
 

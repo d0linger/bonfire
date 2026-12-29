@@ -10,6 +10,10 @@ func projectData(v *data, kind string, d device) {
 		v.File = ""
 		v.Filename = ""
 	}
+	// Whose account a payment goes to concerns those who pay.
+	if !keepsBooks(d.Role) {
+		delete(v.Fields, "iban")
+	}
 	if d.Donor {
 		return
 	}

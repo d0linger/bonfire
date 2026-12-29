@@ -228,12 +228,21 @@ func validate(o op, accounts bool) error {
 	if v.Fields["bill"] != "" && o.Kind != "expense" {
 		return fail("Only an expense pays an incoming invoice.")
 	}
+	// The account a payment goes to: a contact's, that of one invoice, and the
+	// one an expense was paid to.
+	if iban := v.Fields["iban"]; iban != "" && slices.Contains([]string{"contact", "bill", "expense"}, o.Kind) && !possibleIBAN(iban) {
+		return failField("field_iban", "iban_invalid", "This IBAN is not valid. Check its characters.")
+	}
 	if o.Kind == "sponsorship" && !slices.Contains([]string{"", "Offen", "Zugesagt", "Zurückgezogen"}, v.Fields["pledge"]) {
 		return fail("Invalid pledge status.")
 	}
 	if o.Kind == "dispatch" && (!strings.HasPrefix(v.Reference, "original:") || o.Target != "dispatch:"+v.Reference ||
 		!slices.Contains([]string{"Extern übergeben", "Extern versandt", "Vermerk aufgehoben"}, v.Status) || (v.Status == "Vermerk aufgehoben" && o.Base == 0) || short(v.Note, 3)) {
 		return fail("Select the original document and enter the handover status and evidence.")
+	}
+	// How it was sent goes with the status, which older pages read alone.
+	if way := v.Fields["way"]; o.Kind == "dispatch" && way != "" && map[string]string{"email": "Extern versandt", "post": "Extern versandt", "hand": "Extern übergeben"}[way] != v.Status {
+		return failField("way", "way_invalid", "Select how the document was sent.")
 	}
 	if o.Kind == "organization" && o.Target != "organization" {
 		return fail("Invalid organization profile.")

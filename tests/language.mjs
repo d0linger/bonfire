@@ -139,7 +139,8 @@ try {
   assert.equal(await table.getByText("Speichern", { exact: true }).count(), 0, "A description was translated.");
   assert.equal(await table.getByText("Fassung 7", { exact: true }).count(), 0, "A description was translated.");
   assert.equal(await row(ownWords[2]).count(), 1, "A description was translated.");
-  assert.match(await table.locator("tfoot").innerText(), /Summen der 3 angezeigten Einträge/);
+  // The three bookings and the opening balance.
+  assert.match(await table.locator("tfoot").innerText(), /Summen der 4 angezeigten Einträge/);
   await unframed("German cashbook");
   await page.getByRole("button", { name: "Buchung erfassen", exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -166,7 +167,7 @@ try {
   await control.click();
   await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
   assert.match(await row(ownWords[0]).innerText(), /Income[\s\S]*Cash/);
-  assert.match(await table.locator("tfoot").innerText(), /Totals of the 3 entries shown/);
+  assert.match(await table.locator("tfoot").innerText(), /Totals of the 4 entries shown/);
   await unframed("English cashbook");
   await control.click();
   await page.getByRole("heading", { name: "Kassenbuch", exact: true }).waitFor();
