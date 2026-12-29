@@ -50,6 +50,28 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* Both restore tests in one tile, each target before its date. */
+.bk .bk-stats dl {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.1rem 0.8rem;
+  margin: 0.2rem 0;
+}
+.bk .bk-stats dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.bk .bk-stats dd {
+  justify-self: start;
+  margin: 0;
+  text-align: left;
+}
+.bk .bk-stats dd strong {
+  margin: 0.1rem 0;
+}
+.bk .bk-stats .bk-late {
+  color: var(--warn);
+}
 .bk .bk-badge {
   font-size: var(--text-sm);
   font-weight: 600;

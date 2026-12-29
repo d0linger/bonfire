@@ -1,4 +1,4 @@
-import { backupNotices, backupState } from "./domain.js";
+import { backupNotices, backupState, failedTests } from "./domain.js";
 import { appNamed, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { download } from "./files.js";
@@ -378,8 +378,10 @@ function backupStatus(answer, target) {
   const health = answer?.[target];
   if (!health) return "Unknown";
   switch (backupState(answer, target)) {
-    case "failed":
-      return "Failed · " + when(health.lastAttempt);
+    case "failed": {
+      const test = target === "probe" && answer.tests?.[failedTests(answer)[0]];
+      return "Failed · " + when(test ? test.tried : health.lastAttempt);
+    }
     case "overdue":
       return "Overdue · last success " + when(health.lastSuccess);
     case "warning":

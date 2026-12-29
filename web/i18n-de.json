@@ -3447,5 +3447,19 @@
   "Roll {}": "Rolle {}",
   "Screen stays on": "Bildschirm bleibt an",
   "Take 1 away at {}": "1 Stück zu {} wegnehmen",
-  "Change across all wallets, scrollable sideways": "Wechselgeld über alle Geldtaschen, seitlich scrollbar"
+  "Change across all wallets, scrollable sideways": "Wechselgeld über alle Geldtaschen, seitlich scrollbar",
+  "After the upload": "Nach dem Hochladen",
+  "Could not be checked": "Konnte nicht geprüft werden",
+  "Next test: Local, {}": "Nächster Test: Lokal, {}",
+  "Next test: None scheduled": "Nächster Test: keiner geplant",
+  "Next test: S3, {}": "Nächster Test: S3, {}",
+  "No restore test has passed with the S3 backup for {} days. Test it by hand.": "Seit {} Tagen ist kein Wiederherstellungstest mit dem S3-Backup gelungen. Es von Hand testen.",
+  "Not tested yet": "Noch nicht getestet",
+  "Restore test from S3 storage": "Wiederherstellungstest aus dem S3-Speicher",
+  "Restore tested": "Wiederherstellung getestet",
+  "Size and checksum match": "Größe und Prüfsumme stimmen",
+  "The S3 storage does not hold the backup as it was sent.": "Im S3-Speicher liegt das Backup nicht so, wie es gesendet wurde.",
+  "The size matches, the storage gives no checksum to compare": "Die Größe stimmt, eine Prüfsumme zum Vergleichen nennt der Speicher nicht",
+  "The test downloads the newest backup from S3 storage and restores it.": "Der Test lädt das neueste Backup aus dem S3-Speicher herunter und stellt es wieder her.",
+  "The tests take turns: once the newest local backup, once the newest one in S3 storage. That one is downloaded for its test.": "Die Tests wechseln sich ab: einmal das neueste lokale Backup, einmal das neueste im S3-Speicher. Dieses wird für seinen Test heruntergeladen."
 }

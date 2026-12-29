@@ -18,6 +18,11 @@ groups:
         # Includes persisted S3 schedules whose credentials are currently unavailable.
         expr: bonfire_backup_overdue_seconds > 0 or bonfire_backup_schedule_invalid == 1
         for: 15m
+      - alert: BonfireOffsiteBackupUntested
+        # No restore test passed with the copy in S3 for 35 days, or for longer
+        # where the tests are planned further apart.
+        expr: bonfire_backup_test_overdue_seconds > 0
+        for: 15m
       - alert: BonfireUnresolvedConflicts
         expr: bonfire_conflicts_open > 0
         for: 1h

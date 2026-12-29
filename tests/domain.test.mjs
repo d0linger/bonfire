@@ -799,6 +799,27 @@ test("the state of a backup target counts its last run with or without a schedul
   assert.deepEqual([backupState(null, "local"), backupState({}, "local")], ["", ""]);
 });
 
+test("a failed restore test counts until one of the same target passes", async () => {
+  const { backupNotices, backupState, failedTests } = await import("../web/domain.js");
+  const answer = (local, s3, turn = ["local", "s3"], probe = "ok") => ({ probe: { outcome: probe }, testTurn: turn, tests: { local: { outcome: local }, s3: { outcome: s3 } } });
+  for (const [state, failed, shown] of [
+    [answer("ok", "ok"), [], ""],
+    // The local one passed since; the failure in S3 stays.
+    [answer("ok", "failed"), ["s3"], "failed"],
+    [answer("failed", "failed"), ["local", "s3"], "failed"],
+    // A stopped worker says nothing about the archive, and a target without a
+    // schedule gets no turn that could settle an old failure.
+    [answer("ok", "interrupted"), [], ""],
+    [answer("ok", "failed", ["local"]), [], ""],
+    [answer("ok", "ok", undefined, "failed"), [], "failed"],
+    [{ probe: { outcome: "ok" } }, [], ""],
+  ]) assert.deepEqual([failedTests(state), backupState(state, "probe")], [failed, shown], JSON.stringify(state));
+  assert.deepEqual([null, {}].map((state) => failedTests(state)), [[], []]);
+  assert.equal(backupState(answer("ok", "failed"), "s3"), "");
+  const told = (s3) => backupNotices({ tests: { s3 } });
+  assert.deepEqual([told({ outcome: "ok" }), told({ untested: 36 })], [[], ["No restore test has passed with the S3 backup for 36 days. Test it by hand."]]);
+});
+
 test("a missing key and a restore not settled hold for all backup targets", async () => {
   const { backupNotices } = await import("../web/domain.js");
   const key = "The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.";

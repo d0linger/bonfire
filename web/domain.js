@@ -780,6 +780,12 @@ export function pooledRevenue(rows) {
   }
   return total;
 }
+// The targets whose last restore test failed. The scheduled test opens one target
+// at a time, so a failure counts until a test of the same target passes, not only
+// until the other one had its turn. A target without a schedule has no turn.
+export function failedTests(answer) {
+  return (answer?.testTurn || []).filter((target) => answer.tests?.[target]?.outcome === "failed");
+}
 // How a backup target stands, for the overview and the system status alike: its
 // last run failed, it is late by more than the 15 minutes the alert rules allow,
 // or its last run ended with a note; a schedule is not needed for the first and
@@ -788,18 +794,21 @@ export function pooledRevenue(rows) {
 export function backupState(answer, target) {
   const health = answer?.[target];
   const runs = target !== "s3" || answer?.s3Configured !== false;
-  if (runs && health?.outcome === "failed") return "failed";
+  if (runs && (health?.outcome === "failed" || (target === "probe" && failedTests(answer).length))) return "failed";
   if ((Number(health?.overdue) || 0) > 15 * 60) return "overdue";
   return runs && health?.outcome === "warning" ? "warning" : "";
 }
 // What holds for all targets at once: no key that fits the backups is there, a
-// restore is not settled yet, nothing makes backups, their storage fills up, or
-// the operator's copy of the key was not checked for long.
+// restore is not settled yet, nothing makes backups, the ones in S3 were not
+// tested for long, their storage fills up, or the operator's copy of the key was
+// not checked for long.
 export function backupNotices(answer, now = Date.now()) {
   const notices = [];
   if (answer?.keyMissing) notices.push("The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.");
   if (answer?.restorePending) notices.push("A restore is still being completed.");
   if (answer?.unprotected) notices.push("No backup was made for more than a week, and no schedule is set up.");
+  const untested = answer?.tests?.s3?.untested;
+  if (untested) notices.push("No restore test has passed with the S3 backup for " + untested + " days. Test it by hand.");
   const space = answer?.space;
   if (space?.low) {
     const days = space.full ? Math.floor((Date.parse(space.full) - now) / 86400000) : NaN;

@@ -344,6 +344,7 @@ func (b *backupWorker) remind(now time.Time) {
 		{"late probe", free, b.didNotStart("probe", now), func() (string, string) { return backupLateAlert("probe") }},
 		// A running job may be the backup that was missing.
 		{"unprotected", b.historyRead && !b.active, b.unprotected(now), backupUnprotectedAlert},
+		{"untested s3", !b.active, b.offsiteUntested(now), backupUntestedAlert},
 		{"space", b.space != nil, b.space != nil && b.space.Low, func() (string, string) { return backupSpaceAlert(*b.space, now) }},
 	} {
 		told, before := b.state.Told[about.name]
@@ -410,6 +411,10 @@ func backupLateAlert(target string) (string, string) {
 
 func backupUnprotectedAlert() (string, string) {
 	return "BONFIRE: Keine Sicherung", "Seit mehr als einer Woche wurde keine Sicherung erstellt, und es ist kein Zeitplan eingerichtet. Einen Zeitplan unter Verwaltung › Backup einrichten."
+}
+
+func backupUntestedAlert() (string, string) {
+	return "BONFIRE: Sicherung in S3 nicht getestet", "Seit mehr als 35 Tagen ist kein Wiederherstellungstest mit der Kopie im S3-Speicher gelungen. Einen Test unter Verwaltung › Backup starten."
 }
 
 func backupSpaceAlert(space backupSpace, now time.Time) (string, string) {

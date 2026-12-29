@@ -131,6 +131,7 @@ import {
   standingBalances,
   backupNotices,
   backupState,
+  failedTests,
 } from "./domain.js";
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
@@ -9634,8 +9635,9 @@ let backupProblems = [],
   backupReading = false,
   backupTimer = 0;
 function backupFindings(answer) {
-  return backupNotices(answer).concat(Object.entries(backupTargets).flatMap(([target, label]) => {
+  return backupNotices(answer).concat(Object.entries(backupTargets).flatMap(([target, name]) => {
     const state = backupState(answer, target);
+    const label = target === "probe" && failedTests(answer).join() === "s3" ? "Restore test from S3 storage" : name;
     if (state === "failed")
       return [label + " · " + (answer[target].retryAt ? "The last run failed. BONFIRE tries again by itself." : "The last run failed.")];
     if (state === "warning") return [label + " · The last run ended with a note."];

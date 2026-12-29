@@ -1,4 +1,4 @@
-import { backupNotices, clockTime, today } from "./domain.js";
+import { backupNotices, clockTime, failedTests, today } from "./domain.js";
 import { dat, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { answerOf, reach, refusal } from "./reach.js";
@@ -89,8 +89,13 @@ const pick = (label, name, value, options) =>
   "<label>" + label + '<select name="' + name + '">' +
   options.map(([v, text]) => '<option value="' + v + '"' + (v === value ? " selected" : "") + ">" + text + "</option>").join("") +
   "</select></label>";
+// Which backup the scheduled restore test takes, as the worker takes them in turn.
+const testNote = (turn = ["local"]) =>
+  turn.length > 1 ? "The tests take turns: once the newest local backup, once the newest one in S3 storage. That one is downloaded for its test."
+  : turn[0] === "s3" ? "The test downloads the newest backup from S3 storage and restores it."
+  : "The test restores the newest local backup.";
 // The form of one schedule. A part named "field:value" belongs to that choice.
-function scheduleForm(k, cfg, off) {
+function scheduleForm(k, cfg, off, turn) {
   const when = cfg.bookings ? "bookings" : cfg.cron ? "times" : "hand", probe = k === "probe";
   return (
     '<form data-bk-form="schedule"><input type="hidden" name="target" value="' + k + '"><fieldset' + (off ? " disabled" : "") + '><div class="bk-pair"><div>' +
@@ -99,7 +104,7 @@ function scheduleForm(k, cfg, off) {
     ]) +
     (probe ? "" : '<p class="muted" data-part="when:bookings">15 minutes after the last booking or other change, after 2 hours at the latest. Without anything new once a week, on Sunday at 03:00.</p>') +
     '<label data-part="when:times">Schedule (Cron)<input name="cron" required value="' + esc(cfg.cron || "") + '" placeholder="0 2 * * *"></label>' +
-    (probe ? note("The test restores the newest local backup.") + "</div>"
+    (probe ? note(testNote(turn)) + "</div>"
       : "</div><div>" + pick("Keep", "keep", cfg.steps ? "steps" : "days", [["steps", "In steps"], ["days", "For a number of days"]]) +
         '<p class="muted" data-part="keep:steps">Every backup of the last 24 hours, then one for each of 14 days, 13 months and 8 years. The next backup deletes the others.</p>' +
         '<label data-part="keep:days">Retention in days (0 = unlimited)<input type="number" name="days" min="0" max="3650" required value="' + (cfg.days ?? 30) + '"></label></div>') +
@@ -162,9 +167,9 @@ function historyPanel(recent) {
                 }),
                 j.outcome !== "ok",
               ) +
-              '<small class="' + (/\s/.test(j.message) ? "bk-message" : "bk-name") + '">' +
-              esc(j.message) +
-              '</small></td><td data-label="Run by"><span class="bk-name">' +
+              (j.message === j.name ? "" : '<small class="' + (/\s/.test(j.message) ? "bk-message" : "bk-name") + '">' + esc(j.message) + "</small>") +
+              (j.name ? '<small class="bk-name">' + own(j.name) + "</small>" : "") +
+              '</td><td data-label="Run by"><span class="bk-name">' +
               own(j.actor) +
               "</span></td></tr>",
           )
@@ -173,6 +178,29 @@ function historyPanel(recent) {
       : note("No jobs have run yet.")) +
     "</section>"
   );
+}
+
+// What reading the last upload back came to, as the worker words it.
+const uploads = {
+  same: "Size and checksum match",
+  size: "The size matches, the storage gives no checksum to compare",
+  unread: "Could not be checked",
+};
+// The restore tests of both targets, each with its last one that passed.
+function testsTile({ probe, tests = {}, testTurn = ["local"] }) {
+  const next = probe?.next && dat(today(new Date(probe.next))), failed = failedTests({ tests, testTurn }).length;
+  const rows = [["local", "Local"], ["s3", "S3"]].map(([k, label]) => {
+    const test = tests[k] || {};
+    return "<dt>" + label + "</dt><dd><strong>" + esc(test.passed ? stamp(test.passed) : "Not tested yet") + "</strong>" +
+      (test.outcome === "failed" ? '<span class="bk-late">' + esc("Failed · " + stamp(test.tried)) + "</span>" : "") + "</dd>";
+  });
+  return "<div><small>Restore tested</small><dl>" + rows.join("") + "</dl><span>" +
+    esc(probe?.outcome === "running" ? "Running"
+      // An uploaded file or a test that was interrupted says nothing about a target.
+      : probe?.outcome === "failed" && !failed ? "Failed · " + stamp(probe.lastAttempt)
+        : !next ? "Next test: None scheduled"
+          : testTurn[0] === "s3" ? "Next test: S3, " + next : "Next test: Local, " + next) +
+    "</span></div>";
 }
 
 export async function mountBackup(host, { api }) {
@@ -222,6 +250,7 @@ export async function mountBackup(host, { api }) {
         ["probe", "Last restore test"],
       ]
         .map(([k, label]) => {
+          if (k === "probe" && state.s3Configured) return testsTile(state);
           // An archive says to the minute what it holds since this is recorded.
           const saved = k === "local" && state.local?.saved;
           return (
@@ -259,6 +288,7 @@ export async function mountBackup(host, { api }) {
       plan(cfg) +
       (state[k]?.retryAt ? "<dt>Next attempt</dt><dd>" + esc(stamp(state[k].retryAt)) + "</dd>" : "") +
       (k === "local" && state.space ? "<dt>Free space</dt><dd>" + size(state.space.free) + "</dd>" : "") +
+      (k === "s3" && uploads[state.s3?.upload] ? "<dt>After the upload</dt><dd>" + uploads[state.s3.upload] + "</dd>" : "") +
       "</dl></section>"
     );
   }
@@ -314,13 +344,12 @@ export async function mountBackup(host, { api }) {
                   "Configure the S3 endpoint, bucket and credentials in your deployment.",
                 )
               : "") +
-            scheduleForm(k, cfg, disabled) +
+            scheduleForm(k, cfg, disabled, state.testTurn) +
             note(nextRun(state[k], cfg)) +
             "</section>"
           );
         })
-        .join("") +
-      (state.s3Configured ? button("test", "Test S3 connection") : "")
+        .join("")
     );
   }
   function render() {
@@ -341,7 +370,10 @@ export async function mountBackup(host, { api }) {
         : tab === "schedule"
           ? schedules()
           : historyPanel(state.recent)) +
-      button("refresh", "Refresh");
+      '<div class="bk-actions">' +
+      (tab === "schedule" && state.s3Configured ? button("test", "Test S3 connection") : "") +
+      button("refresh", "Refresh") +
+      "</div>";
     host.querySelectorAll('[data-bk-form="schedule"]').forEach(arrange);
   }
   let scheduleDirty = false, refreshRevision = 0, outage = "";
