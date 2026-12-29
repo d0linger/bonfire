@@ -1,0 +1,163 @@
+// Who checks the books reads each booking beside its receipts and marks it
+// with one key. The marks and what is unclear stay with the account in the
+// browser: the check asks the server for the files and changes nothing there.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import AxeBuilder from "@axe-core/playwright";
+import sharp from "sharp";
+import { chromium } from "./english-browser.mjs";
+import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
+import { lockedPdf, typedPdf } from "./receipt-samples.mjs";
+
+const call = await onlineClient(), base = process.env.BONFIRE_URL;
+const [y] = await unusedYears(call, 7000, 7800);
+const year = await call("years", { Name: "Receipt check " + y, Starts: y + "-01-01", Ends: y + "-12-31" });
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General), route = "online?event=" + ledger.ID;
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
+let days = 0;
+// Each entry a day later than the one before, so the list's order is known.
+const op = (Kind, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data: { Date: y + "-03-" + String(++days).padStart(2, "0"), ...Data } });
+const attached = (Reference, Filename, File) => op("attachment", { Label: Filename, Filename, Reference, File: File.toString("base64") });
+const photo = await sharp({ create: { width: 900, height: 1600, channels: 3, background: "#dddddd" } }).jpeg().toBuffer();
+const invoice = op("bill", { Label: "Garage door", Amount: 26800 }), sponsor = op("sponsorship", { Label: "Banner", Amount: 30000, Fields: { claimType: "invoice" } });
+const bags = op("expense", { Label: "Lifting bags checked", Amount: 8750, Method: "Bar", Fields: { issuer: "Test house" } });
+const raffle = op("income", { Label: "Raffle", Amount: 5000, Method: "Bar" });
+const door = op("expense", { Label: "Garage door paid", Amount: 26800, Method: "Überweisung", Fields: { bill: invoice.Target } });
+const banner = op("payment", { Label: "Banner paid", Amount: 30000, Method: "Überweisung", Reference: sponsor.Target });
+const pump = op("expense", { Label: "Pump oil", Amount: 1990, Method: "Bar" });
+for (const one of [invoice, sponsor, bags, raffle, door, banner, pump]) await call(route, { Ops: [one] });
+const slip = attached(bags.Target, "1 till slip.jpg", photo), report = attached(bags.Target, "2 report.pdf", await typedPdf(["Two bags", "No defects"]));
+for (const one of [slip, report, attached(invoice.Target, "door.pdf", await typedPdf(["Garage door"])), attached(sponsor.Target, "contract.pdf", await typedPdf(["Banner agreed"])), attached(pump.Target, "locked.pdf", await lockedPdf())])
+  await call(route, { Ops: [one] });
+const reader = "Reader" + y, password = "Reads the receipts of " + y;
+await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: ledger.ID });
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+const visit = async (width, height, touch, storageState) => {
+  const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch, acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"], storageState });
+  assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: basic(reader, password) } })).status(), 200);
+  const page = await context.newPage(), dialog = page.locator("#entry-dialog"), errors = [], sent = [], files = [], saved = [];
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("download", (download) => saved.push(download));
+  page.on("request", (request) => {
+    const asked = new URL(request.url());
+    if (request.method() !== "GET") sent.push(asked.pathname);
+    if (asked.pathname === "/api/booking-evidence") files.push(asked.searchParams.get("file"));
+  });
+  const press = (name) => dialog.getByRole("button", { name, exact: true }), count = dialog.locator(".check-count"), title = dialog.locator(".check-booking strong");
+  const open = async () => {
+    await page.getByRole("button", { name: "Check receipts" }).click();
+    await page.getByRole("dialog", { name: "Check receipts" }).waitFor();
+    sent.length = 0;
+  };
+  const plain = async (what) => {
+    const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((node) => node.target) })), [], width + " " + what);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector(".check-body").scrollWidth <= document.querySelector(".check-body").clientWidth), width + " " + what + " is wider than the screen");
+  };
+  await page.goto(base + "/#Journal/" + year.ID + "/" + ledger.ID);
+  await open();
+  return { context, page, dialog, errors, sent, files, saved, press, count, title, open, plain };
+};
+const drawn = (page, name) => page.locator('.receipt-check .pdf-page:not([aria-busy]) :is(canvas, img)').and(page.getByRole("img", { name })).waitFor();
+try {
+  // One after the other: the second visit corrects a booking again.
+  for (const [width, height, touch] of [[1180, 820, false], [390, 844, true]]) {
+    const at = await visit(width, height, touch), { context, page, dialog, errors, sent, files, saved, press, count, title, open, plain } = at;
+    // The newest first, as on the list. A file that cannot be shown is offered, not saved unasked.
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["0 of 5 checked", "Pump oil"]);
+    await dialog.getByText("This file cannot be shown here.").waitFor();
+    assert.equal(saved.length, 0);
+    assert.ok(await press("Previous booking").isDisabled());
+    const main = dialog.locator('[data-check="done"]');
+    assert.ok(await main.evaluate((b) => b === document.activeElement));
+    await plain("a file that cannot be shown");
+    const [kept] = await Promise.all([page.waitForEvent("download"), press("Download").click()]);
+    assert.equal(kept.suggestedFilename(), "locked.pdf");
+    // The keyboard goes on where the mouse was: one key marks and shows the next.
+    await page.keyboard.press("Enter");
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["1 of 5 checked", "Banner paid"]);
+    // A payment stands beside the papers of what it settles.
+    await dialog.getByText("contract.pdf").waitFor();
+    await drawn(page, "Page 1 of 1");
+    // Held down, the key marks one booking.
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked", "Garage door paid"]);
+    await dialog.getByText("door.pdf").waitFor();
+    await drawn(page, "Page 1 of 1");
+    await plain("a receipt");
+    // What is unclear goes on the list; the keys belong to the text while it is typed.
+    const query = dialog.getByRole("textbox", { name: "Query" });
+    await query.click();
+    await page.keyboard.type("Whose door?");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("No. 4711?");
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked · 1 query", "Garage door paid"]);
+    await main.click();
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked · 1 query", "Raffle"]);
+    await dialog.getByText("No receipt is attached to this booking.").waitFor();
+    // After a click beside every button the keys still work.
+    await title.click();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await title.textContent(), "Lifting bags checked");
+    // Several files are told apart by their names; the enlargement stays.
+    await drawn(page, "Photo of the receipt");
+    assert.equal(await dialog.locator(".check-facts").getByText("Test house").count(), 1);
+    await press("Zoom in").click();
+    await press(report.Data.Filename).click();
+    await drawn(page, "Page 1 of 2");
+    assert.deepEqual([await press(report.Data.Filename).getAttribute("aria-pressed"), await press(slip.Data.Filename).getAttribute("aria-pressed"), await press("Zoom out").isDisabled()], ["true", "false", false]);
+    await press("Next page").click();
+    await drawn(page, "Page 2 of 2");
+    await plain("several files");
+    await main.click();
+    // The end says what is left, and nothing was sent but the requests for the files.
+    assert.deepEqual([await count.textContent(), await dialog.locator(".check-end h3").allTextContents()], ["3 of 5 checked · 1 query", ["1 booking is not checked yet", "Queries"]]);
+    await dialog.getByText("Not part of the check, being neither income nor expense: 2 entries").waitFor();
+    await plain("the end");
+    await press("Copy queries").click();
+    await dialog.getByText("1 query copied").waitFor();
+    assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\u00a0", " "), "No. 5 · 05/03/" + y + " · Garage door paid · −€ 268,00: Whose door? No. 4711?");
+    assert.deepEqual([sent, files.length, new Set(files).size, saved.length], [[], 5, 5, 1]);
+    await press("Go to the first of them").click();
+    assert.equal(await title.textContent(), "Raffle");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "checkReceipts");
+
+    // The marks are there again, for this account alone, and only for what was looked at.
+    const { entries } = await call(route, {}), oil = entries.find((r) => r.ID === pump.Target);
+    await call(route, { Ops: [{ ...pump, ID: randomUUID(), Base: oil.Revision, Data: { ...oil.Data, Amount: oil.Data.Amount + 100, Note: "Read wrongly" } }] });
+    await page.reload();
+    await open();
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked · 1 query", "Pump oil"]);
+    await dialog.getByText("Changed since you checked it").waitFor();
+    await context.request.post(base + "/api/login", { headers: { Authorization: admin } });
+    await page.goto("about:blank");
+    await page.goto(base + "/#Journal/" + year.ID + "/" + ledger.ID);
+    await open();
+    assert.equal(await count.textContent(), "0 of 5 checked");
+    await main.click();
+    assert.equal(await count.textContent(), "1 of 5 checked");
+    // One mark is taken back, or all of them.
+    await press("Previous booking").click();
+    await press("Take back").click();
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["0 of 5 checked", "Pump oil"]);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Enter");
+    assert.deepEqual(await dialog.locator(".check-end h3").allTextContents(), ["All bookings are checked"]);
+    await press("Remove all marks").click();
+    await page.getByRole("dialog", { name: "Remove all marks?" }).getByRole("button", { name: "Remove marks" }).click();
+    await dialog.getByText("0 of 5 checked").waitFor();
+    assert.equal(await title.textContent(), "Pump oil");
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}
+console.log("PASS receipts checked beside their bookings: one key each, queries on one list, marks for one account in its browser, nothing written on the server");

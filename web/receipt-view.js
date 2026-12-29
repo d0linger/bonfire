@@ -169,6 +169,42 @@ async function showPdf(file, name, below, wanted) {
   }
 }
 
+// A place of the page that shows one receipt after the other, each page of it
+// completely, and stays as far enlarged as it was left. Only the receipt asked
+// for last is shown; clear() puts something else there.
+export function receiptPlace(host) {
+  let turn = 0, view = null, zoom = 0;
+  const clear = (markup = "") => {
+    turn++;
+    view?.close();
+    view = null;
+    host.innerHTML = markup;
+  };
+  const said = (text) => '<div class="pdf-page"><p>' + esc(text) + "</p></div>";
+  return {
+    clear,
+    // loading: a promise of the file and its name. Nothing is saved on the
+    // device unasked.
+    async show(loading) {
+      clear(said("Loading…"));
+      const mine = turn;
+      let got = null;
+      try {
+        got = await loading;
+        const shown = mine === turn && (await openPages(got.file));
+        if (mine !== turn) return void (shown && shown.close());
+        if (!shown) throw Error();
+        view = pager(host, shown, { ...got, whole: true, zoom, zoomed: (now) => (zoom = now) });
+        await view.first;
+      } catch (e) {
+        if (mine !== turn) return;
+        clear(said(got ? "This file cannot be shown here." : e.message) + (got ? '<div class="pdf-keys"><button type="button" class="secondary" data-save>Download</button></div>' : ""));
+        host.querySelector("[data-save]")?.addEventListener("click", () => download(got.file, got.name));
+      }
+    },
+  };
+}
+
 // Shows a stored receipt above the dialog it was opened from, unless it is no
 // longer wanted there; answers false for one that cannot be shown.
 export async function showReceipt(file, name, below, wanted) {

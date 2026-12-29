@@ -3048,6 +3048,243 @@ dialog.entry-modal.receipt-pdf[open],
 .receipt-pages > .hint:not(:empty) {
   margin: 8px 0 0;
 }
+/* Checking the books: a booking on the left, its receipt on the right, and
+   the keys below. */
+dialog.entry-modal.receipt-check {
+  width: min(84rem, calc(100% - 2rem));
+  height: calc(100dvh - 2rem);
+  overflow: hidden;
+}
+dialog.entry-modal.receipt-check:not(.detail-drawer) {
+  padding: 0;
+}
+dialog.entry-modal.receipt-check[open] {
+  display: flex;
+  flex-direction: column;
+}
+.entry-modal.receipt-check > .panel-head {
+  flex: none;
+  margin: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.check-progress {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 16px;
+}
+.check-bar {
+  display: flex;
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--neutral);
+}
+.check-bar span {
+  width: 0;
+  background: var(--ok);
+}
+.check-bar span + span {
+  background: var(--warn);
+}
+.check-count {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.check-body {
+  display: grid;
+  flex: 1;
+  grid-template: auto minmax(0, 1fr) / minmax(18rem, 36%) minmax(0, 1fr);
+  min-height: 0;
+}
+.check-booking {
+  padding: 16px 20px 0;
+}
+.check-booking p {
+  margin: 0 0 6px;
+}
+.check-booking strong {
+  font-size: var(--text-lg);
+}
+.check-facts {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 16px;
+}
+.check-facts label {
+  margin-top: 14px;
+}
+.check-state:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+.check-state p {
+  margin: 0;
+}
+.check-evidence {
+  display: flex;
+  flex-direction: column;
+  grid-row: 1 / -1;
+  grid-column: 2;
+  min-height: 0;
+  padding: 12px 16px;
+  border-left: 1px solid var(--line);
+}
+.check-files {
+  flex: none;
+  margin-bottom: 8px;
+}
+.check-files p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.check-files > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.check-files button[aria-pressed="true"] {
+  border-color: var(--red);
+  background: var(--tint);
+}
+.check-none {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  max-width: none;
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.check-end {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  overflow: auto;
+  padding: 20px;
+}
+.check-end h3 {
+  margin: 0 0 10px;
+}
+.check-end .actions {
+  margin: 0 0 20px;
+}
+.check-queries {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.check-queries li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.check-queries p {
+  margin: 0;
+}
+.check-queries .text-button {
+  margin-left: -6px;
+}
+.check-query {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.check-keys {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+}
+.check-keys [data-check="on"] {
+  margin-left: auto;
+}
+.check-hint {
+  margin: 0 0 0 auto;
+  color: var(--muted);
+}
+.receipt-check > :is(.entry-status, .entry-error):not(:empty) {
+  flex: none;
+  margin: 0 20px 12px;
+}
+/* One below the other, scrolled as a whole, where there is no room beside:
+   the main button takes what the arrows leave. */
+@media (max-width: 760px) {
+  .check-body {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .check-facts {
+    overflow: visible;
+  }
+  .check-evidence {
+    padding: 8px 16px;
+    border: 0;
+  }
+  .check-evidence:has(.pdf-page) {
+    height: max(58dvh, 300px);
+  }
+  .check-hint,
+  .check-word {
+    display: none;
+  }
+  .check-keys {
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  .check-keys [data-check="on"] {
+    margin: 0;
+  }
+  .check-keys button {
+    min-width: 48px;
+    min-height: 48px;
+  }
+  .check-keys [data-check="done"] {
+    flex: 1;
+  }
+  dialog.entry-modal.receipt-check > .panel-head:has(> .entry-close) {
+    flex-wrap: wrap;
+    padding: 8px 16px;
+  }
+  .check-progress {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .check-booking {
+    padding: 10px 16px 0;
+  }
+  .check-facts,
+  .check-end {
+    padding-inline: 16px;
+  }
+}
+/* Too low for a whole page beside the booking: the receipt scrolls in its column. */
+@media (min-width: 761px) and (max-height: 520px) {
+  .entry-modal.receipt-check > .panel-head {
+    padding-block: 2px;
+  }
+  .check-booking {
+    padding-top: 6px;
+  }
+  .check-evidence {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .check-evidence .receipt-pages {
+    flex: none;
+    height: 300px;
+  }
+  .check-keys {
+    padding-block: 4px;
+  }
+}
 dialog.entry-modal::backdrop {
   background: var(--scrim);
 }

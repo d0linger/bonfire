@@ -10,9 +10,10 @@ const storageKey = "bonfire-language";
 // "data-label" is the caption a table cell shows once narrow screens stack the
 // rows; "label" heads a group of list entries.
 const readable = ["aria-label", "placeholder", "title", "alt", "data-label", "label"];
-// Text inside these elements is data or code, never interface wording.
-const untranslated =
-  '[translate="no"], script, style, textarea, pre, code, svg, [contenteditable]';
+// Everything about these elements is data or code, never interface wording.
+const verbatimParts = '[translate="no"], script, style, pre, code, svg, [contenteditable]';
+// What a text field holds is data as well, its label and hint are not.
+const untranslated = verbatimParts + ", textarea";
 const cacheLimit = 4000;
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -231,15 +232,14 @@ function renderTree(node) {
     if (!node.parentElement?.closest(untranslated)) renderText(node);
     return;
   }
-  if (node.nodeType !== Node.ELEMENT_NODE || node.closest(untranslated)) return;
+  if (node.nodeType !== Node.ELEMENT_NODE || node.closest(verbatimParts)) return;
   const walker = document.createTreeWalker(
     node,
     NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
     {
       acceptNode: (candidate) =>
-        candidate.nodeType === Node.ELEMENT_NODE && candidate.matches(untranslated)
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_ACCEPT,
+        candidate.nodeType === Node.ELEMENT_NODE ? (candidate.matches(verbatimParts) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+        : candidate.parentNode.localName === "textarea" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     },
   );
   for (let current = node; current; current = walker.nextNode()) {
@@ -338,7 +338,7 @@ export function startLanguage() {
     for (const mutation of mutations) {
       if (mutation.type === "characterData") renderTree(mutation.target);
       else if (mutation.type === "attributes") {
-        if (!mutation.target.closest(untranslated))
+        if (!mutation.target.closest(verbatimParts))
           renderAttribute(mutation.target, mutation.attributeName);
       } else for (const node of mutation.addedNodes) renderTree(node);
     }

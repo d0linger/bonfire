@@ -7,7 +7,7 @@ import { closure } from "./context.js";
 import { bookingPicker, narrowPicker, showPicked } from "./booking-picker.js";
 import {
   addressQuery, bookingPartners, boundToSpace, documentChoices, filterTitles, flowChoices, keepFilters, keptAtMost, keptFilters, keptFull, keptName, keptNameProblem,
-  knownFilters, listQuery, partnerOf, queriedList, sameList,
+  knownFilters, listQuery, partnerNames, partnerOf, queriedList, sameList,
 } from "./booking-filters.js";
 import { correctionDifferences, hold, recordValues, restoreValues, travelling } from "./record-recovery.js";
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
@@ -78,7 +78,7 @@ import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingSt
 import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
 import { historyPreview } from "./historical.js";
-import { bookingDetail, isImportedBooking, sourceDetails } from "./booking-detail.js";
+import { bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
 import { bookingSearch, searchExample } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
@@ -89,6 +89,7 @@ import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
+import { checkFrame, checkReceipts } from "./receipt-check.js";
 import { showReceipt } from "./receipt-view.js";
 import { deletion, removedList } from "./removed-bookings.js";
 import {
@@ -297,7 +298,7 @@ let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
-  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report");
+  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report", "receipt-check");
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
@@ -347,7 +348,7 @@ function closeEditor() {
   }
   if (!entryDialog.open) return;
   entryDialog.close();
-  entryDialog.classList.remove("detail-drawer", "print-report");
+  entryDialog.classList.remove("detail-drawer", "print-report", "receipt-check");
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
@@ -1971,12 +1972,13 @@ function slipButtons(list, numberOf) {
   return (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
     (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "");
 }
-// What the entries the list shows can become: slips, rows to paste into a
-// spreadsheet, and an Excel file.
+// What the entries the list shows can become: a check beside their receipts,
+// slips, rows to paste into a spreadsheet, and an Excel file.
 let listedEntries = [];
 function listActions(list, numberOf) {
   listedEntries = list.map((r) => r.ID);
-  const buttons = slipButtons(list, numberOf) +
+  const buttons = (!offlineEnabled && list.some(reportable) ? '<button type="button" class="secondary" data-act="checkReceipts" aria-haspopup="dialog">Check receipts</button>' : "") +
+    slipButtons(list, numberOf) +
     (list.some(reportable) ? '<button type="button" class="secondary" data-act="copyRows">Copy rows</button><button type="button" class="secondary" data-act="saveRows">Save as Excel</button>' : "");
   return buttons && '<div class="actions list-actions">' + buttons + '</div><p class="rows-done" role="status"></p>';
 }
@@ -2001,12 +2003,32 @@ async function copyRows(lines) {
     throw Error("This browser did not let BONFIRE copy. Save the rows as Excel instead.");
   }
 }
+// The bookings the list shows, in its order, each beside its receipts.
+function openReceiptCheck(trigger) {
+  const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), partner = partnerNames(all);
+  const listed = listedEntries.map((id) => byID.get(id)).filter(Boolean), list = listed.filter(reportable);
+  if (!list.length) throw Error("This entry is no longer available.");
+  openEditor(trigger, "Check receipts", checkFrame);
+  entryDialog.classList.add("receipt-check");
+  checkReceipts(entryDialog, {
+    list, left: listed.length - list.length, entries: all, event: s.event, user: onlineUser.user, numberOf: journalNumberOf(all),
+    facts: (row) => ({ assigned: assignmentOf(row), partner: { name: partner(row) } }),
+    async load({ file: r, booking }) {
+      if (r.Kind === "original") return { file: from64(r.Data.PDF, "application/pdf"), name: documentFile(r.Data.Label, "", r.Data.Date, r.Data.Number, "pdf") };
+      const file = await storedFile(receiptAddress(s.event, booking, r));
+      return { file, name: evidenceName(r.Data.Filename, file.type) };
+    },
+    ask: confirmStep, wording: (text) => translatedIn(interfaceLanguage(), text),
+  });
+}
 async function saveRows(lines) {
   const language = interfaceLanguage(), title = translatedIn(language, "Bookings") + " " + today();
   const { bookingSheet } = await import("./export.js");
   download(bookingSheet({ title, lines }, { language }), title + ".xlsx");
 }
 document.addEventListener("click", (e) => {
+  const check = e.target.closest?.('[data-act="checkReceipts"]');
+  if (check) return void action(() => openReceiptCheck(check));
   const act = e.target.closest?.('[data-act="copyRows"],[data-act="saveRows"]')?.dataset.act;
   if (act === "saveRows") action(() => takeRows((n) => (n === 1 ? "1 booking saved as Excel" : n + " bookings saved as Excel"), saveRows));
   // Not by way of action(), which may wait: a browser lets a page copy only right after the click.
