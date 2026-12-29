@@ -112,6 +112,9 @@ try {
           for (const y of boxes.slice(i + 1)) {
             const b = y.control;
             if (a.contains(b) || b.contains(a)) continue;
+            // The rows of a list are as wide as it and divided by a line.
+            const list = a.closest(".booking-lines");
+            if (list && list === b.closest(".booking-lines")) continue;
             const dx = Math.max(x.left - y.right, y.left - x.right);
             const dy = Math.max(x.top - y.bottom, y.top - x.bottom);
             if ((dx < 0 && dy < 0) || (dx < 3.5 && dy < -2) || (dy < 3.5 && dx < -2))
