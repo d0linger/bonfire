@@ -3287,5 +3287,9 @@
   "If a booking is missing, the difference is settled once it is entered with its date.": "Fehlt eine Buchung, verschwindet die Differenz, sobald sie mit ihrem Datum erfasst ist.",
   "Open events still hold {} that is not part of the book balance.": "In offenen Veranstaltungen sind noch {}, die im Buchbestand nicht enthalten sind.",
   "The accounts have changed. Reload the overview.": "Die Konten haben sich geändert. Bitte die Übersicht neu laden.",
-  "Cash checked": "Kassa geprüft"
+  "Cash checked": "Kassa geprüft",
+  "A shorter overview on the phone": "Kürzere Übersicht am Handy",
+  "Four figures and the last bookings come first, and a tap opens a booking. The chart and the plan open with a tap on their title.": "Zuerst kommen vier Kennzahlen und die letzten Buchungen, ein Tippen öffnet die Buchung. Diagramm und Plan öffnen sich mit einem Tippen auf ihren Titel.",
+  "1 change": "1 Neuerung",
+  "{} changes": "{} Neuerungen"
 }

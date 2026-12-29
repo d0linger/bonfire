@@ -57,6 +57,7 @@ import {
   outgoing,
   trendEvents,
   heldByEvents,
+  foldable,
   openEventsMoney,
   openEventsNote,
   eventsStepNote,
@@ -1327,6 +1328,16 @@ function writableWorkspace() {
 function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
+// On a phone the general cashbook's overview is short (workplace.js). What was
+// unfolded there stays so while the page is drawn anew.
+const phoneScreen = matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)"), unfolded = new Set();
+const shortOverview = () => !offlineEnabled && page === "Übersicht" && s.event.General && phoneScreen.matches;
+article.addEventListener("toggle", ({ target }) => {
+  if (target instanceof HTMLDetailsElement && target.matches(".fold")) unfolded[target.open ? "add" : "delete"](target.id);
+}, true);
+phoneScreen.addEventListener("change", () => {
+  if (s && !offlineEnabled && page === "Übersicht" && !entryDialog.open) show();
+});
 function editableKinds() {
   if (!writableWorkspace()) return [];
   // Only an administrator changes the installation's organization profile.
@@ -2748,8 +2759,8 @@ function budgetPanel(plan, actual) {
   const writable = !s.closed && !s.yearClosed;
   const edit = writable ? '<button type="button" class="secondary" data-budget-edit aria-haspopup="dialog">' + (plan.Revision ? "Edit plan" : "Plan the year") + "</button>" : "";
   const planned = Object.keys(plan.Income).length + Object.keys(plan.Expenses).length;
-  if (!planned)
-    return '<section id="budget"><h2>Plan and actual</h2><p class="muted">No plan for this fiscal year yet. A plan per category shows here beside the bookings.</p>' + edit + "</section>";
+  const drawn = (inner) => foldable("budget", "Plan and actual", inner + edit, shortOverview() ? unfolded : null);
+  if (!planned) return drawn('<p class="muted">No plan for this fiscal year yet. A plan per category shows here beside the bookings.</p>');
   const side = (title, planKey, actualKey, outflow) => {
     const names = [...new Set([...Object.keys(plan[planKey]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
     return (
@@ -2770,7 +2781,7 @@ function budgetPanel(plan, actual) {
       "</tbody></table></div>"
     );
   };
-  return '<section id="budget"><h2>Plan and actual</h2>' + side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true) + edit + "</section>";
+  return drawn(side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true));
 }
 const budgetHead = '<div class="budget-line budget-head" aria-hidden="true"><span>Category</span><span>Planned amount in EUR</span></div>';
 // The plan's editor: one line per category on each side, with room for new
@@ -5235,7 +5246,7 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
 // Which news this account has read; null while that is not known, and on a
 // server that cannot say, when the overview lists none.
 let newsSeen = null;
-const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : ""));
+const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null));
 async function askNews() {
   const user = onlineUser, turn = endedSignIns;
   newsSeen = null;
@@ -10218,6 +10229,7 @@ function show() {
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
+            folds: shortOverview() ? unfolded : null,
             checks: !offlineEnabled && checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
@@ -10301,8 +10313,7 @@ function show() {
             route("Dokumente", "Print price list and cards", "secondary", "Files").replace("<button ", '<button data-doc="guests" ')
           : "");
   if (!offlineEnabled && (onOverview() || page === "Perioden"))
-    article
-      .querySelector(".page-head")
+    (article.querySelector(".page-end") || article.querySelector(".page-head"))
       ?.insertAdjacentHTML("beforeend", closingControls());
   fillEventResults();
   fillPreviousEvent();
@@ -12740,6 +12751,7 @@ document.addEventListener("click", (e) => {
       inspectBooking(b);
       return;
     }
+    if (b.dataset.showBooking) return showBooking(b.dataset.showBooking);
     if (b.dataset.repeatBooking) {
       const source = rows().find((r) => r.ID === b.dataset.repeatBooking) || renewalSource(b.dataset.repeatBooking);
       // Focus goes back to the booking in the list, as the details close.
@@ -13694,21 +13706,32 @@ function openSearchHit(h) {
     const missing = h.Kind === "booking" && h.Event === s?.event.ID && !rows().some((r) => r.ID === h.ID);
     if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear || missing)) await selectFiscalWorkspace(year, h.Event);
     closeEditor();
-    page = h.Kind === "contact" ? "Kontakte" : h.Kind === "original" ? "Dokumente" : s?.event.General ? "Journal" : "Zahlungen";
+    // The list opens narrowed to the hit, so its row is at hand.
+    if (h.Kind === "booking") return showBooking(h.ID, h.Label);
+    page = h.Kind === "contact" ? "Kontakte" : "Dokumente";
     edit = null;
     journalFilters = {};
-    // The list opens narrowed to the hit, so its row is at hand.
     filter = h.Kind === "original" ? "" : h.Label;
     if (h.Kind === "original" && s) Object.assign(chosenDocument(), { search: String(h.Number), unsent: false });
-    // A hit beyond the entries the journal lists at first is drawn as well.
-    journalReveal = h.Kind === "booking" ? h.ID : "";
     show();
-    journalReveal = "";
-    // Opened here: a click would be ignored while this action runs.
-    const row = h.Kind === "booking" && article.querySelector('[data-booking-detail="' + CSS.escape(h.ID) + '"]');
-    if (row) inspectBooking(row);
-    else article.focus();
+    article.focus();
   });
+}
+// A booking found elsewhere opens over its workspace's list, where it can be
+// corrected. search: what the list is narrowed to.
+function showBooking(id, search = "") {
+  page = s?.event.General ? "Journal" : "Zahlungen";
+  edit = null;
+  journalFilters = {};
+  filter = search;
+  // One beyond the entries the journal lists at first is drawn as well.
+  journalReveal = id;
+  show();
+  journalReveal = "";
+  // Opened here: a click would be ignored while an action runs.
+  const row = article.querySelector('[data-booking-detail="' + CSS.escape(id) + '"]');
+  if (row) inspectBooking(row);
+  else article.focus();
 }
 // Shortcuts for desk work. Ctrl+K (⌘K on a Mac) searches every workspace.
 // The single keys can be turned off: N records with the page's Record button,

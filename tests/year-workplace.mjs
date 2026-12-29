@@ -158,13 +158,9 @@ try {
     );
     await dialog.getByLabel("Amount in EUR").fill(amount);
     await submit("record");
-    await page
-      .getByText("Opening balance recorded", { exact: true })
-      .waitFor();
+    await page.locator(".kpi.featured strong", { hasText: amount }).waitFor();
+    // Below the figures a phone says only what is missing.
     assert.equal(await opening.count(), 0);
-    assert.ok(
-      (await page.locator(".kpi.featured strong").innerText()).includes(amount),
-    );
   };
   await enterOpening(
     "General cashbook · Fiscal year 2046",
@@ -403,13 +399,7 @@ try {
   await carryForm.waitFor();
   assert.match(await page.locator(".year-carry-preview").innerText(), /228,50/);
   await submit("year-carry");
-  await page
-    .getByText("Opening balance recorded", { exact: true })
-    .waitFor();
-  assert.match(
-    await page.locator(".kpi.featured strong").innerText(),
-    /228,50/,
-  );
+  await page.locator(".kpi.featured strong", { hasText: "228,50" }).waitFor();
   // Corrected through the page, the carried balance keeps its link to the prior year.
   const nextLedger = (await call("events?year=" + yearB)).find((e) => e.General);
   const carriedOpening = async () =>

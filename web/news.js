@@ -2,7 +2,7 @@
 // it until an account confirms it (server/news.go). Whoever changes something
 // people will notice adds it here under the next edition, in plain words, the
 // newest first.
-import { esc, icon } from "./workplace.js";
+import { esc, foldable, icon } from "./workplace.js";
 
 // place: where the button leads, as the data of the action behind it.
 export const news = [
@@ -20,6 +20,11 @@ export const news = [
     edition: 3,
     title: "Check the cash at any time",
     text: "On the overview, enter what the accounts hold today. BONFIRE compares the sum with the book balance and remembers the day. A booking that was missing settles the difference once it is entered.",
+  },
+  {
+    edition: 3,
+    title: "A shorter overview on the phone",
+    text: "Four figures and the last bookings come first, and a tap opens a booking. The chart and the plan open with a tap on their title.",
   },
   {
     edition: 2,
@@ -81,18 +86,18 @@ export const news = [
 ];
 export const newsEdition = Math.max(...news.map((item) => item.edition));
 
-/** The news an account has not confirmed yet. book: the page its entries go to. */
-export function newsCard(seen, book) {
+/** The news an account has not confirmed yet. book: the page its entries go to. folds: as for the overview it stands on. */
+export function newsCard(seen, book, folds = null) {
   const fresh = news.filter((item) => item.edition > seen);
   if (!fresh.length) return "";
   const way = ({ act, quickKind, label }, title) =>
     '<button type="button" class="secondary" data-act="' + act + '" aria-haspopup="dialog" aria-label="' + esc(label + ": " + title) + '"' +
     (quickKind ? ' data-quick-kind="' + quickKind + '" data-quick-page="' + esc(book) + '"' : "") + ">" + esc(label) + "</button>";
-  return (
-    '<section class="news" aria-labelledby="news-title"><div class="panel-head"><h2 id="news-title">New in BONFIRE</h2></div><ul>' +
+  return foldable("whats-new", "New in BONFIRE",
+    "<ul>" +
     fresh.map((item) =>
       "<li>" + icon("Check") + "<div><strong>" + esc(item.title) + "</strong><p>" + esc(item.text) + "</p></div>" +
       (item.place && book ? way(item.place, item.title) : "") + "</li>").join("") +
-    '</ul><div class="actions"><button type="button" data-act="newsSeen">Got it</button></div></section>'
-  );
+    '</ul><div class="actions"><button type="button" data-act="newsSeen">Got it</button></div>',
+    folds, { cl: "news", hint: fresh.length === 1 ? "1 change" : fresh.length + " changes" });
 }

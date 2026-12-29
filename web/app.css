@@ -1115,7 +1115,7 @@ details > summary + section {
   font-size: var(--text-sm);
   font-weight: 400;
 }
-.kpi .opening-action {
+:is(.kpi, .kpi-note) .opening-action {
   min-height: 0;
   padding: 2px 0;
   border: 0;
@@ -1125,8 +1125,119 @@ details > summary + section {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.kpi .opening-action:hover {
+:is(.kpi, .kpi-note) .opening-action:hover {
   color: var(--ink);
+}
+/* The short overview of a phone: a figure is one key, two in a row, held
+   sideways all four. */
+.kpis.short {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+@media (min-width: 601px) {
+  .kpis.short {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.kpis.short .kpi {
+  justify-content: stretch;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+}
+.kpis.short .kpi:hover {
+  background: var(--soft);
+}
+.kpis.short .kpi.featured {
+  border-top: 3px solid var(--brand);
+}
+.kpis.short .kpi.negative {
+  color: var(--red);
+}
+.kpis.short .kpi span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.kpis.short .kpi strong {
+  font-size: 20px;
+}
+.kpis.short .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.kpi-note {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* A booking in two lines that opens on a tap. */
+.booking-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.booking-line {
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.booking-line:hover {
+  background: var(--soft);
+}
+.booking-line > span {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.booking-line strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.booking-line strong + strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.booking-line small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.booking-line > svg {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+}
+/* A panel folded to its title. */
+.fold {
+  padding-block: 0;
+}
+.fold[open] {
+  padding-bottom: 14px;
+}
+.fold > summary {
+  padding: 13px 0;
+}
+.fold > summary h2 {
+  display: inline;
+  margin: 0;
+}
+.fold > summary small {
+  margin-left: 10px;
+  color: var(--muted);
+  font-weight: 400;
 }
 .kpi.negative strong,
 .negative {
@@ -3441,6 +3552,11 @@ details.trend-table {
     grid-column: 1 / -1;
     justify-self: start;
   }
+  /* Its one short key fits under the amount. */
+  #bills button {
+    grid-area: 2 / 2;
+    justify-self: end;
+  }
 }
 /* Read by screen readers, not shown. */
 .visually-hidden {
@@ -3713,7 +3829,7 @@ details.trend-table {
   .page-head {
     margin: 8px 0 14px;
   }
-  .page-head > button,
+  :is(.page-head, .page-end) > button,
   .page-head > [data-open-form] {
     flex: 1 1 100%;
   }
@@ -4734,7 +4850,7 @@ dialog > .session-warning,
   .chips li:has([data-clear-filter="*"]),
   .actions:not(.journal-more),
   .journal-more button,
-  .page-head button,
+  :is(.page-head, .page-end) button,
   .panel-head button,
   .phone-actions {
     display: none !important;

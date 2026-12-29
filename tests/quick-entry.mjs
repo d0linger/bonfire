@@ -617,8 +617,12 @@ async function oneTap() {
     if (r.request().method() === "POST") seen.push(r.request().postDataJSON());
     return r.fulfill({ json: { seen: r.request().method() === "POST" ? newsEdition : 0 } });
   })), { page, form, dialog } = at;
-  const news = page.getByRole("region", { name: "New in BONFIRE" });
+  // On a phone the list is folded to its title and says how long it is.
+  const news = page.getByRole("group", { name: "New in BONFIRE" });
   await news.waitFor();
+  assert.equal(await news.locator("li").first().isVisible(), false);
+  assert.equal(await news.locator("summary").innerText(), "New in BONFIRE " + whatsNew.length + " changes");
+  await news.locator("summary").tap();
   assert.deepEqual(await news.locator("li strong").allInnerTexts(), whatsNew.map((item) => item.title));
   assert.ok(await at.plain());
   await at.accessible("#news", "what is new");

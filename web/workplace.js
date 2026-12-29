@@ -41,6 +41,7 @@ import {
 } from "lucide";
 import { closure, zeroStart } from "./context.js";
 import { verbatim } from "./i18n.js";
+import { partnerNames } from "./booking-filters.js";
 import { expectedTransfers, overdueClaims, paymentDays } from "./sponsorship.js";
 import {
   byName,
@@ -421,6 +422,19 @@ export function ledger(rows) {
     "</tbody></table></div>"
   );
 }
+// The same on a phone: whom each was with, or what it was, and a tap opens it.
+function bookingLines(rows, all) {
+  if (!rows.length) return '<p class="empty">No transactions recorded yet.</p>';
+  const partner = partnerNames(all);
+  const line = (r) => {
+    const whom = partner(r);
+    return (
+      '<li><button type="button" class="booking-line" data-show-booking="' + esc(r.ID) + '" aria-haspopup="dialog"><span><strong>' + described(r) + "</strong><strong>" +
+      esc(flowAmount(r)) + "</strong><small>" + dat(r.Data.Date) + " · " + (whom ? own(whom) : esc(types[r.Kind] || r.Kind)) + "</small></span>" + icon("ChevronRight") + "</button></li>"
+    );
+  };
+  return '<ul class="booking-lines">' + rows.map(line).join("") + "</ul>";
+}
 const journalTypes = new Set(
   [...groups.Journal, "donation", "payment"].filter(
     (k) => !["attachment", "paper"].includes(k),
@@ -558,10 +572,17 @@ function eventsAlone(events) {
   const list = trendEvents(events);
   return '<section class="trend trend-alone" aria-labelledby="trend-events"' + (list ? "" : " hidden") + '><div class="trend-results">' + list + "</div></section>";
 }
-// Without events, as for a reporting period, the panel has no event results.
+// A panel a phone shows folded, as its title alone until that is tapped.
+// folds: the IDs of those opened there, null on a wider screen. hint: what
+// the title alone says of the content.
+export const foldable = (id, title, inner, folds, { cl = "", hint = "" } = {}) =>
+  folds
+    ? '<details id="' + id + '" class="fold ' + cl + '"' + (folds.has(id) ? " open" : "") + ' aria-labelledby="' + id + '-title"><summary><h2 id="' + id + '-title">' + title + "</h2>" + (hint ? " <small>" + hint + "</small>" : "") + "</summary>" + inner + "</details>"
+    : '<section id="' + id + '"' + (cl ? ' class="' + cl + '"' : "") + ' aria-labelledby="' + id + '-title"><div class="panel-head"><h2 id="' + id + '-title">' + title + "</h2></div>" + inner + "</section>";
 // The year's plan beside the actual figures, filled in once the server has answered.
 const budgetSlot = '<section id="budget" hidden></section>';
-function trendPanel(rows, from, to, events) {
+// Without events, as for a reporting period, the panel has no event results.
+function trendPanel(rows, from, to, events, folds) {
   const months = monthCount(from, to) > trendMonths ? [] : monthlySummary(rows, from, to);
   if (months.length > trendMonths || !months.some((m) => m.count)) return eventsAlone(events);
   // Refunds can leave a month's income below zero: its bar then hangs below
@@ -610,9 +631,7 @@ function trendPanel(rows, from, to, events) {
       bookingsOf(m, "Show bookings", ' tabindex="-1"') + "</div>"
     );
   };
-  return (
-    '<section class="trend" aria-labelledby="trend-title">' +
-    '<div class="panel-head"><h2 id="trend-title">Income and expenses per month</h2></div>' +
+  return foldable("trend", "Income and expenses per month",
     '<ul class="trend-legend" aria-hidden="true"><li class="trend-in">Income</li><li class="trend-out">Expenses</li></ul>' +
     '<ol class="trend-months" aria-hidden="true" data-pinned="' + shown + '">' +
     months
@@ -642,9 +661,8 @@ function trendPanel(rows, from, to, events) {
         .join("");
     })() +
     "</tbody></table></div></details>" +
-    (events ? '<div class="trend-results">' + trendEvents(events) + "</div>" : "") +
-    "</section>"
-  );
+    (events ? '<div class="trend-results">' + trendEvents(events) + "</div>" : ""),
+    folds, { cl: "trend" });
 }
 const head = (t, action = "") =>
   '<div class="panel-head"><h2>' + t + "</h2>" + action + "</div>";
@@ -908,7 +926,7 @@ function openingNote(duplicate, zero, recorded, canAdd, book) {
   if (!recorded) return canAdd
     ? '<button type="button" class="opening-action" data-act="focusEntry" aria-haspopup="dialog">Opening balance missing</button>'
     : "Opening balance missing";
-  return book == null ? "Check account assignments" : "Opening balance recorded";
+  return book == null ? "Check account assignments" : "";
 }
 // The change money the wallets were counted with at the start, if any.
 export function changeMoney(rows) {
@@ -1084,6 +1102,66 @@ const periodPicker = (periods, chosen) => !periods.length ? "" :
   '<label class="period-picker">Reporting period<select name="overview-period"><option value="">Entire workspace</option>' +
   periods.map((r) => '<option translate="no" value="' + esc(r.ID) + '" ' + (r.ID === chosen ? "selected" : "") + ">" +
     esc(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To) + "</option>").join("") + "</select></label>";
+// What waits to be done, each with the way to it. first: a cashbook without an
+// opening balance is still being set up: the steps of the setup come first, in
+// the order they build on each other. work: what the bookings left open.
+function nextSteps(e, { first, work, role, pending, conflicts, device, online, canAddOpening, events }) {
+  return (
+    "<section>" +
+    head("Next steps") +
+    (first
+      ? (role === "Admin" ? task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents") : "") +
+        task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances") +
+        (canAddOpening
+          ? '<button type="button" class="task" data-act="focusEntry" aria-haspopup="dialog">' + icon("BookOpen") +
+            "<span><strong>Opening balance</strong><small>" + esc("Total of the cashbook at the start of the year") +
+            "</small></span>" + icon("ChevronRight") + "</button>"
+          : "") +
+        task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts")
+      : "") +
+    work +
+    task(
+      "Perioden",
+      "ClipboardCheck",
+      "Review settlement",
+      e.Closed
+        ? "Closed"
+        : online
+          ? "Review balances and settlement"
+          : pending === 1
+            ? "One device has not finished recording"
+            : pending + " Devices still recording",
+    ) +
+    (online
+      ? task(
+          "Veranstaltungsliste",
+          "CalendarDays",
+          "Events",
+          openEventsNote(events),
+        )
+      : task(
+          device ? "Gerät & Sync" : e.Closed ? "Perioden" : "Einrichtung",
+          conflicts ? "CircleAlert" : "Laptop",
+          conflicts
+            ? "Review cases"
+            : device
+              ? "Device sync"
+              : e.Closed
+                ? "View closing statement"
+                : role === "Read"
+                  ? "Set up read-only profile"
+                  : "Set up offline recording",
+          conflicts
+            ? conflicts + " open conflicts"
+            : device
+              ? "Sync locally saved transactions"
+              : role === "Read"
+                ? "For viewing assigned workspaces"
+                : "For recording transactions and issuing receipts on this device",
+        )) +
+    "</section>"
+  );
+}
 // Amounts as a sum is written out: 8.420,00 + 21,00 − 5,00.
 const sumOf = (...amounts) =>
   amounts.map((n, i) => (n < 0 ? (i ? " − " : "−") : i ? " + " : "") + eur(Math.abs(n)).replace(/[^\d.,]/g, "")).join("");
@@ -1105,8 +1183,10 @@ export function overview(
   // events: the fiscal year's workspaces with the figures of the event list,
   // for the general cashbook's chart. remindDay: for someone who may issue
   // originals, the day open invoices are judged overdue by. checks: the
-  // accounts as last checked, in place of the opening balance.
-  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "" } = {},
+  // accounts as last checked, in place of the opening balance. folds: on a
+  // phone the general cashbook's overview is short: small figures, the last
+  // bookings, and the charts folded except those named here.
+  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -1158,6 +1238,11 @@ export function overview(
     const deposits = book - start - result;
     return toList("Calculated: " + sumOf(start, result, ...(deposits ? [deposits] : [])) + (deposits ? " in deposits" : ""));
   };
+  // On a phone the figure itself leads there, and only what is amiss is said.
+  const short = (t, v, cl, flow) => {
+    const filters = { ...(flow && rows.some((r) => flowKinds[flow].includes(r.Kind)) ? { flow } : {}), ...days };
+    return '<button type="button" class="kpi ' + cl + '" data-page="Journal" data-filters="' + esc(JSON.stringify(filters)) + '"><span>' + t + icon("ChevronRight") + "</span><strong>" + esc(v) + "</strong></button>";
+  };
   const kpi = (t, v, n, cl, link = "") =>
     '<div class="kpi ' +
     cl +
@@ -1170,8 +1255,12 @@ export function overview(
     link +
     "</div>";
   const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online) : "";
-  return (
-    '<div class="page-head"><div><h1>' +
+  // A result is judged once income is booked or the workspace is closed:
+  // costs before the first takings are no shortfall yet.
+  const resultTitle = eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts";
+  const resultClass = result < 0 && (money.receipts || e.Closed) ? "negative" : "result";
+  const title =
+    "<div><h1>" +
     (eventMode ? named(e) : "Financial overview") +
     "</h1><p>" +
     (eventMode ? "Event settlement" : named(e)) +
@@ -1179,7 +1268,64 @@ export function overview(
     dat(e.Starts) +
     " – " +
     dat(e.Ends) +
-    "</p></div>" +
+    "</p></div>";
+  const heldInEvents = online && !eventMode && e.General && !period ? openEventsSlot(events) : "";
+  const waiting = remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + transfersPanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "";
+  // The cashbook's months; with a reporting period, its months and no event results.
+  const charts = !eventMode && e.General && !sheet
+    ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events, folds) + (period ? "" : budgetSlot)
+    : "";
+  const balances =
+    "<section>" +
+    head("Account balances") +
+    accounts +
+    (checks || balanceLine("Landmark", "Opening balance", eur(start))) +
+    (float != null ? balanceLine("Wallet", "Change money issued", eur(float)) : "") +
+    balanceLine("Wallet", "Unreimbursed expenses", eur(money.outstanding)) +
+    '<p class="panel-foot">' +
+    esc(
+      e.Accounts
+        ? "Account assignment enabled"
+        : "Combined balance without account assignment",
+    ) +
+    "</p></section>";
+  const steps = nextSteps(e, { first: online && e.General && !e.Closed && !opening.length && role !== "Read", work, role, pending, conflicts, device, online, canAddOpening, events });
+  const columns = '<div class="columns">' + balances + steps + "</div>";
+  const recent = (list) =>
+    "<section>" +
+    head(
+      "Recent transactions",
+      route(
+        online && !e.General ? "Zahlungen" : "Journal",
+        "All transactions",
+        "text-button",
+      ),
+    ) +
+    list +
+    "</section>";
+  if (folds)
+    return (
+      '<div class="page-head">' + title + "</div>" +
+      scope +
+      '<div class="kpis short">' +
+      short("Book balance", balance, "featured") +
+      short("Income", eur(money.receipts), "", "income") +
+      short("Expenses", eur(money.paid), "", "expense") +
+      short(resultTitle, eur(result), resultClass) +
+      "</div>" +
+      (openingText ? '<p class="kpi-note">' + openingText + "</p>" : "") +
+      lead +
+      recent(bookingLines(bookings(rows).slice(0, 5), workspaceRows)) +
+      heldInEvents +
+      waiting +
+      charts +
+      columns +
+      // The page's closing buttons, at hand but last.
+      '<div class="actions page-end"></div>'
+    );
+  return (
+    '<div class="page-head">' +
+    title +
     (!device && e.Closed
       ? ""
       : route(
@@ -1203,98 +1349,27 @@ export function overview(
       : "") +
     scope +
     '<div class="kpis' + (sheet ? "" : " four") + '">' +
-    (sheet ? "" : kpi("Book balance", balance, openingText, "featured", made(reconciliation.book_balance_cents))) +
+    (sheet ? "" : kpi("Book balance", balance, openingText || "Opening balance recorded", "featured", made(reconciliation.book_balance_cents))) +
     // Cashbook receipts allocated to the event's counts, handed over or assigned; they count in its income.
     kpi("Income", eur(money.receipts), handed ? "In the general cashbook: " + eur(handed) : "", "", entriesOf("income")) +
     kpi("Expenses", eur(money.paid), "", "", entriesOf("expense")) +
-    // A result is judged once income is booked or the workspace is closed:
-    // costs before the first takings are no shortfall yet.
     kpi(
-      eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts",
+      resultTitle,
       eur(result),
       eventMode
         ? "Receipts less direct and other costs"
         : "Income less expenses",
-      result < 0 && (money.receipts || e.Closed) ? "negative" : "result",
+      resultClass,
       linked && (money.receipts || money.paid) ? toList("Calculated: " + sumOf(money.receipts, -money.paid)) : "",
     ) +
     "</div>" +
-    (online && !eventMode && e.General && !period ? openEventsSlot(events) : "") +
+    heldInEvents +
     lead +
-    (remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + transfersPanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "") +
-    // The cashbook's months; with a reporting period, its months and no event results.
-    (!eventMode && e.General && !sheet
-      ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events) + (period ? "" : budgetSlot)
-      : "") +
+    waiting +
+    charts +
     (sheet
       ? ""
-      : '<div class="columns"><section>' +
-    head("Account balances") +
-    accounts +
-    (checks || balanceLine("Landmark", "Opening balance", eur(start))) +
-    (float != null ? balanceLine("Wallet", "Change money issued", eur(float)) : "") +
-    balanceLine("Wallet", "Unreimbursed expenses", eur(money.outstanding)) +
-    '<p class="panel-foot">' +
-    esc(
-      e.Accounts
-        ? "Account assignment enabled"
-        : "Combined balance without account assignment",
-    ) +
-    "</p></section><section>" +
-    head("Next steps") +
-    // A cashbook without an opening balance is still being set up: the steps
-    // of the setup come first, in the order they build on each other.
-    (online && e.General && !e.Closed && !opening.length && role !== "Read"
-      ? (role === "Admin" ? task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents") : "") +
-        task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances") +
-        (canAddOpening
-          ? '<button type="button" class="task" data-act="focusEntry" aria-haspopup="dialog">' + icon("BookOpen") +
-            "<span><strong>Opening balance</strong><small>" + esc("Total of the cashbook at the start of the year") +
-            "</small></span>" + icon("ChevronRight") + "</button>"
-          : "") +
-        task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts")
-      : "") +
-    work +
-    task(
-      "Perioden",
-      "ClipboardCheck",
-      "Review settlement",
-      e.Closed
-        ? "Closed"
-        : online
-          ? "Review balances and settlement"
-          : pending === 1
-            ? "One device has not finished recording"
-            : pending + " Devices still recording",
-    ) +
-    (online
-      ? task(
-          "Veranstaltungsliste",
-          "CalendarDays",
-          "Events",
-          openEventsNote(events),
-        )
-      : task(
-          device ? "Gerät & Sync" : e.Closed ? "Perioden" : "Einrichtung",
-          conflicts ? "CircleAlert" : "Laptop",
-          conflicts
-            ? "Review cases"
-            : device
-              ? "Device sync"
-              : e.Closed
-                ? "View closing statement"
-                : role === "Read"
-                  ? "Set up read-only profile"
-                  : "Set up offline recording",
-          conflicts
-            ? conflicts + " open conflicts"
-            : device
-              ? "Sync locally saved transactions"
-              : role === "Read"
-                ? "For viewing assigned workspaces"
-                : "For recording transactions and issuing receipts on this device",
-        )) +
-    "</section></div>" +
+      : columns +
     (eventMode
       ? walletTable(rows)
       : '<section class="event-strip">' +
@@ -1308,16 +1383,6 @@ export function overview(
           "secondary",
         ) +
         "</section>") +
-    "<section>" +
-    head(
-      "Recent transactions",
-      route(
-        online && !e.General ? "Zahlungen" : "Journal",
-        "All transactions",
-        "text-button",
-      ),
-    ) +
-    ledger(bookings(rows).slice(0, 6)) +
-    "</section>")
+    recent(ledger(bookings(rows).slice(0, 6))))
   );
 }

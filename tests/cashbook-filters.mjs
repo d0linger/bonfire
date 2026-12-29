@@ -69,10 +69,13 @@ try {
 
     // The overview: a figure leads to the entries it counts, whose sum it is.
     await page.goto(base + "/#Übersicht/" + year.ID + "/" + ledger.ID);
-    const tile = (name) => page.locator(".kpi", { has: page.getByText(name, { exact: true }) }), link = (name) => tile(name).locator(".kpi-link");
+    // On a phone the figure itself is the way there.
+    const tile = (name) => page.locator(".kpi", { has: page.getByText(name, { exact: true }) }), link = (name) => (phone ? tile(name) : tile(name).locator(".kpi-link"));
     await tile("Book balance").waitFor();
     await settled();
-    assert.deepEqual(await texts(".kpi-link"), ["Calculated: 8.420,00 + 391,00", "Show 4 bookings", "Show 2 bookings", "Calculated: 590,00 − 199,00"]);
+    assert.deepEqual(await texts(phone ? ".kpi" : ".kpi-link"), phone
+      ? ["Book balance € 8.811,00", "Income € 590,00", "Expenses € 199,00", "Net receipts € 391,00"]
+      : ["Calculated: 8.420,00 + 391,00", "Show 4 bookings", "Show 2 bookings", "Calculated: 590,00 − 199,00"]);
     await audit("overview");
     await link("Income").click();
     await settled();
