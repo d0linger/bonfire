@@ -1240,7 +1240,7 @@ export function overview(
   };
   // On a phone the figure itself leads there, and only what is amiss is said.
   const short = (t, v, cl, flow) => {
-    const filters = { ...(flow && rows.some((r) => flowKinds[flow].includes(r.Kind)) ? { flow } : {}), ...days };
+    const filters = { ...(flow && { flow }), ...days };
     return '<button type="button" class="kpi ' + cl + '" data-page="Journal" data-filters="' + esc(JSON.stringify(filters)) + '"><span>' + t + icon("ChevronRight") + "</span><strong>" + esc(v) + "</strong></button>";
   };
   const kpi = (t, v, n, cl, link = "") =>

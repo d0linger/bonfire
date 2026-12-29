@@ -43,6 +43,12 @@ try {
   await page.keyboard.press("Escape");
   assert.deepEqual(await lines.count(), 0);
   await page.getByText("No transactions recorded yet.").waitFor();
+  // A figure of nought leads to its own list, which says that it is empty.
+  await page.locator(".kpi").filter({ hasText: "Income" }).tap();
+  await page.getByText("Nothing in this workspace matches the search and filters.").waitFor();
+  assert.deepEqual((await texts(".chips .chip")).map((chip) => chip.includes("Income")), [true]);
+  await page.goBack();
+  await page.getByText("No transactions recorded yet.").waitFor();
 
   const firm = op("contact", { Date: day("01-01"), Label: "Pump works " + tag }), hose = op("expense", { Date: day("05-10"), Label: "Hose", Amount: 9900, Method: "Karte", Contact: firm.Target });
   await send(ledger, firm, hose,

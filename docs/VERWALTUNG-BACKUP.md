@@ -50,7 +50,7 @@ Als neu zählt jede Änderung, die das Audit-Protokoll festhält, also auch an B
 
 „Aufbewahren“ legt fest, was die nächste Sicherung im gleichen Ziel löscht:
 
-- **Gestaffelt:** Es bleiben alle Archive der letzten 24 Stunden und das jeweils letzte von 14 Tagen, 13 Monaten und 8 Jahren. Gezählt werden nur Tage, Monate und Jahre, aus denen es ein Archiv gibt; eine Pause ohne Sicherungen kostet deshalb kein älteres. Es gilt der Zeitpunkt im Namen des Archivs, nicht das Datum der Datei, das sich beim Umzug auf einen anderen Datenträger ändern kann. Wer von einer langen Frist in Tagen umstellt, behält von den Archiven, die älter als 14 Tage sind, nur eines je Monat und Jahr.
+- **Gestaffelt:** Es bleiben alle Archive der letzten 24 Stunden und das jeweils letzte von 14 Tagen, 13 Monaten und 8 Jahren. Gezählt werden nur Tage, Monate und Jahre, aus denen es ein Archiv gibt; eine Pause ohne Sicherungen kostet deshalb kein älteres. Es gilt der Zeitpunkt im Namen des Archivs, nicht das Datum der Datei, das sich beim Umzug auf einen anderen Datenträger ändern kann. Nur die 24 Stunden zählen ab dem Datum der Datei, damit ein älteres Archiv, das zum Wiederherstellen hierher kopiert wurde, nicht mit dem nächsten Backup verschwindet. Wer von einer langen Frist in Tagen umstellt, behält von den Archiven, die älter als 14 Tage sind, nur eines je Monat und Jahr.
 - **Eine Anzahl von Tagen:** „0 Tage“ bewahrt alle Archive auf.
 
 Aufgeräumt wird erst nach einer erfolgreichen Sicherung im gleichen Ziel, und das jüngste Archiv bleibt immer. Ein bestehender Zeitplan ändert sich durch eine Aktualisierung nicht. Eine frühere Version von BONFIRE kennt „Nach neuen Buchungen“ und „Gestaffelt“ nicht: Sie sichert dann einmal pro Woche und löscht nichts.

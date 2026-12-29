@@ -73,17 +73,14 @@ function stateText(h) {
               : "Manual";
 }
 
-// The run a schedule after bookings has without any (weeklyRun of the worker).
-const weekly = "0 3 * * 0";
 // What the last archive holds and what came since, where the worker follows it.
 function sinceThen(h, cfg) {
-  if (!cfg?.bookings || h?.outcome !== "ok" || h.due) return stateText(h);
+  if (!cfg?.bookings || h?.outcome !== "ok" || h.due || !h.next) return stateText(h);
   return h.new ? "Newer entries will be saved at " + clock(h.next) : "Nothing new since then";
 }
 function plan(cfg) {
   const schedule = cfg.bookings
-    ? "<dt>Schedule</dt><dd>15 minutes after the last booking,<br>after 2 hours at the latest</dd><dt>Without new bookings</dt><dd>" +
-      (cfg.cron === weekly ? "Once a week" : esc(cfg.cron)) + "</dd>"
+    ? "<dt>Schedule</dt><dd>15 minutes after the last booking,<br>after 2 hours at the latest</dd><dt>Without new bookings</dt><dd>Once a week</dd>"
     : "<dt>Schedule</dt><dd>" + esc(cfg.cron || "Manual") + "</dd>";
   const kept = cfg.steps ? "Daily for 14 days<br>Monthly for 13 months<br>Yearly for 8 years" : cfg.days ? esc(cfg.days + " days") : "Unlimited";
   return schedule + "<dt>Retention</dt><dd>" + kept + "</dd>";

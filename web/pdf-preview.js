@@ -78,7 +78,7 @@ const mostPixels = 12e6;
 // password fails here.
 export async function openPdf(blob) {
   const task = await read(blob);
-  let drawing;
+  let drawing, shown, asked = 0;
   try {
     const pdf = await task.promise;
     return {
@@ -87,8 +87,13 @@ export async function openPdf(blob) {
       // A page this many CSS pixels wide, as a canvas of its own, with its
       // words. The next page asked for ends the drawing of this one.
       async draw(number, width) {
+        const mine = ++asked;
         drawing?.cancel();
         const page = await pdf.getPage(number), size = page.getViewport({ scale: 1 });
+        if (mine !== asked) throw new DOMException("", "AbortError");
+        // The page left gives its decoded pictures back, many megabytes for a scan.
+        if (shown !== page) shown?.cleanup();
+        shown = page;
         const sharp = (width * (globalThis.devicePixelRatio || 1)) / size.width;
         const viewport = page.getViewport({ scale: Math.min(sharp, Math.sqrt(mostPixels / (size.width * size.height))) });
         const canvas = document.createElement("canvas");
@@ -102,9 +107,15 @@ export async function openPdf(blob) {
           return true;
         };
         drawing = page.render({ canvas, viewport, operationsFilter: complete });
-        await drawing.promise;
-        if (missing) throw Error("A picture on this page cannot be read.");
-        return [canvas, await wordsOf(page)];
+        try {
+          await drawing.promise;
+          if (missing) throw Error("A picture on this page cannot be read.");
+          return [canvas, await wordsOf(page)];
+        } catch (e) {
+          // Safari keeps the memory of a canvas nobody takes.
+          canvas.width = 0;
+          throw e;
+        }
       },
     };
   } catch (e) {

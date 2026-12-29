@@ -1310,6 +1310,9 @@ details > summary + section {
   margin: 6px 0 0;
   color: var(--ink);
 }
+.cash-check p:empty {
+  display: none;
+}
 .task {
   justify-content: flex-start;
   gap: 10px;

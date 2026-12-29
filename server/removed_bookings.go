@@ -45,7 +45,7 @@ func (a *app) removedBookings(ctx context.Context, _ http.ResponseWriter, r *htt
 	rows, err := tx.Query(ctx, `WITH reasons AS MATERIALIZED (SELECT a.subject,max(a.id)::text AS id
 			FROM decision_evidence e JOIN audit a ON a.id=e.audit_id WHERE $3 AND a.event=$1 GROUP BY a.subject)
 		SELECT o.id::text,o.kind,o.data,EXISTS(SELECT FROM entry_removals w WHERE w.event=r.event AND w.went_with=r.target),
-			(SELECT username FROM devices WHERE id=o.device),o.recorded_at,
+			(SELECT coalesce((SELECT `+accountLabel+` FROM users u WHERE u.name=v.username),v.username) FROM devices v WHERE v.id=o.device),o.recorded_at,
 			coalesce((SELECT id FROM reasons WHERE subject=o.id::text),'')
 		FROM `+removedBookingRows+` ORDER BY o.recorded_at DESC,o.id`, d.Event, bookingKinds, d.Role == roleAdmin)
 	if err != nil {
@@ -138,7 +138,8 @@ func (a *app) returnBooking(ctx context.Context, _ http.ResponseWriter, r *http.
 	}
 	// Back in its place, no other booking changes its number, and a slip that
 	// was up to date still is. Without one it is the latest of its day: removed
-	// before places were kept, or new to a check of the cash made without it.
+	// before places were kept, or new to a check of the cash made without it. Its
+	// slip then states an earlier number and is among those to print again.
 	if _, err = tx.Exec(ctx, "UPDATE entries SET cash_order=coalesce($3,cash_order) WHERE event=$1 AND id=$2", d.Event, booking.Target, place); err != nil {
 		return nil, err
 	}

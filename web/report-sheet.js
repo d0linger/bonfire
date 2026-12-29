@@ -169,6 +169,9 @@ export function yearlyReport(report, { language } = {}) {
     const standing = (on) => tr("Cash balance on") + " " + documentDate(on);
     // The amounts of the accounts are the rows from a number on.
     const range = (from) => "F" + from + ":F" + (from + accounts.length - 1);
+    // A sum stays empty while something it needs is, now or once it is cleared
+    // in the file: the opening balance, or the balance of an account.
+    const known = (amount) => (amount == null ? "" : amount / 100), unless = (missing, sum) => "IF(" + missing + ',"",' + sum + ")";
     put({ A: text(report.title, "title") }, report.logo ? 46 : 33);
     put({ A: text(report.organization) }, 18);
 
@@ -176,7 +179,7 @@ export function yearlyReport(report, { language } = {}) {
     for (const a of accounts) put({ C: text(a.label), F: money(a.opening) });
     // The accounts add up to what the cashbook opened with, or the sheet says only that.
     const adds = stated.length && stated.reduce((n, a) => n + a.opening, 0) === opening;
-    const start = put({ C: text(standing(report.starts), "strong"), F: adds ? formula("SUM(" + range(opened) + ")", opening / 100, "strongEuro") : money(opening, "strongEuro") });
+    const start = put({ C: text(standing(report.starts), "strong"), F: adds ? formula(unless("COUNT(" + range(opened) + ")=0", "SUM(" + range(opened) + ")"), opening / 100, "strongEuro") : money(opening, "strongEuro") });
     put();
 
     const { head, totals } = bookings(put, lines);
@@ -188,19 +191,16 @@ export function yearlyReport(report, { language } = {}) {
     });
     put();
 
-    // What the cashbook says is there; nothing while its opening balance is unknown.
-    const book = opening == null ? null : opening + cents, sum = "ROUND(F" + start + "+F" + result + ",2)";
-    const booked = (style) => formula(book == null ? "IF(F" + start + '="","",' + sum + ")" : sum, book == null ? "" : book / 100, style);
+    const book = opening == null ? null : opening + cents;
+    const booked = (style) => formula(unless("F" + start + '=""', "ROUND(F" + start + "+F" + result + ",2)"), known(book), style);
     const green = (amount) => ({ A: text("", "held"), B: text("", "held"), C: text(standing(report.asOf), "held"), D: text("", "held"), E: text("", "held"), F: amount });
     if (!accounts.length) put(green(booked("heldEuro")), 18);
     else {
       const from = rows.length + 1, held = accounts.every((a) => a.current != null) ? accounts.reduce((n, a) => n + a.current, 0) : null;
       for (const a of accounts) put({ C: text(a.label), F: money(a.current) });
-      const all = "SUM(" + range(from) + ")";
-      const total = put(green(formula(held == null ? "IF(COUNT(" + range(from) + ")=" + accounts.length + "," + all + ',"")' : all, held == null ? "" : held / 100, "heldEuro")), 18);
-      const books = put({ C: text(tr("Book balance")), F: booked("euro") }), apart = "ROUND(F" + total + "-F" + books + ",2)";
-      const known = held != null && book != null;
-      put({ C: text(tr("Difference to the book balance")), F: formula(known ? apart : "IF(OR(F" + total + '="",F' + books + '=""),"",' + apart + ")", known ? (held - book) / 100 : "", "euro") });
+      const total = put(green(formula(unless("COUNTBLANK(" + range(from) + ")>0", "SUM(" + range(from) + ")"), known(held), "heldEuro")), 18);
+      const books = put({ C: text(tr("Book balance")), F: booked("euro") });
+      put({ C: text(tr("Difference to the book balance")), F: formula(unless("OR(F" + total + '="",F' + books + '="")', "ROUND(F" + total + "-F" + books + ",2)"), known(held == null || book == null ? null : held - book), "euro") });
     }
 
     put();

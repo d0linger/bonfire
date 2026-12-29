@@ -86,7 +86,7 @@ import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
-import { bookOn, checkedBalances } from "./balance-check.js";
+import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { showReceipt } from "./receipt-view.js";
@@ -1089,6 +1089,8 @@ function onlineSnapshot(out, previous = {}) {
     sheetBlocker: out.sheetBlocker || "",
     // How many deleted bookings could be entered again.
     removed: out.removed || 0,
+    // What a check of the cash compares, with the latest one.
+    cash: out.cash || null,
     ops: [],
     prints: [],
     seq: out.last,
@@ -1984,14 +1986,13 @@ async function takeRows(done, take) {
   const byID = new Map(rows().map((r) => [r.ID, r])), listed = listedEntries.map((id) => byID.get(id)).filter(Boolean);
   const lines = bookingLines(listed), left = new Map();
   for (const r of listed) if (!reportable(r)) left.set(entryType(r), (left.get(entryType(r)) || 0) + 1);
-  const say = (html) => {
-    const place = article.querySelector(".rows-done");
-    if (place) place.innerHTML = html;
-  };
-  say((notice.textContent = ""));
+  // A list filtered anew meanwhile has a place of its own, which stays empty.
+  const place = article.querySelector(".rows-done");
+  if (!place) return;
+  place.innerHTML = notice.textContent = "";
   await take(lines);
-  say(icon("Check") + "<span>" + esc(done(lines.length)) + "</span>" +
-    (left.size ? "<small>Not included, being neither income nor expense: " + [...left].map(([type, count]) => count + " × <span>" + type + "</span>").join(", ") + "</small>" : ""));
+  place.innerHTML = icon("Check") + "<span>" + esc(done(lines.length)) + "</span>" +
+    (left.size ? "<small>Not included, being neither income nor expense: " + [...left].map(([type, count]) => count + " × <span>" + type + "</span>").join(", ") + "</small>" : "");
 }
 async function copyRows(lines) {
   try {
@@ -2663,38 +2664,21 @@ async function cashReportFile(kind, values, org) {
   }, { language });
 }
 // The accounts of the general cashbook with their last check, on its overview.
-let cashChecks = null, cashCheckRequest = 0;
-const checksCash = () => onOverview() && page === "Übersicht" && !overviewPeriod && s.event.General && !s.event.Accounts && keepsBooks(s.role);
+// The server sends them with the bookings they are compared with, to those who
+// keep the books, for a cashbook kept as a total.
+const checksCash = () => page === "Übersicht" && !overviewPeriod && !!s.cash;
 function cashCheckHere() {
   const now = today();
-  return checkedBalances(cashChecks?.event === s.event.ID ? cashChecks : null, rows(), {
+  return checkedBalances(s.cash, rows(), {
     opening: openingState(s.event, rows()).start,
     // Balances are read today, so only a year under way can be checked.
     mayCheck: writableWorkspace() && !s.yearClosed && now >= (s.event.Starts || "") && now <= (s.event.Ends || now),
     waiting: heldByEvents(events),
   });
 }
-function drawCashCheck() {
-  const place = article.querySelector("#cash-check");
-  if (place) place.innerHTML = cashCheckHere();
-}
-function showCashCheck(event, answer) {
-  cashChecks = { event, ...answer };
-  drawCashCheck();
-}
-async function fillCashCheck() {
-  if (offlineEnabled || !article.querySelector("#cash-check")) return;
-  // Only the latest request's answer is shown; an earlier one may arrive later.
-  const event = s.event.ID, session = s, mine = ++cashCheckRequest;
-  try {
-    const answer = await api("balance-checks?event=" + encodeURIComponent(event));
-    if (mine === cashCheckRequest && s === session && checksCash()) showCashCheck(event, answer);
-  } catch {
-    // The opening balance stays; asked again with the next look at the page.
-  }
-}
 function openCashCheck(trigger) {
-  const day = today(), id = crypto.randomUUID(), { event, accounts } = cashChecks;
+  const day = today(), event = s.event.ID, accounts = s.cash.Accounts;
+  let id = "", sent = "";
   openEditor(trigger, "Check the cash",
     form("cash-check-form",
       '<p class="muted form-wide">Balance from the statement or counted, today</p>' +
@@ -2721,10 +2705,14 @@ function openCashCheck(trigger) {
     e.preventDefault();
     e.stopPropagation();
     action(async () => {
-      // Sent again after a lost answer, it stays one check.
-      const answer = await api("balance-checks", { ID: id, Event: event, Day: day, Amounts: stated() });
+      // Sent again after a lost answer, it stays one check; with other amounts
+      // it is another one.
+      const Amounts = stated(), amounts = JSON.stringify(Amounts);
+      if (amounts !== sent) [id, sent] = [crypto.randomUUID(), amounts];
+      await api("balance-checks", { ID: id, Event: event, Day: day, Amounts });
+      await sync();
+      show();
       closeEditor();
-      if (s?.event.ID === event) showCashCheck(event, answer);
       confirmDone("The check is saved.");
     });
   });
@@ -9944,7 +9932,8 @@ async function fillEventResults() {
     if (money) {
       money.innerHTML = openEventsMoney(spaces);
       money.hidden = !money.innerHTML;
-      drawCashCheck();
+      const waiting = article.querySelector("#cash-waiting");
+      if (waiting) waiting.textContent = waitingNote(heldByEvents(spaces));
     }
     if (!host) return;
     host.innerHTML = trendEvents(spaces);
@@ -10299,7 +10288,7 @@ function show() {
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
             folds: shortOverview() ? unfolded : null,
-            checks: !offlineEnabled && checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
+            checks: checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
           },
@@ -10388,7 +10377,6 @@ function show() {
   fillPreviousEvent();
   void fillRenewals();
   void fillBudget();
-  void fillCashCheck();
   void fillRemoved();
   if (page === "Dokumente") {
     paintDocumentForm();

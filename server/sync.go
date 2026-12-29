@@ -1065,6 +1065,13 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if metadataOnly {
 		source = "online_settlement_entries"
 	}
+	// Read before the entries, which so hold every booking the latest check was made with.
+	var cash *cashState
+	if d.Online && keepsBooks(d.Role) {
+		if cash, err = cashToCheck(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
+	}
 	entries, conflicts, err := workspaceRows(ctx, tx, d, source, metadataOnly)
 	if err != nil {
 		return nil, err
@@ -1181,6 +1188,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 	}
 	out := map[string]any{"closingNote": closingNote, "priceHistory": prices, "acknowledgedPrints": acceptedPrints, "incidentState": d.IncidentState, "entries": entries, "conflicts": conflicts, "sealed": d.Sealed, "pending": pending, "devices": devices, "accounts": d.Accounts, "closed": d.Closed, "last": d.Last}
+	if cash != nil {
+		out["cash"] = cash
+	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
 		slips, err := slipState(ctx, tx, d.Event)

@@ -32,7 +32,9 @@ export function checked({ Day, Order, Accounts }, rows) {
   };
 }
 
-// What the overview says below the accounts. waiting: cents open events hold.
+// What open events hold, in cents, which the book balance does not know yet.
+export const waitingNote = (waiting) => (waiting > 0 ? "Open events still hold " + eur(waiting) + " that is not part of the book balance." : "");
+// What the overview says below the accounts.
 function verdict({ held, book, difference, since }, day, waiting) {
   const when = "<small><span>checked on " + dat(day) + "</span>" + (since ? "<span>" + (since === 1 ? "1 booking since" : since + " bookings since") + "</span>" : "");
   if (difference == null) return '<div class="cash-check"><div>' + when + "</small></div></div>";
@@ -41,21 +43,21 @@ function verdict({ held, book, difference, since }, day, waiting) {
     '<div class="cash-check differs">' + icon("CircleAlert") + "<div><strong>" + esc(eur(Math.abs(difference)) + (held < book ? " less" : " more") + " than the book balance") + "</strong>" +
     when + "<span>book balance then " + esc(eur(book)) + "</span></small>" +
     "<p>If a booking is missing, the difference is settled once it is entered with its date.</p>" +
-    (waiting > 0 ? "<p>" + esc("Open events still hold " + eur(waiting) + " that is not part of the book balance.") + "</p>" : "") + "</div></div>"
+    '<p id="cash-waiting">' + esc(waitingNote(waiting)) + "</p></div></div>"
   );
 }
-// The accounts part of the overview's balances. known: the server's answer,
-// null until it is here. opening: the cashbook's opening balance.
-export function checkedBalances(known, rows, { opening, mayCheck, waiting = 0 }) {
-  const { accounts = [], check = null } = known || {};
-  const ask = mayCheck && opening != null && accounts.length
-    ? '<div class="actions"><button type="button" class="secondary" data-act="checkCash" aria-haspopup="dialog">' + (check ? "Check the cash again" : "Check the cash") + "</button></div>"
+// The accounts part of the overview's balances. Accounts: those to check;
+// Check: the latest one, null before the first. opening: the cashbook's
+// opening balance.
+export function checkedBalances({ Accounts, Check }, rows, { opening, mayCheck, waiting = 0 }) {
+  const ask = mayCheck && opening != null && Accounts.length
+    ? '<div class="actions"><button type="button" class="secondary" data-act="checkCash" aria-haspopup="dialog">' + (Check ? "Check the cash again" : "Check the cash") + "</button></div>"
     : "";
-  if (!check) return balanceLine("Landmark", "Opening balance", eur(opening)) + ask;
-  const found = checked(check, rows);
+  if (!Check) return balanceLine("Landmark", "Opening balance", eur(opening)) + ask;
+  const found = checked(Check, rows);
   return (
-    check.Accounts.map((account) => balanceLine("Landmark", verbatim(account.Name), eur(account.Amount))).join("") +
+    Check.Accounts.map((account) => balanceLine("Landmark", verbatim(account.Name), eur(account.Amount))).join("") +
     '<div class="balance-row total"><span>Total</span><strong>' + esc(eur(found.held)) + "</strong></div>" +
-    verdict(found, check.Day, waiting) + ask
+    verdict(found, Check.Day, waiting) + ask
   );
 }

@@ -131,6 +131,7 @@ func TestBackupCommandsRejectUnverifiedOperations(t *testing.T) {
 		{Action: "schedule", Target: "local", Cron: "60 * * * *"},
 		{Action: "schedule", Target: "s3", Cron: "30 12 * * *"},
 		{Action: "schedule", Target: "s3", Bookings: true},
+		{Action: "schedule", Target: "local", Bookings: true, Cron: "0 2 * * *"},
 		{Action: "schedule", Target: "probe", Bookings: true},
 		{Action: "schedule", Target: "probe", Cron: "0 4 * * 0", Steps: true},
 		{Action: "backup", Target: "unknown"},

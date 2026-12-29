@@ -57,7 +57,7 @@ const calculated = (cells) => {
   const range = (from, to) => Array.from({ length: to.slice(1) - from.slice(1) + 1 }, (_, i) => value(from[0] + (Number(from.slice(1)) + i)));
   const numbers = (list) => list.filter((v) => typeof v === "number");
   const known = {
-    value, range, SUM: (list) => numbers(list).reduce((n, v) => n + v, 0), COUNT: (list) => numbers(list).length,
+    value, range, SUM: (list) => numbers(list).reduce((n, v) => n + v, 0), COUNT: (list) => numbers(list).length, COUNTBLANK: (list) => list.filter((v) => v === "").length,
     ROUND: (n, digits) => Math.round(n * 10 ** digits) / 10 ** digits, IF: (test, yes, no) => (test ? yes : no), OR: (...tests) => tests.some(Boolean),
   };
   const result = (f) => new Function(...Object.keys(known), "return " + f
@@ -97,6 +97,20 @@ test("a balance not stated stays empty, and the sums follow once it is typed", a
   assert.equal(cells.get(bank), undefined);
   cells.set(bank, { v: 3416.9 });
   assert.deepEqual([value(at("Cash balance on 2043-12-31")), value(at("Difference to the book balance"))], [8416.9, 0]);
+});
+
+test("a balance cleared in the file leaves the sums empty instead of wrong", async () => {
+  const { cells, find } = await opened(yearlyReport(report(), { language: "en" }));
+  const value = calculated(cells), row = (text) => Number(find(text).slice(1));
+  const sums = () => ["Cash balance on 2043-01-01", "Cash balance on 2043-12-31", "Book balance", "Difference to the book balance"].map((text) => value("F" + row(text)));
+  assert.deepEqual(sums(), [8420, 8415.9, 8416.9, -1]);
+  cells.delete("F" + (row("Cash balance on 2043-12-31") - 1));
+  assert.deepEqual(sums(), [8420, "", 8416.9, ""]);
+  // Of the opening balances what is left counts, and with none left nothing does.
+  cells.delete("F" + (row("Cash balance on 2043-01-01") - 1));
+  assert.deepEqual(sums(), [5000, "", 4996.9, ""]);
+  cells.delete("F" + (row("Cash balance on 2043-01-01") - 2));
+  assert.deepEqual(sums(), ["", "", "", ""]);
 });
 
 test("the opening balance is a sum only where the accounts add up to it", async () => {

@@ -177,6 +177,9 @@ func (s backupSchedule) retain(files []backupFile, now time.Time) (kept, gone []
 		}
 		return files[n:], files[:n]
 	}
+	// The last day goes by the time of the file, not by the name: an older archive
+	// put here to be restored would else be gone with the next backup. After a move
+	// to another disk all of them stay for that day.
 	var newest time.Time
 	for _, f := range files {
 		if f.At.After(newest) {

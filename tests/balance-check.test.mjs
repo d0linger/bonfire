@@ -45,17 +45,16 @@ test("a booking entered later settles a difference, and a new one makes none", (
 });
 
 test("the overview names the accounts, and what the check found", () => {
-  const card = (known, rows = books, more = {}) => plain(checkedBalances(known, rows, { opening: 100000, mayCheck: true, ...more }));
-  const accounts = check(0, 0).Accounts;
-  // Nothing is offered before the server has answered or without accounts.
-  assert.equal(card(null), "Opening balance | € 1.000,00");
-  assert.equal(card({ accounts: [], check: null }), "Opening balance | € 1.000,00");
-  assert.equal(card({ accounts, check: null }), "Opening balance | € 1.000,00 | Check the cash");
-  assert.equal(card({ accounts, check: null }, books, { mayCheck: false }), "Opening balance | € 1.000,00");
-  assert.equal(card({ accounts, check: null }, books.slice(1), { opening: null }), "Opening balance | Pending");
-  assert.equal(card({ accounts, check: check(100000, 15000) }), "Account 0 | € 1.000,00 | Account 1 | € 150,00 | Total | € 1.150,00 | Matches the book balance | checked on 15/06/2043 | Check the cash again");
-  assert.equal(card({ accounts, check: check(100000, 16000) }, [...books, row("income", "2043-06-16", 1)], { waiting: 5000 }),
+  const Accounts = check(0, 0).Accounts;
+  const card = (Check, rows = books, more = {}) => plain(checkedBalances({ Accounts, Check }, rows, { opening: 100000, mayCheck: true, ...more }));
+  // Nothing is offered without accounts or without an opening balance.
+  assert.equal(plain(checkedBalances({ Accounts: [], Check: null }, books, { opening: 100000, mayCheck: true })), "Opening balance | € 1.000,00");
+  assert.equal(card(null), "Opening balance | € 1.000,00 | Check the cash");
+  assert.equal(card(null, books, { mayCheck: false }), "Opening balance | € 1.000,00");
+  assert.equal(card(null, books.slice(1), { opening: null }), "Opening balance | Pending");
+  assert.equal(card(check(100000, 15000)), "Account 0 | € 1.000,00 | Account 1 | € 150,00 | Total | € 1.150,00 | Matches the book balance | checked on 15/06/2043 | Check the cash again");
+  assert.equal(card(check(100000, 16000), [...books, row("income", "2043-06-16", 1)], { waiting: 5000 }),
     "Account 0 | € 1.000,00 | Account 1 | € 160,00 | Total | € 1.160,00 | € 10,00 more than the book balance | checked on 15/06/2043 | 1 booking since | book balance then € 1.150,00 | " +
     "If a booking is missing, the difference is settled once it is entered with its date. | Open events still hold € 50,00 that is not part of the book balance. | Check the cash again");
-  assert.match(card({ accounts, check: check(1) }, [...books, row("income", "2043-06-16", 1), row("income", "2043-06-17", 1)]), /€ 1\.149,99 less than the book balance .* 2 bookings since/);
+  assert.match(card(check(1), [...books, row("income", "2043-06-16", 1), row("income", "2043-06-17", 1)]), /€ 1\.149,99 less than the book balance .* 2 bookings since/);
 });

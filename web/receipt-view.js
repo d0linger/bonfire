@@ -27,6 +27,10 @@ function showPhoto(file, name, below) {
 }
 
 const zooms = [1, 1.5, 2, 3];
+// Safari keeps the memory of a canvas that is only taken out.
+const letGo = (canvas) => {
+  if (canvas) canvas.width = 0;
+};
 const key = (what, by, sign, title) => '<button type="button" class="secondary" data-' + what + '="' + by + '" aria-label="' + title + '" title="' + title + '">' + sign + "</button>";
 async function showPdf(file, name, below, wanted) {
   const { openPdf } = await import("./pdf-preview.js"), pdf = await openPdf(file);
@@ -40,6 +44,7 @@ async function showPdf(file, name, below, wanted) {
     '<button type="button" class="secondary" data-save>Download</button></div><p class="hint" role="status"></p>',
     below, () => {
       asked++;
+      letGo(area.querySelector("canvas"));
       pdf.close();
     });
   const area = d.querySelector(".pdf-page"), room = () => area.clientWidth - 2 * parseFloat(getComputedStyle(area).paddingLeft);
@@ -54,14 +59,13 @@ async function showPdf(file, name, below, wanted) {
     width = room();
     try {
       const [picture, words] = await pdf.draw(page, width * zooms[zoom]);
-      if (mine !== asked) return;
+      if (mine !== asked) return letGo(picture);
       picture.setAttribute("role", "img");
       picture.setAttribute("aria-label", here);
       picture.style.width = zooms[zoom] * 100 + "%";
       const before = area.querySelector("canvas");
       area.replaceChildren(picture, words);
-      // Safari keeps the memory of a canvas that is only taken out.
-      if (before) before.width = 0;
+      letGo(before);
     } catch (e) {
       if (mine === asked) throw e;
     } finally {
@@ -69,6 +73,7 @@ async function showPdf(file, name, below, wanted) {
     }
   };
   const redraw = () => draw().catch(() => {
+    letGo(area.querySelector("canvas"));
     area.innerHTML = "<p>This page cannot be shown here. The downloaded file has it.</p>";
   });
   d.addEventListener("click", ({ target }) => {

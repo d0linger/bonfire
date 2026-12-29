@@ -34,8 +34,8 @@ type backupSchedule struct {
 	Cron  string    `json:"cron"`
 	Days  int       `json:"days"`
 	Since time.Time `json:"since"`
-	// Bookings: also after something was entered (bookingRun). Cron then names
-	// the runs without anything new.
+	// Bookings: also after something was entered (bookingRun). Cron is weeklyRun
+	// then, the run without anything new.
 	Bookings bool `json:"bookings,omitempty"`
 	// Steps: kept in steps (retain). Days is 0 then, so that a release that does
 	// not know the steps keeps every archive.
@@ -483,7 +483,11 @@ func (b *backupWorker) command(w http.ResponseWriter, r *http.Request) {
 			badBackup(w, "Invalid destination or retention period.")
 			return
 		}
-		if q.Bookings && q.Cron == "" {
+		if q.Bookings {
+			if q.Cron != "" {
+				badBackup(w, "Enter a valid schedule with a future occurrence.")
+				return
+			}
 			q.Cron = weeklyRun
 		}
 		if q.Steps {

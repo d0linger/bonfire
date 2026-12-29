@@ -220,9 +220,12 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 	if err = tx.QueryRow(ctx, "SELECT max(version) FROM migrations").Scan(&schema); err != nil {
 		return "", "", nil, err
 	}
-	saved, err := booksOf(ctx, tx)
-	if err != nil {
-		return "", "", nil, err
+	// The backup before a migration may read a schema without the chains.
+	var saved *savedBooks
+	if schema >= 20 {
+		if saved, err = booksOf(ctx, tx); err != nil {
+			return "", "", nil, err
+		}
 	}
 	m, err := stateManifest(ctx, tx, schema)
 	if err != nil {

@@ -23,46 +23,28 @@ type balanceCheck struct {
 	Accounts []statedBalance
 }
 
+// cashState is what the general cashbook's overview checks: its accounts, and the latest check.
+type cashState struct {
+	Accounts []statedBalance
+	Check    *balanceCheck
+}
+
 type balanceCheckRequest struct {
 	ID, Event, Day string
 	Amounts        map[string]int64
 }
 
-// balanceChecks answers with the accounts a check compares and the latest check, after a POST with
-// the one it recorded. Only a cashbook kept as a total has accounts to check: with account
-// assignment the books hold each account's balance themselves. The server keeps what was stated and
-// no verdict; the page compares it with the bookings, as one entered later may settle a difference.
-func (a *app) balanceChecks(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
-	q, write, opts := balanceCheckRequest{Event: r.URL.Query().Get("event")}, r.Method == http.MethodPost, pgx.TxOptions{}
-	if !write {
-		opts = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	} else if err := read(r, &q); err != nil {
+// cashToCheck gives what a check of the cash compares; nil for any workspace but a general cashbook
+// kept as a total, as with account assignment the books hold each account's balance themselves. The
+// server keeps what was stated and no verdict; the page compares it with the bookings, as one
+// entered later may settle a difference.
+func cashToCheck(ctx context.Context, tx pgx.Tx, event string) (*cashState, error) {
+	var total bool
+	if err := tx.QueryRow(ctx, "SELECT general_ledger AND NOT accounts FROM events WHERE id=$1", event).Scan(&total); err != nil || !total {
 		return nil, err
 	}
-	if !idPattern.MatchString(q.Event) {
-		return nil, fail("Select a workspace.")
-	}
-	tx, err := a.db.BeginTx(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	var user string
-	if write {
-		var d device
-		if d, err = lockOnlineEvent(ctx, tx, r, q.Event); err == nil && !keepsBooks(d.Role) {
-			err = problem{403, "Write access is required."}
-		}
-		user = d.User
-	} else {
-		_, err = bookkeeper(ctx, tx, r, false)
-	}
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.Query(ctx, `SELECT a.id::text,a.name,0::bigint FROM fire_accounts a WHERE a.active AND EXISTS(
-			SELECT FROM fire_account_links l JOIN events e ON e.id=l.event
-			WHERE l.account=a.id AND e.id=$1 AND e.general_ledger AND NOT e.accounts) ORDER BY lower(a.name)`, q.Event)
+	rows, err := tx.Query(ctx, `SELECT a.id::text,a.name,0::bigint FROM fire_accounts a WHERE a.active
+		AND EXISTS(SELECT FROM fire_account_links l WHERE l.account=a.id AND l.event=$1) ORDER BY lower(a.name)`, event)
 	if err != nil {
 		return nil, err
 	}
@@ -70,20 +52,36 @@ func (a *app) balanceChecks(ctx context.Context, _ http.ResponseWriter, r *http.
 	if err != nil {
 		return nil, err
 	}
-	if write {
-		if err = q.record(ctx, tx, user, accounts); err != nil {
-			return nil, err
-		}
+	latest, err := latestBalanceCheck(ctx, tx, event)
+	return &cashState{accounts, latest}, err
+}
+
+// saveBalanceCheck records what every account held on a day.
+func (a *app) saveBalanceCheck(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
+	var q balanceCheckRequest
+	if err := read(r, &q); err != nil {
+		return nil, err
 	}
-	latest, err := latestBalanceCheck(ctx, tx, q.Event)
+	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"accounts": accounts, "check": latest}, tx.Commit(ctx)
+	defer tx.Rollback(ctx)
+	d, err := lockOnlineEvent(ctx, tx, r, q.Event)
+	if err != nil {
+		return nil, err
+	}
+	if !keepsBooks(d.Role) {
+		return nil, problem{403, "Write access is required."}
+	}
+	if err = q.record(ctx, tx, d.User); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"saved": true}, tx.Commit(ctx)
 }
 
 // record keeps the check, once however often it is sent: the page names it by an ID of its own.
-func (q balanceCheckRequest) record(ctx context.Context, tx pgx.Tx, user string, accounts []statedBalance) error {
+func (q balanceCheckRequest) record(ctx context.Context, tx pgx.Tx, user string) error {
 	if _, err := time.Parse(time.DateOnly, q.Day); err != nil || !idPattern.MatchString(q.ID) {
 		return fail("Choose a day of the fiscal year.")
 	}
@@ -101,12 +99,16 @@ func (q balanceCheckRequest) record(ctx context.Context, tx pgx.Tx, user string,
 	if !within {
 		return fail("Choose a day of the fiscal year.")
 	}
+	cash, err := cashToCheck(ctx, tx, q.Event)
+	if err != nil {
+		return err
+	}
 	// All accounts or none: one left out would read as a difference.
-	if len(accounts) == 0 || len(q.Amounts) != len(accounts) {
+	if cash == nil || len(cash.Accounts) == 0 || len(q.Amounts) != len(cash.Accounts) {
 		return problem{409, "The accounts have changed. Reload the overview."}
 	}
 	sum := int64(0)
-	for _, account := range accounts {
+	for _, account := range cash.Accounts {
 		amount, stated := q.Amounts[account.ID]
 		if !stated {
 			return problem{409, "The accounts have changed. Reload the overview."}

@@ -105,8 +105,11 @@ async function readsPdf({ page, receipt, plain }, width) {
     assert.ok(await press("Download").evaluate((b) => b.getBoundingClientRect().bottom <= innerHeight));
     await page.setViewportSize({ width: 390, height: 844 });
   }
+  // Closed, it gives the memory of its picture back.
+  const last = await sheet.locator("canvas").elementHandle();
   await page.keyboard.press("Escape");
   await shown.waitFor({ state: "detached" });
+  await page.waitForFunction((canvas) => canvas.width === 0, last);
 }
 try {
   await Promise.all([[390, 844, true], [1024, 768, true]].map(async (size) => {
@@ -148,6 +151,7 @@ try {
     await rest.getByText("This page cannot be shown here. The downloaded file has it.").waitFor();
     await rest.getByRole("button", { name: "Previous page" }).click();
     await rest.getByRole("img", { name: "Page 1 of 2" }).waitFor();
+    assert.deepEqual(await dark(page, [[160, 65], [60, 400]]), [true, false]);
     // The details closed below take the receipt with them.
     await dialog.evaluate((d) => d.close());
     await rest.waitFor({ state: "detached" });

@@ -42,6 +42,7 @@ try {
   for (const [width, user, secret] of [[1440, "leitung", testPassword()], [390, reader, password]]) {
     const page = await browser.newPage({viewport:{width,height:844},hasTouch:width===390});
     page.setDefaultTimeout(20000);
+    if (width === 390) await page.addInitScript(() => Object.defineProperty(navigator, "pdfViewerEnabled", { get: () => false }));
     await page.goto(origin);
     await page.locator("#login [name=user]").fill(user);
     await page.locator("#login [name=pass]").fill(secret);

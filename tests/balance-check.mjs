@@ -20,6 +20,10 @@ async function check(y, width, height, phone) {
     call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data: { Date: day(monthDay), Label, Amount } }] });
   await book("opening", "01-01", "Opening balance", 100000);
   await book("income", "03-01", "Membership", 20000);
+  // An event still open holds takings the cashbook does not know yet.
+  const fair = await call("events", { Name: "Fair " + tag, Year: year.ID, Starts: day("06-01"), Ends: day("06-02") });
+  await call("online?event=" + fair.ID, { Ops: [{ ID: randomUUID(), Kind: "income", Target: randomUUID(), Base: 0, Data: { Date: day("06-01"), Label: "Tickets", Amount: 9000, Method: "Bar" } }] });
+  const held = "Open events still hold € 90,00 that is not part of the book balance.";
   const names = ["Bank " + tag, "Till " + tag];
   for (const Name of names) {
     const ID = await call("fire-accounts", { Action: "create", Name });
@@ -29,13 +33,11 @@ async function check(y, width, height, phone) {
   const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
   const signIn = async (authorization) => assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: authorization } })).status(), 200);
   await signIn(admin);
-  const page = await context.newPage(), dialog = page.locator("#entry-dialog"), card = page.locator("#cash-check"), sent = [], asked = [];
+  const page = await context.newPage(), dialog = page.locator("#entry-dialog"), card = page.locator("#cash-check"), sent = [];
   page.setDefaultTimeout(12000);
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (request) => {
-    if (!request.url().includes("/api/balance-checks")) return;
-    if (request.method() === "POST") sent.push(request.postDataJSON());
-    else asked.push(request.url());
+    if (request.url().includes("/api/balance-checks")) sent.push(request.postDataJSON());
   });
   const audit = async (what) => {
     const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -65,22 +67,27 @@ async function check(y, width, height, phone) {
   await audit("check form");
 
   // The answer to the first try is lost: the form stays, and saving again is the same check.
-  await page.route("**/api/balance-checks", async (route) => {
-    await route.fetch();
-    await route.abort();
-  }, { times: 1 });
   const save = dialog.getByRole("button", { name: "Save check" });
-  await save.click();
-  await dialog.locator(".entry-error", { hasText: "its answer was lost" }).waitFor();
-  assert.ok(await dialog.isVisible());
+  const loseAnswer = async () => {
+    await page.route("**/api/balance-checks", async (route) => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    await save.click();
+    await dialog.locator(".entry-error", { hasText: "its answer was lost" }).waitFor();
+    assert.ok(await dialog.isVisible());
+  };
+  await loseAnswer();
   assert.equal(await dialog.getByLabel(names[1]).inputValue(), "150,00");
   await save.click();
   await dialog.waitFor({ state: "hidden" });
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[0], sent[1]);
   await says("less than the book balance");
+  const again = page.getByRole("button", { name: "Check the cash again" }), focused = (button) => button.evaluate((b) => b === document.activeElement);
+  assert.ok(await focused(again));
   const shown = names[0] + " € 1.000,00 " + names[1] + " € 150,00 Total € 1.150,00 ";
-  assert.equal(await lines(), shown + "€ 50,00 less than the book balance checked on 15/06/" + y + " book balance then € 1.200,00 If a booking is missing, the difference is settled once it is entered with its date. Check the cash again");
+  assert.equal(await lines(), shown + "€ 50,00 less than the book balance checked on 15/06/" + y + " book balance then € 1.200,00 If a booking is missing, the difference is settled once it is entered with its date. " + held + " Check the cash again");
   await card.locator(".cash-check").scrollIntoViewIfNeeded();
   await audit("difference");
 
@@ -88,6 +95,7 @@ async function check(y, width, height, phone) {
   await book("expense", "05-02", "Fuel", 3000);
   await overview("06-15");
   await says("€ 20,00 less than the book balance");
+  await says(held);
   await book("expense", "06-15", "Stamps", 2000);
   await overview("06-15");
   await says("Matches the book balance");
@@ -99,14 +107,18 @@ async function check(y, width, height, phone) {
   await overview("06-21");
   await says("1 booking since");
   assert.equal(await lines(), shown + "Matches the book balance checked on 15/06/" + y + " 1 booking since Check the cash again");
-  const again = page.getByRole("button", { name: "Check the cash again" });
   await again.click();
   assert.equal(plain(await dialog.locator(".balance-row").first().innerText()), "Book balance € 1.220,00");
-  await dialog.getByLabel(names[0]).fill("1000+70");
+  await dialog.getByLabel(names[0]).fill("1000+7");
   await dialog.getByLabel(names[1]).fill("150");
+  // Corrected after a lost answer, it is another check, and the corrected one counts.
+  await loseAnswer();
+  await dialog.getByLabel(names[0]).fill("1000+70");
   assert.equal(plain(await result.innerText()), "Difference € 0,00");
   await save.click();
   await dialog.waitFor({ state: "hidden" });
+  assert.equal(sent.length, 4);
+  assert.notEqual(sent[2].ID, sent[3].ID);
   await says("checked on 21/06/" + y);
   assert.equal(await lines(), names[0] + " € 1.070,00 " + names[1] + " € 150,00 Total € 1.220,00 Matches the book balance checked on 21/06/" + y + " Check the cash again");
 
@@ -117,26 +129,27 @@ async function check(y, width, height, phone) {
   await says("checked on 21/06/" + y);
   assert.equal(await again.count(), 0);
 
-  // Who may only read sees the card as before and asks for nothing.
+  // Who may only read sees the card as before and is told nothing of the checks.
   const reader = "checker-" + tag, password = randomUUID();
   await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: ledger.ID });
   await signIn(basic(reader, password));
-  asked.length = 0;
+  const cash = async () => (await (await context.request.post(base + "/api/online?event=" + ledger.ID, { data: { Ops: [] } })).json()).cash;
+  assert.equal(await cash(), undefined);
   await overview("06-21");
   const balances = page.locator("section", { has: page.getByRole("heading", { name: "Account balances" }) }).last();
   await balances.getByText("Opening balance").waitFor();
   await page.waitForLoadState("networkidle");
   assert.equal(await card.count(), 0);
-  assert.deepEqual(asked, []);
 
   // With account assignment the books hold each account's balance themselves.
   await signIn(admin);
+  assert.equal((await cash()).Check.Day, day("06-21"));
   await call("manage", { Action: "accounts", Accounts: true }, 200, inLedger);
   await overview("06-21");
   await balances.getByText("Opening balance").waitFor();
   await page.waitForLoadState("networkidle");
   assert.equal(await card.count(), 0);
-  assert.deepEqual(asked, []);
+  assert.equal(await cash(), undefined);
   assert.deepEqual(errors, []);
   await context.close();
 }

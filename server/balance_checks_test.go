@@ -17,19 +17,22 @@ func TestBalanceChecks(t *testing.T) {
 		f.atomic(f.app.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": accounts})
 	}
 	mode(false)
-	path := "/api/balance-checks?event=" + f.event
-	type answer struct {
-		accounts []statedBalance
-		check    *balanceCheck
-	}
-	ask := func(body any) answer {
+	// What the overview gets with the bookings, after a check that was sent before.
+	ask := func(sent map[string]any) *cashState {
 		t.Helper()
-		out := f.atomic(f.app.balanceChecks, path, body).(map[string]any)
-		return answer{out["accounts"].([]statedBalance), out["check"].(*balanceCheck)}
+		if sent != nil {
+			f.atomic(f.app.saveBalanceCheck, "/api/balance-checks", sent)
+		}
+		out, err := f.request(t.Context(), f.app.syncEvent, "/api/online?event="+f.event, request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cash, _ := out.(map[string]any)["cash"].(*cashState)
+		return cash
 	}
 	refused := func(code int, body map[string]any) {
 		t.Helper()
-		_, err := f.request(t.Context(), f.app.balanceChecks, path, body)
+		_, err := f.request(t.Context(), f.app.saveBalanceCheck, "/api/balance-checks", body)
 		var p problem
 		if !errors.As(err, &p) || p.code != code {
 			t.Fatalf("%v: got %v, want a refusal with %d", body, err, code)
@@ -38,7 +41,7 @@ func TestBalanceChecks(t *testing.T) {
 	check := func(id, day string, amounts map[string]int64) map[string]any {
 		return map[string]any{"ID": id, "Event": f.event, "Day": day, "Amounts": amounts}
 	}
-	if got := ask(nil); len(got.accounts) != 0 || got.check != nil {
+	if got := ask(nil); got == nil || len(got.Accounts) != 0 || got.Check != nil {
 		t.Fatalf("a cashbook without accounts: %+v", got)
 	}
 	// The year lies in the future of the server's clock, so it has no day to check yet.
@@ -56,7 +59,7 @@ func TestBalanceChecks(t *testing.T) {
 		return id
 	}
 	till, savings := account("Synthetic till 2341"), account("synthetic savings 2341")
-	if got := ask(nil); len(got.accounts) != 2 || got.accounts[0].ID != savings || got.check != nil {
+	if got := ask(nil); len(got.Accounts) != 2 || got.Accounts[0].ID != savings || got.Check != nil {
 		t.Fatalf("the accounts to check, by name: %+v", got)
 	}
 	amounts := map[string]int64{till: 4500, savings: 0}
@@ -81,21 +84,21 @@ func TestBalanceChecks(t *testing.T) {
 
 	id := uuid()
 	got := ask(check(id, second, amounts))
-	if got.check == nil || got.check.Day != second || len(got.check.Accounts) != 2 ||
-		got.check.Accounts[0] != (statedBalance{savings, "synthetic savings 2341", 0}) || got.check.Accounts[1] != (statedBalance{till, "Synthetic till 2341", 4500}) {
-		t.Fatalf("the recorded check: %+v", got.check)
+	if got.Check == nil || got.Check.Day != second || len(got.Check.Accounts) != 2 ||
+		got.Check.Accounts[0] != (statedBalance{savings, "synthetic savings 2341", 0}) || got.Check.Accounts[1] != (statedBalance{till, "Synthetic till 2341", 4500}) {
+		t.Fatalf("the recorded check: %+v", got.Check)
 	}
-	order := got.check.Order
+	order := got.Check.Order
 	// Sent again after a lost answer, it is the same check.
-	if again := ask(check(id, second, map[string]int64{till: 9999, savings: 0})); again.check.Order != order || again.check.Accounts[1].Amount != 4500 {
-		t.Fatalf("the repeated check: %+v", again.check)
+	if again := ask(check(id, second, map[string]int64{till: 9999, savings: 0})); again.Check.Order != order || again.Check.Accounts[1].Amount != 4500 {
+		t.Fatalf("the repeated check: %+v", again.Check)
 	}
 	// The latest day counts, whenever its check was entered; on one day the last check.
-	if earlier := ask(check(uuid(), first, amounts)); earlier.check.Day != second || earlier.check.Order != order {
-		t.Fatalf("a check of an earlier day became the latest: %+v", earlier.check)
+	if earlier := ask(check(uuid(), first, amounts)); earlier.Check.Day != second || earlier.Check.Order != order {
+		t.Fatalf("a check of an earlier day became the latest: %+v", earlier.Check)
 	}
-	if newer := ask(check(uuid(), second, map[string]int64{till: 4400, savings: 0})); newer.check.Order <= order || newer.check.Accounts[1].Amount != 4400 {
-		t.Fatalf("the newer check of the day: %+v", newer.check)
+	if newer := ask(check(uuid(), second, map[string]int64{till: 4400, savings: 0})); newer.Check.Order <= order || newer.Check.Accounts[1].Amount != 4400 {
+		t.Fatalf("the newer check of the day: %+v", newer.Check)
 	}
 	if got := f.value("SELECT string_agg(subject,',' ORDER BY id) FROM audit WHERE event=$1 AND action='Kassa geprüft'", f.event); got != second+" · 4500 Cent,"+first+" · 4500 Cent,"+second+" · 4400 Cent" {
 		t.Fatalf("the audit log has %q", got)
@@ -105,12 +108,12 @@ func TestBalanceChecks(t *testing.T) {
 	}
 	// An account no longer in use is checked no more, and the last check still names it.
 	f.atomic(f.app.fireAccounts, "/api/fire-accounts", map[string]any{"Action": "edit", "ID": savings, "Name": "synthetic savings 2341", "Active": false, "Revision": 1})
-	if got := ask(nil); len(got.accounts) != 1 || len(got.check.Accounts) != 2 {
+	if got := ask(nil); len(got.Accounts) != 1 || len(got.Check.Accounts) != 2 {
 		t.Fatalf("after an account ended: %+v", got)
 	}
 	// With account assignment the books hold each account's balance themselves.
 	mode(true)
-	if got := ask(nil); len(got.accounts) != 0 {
+	if got := ask(nil); got != nil {
 		t.Fatalf("with account assignment: %+v", got)
 	}
 	refused(409, check(uuid(), second, map[string]int64{till: 4400}))
