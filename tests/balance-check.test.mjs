@@ -26,6 +26,8 @@ test("a check compares the sum of the accounts with the bookings entered before 
   assert.deepEqual(checked(check(100000, 14000), books), { held: 114000, book: 115000, difference: -1000, since: 0 });
   // Without an opening balance there is no book balance to compare with.
   assert.deepEqual(checked(check(1), books.slice(1)), { held: 1, book: null, difference: null, since: 0 });
+  const late = [row("expense", "2043-04-02", 300, 12), row("expense", "2043-04-03", 200, 13)];
+  for (const held of [0, 15000, -300]) assert.deepEqual(checked(check(held), [...books.slice(1), ...late]), { held, book: null, difference: null, since: 0 });
 });
 
 test("a booking entered later settles a difference, and a new one makes none", () => {

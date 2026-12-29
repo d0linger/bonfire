@@ -28,10 +28,12 @@ export function checked({ Day, Order, Accounts }, rows) {
   const all = rows.filter(({ Data }) => !Data.Date || Data.Date <= Day).sort((a, b) => place(a) - place(b));
   const known = (r) => r.Kind === "opening" || place(r) <= Number(Order);
   const entered = all.filter(known), later = all.filter((r) => !known(r));
+  const start = bookOf(entered);
+  let compared = start === held ? entered : [...entered, ...later.filter(missing)];
   // What is left of the difference with those of earlier days, and with all.
-  let left = held - bookOf(entered), leftOfAll = left;
-  let compared = left ? [...entered, ...later.filter(missing)] : entered;
-  for (let i = 0; left && leftOfAll && i < later.length; i++) {
+  // Without an opening balance there is none to settle.
+  let left = held - start, leftOfAll = left;
+  for (let i = 0; start != null && left && leftOfAll && i < later.length; i++) {
     const effect = effectOf(later[i]);
     leftOfAll -= effect;
     if (missing(later[i])) left -= effect;
