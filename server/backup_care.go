@@ -195,7 +195,7 @@ func forecastSpace(free, total uint64, files []backupFile, s backupSchedule, now
 		const week = 7 * 24 * time.Hour
 		lately := 0
 		for _, f := range files {
-			if now.Sub(f.At) < week {
+			if now.Sub(f.made()) < week {
 				lately++
 			}
 		}

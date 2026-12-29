@@ -208,6 +208,12 @@ func TestBackupSpaceForecast(t *testing.T) {
 		}
 		return out
 	}
+	// A month of them, moved to this disk today.
+	var moved []backupFile
+	for d := range 30 {
+		name := "bonfire-" + now.AddDate(0, 0, -d).UTC().Format(archiveTime) + "-" + strings.Repeat("a", 32) + ".dump.enc"
+		moved = append(moved, backupFile{Name: name, Bytes: size, At: now})
+	}
 	// room leaves space for so many archives above what a backup never uses.
 	room := func(archives int) uint64 { return uint64(storageReserve + spaceStep + archives*size) }
 	nightly := func(days int) backupSchedule { return backupSchedule{Cron: "0 2 * * *", Days: days} }
@@ -230,6 +236,7 @@ func TestBackupSpaceForecast(t *testing.T) {
 		{"after bookings", room(10), files(1), backupSchedule{Cron: weeklyRun, Bookings: true}, true, 11},
 		{"after many bookings", room(12), files(0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6), backupSchedule{Cron: weeklyRun, Bookings: true}, true, 4},
 		{"in steps there is room", room(17), files(0), backupSchedule{Cron: weeklyRun, Bookings: true, Steps: true}, false, -1},
+		{"in steps after a move", room(3), moved, backupSchedule{Cron: weeklyRun, Bookings: true, Steps: true}, false, -1},
 		{"too little for the steps", room(8), files(0), backupSchedule{Cron: "0 2 * * *", Steps: true}, true, 8},
 		{"by hand, enough", room(3), files(0), backupSchedule{}, false, -1},
 		{"by hand, too little", room(2), files(0), backupSchedule{}, true, -1},

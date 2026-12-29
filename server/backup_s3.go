@@ -31,8 +31,9 @@ const archiveTime = "20060102T150405Z"
 // made is when an archive was made, by its name: At is the time of the file,
 // which a move to another disk or bucket may set anew.
 func (f backupFile) made() time.Time {
-	if backupName.MatchString(f.Name) {
-		if at, err := time.Parse(archiveTime, f.Name[len("bonfire-"):][:len(archiveTime)]); err == nil {
+	// Only names of the form backupName are listed.
+	if stamp, found := strings.CutPrefix(f.Name, "bonfire-"); found && len(stamp) > len(archiveTime) {
+		if at, err := time.Parse(archiveTime, stamp[:len(archiveTime)]); err == nil {
 			return at
 		}
 	}

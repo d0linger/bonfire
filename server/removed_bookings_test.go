@@ -86,6 +86,8 @@ func TestDeletedBookingComesBackWithItsReceipts(t *testing.T) {
 		return out.([]removedBooking)
 	}
 	const before = "Synthetic first:1/1 Synthetic middle:2/1 Synthetic last:3/1"
+	// Named as elsewhere: another test may have given the account a display name.
+	by := f.value("SELECT " + accountLabel + " FROM users u WHERE u.name='leitung'")
 	if got := numbers(); got != before {
 		t.Fatalf("the slips as printed: %s", got)
 	}
@@ -133,7 +135,7 @@ func TestDeletedBookingComesBackWithItsReceipts(t *testing.T) {
 		t.Fatalf("%s audit rows hold a receipt's content", got)
 	}
 	gone := list()
-	if len(gone) != 1 || back() != 1 || gone[0].ID != remove["Request"] || gone[0].Kind != "expense" || gone[0].Data.Label != "Synthetic middle" || !gone[0].Receipts || gone[0].By != "leitung" || gone[0].At.IsZero() {
+	if len(gone) != 1 || back() != 1 || gone[0].ID != remove["Request"] || gone[0].Kind != "expense" || gone[0].Data.Label != "Synthetic middle" || !gone[0].Receipts || gone[0].By != by || gone[0].At.IsZero() {
 		t.Fatalf("the list of deleted bookings: %+v", gone)
 	}
 	detail, err := f.request(t.Context(), a.adminDecision, "/api/admin/audit/decision?id="+gone[0].Decision, nil)
@@ -189,7 +191,7 @@ func TestDeletedBookingComesBackWithItsReceipts(t *testing.T) {
 		f.cookie = secret()
 		f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(f.cookie), login)
 		if role == roleWrite {
-			if gone = list(); len(gone) != 1 || gone[0].Decision != "" || gone[0].By != "leitung" {
+			if gone = list(); len(gone) != 1 || gone[0].Decision != "" || gone[0].By != by {
 				t.Fatalf("another bookkeeper's list: %+v", gone)
 			}
 		} else {

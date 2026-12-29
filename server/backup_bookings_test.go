@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,9 +59,10 @@ func TestBackupFollowsTheBookings(t *testing.T) {
 	if late := b.health("local", at(21, 15)).Overdue; late != 3600 {
 		t.Errorf("overdue for %d seconds, want an hour", late)
 	}
-	w := httptest.NewRecorder()
+	w, asked := httptest.NewRecorder(), backupNow().Unix()
 	b.scheduleMetrics(w, httptest.NewRequest("GET", "/metrics", nil))
-	if want := fmt.Sprintf("bonfire_backup_overdue_seconds{target=\"local\"} %d", backupNow().Unix()-at(20, 15).Unix()); !strings.Contains(w.Body.String(), want[:len(want)-1]) {
+	_, late, _ := strings.Cut(w.Body.String(), `bonfire_backup_overdue_seconds{target="local"} `)
+	if since, err := strconv.ParseInt(strings.TrimSpace(late), 10, 64); err != nil || since < asked-at(20, 15).Unix() || since > backupNow().Unix()-at(20, 15).Unix() {
 		t.Errorf("the metric does not know what waits: %s", w.Body.String())
 	}
 	// Hours later, the alert address hears that it did not start; not while a

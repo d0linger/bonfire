@@ -54,8 +54,11 @@ async function showPdf(file, name, below, wanted) {
     area.setAttribute("aria-busy", "true");
     const count = d.querySelector(".pdf-keys [role=status]");
     if (count) count.textContent = here;
+    const focused = document.activeElement;
     for (const b of d.querySelectorAll("[data-turn]")) b.disabled = !(page + Number(b.dataset.turn) >= 1 && page + Number(b.dataset.turn) <= pdf.pages);
     for (const b of d.querySelectorAll("[data-zoom]")) b.disabled = !zooms[zoom + Number(b.dataset.zoom)];
+    // The key just pressed may be at its end; the page is next to it.
+    if (focused?.disabled) area.focus({ preventScroll: true });
     width = room();
     try {
       const [picture, words] = await pdf.draw(page, width * zooms[zoom]);

@@ -78,8 +78,10 @@ async function readsPdf({ page, receipt, plain }, width) {
   });
   assert.ok(await ink() > 0.001);
   await plain("a PDF");
-  await press("Next page").click();
+  // By the keyboard, whose place is the page once a key is at its end.
+  await press("Next page").press("Enter");
   await sheet.getByRole("img", { name: "Page 2 of 2" }).waitFor();
+  assert.ok(await sheet.evaluate((box) => box === document.activeElement));
   assert.deepEqual([await count.textContent(), await words(), await press("Next page").isDisabled()], ["Page 2 of 2", "Terms of payment", true]);
   const before = await sheet.locator("canvas").evaluate((canvas) => canvas.width);
   await press("Zoom in").click();

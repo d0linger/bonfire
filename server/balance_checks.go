@@ -129,7 +129,7 @@ func (q balanceCheckRequest) record(ctx context.Context, tx pgx.Tx, user string)
 func latestBalanceCheck(ctx context.Context, tx pgx.Tx, event string) (*balanceCheck, error) {
 	rows, err := tx.Query(ctx, `SELECT c.counted_on::text,c.cash_order,a.id::text,a.name,c.amount
 		FROM balance_checks c JOIN fire_accounts a ON a.id=c.account
-		WHERE c.id=(SELECT id FROM balance_checks WHERE event=$1 ORDER BY counted_on DESC,cash_order DESC LIMIT 1)
+		WHERE c.event=$1 AND c.id=(SELECT id FROM balance_checks WHERE event=$1 ORDER BY counted_on DESC,cash_order DESC LIMIT 1)
 		ORDER BY lower(a.name)`, event)
 	if err != nil {
 		return nil, err
