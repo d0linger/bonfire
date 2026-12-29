@@ -288,6 +288,48 @@ func TestWeeklyAuditCheckRunsOncePerTurn(t *testing.T) {
 	kept("the app stopped", "")
 }
 
+// A check that began later must not be followed by the result of an earlier one,
+// which knows nothing of what happened to the log since.
+func TestAuditChecksRunOneAfterTheOther(t *testing.T) {
+	f := newTxFixture(t)
+	ctx := t.Context()
+	first, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback(context.Background())
+	_, before, err := checkAuditLog(ctx, first, "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out any
+	second := make(chan error, 1)
+	go func() {
+		var err error
+		out, err = f.request(ctx, f.app.startAuditCheck, "/api/admin/audit/integrity", map[string]string{})
+		second <- err
+	}()
+	for i := 0; f.value("SELECT count(*)::text FROM pg_locks WHERE locktype='advisory' AND NOT granted") == "0"; i++ {
+		if i == 200 {
+			t.Fatal("the second check does not wait for the first")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Written while it waits, this line belongs to what it reads.
+	if _, err = f.owner.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES('leitung','Synthetic','meanwhile')"); err != nil {
+		t.Fatal(err)
+	}
+	if err = first.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-second; err != nil {
+		t.Fatal(err)
+	}
+	if after := out.(map[string]any)["Chains"].([]auditChainCheck); after[0].Lane != "Operations" || after[0].Entries != before[0].Entries+1 {
+		t.Fatalf("the second check read %+v, the first %+v", after, before)
+	}
+}
+
 func TestAuditChecksAreKeptAndListed(t *testing.T) {
 	f := newTxFixture(t)
 	ctx := t.Context()

@@ -10,7 +10,8 @@ import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api
 import { lockedPdf, typedPdf } from "./receipt-samples.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL;
-const [y] = await unusedYears(call, 7000, 7800);
+// Years long past, since BONFIRE issues no document for a day to come.
+const [y] = await unusedYears(call, 1600, 1690);
 const year = await call("years", { Name: "Receipt check " + y, Starts: y + "-01-01", Ends: y + "-12-31" });
 const ledger = (await call("events?year=" + year.ID)).find((e) => e.General), route = "online?event=" + ledger.ID;
 await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
@@ -25,7 +26,13 @@ const raffle = op("income", { Label: "Raffle", Amount: 5000, Method: "Bar" });
 const door = op("expense", { Label: "Garage door paid", Amount: 26800, Method: "Überweisung", Fields: { bill: invoice.Target } });
 const banner = op("payment", { Label: "Banner paid", Amount: 30000, Method: "Überweisung", Reference: sponsor.Target });
 const pump = op("expense", { Label: "Pump oil", Amount: 1990, Method: "Bar" });
-for (const one of [invoice, sponsor, bags, raffle, door, banner, pump]) await call(route, { Ops: [one] });
+const brigade = op("organization", { Label: "Synthetic fire brigade", Address: "Practice lane 1\n1111 Practice town", Fields: { holder: "Synthetic fire brigade", bank: "Practice bank", IBAN: "AT611904300234573201", place: "Practice town", legal: "Synthetic tax note" } }, "organization");
+const patron = op("contact", { Label: "Synthetic patron " + y, Address: "Sample road 5\n1111 Sample town" });
+Object.assign(sponsor.Data, { Contact: patron.Target, Fields: { claimType: "invoice", service: "Banner at the fair", due: y + "-04-01" } });
+for (const one of [brigade, patron, invoice, sponsor, bags, raffle, door, banner, pump]) await call(route, { Ops: [one] });
+// The invoice the banner's payment settles was issued by BONFIRE.
+const { nextNumber } = await call(route, {}), issued = y + "-03-02";
+await call(route, { Ops: [{ ID: randomUUID(), Kind: "original", Target: "original:" + sponsor.Target, Base: 0, Data: { Label: "Issue original", Date: issued, Number: nextNumber, Reference: sponsor.Target, Fields: {}, Note: JSON.stringify({ profile: "invoice_transfer_a4", language: "en", date: issued }) } }] });
 const slip = attached(bags.Target, "1 till slip.jpg", photo), report = attached(bags.Target, "2 report.pdf", await typedPdf(["Two bags", "No defects"]));
 for (const one of [slip, report, attached(invoice.Target, "door.pdf", await typedPdf(["Garage door"])), attached(sponsor.Target, "contract.pdf", await typedPdf(["Banner agreed"])), attached(pump.Target, "locked.pdf", await lockedPdf())])
   await call(route, { Ops: [one] });
@@ -78,9 +85,15 @@ try {
     // The keyboard goes on where the mouse was: one key marks and shows the next.
     await page.keyboard.press("Enter");
     assert.deepEqual([await count.textContent(), await title.textContent()], ["1 of 5 checked", "Banner paid"]);
-    // A payment stands beside the papers of what it settles.
+    // A payment stands beside the papers of what it settles, also one that BONFIRE issued.
     await dialog.getByText("contract.pdf").waitFor();
     await drawn(page, "Page 1 of 1");
+    const paper = dialog.locator('[data-file-turn="1"]');
+    assert.ok((await paper.textContent()).endsWith(" · " + nextNumber), await paper.textContent());
+    await paper.click();
+    await drawn(page, "Page 1 of 1");
+    const [invoiced] = await Promise.all([page.waitForEvent("download"), press("Download").click()]);
+    assert.ok(invoiced.suggestedFilename().endsWith(".pdf") && !invoiced.suggestedFilename().includes("contract"), invoiced.suggestedFilename());
     // Held down, the key marks one booking.
     await page.keyboard.down("Enter");
     await page.keyboard.down("Enter");
@@ -123,7 +136,7 @@ try {
     await press("Copy queries").click();
     await dialog.getByText("1 query copied").waitFor();
     assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\u00a0", " "), "No. 5 · 05/03/" + y + " · Garage door paid · −€ 268,00: Whose door? No. 4711?");
-    assert.deepEqual([sent, files.length, new Set(files).size, saved.length], [[], 5, 5, 1]);
+    assert.deepEqual([sent, files.length, new Set(files).size, saved.length], [[], 5, 5, 2]);
     await press("Go to the first of them").click();
     assert.equal(await title.textContent(), "Raffle");
     await page.keyboard.press("Escape");
@@ -131,12 +144,25 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "checkReceipts");
 
     // The marks are there again, for this account alone, and only for what was looked at.
-    const { entries } = await call(route, {}), oil = entries.find((r) => r.ID === pump.Target);
-    await call(route, { Ops: [{ ...pump, ID: randomUUID(), Base: oil.Revision, Data: { ...oil.Data, Amount: oil.Data.Amount + 100, Note: "Read wrongly" } }] });
+    const { entries } = await call(route, {});
+    for (const [one, change] of [[pump, ({ Amount }) => ({ Amount: Amount + 100, Note: "Read wrongly" })], [door, () => ({ Note: "The one at the back " + width })]]) {
+      const { Revision, Data } = entries.find((r) => r.ID === one.Target);
+      await call(route, { Ops: [{ ...one, ID: randomUUID(), Base: Revision, Data: { ...Data, ...change(Data) } }] });
+    }
     await page.reload();
     await open();
     assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked · 1 query", "Pump oil"]);
     await dialog.getByText("Changed since you checked it").waitFor();
+    await main.click();
+    // A query whose booking changed comes up again, with its text.
+    await press("1 query").click();
+    assert.deepEqual(await dialog.locator(".check-end h3").allTextContents(), ["2 bookings are not checked yet", "Queries"]);
+    await press("Go to the first of them").click();
+    assert.deepEqual([await title.textContent(), await query.inputValue()], ["Garage door paid", "Whose door?\nNo. 4711?"]);
+    await dialog.getByText("Changed since your query").waitFor();
+    await press("Note query and next").click();
+    await press("1 query").click();
+    assert.deepEqual(await dialog.locator(".check-end h3").allTextContents(), ["1 booking is not checked yet", "Queries"]);
     await context.request.post(base + "/api/login", { headers: { Authorization: admin } });
     await page.goto("about:blank");
     await page.goto(base + "/#Journal/" + year.ID + "/" + ledger.ID);

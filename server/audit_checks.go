@@ -68,8 +68,12 @@ func verifyAuditChains(ctx context.Context, tx pgx.Tx) ([]auditChainCheck, error
 }
 
 // checkAuditLog runs a check and keeps what it found, by the account that asked
-// for it or, without one, as the weekly check.
+// for it or, without one, as the weekly check. Checks run one after the other, so
+// the latest result is also the one that read the log last.
 func checkAuditLog(ctx context.Context, tx pgx.Tx, by string, at time.Time) (string, []auditChainCheck, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('audit-check',0))"); err != nil {
+		return "", nil, err
+	}
 	chains, err := verifyAuditChains(ctx, tx)
 	if err != nil {
 		return "", nil, err
@@ -120,8 +124,9 @@ func (a *app) weeklyAuditCheck(ctx context.Context, now time.Time) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	// Several instances share the log: one checks, another finds its result. A row
-	// from the future comes from a clock that was wrong and counts for nothing.
+	// While another check runs, also that of a second instance, this one waits for
+	// its next minute. A row from the future comes from a clock that was wrong and
+	// counts for nothing.
 	var mine, due bool
 	err = tx.QueryRow(limited, "SELECT pg_try_advisory_xact_lock(hashtextextended('audit-check',0))").Scan(&mine)
 	if err != nil || !mine {

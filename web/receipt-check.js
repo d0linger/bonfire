@@ -155,7 +155,9 @@ function progressBar(title, all) {
 export function checkReceipts(dialog, { list, left, entries, event, user, numberOf, facts, load, ask, wording }) {
   const evidence = evidenceOf(entries), marks = keptMarks(user, event.ID);
   const stamps = new Map(list.map((row) => [row.ID, stampOf(row, evidence(row))]));
-  const state = (row) => stateOf(marks.get(row.ID), stamps.get(row.ID)), waiting = (row) => ["open", "changed"].includes(state(row));
+  const state = (row) => stateOf(marks.get(row.ID), stamps.get(row.ID));
+  // Not looked at as it is now: a query waits too once its booking or receipt changed.
+  const waiting = (row) => marks.get(row.ID)?.stamp !== stamps.get(row.ID);
   const part = (name) => dialog.querySelector(name), key = (what) => part('.check-keys [data-check="' + what + '"]');
   const receipts = evidencePlace(dialog, evidence, load), over = new AbortController();
   // list.length is the page after the last booking.
@@ -175,7 +177,7 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     part(".check-state").innerHTML =
       now === "checked" ? chip("ok", "Checked") + act("undo", "Take back", "text-button")
       : now === "changed" ? chip("warn", "Changed since you checked it")
-      : asks && marks.get(row.ID).stamp !== stamps.get(row.ID) ? chip("warn", "Changed since your query") : "";
+      : asks && waiting(row) ? chip("warn", "Changed since your query") : "";
     key("done").innerHTML = (asks ? "Note query and next" : "Checked and next") + ' <span aria-hidden="true">›</span>';
   };
   const show = (to) => {

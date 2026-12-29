@@ -199,10 +199,10 @@ func TestRestoreTestsTakeTurns(t *testing.T) {
 	if test("s3", "ok"); b.tests(now)["s3"].Failed != nil {
 		t.Fatalf("the failure stays: %+v", b.tests(now))
 	}
-	// One started by hand counts as well.
-	b.noteTest("s3", "running", now.Add(time.Minute))
-	test("local", "ok")
+	// One started by hand has its turn as well, and so has a restore.
 	b.noteTest("local", "running", now.Add(time.Minute))
+	test("s3", "ok")
+	b.noteTest("local", "ok", now.Add(time.Minute))
 	test("s3", "ok")
 	test("local", "ok")
 	// A storage that does not answer leaves the test to the other target, and is
@@ -336,6 +336,12 @@ func TestUntestedOffsiteCopyIsReported(t *testing.T) {
 	if got := metrics(); !strings.Contains(got, "bonfire_backup_test_success_timestamp_seconds{target=\"s3\"} 0\n") {
 		t.Errorf("no metric of a copy never tested: %s", got)
 	}
+
+	// One that passed long before the update is no reason to warn right after it.
+	long := first.AddDate(0, 0, -60)
+	b.state.Tests["s3"] = backupTest{Since: first, Passed: &long}
+	expect("tested before the update", days(34), 0)
+	expect("tested before the update and not since", days(36), 96)
 
 	passed := days(20)
 	b.noteTest("s3", "ok", passed)

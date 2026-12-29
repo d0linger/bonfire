@@ -20,8 +20,8 @@ import (
 type backupTest struct {
 	// Since is when the worker began to watch the target's tests.
 	Since time.Time `json:"since"`
-	// Tried is the start of the last test, whatever became of it: one that takes the
-	// worker down leaves the next turn to the other target.
+	// Tried is when the last test began or ended, whatever became of it: one that
+	// takes the worker down leaves the next turn to the other target.
 	Tried *time.Time `json:"tried,omitempty"`
 	// Passed is the end of the last test that passed; a restore opens an archive too.
 	Passed *time.Time `json:"passed,omitempty"`
@@ -78,9 +78,8 @@ func (b *backupWorker) noteTest(target, outcome string, at time.Time) {
 	if !watched {
 		return
 	}
+	t.Tried = &at
 	switch outcome {
-	case "running":
-		t.Tried = &at
 	case "ok":
 		t.Passed, t.Failed = &at, nil
 	case "failed":
@@ -139,17 +138,23 @@ func (b *backupWorker) offsiteTestDue() (since, due time.Time) {
 	if b.s3 == nil || copies.Cron == "" || b.state.Last["s3"].LastSuccess == nil || operatorBackupsOnly() {
 		return since, due
 	}
-	since = b.state.Tests["s3"].Since
-	if passed := b.state.Tests["s3"].Passed; passed != nil {
-		since = *passed
+	watched := b.state.Tests["s3"]
+	since = watched.Since
+	if watched.Passed != nil {
+		since = *watched.Passed
 	} else if copies.Since.After(since) {
 		since = copies.Since
 	}
-	due = since.Add(offsiteTestAfter)
+	// The time runs from the first release that watches it, not from a test before.
+	from := since
+	if watched.Since.After(from) {
+		from = watched.Since
+	}
+	due = from.Add(offsiteTestAfter)
 	// Tests planned further apart than that bring its turn later: with two targets
 	// it is the second one from then, and it needs some time.
 	if schedule, err := parseBackupCron(b.state.Schedules["probe"].Cron); err == nil {
-		if turn := schedule.Next(schedule.Next(since.In(time.Local))); !turn.IsZero() && turn.Add(24*time.Hour).After(due) {
+		if turn := schedule.Next(schedule.Next(from.In(time.Local))); !turn.IsZero() && turn.Add(24*time.Hour).After(due) {
 			due = turn.Add(24 * time.Hour)
 		}
 	}
