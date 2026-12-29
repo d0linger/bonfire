@@ -5021,8 +5021,26 @@ nav .nav-search kbd {
 .slip-count {
   margin: 0;
 }
-.slip-actions {
+.list-actions {
   margin: 8px 0 0;
+}
+/* What became of the rows copied or saved. */
+.rows-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 0;
+  color: var(--ok);
+  font-weight: 600;
+}
+.rows-done:not(:empty) {
+  margin: 8px 0 0;
+}
+.rows-done small {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-weight: 400;
 }
 /* Deleting or moving a booking waits folded below its details. */
 .booking-manage {

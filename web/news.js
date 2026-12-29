@@ -7,6 +7,16 @@ import { esc, icon } from "./workplace.js";
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 3,
+    title: "The yearly report as an Excel file",
+    text: "The page Closing saves the year's bookings in the columns of the annual report. Its sums calculate, and the auditors have their lines.",
+  },
+  {
+    edition: 3,
+    title: "Bookings for your own spreadsheet",
+    text: "Above the list of bookings, “Copy rows” and “Save as Excel” take along what the list shows, with every filter applied.",
+  },
+  {
     edition: 2,
     title: "Receipts in the installed app",
     text: "“Open receipt” now also works in the app on the phone. A photo appears in BONFIRE, a PDF is saved on the device.",

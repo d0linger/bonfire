@@ -58,9 +58,13 @@ function table(rows, version = "1") {
 // Spreadsheets skip leading whitespace before a formula, so a guard on the
 // first character alone is not enough. The import strips the same prefix.
 const formulaLike = /^(['=+@\-\t\r\n]|\s+[=+@-])/;
+export const guarded = (text) => (formulaLike.test(text) ? "'" : "") + text;
+// Cents as a plain German number, for a file or a cell: -1234,50.
+export const decimal = (cents) =>
+  (cents < 0 ? "-" : "") + Math.floor(Math.abs(cents) / 100) + "," + String(Math.abs(cents) % 100).padStart(2, "0");
 export function csv(rows) {
   const safe = (s) =>
-    '"' + (formulaLike.test(s) ? "'" : "") + s.replaceAll('"', '""') + '"';
+    '"' + guarded(s).replaceAll('"', '""') + '"';
   return new Blob(
     [
       "\ufeff" +
@@ -77,13 +81,10 @@ export function csv(rows) {
 export function readableJournal(rows, all = rows) {
   // Text that a spreadsheet would read as a formula is guarded; the amount is
   // written here from digits alone and keeps its minus sign.
-  const safe = (s, i) => '"' + (i !== 5 && formulaLike.test(s) ? "'" : "") + String(s).replaceAll('"', '""') + '"';
+  const safe = (s, i) => '"' + (i === 5 ? s : guarded(String(s))).replaceAll('"', '""') + '"';
   // The sign says which way the money went: an outgoing booking, or a
   // negative amount such as a correction, is written with a minus.
-  const amount = (r) => {
-    const value = Math.abs(r.Data.Amount);
-    return (value && outgoing(r) !== r.Data.Amount < 0 ? "-" : "") + Math.floor(value / 100) + "," + String(value % 100).padStart(2, "0");
-  };
+  const amount = (r) => decimal(outgoing(r) ? -r.Data.Amount : r.Data.Amount);
   const lines = journalNumbers(rows, all).map(({ row: r, number }) => [
     String(number),
     r.Data.Date ? r.Data.Date.split("-").reverse().join(".") : "",
@@ -117,7 +118,7 @@ export function journalNumbers(rows, all = rows) {
     .map(([row], i) => ({ row, number: i + 1 }))
     .filter(({ row }) => !chosen || chosen.has(row.ID));
 }
-const serialDay = (day) => {
+export const serialDay = (day) => {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || "");
   return d ? (Date.UTC(+d[1], +d[2] - 1, +d[3]) - Date.UTC(1899, 11, 30)) / 86400000 : null;
 };

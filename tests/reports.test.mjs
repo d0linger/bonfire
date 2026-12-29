@@ -717,7 +717,7 @@ test("a period starts at zero only where nothing the balance counts lies before 
   assert.equal(zeroStart(false, [row("income", "")], "2026-05-15", false), false, "undated counts as before");
   assert.equal(zeroStart(false, [{ Kind: "income", Data: { Date: "2026-05-01" } }], "2026-05-15", false), true, "no amount, no history");
 });
-test("the cash report has no name column and the audit ends with every account and its balance on the day", async () => {
+test("the cash report says whom each booking is with, and the audit ends with every account and its balance on the day", async () => {
   const { cashReport } = await import("../web/cash-report.js");
   const { unzlibSync } = await import("fflate");
   const text = async (report) => {
@@ -737,14 +737,19 @@ test("the cash report has no name column and the audit ends with every account a
     title: "Cash audit Practice", subtitle: "Bookings up to 30.06.2026", organization: "Practice brigade", logo: "",
     openingHeading: "Opening balance on 01.01.2026", openings: [{ label: "Practice cash", amount: "€ 100,00" }],
     opening: { label: "Opening balance", amount: "€ 100,00" },
-    lines: [{ number: 2, date: "2026-03-01", text: "Practice collection", out: "", in: "€ 50,00" }],
+    lines: [
+      { number: 2, date: "2026-03-01", partner: "", text: "Practice collection", out: "", in: "€ 50,00" },
+      { number: 3, date: "2026-03-02", partner: "Practice supplier with a name of several words", text: "Practice hoses, of which the text is longer than its column is wide · Equipment", out: "€ 0,00", in: "" },
+    ],
     totals: { out: "€ 0,00", in: "€ 50,00" }, result: { label: "Profit", amount: "€ 50,00" },
     closingHeading: "Balance on 30.06.2026", closings: [], closing: { label: "Book balance", amount: "€ 150,00" },
     note: "", audit: { names: ["", ""], place: "", date: "2026-06-30" },
   };
   const plain = await text({ ...base, accounts: null });
-  assert.doesNotMatch(plain, /\(Name\)/);
-  assert.match(plain, /\(Subject\)/);
+  for (const caption of ["Invoice", "Subject"]) assert.ok(plain.includes("(" + caption + ")"), caption);
+  // A long name or text goes on in the next line and loses no word.
+  const words = [...plain.matchAll(/\((.*?)\) Tj/g)].map(([, text]) => text).join(" ");
+  for (const text of ["Practice supplier with a name of several words", "of which the text is longer than its column is wide"]) assert.ok(words.includes(text), text);
   assert.doesNotMatch(plain, /Balances per account/);
   const audited = await text({
     ...base,

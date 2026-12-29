@@ -81,7 +81,8 @@ import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
-import { preview, csv, workbook, evidence, journalNumbers } from "./exchange.js";
+import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
+import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import {
@@ -1937,17 +1938,57 @@ function staleSlips(numberOf = journalNumberOf()) {
 }
 let slipChoice = [];
 const slipLimit = 1000;
-function slipActions(list, numberOf) {
+function slipButtons(list, numberOf) {
   if (!canPrintSlips()) return "";
   slipChoice = list.filter(slippable).map((r) => r.ID);
   // Changed slips are printed again in batches the server takes at once.
   const stale = staleSlips(numberOf).slice(0, slipLimit);
-  if (!slipChoice.length && !stale.length) return "";
-  return '<div class="actions slip-actions">' +
-    (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
-    (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "") +
-    "</div>";
+  return (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
+    (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "");
 }
+// What the entries the list shows can become: slips, rows to paste into a
+// spreadsheet, and an Excel file.
+let listedEntries = [];
+function listActions(list, numberOf) {
+  listedEntries = list.map((r) => r.ID);
+  const buttons = slipButtons(list, numberOf) +
+    (list.some(reportable) ? '<button type="button" class="secondary" data-act="copyRows">Copy rows</button><button type="button" class="secondary" data-act="saveRows">Save as Excel</button>' : "");
+  return buttons && '<div class="actions list-actions">' + buttons + '</div><p class="rows-done" role="status"></p>';
+}
+// Takes the bookings on the list to a file or the clipboard, and says below
+// the buttons how many went and which entries stayed.
+async function takeRows(done, take) {
+  const byID = new Map(rows().map((r) => [r.ID, r])), listed = listedEntries.map((id) => byID.get(id)).filter(Boolean);
+  const lines = bookingLines(listed), left = new Map();
+  for (const r of listed) if (!reportable(r)) left.set(entryType(r), (left.get(entryType(r)) || 0) + 1);
+  const say = (html) => {
+    const place = article.querySelector(".rows-done");
+    if (place) place.innerHTML = html;
+  };
+  say((notice.textContent = ""));
+  await take(lines);
+  say(icon("Check") + "<span>" + esc(done(lines.length)) + "</span>" +
+    (left.size ? "<small>Not included, being neither income nor expense: " + [...left].map(([type, count]) => count + " × <span>" + type + "</span>").join(", ") + "</small>" : ""));
+}
+async function copyRows(lines) {
+  try {
+    await navigator.clipboard.writeText(copiedRows(lines));
+  } catch {
+    throw Error("This browser did not let BONFIRE copy. Save the rows as Excel instead.");
+  }
+}
+async function saveRows(lines) {
+  const language = interfaceLanguage(), title = translatedIn(language, "Bookings") + " " + today();
+  const { bookingSheet } = await import("./export.js");
+  download(bookingSheet({ title, lines }, { language }), title + ".xlsx");
+}
+document.addEventListener("click", (e) => {
+  const act = e.target.closest?.('[data-act="copyRows"],[data-act="saveRows"]')?.dataset.act;
+  if (act === "saveRows") action(() => takeRows((n) => (n === 1 ? "1 booking saved as Excel" : n + " bookings saved as Excel"), saveRows));
+  // Not by way of action(), which may wait: a browser lets a page copy only right after the click.
+  if (act === "copyRows")
+    takeRows((n) => (n === 1 ? "1 booking copied" : n + " bookings copied"), copyRows).catch((error) => (notice.textContent = error.message));
+});
 function checkSlips(ids) {
   if (!ids.length) throw Error("Select the bookings to print.");
   if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
@@ -2118,7 +2159,7 @@ function journalTable(list, editable = []) {
   // The mark is explained above the table, where it is read before the rows.
   return (
     basis +
-    slipActions(sorted, numberOf) +
+    listActions(sorted, numberOf) +
     (outside
       ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.</p>'
       : "") +
@@ -2449,18 +2490,24 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-assembly-report]");
   if (b) action(() => openAssemblyReport(b));
   const report = event.target.closest?.("[data-cash-report]");
-  if (report) action(() => openCashReport(report, report.dataset.cashReport === "audit"));
+  if (report) action(() => openCashReport(report, report.dataset.cashReport));
 });
-// The status report and the cash audit report of the general cashbook, up
-// to a chosen day of the fiscal year.
-async function openCashReport(trigger, audit) {
+// The reports of the general cashbook up to a chosen day of the fiscal year:
+// the dialog's title, the file's name and its button.
+const cashReports = {
+  status: ["Status report", "Status report", "Download PDF"],
+  audit: ["Report for the cash audit", "Cash audit", "Download PDF"],
+  yearly: ["Yearly report as an Excel file", "Yearly report", "Save Excel file"],
+};
+async function openCashReport(trigger, kind) {
+  const [title, name, save] = cashReports[kind], audit = kind !== "status", sheet = kind === "yearly";
   const org = rows().find((r) => r.Kind === "organization")?.Data || {};
   // Today, or the year's last day when today lies outside it.
   const now = today(), day = now >= (s.event.Starts || "") && now <= (s.event.Ends || now) ? now : s.event.Ends || now;
   // Kept as a total, the cashbook does not know each account's balance on the
   // day: the audit states it as read from the statement or counted.
   const documented = audit && !s.event.Accounts ? await documentedAccounts() : [];
-  openEditor(trigger, audit ? "Report for the cash audit" : "Status report",
+  openEditor(trigger, title,
     form("cash-report",
       field("asOf", "Bookings up to", "date", true, day) +
       (audit
@@ -2469,10 +2516,10 @@ async function openCashReport(trigger, audit) {
           (documented.length
             ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
               documented.map((b) => amountField("balance-" + esc(b.ID), "Balance · " + verbatim(b.Name))).join("") +
-              "</div></fieldset>"
+              "</div>" + (sheet ? '<p class="muted">What stays empty can be typed into the Excel file. Its sums follow.</p>' : "") + "</fieldset>"
             : "")
         : ""),
-      "Download PDF", button("cancel", "Cancel", true)));
+      save, button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   f.elements.asOf.min = s.event.Starts || "";
   f.elements.asOf.max = s.event.Ends || "";
@@ -2484,16 +2531,18 @@ async function openCashReport(trigger, audit) {
       values.balances = new Map(documented.filter((b) => String(values["balance-" + b.ID] || "").trim()).map((b) => [b.ID, typedCents(values["balance-" + b.ID])]));
       if (!values.asOf || (s.event.Starts && values.asOf < s.event.Starts) || (s.event.Ends && values.asOf > s.event.Ends))
         throw Error("Choose a day of the fiscal year.");
-      const blob = await cashReportFile(values, audit, org);
-      download(blob, translatedIn(interfaceLanguage(), audit ? "Cash audit" : "Status report") + " " + values.asOf + ".pdf");
+      const file = translatedIn(interfaceLanguage(), name) + " ";
+      download(await cashReportFile(kind, values, org), sheet ? plainName(file + reportYear() + ".xlsx") : file + values.asOf + ".pdf");
       closeEditor();
     });
   });
 }
-// Money in and out of the cashbook, as the closing counts it: deposits and
-// their returns too, so the totals lead from the opening to the book balance.
-const reportIn = new Set(["income", "donation", "payment", "presale", "card", "deposit"]);
-const reportOut = new Set(["expense", "fee", "reimbursement", "refund", "deposit-return"]);
+const reportYear = () => years.find((y) => y.ID === s.event.Year)?.Name || translatedIn(interfaceLanguage(), namedText(s.event));
+// The bookings among these as the reports list them, in the interface's language.
+function bookingLines(chosen, all = rows()) {
+  const language = interfaceLanguage();
+  return reportLines(chosen, { numberOf: journalNumberOf(all), all, wording: (r) => translatedIn(language, describedText(r)) });
+}
 // The accounts whose balances the fiscal year documents for this cashbook.
 async function documentedAccounts() {
   if (!fiscalYear()) return [];
@@ -2538,37 +2587,37 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
       : "",
   };
 }
-async function cashReportFile(values, audit, org) {
-  const language = interfaceLanguage(), t = (text) => translatedIn(language, text);
-  const all = rows(), numberOf = journalNumberOf(all);
+async function cashReportFile(kind, values, org) {
+  const language = interfaceLanguage(), t = (text) => translatedIn(language, text), audit = kind === "audit";
+  const all = rows(), lines = bookingLines(all.filter((r) => r.Data.Date <= values.asOf), all);
   const money = (v) => (v == null ? "—" : eur(v));
-  const booked = all.filter((r) => !r.Data.Retired && r.Data.Date && r.Data.Date <= values.asOf && r.Data.Amount != null &&
-    (reportIn.has(r.Kind) || reportOut.has(r.Kind)))
-    .sort((a, b) => (numberOf.get(a.ID) || 0) - (numberOf.get(b.ID) || 0));
-  const income = booked.filter((r) => reportIn.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
-  const spent = booked.filter((r) => reportOut.has(r.Kind)).reduce((n, r) => n + r.Data.Amount, 0);
+  const income = sumOf(lines, "in"), spent = sumOf(lines, "out");
   const { start, openings, closings, accounts, note } = await reportBalances(all, values.asOf, money, values.balances);
+  const auditors = { names: [values.auditorA || "", values.auditorB || ""], place: values.place || "", date: today() };
+  const { cashReport, yearlyReport } = await import("./export.js");
+  if (kind === "yearly")
+    return yearlyReport({
+      title: t("Yearly report") + " " + reportYear(), organization: org.Label || "", logo: org.File || "",
+      starts: s.event.Starts, asOf: values.asOf, opening: start, lines, accounts, audit: auditors,
+    }, { language });
   const end = start == null ? null : start + income - spent;
   // The audit ends with every account, its opening balance and its balance on
   // the day, as the annual report lists them, and what they differ from the book.
   const sum = (key) => (accounts.length && accounts.every((a) => a[key] != null) ? accounts.reduce((n, a) => n + a[key], 0) : null);
   const held = sum("current");
-  const { cashReport } = await import("./export.js");
-  const year = years.find((y) => y.ID === s.event.Year)?.Name || namedText(s.event);
   return cashReport({
-    title: (audit ? t("Cash audit") : t("Status report")) + " " + year,
+    title: t(cashReports[kind][1]) + " " + reportYear(),
     subtitle: t("Bookings up to") + " " + documentDate(values.asOf, language),
     organization: org.Label || "",
     logo: org.File || "",
     openingHeading: t("Opening balance on") + " " + documentDate(s.event.Starts, language),
     openings,
     opening: { label: t("Opening balance"), amount: money(start) },
-    lines: booked.map((r) => ({
-      number: numberOf.get(r.ID) || "",
-      date: r.Data.Date,
-      text: [t(describedText(r)), r.Data.Category].filter(Boolean).join(" · "),
-      out: reportOut.has(r.Kind) ? eur(r.Data.Amount) : "",
-      in: reportIn.has(r.Kind) ? eur(r.Data.Amount) : "",
+    lines: lines.map((line) => ({
+      ...line,
+      text: [line.text, line.category].filter(Boolean).join(" · "),
+      out: line.out == null ? "" : eur(line.out),
+      in: line.in == null ? "" : eur(line.in),
     })),
     totals: { out: eur(spent), in: eur(income) },
     result: { label: t(income - spent < 0 ? "Loss" : "Profit"), amount: eur(income - spent) },
@@ -2587,7 +2636,7 @@ async function cashReportFile(values, audit, org) {
       : null,
     // Balances stated for the audit leave nothing to explain.
     note: note && !(audit && held != null) ? t(note) : "",
-    audit: audit ? { names: [values.auditorA || "", values.auditorB || ""], place: values.place || "", date: today() } : null,
+    audit: audit ? auditors : null,
   }, { language });
 }
 // The general cashbook's plan for the fiscal year beside what has been
@@ -4816,7 +4865,7 @@ function records() {
   }
   if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
     detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
-      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button></div>');
+      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign.</p><p>The yearly report has the same columns as an Excel file: it can still be changed, and its sums follow.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button><button type="button" class="secondary" data-cash-report="yearly" aria-haspopup="dialog">Yearly report as an Excel file</button></div>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
