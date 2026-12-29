@@ -517,6 +517,11 @@ summary {
 .backup-check > div {
   flex: 1 1 260px;
 }
+/* The audit log was altered: not something to be put off. */
+.release-check.altered {
+  background: var(--tint);
+  color: var(--red);
+}
 .backup-check ul {
   margin: 4px 0 0;
   padding-left: 18px;
@@ -5295,6 +5300,7 @@ dialog > .session-warning,
   .skip,
   #release-check,
   #backup-check,
+  #log-check,
   #confirmation,
   #notice,
   .filter-box,

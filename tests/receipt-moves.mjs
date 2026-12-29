@@ -114,5 +114,5 @@ try {
 } finally {
   await browser.close();
 }
-assert.ok((await call("admin/audit/integrity")).chains.every((c) => c.OK));
+assert.equal((await call("admin/audit/integrity", {})).Outcome, "intact");
 console.log("PASS bookings moved with their receipts, and events cleared and deleted whose bookings have receipts, on a computer and a phone");

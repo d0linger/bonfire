@@ -242,6 +242,7 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		      AND t.tgtype=29 AND t.tgenabled IN ('O','A'))`, []string{
 		"audit", "audit_seals", "audit_chain_heads", "migrations", "backup_installation",
 		"journal_history", "price_history", "decision_evidence", // Append-only evidence, covered by its parent's seal.
+		"audit_checks",          // What checks of the log found; a row per check would lengthen the log.
 		"news_seen",             // A reading mark of the page, no change to the books or to access.
 		"sign_in_picture_files", // The picture itself; sign_in_pictures audits the digest that names it.
 		"login_attempt_windows", "otp_failures", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",

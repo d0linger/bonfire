@@ -298,7 +298,7 @@ assert.ok(
     (r) => r.Data.Label === donation.Data.Label && r.Data.Amount === 800,
   ),
 );
-assert.ok((await call("admin/audit/integrity")).chains.every((c) => c.OK));
+assert.equal((await call("admin/audit/integrity", {})).Outcome, "intact");
 const history = await call(
   "manage",
   { Action: "journal-period", Target: day, Reason: day },

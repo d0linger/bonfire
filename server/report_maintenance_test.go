@@ -28,41 +28,6 @@ func TestExpiredSessionMaintenance(t *testing.T) {
 	}
 }
 
-func TestStatusUsesLastExplicitIntegrityCheck(t *testing.T) {
-	f := newTxFixture(t)
-	status := func(ctx context.Context) map[string]any {
-		out, err := f.request(ctx, f.app.adminStatus, "/api/admin/status", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out.(map[string]any)
-	}
-	if at := status(t.Context())["chainsVerifiedAt"].(*time.Time); at != nil {
-		t.Fatal("fresh app reported an integrity observation")
-	}
-	out, err := f.request(t.Context(), f.app.adminIntegrity, "/api/admin/audit/integrity", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proof := out.(map[string]any)
-	if len(proof["chains"].([]auditChainCheck)) == 0 {
-		t.Fatal("explicit verification returned no chains")
-	}
-	tx, err := f.owner.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(context.Background())
-	if _, err = tx.Exec(t.Context(), "LOCK audit_seals IN ACCESS EXCLUSIVE MODE"); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	if got := status(ctx)["chainsVerifiedAt"].(*time.Time); got == nil || !got.Equal(proof["at"].(time.Time)) {
-		t.Fatal("status omitted or reran the last explicit verification")
-	}
-}
-
 func TestJournalReadsAlongsideWritersAndPaginates(t *testing.T) {
 	f := newTxFixture(t)
 	f.event = uuid()

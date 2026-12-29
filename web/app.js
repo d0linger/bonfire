@@ -129,6 +129,8 @@ import {
   untracedObservation,
   staysInPeriod,
   standingBalances,
+  auditLogNotice,
+  auditLogState,
   backupNotices,
   backupState,
   failedTests,
@@ -9627,10 +9629,11 @@ document.querySelector("#release-check").addEventListener("click", (event) => {
 });
 // An administrator sees on the overview when a backup or restore test failed,
 // scheduled or not, is overdue by more than the 15 minutes the alert rules
-// allow, or when a job, also a restore, ended with a note. The status
-// is read again after five minutes at the earliest.
+// allow, or when a job, also a restore, ended with a note; and when the audit log
+// was altered. The status is read again after five minutes at the earliest.
 const backupTargets = { local: "Local volume", s3: "S3 storage", probe: "Restore test" };
 let backupProblems = [],
+  auditLog = {},
   backupRead = 0,
   backupReading = false,
   backupTimer = 0;
@@ -9654,14 +9657,20 @@ function backupFindings(answer) {
     ];
   }));
 }
-function paintBackup() {
-  const box = document.querySelector("#backup-check");
+function paintChecks() {
+  const box = document.querySelector("#backup-check"),
+    log = document.querySelector("#log-check");
   const watched =
     logged && !offlineEnabled && onlineUser?.role === "Admin" && ["Übersicht", "Geschäftsjahre"].includes(page);
   if (!logged) {
     backupProblems = [];
+    auditLog = {};
     backupRead = 0;
   }
+  const noted = auditLogNotice(auditLog);
+  log.hidden = !watched || !noted;
+  log.classList.toggle("altered", Boolean(auditLog.broken));
+  log.querySelector("p").textContent = noted;
   box.hidden = !watched || !backupProblems.length;
   box.querySelector("ul").replaceChildren(
     ...backupProblems.map((text) => Object.assign(document.createElement("li"), { textContent: text })),
@@ -9669,24 +9678,24 @@ function paintBackup() {
   if (!watched || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
   backupReading = true;
   box.setAttribute("aria-busy", "true");
-  api("admin/backup?files=none")
-    .then(
-      (answer) => {
-        backupProblems = backupFindings(answer);
-      },
-      (error) => {
-        backupProblems = error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."];
-      },
-    )
+  Promise.all([
+    api("admin/backup?files=none").then(backupFindings, (error) =>
+      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]),
+    // Without an answer the last one stands.
+    api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog),
+  ])
+    .then((answers) => {
+      [backupProblems, auditLog] = answers;
+    })
     .finally(() => {
       backupRead = Date.now();
       backupReading = false;
       box.setAttribute("aria-busy", "false");
-      paintBackup();
+      paintChecks();
       // While the overview stays open, the status is read again when the five
-      // minutes are over; paintBackup ends the round on another page.
+      // minutes are over; paintChecks ends the round on another page.
       clearTimeout(backupTimer);
-      backupTimer = setTimeout(paintBackup, 5 * 60 * 1000 + 1000);
+      backupTimer = setTimeout(paintChecks, 5 * 60 * 1000 + 1000);
     });
 }
 let serverReachable = null;
@@ -9819,7 +9828,7 @@ function shell() {
     picker.querySelector("[name=workspace]").value = preferredEvent;
   paintConnection();
   paintRelease();
-  paintBackup();
+  paintChecks();
   document.querySelector("#menu-toggle").innerHTML = moreLabel();
   document.querySelector("#content").dataset.module = sectionOf(page);
   // The tab names the page and the fiscal year: screen readers announce the

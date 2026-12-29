@@ -1,4 +1,4 @@
-import { backupNotices, backupState, failedTests } from "./domain.js";
+import { auditLogNotice, auditLogState, backupNotices, backupState, clockTime, failedTests } from "./domain.js";
 import { appNamed, esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 import { download } from "./files.js";
@@ -92,17 +92,44 @@ const outcomeLabel = (value) => ({
   Abgewiesen: "Rejected", Erfolgreich: "Successful", Fehlgeschlagen: "Failed", "Mit Hinweis": "Done with a note",
 }[value] || value);
 
-function integrity(checks, at) {
+// The log finds a line by its number, written this way.
+const lineNumber = (id) => "#" + id;
+function integrity(check) {
   return (
-    checks
+    check.Chains
       .map((c) =>
         row(
           "Audit chain " + c.Lane,
-          (c.OK ? "Intact" : "Broken") + " · " + c.Entries + " entries",
+          [c.OK ? "Intact" : "Broken", c.Entries + " entries", ...(c.First ? ["from entry " + lineNumber(c.First)] : [])].join(" · "),
         ),
       )
-      .join("") + row("Verified at", when(at))
+      .join("") + row("Verified at", when(check.At))
   );
+}
+
+const checkOutcomes = { intact: "Intact", broken: "Not intact", unfinished: "Not completed" };
+// The checks of the audit log, the weekly ones and those somebody started: how the
+// last one ended, then the newest four and, folded, those of the year before.
+function auditChecks(checks) {
+  if (!checks) return row("Integrity check", "Unknown");
+  if (!checks.length) return row("Integrity check", "No check yet");
+  const list = (part) => '<ul class="ops-checks">' + part.map((check) =>
+    '<li><time datetime="' + esc(check.At) + '">' + esc(clockTime(check.At)) + "</time><span>" + (check.By ? own(check.By) : "Automatic") +
+    '</span><b class="' + check.Outcome + '">' + checkOutcomes[check.Outcome] +
+    (check.Outcome === "unfinished" ? "" : " · " + check.Chains.reduce((sum, chain) => sum + chain.Entries, 0) + " entries") + "</b></li>").join("") + "</ul>";
+  return row("Integrity check", checkOutcomes[checks[0].Outcome] + " · " + when(checks[0].At)) +
+    '<div class="ops-checked"><h3>Weekly checks</h3>' + list(checks.slice(0, 4)) +
+    (checks.length > 4 ? "<details><summary>Earlier checks</summary>" + list(checks.slice(4)) + "</details>" : "") + "</div>";
+}
+// Where the audit log was altered, the notice opens the first line that does not
+// match; there is none to open where lines are missing at the end.
+function alteredLog(checks) {
+  const { broken } = auditLogState(checks);
+  if (!broken) return "";
+  const lines = broken.Chains.map((chain) => chain.First).filter(Boolean);
+  const first = lines.length ? lineNumber(Math.min(...lines)) : "";
+  return '<div class="ops-warning ops-altered"><strong>' + auditLogNotice({ broken }) + "</strong>" +
+    (first ? ' <button type="button" class="secondary" data-admin-route="Audit-Log" data-admin-search="' + first + '">Open entry ' + first + "</button>" : "") + "</div>";
 }
 
 export function mountAudit(host, { api, identity, search = "" }) {
@@ -181,7 +208,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
       "</div></form>" +
       '<p class="ops-notice" role="status"></p>' +
       (proof
-        ? panel("Integrity check", integrity(proof.chains, proof.at))
+        ? panel("Integrity check", integrity(proof))
         : "") +
       panel(
         "Audit entries",
@@ -354,7 +381,7 @@ export function mountAudit(host, { api, identity, search = "" }) {
         case "next":
           return fetchPage([...cursors, String(items.at(-1).ID)]);
         case "integrity":
-          proof = await api("admin/audit/integrity");
+          proof = await api("admin/audit/integrity", {});
           render();
           return;
         case "csv": {
@@ -410,9 +437,10 @@ export function mountStatus(host, { api }) {
     root.innerHTML =
       intro + '<p role="status">Loading system status…</p>';
     try {
-      const [s, backup, failures] = await Promise.all([
+      const [s, backup, log, failures] = await Promise.all([
         api("admin/status"),
         api("admin/backup").catch(() => null),
+        api("admin/audit/integrity").catch(() => null),
         api("admin/audit?outcome=Fehlgeschlagen").catch(() => null),
       ]);
       if (token !== generation) return;
@@ -437,6 +465,7 @@ export function mountStatus(host, { api }) {
       const notices = backupNotices(backup).map((text) => '<div class="ops-warning"><strong>' + text + "</strong></div>").join("");
       root.innerHTML =
         intro +
+        alteredLog(log?.checks) +
         notices +
         warning +
         '<div class="ops-pair">' +
@@ -483,9 +512,7 @@ export function mountStatus(host, { api }) {
           row("Local backup", backupStatus(backup, "local")) +
             row("S3 backup", backupStatus(backup, "s3")) +
             row("Restore test", backupStatus(backup, "probe")) +
-            (s.chainsVerifiedAt
-              ? integrity(s.chains, s.chainsVerifiedAt)
-              : row("Integrity check", "No verification since startup")) +
+            auditChecks(log?.checks) +
             row("Unresolved financial conflicts", num(s.conflicts)) +
             links,
         ) +

@@ -827,6 +827,18 @@ export function backupNotices(answer, now = Date.now()) {
       : "Check your own copy of the backup key. Without it nobody can open the backups once this host is lost.");
   return notices;
 }
+// What the checks of the audit log say, the newest first: broken is the last
+// completed one where lines were altered or are missing, which holds until a later
+// one finds the log intact; unfinished tells that the newest did not come to an end.
+export function auditLogState(checks) {
+  const last = (checks || []).find((check) => check.Outcome !== "unfinished");
+  return { broken: last?.Outcome === "broken" ? last : null, unfinished: checks?.[0]?.Outcome === "unfinished" };
+}
+// What an administrator reads about it wherever the log is not in order.
+export function auditLogNotice({ broken, unfinished }) {
+  if (broken) return "Something is wrong with the audit log: lines were altered or are missing. Found by the check of " + clockTime(broken.At) + ".";
+  return unfinished ? "The weekly check of the audit log could not be completed. BONFIRE tries again by itself." : "";
+}
 export async function countID(kind, wallet, phase) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",

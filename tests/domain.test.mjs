@@ -820,6 +820,28 @@ test("a failed restore test counts until one of the same target passes", async (
   assert.deepEqual([told({ outcome: "ok" }), told({ untested: 36 })], [[], ["No restore test has passed with the S3 backup for 36 days. Test it by hand."]]);
 });
 
+test("an altered audit log stays reported until a later check finds it intact", async () => {
+  const { auditLogNotice, auditLogState } = await import("../web/domain.js");
+  const check = (Outcome) => ({ Outcome, At: "2826-12-27T03:00:00Z" });
+  for (const [outcomes, broken, unfinished] of [
+    [[], false, false],
+    [["intact", "broken"], false, false],
+    [["broken", "intact"], true, false],
+    // A check that did not come to an end takes nothing back.
+    [["unfinished", "unfinished", "broken", "intact"], true, true],
+    [["unfinished", "intact", "broken"], false, true],
+    [["unfinished"], false, true],
+  ]) {
+    const state = auditLogState(outcomes.map(check));
+    assert.deepEqual([Boolean(state.broken), state.unfinished], [broken, unfinished], outcomes.join());
+    const notice = auditLogNotice(state);
+    assert.equal(notice.startsWith("Something is wrong"), broken);
+    assert.equal(notice.startsWith("The weekly check"), unfinished && !broken);
+  }
+  assert.equal(auditLogNotice(auditLogState(undefined)), "");
+  assert.equal(auditLogNotice({ broken: check("broken") }), "Something is wrong with the audit log: lines were altered or are missing. Found by the check of 27/12/2826, 04:00.");
+});
+
 test("a missing key and a restore not settled hold for all backup targets", async () => {
   const { backupNotices } = await import("../web/domain.js");
   const key = "The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.";

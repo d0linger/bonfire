@@ -23,6 +23,13 @@ groups:
         # where the tests are planned further apart.
         expr: bonfire_backup_test_overdue_seconds > 0
         for: 15m
+      - alert: BonfireAuditLogBroken
+        # The last check found lines of the audit log altered or missing.
+        expr: bonfire_audit_log_broken > 0
+      - alert: BonfireAuditLogUnchecked
+        # The check runs every Sunday: two of them came to no end.
+        expr: time() - bonfire_audit_log_checked_timestamp_seconds > 15 * 86400
+        for: 1h
       - alert: BonfireUnresolvedConflicts
         expr: bonfire_conflicts_open > 0
         for: 1h
