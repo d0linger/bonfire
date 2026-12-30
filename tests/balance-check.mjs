@@ -119,6 +119,7 @@ async function check(y, width, height, phone) {
   await overview("06-18");
   const hints = card.locator(".look-here li");
   await hints.first().waitFor();
+  await says(held);
   assert.equal(await lines(), shown + "€ 20,00 less than the book balance checked on 15/06/" + y + " book balance then € 1.170,00 " + settled +
     " Look here Stamps · 10/06/" + y + " · € 20,00 Open invoice of just this amount. Already paid, but not entered here yet? Pay" +
     " Also checked, without a hit: entered twice, income of this amount, digits swapped, expense instead of income. Check the cash again");
