@@ -60,7 +60,7 @@ try {
     const said = async (...lines) => assert.deepEqual((await tile.innerText()).split(/\s*\n\s*/), ["Restore tested", ...lines]);
     await said("Local", "27/12/2826, 04:05", "S3", "20/12/2826, 04:12", "Next test: S3, 03/01/2827");
     const s3 = page.locator("section").filter({ has: page.getByRole("heading", { name: "S3 storage", exact: true }) });
-    assert.match(await s3.innerText(), /After the upload\s+Size and checksum match/);
+    assert.match(await s3.innerText(), /Last uploaded\s+28\/12\/2826, 02:30\s+Size and checksum match/);
     await fits("Backups");
     const report = await new AxeBuilder({ page }).include(".bk").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), []);
@@ -85,8 +85,18 @@ try {
       await show({ ...made, s3: { ...made.s3, upload } });
       assert.ok((await s3.innerText()).includes(text), upload);
     }
+    // After an upload that failed, the row still names the one before by its time.
+    await show({ ...made, s3: { ...made.s3, outcome: "failed", lastAttempt: at("29", "01:30") } });
+    assert.match(await s3.innerText(), /S3 storage\s+Failed[^]+Last uploaded\s+28\/12\/2826, 02:30\s+Size and checksum match/);
     await show({ ...made, s3: { ...made.s3, upload: undefined } });
-    assert.ok(!(await s3.innerText()).includes("After the upload"));
+    assert.ok(!(await s3.innerText()).includes("Last uploaded"));
+    // Without S3 the failed test of the local backup counts just the same, though an
+    // uploaded file passed since.
+    const alone = { ...made, s3Configured: false, tests: { local: made.tests.local }, testTurn: ["local"] };
+    await show(alone);
+    await said("Local", "27/12/2826, 04:05", "Next test: Local, 03/01/2827");
+    await show({ ...alone, probe: { ...made.probe, outcome: "ok" }, tests: { local: { ...made.tests.local, failed: at("27", "04:30") } } });
+    await said("Local", "27/12/2826, 04:05", "Failed · 27/12/2826, 05:30", "Next test: Local, 03/01/2827");
 
     // The history names the archive a test opened, and that of a backup once.
     await tab("Restore tests and history");

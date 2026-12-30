@@ -5649,6 +5649,7 @@ function openRecord(trigger, item = null, copy = null) {
   updateChoices(record);
   showPicked(record);
   showTransfer(record);
+  followCounting(record);
   recordBaseline = recordValues(record);
 }
 // What is left to enter for a count, in view on a phone too, where the form is
@@ -12158,6 +12159,12 @@ function defaultLabel(kind, d) {
   return translatedIn(interfaceLanguage(), text);
 }
 const pieceKinds = new Set(["income", "expense", "donation", "payment", "refund", "deposit", "deposit-return", "presale"]);
+// A form that shows coins to count keeps the screen on, whatever it is for and
+// whether they are there from the start or once chosen.
+function followCounting(form) {
+  const box = form.querySelector(".count-pieces");
+  countingIn(form, !!box && !box.closest("[hidden]"));
+}
 // With denominations the amount follows the count and is not typed.
 function updateBookingPieces(form) {
   const on = !!form.elements.withPieces?.checked;
@@ -12165,7 +12172,7 @@ function updateBookingPieces(form) {
   if (!box) return;
   box.hidden = !on;
   for (const input of box.querySelectorAll(".pieces input")) input.disabled = !on;
-  countingIn(form, on);
+  followCounting(form);
   // An amount worked out from other fields stays so without denominations.
   const computed = form.elements.amount.dataset.computed === "sale";
   form.elements.amount.readOnly = on || computed;
@@ -12225,7 +12232,7 @@ function updateCountOptions(form) {
   form.querySelector(".count-pieces").hidden = manual;
   for (const input of form.querySelectorAll(".pieces input"))
     input.disabled = manual;
-  countingIn(form, !manual);
+  followCounting(form);
 }
 function updateChangeSource(form) {
   const account = form.elements.Account;

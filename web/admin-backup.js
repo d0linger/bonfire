@@ -180,16 +180,16 @@ function historyPanel(recent) {
   );
 }
 
-// What reading the last upload back came to, as the worker words it.
+// What reading the last upload that arrived back came to, as the worker words it.
 const uploads = {
   same: "Size and checksum match",
   size: "The size matches, the storage gives no checksum to compare",
   unread: "Could not be checked",
 };
-// The restore tests of both targets, each with its last one that passed.
-function testsTile({ probe, tests = {}, testTurn = ["local"] }) {
+// The restore tests of each target, with its last one that passed.
+function testsTile({ probe, tests = {}, testTurn = ["local"], s3Configured }) {
   const next = probe?.next && dat(today(new Date(probe.next))), failed = failedTests({ tests, testTurn }).length;
-  const rows = [["local", "Local"], ["s3", "S3"]].map(([k, label]) => {
+  const rows = [["local", "Local"], ...(s3Configured ? [["s3", "S3"]] : [])].map(([k, label]) => {
     const test = tests[k] || {};
     return "<dt>" + label + "</dt><dd><strong>" + esc(test.passed ? stamp(test.passed) : "Not tested yet") + "</strong>" +
       (test.failed ? '<span class="bk-late">' + esc("Failed · " + stamp(test.failed)) + "</span>" : "") + "</dd>";
@@ -247,10 +247,8 @@ export async function mountBackup(host, { api }) {
       [
         ["local", "Last local backup"],
         ["s3", "Last S3 backup"],
-        ["probe", "Last restore test"],
       ]
         .map(([k, label]) => {
-          if (k === "probe" && state.s3Configured) return testsTile(state);
           // An archive says to the minute what it holds since this is recorded.
           const saved = k === "local" && state.local?.saved;
           return (
@@ -268,6 +266,7 @@ export async function mountBackup(host, { api }) {
           );
         })
         .join("") +
+      testsTile(state) +
       "</div>"
     );
   }
@@ -288,7 +287,7 @@ export async function mountBackup(host, { api }) {
       plan(cfg) +
       (state[k]?.retryAt ? "<dt>Next attempt</dt><dd>" + esc(stamp(state[k].retryAt)) + "</dd>" : "") +
       (k === "local" && state.space ? "<dt>Free space</dt><dd>" + size(state.space.free) + "</dd>" : "") +
-      (k === "s3" && uploads[state.s3?.upload] ? "<dt>After the upload</dt><dd>" + uploads[state.s3.upload] + "</dd>" : "") +
+      (k === "s3" && uploads[state.s3?.upload] ? "<dt>Last uploaded</dt><dd>" + esc(stamp(state.s3.lastSuccess)) + "<br>" + uploads[state.s3.upload] + "</dd>" : "") +
       "</dl></section>"
     );
   }

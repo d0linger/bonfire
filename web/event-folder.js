@@ -50,15 +50,19 @@ function heading(pdf, about, title, notes = []) {
   return y + 5;
 }
 
-// The lines of each cell in its column; a note as long as a page ends early.
-const wrap = (pdf, columns, cells) => cells.map((text, i) => linesOf(pdf, text, columns[i][0] - 4, 24));
-// A row is as high as asked, or as its longest cell needs.
-const tallness = (lines, height) => Math.max(height, step * Math.max(...lines.map((cell) => cell.length)) + 3);
+// A row as it will be drawn: the lines of each cell in its column, and as high as
+// asked or as its longest cell needs. A note as long as a page ends early, and a
+// title sooner. columns: [width, title, whether its figures stand at the right].
+function measured(pdf, columns, cells, height, bold = false) {
+  pdf.setFont("helvetica", bold ? "bold" : "normal").setFontSize(10);
+  const lines = cells.map((text, i) => linesOf(pdf, text, columns[i][0] - 4, bold ? 4 : 24));
+  return { lines, tall: Math.max(height, step * Math.max(...lines.map((cell) => cell.length)) + 3) };
+}
 
-// One ruled row. columns: [width, title, whether its figures stand at the right].
+// One ruled row.
 function row(pdf, y, columns, cells, height, bold = false) {
-  pdf.setFont("helvetica", bold ? "bold" : "normal").setFontSize(10).setLineWidth(0.2);
-  const lines = wrap(pdf, columns, cells), tall = tallness(lines, height);
+  const { lines, tall } = measured(pdf, columns, cells, height, bold);
+  pdf.setLineWidth(0.2);
   let x = left;
   for (const [i, [width, , atRight]] of columns.entries()) {
     pdf.rect(x, y, width, tall);
@@ -70,15 +74,18 @@ function row(pdf, y, columns, cells, height, bold = false) {
   return y + tall;
 }
 
-// A table from y on; a further page begins with again() and the head once more.
+// A table from y on, where 0 asks for a new page. A new page begins with again() and
+// shows the head once more, which never stands alone at the end of one.
 function table(pdf, y, columns, rows, height, again) {
-  const head = () => row(pdf, y, columns, columns.map(([, title]) => title), height, true);
-  y = head();
+  const titles = columns.map(([, title]) => title), headTall = measured(pdf, columns, titles, height, true).tall;
+  let headed = false;
   for (const cells of rows) {
-    if (y + tallness(wrap(pdf, columns, cells), height) > bottom) {
+    if (!y || y + (headed ? 0 : headTall) + measured(pdf, columns, cells, height).tall > bottom) {
       y = again();
-      y = head();
+      headed = false;
     }
+    if (!headed) y = row(pdf, y, columns, titles, height, true);
+    headed = true;
     y = row(pdf, y, columns, cells, height);
   }
   return y;
@@ -87,7 +94,7 @@ function table(pdf, y, columns, rows, height, again) {
 function issueList(pdf, about, wallets) {
   const start = () => heading(pdf, about, tr("Wallet issue list"));
   const columns = [[40, tr("Wallet")], [28, tr("Amount") + " €", true], [40, tr("Issued to")], [36, tr("Signature")], [36, tr("Returned, signature")]];
-  let y = table(pdf, start(), columns, wallets.map((w) => [w.name, figure(w.cents), "", "", ""]), 12, start);
+  let y = table(pdf, 0, columns, wallets.map((w) => [w.name, figure(w.cents), "", "", ""]), 12, start);
   if (y + 12 > bottom) y = start();
   // Where a wallet's amount is still open, so is the sum.
   const sum = wallets.every((w) => w.cents != null) ? wallets.reduce((n, w) => n + w.cents, 0) : null;
@@ -138,8 +145,6 @@ function priceList(pdf, about, rows) {
   const { blocks, footnote } = tablesFor(5, { event: about.event, width: 210, note: "" }, rows, "", {});
   let y = 0;
   for (const { headers, rows: prices } of blocks) {
-    // A category does not begin with its heading alone at the end of a page.
-    if (!y || y + 30 > bottom) y = start();
     const columns = [[112, headers[0]], [38, headers[1]], [30, headers[2] + " €", true]];
     y = table(pdf, y, columns, prices.map(([item, unit, price]) => [item, unit, price.replace(/^€\s*/, "")]), 8, start) + 6;
   }

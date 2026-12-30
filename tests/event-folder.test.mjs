@@ -113,11 +113,32 @@ test("a long list goes on under its heading, and the sum stays open with an amou
   assert.deepEqual(sheets.slice(3).flatMap(texts).filter((text) => /^Dish \d+$/.test(text)), prices.map((p) => p.Data.Label));
 });
 
+test("a price category goes to the next page with its heading, not without it", async () => {
+  const long = "Something warm to eat ".repeat(20).trim(), tall = "Slice\n".repeat(12) + "Slice";
+  for (const [category, item] of [["Getränk", "Juice"], [long, "Juice"], ["Getränk", tall], [long, tall]]) {
+    const met = new Set();
+    // The first category ends a little lower on the page each time.
+    for (let n = 14; n <= 30; n++) {
+      const dishes = Array.from({ length: n }, (_, i) => price("Dish " + (i + 1), 100, { Category: "Essen" }));
+      const sheets = await printed(eventFolder(facts([...dishes, price(item, 200, { Category: category })]), ["prices"], "en").pdf);
+      met.add(sheets.length);
+      for (const [i, sheet] of sheets.entries()) {
+        const where = n + " dishes and " + category.slice(0, 9) + ", page " + (i + 1), foot = sheet.at(-1).y;
+        // Below each head, which names the unit, stands a price.
+        const heads = sheet.filter((x) => x.text === "Unit").map((x) => x.y), prices = sheet.filter((x) => /^\d,\d\d$/.test(x.text)).map((x) => x.y);
+        assert.ok(heads.length && Math.max(...prices) > Math.max(...heads), where + " ends with a head");
+        for (const { text, y } of sheet.slice(0, -2)) assert.ok(y < foot - 3.5, where + " runs into its last line: " + text);
+      }
+    }
+    assert.deepEqual([...met], [1, 2]);
+  }
+});
+
 test("the longest names stay on the paper and off the lines below them", async () => {
   const long = (word) => (word + " ").repeat(50).slice(0, 199) + "x";
   // Ordinary words, the widest letter, and a name of a hundred lines, which only another program enters.
   for (const [what, name] of Object.entries({ long, wide: () => "W".repeat(200), tall: (word) => (word[0] + "\n").repeat(100) })) {
-    const rows = [row("bar", "bar", { Label: name("Bar") }), wallet("w", name("Wallet"), { Bar: "bar" }), wallet("v", "W".repeat(200)), price(name("Dish"), 100, { Note: long("With").repeat(20), Unit: long("piece") })];
+    const rows = [row("bar", "bar", { Label: name("Bar") }), wallet("w", name("Wallet"), { Bar: "bar" }), wallet("v", "W".repeat(200)), price(name("Dish"), 100, { Note: long("With").repeat(20), Unit: long("piece"), Category: name("Group") })];
     const sheets = await printed(eventFolder(facts(rows, { event: name("Fair"), organization: name("Brigade") }), all, "de").pdf);
     for (const [i, sheet] of sheets.entries()) {
       const foot = sheet.slice(-2), page = what + ", page " + (i + 1);

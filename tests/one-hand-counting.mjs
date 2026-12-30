@@ -247,8 +247,30 @@ async function booking() {
   await context.close();
 }
 
+// The change at hand and the plan per wallet show the coins from the start, so
+// they keep the screen on too, also once taken up again after a reload.
+async function changeMoney() {
+  const { context, page, dialog, key, total, says, kept } = await open(390, 844, change, "Geldtaschen");
+  const form = (action) => page.locator('[data-wallet-action="' + action + '"]').click();
+  await page.getByText("More actions", { exact: true }).click();
+  for (const action of ["reserve", "plan"]) {
+    await form(action);
+    await says(true);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page.waitForFunction(() => !window.screenKept.held());
+  }
+  await form("reserve");
+  await key(1000, 1).tap();
+  await page.reload();
+  await page.getByRole("button", { name: "Resume entry", exact: true }).click();
+  await says(true);
+  assert.deepEqual([await total(), await kept()], ["€ 10,00", [1, 1]]);
+  await context.close();
+}
+
 try {
-  await Promise.all([counting(), bulk(), booking()]);
+  await Promise.all([counting(), bulk(), booking(), changeMoney()]);
   assert.deepEqual(errors, []);
   console.log("PASS: coins and notes are counted with one hand, each key can be undone, and the screen stays on");
 } finally {
