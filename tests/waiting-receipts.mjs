@@ -287,8 +287,8 @@ async function collect() {
   await signIn();
   await list.asked;
   await rows.first().locator("input").fill("Varnish and brushes");
-  await page.keyboard.press("Enter");
-  await until("the note is saved", async () => (await waiting())[3].Note === "Varnish and brushes");
+  await Promise.all([page.waitForResponse(changing), page.keyboard.press("Enter")]);
+  assert.equal((await waiting())[3].Note, "Varnish and brushes");
   list.arrive();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
   await page.unroute(sending);
@@ -302,6 +302,7 @@ async function collect() {
   await rows.nth(4).getByRole("button", { name: "Try again" }).click();
   list = await listLate();
   await signIn();
+  await list.asked;
   await menu(1).click();
   await rows.first().getByRole("button", { name: "Remove" }).click();
   await ask.getByRole("button", { name: "Remove receipt" }).click();
