@@ -7,6 +7,37 @@ import { esc, foldable, icon } from "./workplace.js";
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 5,
+    title: "Photograph receipts now, book them later",
+    text: "On the phone, take one photo after the other: each is saved at once. “Book receipts” shows them later beside the form of their booking, on the computer too. The overview says how many are waiting.",
+    place: { act: "collectReceipts", label: "Add receipts" },
+  },
+  {
+    edition: 5,
+    title: "The cashbook starts with its bookings",
+    text: "The balance stands beside the title, and the search finds while you type. The filters unfold below their button, and what is needed less often is in the menu “More”. On the phone, a tap anywhere on a booking opens it.",
+  },
+  {
+    edition: 5,
+    title: "The cash audit on record",
+    text: "On the page Closing, record who audited the cash and with what result. From then on, the page names every booking changed since, with the difference, by whom and when. The protocol to sign comes as a PDF.",
+  },
+  {
+    edition: 5,
+    title: "A receipt slip together with its receipt",
+    text: "“Print each receipt below its slip” puts both on one sheet. For a single booking the button is in its details.",
+  },
+  {
+    edition: 5,
+    title: "Everything about a contact on one page",
+    text: "The page Contacts shows what someone pledged, paid, donated or billed, from all years and events, and what is still open. The next invoice and a thank-you letter are one click away.",
+  },
+  {
+    edition: 5,
+    title: "The invoices of several sponsors at once",
+    text: "On the page Documents, tick the sponsors and answer one question. BONFIRE checks them all first, then issues one original after the other and saves one PDF to print.",
+  },
+  {
     edition: 4,
     title: "Check bookings beside their receipts",
     text: "“Check receipts” above the list of bookings shows each one beside its receipt. One key marks it as checked and shows the next. What is unclear goes on a list to copy. An account that may only read can do this too.",

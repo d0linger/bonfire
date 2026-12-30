@@ -3705,5 +3705,18 @@
   "{} of {} sponsor": "{} von {} Sponsor",
   "{} of {} invoice": "{} von {} Rechnung",
   "{} of {} payment": "{} von {} Zahlung",
-  "Checking…": "Wird geprüft …"
+  "Checking…": "Wird geprüft …",
+  "Photograph receipts now, book them later": "Belege jetzt fotografieren, später verbuchen",
+  "On the phone, take one photo after the other: each is saved at once. “Book receipts” shows them later beside the form of their booking, on the computer too. The overview says how many are waiting.": "Am Handy machen Sie ein Foto nach dem anderen, jedes wird sofort gespeichert. „Belege verbuchen“ zeigt sie später neben dem Formular der Buchung, auch am Computer. Die Übersicht nennt, wie viele warten.",
+  "Add receipts": "Belege ablegen",
+  "The cashbook starts with its bookings": "Das Kassenbuch beginnt mit den Buchungen",
+  "The balance stands beside the title, and the search finds while you type. The filters unfold below their button, and what is needed less often is in the menu “More”. On the phone, a tap anywhere on a booking opens it.": "Der Buchbestand steht neben dem Titel, und die Suche findet schon beim Tippen. Die Filter öffnen sich unter ihrer Schaltfläche, seltener Gebrauchtes steht unter „Mehr“. Am Handy öffnet ein Tippen irgendwo auf eine Buchung ihre Details.",
+  "The cash audit on record": "Kassenprüfung festhalten",
+  "On the page Closing, record who audited the cash and with what result. From then on, the page names every booking changed since, with the difference, by whom and when. The protocol to sign comes as a PDF.": "Auf der Seite „Abschluss“ tragen Sie ein, wer geprüft hat und mit welchem Ergebnis. Ab dann nennt die Seite jede Buchung, die seither geändert wurde: was anders ist, durch wen und wann. Das Protokoll zum Unterschreiben gibt es als PDF.",
+  "A receipt slip together with its receipt": "Kassabeleg und Beleg auf einem Blatt",
+  "“Print each receipt below its slip” puts both on one sheet. For a single booking the button is in its details.": "„Jeden Beleg unter seinen Kassabeleg drucken“ bringt beide auf ein Blatt. Für eine einzelne Buchung steht die Schaltfläche in ihren Details.",
+  "Everything about a contact on one page": "Alles zu einem Kontakt auf einer Seite",
+  "The page Contacts shows what someone pledged, paid, donated or billed, from all years and events, and what is still open. The next invoice and a thank-you letter are one click away.": "Die Seite „Kontakte“ zeigt, was jemand zugesagt, bezahlt, gespendet oder in Rechnung gestellt hat, aus allen Jahren und Veranstaltungen, und was noch offen ist. Die nächste Rechnung und ein Dankschreiben sind einen Klick entfernt.",
+  "The invoices of several sponsors at once": "Rechnungen für mehrere Sponsoren auf einmal",
+  "On the page Documents, tick the sponsors and answer one question. BONFIRE checks them all first, then issues one original after the other and saves one PDF to print.": "Auf der Seite „Dokumente“ haken Sie die Sponsoren an und beantworten eine Rückfrage. BONFIRE prüft zuerst alle, stellt dann ein Original nach dem anderen aus und speichert ein PDF zum Drucken."
 }
