@@ -28,6 +28,10 @@ type waitingReceipt struct {
 	At time.Time
 	// A small picture of a photo; none for a PDF.
 	Preview []byte
+	// What its square code says: the moment a till printed it, as "2026-12-29T17:42",
+	// and the amount in cents. Empty and 0 without one.
+	Printed string
+	Amount  int64
 }
 
 // More than this is a pile nobody books; the page loads them all at once.
@@ -44,7 +48,8 @@ func (a *app) waitingReceipts(ctx context.Context, _ http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.taken_by=$1,coalesce(w.taken_at,w.created_at) AS taken,f.preview
+	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.taken_by=$1,coalesce(w.taken_at,w.created_at) AS taken,f.preview,
+			coalesce(to_char(w.printed_at,'YYYY-MM-DD"T"HH24:MI'),''),coalesce(w.amount,0)
 		FROM waiting_receipts w JOIN waiting_receipt_files f ON f.receipt=w.id JOIN users u ON u.name=w.taken_by
 		ORDER BY taken,w.id`, name)
 	if err != nil {
@@ -120,6 +125,17 @@ func takenAt(said *time.Time) *time.Time {
 	return said
 }
 
+// printedAt is when a till printed a receipt, as its code says it. What no till
+// can have printed by now is left out: nothing in a code is worth refusing the
+// receipt for.
+func printedAt(said string) *time.Time {
+	at, err := time.Parse("2006-01-02T15:04", said)
+	if err != nil || at.Year() < 2016 || at.After(time.Now().AddDate(0, 0, 1)) {
+		return nil
+	}
+	return &at
+}
+
 // addWaitingReceipt keeps a receipt, once however often it is sent: the page
 // names it by an ID of its own, which its supporting document keeps. One booked
 // or removed before it is sent again after a lost answer does not come back: the
@@ -130,6 +146,8 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 		ID, Name      string
 		File, Preview []byte
 		At            *time.Time
+		Printed       string
+		Amount        int64
 	}
 	if err := read(r, &in); err != nil {
 		return nil, err
@@ -171,9 +189,13 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 		return nil, problem{409, "Too many receipts are waiting. Book or remove some of them first."}
 	}
 	digest := sha256.Sum256(in.File)
+	if in.Amount < 0 || in.Amount > 999999999999 {
+		in.Amount = 0
+	}
 	// The clocks of the server and the database may differ by a moment.
-	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipts(id,name,size,digest,taken_by,taken_at) VALUES($1,$2,$3,$4,$5,least($6::timestamptz,now()))",
-		in.ID, in.Name, len(in.File), digest[:], user, takenAt(in.At)); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO waiting_receipts(id,name,size,digest,taken_by,taken_at,printed_at,amount)
+		VALUES($1,$2,$3,$4,$5,least($6::timestamptz,now()),$7,nullif($8::bigint,0))`,
+		in.ID, in.Name, len(in.File), digest[:], user, takenAt(in.At), printedAt(in.Printed), in.Amount); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipt_files(receipt,file,preview) VALUES($1,$2,$3)", in.ID, in.File, in.Preview); err != nil {

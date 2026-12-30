@@ -102,6 +102,7 @@ import { askActions, askCount, askFields } from "./sponsor-letters.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { receiptOutbox } from "./receipt-outbox.js";
+import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutQuestion, stuckText, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
@@ -619,6 +620,7 @@ entryDialog.addEventListener("input", (e) => {
   if (form?.id !== "record" || name === "field_bill") return;
   if (name === "Method") form.dataset.methodChosen = "true";
   if (name === "field_iban") form.dataset.ibanTyped = "true";
+  if (name === "Date") form.dataset.dayTyped = "true";
   if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
   const box = form.querySelector(".pay-code[hidden]");
   showTransfer(form);
@@ -626,6 +628,12 @@ entryDialog.addEventListener("input", (e) => {
   if (box && !box.hidden) box.scrollIntoView({ block: "nearest" });
 });
 entryDialog.addEventListener("input", keepDraft);
+// Changed by hand or by another field, a day or an amount no longer comes from
+// the receipt's code. Looked at after every listener.
+for (const type of ["input", "change"])
+  entryDialog.addEventListener(type, ({ target: { form } }) => {
+    if (form?.fromCode) setTimeout(() => form.isConnected && showFromCode(form));
+  });
 // A shared receipt leaves the device once its document is saved or discarded;
 // until then a reload brings it back. Done as the entry closes: the dialog says
 // so only with the next frame, when the entry resumed in it may hold the receipt.
@@ -3646,7 +3654,10 @@ async function showPhotoSize(form) {
 document.addEventListener("change", (e) => {
   const form = e.target.form;
   if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) {
-    if (e.target.name === "file") showPages(form);
+    if (e.target.name === "file") {
+      showPages(form);
+      void fillFromPhotos(form);
+    }
     showPhotoSize(form);
   }
 });
@@ -5932,7 +5943,7 @@ async function bookReceipts(trigger, id = "") {
   if (!run) return void (notice.textContent = id ? "This receipt is no longer waiting: someone booked or removed it." : "No receipt is waiting for its booking.");
   bookReceipt(trigger, run);
 }
-// One of them, beside a new booking that starts from its note and the day it was taken.
+// One of them, beside a new booking that starts from its note, and from the day and the amount in its code or the day it was taken.
 function bookReceipt(trigger, run) {
   const receipt = receiptInHand(run), taken = today(new Date(receipt.At));
   kind = "expense";
@@ -5940,7 +5951,8 @@ function bookReceipt(trigger, run) {
   const form = entryDialog.querySelector("#record");
   if (!form) return;
   const { Label, Date: day } = form.elements;
-  if ((!day.min || taken >= day.min) && (!day.max || taken <= day.max)) day.value = taken;
+  if (takesDay(day, taken)) day.value = taken;
+  fillFromCode(form, receipt);
   if (receipt.Note) Label.value = receipt.Note;
   recordBaseline = recordValues(form);
   // On a phone the receipt is what to look at first, without the keyboard over it.
@@ -6296,6 +6308,7 @@ async function resumeRecord(files = []) {
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);
+  if (run) knowCode(form, receiptInHand(run));
   // What was held goes by itself: a receipt number typed before and the booking chosen since are both a Reference.
   if (!compare && draft.held) form.heldValues = draft.held;
   // A copied booking's contact went along unseen, and goes along again.
@@ -6330,7 +6343,7 @@ async function resumeRecord(files = []) {
   bindLineEditor(form);
   showPicked(form);
   // The method and the account are the ones the entry was left with.
-  form.dataset.methodChosen = form.dataset.ibanTyped = "true";
+  form.dataset.methodChosen = form.dataset.ibanTyped = form.dataset.dayTyped = "true";
   showTransfer(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) showPieces(form);
@@ -13177,7 +13190,7 @@ document.addEventListener("change", (e) => {
         continue;
       }
       const value = values.get(input.name);
-      if (input.name === "Date" && previous.elements.Date && previous.elements.Date.value === previous.elements.Date.defaultValue) continue;
+      if (input.name === "Date" && value === previous.elements.Date?.defaultValue && !previous.dataset.dayTyped && value !== previous.fromCode?.day) continue;
       // A wording the previous type filled in itself, such as an opening
       // balance's description, belongs to that type and stays behind. The
       // button of a booking to choose, where there is only one, is none.
@@ -13192,6 +13205,8 @@ document.addEventListener("change", (e) => {
     if (chosen.length && current.elements.file) putFiles(current.elements.file, chosen);
     // A type without a file field holds the files for the next that has one.
     else current.heldFiles = chosen;
+    current.fromCode = previous.fromCode;
+    showFromCode(current);
     // A receipt still missing is asked for in the new type too.
     if (previous.dataset.filesGone) current.dataset.filesGone = previous.dataset.filesGone;
     updateNewContact(current);
@@ -13216,7 +13231,7 @@ document.addEventListener("change", (e) => {
         const field = current.elements.namedItem(name);
         return [name, value !== null && (!field || field.value === value) ? value : null];
       })));
-    if (previous.dataset.methodChosen) current.dataset.methodChosen = "true";
+    for (const mark of ["methodChosen", "dayTyped"]) if (previous.dataset[mark]) current.dataset[mark] = "true";
     bindLineEditor(current);
     showPicked(current);
     showTransfer(current);

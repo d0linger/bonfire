@@ -1,0 +1,65 @@
+// The square code of a till receipt: what is taken from it, what is not, and
+// that it is found on a photo beside other codes. Every value is invented.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { tillCode, tillCodeIn } from "../web/receipt-code.js";
+import { squares, tillText as code } from "./till-receipt.mjs";
+
+const now = "2026-12-30";
+
+test("the day, the time and the sum of the five amounts are taken from the code", () => {
+  assert.deepEqual(tillCode(code(), now), { Printed: "2026-12-29T17:42", Amount: 6930 });
+  // Each of the five counts, whole cents all along.
+  assert.equal(tillCode(code({ sums: ["0,10", "0,20", "1000,00", "20,07", "3,00"] }), now).Amount, 102337);
+  // Goods brought back are taken off.
+  assert.equal(tillCode(code({ sums: ["20,00", "-4,50", "0,00", "0,00", "0,00"] }), now).Amount, 1550);
+  // Another provider's certificate, a till without one, and an underscore in the till's name.
+  for (const other of [{ begins: "R1-AT0" }, { begins: "R1-AT3", till: "74/04", number: "TN56" }, { till: "BAR_2" }, { rest: ["VFJB", "20f2ed", "Zz==", "U2ljaGVyaGVpdHNlaW5yaWNodHVuZyBhdXNnZWZhbGxlbg=="] }])
+    assert.equal(tillCode(code(other), now).Amount, 6930);
+});
+
+test("what the code cannot say for sure is left out", () => {
+  // A refund and a receipt without a sum are no amount to book.
+  for (const sums of [["-51,40", "0,00", "0,00", "0,00", "0,00"], ["0,00", "0,00", "0,00", "0,00", "0,00"]])
+    assert.deepEqual(tillCode(code({ sums }), now), { Printed: "2026-12-29T17:42", Amount: 0 });
+  // A till whose clock is ahead, far behind or not set, or shows a day or a time there is none of.
+  for (const at of ["2026-12-31T08:00:00", "2001-01-01T00:00:00", "2026-02-30T10:00:00", "2026-12-29T25:10:00", "2026-00-10T10:00:00"])
+    assert.deepEqual(tillCode(code({ at }), now), { Printed: "", Amount: 6930 }, at);
+  assert.equal(tillCode(code({ at: "2001-01-01T00:00:00", sums: Array(5).fill("0,00") }), now), null);
+  assert.deepEqual(tillCode(code({ at: "2026-12-30T23:59:59" }), now).Printed, "2026-12-30T23:59");
+});
+
+test("any other code is none of a till", () => {
+  for (const text of ["", "https://example.org/survey?r=1", "BCD\n002\n1\nSCT\n\nMuster\nAT611904300234573201\nEUR69.30", code().slice(1), code() + "_x", " " + code(),
+    code({ sums: ["51,40", "17,90", "0,00", "0,00"] }), code({ sums: ["51.40", "17.90", "0.00", "0.00", "0.00"] }), code({ sums: ["1.051,40", "0,00", "0,00", "0,00", "0,00"] }),
+    code({ sums: ["51,4", "17,90", "0,00", "0,00", "0,00"] }), code({ at: "29.12.2026 17:42" }), code({ rest: ["a", "b", "c"] })])
+    assert.equal(tillCode(text, now), null, text);
+});
+
+// Codes as a camera sees them: on grey paper, turned, with some noise.
+function picture(codes, { module = 4, turn = 0.2, width = 1100, height = 700 } = {}) {
+  const data = new Uint8ClampedArray(width * height * 4), dark = [];
+  for (const [i, text] of codes.entries()) {
+    const qr = squares(text), n = qr.getModuleCount(), cx = ((i + 0.5) * width) / codes.length, cy = height / 2;
+    dark.push((x, y) => {
+      const dx = x - cx, dy = y - cy, row = Math.floor((dy * Math.cos(turn) - dx * Math.sin(turn)) / module + n / 2), column = Math.floor((dx * Math.cos(turn) + dy * Math.sin(turn)) / module + n / 2);
+      return row >= 0 && row < n && column >= 0 && column < n && qr.isDark(row, column);
+    });
+  }
+  for (let y = 0, at = 0; y < height; y++)
+    for (let x = 0; x < width; x++, at += 4) {
+      data[at] = data[at + 1] = data[at + 2] = (dark.some((is) => is(x, y)) ? 60 : 205) + ((x * 7 + y * 13) % 11);
+      data[at + 3] = 255;
+    }
+  return { width, height, data };
+}
+
+test("the till's code is found on a photo, turned and beside a code of the shop", async () => {
+  assert.deepEqual(await tillCodeIn(picture([code()]), now), { Printed: "2026-12-29T17:42", Amount: 6930 });
+  for (const codes of [["https://example.org/survey?receipt=48213", code()], [code(), "https://example.org/survey?receipt=48213"]])
+    assert.equal((await tillCodeIn(picture(codes, { turn: -0.3 }), now))?.Amount, 6930);
+  assert.equal(await tillCodeIn(picture(["https://example.org/survey?receipt=48213"]), now), null);
+  // Two receipts on one photo: neither.
+  assert.equal(await tillCodeIn(picture([code(), code({ number: "48214", sums: ["9,00", "0,00", "0,00", "0,00", "0,00"] })]), now), null);
+  assert.equal(await tillCodeIn(picture([]), now), null);
+});

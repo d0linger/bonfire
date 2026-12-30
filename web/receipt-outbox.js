@@ -6,17 +6,20 @@
 // the sending goes on just the same.
 import { heldFile, heldReceipts, holdReceipt, isHeld, letReceiptGo } from "./device-receipts.js";
 import { attachmentNameFits } from "./evidence.js";
-import { b64 } from "./files.js";
+import { b64, from64 } from "./files.js";
 import { attachmentLimit, fitPhoto, isReceiptFile } from "./photo.js";
 import { noAnswer, unreachable } from "./reach.js";
+import { readCode } from "./receipt-photo.js";
 
 /**
  * A receipt in the sheet, or on its way to the server.
  * Note: as typed, noted: as the server has it, notedAt: since when it is known there. kept: the server has the receipt.
  * file: as chosen, until it is prepared. File: prepared, in base64, until the device or the server has it. held: it is on the device.
+ * Printed, Amount: day, time and cents from its code (receipt-code.js), looked: whether anybody has looked for one.
  * tried: a try got no answer. late: it could not be sent at first. why: what refused it. final: no further try changes that.
  * gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more. removed: gone here, and the server is still to be told.
  * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
+ *   Printed?: string, Amount?: number, looked?: boolean,
  *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
  *   gone?: boolean, removing?: boolean, removed?: boolean, row?: HTMLElement }} Collected
  */
@@ -107,8 +110,8 @@ class Outbox {
 
   // On the device, and off it again. Where it keeps nothing, a receipt stays on this page only.
   async #hold(x) {
-    const { ID, At, Note, noted, kept, Name, Preview, removed } = x;
-    const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview }, x.File || undefined).then(() => true, () => false);
+    const { ID, At, Note, noted, kept, Name, Preview, Printed, Amount, looked, removed } = x;
+    const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview, Printed, Amount, looked }, x.File || undefined).then(() => true, () => false);
     x.held ||= held;
     if (held) x.File = null;
     // Sent, or given up, while it was being written.
@@ -133,9 +136,12 @@ class Outbox {
   #make(x) {
     x.making = this.#making = this.#making.then(async () => {
       if (x.removing) return;
+      const { file } = x;
       try {
-        Object.assign(x, await prepared(x.file), { file: null });
+        Object.assign(x, await prepared(file), { file: null });
+        // Safe on the device first; then its code is looked for, where the photo still has every detail.
         if (this.list.includes(x)) await this.#hold(x);
+        if (x.Preview && (await this.#look(x, file)) && this.list.includes(x)) await this.#hold(x);
       } catch (e) {
         Object.assign(x, { why: e.message, final: !!e.final });
         if (x.final) x.file = null;
@@ -143,6 +149,12 @@ class Outbox {
       this.#goOn();
       void this.work();
     });
+  }
+  // Whether its code says anything. Without a network the first time, it is looked for once more before it is sent.
+  async #look(x, photo) {
+    const code = await readCode(photo);
+    if (code !== undefined) x.looked = true;
+    return !!code && !!Object.assign(x, code);
   }
   // What an earlier visit has left on the device joins what this page has, and is sent.
   async start() {
@@ -164,10 +176,14 @@ class Outbox {
       await this.api("waiting-receipts/change", { ID, Note });
       Object.assign(x, { noted: Note, notedAt: performance.now() });
     } else {
+      // Its code may still be looked for.
+      await x.making;
       const File = x.File || (await heldFile(ID));
+      if (File && Preview && !x.looked) await this.#look(x, from64(File, "image/jpeg"));
       // Read from the device meanwhile: another account may be here by now.
       if (!this.mine()) return;
-      const { waiting } = await this.api("waiting-receipts", { ID, Name, File, Preview, At });
+      const { Printed, Amount } = x;
+      const { waiting } = await this.api("waiting-receipts", { ID, Name, File, Preview, At, ...(Printed && { Printed }), ...(Amount && { Amount }) });
       Object.assign(x, { kept: true, File: null });
       // The sheet counts its own.
       if (!this.shown) this.tell({ waiting });
@@ -179,7 +195,8 @@ class Outbox {
     const all = await this.api("waiting-receipts"), there = all.find((r) => r.ID === x.ID);
     if (!this.shown) this.tell({ waiting: all.length });
     if (!there) throw Object.assign(Error("This receipt is no longer waiting: someone booked or removed it."), { status: 410 });
-    Object.assign(x, { Note: there.Note, noted: there.Note, At: there.At, kept: true, held: false });
+    const { Note, At, Printed, Amount } = there;
+    Object.assign(x, { Note, noted: Note, At, Printed, Amount, kept: true, held: false });
   }
   // Says whether nobody answered: then the others need no try either.
   async #settle(x) {

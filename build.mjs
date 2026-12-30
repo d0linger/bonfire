@@ -237,6 +237,8 @@ await bundle({
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
 });
+// What reads the code of a till receipt loads once receipts are being photographed.
+await bundle({ entryPoints: ["web/receipt-code.js"], bundle: true, minify: true, format: "esm", target: "es2022", outfile: "dist/receipt-code.js" });
 // pdf.js, which draws the preview of a receipt on the LFK form and the PDF
 // receipts a phone opens, loads only then, with its parser as a worker.
 const pdfRoot = "node_modules/pdfjs-dist/";
@@ -304,13 +306,13 @@ if (![...notices.keys()].some((name) => name.startsWith("core-js@"))) throw Erro
 // Prebuilt packages such as docx also carry code of others with its own
 // notices. esbuild keeps those at the end of each script; they travel here too.
 const kept = [];
-for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
+for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", "dist/receipt-code.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
   const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }
 await writeFile("dist/third-party-notices.txt", [...notices.values(), ...kept].join("\n\n--------------------\n\n") + "\n");
 const files = [...staticFiles, ...[...iconSizes, "maskable-512"].map((n) => "icon-" + n + ".png"),
-  "app.css", "app.js", "export.js", "pdf-preview.js", "pdf-worker.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
+  "app.css", "app.js", "export.js", "pdf-preview.js", "pdf-worker.js", "receipt-code.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
   "ibm-plex-sans-license.txt", "third-party-notices.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(await readFile("dist/" + f));

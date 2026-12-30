@@ -3,9 +3,10 @@
 // someone books it, on this device or another. Without a network it stays on
 // the device until it can go. They are booked in the usual form, which the
 // page opens beside each of them (bookReceipt in app.js).
-import { clockTime } from "./domain.js";
+import { clockTime, eur } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { unreachable } from "./reach.js";
+import { getReady } from "./receipt-photo.js";
 import { esc, icon, own } from "./workplace.js";
 
 /** @typedef {import("./receipt-outbox.js").Collected} Collected */
@@ -33,6 +34,11 @@ function takenAt(moment) {
   const said = clockTime(moment), day = said.slice(0, 10);
   return day === clockTime(new Date()).slice(0, 10) ? "today" + said.slice(10) : said;
 }
+// What a receipt's code says, above its note: the amount, and when the till printed it, on that till's clock.
+function fromCode({ Printed, Amount }) {
+  const [day, time] = (Printed || "").split("T");
+  return [Amount && "<strong>" + eur(Amount) + "</strong>", time && "<span>" + day.split("-").reverse().join("/") + ", " + time + "</span>"].filter(Boolean).join(" · ");
+}
 // Who took the receipt and when, below its booking's form.
 export const takenLine = ({ By, At, Preview, Note }) =>
   '<p class="hint muted taken-line">' + esc((Preview ? "Photographed by " : "Added by ") + verbatim(By) + " on " + clockTime(At)) +
@@ -57,7 +63,7 @@ function takeOver(x, r, asked) {
 function newRow(x) {
   const row = document.createElement("li");
   row.dataset.collected = x.ID;
-  row.innerHTML = '<span class="collected-picture">' + icon("FileText") + '</span><div class="collected-text"><p><strong></strong> <small></small></p>' +
+  row.innerHTML = '<span class="collected-picture">' + icon("FileText") + '</span><div class="collected-text"><p><strong></strong> <small></small></p><p class="collected-code" hidden></p>' +
     '<input class="collected-note" maxlength="200" autocomplete="off" placeholder="Add a note"><p class="collected-why" role="alert"></p></div>' +
     '<details class="menu row-menu"><summary class="secondary">' + icon("Ellipsis") + '</summary><div class="menu-items">' +
     '<button type="button" class="secondary" data-collect="one">Book now</button><button type="button" class="secondary" data-collect="remove">Remove</button></div></details>';
@@ -89,18 +95,26 @@ function paintRow(x, i, below) {
   part("small").innerHTML = x.kept ? esc(takenAt(x.At)) + (x.Own ? "" : " · " + own(x.By))
     : !x.late && !x.tried && !x.why ? "is being saved…"
     : x.held ? icon("Smartphone") + "<span>on this " + device() + "</span>" : "not saved yet";
+  const code = part(".collected-code"), printed = fromCode(x);
+  if (code.dataset.said !== printed) code.innerHTML = code.dataset.said = printed;
+  code.hidden = !printed;
   part('[data-collect="one"]').hidden = !x.kept || !!x.gone;
   // Read out only when it says something else.
   if (why.dataset.said !== says) why.innerHTML = why.dataset.said = says;
   why.dataset.kind = kind;
 }
+// What is still to come once a receipt is saved, by what the codes say. coded: how many have day and amount from theirs.
+const toCome = (kept, coded) =>
+  !coded ? "Already saved. Text and amount follow later, on the computer too."
+  : coded < kept ? "Already saved. What is still missing follows later, on the computer too."
+  : "Already saved. Day and amount are from the code on the receipt, the text follows later, on the computer too.";
 // What the sheet says about all of them. stuck: those only this device has.
-function summary({ loading, failed, kept, stuck }) {
+function summary({ loading, failed, kept, coded, stuck }) {
   if (loading) return "<strong>Loading…</strong>";
   const [title, more] = failed ? ["The receipts saved so far cannot be shown.", failed]
     : stuck ? [waitingText(kept + stuck), ""]
-    : kept ? [waitingText(kept), "Already saved. Text and amount follow later, on the computer too."]
-    : ["No receipt is waiting", "Each photo is saved at once. Text and amount follow later, on the computer too."];
+    : kept ? [waitingText(kept), toCome(kept, coded)]
+    : ["No receipt is waiting", "Each photo is saved at once. With the square code of a till receipt in the photo, day and amount are filled in by themselves. The text follows later, on the computer too."];
   return "<strong>" + esc(title) + "</strong><br>" + (more ? "<span>" + esc(more) + "</span>" : "") +
     (stuck ? (kept ? "<span>" + (kept === 1 ? "1 is saved," : kept + " are saved,") + "</span> " : more && " ") + "<span>" + stuckText(stuck) + "</span>." : "");
 }
@@ -128,7 +142,8 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }
     if (!part(".collected-list")) return;
     const shown = list.filter((x) => !x.removed), here = shown.filter((x) => !x.kept && x.held && (x.tried || x.why)), silent = here.filter((x) => !x.why);
     shown.forEach((x, i) => paintRow(x, i, x === silent.at(-1) ? staying(silent.length) : ""));
-    const rows = part(".collected-list"), says = part(".collected p"), kept = shown.filter((x) => x.kept && !x.gone).length, said = summary({ loading, failed, kept, stuck: here.length });
+    const saved = shown.filter((x) => x.kept && !x.gone), kept = saved.length, coded = saved.filter((x) => x.Printed && x.Amount).length;
+    const rows = part(".collected-list"), says = part(".collected p"), said = summary({ loading, failed, kept, coded, stuck: here.length });
     if (rows.children.length !== shown.length || shown.some((x, i) => rows.children[i] !== x.row)) rows.replaceChildren(...shown.map((x) => x.row));
     if (says.dataset.said !== said) says.innerHTML = says.dataset.said = said;
     part('[data-collect="reload"]').hidden = !failed;
@@ -138,6 +153,7 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }
     if (!loading && !failed) box.tell({ waiting: kept });
   };
   Object.assign(box, { paint, shown: true });
+  getReady();
   over.signal.addEventListener("abort", () => {
     if (!signedIn()) interrupted = box.user;
     // Another sheet may be open by now.

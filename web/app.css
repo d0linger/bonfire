@@ -380,6 +380,23 @@ label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):firs
 .amount-note.wrong {
   color: var(--red);
 }
+/* Where day and amount come from, once they were read from a receipt's code. */
+:is(label, .form) .from-code {
+  display: block;
+  color: var(--ok);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.from-code svg {
+  width: 1.2em;
+  height: 1.2em;
+  margin-right: 0.35em;
+  vertical-align: -0.25em;
+}
+.from-code .outside {
+  display: block;
+  color: var(--warn);
+}
 @media (pointer: coarse) {
   .amount-box input {
     padding-right: 52px;
@@ -3775,7 +3792,7 @@ dialog.entry-modal.receipt-check[open] {
 .collected-text p {
   margin: 0;
 }
-.collected-text small {
+.collected-text :is(small, .collected-code span) {
   color: var(--muted);
 }
 /* Reads as a line of text until it is typed into. */

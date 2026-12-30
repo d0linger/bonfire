@@ -3511,7 +3511,6 @@
   "The receipts saved so far cannot be shown.": "Die bisher gespeicherten Belege lassen sich nicht anzeigen.",
   "Already saved. Text and amount follow later, on the computer too.": "Schon gespeichert. Text und Betrag kommen später dazu, auch am Computer.",
   "No receipt is waiting": "Kein Beleg wartet",
-  "Each photo is saved at once. Text and amount follow later, on the computer too.": "Jedes Foto wird sofort gespeichert. Text und Betrag kommen später dazu, auch am Computer.",
   "Leave without saving 1 receipt?": "Schließen, ohne 1 Beleg zu speichern?",
   "Leave without saving {} receipts?": "Schließen, ohne {} Belege zu speichern?",
   "What the server has not confirmed yet is only on this page and is lost then.": "Was noch nicht gespeichert ist, gibt es nur auf dieser Seite. Es geht dabei verloren.",
@@ -3769,5 +3768,12 @@
   "Signatures, separated by commas (empty: Kommandant, Kassier)": "Unterschriften, durch Beistriche getrennt (leer: Kommandant, Kassier)",
   "Choose at least one sponsor.": "Wählen Sie mindestens einen Sponsor.",
   "Ask by letter": "Mit Brief anfragen",
-  "The day to reply by is in the past.": "Der Tag für die Antwort liegt in der Vergangenheit."
+  "The day to reply by is in the past.": "Der Tag für die Antwort liegt in der Vergangenheit.",
+  "Day and amount from the code on the receipt": "Tag und Betrag aus dem Code am Beleg",
+  "Amount from the code on the receipt": "Betrag aus dem Code am Beleg",
+  "Day from the code on the receipt": "Tag aus dem Code am Beleg",
+  "The receipt is from {}, outside this fiscal year.": "Der Beleg ist vom {}, also nicht aus diesem Geschäftsjahr.",
+  "Already saved. What is still missing follows later, on the computer too.": "Schon gespeichert. Was noch fehlt, kommt später dazu, auch am Computer.",
+  "Already saved. Day and amount are from the code on the receipt, the text follows later, on the computer too.": "Schon gespeichert. Tag und Betrag stehen im Code am Beleg, der Text kommt später dazu, auch am Computer.",
+  "Each photo is saved at once. With the square code of a till receipt in the photo, day and amount are filled in by themselves. The text follows later, on the computer too.": "Jedes Foto ist sofort gespeichert. Ist der quadratische Code eines Kassenbons mit auf dem Foto, werden Tag und Betrag von selbst eingetragen. Der Text kommt später dazu, auch am Computer."
 }

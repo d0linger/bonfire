@@ -7,8 +7,10 @@
 /**
  * What is kept of one beside its file. noted: the note as the server has it.
  * kept: the server has the receipt already, and only its note is still to go.
+ * Printed, Amount: what its code says, looked: whether anybody has looked for one.
  * removed: nothing is left of it here but its name, for the server may have it.
- * @typedef {{ ID: string, User: string, At: string, Note?: string, noted?: string, kept?: boolean, Name?: string, Preview?: string, removed?: boolean }} DeviceReceipt
+ * @typedef {{ ID: string, User: string, At: string, Note?: string, noted?: string, kept?: boolean, Name?: string, Preview?: string,
+ *   Printed?: string, Amount?: number, looked?: boolean, removed?: boolean }} DeviceReceipt
  */
 
 /** @type {Promise<IDBDatabase> | undefined} */
