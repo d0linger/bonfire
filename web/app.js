@@ -81,9 +81,7 @@ import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from ".
 import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
 import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
-import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
-import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
 import { bookingSearch, searchExample } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
@@ -6994,14 +6992,14 @@ async function taxOfficeAction(form) {
   if (donorReview?.device !== s.device || !s.donorAccess) throw Error("Reload review status.");
   const { period, preview } = donorReview, values = Object.fromEntries(new FormData(form));
   if (form.id === "registerLookup") {
-    const file = registerLookup(preview.daten.Spenden, { ...values, period });
+    const { registerLookup } = await import("./tax-office.js"), file = registerLookup(preview.daten.Spenden, { ...values, period });
     download(new Blob([file.text], { type: "text/csv;charset=utf-8" }), file.name);
     confirmDone("Register lookup file for " + file.count + " donors downloaded. Upload it to the register's batch service.");
     return;
   }
   if (form.id === "registerResult") {
     checkSize(values.file, 16);
-    const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
+    const { readRegisterResult } = await import("./tax-office.js"), keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
     let stored = 0, changed = 0, failed = true, stale = false, error = null;
     try {
@@ -7056,6 +7054,7 @@ async function taxOfficeAction(form) {
     const saved = JSON.parse(file.datei);
     // An export approved before donors were named by contact cannot be totalled per donor.
     if (saved.Format !== "BONFIRE-Spendenpruefung/2") throw Error("This export was approved before the files for the tax office existed. Approve a new review run.");
+    const { federationSheet } = await import("./tax-office.js");
     download(new Blob([federationSheet(saved.Spenden)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
       "Spenden-" + period + ".xlsx");
     return;
@@ -12293,7 +12292,7 @@ async function submit(f) {
   if (id === "preview" && vals.sourceRole !== "Bank") {
     const result = vals.sourceRole === "Journal"
       ? await preview(vals.file, rows())
-      : await historyPreview(vals.file, vals.sourceRole, vals.year);
+      : await (await import("./historical.js")).historyPreview(vals.file, vals.sourceRole, vals.year);
     imported = result;
     importFile = vals.file;
     importRole = vals.sourceRole;

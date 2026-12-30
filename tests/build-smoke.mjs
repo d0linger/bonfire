@@ -30,8 +30,10 @@ for (const script of scripts) {
 }
 
 const appBundle = await readFile(new URL("app.js", dist), "utf8");
-assert.match(appBundle, /import\("\.\/export\.js"\)/, "Export tools must load on demand");
-assert.ok(files.includes("export.js"), "Missing on-demand export tools");
+// What is needed now and then loads with it, and has to be there then.
+const onDemand = new Set([...appBundle.matchAll(/import\("\.\/([\w-]+\.js)"\)/g)].map(([, name]) => name));
+for (const name of ["export.js", "historical.js", "pdf-preview.js", "tax-office.js"]) assert.ok(onDemand.has(name), `${name} must load on demand`);
+for (const name of [...onDemand, "receipt-code.js"]) assert.ok(files.includes(name), `Missing on-demand script ${name}`);
 assert.ok(Buffer.byteLength(appBundle) < 1024 * 1024, "Sign-in bundle exceeds its 1 MiB budget");
 
 const handlers = new Map();

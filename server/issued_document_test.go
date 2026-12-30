@@ -110,7 +110,7 @@ func TestIssuedDocumentsOnTheirOwn(t *testing.T) {
 		"a script":            read(f.cookie, nil, request{})["original:bill"],
 		"the evidence export": read(f.cookie, light, request{EvidenceSnapshot: true})["original:bill"],
 	} {
-		if v.PDF == "" || v.DOCX == "" || v.FileAvailable {
+		if v.PDF != base64.StdEncoding.EncodeToString([]byte("%PDF-the bill")) || v.DOCX != base64.StdEncoding.EncodeToString([]byte("PK-the bill")) || v.FileAvailable {
 			t.Errorf("%s misses a document's files", name)
 		}
 	}
@@ -166,8 +166,8 @@ func TestIssuedDocumentsOnTheirOwn(t *testing.T) {
 		t.Fatalf("the compressed answer holds %d bytes, the plain one %d: %v", len(text), plain.Body.Len(), err)
 	}
 	long := strings.Repeat("no ", 1000)
-	if told := send(f.cookie, "POST", "/", nil, light, packed(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, long, 409) })); !strings.HasPrefix(told.Body.String(), long) {
-		t.Fatalf("a long refusal: %v", told.Header())
+	if told := send(f.cookie, "POST", "/", nil, light, packed(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, long, 409) })); told.Code != 409 || told.Body.String() != long+"\n" {
+		t.Fatalf("a long refusal: %d %v", told.Code, told.Header())
 	}
 	refusal := send(f.cookie, "POST", "/api/online?event="+uuid(), request{}, light, online)
 	if refusal.Code != 403 || refusal.Header().Get("Content-Encoding") != "" || !strings.Contains(refusal.Body.String(), "You have no access to this workspace.") {
