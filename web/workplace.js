@@ -176,6 +176,8 @@ export const described = (row) => {
   if (!found) return own(row.Data.Label);
   return found[2] === undefined ? esc(found[0]) : esc(found[1]) + own(found[2]);
 };
+// The paperclip of a booking with a receipt or an issued document.
+export const documentMark = ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>';
 // The application names the general cashbook; every other workspace is named by its users.
 export const appNamed = (workspace) =>
   Boolean(workspace.General) && workspace.Name === "General cashbook";

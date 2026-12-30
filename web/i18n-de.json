@@ -3623,5 +3623,16 @@
   "Independent review: not recorded": "Unabhängige Prüfung: nicht erfasst",
   "Cash audit: not recorded": "Kassenprüfung: nicht erfasst",
   "added since": "seither dazugekommen",
-  "The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign; what they found is recorded further up on this page, under Cash audit.": "Das Kassenbuch auf Papier, wie im Jahresbericht: Anfangsbestand je Konto, die Buchungen bis zu einem Tag, Summen und der Stand an diesem Tag. Für die Kassenprüfung mit Zeilen zum Unterschreiben; das Ergebnis der Prüfung tragen Sie weiter oben auf dieser Seite unter „Kassenprüfung“ ein."
+  "The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign; what they found is recorded further up on this page, under Cash audit.": "Das Kassenbuch auf Papier, wie im Jahresbericht: Anfangsbestand je Konto, die Buchungen bis zu einem Tag, Summen und der Stand an diesem Tag. Für die Kassenprüfung mit Zeilen zum Unterschreiben; das Ergebnis der Prüfung tragen Sie weiter oben auf dieser Seite unter „Kassenprüfung“ ein.",
+  "Print each receipt below its slip": "Jeden Beleg unter seinen Kassabeleg drucken",
+  "Such a slip has a sheet of its own; further pages follow on the next one.": "Ein solcher Kassabeleg hat ein eigenes Blatt; weitere Seiten folgen auf dem nächsten.",
+  "1 receipt slip with its receipt": "1 Kassabeleg mit seinem Beleg",
+  "{} receipt slips, each with its receipt": "{} Kassabelege, jeder mit seinem Beleg",
+  "{} receipt slips, {} of them with a receipt": "{} Kassabelege, {} davon mit Beleg",
+  "Print slip with receipt": "Kassabeleg mit Beleg drucken",
+  "Print at most 200 receipt slips with their receipts at a time. Narrow the cashbook with a filter.": "Höchstens 200 Kassabelege mit ihren Belegen auf einmal drucken. Das Kassenbuch mit einem Filter eingrenzen.",
+  "The tab of the PDF was closed. No receipt slip was printed.": "Der Tab des PDFs wurde geschlossen. Es wurde kein Kassabeleg gedruckt.",
+  "This receipt cannot be shown here. Open it in its booking.": "Dieser Beleg lässt sich hier nicht darstellen. Bitte in seiner Buchung öffnen.",
+  "1 receipt could not be printed. Its sheet has a note instead.": "1 Beleg konnte nicht gedruckt werden. Auf seinem Blatt steht stattdessen ein Hinweis.",
+  "{} receipts could not be printed. Their sheets have a note instead.": "{} Belege konnten nicht gedruckt werden. Auf ihren Blättern steht stattdessen ein Hinweis."
 }

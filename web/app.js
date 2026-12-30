@@ -56,6 +56,7 @@ import {
   described,
   named,
   describedText,
+  documentMark,
   namedText,
   appNamed,
   outgoing,
@@ -74,6 +75,7 @@ import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
 import { bindSlips, slipFields } from "./slip-choice.js";
+import { receiptPages } from "./slip-receipts.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
 import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
@@ -94,7 +96,7 @@ import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
-import { checkFrame, checkReceipts, keptMarks, lookedAt } from "./receipt-check.js";
+import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { collectFrame, collectReceipts, dropUnsentReceipts, receiptsUnsent, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
@@ -2062,6 +2064,12 @@ async function copyRows(lines) {
     throw Error("This browser did not let BONFIRE copy. Save the rows as Excel instead.");
   }
 }
+// The file of a receipt, or of a document BONFIRE issued, for a booking, and its name.
+async function evidenceFile({ file: r, booking }) {
+  if (r.Kind === "original") return { file: from64(r.Data.PDF, "application/pdf"), name: documentFile(r.Data.Label, "", r.Data.Date, r.Data.Number, "pdf") };
+  const file = await storedFile(receiptAddress(s.event, booking, r));
+  return { file, name: evidenceName(r.Data.Filename, file.type) };
+}
 // The bookings the list shows, in its order, each beside its receipts.
 function openReceiptCheck(trigger) {
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), partner = partnerNames(all);
@@ -2072,12 +2080,7 @@ function openReceiptCheck(trigger) {
   checkReceipts(entryDialog, {
     list, left: listed.length - list.length, entries: all, event: s.event, user: onlineUser.user, numberOf: journalNumberOf(all),
     facts: (row) => ({ assigned: assignmentOf(row), partner: { name: partner(row) } }),
-    async load({ file: r, booking }) {
-      if (r.Kind === "original") return { file: from64(r.Data.PDF, "application/pdf"), name: documentFile(r.Data.Label, "", r.Data.Date, r.Data.Number, "pdf") };
-      const file = await storedFile(receiptAddress(s.event, booking, r));
-      return { file, name: evidenceName(r.Data.Filename, file.type) };
-    },
-    ask: confirmStep, wording: (text) => translatedIn(interfaceLanguage(), text),
+    load: evidenceFile, ask: confirmStep, wording: (text) => translatedIn(interfaceLanguage(), text),
   });
 }
 async function saveRows(lines) {
@@ -2094,21 +2097,44 @@ document.addEventListener("click", (e) => {
   if (act === "copyRows")
     takeRows((n) => (n === 1 ? "1 booking copied" : n + " bookings copied"), copyRows).catch((error) => (notice.textContent = error.message));
 });
-function checkSlips(ids) {
+function checkSlips(ids, below = false) {
   if (!ids.length) throw Error("Select the bookings to print.");
   if (ids.length > slipLimit) throw Error("Print at most " + slipLimit + " receipt slips at a time. Narrow the cashbook with a filter.");
+  // Every receipt is fetched and drawn here.
+  if (below && ids.length > 200) throw Error("Print at most 200 receipt slips with their receipts at a time. Narrow the cashbook with a filter.");
+}
+// Draws the receipts of bookings, those the receipt check shows, to print them
+// below their slips: gives each booking's pages. told hears before each receipt
+// how far it is; once it answers false, nobody waits any more and none is given.
+async function slipReceipts(chosen, room, told) {
+  const files = chosen.map(evidenceOf(rows())), all = files.flat().length, pages = new Map();
+  let at = 0;
+  for (const [i, { ID }] of chosen.entries()) {
+    const own = [];
+    for (const one of files[i]) {
+      if (!told("Receipt " + ++at + " of " + all)) return null;
+      // One whose file is still to come has nothing to show.
+      own.push(...(one.file.Kind === "original" || attachmentAvailable(one.file.Data) ? await receiptPages((await evidenceFile(one)).file, room) : [null]));
+    }
+    pages.set(ID, own);
+  }
+  return told("") ? pages : null;
 }
 // The slips are made from the bookings as shown; the server records them
 // only if every number and revision still holds, and the file is offered
 // only once it has, so a slip that counts as printed was printed as it is.
-async function printSlips(ids, offer = laterDownload()) {
-  checkSlips(ids);
+// told: for the slips with their receipts, as slipReceipts tells it. False when
+// it was given up meanwhile.
+async function printSlips(ids, offer = laterDownload(), told = null) {
+  checkSlips(ids, !!told);
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), numberOf = journalNumberOf(all);
   // One deleted while it was being chosen has no slip any more.
   if (!ids.every((id) => byID.has(id))) throw Error("A booking has changed or is no slip's. Reload the cashbook.");
   const chosen = ids.map((id) => byID.get(id)).sort((a, b) => numberOf.get(a.ID) - numberOf.get(b.ID));
   const org = all.find((r) => r.Kind === "organization")?.Data || {};
-  const { cashSlips } = await import("./export.js");
+  const { cashSlips, receiptRoom } = await import("./export.js");
+  const pages = told ? await slipReceipts(chosen, receiptRoom, told) : new Map();
+  if (!pages) return false;
   const language = interfaceLanguage();
   const blob = cashSlips(chosen.map((r) => {
     const d = r.Data, number = numberOf.get(r.ID);
@@ -2122,22 +2148,26 @@ async function printSlips(ids, offer = laterDownload()) {
       text: translatedIn(language, describedText(r)),
       detail: [translatedIn(language, types[r.Kind]), d.Category, contact, d.Method && translatedIn(language, financialLabel(d.Method))].filter(Boolean).join(" · "),
       date: d.Date,
+      pages: pages.get(r.ID),
     };
   }), { logo: org.File || "", organization: org.Label || "", language });
   await api("slips", { Event: s.event.ID, Entries: chosen.map((r) => ({ ID: r.ID, Number: numberOf.get(r.ID), Revision: r.Revision })) });
   offer(blob, translatedIn(language, "Receipt slips") + ".pdf");
   await sync();
   show();
+  const undrawn = [...pages.values()].flat().filter((page) => !page).length;
+  if (undrawn) notice.textContent = undrawn === 1 ? "1 receipt could not be printed. Its sheet has a note instead." : undrawn + " receipts could not be printed. Their sheets have a note instead.";
+  return true;
 }
 // The entries the cashbook shows, to tick those to print, in its own order.
 function chooseSlips(trigger) {
-  const numberOf = journalNumberOf(), changed = new Set(staleSlips(numberOf).map((r) => r.ID)), byID = new Map(rows().map((r) => [r.ID, r]));
-  const list = slipChoice.map((id) => byID.get(id)).filter(Boolean);
+  const all = rows(), numberOf = journalNumberOf(all), changed = new Set(staleSlips(numberOf).map((r) => r.ID)), byID = new Map(all.map((r) => [r.ID, r]));
+  const list = slipChoice.map((id) => byID.get(id)).filter(Boolean), evidence = evidenceOf(all);
   openEditor(trigger, "Print receipt slips",
     "<p>These are the entries the cashbook shows with its search and filters. One PDF holds all you tick, two to a page.</p>" +
       form("slip-choice", slipFields(list.map((r) => ({
         ID: r.ID, number: numberOf.get(r.ID), date: r.Data.Date, type: entryType(r), text: described(r), amount: flowAmount(r),
-        state: changed.has(r.ID) ? "changed" : s.slips?.[r.ID] ? "printed" : "fresh",
+        state: changed.has(r.ID) ? "changed" : s.slips?.[r.ID] ? "printed" : "fresh", documented: evidence(r).length > 0,
       }))), "Create PDF", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The cashbook's own search, so both find the same.
@@ -2151,20 +2181,35 @@ function chooseSlips(trigger) {
     event.preventDefault();
     event.stopPropagation();
     action(async () => {
-      const ids = new FormData(f).getAll("slip");
+      const ids = new FormData(f).getAll("slip"), below = f.elements.below?.checked;
       // Before a tab opens for them.
-      checkSlips(ids);
-      const tab = pdfTab(translatedIn(interfaceLanguage(), "The PDF is being created…"));
+      checkSlips(ids, below);
+      const say = (text) => translatedIn(interfaceLanguage(), text), waiting = say("The PDF is being created…"), tab = pdfTab(waiting);
+      // Drawing many receipts takes a while: until they are drawn, closing the
+      // tab or this dialog gives it up.
+      const drawing = new AbortController(), giveUp = { signal: drawing.signal };
+      const told = (receipt) => {
+        if (!receipt) drawing.abort();
+        else if (f.isConnected) f.querySelector(".slip-count").textContent = receipt;
+        return f.isConnected && tab.say(waiting + " " + say(receipt));
+      };
+      if (below) {
+        entryDialog.addEventListener("click", (e) => e.target.closest('[data-act="cancel"]') && closeEditor(), giveUp);
+        entryDialog.addEventListener("cancel", (e) => e.target === entryDialog && closeEditor(), giveUp);
+      }
       try {
-        await printSlips(ids, (blob, name) => {
+        const done = await printSlips(ids, (blob, name) => {
           tab.show(blob, name);
           closeEditor();
-        });
+        }, below ? told : null);
+        if (!done && f.isConnected) throw Error("The tab of the PDF was closed. No receipt slip was printed.");
         // The cashbook was drawn again, and its button with it.
         const again = shownFirst(article.querySelectorAll('[data-act="printSlips"]'));
         if (document.activeElement === document.body && again) standIn(again).focus({ preventScroll: true });
       } finally {
+        drawing.abort();
         tab.drop();
+        if (f.isConnected) f.dispatchEvent(new Event("change"));
       }
     });
   });
@@ -2173,7 +2218,7 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest?.('[data-act="printSlips"],[data-act="reprintSlips"],[data-print-slip]');
   if (!b) return;
   if (b.dataset.act === "printSlips") return void action(() => chooseSlips(b));
-  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : staleSlips().slice(0, slipLimit).map((r) => r.ID)));
+  action(() => printSlips(b.dataset.printSlip ? [b.dataset.printSlip] : staleSlips().slice(0, slipLimit).map((r) => r.ID), undefined, b.hasAttribute("data-below") ? () => true : null));
 });
 // Each booking's journal number: from 1 in date order over the workspace.
 // A booking entered or removed later moves the numbers after it.
@@ -2226,7 +2271,7 @@ function journalDescription(r, whom, documented) {
     (!offlineEnabled && monetary.has(r.Kind)
       ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
       : described(r)) + "</span>" +
-    (documented ? ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>' : "") +
+    (documented ? documentMark : "") +
     (about ? '<small class="journal-about">' + about + "</small>" : "")
   );
 }
@@ -4653,7 +4698,8 @@ function inspectBooking(trigger) {
   const receipts = receiptsOf(row), removable = deletableBooking(row, receipts), { act, kept } = deletion(receipts.length);
   const destinations = moveDestinations(row, receipts), move = moving(receipts.length);
   const slip = canPrintSlips() && slippable(row)
-    ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '">' + (s.slips?.[row.ID] ? "Print receipt slip again" : "Print receipt slip") + "</button>"
+    ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '">' + (s.slips?.[row.ID] ? "Print receipt slip again" : "Print receipt slip") + "</button>" +
+      (evidenceOf(list)(row).length ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '" data-below>Print slip with receipt</button>' : "")
     : "";
   const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'

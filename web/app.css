@@ -6199,6 +6199,16 @@ nav .nav-search kbd {
 #slip-choice > .form {
   grid-template-columns: minmax(0, 1fr);
 }
+#slip-choice .slip-below {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: start;
+}
+.slip-below small {
+  display: block;
+  color: var(--muted);
+}
 .slip-ticks,
 .slip-count {
   margin: 0;
