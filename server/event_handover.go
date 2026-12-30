@@ -240,7 +240,7 @@ func closeAfterHandover(ctx context.Context, tx pgx.Tx, d *device, note string) 
 	if err := lockWorkspacePeriods(ctx, tx, d.Event); err != nil {
 		return err
 	}
-	entries, conflicts, err := workspaceRows(ctx, tx, *d, "settlement_entries", false)
+	entries, conflicts, err := workspaceRows(ctx, tx, *d, withFiles)
 	if err != nil {
 		return err
 	}

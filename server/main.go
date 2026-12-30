@@ -878,6 +878,7 @@ func main() {
 	mux.HandleFunc("GET /api/events/entries", route(a.eventInventory))
 	mux.HandleFunc("GET /api/booking-evidence", a.bookingEvidence)
 	mux.HandleFunc("GET /api/attachment", a.bookingEvidence)
+	mux.HandleFunc("GET /api/original", a.issuedDocument)
 	mux.HandleFunc("POST /api/events/entries", route(a.changeEventEntry))
 	mux.HandleFunc("GET /api/events/removed", route(a.removedBookings))
 	mux.HandleFunc("POST /api/events/removed", route(a.returnBooking))

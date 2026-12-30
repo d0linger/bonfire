@@ -231,9 +231,15 @@ try {
   const kept = JSON.parse(archived.Data.Note).context;
   assert.equal(kept["invoice.total_cents"], 10000);
   assert.equal(kept["recipient.display_name"], sponsor.Data.Label);
-  // The list hands out the archived file, not a new rendering.
+  // The list hands out the archived file, not a new rendering. The page reads its
+  // entries without the files and asks for the one that is opened.
+  const noted = page.waitForResponse((answer) => answer.url().includes("/api/online?"));
   const reprint = await saved(originals.first().getByRole("button", { name: "PDF" }));
   assert.equal(reprint.bytes.toString("base64"), archived.Data.PDF);
+  const light = (await (await noted).json()).entries.find((r) => r.ID === archived.ID);
+  assert.ok(light.Data.FileAvailable && !light.Data.PDF && !light.Data.DOCX);
+  const word = await saved(originals.first().getByRole("button", { name: "Word" }));
+  assert.equal(word.bytes.toString("base64"), archived.Data.DOCX);
   // Prepare email saves the same file and opens a mail with the number in its subject.
   await page.evaluate(() => {
     window.mailOpened = [];
@@ -274,9 +280,12 @@ try {
   await originals.first().getByRole("button", { name: "Correct" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Reason").fill("Adresse berichtigt");
-  const corrected = await saved(dialog.locator("button:not([type=button])"));
-  assert.ok(corrected.name.endsWith("-" + (number + 1) + ".pdf"));
+  // Its file is lost on the way: the page says that it is issued, and hands it out later.
+  await page.route("**/api/original?*", (route) => route.abort());
+  await dialog.locator("button:not([type=button])").click();
   await dialog.waitFor({ state: "hidden" });
+  await page.locator("#confirmation").filter({ hasText: "The document is issued as no. " + (number + 1) + ", but its file did not arrive." }).waitFor();
+  await page.unroute("**/api/original?*");
   await settled();
   assert.equal(await originals.count(), 2);
   const [newer, older] = await originals.allInnerTexts();
@@ -287,6 +296,8 @@ try {
   // The keyboard continues at the original that was corrected, which has no Correct button any more.
   assert.ok(await originals.nth(1).evaluate((row) => row.contains(document.activeElement)));
   await actions.getByText("Original no. " + (number + 1) + " was issued on").waitFor();
+  const corrected = await saved(originals.first().getByRole("button", { name: "PDF" }));
+  assert.ok(corrected.name.endsWith("-" + (number + 1) + ".pdf"));
   await audit("documents with a corrected original");
   state = await post(path, {});
   assert.equal(state.nextNumber, number + 2);
@@ -780,6 +791,21 @@ try {
   assert.equal((await post(path, {})).nextNumber, number + 11);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+  // A phone lets a page share a file only right after the press: it is there by then.
+  await page.evaluate(() => {
+    navigator.canShare = () => true;
+    navigator.share = async ({ files: [file] }) => void (window.shared = [file.name, new TextDecoder().decode((await file.arrayBuffer()).slice(0, 5))]);
+  });
+  const ahead = page.waitForResponse((answer) => answer.url().includes("/api/original?"));
+  await page.locator('[data-record-document="' + rest.Target + '"]').click();
+  await (await ahead).finished();
+  await page.route("**/api/original?*", (route) => route.abort());
+  await dialog.getByRole("button", { name: "Share PDF" }).click();
+  await page.waitForFunction(() => window.shared);
+  assert.deepEqual(await page.evaluate(() => window.shared), [elsewhereIssued.name, "%PDF-"]);
+  await page.unroute("**/api/original?*");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
   await page.locator('.tabs [data-page="Dokumente"]').click();
   await form.waitFor();
 
@@ -829,7 +855,13 @@ try {
     (r) => r.Kind === "original" && [number + 5, number + 7].includes(r.Data.Number),
   );
   assert.equal(receipts.length, 2);
-  for (const r of receipts) assert.ok(!r.Data.Note.includes("Erika") && !r.Data.PDF && !r.Data.DOCX, r.ID);
+  for (const r of receipts) {
+    assert.ok(!r.Data.Note.includes("Erika") && !r.Data.PDF && !r.Data.DOCX, r.ID);
+    // Nor on their own, with or without asking for reporting data; an invoice's it gets.
+    for (const format of ["pdf", "docx"])
+      for (const headers of [{}, { "X-Bonfire-Donor": "true" }])
+        assert.equal((await desk.request.get(url.origin + "/api/original?" + new URLSearchParams({ event: event.ID, id: r.ID, format }), { headers })).status(), 403, r.ID + format);
+  }
   assert.ok(!JSON.stringify((await received.json()).entries.filter((r) => r.Kind === "contact")).includes("1985-06-09"));
   const donationText = await donationRow.innerText();
   assert.ok(donationText.includes(donor.Data.Label) && !donationText.includes("Erika Maria"), donationText);

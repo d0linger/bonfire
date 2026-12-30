@@ -5,7 +5,7 @@
 import { bookingFacts, bookingHead } from "./booking-detail.js";
 import { reportable } from "./booking-rows.js";
 import { byName } from "./domain.js";
-import { attachmentAvailable } from "./evidence.js";
+import { fileAvailable } from "./evidence.js";
 import { unframed } from "./i18n.js";
 import { receiptPlace, shelf } from "./receipt-view.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
@@ -25,7 +25,7 @@ export function evidenceOf(entries) {
 // What was looked at: a mark holds for this version of the booking and its
 // files and for no later one. A receipt whose file is still to come gets it
 // without a new version.
-const pending = ({ Kind, Data }) => Kind === "attachment" && !attachmentAvailable(Data);
+const pending = ({ Kind, Data }) => Kind === "attachment" && !fileAvailable(Data);
 export const stampOf = (row, evidence) => [row.Revision, ...evidence.map(({ file }) => file.ID + ":" + file.Revision + (pending(file) ? "?" : ""))].join(" ");
 
 /** @typedef {{ stamp: string, query?: string }} Mark a booking looked at: checked, or with what is unclear about it */
@@ -120,7 +120,7 @@ export const queryText = (queries, wording) =>
 function evidencePlace(dialog, evidence, load) {
   const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load, (one) => one.file.ID);
   // An original with donor data comes without its file to who may not see them.
-  const ready = ({ file }) => (file.Kind === "original" ? !!file.Data.PDF : !pending(file));
+  const ready = ({ file }) => fileAvailable(file.Data);
   const missing = (one) => (!one ? "No receipt is attached to this booking." : one.file.Kind === "original" ? "This original holds donor data and is not shown here." : "File pending");
   const nameOf = ({ file }) => (file.Kind === "original" ? described(file) + " · " + esc(file.Data.Number) : own(file.Data.Filename || file.Data.Label));
   let turn = 0;

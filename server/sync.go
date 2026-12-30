@@ -1067,10 +1067,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	// Evidence exports retain the files in their repeatable-read snapshot. Older
 	// clients and closure checks also use the full representation.
-	metadataOnly := d.Online && r.Header.Get("X-Bonfire-Attachments") == "metadata" && !q.EvidenceSnapshot && !q.ClosingPreview && q.Action == ""
-	source := "settlement_entries"
-	if metadataOnly {
-		source = "online_settlement_entries"
+	files := withFiles
+	if d.Online && !q.EvidenceSnapshot && !q.ClosingPreview && q.Action == "" {
+		files = filesFor(r)
 	}
 	// Read before the entries, which so hold every booking the latest check was made with. With a
 	// change in between, the state is an earlier one, which no cash audit is recorded for.
@@ -1088,7 +1087,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return nil, err
 		}
 	}
-	entries, conflicts, err := workspaceRows(ctx, tx, d, source, metadataOnly)
+	entries, conflicts, err := workspaceRows(ctx, tx, d, files)
 	if err != nil {
 		return nil, err
 	}
@@ -1186,6 +1185,12 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		}
 		if err = audit(ctx, tx, d.Event, d.User, "Geschäftsjahr abgeschlossen", year.ID); err != nil {
 			return nil, err
+		}
+	}
+	// A closing has read every file, and the page that asked for it wants none of them.
+	if d.Online && !q.EvidenceSnapshot {
+		for i := range entries {
+			entries[i].leaveFiles(filesFor(r))
 		}
 	}
 	prices, err := priceHistory(ctx, tx, d.Event)
@@ -1410,11 +1415,55 @@ func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "bonfire_audit_log_broken %d\nbonfire_audit_log_checked_timestamp_seconds %d\n", broken, checked)
 }
 
+// A workspace is read with the files kept in it, or without: FileAvailable
+// then tells that there is one, to be asked for when somebody opens it.
+type fileReading int
+
+const (
+	withFiles fileReading = iota
+	withoutReceipts
+	withoutAnyFile
+)
+
+// filesFor tells what a page can do without: all files, as each has a route of
+// its own. A page opened before issued documents had one (issuedDocument) says
+// nothing of them, and still gets them with the entries.
+func filesFor(r *http.Request) fileReading {
+	switch {
+	case r.Header.Get("X-Bonfire-Attachments") != "metadata":
+		return withFiles
+	case r.Header.Get("X-Bonfire-Originals") != "metadata":
+		return withoutReceipts
+	}
+	return withoutAnyFile
+}
+
+// leaveFiles takes the files out of an entry that was read with them, as far as
+// the given reading goes without.
+func (r *row) leaveFiles(files fileReading) {
+	v := &r.Data
+	if r.Kind == "attachment" && files != withFiles && v.File != "" {
+		v.File, v.FileAvailable = "", true
+	}
+	if r.Kind == "original" && files == withoutAnyFile && v.PDF+v.DOCX != "" {
+		v.FileAvailable = v.PDF != "" && v.DOCX != ""
+		v.PDF, v.DOCX = "", ""
+	}
+}
+
 // workspaceRows reads a workspace's entries and open conflicts as its owner
 // may see them; a closing checks and records these.
-func workspaceRows(ctx context.Context, tx pgx.Tx, d device, source string, metadataOnly bool) ([]row, []clash, error) {
+func workspaceRows(ctx context.Context, tx pgx.Tx, d device, files fileReading) ([]row, []clash, error) {
+	source, body := "settlement_entries", "j.data"
+	if files != withFiles {
+		source = "online_settlement_entries"
+	}
+	if files == withoutAnyFile {
+		body = `CASE WHEN j.kind='original' THEN j.data-'PDF'-'DOCX'||jsonb_build_object('FileAvailable',
+			coalesce(j.data->>'PDF','')<>'' AND coalesce(j.data->>'DOCX','')<>'') ELSE j.data END`
+	}
 	rows, err := tx.Query(ctx, `SELECT j.id,j.kind,j.device::text,j.revision,
-		j.data || CASE WHEN a.active IS FALSE THEN jsonb_build_object('Fields',coalesce(nullif(j.data->'Fields','null'::jsonb),'{}'::jsonb)||jsonb_build_object('masterInactive','ja'))
+		`+body+` || CASE WHEN a.active IS FALSE THEN jsonb_build_object('Fields',coalesce(nullif(j.data->'Fields','null'::jsonb),'{}'::jsonb)||jsonb_build_object('masterInactive','ja'))
 		   ELSE '{}'::jsonb END
 		|| CASE WHEN j.id LIKE 'import:%' AND j.revision>1 AND j.data->>'ImportNote' IS NULL THEN
 			jsonb_strip_nulls(jsonb_build_object('ImportNote',(SELECT h.data->>'Note' FROM journal_history h
@@ -1431,7 +1480,7 @@ func workspaceRows(ctx context.Context, tx pgx.Tx, d device, source string, meta
 	}
 	rows, err = tx.Query(ctx, `SELECT id::text,target,kind,
 		CASE WHEN $2 AND kind IN ('attachment','attachment-file') THEN attachment_metadata ELSE data END,
-		base FROM operations WHERE event=$1 AND outcome='Konflikt' ORDER BY recorded_at`, d.Event, metadataOnly)
+		base FROM operations WHERE event=$1 AND outcome='Konflikt' ORDER BY recorded_at`, d.Event, files != withFiles)
 	if err != nil {
 		return nil, nil, err
 	}

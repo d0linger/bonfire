@@ -94,7 +94,7 @@ import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./e
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
-import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
+import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
 import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
@@ -181,6 +181,8 @@ function confirmDone(text) {
   notice.textContent = "";
   confirmation.textContent = text;
 }
+// What the page confirms once it is drawn anew.
+let confirmNext = "";
 // A step that cannot be undone asks once more, in a small dialog above the
 // editor it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
 function confirmStep(title, body, act) {
@@ -709,7 +711,7 @@ const ofThisPage = () => (onlineUser ? { "X-Bonfire-Account": encodeURIComponent
 async function api(path, body, token = auth, signal = startStop?.signal, wait = answerWait) {
   // A refusal then names the field it concerns, beside its message.
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
-  if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
+  if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = headers["X-Bonfire-Originals"] = "metadata";
   if (token) headers.Authorization = token;
   if (!offlineEnabled && s && ["manage", "donation-reports"].includes(path))
     headers["X-Bonfire-Event"] = s.event.ID;
@@ -1308,20 +1310,20 @@ async function notePrints(originals) {
   const At = new Date().toISOString();
   await commit({ ...s, prints: [...(s.prints || []), ...originals.map((r) => ({ ID: crypto.randomUUID(), Subject: r.ID.slice("original:".length), At }))] });
 }
+// The PDF or the Word file (DOCX) of an issued original, as it was archived.
+// The records only say that it is there (fileAvailable); opened, it is asked for.
+async function issuedFile(row, format) {
+  if (row.Data[format])
+    return from64(row.Data[format], format === "PDF" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  return storedFile("/api/original?" + new URLSearchParams({ event: s.event.ID, id: row.ID, format: format.toLowerCase() }), donorAccess ? { "X-Bonfire-Donor": "true" } : {});
+}
 // With mail, an issued original from the list, the mail program opens after.
 async function reprint(row, format, mail) {
-  if (!row.Data[format])
+  if (!fileAvailable(row.Data))
     throw Error("This original requires a receipt profile.");
+  const file = await issuedFile(row, format);
   await notePrints([row]);
-  download(
-    from64(
-      row.Data[format],
-      format === "PDF"
-        ? "application/pdf"
-        : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ),
-    documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()),
-  );
+  download(file, documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()));
   return mail ? mailOriginal(mail) : "";
 }
 // The workspace after a save. The line that lost the entry's answer may be
@@ -1683,7 +1685,7 @@ function entryDescription(r) {
     (r.Kind === "attachment"
       ? r.Data.uploadPending
         ? " · File on this device, upload pending"
-        : attachmentAvailable(r.Data)
+        : fileAvailable(r.Data)
           ? " · File available"
           : " · Metadata saved, file pending"
       : "")
@@ -2196,7 +2198,7 @@ async function copyRows(lines) {
 }
 // The file of a receipt, or of a document BONFIRE issued, for a booking, and its name.
 async function evidenceFile({ file: r, booking }) {
-  if (r.Kind === "original") return { file: from64(r.Data.PDF, "application/pdf"), name: documentFile(r.Data.Label, "", r.Data.Date, r.Data.Number, "pdf") };
+  if (r.Kind === "original") return { file: await issuedFile(r, "PDF"), name: documentFile(r.Data.Label, "", r.Data.Date, r.Data.Number, "pdf") };
   const file = await storedFile(receiptAddress(s.event, booking, r));
   return { file, name: evidenceName(r.Data.Filename, file.type) };
 }
@@ -2245,7 +2247,7 @@ async function slipReceipts(chosen, room, told) {
       const receipt = "Receipt " + ++at + " of " + all, wanted = () => told(receipt);
       if (!wanted()) return null;
       // One whose file is still to come has nothing to show.
-      own.push(...(one.file.Kind === "original" || attachmentAvailable(one.file.Data) ? await receiptPages((await evidenceFile(one)).file, room, wanted) : [null]));
+      own.push(...(fileAvailable(one.file.Data) ? await receiptPages((await evidenceFile(one)).file, room, wanted) : [null]));
     }
     pages.set(ID, own);
   }
@@ -2396,7 +2398,7 @@ function journalDescription(r, whom, counted, documented) {
     whom && own(whom),
     assignmentOf(r) && eventMark(r).trim(),
     r.Data.Retired && "Archived",
-    r.Kind === "attachment" && (r.Data.uploadPending ? "File on this device, upload pending" : attachmentAvailable(r.Data) ? "File available" : "Metadata saved, file pending"),
+    r.Kind === "attachment" && (r.Data.uploadPending ? "File on this device, upload pending" : fileAvailable(r.Data) ? "File available" : "Metadata saved, file pending"),
   ].filter(Boolean).map((text) => "<span>" + text + "</span>").join("") + (r.Data.Method ? '<span class="about-method">' + esc(financialLabel(r.Data.Method)) + "</span>" : "");
   return (
     '<span class="journal-name">' +
@@ -2560,7 +2562,7 @@ function entryActions(r, editable, compact = false) {
         }[r.Kind] +
         "</button>"
       : "") +
-    (r.Kind === "attachment" && attachmentAvailable(r.Data)
+    (r.Kind === "attachment" && fileAvailable(r.Data)
       ? '<button type="button" class="secondary" data-attachment="' +
         esc(r.ID) +
         '">Download file</button>'
@@ -4771,9 +4773,9 @@ function refersTo(r, id) {
   return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
 }
 // A file the server keeps, fetched by this page in its account's name.
-async function storedFile(url) {
+async function storedFile(url, headers = {}) {
   const own = new AbortController();
-  const response = await listening(reach(url, { cache: "no-store", headers: ofThisPage(), signal: own.signal }), own, answerWait, () => silence(false));
+  const response = await listening(reach(url, { cache: "no-store", headers: { ...ofThisPage(), ...headers }, signal: own.signal }), own, answerWait, () => silence(false));
   if (response.ok) return response.blob();
   // A sign-in that has ended signs out here, as with any other request.
   if (response.status === 401) await watchSession();
@@ -7899,7 +7901,7 @@ async function issueSeveral(request) {
 // Issued originals as one PDF to print.
 async function saveSeveral(originals) {
   const { joinedOriginals } = await import("./export.js"), numbers = originals.map((r) => r.Data.Number);
-  const pdf = await joinedOriginals(await Promise.all(originals.map((r) => from64(r.Data.PDF, "application/pdf").arrayBuffer())));
+  const pdf = await joinedOriginals(await Promise.all(originals.map(async (r) => (await issuedFile(r, "PDF")).arrayBuffer())));
   if (originals.length === 1) return download(pdf, documentFile(originals[0].Data.Label, originals[0].Data.Reference, originals[0].Data.Date, numbers[0], "pdf"));
   download(pdf, fileName([translatedIn(interfaceLanguage(), "Invoices"), s.event.Name, Math.min(...numbers) + "-" + Math.max(...numbers)], "pdf"));
 }
@@ -8057,7 +8059,7 @@ function openUnsent(trigger) {
 async function handOut(b) {
   const id = b.dataset.file, ext = b.dataset.format, mail = b.dataset.mail !== undefined, item = issuedOriginal(id);
   // A donation original is only delivered with the reporting data unlocked.
-  let reread = item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
+  let reread = item && [2, 12].includes(item.profile) && !fileAvailable(item.row.Data) && (await unlockDonorData());
   // After a request the server did not confirm, such as a print entry whose
   // answer was lost, the records are read again before the next one.
   if (!reread && !offlineEnabled && unconfirmedWrites.has(s.event.ID)) {
@@ -8216,7 +8218,7 @@ async function refreshProof() {
       issued = kind.original ? originalStanding(request.subject, request.profile) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
-      if (issued && !issued.row.Data.DOCX)
+      if (issued && !fileAvailable(issued.row.Data))
         return tell("The archived original is not shown while reporting data is locked.");
       name = issued ? issued.name : kind.name;
       if (!issued) {
@@ -8242,17 +8244,8 @@ async function refreshProof() {
     }
     // The A6 receipt on an uploaded LFK form is shown as its PDF, which the
     // Word file cannot carry: an issued one as archived.
-    const onForm = profile === 2 && (issued ? !!issued.row.Data.PDF : !!snap.lfk);
-    const made = issued
-      ? onForm
-        ? { pdf: from64(issued.row.Data.PDF, "application/pdf") }
-        : {
-            docx: from64(
-              issued.row.Data.DOCX,
-              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            ),
-          }
-      : await renderDocument(snap);
+    const onForm = profile === 2 && (!!issued || !!snap.lfk);
+    const made = !issued ? await renderDocument(snap) : onForm ? { pdf: await issuedFile(issued.row, "PDF") } : { docx: await issuedFile(issued.row, "DOCX") };
     if (revision !== proofRevision || !host.isConnected) return;
     const sheet = document.createElement("div");
     host.replaceChildren(sheet);
@@ -8386,8 +8379,13 @@ async function exportDocument(vals, workspace = "") {
     if ((offlineEnabled && rows().find((r) => r.ID === vals.subject)?.Device !== s.device) || availableNumbers(s) === 0)
       throw Error("Issuing permission or reserved numbers are missing.");
     if (!offlineEnabled) {
-      const { Data } = await issueOriginal(i, vals, previous, round);
-      download(from64(Data.PDF, "application/pdf"), documentFile(Data.Label, vals.subject, Data.Date, Data.Number, "pdf"));
+      const row = await issueOriginal(i, vals, previous, round), { Label, Date: date, Number: number } = row.Data;
+      // It is issued even if its file does not arrive, so nothing here is to be repeated.
+      const file = await issuedFile(row, "PDF").catch((error) => {
+        if (error.signedOut) throw error;
+      });
+      if (file) download(file, documentFile(Label, vals.subject, date, number, "pdf"));
+      else confirmNext = "The document is issued as no. " + number + ", but its file did not arrive. Save it once the connection is back.";
       return;
     }
   }
@@ -8475,7 +8473,7 @@ async function issueOriginal(i, vals, previous = null, round = "") {
     }],
   });
   const issued = rows().find((r) => r.ID === target);
-  if (!issued?.Data.PDF) throw Error("The issued original could not be loaded.");
+  if (!issued || !fileAvailable(issued.Data)) throw Error("The issued original could not be loaded.");
   return issued;
 }
 // An original's key: its booking, its series beside the invoice or receipt,
@@ -8555,6 +8553,9 @@ async function showProof(host, made, onForm) {
   const { displayPdf } = await import("./pdf-preview.js");
   return displayPdf(host, made.pdf);
 }
+// The file behind each button that shares it: a phone lets a page share only
+// right after the press, so it is fetched while the dialog opens.
+const toShare = new WeakMap();
 async function openRecordDocument(trigger, subject, profile) {
   const id = subject || trigger.dataset.recordDocument;
   let row = rows().find((r) => r.ID === id);
@@ -8603,6 +8604,8 @@ async function openRecordDocument(trigger, subject, profile) {
           : "") +
         "</div>",
     );
+    const share = entryDialog.querySelector("[data-share-original]");
+    if (share) toShare.set(share, issuedFile(existing, "PDF").catch(() => null));
     return;
   }
   const { snapshot, render: renderDocument } = await import("./export.js");
@@ -10230,24 +10233,27 @@ async function onlineStart(user) {
         : years.find((y) => y.Starts <= today() && y.Ends >= today())?.ID ||
           years[0]?.ID ||
           "");
-    await selectFiscalWorkspace(yearID);
-    logged = true;
-    // A reload or a link opens the page it names, where this account may.
+    // A reload or a link opens the page it names, where this account may. Its
+    // workspace is the only one read: each brings all its entries. A fiscal
+    // year without a single cashbook is named without a workspace.
     const requested = requestedPlace();
-    if (requested) {
+    const knownYear = requested && (requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year));
+    const elsewhere = !!requested && !!(requested.space || (knownYear && requested.year !== yearID));
+    let opened = false;
+    if (elsewhere)
       try {
-        // A fiscal year without a single cashbook is named without a workspace.
-        const knownYear =
-          requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year);
-        if (requested.space || (knownYear && requested.year !== selectedYear))
-          await selectFiscalWorkspace(requested.year, requested.space);
-        page = destination = requested.page;
-        restoreList(requested.list);
+        await selectFiscalWorkspace(requested.year, requested.space);
+        opened = true;
       } catch (error) {
-        // The workspace is gone or not this account's: the default one stays.
+        // The workspace is gone or not this account's: the default one opens.
         // A start that got no answer is tried again and ends up here.
         if (startStop && noAnswer(error)) throw error;
       }
+    if (!opened) await selectFiscalWorkspace(yearID);
+    logged = true;
+    if (requested && opened === elsewhere) {
+      page = destination = requested.page;
+      restoreList(requested.list);
     }
     // Asked last, and not waited for: a refusal shows the sign-in form, which
     // must not stand there while the start goes on. One without an answer is
@@ -10874,7 +10880,8 @@ function show() {
   // A session that ends while More is open must not leave its overlay above sign-in.
   if (!s && !logged) closeMenu();
   notice.textContent = "";
-  confirmation.textContent = "";
+  confirmation.textContent = confirmNext;
+  confirmNext = "";
   state.textContent = "";
   shell();
   if (passwordTicket) {
@@ -11438,7 +11445,7 @@ async function action(fn, waitIfBusy = false) {
 }
 // A corrected document keeps the file the server has of it unless another one
 // is chosen: naming the stored checksum and size, if there are any, says so.
-const keepsFile = (row) => !offlineEnabled && row?.Kind === "attachment" && attachmentAvailable(row.Data);
+const keepsFile = (row) => !offlineEnabled && row?.Kind === "attachment" && fileAvailable(row.Data);
 async function fileOf(form, picked, full) {
   if (picked.length || !keepsFile(edit)) return documentOf(form, picked, full);
   // Asked once: the draft came back without the file chosen in place of the stored one.
@@ -13570,7 +13577,7 @@ document.addEventListener("click", (e) => {
     if (b.dataset.shareOriginal) {
       const row = rows().find((r) => r.ID === b.dataset.shareOriginal);
       const file = new File(
-        [from64(row.Data.PDF, "application/pdf")],
+        [(await toShare.get(b)) || (await issuedFile(row, "PDF"))],
         documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, "pdf"),
         { type: "application/pdf" },
       );
@@ -13758,7 +13765,7 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.attachment) {
       const row = rows().find((r) => r.ID === b.dataset.attachment);
-      if (!row || !attachmentAvailable(row.Data)) throw Error("File pending.");
+      if (!row || !fileAvailable(row.Data)) throw Error("File pending.");
       const v = row.Data;
       if (v.File) {
         const mime = evidenceMime(v.File);

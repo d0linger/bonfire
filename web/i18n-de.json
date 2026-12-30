@@ -3720,5 +3720,8 @@
   "The page Contacts shows what someone pledged, paid, donated or billed, from all years and events, and what is still open. The next invoice and a thank-you letter are one click away.": "Die Seite „Kontakte“ zeigt, was jemand zugesagt, bezahlt, gespendet oder in Rechnung gestellt hat, aus allen Jahren und Veranstaltungen, und was noch offen ist. Die nächste Rechnung und ein Dankschreiben sind einen Klick entfernt.",
   "The invoices of several sponsors at once": "Rechnungen für mehrere Sponsoren auf einmal",
   "On the page Documents, tick the sponsors and answer one question. BONFIRE checks them all first, then issues one original after the other and saves one PDF to print.": "Auf der Seite „Dokumente“ haken Sie die Sponsoren an und beantworten eine Rückfrage. BONFIRE prüft zuerst alle, stellt dann ein Original nach dem anderen aus und speichert ein PDF zum Drucken.",
-  "A cash audit falls outside the new date range.": "Eine Kassenprüfung liegt außerhalb des neuen Zeitraums."
+  "A cash audit falls outside the new date range.": "Eine Kassenprüfung liegt außerhalb des neuen Zeitraums.",
+  "A document profile is required to access this original.": "Dieses Original enthält Spenderdaten und wird Ihnen nicht gezeigt.",
+  "This document is unavailable.": "Dieses Dokument ist nicht verfügbar.",
+  "The document is issued as no. {}, but its file did not arrive. Save it once the connection is back.": "Das Dokument ist als Nr. {} ausgestellt, die Datei kam aber nicht an. Speichern Sie sie, sobald die Verbindung wieder da ist."
 }

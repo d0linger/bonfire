@@ -1,5 +1,5 @@
 import { byName, eur, financialLabel, summary, types } from "./domain.js";
-import { attachmentAvailable } from "./evidence.js";
+import { fileAvailable } from "./evidence.js";
 import { groupedIBAN } from "./iban.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
 
@@ -96,10 +96,10 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
     // The document has no line of its own in the list to correct it from.
     const correct = canAttach ? '<button type="button" class="secondary" data-edit="' + esc(item.ID) + '" aria-haspopup="dialog">Edit</button>' : "";
     return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" + words +
-      (attachmentAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" ' + opens + '">Open receipt</a><a download ' + opens + '&amp;download=1">Download</a>' + correct + '</div><div class="hint" role="status"></div>'
+      (fileAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" ' + opens + '">Open receipt</a><a download ' + opens + '&amp;download=1">Download</a>' + correct + '</div><div class="hint" role="status"></div>'
         : " · File pending" + (correct && '<div class="actions">' + correct + "</div>")) + "</li>";
   });
-  for (const item of related.filter(item => item.Kind === "original" && item.Data.PDF)) {
+  for (const item of related.filter(item => item.Kind === "original" && fileAvailable(item.Data))) {
     docs.push("<li><strong>" + described(item) + " · " + esc(item.Data.Number) +
       '</strong> <button type="button" class="secondary" data-format="PDF" data-file="' + esc(item.ID) + '">Save original PDF</button></li>');
   }

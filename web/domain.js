@@ -1,4 +1,6 @@
 // @ts-check
+import { fileAvailable } from "./evidence.js";
+
 export const types = {
   account: "Account",
   "import-source": "Import source",
@@ -472,13 +474,13 @@ export function likelyDuplicates(rows, candidate, days = 3) {
       ((words(c.Label) !== "" && words(r.Data.Label) === words(c.Label)) || (!!c.Contact && r.Data.Contact === c.Contact)),
   );
 }
-// The bookings a receipt or an issued original's PDF is linked to.
+// The bookings a receipt or an issued original is linked to.
 /** @param {Row[]} entries @returns {Set<string>} */
 export function documentedBookings(entries) {
   return new Set(
     entries
       // A receipt whose file has not arrived yet documents nothing so far.
-      .filter((r) => (r.Kind === "attachment" && Boolean(r.Data.File || r.Data.FileAvailable)) || (r.Kind === "original" && r.Data.PDF))
+      .filter((r) => ["attachment", "original"].includes(r.Kind) && fileAvailable(r.Data))
       .map((r) => r.Data.Reference)
       .filter(Boolean),
   );
@@ -492,7 +494,7 @@ export function documentsOnBookings(entries, listed) {
   /** @type {Map<string, string>} */
   const held = new Map();
   for (const { ID, Kind, Data } of entries)
-    if (Kind === "attachment" && (Data.File || Data.FileAvailable) && Data.Reference && bookings.has(Data.Reference)) held.set(ID, Data.Reference);
+    if (Kind === "attachment" && fileAvailable(Data) && Data.Reference && bookings.has(Data.Reference)) held.set(ID, Data.Reference);
   return held;
 }
 /** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document @param {(row: Row) => string} [partner] whom a booking is with, asked when a partner is filtered */

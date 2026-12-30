@@ -34,5 +34,6 @@ func projectData(v *data, kind string, d device) {
 		v.Note = "A document profile is required to access this original."
 		v.PDF = ""
 		v.DOCX = ""
+		v.FileAvailable = false
 	}
 }
