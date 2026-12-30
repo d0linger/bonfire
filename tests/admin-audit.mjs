@@ -145,6 +145,7 @@ for (const Role of ["Read", "Write"]) {
   const cookie = await login(basic(Name, Password));
   await api("admin/status", cookie, undefined, 403);
   await api("admin/audit/integrity", cookie, undefined, 403);
+  await api("admin/audit/integrity", cookie, {}, 403);
   const allowedExport = await api("admin/audit/export?event=" + e.ID, cookie, {});
   assert.ok(allowedExport.csv.includes(e.Name));
   assert.ok(!allowedExport.csv.includes(legacyReason));
@@ -168,15 +169,21 @@ for (const Role of ["Read", "Write"]) {
   }
 }
 assert.ok((await api("admin/audit?action=" + encodeURIComponent("Anmeldung erfolgreich"), manager)).rows.length);
-const proof = await api("admin/audit/integrity", manager);
-assert.equal(proof.chains.length, 2);
-assert.ok(proof.chains.every((c) => c.OK && c.Entries > 0));
+// The server checks the log by itself, the first time as soon as it runs.
+const { checks } = await api("admin/audit/integrity", manager);
+assert.ok(checks.some((check) => !check.By && check.Outcome === "intact"));
+const proof = await api("admin/audit/integrity", manager, {});
+assert.equal(proof.Outcome, "intact");
+assert.equal(proof.Chains.length, 2);
+assert.ok(proof.Chains.every((c) => c.OK && c.Entries > 0));
+const kept = (await api("admin/audit/integrity", manager)).checks;
+assert.equal(kept.length, checks.length + 1);
+assert.deepEqual([kept[0].Outcome, kept[0].Chains, Date.parse(kept[0].At)], ["intact", proof.Chains, Date.parse(proof.At)]);
+assert.ok(kept[0].By);
 const state = await api("admin/status", manager);
 assert.ok(state.databaseBytes > 0);
 assert.ok(state.sessions > 0);
-assert.equal(state.chainsVerifiedAt, proof.at);
-assert.deepEqual(state.chains, proof.chains);
-assert.ok(state.schema >= 20);
+assert.ok(state.schema >= 70);
 await api("logout", manager, {});
 await api("admin/audit", manager, undefined, 401);
 console.log(

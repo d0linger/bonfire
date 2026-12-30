@@ -133,15 +133,7 @@ func (f *transactionFixture) checkReadModels(ledger, year string) {
 	if status["sessions"].(int64) < 1 || status["schema"].(int) == 0 {
 		t.Fatal("Status does not reflect the current installation")
 	}
-	chains := f.atomic(a.adminIntegrity, "/api/admin/audit/integrity", nil).(map[string]any)["chains"].([]auditChainCheck)
-	if len(chains) == 0 {
-		t.Fatal("No audit chains")
-	}
-	for _, chain := range chains {
-		if !chain.OK {
-			t.Fatalf("Broken audit chain on %s", chain.Lane)
-		}
-	}
+	f.intact("beside the reports")
 	for _, action := range []string{"period", "journal-period"} {
 		out := f.atomic(a.manage, "/api/manage", map[string]string{"Action": action, "Target": "2077-05-01", "Reason": "2077-05-01"}).([]map[string]any)
 		var income int64

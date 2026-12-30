@@ -204,57 +204,63 @@ func (b *backupWorker) loadDump(ctx context.Context, db string, dump *archiveRea
 	return err
 }
 
-// makeArchive writes an archive and returns its name, its digest and how far it reaches.
-func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (string, string, *savedBooks, error) {
+// writtenArchive is what a backup wrote: its name, its digest, how far it reaches
+// and, in S3, what reading it back came to (checkUpload).
+type writtenArchive struct {
+	name, digest, upload string
+	saved                *savedBooks
+}
+
+// makeArchive writes an archive. Its name is known also where it could not be
+// brought to its place.
+func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (made writtenArchive, err error) {
 	c, err := b.connect(ctx, db)
 	if err != nil {
-		return "", "", nil, err
+		return made, err
 	}
 	defer c.Close(ctx)
 	tx, err := c.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return "", "", nil, err
+		return made, err
 	}
 	defer tx.Rollback(ctx)
 	var schema int
 	if err = tx.QueryRow(ctx, "SELECT max(version) FROM migrations").Scan(&schema); err != nil {
-		return "", "", nil, err
+		return made, err
 	}
 	// The backup before a migration may read a schema without the chains.
-	var saved *savedBooks
 	if schema >= 20 {
-		if saved, err = booksOf(ctx, tx); err != nil {
-			return "", "", nil, err
+		if made.saved, err = booksOf(ctx, tx); err != nil {
+			return made, err
 		}
 	}
 	m, err := stateManifest(ctx, tx, schema)
 	if err != nil {
-		return "", "", nil, err
+		return made, err
 	}
 	m.Created = time.Now().UTC().Format(time.RFC3339Nano)
 	var snap string
 	if err = tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snap); err != nil {
-		return "", "", nil, err
+		return made, err
 	}
-	name := "bonfire-" + time.Now().UTC().Format(archiveTime) + "-" + uuid() + ".dump.enc"
+	made.name = "bonfire-" + time.Now().UTC().Format(archiveTime) + "-" + uuid() + ".dump.enc"
 	// The archive grows on the backup volume, so publication uses an atomic rename.
 	dir, err := os.MkdirTemp(b.storageRoot(), ".job-")
 	if err != nil {
-		return "", "", nil, err
+		return made, err
 	}
 	defer os.RemoveAll(dir)
-	tmp := filepath.Join(dir, name)
-	digest, err := b.sealDump(ctx, db, snap, tmp, m)
-	if err != nil {
-		return "", "", nil, err
+	tmp := filepath.Join(dir, made.name)
+	if made.digest, err = b.sealDump(ctx, db, snap, tmp, m); err != nil {
+		return made, err
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return "", "", nil, err
+		return made, err
 	}
 	if target == "s3" {
-		err = b.putS3(ctx, name, tmp)
+		made.upload, err = b.putS3(ctx, made.name, tmp)
 	} else {
-		err = os.Rename(tmp, filepath.Join(b.storageRoot(), name))
+		err = os.Rename(tmp, filepath.Join(b.storageRoot(), made.name))
 		if err == nil {
 			var dir *os.File
 			dir, err = os.Open(b.storageRoot())
@@ -263,7 +269,7 @@ func (b *backupWorker) makeArchive(ctx context.Context, db, target string) (stri
 			}
 		}
 	}
-	return name, digest, saved, err
+	return made, err
 }
 
 // removeUnfinished removes what jobs of a killed worker left behind: archives

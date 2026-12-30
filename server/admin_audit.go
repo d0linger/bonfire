@@ -68,12 +68,11 @@ func (a *app) registerAdminAudit(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/audit", route(a.adminAudit))
 	mux.HandleFunc("GET /api/admin/audit/decision", route(a.adminDecision))
 	// ServeMux also matches HEAD on a GET route. Only an actual detail read
-	// should create a decision-disclosure event, and only an actual check
-	// recomputes the chains and replaces the last verification.
+	// should create a decision-disclosure event.
 	mux.HandleFunc("HEAD /api/admin/audit/decision", getOnly)
 	mux.HandleFunc("POST /api/admin/audit/export", route(a.adminAudit))
-	mux.HandleFunc("GET /api/admin/audit/integrity", route(a.adminIntegrity))
-	mux.HandleFunc("HEAD /api/admin/audit/integrity", getOnly)
+	mux.HandleFunc("GET /api/admin/audit/integrity", route(a.auditChecks))
+	mux.HandleFunc("POST /api/admin/audit/integrity", route(a.startAuditCheck))
 	mux.HandleFunc("GET /api/admin/status", route(a.adminStatus))
 }
 
@@ -380,57 +379,6 @@ func auditCSV(items []auditEntry) (string, error) {
 	return b.String(), err
 }
 
-type auditChainCheck struct {
-	Lane    string
-	Entries int64
-	OK      bool
-}
-
-type auditVerification struct {
-	Chains []auditChainCheck
-	At     time.Time
-}
-
-func (a *app) chainChecks(ctx context.Context) ([]auditChainCheck, error) {
-	// Check adjacency, the recorded head, recomputed content hashes and any unsealed rows in one snapshot.
-	rows, err := a.db.Query(ctx, `WITH links AS(
-	  SELECT s.*,lag(s.digest,1,''::bytea) OVER(PARTITION BY s.lane ORDER BY s.position) AS previous,
-	    row_number() OVER(PARTITION BY s.lane ORDER BY s.position) AS expected FROM audit_seals s)
-	  SELECT CASE h.lane WHEN 'Betrieb' THEN 'Operations' WHEN 'Finanzen' THEN 'Finance' ELSE h.lane END,h.position,
-	    h.position=count(l.audit_id) AND coalesce(bool_and(l.position=l.expected AND
-	     l.digest=audit_row_hash(l.previous,l.lane,l.position,a,l.history_limit,l.has_operation) AND
-	     l.lane=CASE WHEN a.event IS NULL THEN 'Betrieb' ELSE 'Finanzen' END),true)
-	    AND h.digest=coalesce((SELECT s.digest FROM audit_seals s WHERE s.lane=h.lane ORDER BY s.position DESC LIMIT 1),''::bytea)
-	    AND NOT EXISTS(SELECT FROM audit u LEFT JOIN audit_seals s ON s.audit_id=u.id WHERE s.audit_id IS NULL
-	      AND h.lane=CASE WHEN u.event IS NULL THEN 'Betrieb' ELSE 'Finanzen' END)
-	  FROM audit_chain_heads h LEFT JOIN links l ON l.lane=h.lane LEFT JOIN audit a ON a.id=l.audit_id
-	  GROUP BY h.lane,h.position,h.digest ORDER BY h.lane`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[auditChainCheck])
-}
-
-func (a *app) adminIntegrity(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
-	if _, _, err := a.auditAccess(ctx, r, false); err != nil {
-		return nil, err
-	}
-	// Serialize the snapshot and its publication so status always sees the latest observation.
-	a.integrityMu.Lock()
-	defer a.integrityMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	started := time.Now().UTC()
-	checks, err := a.chainChecks(ctx)
-	if err != nil {
-		return nil, err
-	}
-	result := &auditVerification{Chains: checks, At: started}
-	a.lastIntegrity.Store(result)
-	return map[string]any{"chains": result.Chains, "at": result.At}, nil
-}
-
 func (a *app) adminStatus(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	if _, _, err := a.auditAccess(ctx, r, false); err != nil {
 		return nil, err
@@ -444,14 +392,9 @@ func (a *app) adminStatus(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if err != nil {
 		return nil, err
 	}
-	chains := []auditChainCheck{}
-	var verifiedAt *time.Time
-	if last := a.lastIntegrity.Load(); last != nil {
-		chains, verifiedAt = last.Chains, &last.At
-	}
 	stat := a.db.Stat()
 	return map[string]any{"at": time.Now().UTC(), "started": processStarted.UTC(), "runtime": runtime.Version(),
 		"build": serverBuild(), "release": release(), "postgres": version, "databaseBytes": size, "schema": schema, "sessions": sessions, "conflicts": conflicts,
 		"openConnections": stat.TotalConns(), "usedConnections": stat.AcquiredConns(), "maxConnections": stat.MaxConns(),
-		"offline": offlineEnabled(), "chains": chains, "chainsVerifiedAt": verifiedAt, "appDisk": appDiskCapacity(), "failedRequests": failedRequests.Load()}, nil
+		"offline": offlineEnabled(), "appDisk": appDiskCapacity(), "failedRequests": failedRequests.Load()}, nil
 }

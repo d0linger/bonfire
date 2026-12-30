@@ -104,10 +104,14 @@ func attachBody(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) 
 	return "Übernommen", err
 }
 
+// fileMissing is said where a document's file has not arrived yet. The device
+// that holds it sends it to this very document, so that one has to stay.
+const fileMissing = "At least one supporting document still needs to be uploaded."
+
 func completeAttachments(rows []row) error {
 	for _, r := range rows {
 		if r.Kind == "attachment" && r.Data.File == "" {
-			return fail("At least one supporting document still needs to be uploaded.")
+			return fail(fileMissing)
 		}
 	}
 	return nil

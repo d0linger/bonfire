@@ -2,7 +2,7 @@ import { amountInput, bookingDate, byName, denom, eur, totalPieces, typedCents }
 import { amountBox } from "./amount-field.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
-import { denominationFields } from "./wallet-catalog.js";
+import { countingIn, denominationFields, showPieces } from "./pieces.js";
 
 // The day a batch starts with: opening counts belong to the event's first day.
 const batchDate = (event, mode) =>
@@ -89,6 +89,7 @@ function refreshBatch(form) {
   if (alreadySaved) {
     const inputs = form.querySelector(".bulk-inputs");
     inputs.disabled = inputs.hidden = true;
+    countingIn(form, false);
     form.querySelector(".bulk-preview").hidden = true;
     const acknowledge = form.querySelector(".actions button");
     acknowledge.disabled = false;
@@ -107,6 +108,7 @@ function refreshBatch(form) {
   e.amount.required = !pieces;
   form.querySelector(".count-pieces").hidden = !pieces;
   for (const input of form.querySelectorAll(".pieces input")) input.disabled = !pieces;
+  countingIn(form, pieces);
   const pooled = entries.some((r) => r.Kind === "count" && r.Data.Phase === "Anfang" && r.Data.Fields?.countScope === "all");
   const counted = new Set(entries.filter((r) => r.Kind === "count" && r.Data.Phase === "Anfang").map((r) => r.Data.Wallet));
   const wallets = [...form.querySelectorAll('[name="wallet"]')];
@@ -134,14 +136,7 @@ function refreshBatch(form) {
   } catch {
     // Incomplete and invalid amounts stay visible while the cashier edits.
   }
-  if (pieces) {
-    for (const coin of denom) {
-      const input = e["coin" + coin];
-      form.querySelector('[data-piece="' + coin + '"]').textContent =
-        input.validity.valid ? eur(coin * Number(input.value)) : "Check quantity";
-    }
-    form.querySelector("#count-total").textContent = unit == null ? "Check quantities" : eur(unit);
-  }
+  if (pieces) showPieces(form);
   form.querySelector("#bulk-per-wallet").textContent = unit == null ? "—" : eur(unit);
   form.querySelector("#bulk-wallet-count").textContent = String(selected);
   form.querySelector("#bulk-total").textContent = unit == null ? "—" : eur(unit * selected);

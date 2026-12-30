@@ -624,13 +624,17 @@ func (a *app) changeRequiredPassword(ctx context.Context, w http.ResponseWriter,
 	return true, tx.Commit(ctx)
 }
 
-// viennaToday is the brigade's calendar day, as the database's Vienna dates read.
-// viennaToday: the binary carries its own time zone database (time/tzdata
-// in main.go), so the Vienna day never falls back to UTC.
-func viennaToday() string {
+// viennaZone never falls back to UTC: the binary carries its own time zone
+// database (time/tzdata in main.go).
+func viennaZone() *time.Location {
 	zone, err := time.LoadLocation("Europe/Vienna")
 	if err != nil {
 		panic(err)
 	}
-	return time.Now().In(zone).Format(time.DateOnly)
+	return zone
+}
+
+// viennaToday is the brigade's calendar day, as the database's Vienna dates read.
+func viennaToday() string {
+	return time.Now().In(viennaZone()).Format(time.DateOnly)
 }

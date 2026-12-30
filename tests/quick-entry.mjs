@@ -621,9 +621,14 @@ async function oneTap() {
   const news = page.getByRole("group", { name: "New in BONFIRE" });
   await news.waitFor();
   assert.equal(await news.locator("li").first().isVisible(), false);
-  assert.equal(await news.locator("summary").innerText(), "New in BONFIRE " + whatsNew.length + " changes");
-  await news.locator("summary").tap();
-  assert.deepEqual(await news.locator("li strong").allInnerTexts(), whatsNew.map((item) => item.title));
+  assert.equal(await news.locator(":scope > summary").innerText(), "New in BONFIRE " + whatsNew.length + " changes");
+  await news.locator(":scope > summary").tap();
+  // Open, it shows what the last update brought; what came before waits under it.
+  const older = news.locator("#older-news"), latest = whatsNew.filter((item) => item.edition === newsEdition), seenNow = () => news.locator("li strong").filter({ visible: true }).allInnerTexts();
+  assert.deepEqual(await seenNow(), latest.map((item) => item.title));
+  await older.getByText("Older changes (" + (whatsNew.length - latest.length) + ")", { exact: true }).tap();
+  await news.getByText(whatsNew.at(-1).title, { exact: true }).waitFor();
+  assert.deepEqual(await seenNow(), whatsNew.map((item) => item.title));
   assert.ok(await at.plain());
   await at.accessible("#news", "what is new");
   await news.getByRole("button", { name: "Open the form: Receipt together with the booking" }).click();

@@ -123,7 +123,7 @@ try {
 
   // The page opens on the invoice, grouped as the documents are used.
   assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Prices", "Reports"]);
-  assert.equal(await form.locator(".doc-tile").count(), 11);
+  assert.equal(await form.locator(".doc-tile").count(), 12);
   assert.equal(await form.locator('[name="doc"]:checked').inputValue(), "invoice");
   // Bookings are listed by who and what.
   assert.deepEqual(

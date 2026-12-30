@@ -1,4 +1,4 @@
-import { amountInput, byName, denom, eur, totalPieces, typedCents } from "./domain.js";
+import { amountInput, byName, denom, eur, floatSuggestion, totalPieces, typedCents } from "./domain.js";
 import { amountBox } from "./amount-field.js";
 import { esc, own } from "./workplace.js";
 import { verbatim } from "./i18n.js";
@@ -58,18 +58,10 @@ export function suggestedFloat(form) {
 }
 
 export function openingFloatHint(fields) {
-  if (!fields || !/^\d+$/.test(fields.suggestedFloatCents)) return "";
-  let breakdown = [];
-  if (fields.suggestedPieces) {
-    try {
-      const pieces = JSON.parse(fields.suggestedPieces);
-      breakdown = floatDenominations.filter((coin) => Number.isSafeInteger(pieces?.[coin]) && pieces[coin] > 0)
-        .map((coin) => pieces[coin] + " × " + eur(coin));
-    } catch {
-      // Older event records can have a free-text suggestion.
-    }
-  }
-  return "Suggested opening float: " + eur(Number(fields.suggestedFloatCents)) +
+  const suggested = floatSuggestion(fields);
+  if (!suggested) return "";
+  const breakdown = denom.filter((coin) => suggested.Pieces?.[coin]).map((coin) => suggested.Pieces[coin] + " × " + eur(coin));
+  return "Suggested opening float: " + eur(suggested.Amount) +
     (breakdown.length ? " (" + breakdown.join(", ") + ")" : "") + ". Enter the amount you actually counted.";
 }
 
@@ -85,49 +77,4 @@ export function updateFloatInput(form) {
     input.value = input.dataset.manual || "";
   }
   input.readOnly = counted;
-}
-
-export function denominationFields() {
-  const label = (title, control) => "<label>" + title + control + "</label>";
-  return '<div class="count-pieces"><h3>Denominations</h3><div class="pieces">' +
-      denom
-        .map(
-          (c) =>
-            '<div class="piece-row">' +
-            label(
-              eur(c),
-              '<input name="coin' +
-                c +
-                '" aria-label="Quantity of ' +
-                esc(eur(c)) +
-                '" min="0" max="1000000" inputmode="numeric" type="number" value="0" step="1"><small data-piece="' +
-                c +
-                '">' +
-                esc(eur(0)) +
-                "</small>",
-            ) +
-            '<div class="piece-steps">' +
-            [1, 2, 5, 10]
-              .map(
-                (step) =>
-                  // The steps are for pointer and touch; Tab goes from count to count.
-                  '<button type="button" class="secondary" tabindex="-1" data-denomination="' +
-                  c +
-                  '" data-step="' +
-                  step +
-                  '" aria-label="Add ' +
-                  step +
-                  " units at " +
-                  esc(eur(c)) +
-                  '">+' +
-                  step +
-                  "</button>",
-              )
-              .join("") +
-            "</div></div>",
-        )
-        .join("") +
-      '</div><p class="count-total">Counted amount <output id="count-total" aria-live="polite">' +
-      esc(eur(0)) +
-      '</output></p></div>';
 }

@@ -39,8 +39,6 @@ import (
 var migrations = schema.Files
 
 type app struct {
-	lastIntegrity     atomic.Pointer[auditVerification]
-	integrityMu       sync.Mutex
 	totp              totpStorage
 	db                *pgxpool.Pool
 	mu                sync.Mutex
@@ -904,6 +902,7 @@ func main() {
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go a.maintainSessions(stopping)
+	go a.maintainAuditChecks(stopping)
 	var metricsServer *http.Server
 	if address := os.Getenv("BONFIRE_METRICS_ADDRESS"); address != "" {
 		listener, err := net.Listen("tcp", address)

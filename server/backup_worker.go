@@ -52,6 +52,8 @@ type backupResult struct {
 	Actor   string    `json:"actor"`
 	// Retry is which automatic repeat of a failed scheduled backup this was.
 	Retry int `json:"retry,omitempty"`
+	// Name is the archive the job wrote or opened, where it came that far.
+	Name string `json:"name,omitempty"`
 }
 type backupReceipt struct {
 	Target, Name, Hash string
@@ -78,6 +80,8 @@ type backupHealth struct {
 	// known while a schedule follows it. Only Saved is part of the saved state.
 	Saved *savedBooks   `json:"saved,omitempty"`
 	New   *enteredBooks `json:"new,omitempty"`
+	// Upload is what reading the last archive back from S3 came to (checkUpload).
+	Upload string `json:"upload,omitempty"`
 }
 type backupState struct {
 	Schedules       map[string]backupSchedule `json:"schedules"`
@@ -88,6 +92,7 @@ type backupState struct {
 	Recent           []backupResult          `json:"recent"`
 	Last             map[string]backupHealth `json:"last"`
 	Probe            *backupReceipt          `json:"receipt"`
+	Tests            map[string]backupTest   `json:"tests,omitempty"`
 	KeyCopy          *backupKeyCopy          `json:"keyCopy,omitempty"`
 	// Told says when the alert address last heard of what lasts (remind).
 	Told map[string]time.Time `json:"told,omitempty"`
@@ -125,8 +130,10 @@ type backupWorker struct {
 	// entered is what each target's last archive does not hold (readEntered).
 	entered map[string]*enteredBooks
 	// historyRead: the database said when it listed the last archive,
-	// lastListed. Only the tick uses historyAsked.
+	// lastListed, and whether the last check of the audit log found it altered,
+	// logBroken. Only the tick uses historyAsked.
 	historyRead  bool
+	logBroken    bool
 	lastListed   time.Time
 	historyAsked time.Time
 	// For remind: until when no job could start, whether messages are on their
@@ -455,6 +462,7 @@ func (b *backupWorker) status(w http.ResponseWriter, r *http.Request) {
 	// A restore whose journal outlives its job is not settled yet.
 	_, journal := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
 	writeBackupJSON(w, map[string]any{"restorePending": journal == nil && !b.promoting, "keyMissing": !b.haveKey(), "active": b.active, "running": b.running, "ready": b.ready.Load(), "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String(),
+		"tests": b.tests(now), "testTurn": b.testTurn(),
 		"keyCopy": b.keyCopyStatus(now), "space": b.space, "unprotected": b.unprotected(now)})
 }
 
@@ -662,10 +670,15 @@ func (b *backupWorker) startIfDue(q backupCommand, actor, schedule string) (stri
 		}
 		b.state.Last[key] = h
 	}
+	tested := maps.Clone(b.state.Tests)
+	if q.Action == "probe" {
+		b.noteTest(q.Target, "running", now)
+	}
 	if err := b.persist(); errors.Is(err, errBackupStatePublished) {
 		log.Print("Backup start record published with uncertain directory durability")
 	} else if err != nil {
 		b.active = false
+		b.state.Tests = tested
 		if existed {
 			b.state.Last[key] = previous
 		} else {
@@ -694,11 +707,11 @@ type backupAttempt struct {
 func (b *backupWorker) run(q backupCommand, actor, key, job string, retention backupSchedule, attempt backupAttempt, pr *backupReceipt) {
 	ctx, cancel := context.WithTimeout(b.service, backupJobTimeout)
 	defer cancel()
-	var archiveDigest string
-	var saved *savedBooks
-	archived := false
+	var made writtenArchive
+	// archived: a backup is where it belongs. opened: an archive restored completely.
+	archived, opened := false, false
 	var receipt *backupReceipt
-	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor, Retry: attempt.retry}
+	result := backupResult{Job: job, Action: q.Action, Target: q.Target, At: time.Now().UTC(), Outcome: "ok", Message: "Abgeschlossen", Actor: actor, Retry: attempt.retry, Name: q.Name}
 	do := func() error {
 		ctl, err := b.connect(ctx, "postgres")
 		if err != nil {
@@ -718,7 +731,8 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			result.Message = "The S3 bucket is reachable."
 			return nil
 		case "backup":
-			result.Message, archiveDigest, saved, err = b.makeArchive(ctx, b.db.Database, q.Target)
+			made, err = b.makeArchive(ctx, b.db.Database, q.Target)
+			result.Message, result.Name = made.name, made.name
 			if errors.Is(err, syscall.ENOSPC) {
 				err = errBackupSpace
 			}
@@ -732,6 +746,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			if e != nil {
 				return e
 			}
+			opened = true
 			defer func() {
 				clean, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
@@ -772,7 +787,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 		}
 	}
 	at := backupNow()
-	previousSuccess := b.state.Last[key].LastSuccess
+	previous := b.state.Last[key]
 	var again *time.Time
 	if q.Action == "backup" || q.Action == "probe" {
 		h := b.state.Last[key]
@@ -782,7 +797,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			h.Tries, h.RetryAt = 0, nil
 			// It holds what is new, also where its record cannot be saved below.
 			if archived {
-				h.Saved = saved
+				h.Saved, h.Upload = made.saved, made.upload
 				delete(b.entered, key)
 			}
 		} else if attempt.scheduled {
@@ -790,6 +805,11 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			again = h.RetryAt
 		}
 		b.state.Last[key] = h
+	}
+	if opened {
+		b.noteTest(q.Target, "ok", at)
+	} else if q.Action == "probe" && b.service.Err() == nil {
+		b.noteTest(q.Target, "failed", at)
 	}
 	if q.Action == "probe" {
 		b.state.Probe = receipt
@@ -800,7 +820,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 	b.noteResult(result)
 	err = b.persist()
 	if err == nil && archived {
-		err = b.recordArchive(actor, archiveDigest)
+		err = b.recordArchive(actor, made.digest)
 	}
 	if err != nil {
 		log.Print("Could not record backup job completion")
@@ -811,7 +831,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			b.noteResult(result)
 			if q.Action == "backup" || q.Action == "probe" {
 				h := b.state.Last[key]
-				h.Outcome, h.LastSuccess = result.Outcome, previousSuccess
+				h.Outcome, h.LastSuccess, h.Upload = result.Outcome, previous.LastSuccess, previous.Upload
 				b.state.Last[key] = h
 			}
 			if retry := b.persist(); retry != nil {
@@ -866,11 +886,16 @@ func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult,
 		job.Outcome, job.Message = "ok", restoreComplete
 		b.state.Probe = nil
 	}
-	before := slices.Clone(b.state.Recent)
+	before, tested := slices.Clone(b.state.Recent), maps.Clone(b.state.Tests)
 	b.noteResult(job)
+	// The archive was open in full before the switch began. That is a test passed, also
+	// where the worker stopped before the job noted it, unless one was made since.
+	if t := b.state.Tests[job.Target]; t.Tried == nil || t.Tried.Before(job.At) {
+		b.noteTest(job.Target, "ok", job.At)
+	}
 	err := b.persist()
 	if err != nil {
-		b.state.Recent = before
+		b.state.Recent, b.state.Tests = before, tested
 	}
 	return job, err
 }
@@ -954,7 +979,7 @@ func safeBackupError(err error) string {
 		errBackupUnreadable.Error(), errBackupTooLarge.Error(), errBackupSpace.Error(), "Migration verification mismatch.",
 		"Schema version mismatch. Test the restore with a matching BONFIRE version.", "The checksums or financial records differ from the backup manifest.",
 		"This backup belongs to another installation or uses a legacy format. Restore is blocked.", "The file has changed since verification.",
-		"The S3 bucket is unreachable.", "Legacy archive unreadable or larger than 128 MiB. Use the external restore procedure.",
+		"The S3 bucket is unreachable.", errUploadDiffers.Error(), "Legacy archive unreadable or larger than 128 MiB. Use the external restore procedure.",
 		"pg_dump failed", "pg_restore failed", "Another backup job is active.",
 		errEarlierRestorePending.Error(),
 	} {
@@ -1242,11 +1267,9 @@ func (b *backupWorker) startDue() {
 	for _, target := range due {
 		q := backupCommand{Action: "backup", Target: target}
 		if target == "probe" {
-			files, err := b.listFiles(context.Background(), "local")
-			if err != nil || len(files) == 0 {
+			if q = b.scheduledTest(); q.Name == "" {
 				continue
 			}
-			q = backupCommand{Action: "probe", Target: "local", Name: files[0].Name}
 		}
 		if job, err := b.startIfDue(q, "service/system", target); err == nil && job != "" {
 			return
@@ -1277,6 +1300,16 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 			continue
 		}
 		fmt.Fprintf(&out, "bonfire_backup_overdue_seconds{target=%q} %d\n", target, max(int64(0), now.Unix()-deadline.Unix()))
+	}
+	// The other tests are watched by their schedule; it does not tell whether the
+	// copy in S3 had its turn.
+	if _, due := b.offsiteTestDue(); !due.IsZero() {
+		var passed int64
+		if at := b.state.Tests["s3"].Passed; at != nil {
+			passed = at.Unix()
+		}
+		fmt.Fprintf(&out, "bonfire_backup_test_success_timestamp_seconds{target=\"s3\"} %d\n", passed)
+		fmt.Fprintf(&out, "bonfire_backup_test_overdue_seconds{target=\"s3\"} %d\n", max(int64(0), now.Unix()-due.Unix()))
 	}
 	b.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -1456,6 +1489,7 @@ func runBackupWorker() error {
 			interrupted = append(interrupted, target)
 		}
 	}
+	b.seedTests(backupNow())
 	// Reported, and the sends ended, before anything below can fail or save
 	// the failure: the next start no longer sees a saved job as interrupted.
 	// A start that fails before saving reports it again.

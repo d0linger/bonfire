@@ -2,7 +2,7 @@
 // request each choice becomes, the issued originals and the state of a template.
 // Nothing here renders a document or touches the page.
 import contracts from "./contracts.json" with { type: "json" };
-import { today } from "./domain.js";
+import { byName, today } from "./domain.js";
 
 // The numbered documents without a template of their own on the Templates page.
 const hidden = ["payment_confirmation_a4", "donation_confirmation_a4", "payment_reminder_a4"];
@@ -23,11 +23,26 @@ export const documentKinds = [
   { id: "drinks", group: "Prices", name: "Drinks price cards", hint: "3 cards per page", profile: 3 },
   { id: "food", group: "Prices", name: "Food price cards", hint: "7 cards per page", profile: 4 },
   { id: "guests", group: "Prices", name: "Guest price list", hint: "To put up for guests", profile: 5 },
+  { id: "folder", group: "Reports", name: "Event folder", hint: "All sheets in one PDF" },
   { id: "count", group: "Reports", name: "Cash count sheet", hint: "With denominations", profile: 7 },
   { id: "statement", group: "Reports", name: "Event financial statement", hint: "Whole event or one bar", profile: 8 },
   { id: "reconciliation", group: "Reports", name: "Closing reconciliation", hint: "Expected and actual balance", profile: 9 },
   { id: "journal", group: "Reports", name: "Journal and supporting documents", hint: "All bookings", profile: 10 },
 ];
+// The wallets of an event as its folder lists them.
+export const folderWallets = (rows) =>
+  rows.filter((r) => r.Kind === "wallet" && !r.Data.Retired).sort((a, b) => byName(a.Data.Label, b.Data.Label));
+// The sheets of the event folder (event-folder.js). One that would be empty
+// says what it lacks.
+export function folderSheets(rows) {
+  const wallets = folderWallets(rows).length ? "" : "No wallets yet";
+  return [
+    { id: "issue", name: "Issue list with signatures", lacks: wallets },
+    { id: "counts", name: "Count sheet per wallet, with name and change float", lacks: wallets },
+    { id: "prices", name: "Price list", lacks: rows.some((r) => r.Kind === "price" && r.Data.Status === "Freigegeben") ? "" : "No approved prices yet" },
+    { id: "forms", name: "Income and expenses to fill in, should the network fail", lacks: "" },
+  ];
+}
 // Whether a donation names a contact with an address, as the A4 letter needs.
 const addressedDonor = (rows, donation) => {
   const contact = rows.find((r) => r.ID === rows.find((g) => g.ID === donation)?.Data.Contact && r.Kind === "contact");
@@ -98,6 +113,9 @@ export function documentRequest(id, values, rows) {
     request.recipients = [values.recipients || []].flat().filter((value) => known(value, ["donation"]));
     request.subject = request.recipients[0] || "";
   }
+  // Every sheet that has something to show, unless it was unticked.
+  if (kind.id === "folder")
+    request.sheets = folderSheets(rows).filter((sheet) => !sheet.lacks && !values.leftOut?.includes(sheet.id)).map((sheet) => sheet.id);
   if (kind.id === "count") request.subject = known(values.count, ["count", "plan"]);
   if (kind.id === "statement") request.bar = known(values.bar, ["bar"]);
   if (kind.id === "reconciliation" || kind.id === "journal") request.period = known(values.period, ["period"]);
