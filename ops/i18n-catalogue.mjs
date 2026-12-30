@@ -18,6 +18,7 @@ const documentModules = new Set([
   "layouts.js",
   "letter.js",
   "letter-texts.js",
+  "request-letter.js",
   "guest-sheets.js",
   "lfk.js",
   "word-profile.js",

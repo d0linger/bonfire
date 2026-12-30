@@ -901,6 +901,8 @@ export function denominationNeeds(rows) {
 export function today(moment = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(moment);
 }
+/** @param {string} day as "2027-06-19" @param {number} days */
+export const laterDay = (day, days) => new Date(Date.parse(day + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 // A moment as the pages show it: on the clock of Vienna like the audit log, so
 // times can be compared wherever the browser is set.
 export const clockTime = (moment, seconds = false) =>

@@ -3022,6 +3022,13 @@ th > label > input[type="checkbox"] {
 .doc-run .assign-row .text-button {
   color: var(--warn);
 }
+.ask-what,
+#run-count:not(strong) {
+  color: var(--muted);
+}
+#run-count:not(strong) {
+  margin-left: auto;
+}
 /* How it is paid and its day, side by side where both fit. */
 .doc-pair {
   display: grid;

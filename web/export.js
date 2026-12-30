@@ -9,6 +9,7 @@ import { t8, t9, t10 } from "bonfire:validators";
 import { tablesFor, renderTables } from "./layouts.js";
 import { addCarlito, headingFits, letterFace, letterTables, numberMark, renderLetter } from "./letter.js";
 import { letterFonts } from "./letter-fonts.js";
+import { renderRequests, requestTables } from "./request-letter.js";
 import { letterTitles } from "./letter-texts.js";
 import { lineCents } from "./positions.js";
 // The general cashbook carries the name the application gave it; documents
@@ -45,7 +46,7 @@ import {
   HeightRule,
   AlignmentType,
 } from "docx";
-import { financialLabel, denom, eur, standingBalances, summary, types, today } from "./domain.js";
+import { financialLabel, denom, eur, laterDay, standingBalances, summary, types, today } from "./domain.js";
 import contracts from "./contracts.json" with { type: "json" };
 import { logoProfiles, profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
@@ -91,6 +92,7 @@ function build(index, s, rows, opts) {
   const v = chosen?.Data || {};
   const day = documentDay(index, opts, v);
   if (index === 13) return paymentReminder(s, rows, chosen, day, opts);
+  if (index === 14) return sponsorRequest(s, rows, day, opts);
   if (index === 11 || index === 12) {
     if (chosen?.Kind !== (index === 11 ? "payment" : "donation"))
       throw Error("Choose the corresponding payment.");
@@ -173,13 +175,7 @@ function build(index, s, rows, opts) {
       },
     };
   }
-  const tpl = (s.pinnedTemplates || rows).find(
-    (r) => r.Kind === "template" && r.Data.Reference === profileID(index),
-  );
-  const config =
-    (opts.version === "draft" ? s.drafts?.[profileID(index)] : null) ||
-    tpl?.Data ||
-    {};
+  const { tpl, config } = templateOf(index, s, rows, opts);
   const org = rows.find((r) => r.Kind === "organization")?.Data;
   // A template of a document with the logo may bring its own PNG logo.
   const ownLogo = logoProfiles.includes(index) ? config.File || "" : "";
@@ -436,6 +432,41 @@ function requireAddresses(org, recipient) {
   if (!org?.Label || !org.Address) throw Error("Enter the organization's name and address before issuing the original.");
   if (!recipient?.Label || !recipient.Address) throw Error("Enter the recipient's name and address before issuing the original.");
 }
+// The template a document follows: the approved one, or the draft being edited.
+function templateOf(index, s, rows, opts) {
+  const tpl = (s.pinnedTemplates || rows).find((r) => r.Kind === "template" && r.Data.Reference === profileID(index));
+  return { tpl, config: (opts.version === "draft" ? s.drafts?.[profileID(index)] : null) || tpl?.Data || {} };
+}
+// A letter that asks one of last year's sponsors again. Who they are and what
+// they gave comes with the request, as last year's books are not open here.
+function sponsorRequest(s, rows, day, opts) {
+  const asked = opts.asked?.find((x) => x.id === opts.subject);
+  if (!asked) throw Error("Choose at least one sponsor.");
+  if (opts.until && opts.until < day) throw Error("The day to reply by is in the past.");
+  const { tpl, config } = templateOf(14, s, rows, opts);
+  const organization = rows.find((r) => r.Kind === "organization")?.Data, contact = rows.find((r) => r.Kind === "contact" && r.ID === asked.id)?.Data;
+  const title = letterHeading(14, config.Label);
+  const context = {
+    ...exportContext(14, s, rows, { date: day, title }),
+    "event.name": opts.occasion?.Name || printedWorkspace(s.event),
+    "recipient.display_name": contact?.Label, "recipient.address": contact?.Address, "recipient.salutation": contact?.Fields?.salutation,
+  };
+  const letter = { date: day, title, note: mergeText(config.Note, context), footer: config.Fields?.footer || "" };
+  return {
+    ...letter,
+    index: 14,
+    profile: profileID(14),
+    width: 210,
+    height: 297,
+    subject: asked.id,
+    number: null,
+    templateVersion: tpl?.Revision ?? 0,
+    font: letterFace(config.Fields?.font),
+    tables: requestTables(letter, { organization, contact, gifts: asked.gifts, until: opts.until, occasion: opts.occasion }),
+  };
+}
+// Several letters in one PDF and one Word file.
+export const requestLetters = async (snaps) => renderRequests(snaps, snaps[0].font === "carlito" ? await letterFonts() : null);
 // The days a payment reminder gives to pay.
 const reminderDays = 14;
 // The payment reference an issued invoice printed, from its archived snapshot:
@@ -448,7 +479,6 @@ function printedReference(invoice) {
     return "";
   }
 }
-const laterDay = (iso, days) => new Date(Date.parse(iso + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 // A payment reminder for a sponsorship invoice that is not paid in full: it
 // names the invoice in force by number and date, what came in since and the
 // amount still open, and asks for the transfer with the invoice's payment
@@ -524,6 +554,7 @@ export async function letterHeadingFits(index, version, widest) {
   );
 }
 export async function render(s) {
+  if (s.tables?.request) return requestLetters([s]);
   if (s.tables?.letterhead) {
     // The face is resolved once, so Carlito is loaded whenever it is used.
     const font = letterFace(s.font);

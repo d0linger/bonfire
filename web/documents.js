@@ -1,21 +1,16 @@
 // What the Documents page offers: the documents a person can create, the
 // request each choice becomes, the issued originals and the state of a template.
 // Nothing here renders a document or touches the page.
-import contracts from "./contracts.json" with { type: "json" };
-import { byName, today } from "./domain.js";
+import { byName, laterDay, today } from "./domain.js";
+import { profiles, profileID } from "./export-profiles.js";
 
-// The numbered documents without a template of their own on the Templates page.
-const hidden = ["payment_confirmation_a4", "donation_confirmation_a4", "payment_reminder_a4"];
-// The position of a template in the profile list; 11 and 12 are the two
-// confirmations and 13 the payment reminder.
-export const profileIndex = (reference) => {
-  const extra = hidden.indexOf(reference);
-  return extra < 0 ? contracts.findIndex((c) => c.id === reference) : 11 + extra;
-};
+// The position of a template in the profile list.
+export const profileIndex = (reference) => profiles.findIndex((_, i) => profileID(i) === reference);
 
 // One entry per document on the page. The two invoice templates are one
 // document here: the payment method decides which of them is used.
 export const documentKinds = [
+  { id: "asking", group: "Before the event", name: "Ask sponsors", hint: "A4 · to everyone from last year", profile: 14 },
   { id: "invoice", group: "Invoices and receipts", name: "Sponsorship invoice", hint: "A4 · with receipt number", original: true },
   { id: "receipt", group: "Invoices and receipts", name: "Donation receipt", hint: "A4 or A6 · with receipt number", profile: 2, original: true },
   { id: "reminder", group: "Invoices and receipts", name: "Payment reminder", hint: "A4 · for an open invoice", profile: 13, original: true },
@@ -59,10 +54,11 @@ export const receiptForm = (rows, donation) => {
   if (issued) return seriesOf(issued) === "confirmation" ? "letter" : "lfk";
   return addressedDonor(rows, donation) ? "letter" : "lfk";
 };
-export const documentKind = (id) => documentKinds.find((kind) => kind.id === id) || documentKinds[0];
+export const documentKind = (id) => documentKinds.find((kind) => kind.id === id) || documentKind("invoice");
 export const documentGroups = [...new Set(documentKinds.map((kind) => kind.group))];
 // The templates behind the documents, in the order the Templates page lists them.
 export const templateGroups = [
+  ["Before the event", [14]],
   ["Invoices and receipts", [0, 1, 2, 6]],
   ["Prices", [3, 4, 5]],
   ["Reports", [7, 8, 9, 10]],
@@ -114,9 +110,46 @@ export function invoicesDue(rows, cash) {
 // The choice among the sponsorships that stands for a run over those due.
 export const severalInvoices = "several";
 
+// Last year's sponsors, a letter to each contact to ask for support again. One
+// taken over for this year has said yes already. The letter names what was paid
+// last year, and only a sponsor who paid something is asked "again". list: as
+// sponsor-renewals.js lists them.
+export function sponsorsToAsk(list, rows) {
+  const contacts = new Map(rows.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data])), given = new Map();
+  for (const item of list) {
+    // An outgoing invoice was for goods or services, not for support.
+    if (item.sponsor.ClaimType === "invoice") continue;
+    const id = item.sponsor.Contact || item.sponsor.ID;
+    given.set(id, [...(given.get(id) || []), item]);
+  }
+  return [...given]
+    .filter(([, items]) => !items.some((item) => item.renewed))
+    .map(([id, items]) => {
+      const { Archived, ContactLabel, Label } = items[0].sponsor, contact = contacts.get(id);
+      const gifts = items
+        .map((item) => item.sponsor)
+        .filter((x) => x.Paid > 0)
+        .map((x) => ({ Label: x.Label, Cents: x.Paid, Event: x.Event.trim(), Date: x.Date }))
+        .sort((a, b) => b.Cents - a.Cents || byName(a.Label, b.Label));
+      return {
+        id, name: ContactLabel || Label, gifts, addressed: !!contact?.Address?.trim(),
+        lacks: contact ? (gifts.length ? "" : "Nothing was paid") : Archived ? "Contact archived" : "No contact chosen",
+      };
+    })
+    .sort((a, b) => byName(a.name, b.name));
+}
+// The day an answer is asked for unless another is chosen: in four weeks, but
+// before the event begins.
+export function replyDay(from, starts = "") {
+  const day = laterDay(from, 28);
+  return starts > from && starts <= day ? laterDay(starts, -1) : day;
+}
+
 // Turns the choices on the page into the request the export understands. A
 // choice that names a booking which no longer exists falls back to none.
-export function documentRequest(id, values, rows) {
+// asking: last year's sponsors a letter can ask again, which the workspace does
+// not hold, and the event support is asked for.
+export function documentRequest(id, values, rows, asking = { sponsors: [], occasion: null }) {
   const kind = documentKind(id);
   const known = (value, kinds) => (rows.some((r) => r.ID === value && kinds.includes(r.Kind)) ? value : "");
   const request = { profile: kind.profile, subject: "", version: "active" };
@@ -160,6 +193,14 @@ export function documentRequest(id, values, rows) {
     const thanked = new Set(thanksFor(rows).map((r) => r.ID));
     request.recipients = [values.recipients || []].flat().filter((value) => thanked.has(value));
     request.subject = request.recipients.includes(values.shown) ? values.shown : request.recipients[0] || "";
+  }
+  // Everyone who can be asked, unless unticked. One of the letters is shown.
+  if (kind.id === "asking") {
+    request.asked = asking.sponsors.filter((x) => !x.lacks && !values.unasked?.includes(x.id));
+    request.recipients = request.asked.map((x) => x.id);
+    request.subject = request.recipients.includes(values.shown) ? values.shown : request.recipients[0] || "";
+    request.until = values.until || "";
+    request.occasion = asking.occasion && { Name: asking.occasion.Name, Starts: asking.occasion.Starts, Ends: asking.occasion.Ends };
   }
   // Every sheet that has something to show, unless it was unticked.
   if (kind.id === "folder")

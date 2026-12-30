@@ -98,6 +98,7 @@ import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from ".
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
 import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
+import { askActions, askCount, askFields } from "./sponsor-letters.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { receiptOutbox } from "./receipt-outbox.js";
@@ -162,11 +163,13 @@ import {
   folderSheets,
   documentRequest,
   issuedOriginals,
+  replyDay,
+  sponsorsToAsk,
   thanksFor,
   templateGroups,
   templateState,
 } from "./documents.js";
-import { sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
+import { sampleAsked, sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
 import { documentDate, interfaceLanguage, translatedIn } from "./document-text.js";
 // Texts are written in English below and shown in the chosen language.
@@ -4485,7 +4488,7 @@ function formFields(k, countPhase = "", run = null) {
     f += select(
       "Reference",
       "Issuing profile",
-      profiles.map((p, i) => [profileID(i), p]),
+      templateGroups.flatMap(([, members]) => members.map((i) => [profileID(i), profiles[i]])),
     );
   else if (k === "price")
     f +=
@@ -7493,6 +7496,7 @@ function documentFields(kind) {
           .map((p) => [String(p.Version), "As of " + p.Version + " · " + dat(p.At)]),
       ])
     : "";
+  if (kind.id === "asking") return askingFields(note);
   if (kind.id === "invoice") {
     const claims = of("sponsorship");
     if (!claims.length)
@@ -7676,6 +7680,47 @@ function documentFields(kind) {
       ])
     : note("The document covers the whole workspace.");
 }
+// Last year's sponsors, for the letters that ask them again. They stand in last
+// year's workspaces, so the server is asked, once per visit of the page.
+async function fillAsked() {
+  const choice = chosenDocument();
+  if (choice.doc !== "asking" || (choice.asked && choice.asked.who === onlineUser)) return;
+  const asked = (choice.asked = { who: onlineUser, out: null, failed: false });
+  try {
+    asked.out = await api("events/renewals?event=" + encodeURIComponent(choice.event));
+  } catch {
+    asked.failed = true;
+  }
+  if (documentChoice.asked !== asked || !article.querySelector("#documents")) return;
+  paintDocumentForm();
+  refreshProof();
+}
+// An event asks for itself; in the cashbook one of this year's can be named.
+const occasions = () => events.filter((e) => !e.General && !e.Closed && e.Ends >= today());
+function asking() {
+  const { asked, values } = chosenDocument();
+  return {
+    sponsors: asked?.out ? sponsorsToAsk(renewalList(asked.out, rows(), s.event, s.assignments), rows()) : [],
+    occasion: s.event.General ? occasions().find((e) => e.ID === values.occasion) || null : s.event,
+  };
+}
+function askingFields(note) {
+  const { asked, values } = chosenDocument(), context = asking(), { sponsors, occasion } = context;
+  if (asked?.failed) return note("Last year's sponsors could not be loaded.") + '<div class="wide"><button type="button" class="secondary" data-run="ask">Try again</button></div>';
+  if (!asked?.out) return note("Loading…");
+  if (!sponsors.length)
+    return note(
+      !asked.out.from
+        ? s.event.General ? "No cashbook of an earlier year is kept here." : "Last year's event was not found. It is the one this event was copied from, or the one of the same name in the fiscal year before."
+        : asked.out.sponsors.some((x) => x.Here) ? "All of last year's sponsors have been taken over already." : "No sponsors were recorded last year.",
+    );
+  values.until ??= replyDay(today(), occasion?.Starts);
+  return (
+    askFields(asked.out.from, sponsors, documentRequest("asking", values, rows(), context).recipients) + '<div class="doc-pair wide">' +
+    (s.event.General && occasions().length ? documentSelect("occasion", "For the event", [["", "None in particular"], ...occasions().map((e) => [e.ID, e.Name, true])]) : "") +
+    '<label>Reply by<input type="date" name="until" value="' + esc(values.until) + '" min="' + esc(today()) + '"></label></div>'
+  );
+}
 // Several invoices in one run are offered where more than one is due, and
 // while the page shows what the last run issued.
 const severalOffered = (list) =>
@@ -7708,13 +7753,14 @@ function documentRequestOf(form) {
     // Of the folder's sheets those left out are kept, so one that has nothing
     // to show yet comes along once it has.
     if (name === "sheets") choice.values.leftOut = [...form.querySelectorAll('[name="sheets"]:enabled:not(:checked)')].map((el) => el.value);
-    else if (name === "invoices") {
+    else if (name === "invoices" || name === "asked") {
       // Those of the other payment method keep their ticks.
-      const boxes = [...form.querySelectorAll('[name="invoices"]:enabled')], listed = new Set(boxes.map((el) => el.value));
-      choice.values.unticked = [...(choice.values.unticked || []).filter((id) => !listed.has(id)), ...boxes.filter((el) => !el.checked).map((el) => el.value)];
+      const kept = name === "asked" ? "unasked" : "unticked";
+      const boxes = [...form.querySelectorAll('[name="' + name + '"]:enabled')], listed = new Set(boxes.map((el) => el.value));
+      choice.values[kept] = [...(choice.values[kept] || []).filter((id) => !listed.has(id)), ...boxes.filter((el) => !el.checked).map((el) => el.value)];
     }
     else choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
-  return documentRequest(choice.doc, choice.values, rows());
+  return documentRequest(choice.doc, choice.values, rows(), asking());
 }
 // What an original is made from: the booking, the claim it pays, their contact,
 // the organization and the template. The question to issue it holds for these
@@ -7742,6 +7788,7 @@ function originalSources({ subjects, ...request }) {
 }
 function documentActions(kind, request) {
   if (request.subjects) return severalActions(request);
+  if (request.asked) return asking().sponsors.length ? askActions(request.asked.length, s.event.General ? "Journal" : "Zahlungen") : "";
   const choice = chosenDocument(),
     several = kind.id === "letter" && request.recipients.length > 1,
     ready =
@@ -7937,8 +7984,11 @@ article.addEventListener("click", (e) => {
     runEnds = true;
     b.disabled = true;
     b.textContent = "Stopping after this one …";
+  } else if (run === "ask") {
+    choice.asked = null;
+    paintDocumentForm();
   } else if (run === "ticks") {
-    const boxes = [...form.querySelectorAll('[name="invoices"]:enabled')], ticked = !boxes.some((box) => box.checked);
+    const boxes = [...form.querySelectorAll('.doc-run [type="checkbox"]:enabled')], ticked = !boxes.some((box) => box.checked);
     for (const box of boxes) box.checked = ticked;
     choice.confirming = false;
     showTicks(form);
@@ -7963,13 +8013,13 @@ article.addEventListener("click", (e) => {
       article.focus();
     });
 });
-// How many invoices are ticked, their sum and what follows from it.
+// How many invoices or letters are ticked, and what follows from it.
 function showTicks(form) {
   const request = documentRequestOf(form), count = form.querySelector("#run-count");
   if (count) {
-    count.textContent = runCount(invoicesDue(rows(), request.profile === 1), request.subjects);
+    count.textContent = request.asked ? askCount(asking().sponsors, request.recipients) : runCount(invoicesDue(rows(), request.profile === 1), request.subjects);
     const all = form.querySelector('[data-run="ticks"]');
-    if (all) all.textContent = request.subjects.length ? "None" : "All";
+    if (all) all.textContent = (request.subjects || request.recipients).length ? "None" : "All";
   }
   form.querySelector("#doc-actions").innerHTML = documentActions(documentKind(chosenDocument().doc), request);
 }
@@ -8158,6 +8208,7 @@ function paintDocumentForm(focus = "") {
   if (originalBlocked?.request === JSON.stringify(request))
     blockDocumentActions(originalBlocked.message, ["docConfirm", "docIssue"], originalBlocked.reason);
   if (focus) form.querySelector(focus)?.focus();
+  void fillAsked();
 }
 // A template is shown with sample bookings, so the preview has a recipient, an
 // amount and prices even in a workspace that has none yet.
@@ -8181,6 +8232,7 @@ function templateSnapshot(snapshot, index, source = s) {
     version: "draft",
     subject: sampleSubject[index] || "",
     number: null,
+    ...(index === 14 ? { asked: sampleAsked(today()), until: replyDay(today()), occasion: s.event.General ? null : s.event } : {}),
   });
 }
 // Shows the document as it would be created now. What prevents a preview is
@@ -8222,8 +8274,8 @@ async function refreshProof() {
       const several = request.subjects || request.recipients || [], turn = article.querySelector("#proof-turn");
       turn.hidden = several.length < 2;
       turn.querySelector("span").textContent = several.indexOf(request.subject) + 1 + " of " + several.length;
-      if (kind.id === "letter" && !request.recipients.length)
-        return tell("Choose at least one recipient.");
+      if (request.recipients && !request.recipients.length)
+        return tell(request.asked && !asking().sponsors.length ? "Nothing to preview yet." : "Choose at least one recipient.");
       if (kind.id === "folder" && !request.sheets.length)
         return tell("Choose at least one sheet.");
       if (kind.original && !request.subject)
@@ -8342,6 +8394,14 @@ async function exportDocument(vals, workspace = "") {
     return;
   }
   if (vals.subjects) return issueSeveral(vals);
+  // All letters in one file to print, or to go on writing in Word.
+  if (vals.asked) {
+    const { requestLetters } = await import("./export.js"), ext = vals.format === "DOCX" ? "docx" : "pdf";
+    const made = await requestLetters(vals.recipients.map((subject) => snapshot(vals.profile, s, rows(), { ...vals, subject })));
+    const whose = vals.asked.length === 1 ? vals.asked[0].name : vals.occasion?.Name || s.event.Name;
+    download(made[ext], fileName([translatedIn(interfaceLanguage(), "Ask sponsors"), whose, today()], ext));
+    return;
+  }
   if (vals.recipients?.length > 1) {
     const files = {};
     for (const subject of vals.recipients) {
@@ -8848,7 +8908,10 @@ function originalsPanel() {
 // Price cards and lists belong to an event; the cashbook has no prices to print.
 // The general cashbook has no prices, no wallets to count and no event to
 // settle: those documents belong to events.
-const offeredDocument = (k) => !(s.event.General && (k.group === "Prices" || ["folder", "count", "statement"].includes(k.id)));
+// Last year's sponsors are asked by those who keep the books, with a connection.
+const offeredDocument = (k) =>
+  !(s.event.General && (k.group === "Prices" || ["folder", "count", "statement"].includes(k.id))) &&
+  (k.id !== "asking" || (!offlineEnabled && writableWorkspace()));
 function docs() {
   if (!offeredDocument(documentKind(chosenDocument().doc))) chosenDocument().doc = "invoice";
   const kind = documentKind(chosenDocument().doc);
@@ -8929,6 +8992,10 @@ function templatesPage() {
     '"></label></div>';
   const changed = state.draft && cfg.File !== (approved?.Data.File || "");
   const letter = index in letterTitles;
+  const [text, last] =
+    index === 14 ? ["Text between the thanks and the reply date (empty: the standard one)", "Signatures, separated by commas (empty: Kommandant, Kassier)"]
+      : letter ? ["Opening sentence (empty: the standard one)", "Closing line (empty: the organization's)"]
+        : ["Text", "Footer"];
   return (
     pageHead(
       "Templates",
@@ -8987,7 +9054,7 @@ function templatesPage() {
     ) +
     // The parser drops one line break after the tag; this one goes instead of the wording's own.
     '<label class="wide">' +
-    (letter ? "Opening sentence (empty: the standard one)" : "Text") +
+    text +
     '<textarea name="Note" rows="3">\n' +
     esc(cfg.Note || "") +
     '</textarea></label><label class="file-button text-import wide">Take the text from a Word file<input type="file" name="textFile" accept=".docx"></label>' +
@@ -9049,7 +9116,7 @@ function templatesPage() {
           ".pdf",
         )
       : "") +
-    field("footer", letter ? "Closing line (empty: the organization's)" : "Footer", "text", false, value("footer")) +
+    field("footer", last, "text", false, value("footer")) +
     // A letter keeps the margins of its originals.
     (letter ? "" : field("margin", "Page margin in mm", "number", true, value("margin", "15"))) +
     '</div></form><div class="actions">' +
@@ -9161,7 +9228,7 @@ async function approveTemplate() {
     // Originals set a letter's heading beside its number, so a heading that
     // cannot share that line is not approved. The approved version stays.
     const index = profiles.findIndex((_, i) => profileID(i) === reference);
-    if (index in letterTitles) {
+    if (index in letterTitles && index !== 14) {
       const { letterHeadingFits } = await import("./export.js");
       if (!(await letterHeadingFits(index, version, s.paperLimit ?? s.limit ?? 9999999)))
         throw letterErrors.heading();
@@ -11218,7 +11285,8 @@ function show() {
   void fillBudget();
   void fillRemoved();
   void fillContacts();
-  if (page === "Dokumente") {
+  if (page !== "Dokumente") documentChoice.asked = null;
+  else {
     paintDocumentForm();
     refreshProof();
     // The list keeps its search. It is applied once the new rows read in the language shown.
@@ -13039,12 +13107,15 @@ document.addEventListener("change", (e) => {
     if (e.target.name === "doc") choice.doc = e.target.value;
     else documentRequestOf(e.target.form);
     if (e.target.name === "paper") choice.paperChosen = true;
+    // The day to answer by follows the event until it is chosen by hand.
+    if (e.target.name === "until") choice.untilChosen = true;
+    if (e.target.name === "occasion" && !choice.untilChosen) delete choice.values.until;
     if (["doc", "sponsorship"].includes(e.target.name)) delete choice.done;
     // Of several documents the one just ticked is shown.
-    if (["invoices", "recipients"].includes(e.target.name) && e.target.checked) choice.values.shown = e.target.value;
+    if (["invoices", "recipients", "asked"].includes(e.target.name) && e.target.checked) choice.values.shown = e.target.value;
     // A choice of document, booking or payment method changes which details
     // are asked, and the form and date a booking starts from.
-    if (["doc", "sponsorship", "method", "donation", "cashPayment"].includes(e.target.name))
+    if (["doc", "sponsorship", "method", "donation", "cashPayment", "occasion"].includes(e.target.name))
       paintDocumentForm(
         e.target.name === "doc"
           ? '[name="doc"]:checked'

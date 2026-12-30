@@ -122,8 +122,8 @@ try {
   };
 
   // The page opens on the invoice, grouped as the documents are used.
-  assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Prices", "Reports"]);
-  assert.equal(await form.locator(".doc-tile").count(), 12);
+  assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Before the event", "Invoices and receipts", "Prices", "Reports"]);
+  assert.equal(await form.locator(".doc-tile").count(), 13);
   assert.equal(await form.locator('[name="doc"]:checked').inputValue(), "invoice");
   // Three wait for their invoice, so it opens on all of them (invoice-run.mjs).
   // Below that, bookings are listed by who and what.
@@ -334,8 +334,8 @@ try {
     editor = page.locator("#template"),
     chip = page.locator(".doc-editor-head .st"),
     drinks = "price_drinks_a4_3up";
-  assert.deepEqual(await list.locator("li.group").allTextContents(), ["Invoices and receipts", "Prices", "Reports"]);
-  assert.equal(await list.locator("button").count(), 11);
+  assert.deepEqual(await list.locator("li.group").allTextContents(), ["Before the event", "Invoices and receipts", "Prices", "Reports"]);
+  assert.equal(await list.locator("button").count(), 12);
   assert.deepEqual([...new Set(await list.locator(".st").allTextContents())], ["Standard"]);
   await previewed("Sponsorship invoice · bank transfer · A4 · Standard template");
   // The workspace has an approved drink and no food: the food cards show sample prices.
@@ -896,7 +896,7 @@ try {
   await settled(page);
   await page.locator('nav [data-page="Dokumente"]').click();
   await form.waitFor();
-  assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Reports"]);
+  assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Before the event", "Invoices and receipts", "Reports"]);
   // Prepare email suggests the contact's address only while the contact
   // still carries the name the original was issued to.
   const mailTo = async () => {

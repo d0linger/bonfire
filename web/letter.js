@@ -210,9 +210,9 @@ export function letterTables(index, s, rows, subject, opts = {}) {
   };
 }
 
-const PT = 25.4 / 72;
-const page = { width: 210, height: 297, left: 25, top: 25, bottom: 20 };
-const measure = 160; // the width between the margins
+export const PT = 25.4 / 72;
+export const page = { width: 210, height: 297, left: 25, top: 25, bottom: 20 };
+export const measure = 160; // the width between the margins
 const logoBox = { x: 41.81, width: 120.12, height: 37.78 };
 const columns = [29.09, 93.26, 37.5];
 // Measured in the originals: the table's left border, the cell margin of 108
@@ -227,7 +227,7 @@ const faces = {
   times: { pdf: "times", word: "Times New Roman", line: 1.149, ascent: 0.891 },
   courier: { pdf: "courier", word: "Courier New", line: 1.133, ascent: 0.833 },
 };
-const twips = (mm) => Math.round((mm * 1440) / 25.4);
+export const twips = (mm) => Math.round((mm * 1440) / 25.4);
 const pixels = (mm) => Math.round((mm * 96) / 25.4);
 const alignment = {
   left: AlignmentType.LEFT,
@@ -251,7 +251,7 @@ export function pngSize(data) {
 export const letterFace = (font) => (Object.hasOwn(faces, font) ? font : "carlito");
 // A new letter document in its face. fonts holds Carlito's regular and bold
 // files in base64, needed only when the letter is set in it.
-function letterDocument(font, fonts) {
+export function letterDocument(font, fonts) {
   const face = faces[letterFace(font)];
   const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
   if (face === faces.carlito) {
@@ -282,6 +282,100 @@ export function headingFits(title, mark, font, fonts) {
   const { pdf, face } = letterDocument(font, fonts);
   return headingRoom(pdf, face, title, mark);
 }
+
+// The logo at the top margin or, without one, the brigade's name and address in
+// its place, centred. Either way the recipient stays where an envelope or a
+// fold expects it. Gives the paragraphs for Word and where the letter goes on.
+export function letterhead(pdf, face, spec) {
+  const word = [];
+  if (spec.logo) {
+    const [w, h] = pngSize(spec.logo);
+    if (!w || !h) throw letterErrors.logo();
+    const scale = Math.min(logoBox.width / w, logoBox.height / h);
+    const width = w * scale,
+      tall = h * scale,
+      x = logoBox.x + (logoBox.width - width) / 2;
+    pdf.addImage("data:image/png;base64," + spec.logo, "PNG", x, page.top, width, tall, undefined, "FAST");
+    word.push(
+      new Paragraph({
+        style: "Logo",
+        indent: { left: twips(x - page.left) },
+        spacing: { after: twips(logoBox.height - tall) },
+        children: [
+          new ImageRun({
+            type: "png",
+            data: Uint8Array.from(atob(spec.logo), (c) => c.charCodeAt(0)),
+            transformation: { width: pixels(width), height: pixels(tall) },
+          }),
+        ],
+      }),
+    );
+  } else if (spec.sender?.length) {
+    // The name in 14 pt bold, the address below it in 11 pt.
+    const use = (size) => {
+      pdf.setFont(face.pdf, size === 14 ? "bold" : "normal");
+      pdf.setFontSize(size);
+    };
+    const height = (size) => size * face.line * PT;
+    const lines = spec.sender.flatMap((text, i) => {
+      const size = i ? 11 : 14;
+      use(size);
+      return pdf.splitTextToSize(text, measure).map((line) => ({ line, size }));
+    });
+    const used = lines.reduce((n, l) => n + height(l.size), 0);
+    if (used > logoBox.height) throw letterErrors.sender();
+    let top = page.top;
+    lines.forEach(({ line, size }, i) => {
+      use(size);
+      pdf.text(line, page.left + measure / 2, top + size * face.ascent * PT, { align: "center" });
+      top += height(size);
+      word.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: {
+            line: twips(height(size)),
+            lineRule: LineRuleType.EXACT,
+            after: i === lines.length - 1 ? twips(logoBox.height - used) : 0,
+          },
+          children: [new TextRun({ text: line, size: size * 2, bold: size === 14 })],
+        }),
+      );
+    });
+  } else word.push(new Paragraph({ spacing: { line: twips(logoBox.height), lineRule: LineRuleType.EXACT } }));
+  // The logo's line ends a little below the picture, in Word as in the originals.
+  return { word, y: page.top + logoBox.height + 0.1 };
+}
+// The styles and the paper of a letter's Word file.
+export const letterStyles = (face, size) => ({
+  default: {
+    document: {
+      run: { font: face.word, size: size * 2 },
+      paragraph: { spacing: { before: 0, after: 0, line: 240, lineRule: LineRuleType.AUTO } },
+    },
+  },
+  paragraphStyles: [{ id: "Logo", name: "Logo", basedOn: "Normal", run: { size: 2 } }],
+});
+export const letterPaper = {
+  size: { width: twips(page.width), height: twips(page.height) },
+  margin: {
+    top: twips(page.top),
+    right: twips(page.left),
+    bottom: twips(page.bottom),
+    left: twips(page.left),
+    header: 708,
+    footer: 708,
+  },
+};
+// Pages are counted where a letter has several.
+export const pageCounts = (total) =>
+  new Footer({
+    children: [
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [new TextRun({ children: ["Seite ", PageNumber.CURRENT, " von ", total], size: 18 })],
+      }),
+    ],
+  });
 
 export async function renderLetter(s, fonts) {
   const spec = s.tables,
@@ -488,60 +582,9 @@ export async function renderLetter(s, fonts) {
     return top;
   }
 
-  // The logo sits at the top margin. Without one, the brigade's name and
-  // address take its place, centred. Either way the recipient stays where an
-  // envelope or a fold expects it.
-  if (spec.logo) {
-    const [w, h] = pngSize(spec.logo);
-    if (!w || !h) throw letterErrors.logo();
-    const scale = Math.min(logoBox.width / w, logoBox.height / h);
-    const width = w * scale,
-      tall = h * scale,
-      x = logoBox.x + (logoBox.width - width) / 2;
-    pdf.addImage("data:image/png;base64," + spec.logo, "PNG", x, page.top, width, tall, undefined, "FAST");
-    word.push(
-      new Paragraph({
-        style: "Logo",
-        indent: { left: twips(x - page.left) },
-        spacing: { after: twips(logoBox.height - tall) },
-        children: [
-          new ImageRun({
-            type: "png",
-            data: Uint8Array.from(atob(spec.logo), (c) => c.charCodeAt(0)),
-            transformation: { width: pixels(width), height: pixels(tall) },
-          }),
-        ],
-      }),
-    );
-  } else if (spec.sender?.length) {
-    // The name in 14 pt bold, the address below it in 11 pt.
-    const lines = spec.sender.flatMap((text, i) => {
-      use(i ? 11 : 14, !i);
-      return pdf.splitTextToSize(text, measure).map((line) => ({ line, size: i ? 11 : 14, bold: !i }));
-    });
-    const used = lines.reduce((n, l) => n + height(l.size), 0);
-    if (used > logoBox.height) throw letterErrors.sender();
-    let top = page.top;
-    lines.forEach((l, i) => {
-      use(l.size, l.bold);
-      pdf.text(l.line, page.left + measure / 2, top + baseline(l.size), { align: "center" });
-      top += height(l.size);
-      word.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: {
-            line: twips(height(l.size)),
-            lineRule: LineRuleType.EXACT,
-            after: i === lines.length - 1 ? twips(logoBox.height - used) : 0,
-          },
-          children: [run(l.line, l.size, l.bold)],
-        }),
-      );
-    });
-  } else
-    word.push(new Paragraph({ spacing: { line: twips(logoBox.height), lineRule: LineRuleType.EXACT } }));
-  // The logo's line ends a little below the picture, in Word as in the originals.
-  y = page.top + logoBox.height + 0.1;
+  const head = letterhead(pdf, face, spec);
+  word.push(...head.word);
+  y = head.y;
   blank(2);
   use(14);
   if (spec.address.flatMap((line) => pdf.splitTextToSize(line, measure)).length > 7)
@@ -615,49 +658,11 @@ export async function renderLetter(s, fonts) {
       pdf.text("Seite " + i + " von " + pages, page.left + measure / 2, page.height - 10, { align: "center" });
     }
   const doc = new Document({
-    styles: {
-      default: {
-        document: {
-          run: { font: face.word, size: 28 },
-          paragraph: { spacing: { before: 0, after: 0, line: 240, lineRule: LineRuleType.AUTO } },
-        },
-      },
-      paragraphStyles: [{ id: "Logo", name: "Logo", basedOn: "Normal", run: { size: 2 } }],
-    },
+    styles: letterStyles(face, 14),
     sections: [
       {
-        properties: {
-          page: {
-            size: { width: twips(page.width), height: twips(page.height) },
-            margin: {
-              top: twips(page.top),
-              right: twips(page.left),
-              bottom: twips(page.bottom),
-              left: twips(page.left),
-              header: 708,
-              footer: 708,
-            },
-          },
-        },
-        ...(pages > 1
-          ? {
-              footers: {
-                default: new Footer({
-                  children: [
-                    new Paragraph({
-                      alignment: AlignmentType.CENTER,
-                      children: [
-                        new TextRun({
-                          children: ["Seite ", PageNumber.CURRENT, " von ", PageNumber.TOTAL_PAGES],
-                          size: 18,
-                        }),
-                      ],
-                    }),
-                  ],
-                }),
-              },
-            }
-          : {}),
+        properties: { page: letterPaper },
+        ...(pages > 1 ? { footers: { default: pageCounts(PageNumber.TOTAL_PAGES) } } : {}),
         children: word,
       },
     ],

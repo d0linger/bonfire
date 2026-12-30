@@ -26,7 +26,7 @@ export default defineConfig([
   ...Object.entries({
     "app.js": 1105,
     "admin-backup.js": 435,
-    "letter.js": 364,
+    "letter.js": 280,
     "export.js": 360,
     "admin-users.js": 299,
     "layouts.js": 298,

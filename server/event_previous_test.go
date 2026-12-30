@@ -224,8 +224,15 @@ func TestSponsorRenewals(t *testing.T) {
 				len(r.Lines) != 1 || r.Lines[0].Description != "Board at the station" || !r.General) {
 				t.Errorf("the receivable lost what a new one starts from: %+v", r)
 			}
+			// Paid in two parts, or not at all: a letter thanks for what came in.
+			if got, want := [2]any{r.Date, r.Paid}, map[string][2]any{"Paid for the fair": {"2393-03-01", int64(3000)}, "Board": {"2393-02-01", int64(0)}}[r.Label]; want[0] != nil && got != want {
+				t.Errorf("%s is dated and paid %v, not %v", r.Label, got, want)
+			}
 		}
 		for _, r := range out["others"].([]renewal) {
+			if r.Date != "" || r.Paid != 0 {
+				t.Errorf("a receivable of this year came with its date and payments: %+v", r)
+			}
 			others = append(others, strings.TrimSuffix(r.Label+"|"+r.Space+"|"+r.Event+"|"+r.Renews, "|"))
 		}
 		slices.Sort(sponsors)

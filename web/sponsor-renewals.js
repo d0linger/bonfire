@@ -3,7 +3,7 @@
 // payments and costs those of last year's event and the cashbook's for it.
 import { amountInput, eur, mergedContact, renewedSponsors, sameWords, typedCents } from "./domain.js";
 import { amountBox } from "./amount-field.js";
-import { esc, named, own } from "./workplace.js";
+import { esc, named, own, route } from "./workplace.js";
 import { verbatim } from "./i18n.js";
 
 // A contact as the server gives those of other workspaces: one merged into
@@ -60,8 +60,10 @@ export function renewalPanel(from, list, ticked, folded) {
     '<div class="list"><table class="renewal-list"><thead><tr><th scope="col"><span class="visually-hidden">Select</span></th><th scope="col">Sponsor</th><th scope="col">Receivable</th>' +
     (events ? '<th scope="col">Event</th>' : "") +
     '<th scope="col" class="num">Amount</th><th aria-label="Actions"></th></tr></thead><tbody>' + list.map(row).join("") + "</tbody></table></div>" +
-    (open.length > 1
-      ? '<div class="actions"><button type="button" data-act="renewSelected" aria-haspopup="dialog">Create selected receivables</button><button type="button" class="secondary" data-act="renewAll">Select all</button></div>'
+    (open.length
+      ? '<div class="actions">' +
+        (open.length > 1 ? '<button type="button" data-act="renewSelected" aria-haspopup="dialog">Create selected receivables</button><button type="button" class="secondary" data-act="renewAll">Select all</button>' : "") +
+        route("Dokumente", "Ask by letter").replace("<button ", '<button data-doc="asking" ') + "</div>"
       : "") +
     "</details></section>"
   );
