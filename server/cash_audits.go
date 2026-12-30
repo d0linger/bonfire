@@ -291,8 +291,8 @@ func (a *app) changeCashAudit(ctx context.Context, r *http.Request, event string
 func (q cashAuditRequest) recorded(ctx context.Context, tx pgx.Tx, event string) (bool, error) {
 	var same bool
 	err := tx.QueryRow(ctx, `SELECT event=$2 AND revision=1 AND audited_on=$3 AND until=$4 AND auditors=$5 AND place=$6 AND result=$7 AND note=$8
-			AND compared=$9 AND asked=$10 AND settled=$11 AND bookings=$12 AND income=$13 AND spent=$14 FROM cash_audits WHERE id=$1`,
-		q.ID, event, q.Day, q.Books.Until, q.Auditors, q.Place, q.Result, q.Note, q.Compared, q.Asked, q.Settled, q.Books.Bookings, q.Books.Income, q.Books.Spent).Scan(&same)
+			AND compared=$9 AND asked=$10 AND settled=$11 AND bookings=$12 AND income=$13 AND spent=$14 AND state=$15 FROM cash_audits WHERE id=$1`,
+		q.ID, event, q.Day, q.Books.Until, q.Auditors, q.Place, q.Result, q.Note, q.Compared, q.Asked, q.Settled, q.Books.Bookings, q.Books.Income, q.Books.Spent, q.State).Scan(&same)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -354,9 +354,9 @@ func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error
 	}
 	fingerprint := sha256.Sum256([]byte(d.Event + "\n" + q.Books.Until + "\n" + string(raw)))
 	if _, err = tx.Exec(ctx, `INSERT INTO cash_audits(id,event,audited_on,until,auditors,place,result,note,compared,asked,settled,
-			bookings,income,spent,opening,books,fingerprint,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+			bookings,income,spent,opening,books,fingerprint,state,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
 		q.ID, d.Event, q.Day, q.Books.Until, q.Auditors, q.Place, q.Result, q.Note, q.Compared, q.Asked, q.Settled,
-		bookings, income, spent, opening, raw, fingerprint[:], d.User); err != nil {
+		bookings, income, spent, opening, raw, fingerprint[:], state, d.User); err != nil {
 		return err
 	}
 	return audit(ctx, tx, d.Event, d.User, "Kassenprüfung eingetragen", q.Day)

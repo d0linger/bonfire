@@ -283,8 +283,11 @@ func TestCashAudits(t *testing.T) {
 	enter("", 0, "income", booking("Synthetic refund", "1998-02-02", 10))
 	f.atomic(a.saveCashAudit, save, once)
 	for _, other := range []map[string]any{{"Place": "elsewhere"}, {"Compared": 1}, books("1998-01-10", 1, 0, 2360), books(day, 3, 9000, 2360)} {
+		other["State"] = once["State"]
 		f.refused(409, auditStale, a.saveCashAudit, save, body(id, other))
 	}
+	// Nor does one that says the same of the books as they are by now.
+	f.refused(409, auditStale, a.saveCashAudit, save, body(id, nil))
 	got := list()
 	if len(got) != 1 || got[0].ID != id || got[0].Revision != 1 || got[0].Day != "1998-01-25" || got[0].Until != day || got[0].Place != "Station" ||
 		!slices.Equal(got[0].Auditors, []string{"Synthetic First", "Synthetic Second"}) || got[0].Compared != 2 || got[0].Asked != 2 || got[0].Settled != 1 ||

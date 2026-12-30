@@ -168,6 +168,28 @@ try {
   assert.deepEqual(sent, []);
   await page.unroute("**/api/booking-evidence?**");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  // Where the part that reads a PDF cannot be loaded nothing is wrong with the receipt: no slip is printed without it.
+  await viewer(false);
+  await choose();
+  await slip(paid).check();
+  await page.route("**/pdf-worker.js", (route) => route.abort());
+  await create.click();
+  await dialog.getByText("Could not load the print preview.").waitFor();
+  await page.unroute("**/pdf-worker.js");
+  // Given up while a receipt of several pages is drawn, the rest of them is left.
+  await page.evaluate(() => {
+    const own = CanvasRenderingContext2D.prototype.getImageData;
+    window.drawnPages = 0;
+    CanvasRenderingContext2D.prototype.getImageData = function (...box) {
+      if (!window.drawnPages++) document.querySelector('#entry-dialog [data-act="cancel"]').click();
+      return own.apply(this, box);
+    };
+  });
+  await create.click();
+  await page.waitForFunction(() => window.drawnPages && !document.querySelector("dialog[open]"));
+  await idle();
+  assert.equal(await page.evaluate(() => window.drawnPages), 1);
+  assert.deepEqual(sent, []);
 
   // One booking's slip with its receipt from its details; one without a receipt has no such button.
   await viewer(false);

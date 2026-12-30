@@ -4,7 +4,8 @@
 -- books as they were: each booking up to a day with its revision and its
 -- receipts. The words can be corrected; the books and their fingerprint stay
 -- as recorded, so that a later change shows and a printed protocol can be told
--- to belong to them.
+-- to belong to them. By the state of all the entries, as the page showed it, a
+-- request that is sent once more is told from one for other books.
 CREATE TABLE cash_audits (
     id uuid PRIMARY KEY,
     event uuid NOT NULL REFERENCES event_records(id),
@@ -24,6 +25,7 @@ CREATE TABLE cash_audits (
     opening bigint,
     books jsonb NOT NULL,
     fingerprint bytea NOT NULL CHECK (octet_length(fingerprint)=32),
+    state text NOT NULL,
     recorded_by text NOT NULL REFERENCES users,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CHECK (until<=audited_on),

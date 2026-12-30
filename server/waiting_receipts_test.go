@@ -94,7 +94,7 @@ func TestWaitingReceipts(t *testing.T) {
 
 	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": noted + ", changed"})
 	f.refused(422, "Invalid input.", a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": strings.Repeat("ä", 201)})
-	f.refused(409, receiptGone, a.changeWaitingReceipt, change, map[string]any{"ID": uuid(), "Note": "gone"})
+	f.refused(410, receiptGone, a.changeWaitingReceipt, change, map[string]any{"ID": uuid(), "Note": "gone"})
 	if got = waiting(); got[0].Note != noted+", changed" || got[1].Note != "" {
 		t.Fatalf("the notes: %+v", got)
 	}
@@ -147,9 +147,9 @@ func TestWaitingReceipts(t *testing.T) {
 	// Another account that books the same receipt is refused with its whole booking.
 	_, twice := booked(first, day)
 	f.refused(409, receiptGone, a.syncEvent, path, twice)
-	f.refused(409, receiptGone, a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": "late"})
+	f.refused(410, receiptGone, a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": "late"})
 	// And a photo that arrives once more waits for no second booking.
-	f.atomic(a.addWaitingReceipt, list, keep(first, "till.jpg", "the first receipt"))
+	f.refused(410, receiptGone, a.addWaitingReceipt, list, keep(first, "till.jpg", "the first receipt"))
 	if entries() != after || count() != 1 {
 		t.Fatal("a receipt was booked or kept twice")
 	}
@@ -164,6 +164,8 @@ func TestWaitingReceipts(t *testing.T) {
 	f.atomic(a.addWaitingReceipt, list, keep(third, "till.jpg", "the third receipt"))
 	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": third, "Remove": true})
 	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": third, "Remove": true})
+	// Nor does one that was removed come back with a late repeat.
+	f.refused(410, receiptGone, a.addWaitingReceipt, list, keep(third, "till.jpg", "the third receipt"))
 	if len(waiting()) != 0 || f.value("SELECT count(*)::text FROM waiting_receipt_files") != "0" {
 		t.Fatal("a removed receipt is still there")
 	}
@@ -209,7 +211,7 @@ func TestWaitingReceipts(t *testing.T) {
 	if err = booking.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err = <-repeated; err != nil || count() != 0 {
+	if err = <-repeated; err == nil || err.Error() != receiptGone || count() != 0 {
 		t.Fatalf("a receipt booked meanwhile waits again: %v, %d", err, count())
 	}
 

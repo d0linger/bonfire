@@ -145,8 +145,9 @@ try {
       const reader = "reader-" + tag, password = randomUUID();
       await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: ledger.ID });
       await signIn(basic(reader, password));
+      // A page still open for another account asks to sign in again, with the address it had.
+      await page.goto("about:blank");
       await page.goto(at("Journal"));
-      await page.reload();
       await copy();
       await done.getByText("3 bookings copied").waitFor();
       assert.equal(await page.getByRole("button", { name: /receipt slips/ }).count(), 0);

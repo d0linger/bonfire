@@ -35,6 +35,8 @@ const mostWaitingReceipts = 200
 const (
 	receiptGone  = "This receipt is no longer waiting: someone booked or removed it."
 	bookkeepOnly = "Write access is required."
+	// receiptKept is what the log says of each receipt that came. It outlasts the receipt.
+	receiptKept = "Beleg zum Verbuchen abgelegt"
 )
 
 // waitingReceipts lists them in the order they were taken.
@@ -105,13 +107,14 @@ func (a *app) writesReceipts(ctx context.Context, tx pgx.Tx, r *http.Request) (s
 }
 
 // waitingReceiptsLock lets all that keeps, books or removes a waiting receipt follow one another
-// (lockBatchResources takes it for a booking): a late repeat of an upload then finds the receipt
-// booked and does not keep it once more.
+// (lockBatchResources takes it for a booking): a late repeat of an upload then finds what became
+// of the receipt.
 const waitingReceiptsLock = "waiting-receipts"
 
 // addWaitingReceipt keeps a receipt, once however often it is sent: the page
-// names it by an ID of its own, which its supporting document keeps. A note
-// follows by itself (changeWaitingReceipt), so a late repeat brings no old one.
+// names it by an ID of its own, which its supporting document keeps. One booked
+// or removed before it is sent again after a lost answer does not come back. A
+// note follows by itself (changeWaitingReceipt), so a repeat brings no old one.
 func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		ID, Name      string
@@ -142,32 +145,29 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 	if err != nil {
 		return nil, err
 	}
-	// One whose answer was lost may even be booked by now.
-	var booked bool
+	var waits, came bool
 	var waiting int
-	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE id=$1 AND kind='attachment'),(SELECT count(*) FROM waiting_receipts WHERE id::text<>$1)", in.ID).Scan(&booked, &waiting); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM waiting_receipts WHERE id::text=$1),EXISTS(SELECT FROM audit WHERE action=$2 AND subject=$1),
+		(SELECT count(*) FROM waiting_receipts)`, in.ID, receiptKept).Scan(&waits, &came, &waiting); err != nil {
 		return nil, err
 	}
 	saved := map[string]bool{"saved": true}
-	if booked {
+	switch {
+	case waits:
 		return saved, nil
-	}
-	if waiting >= mostWaitingReceipts {
+	case came:
+		return nil, problem{410, receiptGone}
+	case waiting >= mostWaitingReceipts:
 		return nil, problem{409, "Too many receipts are waiting. Book or remove some of them first."}
 	}
 	digest := sha256.Sum256(in.File)
-	tag, err := tx.Exec(ctx, "INSERT INTO waiting_receipts(id,name,size,digest,taken_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING",
-		in.ID, in.Name, len(in.File), digest[:], user)
-	if err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipts(id,name,size,digest,taken_by) VALUES($1,$2,$3,$4,$5)", in.ID, in.Name, len(in.File), digest[:], user); err != nil {
 		return nil, err
-	}
-	if tag.RowsAffected() == 0 {
-		return saved, nil
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipt_files(receipt,file,preview) VALUES($1,$2,$3)", in.ID, in.File, in.Preview); err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Beleg zum Verbuchen abgelegt',$2)", user, in.ID); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", user, receiptKept, in.ID); err != nil {
 		return nil, err
 	}
 	return saved, tx.Commit(ctx)
@@ -202,7 +202,7 @@ func (a *app) changeWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r
 			return nil, err
 		}
 		if tag.RowsAffected() == 0 {
-			return nil, problem{409, receiptGone}
+			return nil, problem{410, receiptGone}
 		}
 		return saved, tx.Commit(ctx)
 	}

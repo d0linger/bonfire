@@ -14,14 +14,14 @@ import { OPS, PDFWorker, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 // Each file gets a worker started here. pdf.js would do without any once one
 // could not be loaded, as without a network for a moment, and then show no PDF
-// until the app starts anew.
+// until the app starts anew. unloaded tells this error from a damaged file's.
 async function startWorker() {
   const port = new Worker("/pdf-worker.js", { type: "module" });
   try {
     // Its first message says that it is there.
     await new Promise((resolve, reject) => {
       port.onmessage = resolve;
-      port.onerror = () => reject(Error("Could not load the print preview."));
+      port.onerror = () => reject(Object.assign(Error("Could not load the print preview."), { unloaded: true }));
     });
     return { port, worker: new PDFWorker({ port }) };
   } catch (e) {

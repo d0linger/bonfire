@@ -108,9 +108,10 @@ function outbox(list, { api, paint, over }) {
       while (!settled(x) && !over.aborted) await bring(x);
     } catch (e) {
       if (e.status === 401) throw e;
-      // The server says what is wrong with the file, or that the receipt is gone, which needs no note.
-      x.gone = x.kept && e.status === 409;
-      if (x.gone) x.Note = x.noted;
+      // The server says what is wrong with the file, or that the receipt is gone, which needs no note:
+      // one sent again after a lost answer may be booked by now.
+      x.gone = e.status === 410;
+      if (x.gone) Object.assign(x, { kept: true, Note: x.noted });
       Object.assign(x, { why: reason(e), final: x.gone || !!e.final || e.status === 422 });
       // One refused for what it is never got there.
       if (x.final) x.file = x.body = null;
@@ -150,6 +151,13 @@ function outbox(list, { api, paint, over }) {
   };
 }
 
+// Takes over what the server has of a receipt of the sheet. A note typed here
+// goes there still; where none was, the one there may be another account's.
+function takeOver(x, r) {
+  const typed = x.Note !== x.noted, input = x.row?.querySelector("input");
+  if (!typed && input?.value.trim() === x.Note) input.value = r.Note;
+  Object.assign(x, { ...r, Note: typed ? x.Note : r.Note, noted: r.Note, kept: true, why: "", file: null, body: null });
+}
 function newRow(x) {
   const row = document.createElement("li");
   row.dataset.collected = x.ID;
@@ -170,7 +178,7 @@ function paintRow(x, i) {
   }
   if (x.Preview && !part("img")) part(".collected-picture").innerHTML = '<img alt="" src="data:image/jpeg;base64,' + esc(x.Preview) + '">';
   part("small").innerHTML = x.kept ? esc(takenAt(x.At)) + (x.Own ? "" : " · " + own(x.By)) : x.busy ? "is being saved…" : "not saved yet";
-  part('[data-collect="one"]').hidden = !x.kept;
+  part('[data-collect="one"]').hidden = !x.kept || !!x.gone;
   part(".collected-why").innerHTML = x.why ? "<span>" + esc(x.why) + "</span>" + (x.final ? "" : ' <button type="button" class="text-button" data-collect="again">Try again</button>') : "";
 }
 // What the sheet says about all of them.
@@ -220,7 +228,7 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
     try {
       const stored = await api("waiting-receipts"), here = new Map(list.map((x) => [x.ID, x]));
       // One whose answer was lost turns out to be there.
-      for (const r of stored) if (here.has(r.ID)) Object.assign(here.get(r.ID), { ...r, Note: here.get(r.ID).Note, noted: r.Note, kept: true, why: "", file: null, body: null });
+      for (const r of stored) if (here.has(r.ID)) takeOver(here.get(r.ID), r);
       list.unshift(...stored.filter(({ ID }) => !here.has(ID) && !removed.has(ID)).map((r) => ({ ...r, noted: r.Note, kept: true })));
     } catch (e) {
       if (e.status === 401) return;

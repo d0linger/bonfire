@@ -11,7 +11,7 @@ const contacts = [
   row("old", "contact", { Label: "Example Works Ltd", Retired: true, Fields: { mergedInto: "firm" } }),
   row("giver", "contact", { Label: "Erika Example", Fields: { distinct: "the elder" } }),
 ];
-const plain = (html) => html.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, " ").replace(/[\s\u00a0]+/g, " ").replace(/ ·/g, " ·").trim();
+const plain = (html) => html.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, " ").replace(/[\s\u00a0]+/g, " ").trim();
 
 test("bookings of every year are put to their contact, and what settles them is counted, not listed", () => {
   const book = contactBook([

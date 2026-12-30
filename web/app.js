@@ -551,7 +551,7 @@ function recordDraft(form, withAttempt) {
   return {
     user: onlineUser.user, role: onlineUser.role, year: selectedYear, workspace: s.event.ID,
     page, kind, edited: edit?.ID, revision: edit?.Revision, baseline: recordBaseline,
-    values: recordValues(form), copiedContact: carriedContact(form), attempt: withAttempt ? recordAttempt : null,
+    values: recordValues(form), held: form.heldValues, copiedContact: carriedContact(form), attempt: withAttempt ? recordAttempt : null,
     // The chosen invoice's supplier, which a form without a contact field
     // carries unseen, and the values it filled in, which another invoice replaces.
     billContact: form.dataset.billContact || "", billFilled: form.dataset.billFilled || "",
@@ -2234,7 +2234,7 @@ function checkSlips(ids, below = false) {
   if (below && ids.length > 200) throw Error("Print at most 200 receipt slips with their receipts at a time. Narrow the cashbook with a filter.");
 }
 // Draws the receipts of bookings, those the receipt check shows, to print them
-// below their slips: gives each booking's pages. told hears before each receipt
+// below their slips: gives each booking's pages. told hears before each of them
 // how far it is; once it answers false, nobody waits any more and none is given.
 async function slipReceipts(chosen, room, told) {
   const files = chosen.map(evidenceOf(rows())), all = files.flat().length, pages = new Map();
@@ -2242,9 +2242,10 @@ async function slipReceipts(chosen, room, told) {
   for (const [i, { ID }] of chosen.entries()) {
     const own = [];
     for (const one of files[i]) {
-      if (!told("Receipt " + ++at + " of " + all)) return null;
+      const receipt = "Receipt " + ++at + " of " + all, wanted = () => told(receipt);
+      if (!wanted()) return null;
       // One whose file is still to come has nothing to show.
-      own.push(...(one.file.Kind === "original" || attachmentAvailable(one.file.Data) ? await receiptPages((await evidenceFile(one)).file, room) : [null]));
+      own.push(...(one.file.Kind === "original" || attachmentAvailable(one.file.Data) ? await receiptPages((await evidenceFile(one)).file, room, wanted) : [null]));
     }
     pages.set(ID, own);
   }
@@ -6268,6 +6269,8 @@ async function resumeRecord(files = []) {
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);
+  // What was held goes by itself: a receipt number typed before and the booking chosen since are both a Reference.
+  if (!compare && draft.held) form.heldValues = draft.held;
   // A copied booking's contact went along unseen, and goes along again.
   if (!compare) carryContact(form, draft.copiedContact);
   // So does the supplier of the invoice chosen, with what it filled in.
@@ -13045,9 +13048,10 @@ document.addEventListener("change", (e) => {
       const value = values.get(input.name);
       if (input.name === "Date" && previous.elements.Date && previous.elements.Date.value === previous.elements.Date.defaultValue) continue;
       // A wording the previous type filled in itself, such as an opening
-      // balance's description, belongs to that type and stays behind.
+      // balance's description, belongs to that type and stays behind. The
+      // button of a booking to choose, where there is only one, is none.
       const before = previous.elements.namedItem(input.name);
-      if (input.name !== "Date" && before instanceof HTMLInputElement && before.defaultValue && before.value === before.defaultValue) continue;
+      if (input.name !== "Date" && before instanceof HTMLInputElement && before.type !== "radio" && before.defaultValue && before.value === before.defaultValue) continue;
       if (typeof value !== "string") continue;
       if (input instanceof HTMLSelectElement &&
           ![...input.options].some((option) => !option.disabled && option.value === value)) continue;

@@ -164,6 +164,20 @@ async function collect() {
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   await page.unroute(changing);
   assert.deepEqual([await rows.count(), (await waiting()).map((r) => r.Note)], [3, ["Fuel for the pump", "Rope", "Nails"]]);
+  // One that somebody booked or removed before it is sent again says so, and is no longer among those that wait.
+  await page.route(sending, losing);
+  await take("#fedccc");
+  await rows.nth(3).getByRole("button", { name: "Try again" }).waitFor();
+  await page.unroute(sending);
+  await call("waiting-receipts/change", { ID: (await waiting())[3].ID, Remove: true });
+  await rows.nth(3).getByRole("button", { name: "Try again" }).click();
+  await rows.nth(3).getByText("This receipt is no longer waiting: someone booked or removed it.").waitFor();
+  assert.deepEqual([await says.textContent(), (await waiting()).length, await rows.nth(3).getByRole("button", { name: "Try again" }).count()], ["3 receipts are waiting for their booking", 3, 0]);
+  assert.notEqual(await rows.nth(3).locator('[data-collect="one"]').getAttribute("hidden"), null, "there is nothing to book");
+  await menu(4).click();
+  await rows.nth(3).getByRole("button", { name: "Remove" }).click();
+  await ask.getByRole("button", { name: "Remove receipt" }).click();
+  await until("its line is gone", async () => (await rows.count()) === 3);
   // From the yes on a photo is not sent any more, even with its turn coming up meanwhile.
   // A removal that failed is asked for once more, not turned into a saving.
   const sent = [], noting = (r) => void (r.method() === "POST" && r.url().endsWith("/waiting-receipts") && sent.push(r.postDataJSON().ID));
@@ -231,19 +245,23 @@ async function collect() {
   await take("#bbbbbb");
   await signIn();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
-  // One that had arrived by then is found there, and is none of the sheet's any more:
-  // once it is removed on another device, the next sheet does not show it.
+  // One that had arrived by then is found there, with the note somebody else gave it, and is
+  // none of the sheet's any more: once it is removed on another device, the next sheet does not show it.
   await page.route(sending, losing);
   await take("#999999");
   await rows.nth(4).getByRole("button", { name: "Try again" }).waitFor();
   await page.unroute(sending);
   await at.context.clearCookies();
   await rows.nth(4).getByRole("button", { name: "Try again" }).click();
+  await page.locator("#login [name=user]").waitFor();
+  await call("waiting-receipts/change", { ID: (await waiting())[4].ID, Note: "Paint for the gate" });
   await signIn();
   await says.getByText("5 receipts are waiting for their booking").waitFor();
   assert.equal(cameras.length, 1);
+  assert.equal(await dialog.getByLabel("Note on receipt 5").inputValue(), "Paint for the gate");
   await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
+  assert.equal((await waiting())[4].Note, "Paint for the gate");
   await call("waiting-receipts/change", { ID: (await waiting())[4].ID, Remove: true });
   await page.locator('#tabbar [data-act="quickRecord"]').click();
   await page.getByRole("button", { name: "Photograph receipts" }).click();
@@ -376,12 +394,29 @@ async function book() {
   await counted.getByText("Receipt 2 of 2").waitFor();
 
   // An entry the page's reload interrupted comes back beside its receipt.
+  const typed = () => Promise.all(["Label", "amount", "Reference"].map((name) => form.locator("[name=" + name + "]").inputValue()));
+  const resumed = async () => {
+    await page.reload();
+    await page.getByRole("button", { name: "Resume entry" }).click();
+    await counted.getByText("Receipt 1 of 1").waitFor();
+    await dialog.locator(".receipt-pages canvas, .receipt-pages img").first().waitFor();
+  };
   await fields("Nails " + tag, "4,40");
-  await page.reload();
-  await page.getByRole("button", { name: "Resume entry" }).click();
-  await counted.getByText("Receipt 1 of 1").waitFor();
-  await dialog.locator(".receipt-pages canvas, .receipt-pages img").first().waitFor();
-  assert.deepEqual([await form.locator("[name=Label]").inputValue(), await form.locator("[name=amount]").inputValue()], ["Nails " + tag, "4,40"]);
+  await form.locator("details.record-extra > summary").click();
+  await form.getByLabel("Receipt reference").fill("R-18");
+  await resumed();
+  assert.deepEqual(await typed(), ["Nails " + tag, "4,40", "R-18"]);
+  // So does one on its way to a booking entered before, with what was typed for a new one.
+  await at.press("Add to a booking");
+  assert.equal(await form.locator("[name=Reference]").count(), 1, "one booking to choose");
+  await at.press("New booking");
+  assert.deepEqual(await typed(), ["Nails " + tag, "4,40", "R-18"]);
+  await at.press("Add to a booking");
+  await dialog.locator("[data-pick-search]").fill("Fuel " + tag);
+  await resumed();
+  assert.equal(await form.locator("[name=Reference]:checked").inputValue(), fuel.ID);
+  await at.press("New booking");
+  assert.deepEqual(await typed(), ["Nails " + tag, "4,40", "R-18"]);
   // Closed by mistake, it is brought back the same way.
   await dialog.locator(".entry-close").click();
   await page.locator('#discarded [data-act="bringBack"]').click();

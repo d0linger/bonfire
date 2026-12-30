@@ -134,16 +134,16 @@ async function photographed(file, room) {
 /**
  * The pages of a receipt, null for what cannot be drawn: the rest of a file
  * that is damaged or asks for a password.
- * @param {Blob} file @param {Room} room
+ * @param {Blob} file @param {Room} room @param {() => boolean} wanted asked before each page; the rest is left out once it says no
  * @returns {Promise<({ jpeg: string, width: number, height: number } | null)[]>} sizes in millimetres
  */
-export async function receiptPages(file, room) {
+export async function receiptPages(file, room, wanted) {
   const pages = [], isPdf = file.type === "application/pdf", opener = isPdf && (await import("./pdf-preview.js"));
   try {
     if (!opener) return [await photographed(file, room)];
     const pdf = await opener.openPdf(file);
     try {
-      for (let number = 1; number <= pdf.pages; number++) {
+      for (let number = 1; number <= pdf.pages && wanted(); number++) {
         const { canvas, dots } = await pdf.print(number, drawn);
         pages.push(printed(canvas, dots, room));
         canvas.width = 0;
@@ -151,7 +151,9 @@ export async function receiptPages(file, room) {
     } finally {
       await pdf.close();
     }
-  } catch {
+  } catch (e) {
+    // Nothing is wrong with a receipt when what reads it could not be loaded.
+    if (e.unloaded) throw e;
     pages.push(null);
   }
   return pages;
