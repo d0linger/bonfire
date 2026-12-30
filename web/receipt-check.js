@@ -3,6 +3,7 @@
 // may read the books may check them. The marks belong to one account, stay in
 // this browser and change nothing in the books.
 import { bookingFacts, bookingHead } from "./booking-detail.js";
+import { reportable } from "./booking-rows.js";
 import { byName } from "./domain.js";
 import { attachmentAvailable } from "./evidence.js";
 import { unframed } from "./i18n.js";
@@ -30,6 +31,15 @@ export const stampOf = (row, evidence) => [row.Revision, ...evidence.map(({ file
 /** @typedef {{ stamp: string, query?: string }} Mark a booking looked at: checked, or with what is unclear about it */
 /** @param {Mark | undefined} mark @param {string} stamp @returns {"open" | "query" | "checked" | "changed"} */
 export const stateOf = (mark, stamp) => (!mark ? "open" : mark.query ? "query" : mark.stamp === stamp ? "checked" : "changed");
+
+// How many bookings up to a day an account looked at beside their receipts,
+// and how many of them it noted with a query.
+export function lookedAt(entries, marks, until) {
+  const evidence = evidenceOf(entries);
+  const states = entries.filter((r) => reportable(r) && r.Data.Date <= until).map((r) => stateOf(marks.get(r.ID), stampOf(r, evidence(r))));
+  const queries = states.filter((state) => state === "query").length;
+  return { queries, compared: queries + states.filter((state) => state === "checked").length };
+}
 
 const longest = 1000;
 const storeKey = (user, event) => "bonfire-checked:" + user + ":" + event;

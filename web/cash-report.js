@@ -1,8 +1,10 @@
 // The cashbook's report on paper, as the club's annual report has it: the
 // opening balance per account, every booking up to a day with its number,
 // the totals and the result, the balance on that day and, for the cash
-// audit, the lines the auditors sign.
+// audit, the lines the auditors sign. The protocol of an audit looks alike.
 import { jsPDF } from "jspdf";
+import { auditChanges, auditFacts, auditFingerprint, auditResult } from "./cash-audit.js";
+import { eur, today } from "./domain.js";
 import { standardFontText } from "./pdf-text.js";
 import { pngSize } from "./letter.js";
 import { documentDate, inLanguage, tr } from "./document-text.js";
@@ -96,6 +98,108 @@ function tableHead(pdf, y) {
   return y + 6;
 }
 
+// The head of a report: who it is from, its title and what it covers.
+function reportHead(pdf, report) {
+  pdf.setProperties({ title: report.title });
+  const y = 15;
+  if (report.logo) {
+    const [w, h] = pngSize(report.logo);
+    if (w && h) {
+      const scale = Math.min(70 / w, 24 / h);
+      pdf.addImage("data:image/png;base64," + report.logo, "PNG", left, y, w * scale, h * scale, undefined, "FAST");
+    }
+  } else if (report.organization) pdf.setFont("helvetica", "bold").setFontSize(12).text(cut(pdf, report.organization, 90), left, y + 6);
+  pdf.setFont("helvetica", "bold").setFontSize(16).text(report.title, right, y + 6, { align: "right" });
+  pdf.setFont("helvetica", "normal").setFontSize(10).text(report.subtitle, right, y + 12, { align: "right" });
+  return 47;
+}
+
+// The lines the auditors sign, below what they sign for.
+function signatures(pdf, y, { names, place, date }, statement) {
+  if (y > bottom - 45) {
+    pdf.addPage();
+    y = 25;
+  }
+  if (statement) pdf.setFont("helvetica", "bold").setFontSize(11).text(statement, left, y + 6);
+  pdf.setFont("helvetica", "normal").setFontSize(10);
+  if (place || date) pdf.text([place, documentDate(date)].filter(Boolean).join(", "), left, y + 14);
+  y += 34;
+  for (const [i, name] of names.entries()) {
+    const x = i ? 115 : left;
+    pdf.setLineWidth(0.2).line(x, y, x + 80, y);
+    pdf.setFontSize(9).text(name || tr("Cash auditor"), x, y + 4.5);
+  }
+}
+
+// Once every page is drawn.
+function pageNumbers(pdf, title) {
+  const pages = pdf.getNumberOfPages();
+  for (let p = 1; p <= pages; p++) {
+    pdf.setPage(p);
+    pdf.setFont("helvetica", "normal").setFontSize(8).setTextColor(120);
+    pdf.text(title + " · " + tr("Page") + " " + p + " / " + pages, right, 292, { align: "right" });
+    pdf.setTextColor(0);
+  }
+}
+
+// The protocol of a cash audit, on one page unless its remarks or the changes
+// since are many. Its figures are those the auditors saw; entries is the
+// cashbook as it is now, to name what changed since.
+export function auditProtocol({ audit, title, organization, logo, entries }, opts = {}) {
+  return inLanguage(opts.language, () => {
+    const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
+    let y = reportHead(pdf, { title, organization, logo, subtitle: tr("Bookings up to") + " " + documentDate(audit.Until) });
+    // Lines that go on on the next page where they do not fit.
+    const paragraph = (text, x = left) => {
+      for (const line of pdf.splitTextToSize(text, right - x)) {
+        if (y > bottom) {
+          pdf.addPage();
+          y = 20;
+        }
+        pdf.text(line, x, y);
+        y += 5;
+      }
+    };
+    const heading = (text) => {
+      if (y > bottom - 12) {
+        pdf.addPage();
+        y = 20;
+      }
+      pdf.setFont("helvetica", "bold").setFontSize(11).text(text, left, y);
+      pdf.setFont("helvetica", "normal").setFontSize(10);
+      y += 6;
+    };
+    pdf.setFont("helvetica", "normal").setFontSize(10);
+    for (const [name, text] of [["Day of the audit", documentDate(audit.Day)], ...auditFacts({ ...audit, Note: "" }, (iso) => documentDate(iso))]) {
+      pdf.setTextColor(90).text(tr(name), left, y).setTextColor(0);
+      paragraph(tr(text), 75);
+      y += 1;
+    }
+    const amount = (name, cents) => ({ label: tr(name), amount: eur(cents) }), open = audit.Opening != null;
+    y = balances(pdf, y + 4, tr("The books"),
+      [...(open ? [amount("Opening balance", audit.Opening)] : []), amount("Income", audit.Income), amount("Expenses", -audit.Spent)],
+      open ? amount("Book balance", audit.Opening + audit.Income - audit.Spent) : null);
+    heading(tr("Result of the audit"));
+    pdf.setFont("helvetica", "bold").setFontSize(12);
+    paragraph(tr(auditResult(audit)));
+    pdf.setFont("helvetica", "normal").setFontSize(10);
+    if (audit.Note) paragraph(audit.Note);
+    y += 4;
+    pdf.setTextColor(90).setFontSize(9);
+    paragraph(tr("Fingerprint of the books") + ": " + auditFingerprint(audit) + ". " + tr("It stands for exactly these bookings and receipts, and BONFIRE shows it with this audit."));
+    pdf.setTextColor(0).setFontSize(10);
+    const changes = auditChanges(audit, entries, (iso) => documentDate(iso));
+    if (changes.length) {
+      y += 4;
+      heading(tr("Changed since the audit") + " · " + tr("As of " + documentDate(today())));
+      for (const { number, label, text } of changes) paragraph([number, label, ...text].map(tr).join(" · "));
+    }
+    signatures(pdf, y + 2, { names: [audit.Auditors[0], audit.Auditors[1] || ""], place: audit.Place, date: audit.Day });
+    pageNumbers(pdf, title);
+    return pdf.output("blob");
+  });
+}
+
 // report: { title, subtitle, organization, address, logo, openings, opening,
 // lines: [{ number, date, partner, text, out, in }], totals, result, closings,
 // closing, accounts: { heading, current, rows: [{ label, opening, current }],
@@ -103,19 +207,7 @@ function tableHead(pdf, y) {
 export function cashReport(report, opts = {}) {
   return inLanguage(opts.language, () => {
     const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
-    pdf.setProperties({ title: report.title });
-    let y = 15;
-    if (report.logo) {
-      const [w, h] = pngSize(report.logo);
-      if (w && h) {
-        const scale = Math.min(70 / w, 24 / h);
-        pdf.addImage("data:image/png;base64," + report.logo, "PNG", left, y, w * scale, h * scale, undefined, "FAST");
-      }
-    } else if (report.organization) pdf.setFont("helvetica", "bold").setFontSize(12).text(cut(pdf, report.organization, 90), left, y + 6);
-    pdf.setFont("helvetica", "bold").setFontSize(16).text(report.title, right, y + 6, { align: "right" });
-    pdf.setFont("helvetica", "normal").setFontSize(10).text(report.subtitle, right, y + 12, { align: "right" });
-    y = 47;
-    y = balances(pdf, y, report.openingHeading, report.openings, report.opening);
+    let y = balances(pdf, reportHead(pdf, report), report.openingHeading, report.openings, report.opening);
     if (y > bottom - 12) {
       pdf.addPage();
       y = 18;
@@ -173,30 +265,8 @@ export function cashReport(report, opts = {}) {
       pdf.setTextColor(0);
       y += note.length * 4 + 4;
     }
-    if (report.audit) {
-      if (y > bottom - 45) {
-        pdf.addPage();
-        y = 25;
-      }
-      pdf.setFont("helvetica", "bold").setFontSize(11).text(tr("Cash audited and found in order:"), left, y + 6);
-      pdf.setFont("helvetica", "normal").setFontSize(10);
-      if (report.audit.place || report.audit.date)
-        pdf.text([report.audit.place, documentDate(report.audit.date)].filter(Boolean).join(", "), left, y + 14);
-      y += 34;
-      for (const [i, name] of report.audit.names.entries()) {
-        const x = i ? 115 : left;
-        pdf.setLineWidth(0.2).line(x, y, x + 80, y);
-        pdf.setFontSize(9).text(name || tr("Cash auditor"), x, y + 4.5);
-      }
-    }
-    // Page numbers, once every page is drawn.
-    const pages = pdf.getNumberOfPages();
-    for (let p = 1; p <= pages; p++) {
-      pdf.setPage(p);
-      pdf.setFont("helvetica", "normal").setFontSize(8).setTextColor(120);
-      pdf.text(report.title + " · " + tr("Page") + " " + p + " / " + pages, right, 292, { align: "right" });
-      pdf.setTextColor(0);
-    }
+    if (report.audit) signatures(pdf, y, report.audit, tr("Cash audited and found in order:"));
+    pageNumbers(pdf, report.title);
     return pdf.output("blob");
   });
 }

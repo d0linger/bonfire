@@ -1202,6 +1202,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if cash != nil {
 		out["cash"] = cash
 	}
+	if d.Online {
+		if out["cashAudits"], err = cashAudits(ctx, tx, d.Event, entries); err != nil {
+			return nil, err
+		}
+	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
 		out["waitingReceipts"] = waitingReceipts

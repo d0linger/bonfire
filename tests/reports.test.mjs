@@ -528,7 +528,7 @@ test("the closing names incoming invoices still unpaid without counting them as 
   const bill = (ID, Amount, due) => row("bill", { Label: "Hose <" + ID + ">", Amount, Date: "2026-05-02", Fields: due ? { due } : {} }, ID);
   const payment = (of, Amount) => row("expense", { Label: "Paid", Amount, Date: "2026-06-02", Fields: { bill: of } }, "paid-" + of);
   const records = [bill("late", 48000, "2026-06-01"), payment("late", 30000), bill("plain", 12000), bill("settled", 5000, "2026-06-01"), payment("settled", 5000)];
-  const render = (entries, closed) => closingChecklist({ event, closed }, entries, "2026", "", true, true).split("<h3>Incoming invoices to pay</h3>")[1].split("<h3>")[0];
+  const render = (entries, closed) => closingChecklist({ event, closed }, entries, "2026", "", true, true).split("<h3>Incoming invoices to pay</h3>")[1].split("<h3")[0];
   const open = render(records, false);
   assert.match(open, /They do not stop the closing\./);
   assert.match(open, /Hose &lt;late&gt;.* · Due 01\/06\/2026 · open €\s180,00/);

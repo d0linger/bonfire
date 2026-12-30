@@ -253,7 +253,7 @@ export function tablesFor(i, s, rows, subject, opts) {
       after: [
         tr(opts.closed ? "Workspace closed" : "Provisional statement"),
         ...(opts.closed && opts.closingNote ? [tr("Closing note") + ": " + opts.closingNote] : []),
-        tr("Independent review: not recorded"),
+        opts.cashAudit ? tr("Cash audit") + ": " + tr(opts.cashAudit) : tr(opts.general ? "Cash audit: not recorded" : "Independent review: not recorded"),
         tr("Registered documents with complete files") + ": " + complete.length + " / " + files.length,
         ...questionLines(list),
         ...unpaidLines(rows, period?.Data.To),

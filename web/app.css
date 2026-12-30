@@ -2564,6 +2564,81 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
+/* The cash audit on record, and what is no longer as its auditors saw it. */
+.cash-audit {
+  margin: 0 0 12px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.audit-head,
+.earlier-audits li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.audit-head {
+  margin-bottom: 8px;
+}
+:is(.audit-head, .earlier-audits) .actions {
+  margin: 0;
+}
+.audit-verdict {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+}
+.audit-verdict .ui-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ok);
+}
+.audit-verdict .lucide-triangle-alert {
+  color: var(--warn);
+}
+.cash-audit > p {
+  margin: 10px 0 0;
+}
+.audit-changes {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warnbg);
+}
+.audit-changes p {
+  margin: 0 0 4px;
+}
+.audit-changes ul,
+.earlier-audits ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.audit-changes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  overflow-wrap: anywhere;
+}
+.audit-changes li > span {
+  padding: 3px 0;
+}
+.audit-changes .text-button {
+  margin-left: -6px;
+}
+.earlier-audits {
+  margin-bottom: 12px;
+}
+.earlier-audits li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
 .fiscal-year-row {
   display: flex;
   flex-wrap: wrap;

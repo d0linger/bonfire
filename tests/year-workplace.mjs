@@ -485,7 +485,7 @@ try {
   await submit("record");
   await page.getByRole("listitem").filter({hasText: "Synthetic note 27"}).waitFor();
   await closeDialog("Close event", "", "  Synthetic note agreed with the reviewers  ");
-  await page.getByText("No independent approval recorded.").waitFor();
+  await page.getByText("It is recorded on the closing page of the general cashbook.").waitFor();
   // The note of the closing comes back with the closed workspace, for the closing report.
   const closedFest = await page.request.post(url + "/api/online?event=" + fest.ID, { data: {} });
   assert.equal((await closedFest.json()).closingNote, "Synthetic note agreed with the reviewers");

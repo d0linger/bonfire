@@ -1,4 +1,5 @@
 // @ts-check
+import { auditSummary } from "./cash-audit.js";
 import { eventResultRows, eventStatementSummary } from "./domain.js";
 import { guestPoster, guestSheets } from "./guest-sheets.js";
 import { wordFiles } from "./word-profile.js";
@@ -13,6 +14,20 @@ import { lineCents } from "./positions.js";
 // The general cashbook carries the name the application gave it; documents
 // print that name in their own language, a name of one's own as written.
 const printedWorkspace = (event) => (event.General && event.Name === "General cashbook" ? tr("General cashbook") : event.Name);
+// What the tables of a report tell about the workspace itself.
+const workspaceFacts = (s) => ({
+  workspaceName: printedWorkspace(s.event),
+  general: s.event.General,
+  starts: s.event.Starts,
+  ends: s.event.Ends,
+  closed: s.closed,
+  closingNote: s.closed ? s.closingNote || "" : "",
+  cashAudit: auditSummary(s, documentDate),
+  accounts: s.event.Accounts,
+  pending: s.pending,
+  conflicts: s.conflicts.length,
+  assignments: s.event.General ? s.assignments : undefined,
+});
 import { fillBackground } from "./lfk.js";
 import { mergeText } from "./templates.js";
 import { jsPDF } from "jspdf";
@@ -37,7 +52,7 @@ export { profiles, profileID };
 export { background } from "./lfk.js";
 export { cashSlips } from "./cash-slip.js";
 export { joinedPDF } from "./page-pdf.js";
-export { cashReport } from "./cash-report.js";
+export { auditProtocol, cashReport } from "./cash-report.js";
 export { eventFolder } from "./event-folder.js";
 export { bookingSheet, yearlyReport } from "./report-sheet.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
@@ -312,7 +327,7 @@ function build(index, s, rows, opts) {
   } else if (index === 9) {
     add(tr("Workspace"), tr(s.closed ? "Closed" : "Open"));
     if (s.closed && s.closingNote) add(tr("Closing note"), s.closingNote);
-    add(tr("Independent review"), tr("Not recorded"));
+    add(tr(s.event.General ? "Cash audit" : "Independent review"), tr(auditSummary(s, documentDate) || "Not recorded"));
     const balances = standingBalances(rows, s.event.Accounts), actuals = balances.filter((r) => r.Kind === "actual");
     add(tr("Opening balance"), eur(balances.find((r) => r.Kind === "opening")?.Data.Amount));
     add(tr("Result after paid costs"), eur(money.ear));
@@ -421,16 +436,7 @@ function build(index, s, rows, opts) {
   result.tables = tablesFor(index, result, rows, opts.subject, {
     ...opts,
     logo: ownLogo,
-    workspaceName: printedWorkspace(s.event),
-    general: s.event.General,
-    starts: s.event.Starts,
-    ends: s.event.Ends,
-    closed: s.closed,
-    closingNote: s.closed ? s.closingNote || "" : "",
-    accounts: s.event.Accounts,
-    pending: s.pending,
-    conflicts: s.conflicts.length,
-    assignments: s.event.General ? s.assignments : undefined,
+    ...workspaceFacts(s),
   });
   return result;
 }

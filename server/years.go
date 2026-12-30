@@ -429,6 +429,7 @@ func (a *app) deleteYear(ctx context.Context, w http.ResponseWriter, r *http.Req
 			THEN 'This fiscal year has bookings. Only an empty fiscal year can be deleted.'
 		WHEN EXISTS(SELECT FROM originals WHERE event=ANY($2)) THEN 'This fiscal year has issued original documents.'
 		WHEN EXISTS(SELECT FROM donation_reports WHERE event=ANY($2)) THEN 'This fiscal year has saved donation reviews.'
+		WHEN EXISTS(SELECT FROM cash_audits WHERE event=ANY($2)) THEN 'A cash audit is on record for this fiscal year.'
 		WHEN EXISTS(SELECT FROM event_closures WHERE event=ANY($2))
 			OR EXISTS(SELECT FROM period_closures WHERE fiscal_year=$1 OR source_event=ANY($2))
 			THEN 'A closing record exists for this fiscal year.'

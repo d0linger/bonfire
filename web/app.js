@@ -93,7 +93,8 @@ import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
-import { checkFrame, checkReceipts } from "./receipt-check.js";
+import { auditResults } from "./cash-audit.js";
+import { checkFrame, checkReceipts, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { collectFrame, collectReceipts, dropUnsentReceipts, receiptsUnsent, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
@@ -402,6 +403,7 @@ function closeEditor() {
     "data-open-form",
     "data-original",
     "data-sending",
+    "data-cash-audit",
     "data-act",
   ].find((k) => entryTrigger?.hasAttribute(k));
   const target = entryTrigger?.isConnected
@@ -1123,6 +1125,8 @@ function onlineSnapshot(out, previous = {}) {
     cash: out.cash || null,
     // How many receipts wait for their booking, in whichever workspace.
     waitingReceipts: out.waitingReceipts || 0,
+    // The cash audits of the general cashbook, the latest first.
+    cashAudits: out.cashAudits || [],
     ops: [],
     prints: [],
     seq: out.last,
@@ -2620,7 +2624,7 @@ const cashReports = {
 };
 async function openCashReport(trigger, kind) {
   const [title, name, save] = cashReports[kind], audit = kind !== "status", sheet = kind === "yearly";
-  const org = rows().find((r) => r.Kind === "organization")?.Data || {};
+  const org = rows().find((r) => r.Kind === "organization")?.Data || {}, [recorded] = s.cashAudits;
   // Today, or the year's last day when today lies outside it.
   const now = today(), day = now >= (s.event.Starts || "") && now <= (s.event.Ends || now) ? now : s.event.Ends || now;
   // Kept as a total, the cashbook does not know each account's balance on the
@@ -2630,8 +2634,8 @@ async function openCashReport(trigger, kind) {
     form("cash-report",
       field("asOf", "Bookings up to", "date", true, day) +
       (audit
-        ? field("auditorA", "First cash auditor") + field("auditorB", "Second cash auditor") +
-          field("place", "Place of the audit", "text", false, org.Fields?.place || "") +
+        ? field("auditorA", "First cash auditor", "text", false, recorded?.Auditors[0]) + field("auditorB", "Second cash auditor", "text", false, recorded?.Auditors[1]) +
+          field("place", "Place of the audit", "text", false, recorded?.Place || org.Fields?.place) +
           (documented.length
             ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
               documented.map((b) => amountField("balance-" + esc(b.ID), "Balance · " + verbatim(b.Name))).join("") +
@@ -2758,6 +2762,112 @@ async function cashReportFile(kind, values, org) {
     audit: audit ? auditors : null,
   }, { language });
 }
+// The cash audit on record (cash-audit.js): its form, its protocol and the way
+// to a booking changed since. What the cash report lists up to a day is what
+// the auditors vouch for; the server compares these figures with its own.
+function auditedBooks(until) {
+  const lines = bookingLines(rows().filter((r) => r.Data.Date <= until));
+  return { Until: until, Bookings: lines.length, Income: sumOf(lines, "in"), Spent: sumOf(lines, "out") };
+}
+const booksText = ({ Bookings, Income, Spent }) =>
+  (Bookings === 1 ? "1 booking" : Bookings + " bookings") + " · Income " + eur(Income) + " · Expenses " + eur(Spent);
+const wholeNumber = (name, title, value, most) =>
+  label(title, '<input name="' + name + '" type="number" inputmode="numeric" min="0" max="' + most + '" step="1" required value="' + esc(value) + '">');
+function cashAuditForm(audit) {
+  const now = today(), known = audit || s.cashAudits[0];
+  const place = known ? known.Place : rows().find((r) => r.Kind === "organization")?.Data.Fields?.place;
+  return form("cash-audit-form",
+    field("day", "Day of the audit", "date", true, audit?.Day || now) +
+      (audit ? "" : field("until", "Bookings up to", "date", true, s.event.Ends && s.event.Ends < now ? s.event.Ends : now)) +
+      '<p class="form-wide muted" id="audited-books" role="status"></p>' +
+      field("auditorA", "First cash auditor", "text", true, known?.Auditors[0]) + field("auditorB", "Second cash auditor", "text", false, known?.Auditors[1]) +
+      field("place", "Place of the audit", "text", false, place) +
+      wholeNumber("compared", "Bookings compared with their receipts", audit?.Compared ?? "", audit?.Bookings ?? "") +
+      wholeNumber("asked", "Queries asked", audit?.Asked ?? 0, 9999) + wholeNumber("settled", "Of these settled", audit?.Settled ?? 0, 9999) +
+      select("result", "Result", [["", "Choose an option"], ...auditResults], audit?.Result, true) +
+      '<div class="form-wide">' + label("Remarks of the auditors", '<textarea name="note" rows="3" maxlength="2000">' + esc(audit?.Note || "") + "</textarea>") + "</div>",
+    audit ? "Save" : "Record cash audit",
+    button("cancel", "Cancel", true) + (audit ? '<button type="button" class="text-button" data-cash-audit="remove">Remove this audit</button>' : ""));
+}
+function openCashAudit(trigger, audit) {
+  const event = s.event.ID, marks = keptMarks(onlineUser.user, event);
+  openEditor(trigger, audit ? "Edit cash audit" : "Record cash audit", cashAuditForm(audit));
+  const f = entryDialog.querySelector("form"), figures = f.querySelector("#audited-books"), { until, compared, asked } = f.elements;
+  // Sent again after a lost answer, with or without other words, it stays one audit.
+  const id = audit?.ID || crypto.randomUUID();
+  let books = audit;
+  const count = () => {
+    if (!audit) books = auditedBooks(until.value);
+    figures.textContent = (audit ? "Bookings up to " + dat(audit.Until) + " · " : "") + booksText(books);
+    if (audit) return;
+    compared.max = books.Bookings;
+    // What this account ticked off in the receipt check, until another number is typed.
+    const looked = lookedAt(rows(), marks, until.value);
+    if (!compared.dataset.typed && looked.compared) compared.value = looked.compared;
+    if (!asked.dataset.typed && looked.queries) asked.value = looked.queries;
+  };
+  count();
+  f.addEventListener("input", (e) => {
+    if (e.target === until) count();
+    else e.target.dataset.typed = "";
+  });
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    action(async () => {
+      const v = Object.fromEntries(new FormData(f));
+      if (!v.result) throw Object.assign(Error("Choose the result of the audit."), { field: "result" });
+      const Books = audit ? undefined : { ...books, Opening: (await reportBalances(rows(), v.until, eur)).start };
+      try {
+        await api("cash-audits", {
+          Event: event, ID: id, Revision: audit?.Revision || 0, Day: v.day, Auditors: [v.auditorA, v.auditorB], Place: v.place, Result: v.result, Note: v.note,
+          Compared: Number(v.compared), Asked: Number(v.asked), Settled: Number(v.settled), Books,
+        });
+      } catch (error) {
+        // The books or the audit changed meanwhile: the form then shows them as they are.
+        if (error.status === 409 && !audit) await sync().then(count);
+        throw error;
+      }
+      await auditSaved(audit ? "The cash audit is saved." : "The cash audit is recorded.");
+    });
+  });
+}
+async function auditSaved(says) {
+  await sync();
+  show();
+  closeEditor();
+  article.querySelector("#cash-audit")?.focus();
+  confirmDone(says);
+}
+async function removeCashAudit(id) {
+  const audit = s.cashAudits.find((a) => a.ID === id), event = s.event.ID;
+  if (!audit) throw Error("This audit has changed. Reload the page.");
+  if (!(await confirmStep("Remove this audit?", "<p>" + esc("The audit of " + dat(audit.Day) + " with everything stated in it is removed. The audit log keeps that there was one.") + "</p><p>The books stay as they are.</p>", "Remove audit"))) return;
+  await api("cash-audits/remove", { Event: event, ID: id, Revision: audit.Revision });
+  await auditSaved("The cash audit is removed.");
+}
+async function saveAuditProtocol(audit) {
+  const language = interfaceLanguage(), org = rows().find((r) => r.Kind === "organization")?.Data || {};
+  const title = translatedIn(language, "Protocol of the cash audit") + " " + reportYear();
+  const { auditProtocol } = await import("./export.js");
+  download(auditProtocol({ audit, title, organization: org.Label || "", logo: org.File || "", entries: rows() }, { language }), plainName(title + ".pdf"));
+}
+const auditActs = new Map([
+  ["record", (b) => openCashAudit(b)],
+  ["edit", (b, audit) => openCashAudit(b, audit)],
+  ["protocol", (b, audit) => saveAuditProtocol(audit)],
+  ["show", (b) => {
+    closingReturn = { workspace: s.event.ID, destination: s.event.ID, year: selectedYear, user: s.user, period: chosenPeriod, audit: true };
+    showBooking(b.dataset.audit);
+  }],
+]);
+article.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-cash-audit]");
+  if (b) action(() => auditActs.get(b.dataset.cashAudit)(b, s.cashAudits.find((a) => a.ID === b.dataset.audit)));
+});
+entryDialog.addEventListener("click", (e) => {
+  if (e.target.closest?.('[data-cash-audit="remove"]')) action(() => removeCashAudit(entryTrigger.dataset.audit));
+});
 // The accounts of the general cashbook with their last check, on its overview.
 // The server sends them with the bookings they are compared with, to those who
 // keep the books, for a cashbook kept as a total.
@@ -5098,7 +5208,7 @@ function records() {
   }
   if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
     detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
-      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign.</p><p>The yearly report has the same columns as an Excel file: it can still be changed, and its sums follow.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button><button type="button" class="secondary" data-cash-report="yearly" aria-haspopup="dialog">Yearly report as an Excel file</button></div>');
+      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign; what they found is recorded further up on this page, under Cash audit.</p><p>The yearly report has the same columns as an Excel file: it can still be changed, and its sums follow.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button><button type="button" class="secondary" data-cash-report="yearly" aria-haspopup="dialog">Yearly report as an Excel file</button></div>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
@@ -12710,8 +12820,11 @@ document.addEventListener("click", (e) => {
       if (s?.event.ID !== origin.workspace) throw Error("This workspace is no longer available.");
       chosenPeriod = origin.period;
       page = "Perioden";
-      origin.restore = true;
+      origin.restore = !origin.audit;
       show();
+      if (!origin.audit) return;
+      closingReturn = null;
+      article.querySelector("#cash-audit")?.focus();
     });
     return;
   }
