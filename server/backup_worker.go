@@ -886,11 +886,16 @@ func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult,
 		job.Outcome, job.Message = "ok", restoreComplete
 		b.state.Probe = nil
 	}
-	before := slices.Clone(b.state.Recent)
+	before, tested := slices.Clone(b.state.Recent), maps.Clone(b.state.Tests)
 	b.noteResult(job)
+	// The archive was open in full before the switch began. That is a test passed, also
+	// where the worker stopped before the job noted it, unless one was made since.
+	if t := b.state.Tests[job.Target]; t.Tried == nil || t.Tried.Before(job.At) {
+		b.noteTest(job.Target, "ok", job.At)
+	}
 	err := b.persist()
 	if err != nil {
-		b.state.Recent = before
+		b.state.Recent, b.state.Tests = before, tested
 	}
 	return job, err
 }

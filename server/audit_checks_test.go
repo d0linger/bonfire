@@ -300,6 +300,54 @@ func TestWeeklyAuditCheckRunsOncePerTurn(t *testing.T) {
 	kept("the app stopped", "")
 }
 
+// That a check came to no end is noted once its lock is gone. Another check may be done
+// by then; the page would say that one is still to come if the note stood above it.
+func TestUnfinishedAuditCheckKeepsItsPlace(t *testing.T) {
+	f := newTxFixture(t)
+	ctx := t.Context()
+	// A connection that was cut off keeps its lock for a moment.
+	another := func() {
+		for range 500 {
+			_, err := f.request(ctx, f.app.startAuditCheck, "/api/admin/audit/integrity", map[string]string{})
+			if err == nil {
+				return
+			}
+			var refused problem
+			if !errors.As(err, &refused) || refused.code != 409 {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("the lock is never free")
+	}
+	noted := 0
+	for at := 1; ; at++ {
+		if _, err := f.owner.Exec(ctx, "DELETE FROM audit_checks"); err != nil {
+			t.Fatal(err)
+		}
+		plan := &interruptedQuery{at: at, meanwhile: another}
+		err := f.app.weeklyAuditCheck(context.WithValue(ctx, interruptionKey{}, plan), time.Now())
+		if !plan.interrupted {
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if err == nil {
+			t.Fatalf("a check stopped at statement %d passed", at)
+		}
+		switch got := f.value("SELECT coalesce(string_agg(outcome,' ' ORDER BY id),'') FROM audit_checks"); {
+		case got == "unfinished intact":
+			noted++
+		case got != "" || noted > 0:
+			t.Fatalf("stopped at statement %d, the list says %q", at, got)
+		}
+	}
+	if noted < 3 {
+		t.Fatalf("only %d checks were noted", noted)
+	}
+}
+
 // Of two checks at once, the one that read the log earlier could be kept as the
 // latest and hide what the other found. So the second is refused at once; it does
 // not hold a connection to the database until the first is done.

@@ -134,11 +134,14 @@ func (a *app) weeklyAuditCheck(ctx context.Context, now time.Time) error {
 	if free, err := auditCheckFree(limited, tx); err != nil || !free {
 		return err
 	}
-	// A row from the future comes from a clock that was wrong and counts for nothing.
-	var due bool
-	err = tx.QueryRow(limited, `SELECT NOT EXISTS(SELECT FROM audit_checks WHERE username IS NULL AND at<=$1
-		AND CASE outcome WHEN 'unfinished' THEN at>$2 ELSE at>=$3 END)`, now, now.Add(-auditCheckRetry), auditCheckTurn(now)).Scan(&due)
-	if err != nil || !due {
+	// A row from the future comes from a clock that was wrong and counts for nothing. A
+	// check that is due takes its place in the list now: should it come to no end, the
+	// note of that is written later, but stands below what another check found by then.
+	var place *int64
+	err = tx.QueryRow(limited, `SELECT CASE WHEN NOT EXISTS(SELECT FROM audit_checks WHERE username IS NULL AND at<=$1
+		AND CASE outcome WHEN 'unfinished' THEN at>$2 ELSE at>=$3 END) THEN nextval(pg_get_serial_sequence('audit_checks','id')) END`,
+		now, now.Add(-auditCheckRetry), auditCheckTurn(now)).Scan(&place)
+	if err != nil || place == nil {
 		return err
 	}
 	// A request has less time than this check may take.
@@ -152,7 +155,7 @@ func (a *app) weeklyAuditCheck(ctx context.Context, now time.Time) error {
 		// What stopped it may last: the pages say so, and the next attempt waits.
 		// An app that is stopping notes nothing; its next start makes the check up.
 		_ = tx.Rollback(ctx)
-		_, kept := a.db.Exec(ctx, "INSERT INTO audit_checks(at,outcome) VALUES($1,'unfinished')", now)
+		_, kept := a.db.Exec(ctx, "INSERT INTO audit_checks(id,at,outcome) OVERRIDING SYSTEM VALUE VALUES($1,$2,'unfinished')", *place, now)
 		err = errors.Join(err, kept)
 	}
 	return err

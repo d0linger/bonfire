@@ -23,6 +23,8 @@ import (
 type interruptedQuery struct {
 	at, seen    int
 	interrupted bool
+	// What goes on elsewhere before the first statement after the interruption.
+	meanwhile func()
 }
 type interruptionKey struct{}
 
@@ -31,6 +33,10 @@ func (interruptionKey) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pg
 	plan, _ := ctx.Value(interruptionKey{}).(*interruptedQuery)
 	if plan == nil || strings.EqualFold(q.SQL, "rollback") {
 		return ctx
+	}
+	if plan.interrupted && plan.meanwhile != nil {
+		plan.meanwhile()
+		plan.meanwhile = nil
 	}
 	plan.seen++
 	if plan.seen != plan.at {

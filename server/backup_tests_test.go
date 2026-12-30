@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -272,6 +273,48 @@ func TestStoppedRestoreTestChangesNoResult(t *testing.T) {
 	}
 	if got := test(true); got.Failed != failed.Failed || got.Passed != nil || got.Tried == failed.Tried {
 		t.Fatalf("stopped after a failure: %+v, before %+v", got, failed)
+	}
+}
+
+// A worker that stops right after the switch leaves its restore to the next start,
+// which counts what was opened as a test, whichever database is the live one.
+func TestSettledRestoreCountsAsTest(t *testing.T) {
+	began := backupNow().Add(-time.Hour)
+	job := backupResult{Job: "JOB", Action: "promote", Target: "s3", At: began, Name: archiveOf(1)}
+	worker := func(dir string, failed time.Time) *backupWorker {
+		b := &backupWorker{storageDir: dir}
+		b.seedTests(began.Add(-48 * time.Hour))
+		b.noteTest("local", "ok", began.Add(-24*time.Hour))
+		b.noteTest("s3", "failed", failed)
+		return b
+	}
+	for _, live := range []bool{true, false} {
+		// Settled late, it takes nothing back that a test found since.
+		for _, failed := range []time.Time{began.Add(-time.Hour), began.Add(time.Minute)} {
+			b := worker(t.TempDir(), failed)
+			if _, err := b.recordRestore(job, live); err != nil && !errors.Is(err, errBackupStatePublished) {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(b.storageDir, "state.json"))
+			var saved backupState
+			if err = errors.Join(err, json.Unmarshal(raw, &saved)); err != nil {
+				t.Fatal(err)
+			}
+			got, counts := saved.Tests["s3"], failed.Before(began)
+			if counts && (got.Failed != nil || got.Passed == nil || !got.Passed.Equal(began) || !got.Tried.Equal(began)) ||
+				!counts && (got.Passed != nil || got.Failed == nil || !got.Failed.Equal(failed) || !got.Tried.Equal(failed)) {
+				t.Errorf("live %t, failed at %v, restored at %v: %+v", live, failed, began, got)
+			}
+			if local := saved.Tests["local"]; local.Passed == nil || !local.Passed.Equal(began.Add(-24*time.Hour)) {
+				t.Errorf("live %t: the other storage is counted: %+v", live, local)
+			}
+		}
+	}
+	// What could not be saved is not kept: the next attempt settles the restore.
+	b := worker(filepath.Join(t.TempDir(), "missing"), began.Add(-time.Hour))
+	before := maps.Clone(b.state.Tests)
+	if _, err := b.recordRestore(job, true); err == nil || !maps.Equal(b.state.Tests, before) {
+		t.Errorf("not saved (%v), yet %+v", err, b.state.Tests)
 	}
 }
 
