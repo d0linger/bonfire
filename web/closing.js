@@ -61,7 +61,7 @@ function unpaidBillsList(entries, closed) {
     "<li>" + own(bill.Data.Label) + " · " + esc((bill.Data.Fields?.due ? "Due " + dat(bill.Data.Fields.due) : "No due date") + " · open " + eur(open)) + "</li>").join("") + "</ul>";
 }
 
-export function closingChecklist(s, entries, year, selected, writable, admin) {
+export function closingChecklist(s, entries, year, selected, writable, keepsBooks) {
   const e = s.event;
   const report = closure(entries, e.Accounts, s.closed, entries, undefined, !e.General)["report.closing"];
   // Two opening balances for one account leave the book balance open, as the cashbook shows it.
@@ -88,8 +88,8 @@ export function closingChecklist(s, entries, year, selected, writable, admin) {
       own(r.Data.Reference) + (writable ? ' <button type="button" class="secondary" data-edit="' + esc(r.ID) + '">Review question</button>' : '') + '</li>').join("") + '</ul>' : '<p>None recorded in this workspace.</p>') +
     (writable ? '<button type="button" class="secondary" data-act="sourceQuestion">Record source question</button>' : '') +
     '<h3>Incoming invoices to pay</h3>' + unpaidBillsList(entries, s.closed) +
-    cashAuditSection(s, entries, admin) +
-    (admin ? '<h3>Review package</h3><p>' + scope + '</p><label>Export period<select name="reportPeriod"><option value="">Entire workspace</option>' +
+    cashAuditSection(s, entries, keepsBooks) +
+    (keepsBooks ? '<h3>Review package</h3><p>' + scope + '</p><label>Export period<select name="reportPeriod"><option value="">Entire workspace</option>' +
       periods.map(r => '<option value="' + esc(r.ID) + '"' + (selected === r.ID ? ' selected' : '') + '>' + esc(verbatim(r.Data.Label)) + ' · ' + dat(r.Data.Date) + ' – ' + dat(r.Data.To) + '</option>').join("") +
       '</select></label><div class="actions"><button type="button" class="secondary" data-act="evidence">Download review package</button></div>' : '') + '</section>';
 }

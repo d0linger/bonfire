@@ -136,7 +136,8 @@ func changedSince(audited, current []auditedBooking, until string) []auditChange
 }
 
 // signChanges adds to each change the account and the time of the latest one of the booking or
-// of a receipt that is not as it was.
+// of a receipt that is not as it was. One added since goes by itself alone: who attached its
+// receipt did not add it.
 func signChanges(ctx context.Context, tx pgx.Tx, event string, changes []auditChange) error {
 	touched := make([][]string, len(changes))
 	var ids []string
@@ -192,7 +193,6 @@ type auditStatement struct {
 type auditedTotals struct {
 	Until                   string
 	Bookings, Income, Spent int64
-	Opening                 *int64
 }
 
 type cashAudit struct {
@@ -200,6 +200,8 @@ type cashAudit struct {
 	Revision int64
 	auditStatement
 	auditedTotals
+	// Opening is what these books began with, where that is on record.
+	Opening         *int64
 	Fingerprint, By string
 	At              time.Time
 	// Changes tells for the latest audit what is not as it was.
@@ -284,23 +286,35 @@ func (a *app) changeCashAudit(ctx context.Context, r *http.Request, event string
 	return map[string]bool{"saved": true}, tx.Commit(ctx)
 }
 
-// record keeps one audit under the ID its page gave it. Sent again, as after a lost answer, it
-// takes the place of what was kept then, unless somebody corrected that meanwhile.
+// recorded tells whether an audit is on record under the ID its page gave it, as after an answer
+// that got lost. Only the very same one is taken for it; the page corrects any other.
+func (q cashAuditRequest) recorded(ctx context.Context, tx pgx.Tx, event string) (bool, error) {
+	var same bool
+	err := tx.QueryRow(ctx, `SELECT event=$2 AND revision=1 AND audited_on=$3 AND until=$4 AND auditors=$5 AND place=$6 AND result=$7 AND note=$8
+			AND compared=$9 AND asked=$10 AND settled=$11 AND bookings=$12 AND income=$13 AND spent=$14 FROM cash_audits WHERE id=$1`,
+		q.ID, event, q.Day, q.Books.Until, q.Auditors, q.Place, q.Result, q.Note, q.Compared, q.Asked, q.Settled, q.Books.Bookings, q.Books.Income, q.Books.Spent).Scan(&same)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err == nil && !same {
+		err = problem{409, auditStale}
+	}
+	return same, err
+}
+
+// record keeps an audit together with the books as they are.
 func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error {
 	if !date(q.Books.Until) {
 		return fail(auditDay)
 	}
-	var taken, general, within bool
-	err := tx.QueryRow(ctx, "DELETE FROM cash_audits WHERE id=$1 RETURNING event<>$2 OR revision>1", q.ID, d.Event).Scan(&taken)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if there, err := q.recorded(ctx, tx, d.Event); there || err != nil {
 		return err
 	}
-	if taken {
-		return problem{409, auditStale}
-	}
+	var general, accounts, within bool
+	var year string
 	// Where the page is, a day may begin before the server's.
-	if err = tx.QueryRow(ctx, `SELECT general_ledger,$2::date BETWEEN starts AND ends AND $2::date<=$3::date AND $3::date<=current_date+1
-		FROM events WHERE id=$1`, d.Event, q.Books.Until, q.Day).Scan(&general, &within); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT general_ledger,accounts,coalesce(fiscal_year::text,''),$2::date BETWEEN starts AND ends AND $2::date<=$3::date AND $3::date<=current_date+1
+		FROM events WHERE id=$1`, d.Event, q.Books.Until, q.Day).Scan(&general, &accounts, &year, &within); err != nil {
 		return err
 	}
 	if !general {
@@ -319,8 +333,8 @@ func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error
 	}
 	books := booksUntil(entries, q.Books.Until)
 	bookings, income, spent := totals(books)
-	// What the auditors were shown is what they vouch for. No figure tells of another text, receipt
-	// or opening balance; the state does.
+	// What the auditors were shown is what they vouch for. No figure tells of another text or
+	// receipt; the state does.
 	if q.State != state || bookings != q.Books.Bookings || income != q.Books.Income || spent != q.Books.Spent {
 		return problem{409, "The books have changed meanwhile. Check the figures again."}
 	}
@@ -330,6 +344,10 @@ func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error
 	if q.Compared < 0 || q.Compared > bookings {
 		return fail("Check how many bookings were compared with their receipts.")
 	}
+	opening, err := openingUntil(ctx, tx, d.Event, year, accounts, entries, q.Books.Until)
+	if err != nil {
+		return err
+	}
 	raw, err := json.Marshal(books)
 	if err != nil {
 		return err
@@ -338,10 +356,52 @@ func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error
 	if _, err = tx.Exec(ctx, `INSERT INTO cash_audits(id,event,audited_on,until,auditors,place,result,note,compared,asked,settled,
 			bookings,income,spent,opening,books,fingerprint,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 		q.ID, d.Event, q.Day, q.Books.Until, q.Auditors, q.Place, q.Result, q.Note, q.Compared, q.Asked, q.Settled,
-		bookings, income, spent, q.Books.Opening, raw, fingerprint[:], d.User); err != nil {
+		bookings, income, spent, opening, raw, fingerprint[:], d.User); err != nil {
 		return err
 	}
 	return audit(ctx, tx, d.Event, d.User, "Kassenprüfung eingetragen", q.Day)
+}
+
+// openingUntil gives what a general cashbook started with as known on a day, as its reports state
+// it (reportBalances in app.js): the opening balance entered or, in a cashbook kept as a total, that
+// of the accounts its fiscal year documents for it. Nil where one is missing or two contradict.
+func openingUntil(ctx context.Context, tx pgx.Tx, event, year string, accounts bool, entries []row, day string) (*int64, error) {
+	standing, within := standingBalances(slices.DeleteFunc(slices.Clone(entries), func(r row) bool { return r.Data.Date > day }), accounts)
+	var sum int64
+	certain, opened := true, map[string]bool{}
+	for _, r := range standing {
+		if r.Kind == "opening" && r.Data.Amount != nil {
+			account := balanceAccount(r.Data, accounts)
+			certain = certain && !opened[account]
+			opened[account] = true
+			sum += *r.Data.Amount
+		}
+	}
+	for _, r := range within {
+		certain = certain && (r.Kind != "opening" || repeatsBook(standing, r, accounts))
+	}
+	if certain && len(opened) > 0 {
+		return &sum, nil
+	}
+	if accounts || year == "" {
+		return nil, nil
+	}
+	balances, err := yearAccountBalances(ctx, tx, year)
+	if err != nil {
+		return nil, err
+	}
+	balances = slices.DeleteFunc(balances, func(b accountBalance) bool { return !b.Documented || !slices.Contains(b.Workspaces, event) })
+	sum = 0
+	for _, b := range balances {
+		if b.Opening == nil {
+			return nil, nil
+		}
+		sum += *b.Opening
+	}
+	if len(balances) == 0 {
+		return nil, nil
+	}
+	return &sum, nil
 }
 
 // correct changes what the audit states, not the books it is about.

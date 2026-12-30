@@ -93,6 +93,8 @@ function outbox(list, { api, paint, over }) {
       return;
     }
     x.body ??= await prepared(x.file);
+    // Left meanwhile, or signed out: another account may be here by now.
+    if (over.aborted) return;
     x.Preview = x.body.Preview;
     paint();
     await api("waiting-receipts", { ID: x.ID, ...x.body });
@@ -103,13 +105,15 @@ function outbox(list, { api, paint, over }) {
     x.busy = true;
     paint();
     try {
-      while (!settled(x)) await bring(x);
+      while (!settled(x) && !over.aborted) await bring(x);
     } catch (e) {
       if (e.status === 401) throw e;
       // The server says what is wrong with the file, or that the receipt is gone, which needs no note.
       x.gone = x.kept && e.status === 409;
       if (x.gone) x.Note = x.noted;
       Object.assign(x, { why: reason(e), final: x.gone || !!e.final || e.status === 422 });
+      // One refused for what it is never got there.
+      if (x.final) x.file = x.body = null;
     } finally {
       x.busy = false;
       paint();
@@ -235,8 +239,9 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
     const n = box.open().length;
     if (!n) return end();
     if (box.wait(end)) return;
+    // Who would rather not lose them leaves once they are saved.
     if (!(await ask(n === 1 ? "Leave without saving 1 receipt?" : "Leave without saving " + n + " receipts?",
-      "<p>What the server has not confirmed yet is only on this page and is lost then.</p>", "Leave without saving"))) return;
+      "<p>What the server has not confirmed yet is only on this page and is lost then.</p>", "Leave without saving"))) return void box.wait(end);
     dropUnsentReceipts();
     end();
   };
@@ -275,7 +280,7 @@ function bindSheet(dialog, over, { add, doing, leave, open, noted, find }) {
   const ways = { signal: over.signal }, of = (target) => find(target.closest("[data-collected]")?.dataset.collected);
   dialog.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-collect]");
-    if (!b) return;
+    if (!b || e.detail > 1) return;
     b.closest("details")?.removeAttribute("open");
     void doing[b.dataset.collect](of(b));
   }, ways);
@@ -308,7 +313,8 @@ function bindSheet(dialog, over, { add, doing, leave, open, noted, find }) {
     if (!open()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    void leave();
+    // The second click of a double click is no change of mind.
+    if (!(e.detail > 1)) void leave();
   };
   dialog.addEventListener("cancel", guard, { ...ways, capture: true });
   dialog.addEventListener("click", guard, { ...ways, capture: true });

@@ -4913,13 +4913,7 @@ details.trend-table {
     padding: 4px 10px;
   }
 }
-.phone-actions {
-  display: none;
-}
 @media (max-width: 600px) {
-  .phone-actions:not(:empty) {
-    display: flex;
-  }
   .event-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
@@ -6194,8 +6188,7 @@ dialog > .session-warning,
   .actions:not(.journal-more),
   .journal-more button,
   :is(.page-head, .page-end) button,
-  .panel-head button,
-  .phone-actions {
+  .panel-head button {
     display: none !important;
   }
   /* A list's search leaves the paper where it prints as a chip, on booking

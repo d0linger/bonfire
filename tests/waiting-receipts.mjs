@@ -90,10 +90,10 @@ async function collect() {
   // One typed while the one before is still on its way follows it.
   const changing = "**/api/waiting-receipts/change", second = dialog.getByLabel("Note on receipt 2");
   // Lets what is asked from there on wait, until it is told to go on.
-  const slow = async () => {
+  const slow = async (what = changing) => {
     let goOn = null;
     const held = new Promise((done) => (goOn = done));
-    await page.route(changing, async (r) => {
+    await page.route(what, async (r) => {
       await held;
       await r.continue();
     });
@@ -160,6 +160,7 @@ async function collect() {
   }
   goOn();
   await until("both are answered", () => answers === 2);
+  // Time enough for the second one to take another line along.
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   await page.unroute(changing);
   assert.deepEqual([await rows.count(), (await waiting()).map((r) => r.Note)], [3, ["Fuel for the pump", "Rope", "Nails"]]);
@@ -209,8 +210,23 @@ async function collect() {
   await page.getByRole("button", { name: "Photograph receipts" }).click();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
   assert.equal(await rows.count(), 4);
-  await at.press("Done");
+  // Leaving waits for what is on its way. A double click asks nothing, and who stays rather than
+  // lose it still leaves once it is saved.
+  goOn = await slow(sending);
+  await take("#777777");
+  const saving = dialog.getByRole("button", { name: "Saving…", exact: true });
+  await dialog.getByRole("button", { name: "Done", exact: true }).dblclick();
+  await saving.waitFor();
+  assert.equal(await ask.isVisible(), false);
+  await saving.click();
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await saving.waitFor();
+  goOn();
   await dialog.waitFor({ state: "hidden" });
+  await page.unroute(sending);
+  const all = await waiting();
+  assert.equal(all.length, 5);
+  await call("waiting-receipts/change", { ID: all[4].ID, Remove: true });
   await at.go("Übersicht");
   assert.match(await page.locator('.task[data-act="bookReceipts"]').textContent(), /Receipts to book\s*4 are waiting/);
   assert.deepEqual(at.errors, []);

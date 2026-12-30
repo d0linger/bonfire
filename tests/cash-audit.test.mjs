@@ -137,10 +137,10 @@ test("the protocol states the audited figures and leaves room to sign", async ()
   assert.ok(!first.some((text) => text.startsWith("Seit der Prüfung")), "nothing changed, nothing to say");
   assert.ok(!first.includes("Anmerkungen"), "the remarks stand with the result");
 
-  // Without a confirmed opening balance there is no book balance either, and a single auditor leaves a second line to sign.
+  // Without a confirmed opening balance there is no book balance either, and a single auditor signs alone.
   const [bare] = await sheet({ Opening: null, Auditors: ["Income Example"], Place: "" }, "de");
   assert.ok(!bare.includes("Anfangsbestand") && !bare.includes("Buchbestand"));
-  assert.ok(bare.includes("Kassenprüfer") && !bare.includes("Ort"));
+  assert.ok(bare.filter((text) => text === "Kassenprüfer").length === 1 && !bare.includes("Ort"));
 
   const later = await sheet({ ...changed, Note: "A long remark that goes on. ".repeat(260) }, "de"), all = later.flat();
   assert.ok(later.length > 1, "long remarks go on on the next page");

@@ -276,6 +276,11 @@ try {
         scrolls: list.scrollWidth > list.clientWidth, head: head.getBoundingClientRect().width > 1,
       };
     }), { cut: 0, scrolls: false, head: !lines }, "The list at " + width + " pixels.");
+    // Whether or not its line has room for the button, a booking is changed from its details.
+    await page.getByRole("row").filter({ hasText: purchase.Data.Label }).locator("[data-booking-detail]").first().click();
+    await details.getByRole("button", { name: "Edit", exact: true }).waitFor();
+    await details.getByRole("button", { name: "Back to entries", exact: true }).click();
+    await details.waitFor({ state: "hidden" });
     if (width === 768) {
       // Its kind stands with whom it is with where it has no column, and the menu turns the order.
       const kind = page.getByRole("row").filter({ hasText: claim.Data.Label }).locator(".journal-about");

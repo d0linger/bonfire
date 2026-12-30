@@ -194,7 +194,7 @@ export function auditProtocol({ audit, title, organization, logo, entries }, opt
       heading(tr("Changed since the audit") + " · " + tr("As of " + documentDate(today())));
       for (const { number, label, text } of changes) paragraph([number, label, ...text].map(tr).join(" · "));
     }
-    signatures(pdf, y + 2, { names: [audit.Auditors[0], audit.Auditors[1] || ""], place: audit.Place, date: audit.Day });
+    signatures(pdf, y + 2, { names: audit.Auditors, place: audit.Place, date: audit.Day });
     pageNumbers(pdf, title);
     return pdf.output("blob");
   });

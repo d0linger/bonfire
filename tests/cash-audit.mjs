@@ -117,7 +117,8 @@ try {
   await error.getByText("The books have changed meanwhile. Check the figures again.").waitFor();
   assert.deepEqual(await audits(), []);
 
-  // The answer gets lost, and a word is corrected before it is sent again: it stays one audit.
+  // The answer gets lost, and a word is corrected before it is sent again: it stays one audit,
+  // whose books are those of the first try.
   await page.route("**/api/cash-audits", async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });
   const lost = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/cash-audits"));
   await form.getByRole("button", { name: "Record cash audit" }).click();
@@ -128,7 +129,7 @@ try {
   await form.getByLabel("Place of the audit").fill("Fire station");
   await form.getByRole("button", { name: "Record cash audit" }).click();
   await saved(page, "The cash audit is recorded.");
-  assert.deepEqual((await audits()).map((a) => a.Place), ["Fire station"]);
+  assert.deepEqual((await audits()).map((a) => [a.Place, a.Revision, a.Opening]), [["Fire station", 2, 842000]]);
   assert.equal(await page.evaluate(() => document.activeElement.id), "cash-audit");
   assert.equal(await page.locator(".audit-verdict").innerText(), "Audited on " + shown("12-30") + " · Discharge recommended");
   assert.equal(await fact("Cash auditors"), "Example One, Example Two");

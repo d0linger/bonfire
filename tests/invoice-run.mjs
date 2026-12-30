@@ -55,6 +55,11 @@ async function open(space, { phone = false, account = admin } = {}) {
     says: async () => plain(await count.innerText()),
     told: async () => plain(await actions.innerText()),
     press: (name) => actions.getByRole("button", { name, exact: true }).click(),
+    // Each invoice is drawn before the question comes.
+    check: async (name) => {
+      await at.press(name);
+      await at.settled();
+    },
     // The sheet shows whose invoice it is, once it is drawn.
     shows: async (who, place) => {
       await page.frameLocator("#proof-sheet iframe").getByText(who.Data.Label).first().waitFor();
@@ -142,19 +147,27 @@ try {
   await day.fill(Number(today.slice(0, 4)) + 1 + "-12-31");
   await actions.getByText("The document date cannot be in the future.").waitFor();
   await day.fill(today);
-  await at.press("Issue 3 originals");
+  await at.check("Issue 3 originals");
   const first = (await records(spring)).nextNumber, question = "Issue 3 originals? No. " + first + " to " + (first + 2) + " Together € 800,00. After that there is one PDF to print, with one invoice per sponsor. Issued invoices can only be corrected. Yes, issue 3 Cancel";
   assert.equal(await at.told(), question);
   await at.fits("the question");
   await at.press("Cancel");
   assert.equal(await at.told(), "Issue 3 originals The originals receive receipt numbers " + first + " to " + (first + 2) + " and are archived. After that they can only be corrected.");
 
+  // One unticked while the others are being checked: they are asked about with a click of their own.
+  await page.evaluate((id) => {
+    for (const what of ['[data-act="docConfirm"]', '[name="invoices"][value="' + id + '"]']) document.querySelector(what).click();
+  }, tent.Target);
+  await at.settled();
+  assert.match(await at.told(), /^Issue 2 originals The originals receive receipt numbers /);
+  await box(tent).check();
+
   // An address that does not fit its window shows before the question.
   const long = { ...birch, ID: randomUUID(), Base: 1, Data: { ...birch.Data, Address: Array.from({ length: 12 }, (_, i) => "Line " + i).join("\n"), Note: "Many lines" } };
   await save(spring, long);
   await page.reload();
   await at.shows(alder, "1 of 3");
-  await at.press("Issue 3 originals");
+  await at.check("Issue 3 originals");
   await actions.getByText("Birch Garage " + tag + " · The recipient address exceeds the address window. Check its length and line breaks.").waitFor();
   assert.ok(await actions.getByRole("button", { name: "Issue 3 originals" }).isDisabled());
   await actions.getByRole("button", { name: "Open contacts" }).waitFor();
@@ -163,7 +176,7 @@ try {
   await at.shows(alder, "1 of 3");
 
   // Someone corrected an address since the question: it comes again.
-  await at.press("Issue 3 originals");
+  await at.check("Issue 3 originals");
   await save(spring, { ...birch, ID: randomUUID(), Base: 3, Data: { ...birch.Data, Address: "Yard 4\n1111 Exampleton", Note: "Moved" } });
   await at.press("Yes, issue 3");
   await at.notice("The details of this document have changed. Check them and confirm again.");
@@ -207,7 +220,7 @@ try {
   await page.goBack();
   await box(leaflet).waitFor();
   assert.equal(await at.says(), "1 of 2 sponsors · € 100,00");
-  await at.press("Issue original");
+  await at.check("Issue original");
   assert.match(await at.told(), new RegExp("Issue original no\\. " + (first + 4) + "\\? € 100,00\\. An issued invoice can only be corrected\\. Yes, issue Cancel$"));
   const one = await at.file(() => at.press("Yes, issue"));
   assert.deepEqual([one.name.endsWith("-" + (first + 4) + ".pdf"), one.pages.length, one.pages[0].includes("Yard 5")], [true, 1, true]);
@@ -217,7 +230,7 @@ try {
   // sponsorship has its invoice already.
   await form.locator('[name="method"]').selectOption("cash");
   assert.equal(await at.says(), "2 of 2 payments · € 170,00");
-  await at.press("Issue 2 originals");
+  await at.check("Issue 2 originals");
   const confirmed = await at.file(() => at.press("Yes, issue 2"));
   assert.deepEqual(confirmed.pages.map((text) => [text.includes("per Überweisung erhalten"), text.includes("Wir ersuchen um Überweisung")]), [[true, false], [true, false]]);
   await at.settled();
@@ -237,7 +250,7 @@ try {
     await next.page.route(saves, (route) => (issuing(route) ? each(route, ++sent) : route.continue()));
   };
   await saving((route, n) => (n === 2 ? route.fulfill({ status: 503, json: { message: "The renderer is busy. Try again shortly.", code: "unchanged" } }) : route.continue()));
-  await next.press("Issue 4 originals");
+  await next.check("Issue 4 originals");
   const part = await next.file(() => next.press("Yes, issue 4"));
   assert.deepEqual([part.name.endsWith("-" + begin + ".pdf"), part.pages.length], [true, 1]);
   await next.notice("Birch Garage " + tag + " · The renderer is busy. Try again shortly.");
@@ -253,7 +266,7 @@ try {
     await route.fetch();
     await route.abort();
   });
-  await next.press("Issue 3 originals");
+  await next.check("Issue 3 originals");
   const rest = await next.file(() => next.press("Yes, issue 3"));
   await next.settled();
   assert.deepEqual([rest.name, rest.pages.length, sent], ["Invoices_Autumn-fair-" + tag + "_" + (begin + 1) + "-" + (begin + 3) + ".pdf", 3, 3]);
@@ -267,7 +280,7 @@ try {
   await save(winter, ...three);
   const phone = await open(winter, { phone: true }), stop = phone.actions.getByRole("button", { name: "Stop after this one" }), start = (await records(winter)).nextNumber;
   await phone.fits("the list on a phone");
-  await phone.press("Issue 3 originals");
+  await phone.check("Issue 3 originals");
   await phone.fits("the question on a phone");
   await phone.page.route(saves, async (route) => {
     if (!issuing(route)) return route.continue();
@@ -291,7 +304,7 @@ try {
   await createUser(admin, { Name: writer, Password: password, Role: "Write", Event: winter.ID });
   await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: winter.ID });
   const other = await onlineClient(basic(writer, password)), winterPath = "online?event=" + winter.ID;
-  await phone.press("Issue 2 originals");
+  await phone.check("Issue 2 originals");
   await other(winterPath, { Ops: [{ ID: randomUUID(), Kind: "original", Target: "original:" + three[1].Target, Base: 0, Data: {
     Label: "Issue original", Date: today, Number: (await other(winterPath, {})).nextNumber, Reference: three[1].Target, Fields: {}, Note: JSON.stringify({ profile: "invoice_transfer_a4", language: "en", date: today }),
   } }] });

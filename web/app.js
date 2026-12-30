@@ -2958,7 +2958,6 @@ function openCashAudit(trigger, audit) {
   const event = s.event.ID, marks = keptMarks(onlineUser.user, event);
   openEditor(trigger, audit ? "Edit cash audit" : "Record cash audit", cashAuditForm(audit));
   const f = entryDialog.querySelector("form"), figures = f.querySelector("#audited-books"), { until, compared, asked } = f.elements;
-  // Sent again after a lost answer, with or without other words, it stays one audit.
   const id = audit?.ID || crypto.randomUUID();
   // The auditors vouch for the books as shown here: the server refuses any other state.
   let books = audit, state;
@@ -2983,16 +2982,22 @@ function openCashAudit(trigger, audit) {
     action(async () => {
       const v = Object.fromEntries(new FormData(f));
       if (!v.result) throw Object.assign(Error("Choose the result of the audit."), { field: "result" });
-      const Books = audit ? undefined : { ...books, Opening: (await reportBalances(rows(), v.until, eur)).start };
+      const send = (more) => api("cash-audits", {
+        Event: event, ID: id, Day: v.day, Auditors: [v.auditorA, v.auditorB], Place: v.place, Result: v.result, Note: v.note,
+        Compared: Number(v.compared), Asked: Number(v.asked), Settled: Number(v.settled), ...more,
+      });
       try {
-        await api("cash-audits", {
-          Event: event, ID: id, Revision: audit?.Revision || 0, Day: v.day, Auditors: [v.auditorA, v.auditorB], Place: v.place, Result: v.result, Note: v.note,
-          Compared: Number(v.compared), Asked: Number(v.asked), Settled: Number(v.settled), Books, State: state,
-        });
+        await send(audit ? { Revision: audit.Revision } : { Books: books, State: state });
       } catch (error) {
-        // The books or the audit changed meanwhile: the form then shows them as they are.
-        if (error.status === 409 && !audit) await sync().then(count);
-        throw error;
+        if (error.status !== 409 || audit) throw error;
+        // The books changed meanwhile: the form then shows them as they are.
+        await sync();
+        show();
+        count();
+        // Or an earlier try was recorded and only its answer got lost: other words since correct it.
+        const kept = s.cashAudits.find((a) => a.ID === id);
+        if (kept?.Until !== v.until || kept.Revision > 1) throw error;
+        await send({ Revision: kept.Revision });
       }
       await auditSaved(audit ? "The cash audit is saved." : "The cash audit is recorded.");
     });
@@ -4848,9 +4853,8 @@ function inspectBooking(trigger) {
           : "") +
         "</details>"
       : "") +
-    // A phone lists bookings in two lines without their buttons; they are here.
-    '<div class="actions phone-actions">' + entryActions(row, correctableKinds()) + "</div>" +
-    '<div class="actions">' + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
+    // Its line has these buttons only where there is room for them.
+    '<div class="actions">' + entryActions(row, correctableKinds()) + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -7822,22 +7826,28 @@ function checkOriginals(snapshot, { subjects, ...request }) {
     }
 }
 // Whether an address fits its window shows only once a letter is drawn. Of
-// several, each is drawn before they are asked for.
+// several, each is drawn before they are asked for. Where others are ticked or
+// another day is chosen meanwhile, those are asked for with a click of their own.
 async function originalsFit(button, request) {
   const { subjects, ...one } = request;
   if (!subjects) return true;
+  const form = article.querySelector("#documents"), asked = JSON.stringify(request);
+  const still = () => JSON.stringify(documentRequestOf(form)) === asked;
   button.disabled = true;
   button.textContent = "Checking…";
   const { snapshot, render: renderDocument } = await import("./export.js");
   for (const [i, subject] of subjects.entries())
     try {
+      if (!still()) return false;
       await renderDocument(snapshot(one.profile, s, rows(), { ...one, subject, number: s.nextNumber + i }));
     } catch (err) {
-      showTicks(article.querySelector("#documents"));
-      blockOriginal(request, invoiceError(subject, err));
+      if (still()) {
+        showTicks(form);
+        blockOriginal(request, invoiceError(subject, err));
+      }
       return false;
     }
-  return true;
+  return still();
 }
 // Another account may have issued one meanwhile; the page then shows it.
 function refuseIssued(request) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -80,6 +81,91 @@ func TestBooksUntil(t *testing.T) {
 	}
 }
 
+// Audited books began with the opening balance entered, as it was known on their last day, or with
+// that of the documented accounts where the cashbook is kept as a total. Two that contradict each
+// other are none.
+func TestOpeningOfAuditedBooks(t *testing.T) {
+	opened := func(id, day string, cents int64, account string) row {
+		return auditRow(id, "opening", day, cents, func(r *row) { r.Data.Account = account })
+	}
+	told := func(cents *int64, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cents == nil {
+			return "none"
+		}
+		return fmt.Sprint(*cents)
+	}
+	start, dues := opened("start", "2026-01-01", 500, ""), auditRow("dues", "income", "2026-01-02", 100)
+	for what, c := range map[string]struct {
+		accounts bool
+		entries  []row
+		want     string
+	}{
+		"nothing entered":                {false, []row{dues}, "none"},
+		"one entered":                    {false, []row{dues, start}, "500"},
+		"one of a later period":          {false, []row{dues, opened("later", "2026-02-01", 600, "")}, "none"},
+		"another that repeats the books": {false, []row{start, dues, opened("again", "2026-01-10", 600, "")}, "500"},
+		"another that differs":           {false, []row{start, dues, opened("again", "2026-01-10", 601, "")}, "none"},
+		"two of one day":                 {false, []row{start, opened("again", "2026-01-01", 500, "")}, "none"},
+		"one per account":                {true, []row{opened("a", "2026-01-01", 500, "till"), opened("b", "2026-01-01", 300, "bank")}, "800"},
+		"two of one account":             {true, []row{opened("a", "2026-01-01", 500, "till"), opened("b", "2026-01-01", 300, "till")}, "none"},
+	} {
+		if got := told(openingUntil(t.Context(), nil, "", "", c.accounts, c.entries, "2026-01-31")); got != c.want {
+			t.Errorf("%s: %s, want %s", what, got, c.want)
+		}
+	}
+
+	f := newTxFixture(t)
+	a := f.app
+	call := func(fn endpoint, path string, body any) any {
+		t.Helper()
+		out, err := f.request(t.Context(), fn, path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	year := call(a.years, "/api/years", fiscalYear{Name: "Synthetic openings", Starts: "1997-01-01", Ends: "1997-12-31"}).(fiscalYear)
+	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	call(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
+	path := "/api/online?event=" + f.event
+	enter := func(kind, day string, cents int64) {
+		t.Helper()
+		call(a.syncEvent, path, request{Ops: []op{{ID: uuid(), Target: uuid(), Kind: kind, Data: data{Label: "Synthetic " + kind, Date: day, Amount: amount(cents)}}}})
+	}
+	audited := func() string {
+		t.Helper()
+		state := call(a.syncEvent, path, request{}).(map[string]any)["booksState"]
+		call(a.saveCashAudit, "/api/cash-audits", map[string]any{"ID": uuid(), "Event": f.event, "Day": "1998-01-05", "Auditors": []string{"Synthetic"}, "Result": "recommended",
+			"Books": map[string]any{"Until": "1997-12-31", "Bookings": 1, "Income": 300}, "State": state})
+		return told(call(a.syncEvent, path, request{}).(map[string]any)["cashAudits"].([]cashAudit)[0].Opening, nil)
+	}
+	// Another year would take the accounts over.
+	t.Cleanup(func() {
+		if _, err := f.owner.Exec(context.Background(), "DELETE FROM fire_account_links WHERE event=$1", f.event); err != nil {
+			t.Error(err)
+		}
+	})
+	enter("income", "1997-02-01", 300)
+	got := []string{audited()}
+	for name, opening := range map[string]int64{"savings": 6000, "till": 4000} {
+		id := call(a.fireAccounts, "/api/fire-accounts", map[string]any{"Action": "create", "Name": "Synthetic " + name + " 1997"})
+		call(a.fireAccounts, "/api/fire-accounts", map[string]any{"Action": "link", "ID": id, "Event": f.event})
+		got = append(got, audited())
+		call(a.fireAccounts, "/api/fire-accounts", map[string]any{"Action": "count", "Year": year.ID, "ID": id, "Opening": opening})
+	}
+	got = append(got, audited())
+	enter("opening", "1997-01-01", 9000)
+	got = append(got, audited())
+	// Without accounts, with accounts still to be counted, with the balances of both, with one entered.
+	if !slices.Equal(got, []string{"none", "none", "none", "10000", "9000"}) {
+		t.Fatalf("the opening balance of five audits: %v", got)
+	}
+}
+
 // A cash audit keeps the books its auditors saw, tells what was changed since and by whom, also in
 // a closed year, and is refused where the figures shown are no longer those of the books.
 func TestCashAudits(t *testing.T) {
@@ -116,7 +202,7 @@ func TestCashAudits(t *testing.T) {
 		out := map[string]any{
 			"ID": id, "Event": f.event, "Day": "1998-01-25", "Auditors": []string{" Synthetic First ", "", "Synthetic Second"}, "Place": " Station ",
 			"Compared": 2, "Asked": 2, "Settled": 1, "Result": "recommended", "Note": "",
-			"Books": map[string]any{"Until": day, "Bookings": 2, "Income": 9000, "Spent": 2360, "Opening": 100000}, "State": shown("booksState"),
+			"Books": map[string]any{"Until": day, "Bookings": 2, "Income": 9000, "Spent": 2360}, "State": shown("booksState"),
 		}
 		for name, value := range with {
 			if out[name] = value; value == nil {
@@ -187,13 +273,15 @@ func TestCashAudits(t *testing.T) {
 	}
 
 	id := uuid()
-	first := books("1998-01-10", 1, 0, 2360)
-	first["Place"], first["Compared"] = "elsewhere", 1
-	f.atomic(a.saveCashAudit, save, body(id, first))
-	// Sent again after a lost answer, corrected before that: it is still one audit, as last sent.
-	// A refusal leaves the one kept.
-	f.atomic(a.saveCashAudit, save, body(id, nil))
-	f.refused(409, "The books have changed meanwhile. Check the figures again.", a.saveCashAudit, save, body(id, books(day, 3, 9000, 2360)))
+	once := body(id, nil)
+	f.atomic(a.saveCashAudit, save, once)
+	// Sent again after a lost answer it is still one audit, also where the books changed meanwhile.
+	// Neither other words nor other books take its place.
+	enter("", 0, "income", booking("Synthetic refund", "1998-02-02", 10))
+	f.atomic(a.saveCashAudit, save, once)
+	for _, other := range []map[string]any{{"Place": "elsewhere"}, {"Compared": 1}, books("1998-01-10", 1, 0, 2360), books(day, 3, 9000, 2360)} {
+		f.refused(409, auditStale, a.saveCashAudit, save, body(id, other))
+	}
 	got := list()
 	if len(got) != 1 || got[0].ID != id || got[0].Revision != 1 || got[0].Day != "1998-01-25" || got[0].Until != day || got[0].Place != "Station" ||
 		!slices.Equal(got[0].Auditors, []string{"Synthetic First", "Synthetic Second"}) || got[0].Compared != 2 || got[0].Asked != 2 || got[0].Settled != 1 ||
@@ -277,7 +365,7 @@ func TestCashAudits(t *testing.T) {
 	// The latest audit tells the changes; one recorded by mistake can go, and the log keeps both.
 	second := uuid()
 	f.atomic(a.saveCashAudit, save, body(second, map[string]any{"Day": "1998-01-26", "Compared": 0, "Books": map[string]any{"Until": day, "Bookings": 3, "Income": 9000, "Spent": 2680}}))
-	if got = list(); len(got) != 2 || got[0].ID != second || len(got[0].Changes) != 0 || got[0].Opening != nil || got[0].Fingerprint == fingerprint || got[1].Changes != nil {
+	if got = list(); len(got) != 2 || got[0].ID != second || len(got[0].Changes) != 0 || *got[0].Opening != 100000 || got[0].Fingerprint == fingerprint || got[1].Changes != nil {
 		t.Fatalf("two audits: %+v", got)
 	}
 	f.refused(409, auditStale, a.removeCashAudit, remove, map[string]any{"Event": f.event, "ID": second, "Revision": 2})
@@ -287,7 +375,7 @@ func TestCashAudits(t *testing.T) {
 		t.Fatalf("after the removal: %+v", got)
 	}
 	if got := f.value(`SELECT string_agg(action||' '||subject,',' ORDER BY id) FROM audit WHERE event=$1 AND action LIKE 'Kassenprüfung%'`, f.event); got !=
-		"Kassenprüfung eingetragen 1998-01-25,Kassenprüfung eingetragen 1998-01-25,Kassenprüfung geändert 1998-01-25,Kassenprüfung eingetragen 1998-01-26,Kassenprüfung entfernt 1998-01-26" {
+		"Kassenprüfung eingetragen 1998-01-25,Kassenprüfung geändert 1998-01-25,Kassenprüfung eingetragen 1998-01-26,Kassenprüfung entfernt 1998-01-26" {
 		t.Fatalf("the log: %s", got)
 	}
 	if got := f.value("SELECT count(*)::text FROM audit WHERE event=$1 AND (changes::text LIKE '%Synthetic First%' OR changes::text LIKE '%Keep the slips%')", f.event); got != "0" {
@@ -310,7 +398,7 @@ func TestCashAudits(t *testing.T) {
 		t.Fatalf("the audit of a closed cashbook: %+v", got)
 	}
 	second = uuid()
-	f.atomic(a.saveCashAudit, save, body(second, map[string]any{"Day": "1999-01-15", "Books": map[string]any{"Until": "1998-12-31", "Bookings": 4, "Income": 9000, "Spent": 2880}}))
+	f.atomic(a.saveCashAudit, save, body(second, map[string]any{"Day": "1999-01-15", "Books": map[string]any{"Until": "1998-12-31", "Bookings": 5, "Income": 9010, "Spent": 2880}}))
 	if got = list(); len(got) != 2 || got[0].ID != second {
 		t.Fatalf("an audit recorded after the closing: %+v", got)
 	}
