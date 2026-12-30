@@ -69,6 +69,8 @@ function codeOf(photo) {
   if (!known.has(photo)) known.set(photo, readCode(photo));
   return known.get(photo);
 }
+/** A receipt cut out of its photo has the code of that photo. @param {File} photo @param {File} cut */
+export const sameReceipt = (photo, cut) => void known.set(cut, codeOf(photo));
 /**
  * The same from the photos chosen for a new booking: pages of one receipt, with one code among them.
  * @param {HTMLFormElement} form

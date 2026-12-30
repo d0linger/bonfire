@@ -6,6 +6,7 @@
 import { clockTime, eur } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { unreachable } from "./reach.js";
+import { cropReceipt } from "./receipt-crop.js";
 import { getReady } from "./receipt-photo.js";
 import { esc, icon, own } from "./workplace.js";
 
@@ -91,7 +92,8 @@ function paintRow(x, i, below) {
     part("input").setAttribute("aria-label", "Note on receipt " + (i + 1));
     part("summary").setAttribute("aria-label", "More for receipt " + (i + 1));
   }
-  if (x.Preview && !part("img")) part(".collected-picture").innerHTML = '<img alt="" src="data:image/jpeg;base64,' + esc(x.Preview) + '">';
+  // Cut out of its photo, a receipt has another picture.
+  if (x.Preview && !part("img")?.src.endsWith("," + x.Preview)) part(".collected-picture").innerHTML = '<img alt="" src="data:image/jpeg;base64,' + esc(x.Preview) + '">';
   part("small").innerHTML = x.kept ? esc(takenAt(x.At)) + (x.Own ? "" : " · " + own(x.By))
     : !x.late && !x.tried && !x.why ? "is being saved…"
     : x.held ? icon("Smartphone") + "<span>on this " + device() + "</span>" : "not saved yet";
@@ -152,7 +154,7 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }
     part(".collect-ways [data-act]").textContent = box.waits() ? "Saving…" : "Done";
     if (!loading && !failed) box.tell({ waiting: kept });
   };
-  Object.assign(box, { paint, shown: true });
+  Object.assign(box, { paint, shown: true, crop: (photo, wanted) => cropReceipt(photo, dialog, { act: "Crop and save", wanted: () => !over.signal.aborted && wanted() }) });
   getReady();
   over.signal.addEventListener("abort", () => {
     if (!signedIn()) interrupted = box.user;
@@ -190,7 +192,7 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }
     };
     if (!box.awaited(all).length) return end();
     if (box.wait(end, all)) return;
-    const n = box.awaited(false).length;
+    const n = box.lost().length;
     // Who would rather not lose them leaves once they are saved.
     if (n && !(await ask(n === 1 ? "Leave without saving 1 receipt?" : "Leave without saving " + n + " receipts?",
       "<p>What the server has not confirmed yet is only on this page and is lost then.</p>", "Leave without saving"))) return void box.wait(end, all);

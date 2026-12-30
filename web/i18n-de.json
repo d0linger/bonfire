@@ -3775,5 +3775,17 @@
   "The receipt is from {}, outside this fiscal year.": "Der Beleg ist vom {}, also nicht aus diesem Geschäftsjahr.",
   "Already saved. What is still missing follows later, on the computer too.": "Schon gespeichert. Was noch fehlt, kommt später dazu, auch am Computer.",
   "Already saved. Day and amount are from the code on the receipt, the text follows later, on the computer too.": "Schon gespeichert. Tag und Betrag stehen im Code am Beleg, der Text kommt später dazu, auch am Computer.",
-  "Each photo is saved at once. With the square code of a till receipt in the photo, day and amount are filled in by themselves. The text follows later, on the computer too.": "Jedes Foto ist sofort gespeichert. Ist der quadratische Code eines Kassenbons mit auf dem Foto, werden Tag und Betrag von selbst eingetragen. Der Text kommt später dazu, auch am Computer."
+  "Each photo is saved at once. With the square code of a till receipt in the photo, day and amount are filled in by themselves. The text follows later, on the computer too.": "Jedes Foto ist sofort gespeichert. Ist der quadratische Code eines Kassenbons mit auf dem Foto, werden Tag und Betrag von selbst eingetragen. Der Text kommt später dazu, auch am Computer.",
+  "Crop the receipt": "Beleg zuschneiden",
+  "The edge has already been found. If it does not fit, drag a corner.": "Der Rand ist schon gefunden. Passt er nicht, ziehen Sie eine Ecke.",
+  "The arrow keys move this corner.": "Die Pfeiltasten verschieben diese Ecke.",
+  "Crop and save": "Zuschneiden und speichern",
+  "Crop": "Zuschneiden",
+  "Cropping…": "Wird zugeschnitten …",
+  "Leave the photo as it is": "Foto so lassen",
+  "This photo cannot be cropped here. It stays as it is.": "Dieses Foto lässt sich hier nicht zuschneiden. Es bleibt, wie es ist.",
+  "Top left corner": "Ecke oben links",
+  "Top right corner": "Ecke oben rechts",
+  "Bottom right corner": "Ecke unten rechts",
+  "Bottom left corner": "Ecke unten links"
 }

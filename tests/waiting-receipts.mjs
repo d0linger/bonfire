@@ -91,7 +91,7 @@ async function collect() {
   await page.getByRole("button", { name: "Photograph receipts" }).click();
   await until("the camera opens at once", () => cameras.length === 1);
   assert.equal(await cameras[0].element().getAttribute("capture"), "environment");
-  assert.equal(await says.textContent(), "No receipt is waiting");
+  await says.getByText("No receipt is waiting", { exact: true }).waitFor();
   await cameras[0].setFiles(await photo("#ffffff"));
   await dialog.locator('[data-collect="photo"]').setInputFiles(await photo("#eeeeee"));
   await dialog.locator('[data-collect="photo"]').setInputFiles(await photo("#dddddd"));

@@ -1,6 +1,9 @@
 // A document photographed page by page. The form's file field holds the photos
-// in their order; they are joined into one PDF as it is saved.
+// in their order, each cut out along the edges of its paper where the person
+// wants that; they are joined into one PDF as it is saved.
 import { attachmentLimit, fitPhoto } from "./photo.js";
+import { cropReceipt } from "./receipt-crop.js";
+import { sameReceipt } from "./receipt-fields.js";
 import { esc } from "./workplace.js";
 
 const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
@@ -21,12 +24,19 @@ export const receiptField =
   '<span class="muted paste-hint">or paste a picture</span></div>' + pages +
   '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div></fieldset>';
 
+// Whether a change of the file field comes from here, not from someone who picks a file in it.
+let putting = false;
 /** Files chosen for an input, as if picked by hand. */
 export function putFiles(input, files) {
   const chosen = new DataTransfer();
   for (const file of files) chosen.items.add(file);
   input.files = chosen.files;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+  putting = true;
+  try {
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  } finally {
+    putting = false;
+  }
 }
 
 // The same after the page list was used: what picks by hand is a change to
@@ -34,6 +44,23 @@ export function putFiles(input, files) {
 function changePages(input, files) {
   putFiles(input, files);
   input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/**
+ * Offers to cut the receipts out of photos just added to a form's file field, one after the other.
+ * @param {HTMLInputElement} input @param {File[]} photos
+ * @param {(cut: File) => unknown} [replaces] told before a cut one takes its photo's place
+ */
+export async function offerCuts(input, photos, replaces = () => {}) {
+  for (const photo of photos) {
+    // None once it was taken out again, or the entry is closed or being saved.
+    const place = () => (input.isConnected && !input.form.inert ? [...input.files].indexOf(photo) : -1);
+    const cut = await cropReceipt(photo, input.closest("dialog"), { act: "Crop", wanted: () => place() >= 0 });
+    if (!cut || place() < 0) continue;
+    sameReceipt(photo, cut);
+    await replaces(cut);
+    if (place() >= 0) changePages(input, [...input.files].with(place(), cut));
+  }
 }
 
 const same = (a, b) => a.length === b.length && a.every((file, i) => file === b[i]);
@@ -119,13 +146,19 @@ export function showPages(form) {
   [...list.children].forEach((li, i) => photo(files[i]) && li.prepend(thumb(files[i])));
 }
 
+// Adds what was photographed, chosen or pasted to the pages there are.
+function addPages(input, files) {
+  changePages(input, [...input.files, ...files]);
+  void offerCuts(input, files);
+}
 document.addEventListener("change", (event) => {
   const add = event.target;
+  if (!putting && add.name === "file" && add.form?.querySelector(".photo-pages")) void offerCuts(add, [...add.files]);
   if (!add.matches?.("[data-add-pages]") || !add.files.length) return;
-  const input = add.form.elements.file, files = [...input.files, ...add.files];
+  const files = [...add.files];
   // Emptied, so the same photo can be chosen again.
   add.value = "";
-  changePages(input, files);
+  addPages(add.form.elements.file, files);
 });
 // A picture on the clipboard, as from an e-mail or a screenshot, is added too.
 // Cells copied from a spreadsheet bring one along with their text: that is typed.
@@ -135,7 +168,7 @@ document.addEventListener("paste", (event) => {
   // Nothing is joined to a PDF.
   if (form.querySelector(".photo-pages [data-add-pages]").closest("label").hidden) return;
   event.preventDefault();
-  changePages(form.elements.file, [...form.elements.file.files, ...files]);
+  addPages(form.elements.file, files);
 });
 document.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-page-up],[data-page-remove]");

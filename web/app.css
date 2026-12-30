@@ -120,6 +120,7 @@
   --shadow-sheet: 0 -12px 32px rgb(0 0 0 / 40%);
   --scrim: rgb(32 36 43 / 45%);
   --scrim-sheet: rgb(8 10 14 / 55%);
+  --scrim-photo: rgb(8 10 14 / 66%);
   --scrim-backup: #191d246e;
   --scrim-account: #17202a75;
   /* Type sizes: every text between 11 and 18 pixels takes one of these. */
@@ -3404,6 +3405,104 @@ dialog.entry-modal.receipt-photo {
   max-width: 100%;
   height: auto;
 }
+/* A receipt to be cut out of its photo: what goes is darkened, and a white
+   point on each corner can be dragged. The photo leaves room for the buttons. */
+dialog.entry-modal.receipt-crop {
+  width: min(34rem, calc(100% - 2rem));
+}
+.receipt-crop > p {
+  margin: 0 0 12px;
+}
+.crop-view {
+  position: relative;
+  width: min(100%, max(9rem, 100dvh - 21rem) * var(--ratio));
+  aspect-ratio: var(--ratio);
+  margin: 0 auto 16px;
+  background: var(--nav);
+}
+.crop-view :is(canvas, svg) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* Paper that goes on beyond the photo has its corner there. */
+.crop-view canvas {
+  inset: calc(100% * var(--beyond) / (1 + 2 * var(--beyond)));
+  width: calc(100% / (1 + 2 * var(--beyond)));
+  height: calc(100% / (1 + 2 * var(--beyond)));
+}
+.crop-off {
+  fill: var(--scrim-photo);
+  fill-rule: evenodd;
+}
+.crop-edge {
+  fill: none;
+  stroke: var(--yellow);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}
+.crop-corner,
+.crop-corner:hover {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  min-height: 48px;
+  margin: -24px 0 0 -24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+.crop-corner::before {
+  width: 18px;
+  height: 18px;
+  border: 5px solid var(--yellow);
+  border-radius: 50%;
+  background: var(--print-paper);
+  content: "";
+}
+.crop-failed:empty {
+  display: none;
+}
+.crop-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .crop-ways {
+    display: grid;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .crop-ways > button {
+    min-height: 50px;
+    font-size: var(--text-lg);
+  }
+}
+/* On a phone on its side the photo stands beside the text and the buttons. */
+@media (max-height: 500px) and (pointer: coarse) {
+  dialog.entry-modal.receipt-crop[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(17rem, 40%);
+    grid-template-rows: repeat(4, auto) 1fr;
+    column-gap: 20px;
+  }
+  .receipt-crop > .crop-view {
+    grid-area: 1 / 1 / span 5;
+    width: min(100%, (100dvh - 4.5rem) * var(--ratio));
+    margin-block: auto;
+  }
+  .receipt-crop > :not(.crop-view) {
+    grid-column: 2;
+  }
+  .crop-ways {
+    align-content: start;
+  }
+}
 /* A PDF there: one page on a dark ground that scrolls once it is enlarged,
    with its keys below. */
 dialog.entry-modal.receipt-pdf[open],
@@ -4033,13 +4132,13 @@ dialog.entry-modal > #record {
     overflow: visible;
   }
 }
-.record-editor > .panel-head {
+:is(.record-editor, .receipt-crop) > .panel-head {
   align-items: center;
   padding-bottom: 12px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
-.record-editor > .panel-head h2 {
+:is(.record-editor, .receipt-crop) > .panel-head h2 {
   font-size: var(--text-xl);
 }
 .record-editor .form {
@@ -6054,11 +6153,11 @@ dialog > .session-warning,
   dialog.entry-modal[open]:has(#record:not([hidden])) {
     padding: 10px 14px 0;
   }
-  .record-editor > .panel-head {
+  :is(.record-editor, .receipt-crop) > .panel-head {
     padding-bottom: 6px;
     margin-bottom: 8px;
   }
-  .record-editor > .panel-head h2 {
+  :is(.record-editor, .receipt-crop) > .panel-head h2 {
     font-size: var(--text-lg);
   }
   .entry-modal .booking-target {

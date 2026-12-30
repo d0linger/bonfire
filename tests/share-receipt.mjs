@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { tillPhoto } from "./till-receipt.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 // A fiscal year of its own, whatever other suites left, whose general
@@ -48,21 +49,21 @@ try {
   assert.deepEqual(scopes, ["/share/"]);
   assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), false);
   // The share sheet sends the files as a form, as a phone does.
-  const share = (names, size = 0, photo = false) => Promise.all([
+  const share = (names, size = 0, photo = false, bytes = "") => Promise.all([
     page.waitForEvent("load"),
-    page.evaluate(([names, size, photo]) => {
+    page.evaluate(([names, size, photo, bytes]) => {
       const form = Object.assign(document.createElement("form"), { method: "post", action: "/share/receipt", enctype: "multipart/form-data" });
       const input = Object.assign(document.createElement("input"), { type: "file", name: "file", multiple: true });
       const files = new DataTransfer();
       for (const name of names)
         files.items.add(photo
-          ? new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), new Uint8Array(size)], name, { type: "application/octet-stream" })
+          ? new File(bytes ? [Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))] : [new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), new Uint8Array(size)], name, { type: "application/octet-stream" })
           : new File(["%PDF-1.4\n%invented receipt\n", new Uint8Array(size)], name, { type: "application/pdf" }));
       input.files = files.files;
       form.append(input);
       document.body.append(form);
       form.submit();
-    }, [names, size, photo]),
+    }, [names, size, photo, bytes]),
   ]);
   // Several files at once are refused as a whole, with a note.
   await share(["first-receipt.pdf", "second-receipt.pdf"]);
@@ -132,6 +133,27 @@ try {
   assert.equal(await pending(), 1);
   await close();
   await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
+  // The receipt of a shared photo can be cut out of it. That one is held in the
+  // photo's place, so a reload brings it back; nobody is asked a second time.
+  const till = (await tillPhoto()).buffer.toString("base64"), question = page.locator(".receipt-crop");
+  const width = () => form.locator("[name=file]").evaluate(async (input) => (input.files[0] ? (await createImageBitmap(input.files[0])).width : 0));
+  for (const [answer, wide] of [["Crop", (w) => w > 780 && w < 820], ["Leave the photo as it is", (w) => w === 1500]]) {
+    await share(["till.jpg"], 0, true, till);
+    await question.getByRole("button", { name: answer, exact: true }).click();
+    await question.waitFor({ state: "detached" });
+    assert.ok(wide(await width()), answer + ": " + (await width()));
+    await form.locator("[name=Label]").fill("Shared till receipt");
+    for (const name of ["Resume entry", "Discard draft"]) {
+      await page.reload();
+      await page.getByRole("button", { name }).click();
+      await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "till.jpg");
+      assert.ok(wide(await width()), answer + ", " + name + ": " + (await width()));
+      await page.waitForTimeout(700);
+      assert.equal(await question.count(), 0);
+    }
+    await close();
+    await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
+  }
   // A save whose answer is lost, with a file the tab's storage cannot keep:
   // the resumed entry gets its receipt back and goes out again under the
   // same reference, with that file only.

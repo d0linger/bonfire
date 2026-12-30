@@ -17,10 +17,11 @@ import { readCode } from "./receipt-photo.js";
  * file: as chosen, until it is prepared. File: prepared, in base64, until the device or the server has it. held: it is on the device.
  * Printed, Amount: day, time and cents from its code (receipt-code.js), looked: whether anybody has looked for one.
  * tried: a try got no answer. late: it could not be sent at first. why: what refused it. final: no further try changes that.
+ * asking: whether it is to be cut out of its photo is still open, and it goes nowhere before.
  * gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more. removed: gone here, and the server is still to be told.
  * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
  *   Printed?: string, Amount?: number, looked?: boolean,
- *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
+ *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, asking?: boolean, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
  *   gone?: boolean, removing?: boolean, removed?: boolean, row?: HTMLElement }} Collected
  */
 
@@ -83,9 +84,11 @@ class Outbox {
   list = [];
   // The IDs of those sent only after a while: the sheet says so.
   sentLate = new Set();
-  // The sheet draws them while it is open.
+  // The sheet draws them while it is open, and asks whether a receipt is to be cut out of its photo (receipt-crop.js).
   shown = false;
   paint() {}
+  /** @type {((photo: File, wanted: () => boolean) => Promise<File | null>) | null} */
+  crop = null;
   // What the page behind says of those only this device has.
   told = "";
   // Who waits for what is under way, and whether for all of it.
@@ -133,22 +136,36 @@ class Outbox {
     }
     this.paint();
   }
+  // Every one is safe on the device before the first question comes up.
   #make(x) {
-    x.making = this.#making = this.#making.then(async () => {
-      if (x.removing) return;
-      const { file } = x;
-      try {
-        Object.assign(x, await prepared(file), { file: null });
-        // Safe on the device first; then its code is looked for, where the photo still has every detail.
-        if (this.list.includes(x)) await this.#hold(x);
-        if (x.Preview && (await this.#look(x, file)) && this.list.includes(x)) await this.#hold(x);
-      } catch (e) {
-        Object.assign(x, { why: e.message, final: !!e.final });
-        if (x.final) x.file = null;
-      }
+    const { file } = x;
+    x.asking = !!this.crop && file.type.startsWith("image/");
+    this.#making = this.#making.then(() => this.#prepare(x, file));
+    x.making = this.#making.then(async () => {
+      if (x.Preview && this.list.includes(x)) await this.#refine(x, file);
+      x.asking = false;
       this.#goOn();
       void this.work();
     });
+  }
+  async #prepare(x, file) {
+    if (x.removing) return;
+    try {
+      Object.assign(x, await prepared(file), { file: null });
+      if (this.list.includes(x)) await this.#hold(x);
+    } catch (e) {
+      Object.assign(x, { why: e.message, final: !!e.final });
+      if (x.final) x.file = null;
+    }
+    this.#goOn();
+  }
+  // The receipt cut out of its photo, where the person wants that, and what its code says: the photo as it was taken has every detail of it.
+  async #refine(x, photo) {
+    const cut = await this.crop?.(photo, () => this.list.includes(x) && !x.removing), made = cut && (await prepared(cut).catch(() => null));
+    if (made && this.list.includes(x)) await this.#hold(Object.assign(x, made));
+    x.asking = false;
+    this.#goOn();
+    if ((await this.#look(x, photo)) && this.list.includes(x)) await this.#hold(x);
   }
   // Whether its code says anything. Without a network the first time, it is looked for once more before it is sent.
   async #look(x, photo) {
@@ -230,7 +247,7 @@ class Outbox {
     this.#working = true;
     let silent = false, sent = 0;
     try {
-      for (let x; !silent && this.mine() && (x = this.#open().find((one) => !one.why && (one.kept || one.removed || one.held || one.File))); ) {
+      for (let x; !silent && this.mine() && (x = this.#open().find((one) => !one.why && !one.asking && (one.kept || one.removed || one.held || one.File))); ) {
         const { kept, late } = x;
         silent = await alone(() => this.#settle(x));
         if (kept || !x.kept || !late || x.gone) continue;
@@ -253,9 +270,11 @@ class Outbox {
     this.#timer = setTimeout(() => document.hidden || void this.work(), pauses[Math.min(this.#tries++, pauses.length - 1)]);
   }
 
-  // What leaving the sheet would lose, being on this page alone, and with all what is still on its way.
+  // What leaving the sheet would lose, being on this page alone.
+  lost = () => this.#open().filter((x) => !x.removed && !x.held);
+  // What it waits for: those, the ones that may still be cut out, and with all what is on its way.
   awaited(all = false) {
-    return this.#open().filter((x) => !x.removed && (!x.held || (all && !failed(x))));
+    return this.#open().filter((x) => !x.removed && (!x.held || x.asking || (all && !failed(x))));
   }
   waits = () => !!this.#after;
   // Has next follow once nothing of it is left. False with something that failed, or for who does not wait.
@@ -273,13 +292,13 @@ class Outbox {
     if (next && !rest.length) next();
   }
   giveUp() {
-    this.awaited().forEach(this.#drop);
+    this.lost().forEach(this.#drop);
   }
   // The sheet has closed.
   close() {
     this.#after = null;
     this.tell({});
-    Object.assign(this, { shown: false, paint() {} });
+    Object.assign(this, { shown: false, paint() {}, crop: null });
     this.#tidy();
   }
 
@@ -330,8 +349,8 @@ class Outbox {
   }
   // Signed out: nothing of the account stays on the device.
   async forget() {
-    this.list.length = 0;
-    await this.#making;
+    const making = this.list.splice(0).map((x) => x.making);
+    await Promise.all([this.#making, ...making]);
     for (const { ID } of await heldReceipts(this.user).catch(() => [])) await letReceiptGo(ID).catch(() => {});
     this.told = "";
   }

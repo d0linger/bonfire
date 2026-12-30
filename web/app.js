@@ -70,7 +70,7 @@ import {
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
 import { newsCard, newsEdition } from "./news.js";
-import { documentField, fitDocument, putFiles, receiptField, showPages } from "./photo-pages.js";
+import { documentField, fitDocument, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
@@ -3606,6 +3606,15 @@ async function takeSharedReceipt() {
   // Kept until this document is saved or discarded, so a reload brings it back.
   entryDialog.dataset.sharedReceipt = holding;
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
+  if (!newest.opened) void offerCuts(input, [file], (cut) => holdInstead(cache, holding, cut));
+}
+// A receipt cut out of the shared photo is held in its place, so a reload brings back that one.
+async function holdInstead(cache, key, cut) {
+  const held = await cache.match(key).catch(() => null), headers = new Headers(held?.headers);
+  headers.set("Content-Type", cut.type);
+  headers.set("X-File-Name", encodeURIComponent(cut.name));
+  if (held) await cache.put(key, new Response(cut, { headers })).catch(() => {});
+  sharedFile = fileMark(cut);
 }
 async function fileDigest(file) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), (x) => x.toString(16).padStart(2, "0")).join("");
