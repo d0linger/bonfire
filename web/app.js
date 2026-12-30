@@ -73,7 +73,7 @@ import { newsCard, newsEdition } from "./news.js";
 import { documentField, fitDocument, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
+import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { receiptPages } from "./slip-receipts.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
@@ -96,6 +96,7 @@ import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
+import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { collectFrame, collectReceipts, dropUnsentReceipts, receiptsUnsent, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
@@ -157,6 +158,7 @@ import {
   folderSheets,
   documentRequest,
   issuedOriginals,
+  thanksFor,
   templateGroups,
   templateState,
 } from "./documents.js";
@@ -707,7 +709,7 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
   if (
     !offlineEnabled &&
     donorAccess &&
-    (path.startsWith("online?") || path === "donation-reports")
+    (path.startsWith("online?") || ["donation-reports", "contacts/history"].includes(path))
   )
     headers["X-Bonfire-Donor"] = "true";
   const saving = mayChange(body), turn = endedSignIns;
@@ -1448,6 +1450,8 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
   await add(k, target, base, d);
   for (const [Kind, Data, Target = crypto.randomUUID()] of further) await add(Kind, Target, 0, Data);
   await commit(next);
+  // The contacts page goes on with the contact just added.
+  if (k === "contact" && page === "Kontakte") chosenContact = target;
 }
 // Entries go to the server together, in as few requests as its limit allows;
 // one that follows on from an earlier version names it.
@@ -1748,47 +1752,168 @@ function pricesTable(list, editable = []) {
     "</tbody></table></div>"
   );
 }
-// Contacts show what the directory is used for: the address for documents and open sponsorship.
-function contactsTable(list, editable = []) {
-  if (!list.length) return noEntries();
-  list = [...list].sort((a, b) => byName(a.Data.Label, b.Data.Label));
-  // One pass over the claims; a contact without any keeps empty cells.
-  const totals = new Map();
-  for (const c of sponsorshipStatus(rows())) {
-    const sum = totals.get(c.claim.Data.Contact) || { pledged: 0, open: 0 };
-    sum.pledged += c.claim.Data.Amount;
-    sum.open += c.outstanding;
-    totals.set(c.claim.Data.Contact, sum);
-  }
-  return (
-    '<div class="list entry-list contact-list"><table><thead><tr><th scope="col" aria-sort="ascending">Person or company</th><th scope="col">Address</th><th scope="col" class="num">Pledged or invoiced</th><th scope="col" class="num">Outstanding</th><th aria-label="Actions"></th></tr></thead><tbody>' +
-    list
-      .map((r) => {
-        const sum = totals.get(r.ID);
-        return (
-          "<tr><td>" +
-          entryDescription(r) +
-          "</td><td>" +
-          (r.Data.Address
-            ? own(r.Data.Address)
-            : '<span class="st warn">' + icon("TriangleAlert") + "Address missing</span>") +
-          '</td><td class="num" data-label="Pledged or invoiced">' +
-          (sum ? eur(sum.pledged) : "") +
-          '</td><td class="num" data-label="Outstanding">' +
-          (sum
-            ? sum.open > 0
-              ? '<span class="st warn">' + eur(sum.open) + "</span>"
-              : eur(sum.open)
-            : "") +
-          '</td><td><div class="entry-actions">' +
-          entryActions(r, editable) +
-          "</div></td></tr>"
-        );
-      })
-      .join("") +
-    "</tbody></table></div>"
-  );
+// The contacts page. The bookings of all contacts come from every year and
+// event: they are asked for each time the page is drawn, since they may have
+// changed elsewhere, and only what differs is drawn again, so the focus and a
+// dialog's button stay.
+let chosenContact = "", contactsHeld = null, contactsAsked = 0, contactsLeft = null;
+const contactsDrawn = new WeakMap();
+const contactRows = () => rows().filter((r) => r.Kind === "contact");
+// The bookings as last given, for this account and its donor access alone.
+const contactSpaces = () => (contactsHeld?.who === onlineUser && contactsHeld.donor === donorAccess ? contactsHeld.spaces : null);
+const contactsPage = () =>
+  '<div class="contact-page"><section class="contact-directory"><h2 class="visually-hidden">Contacts</h2>' +
+  '<div class="contact-search" role="search"><label class="search"><span class="visually-hidden">Find a contact</span>' + icon("Search") +
+  '<input name="contactSearch" type="search" autocomplete="off" enterkeyhint="search" value="' + esc(filter) + '" placeholder="Find a contact"></label>' +
+  '<button type="button" class="secondary icon-button" data-act="sync" aria-label="Refresh entries" title="Refresh entries">' + icon("RefreshCw") + "</button></div>" +
+  '<p id="contact-count" class="muted" role="status"></p><div id="contact-list"></div></section>' +
+  '<section id="contact-detail" tabindex="-1"><button type="button" class="secondary contact-back" data-contact-back>' + icon("ArrowLeft") + "<span>All contacts</span></button>" +
+  '<div id="contact-who"></div><div id="contact-bookings"></div></section></div>';
+function contactActions(contact) {
+  if (!editableKinds().includes("contact")) return "";
+  const more = lifecycleActions(contact);
+  return (contact.Data.Retired ? "" : '<button type="button" class="secondary" data-edit="' + esc(contact.ID) + '">Edit</button>') +
+    (!more ? "" : contact.Data.Retired ? more : moreMenu(more));
 }
+function drawContacts(failed = "") {
+  const page = article.querySelector(".contact-page");
+  if (!page) return;
+  const contacts = contactRows(), spaces = contactSpaces(), book = spaces && contactBook(spaces, contacts);
+  const contact = contacts.find((r) => r.ID === chosenContact), list = page.querySelector("#contact-list"), first = !contactsDrawn.has(list);
+  const kept = contact?.Data.Fields?.mergedInto && contacts.find((r) => r.ID === mergedContact(new Map(contacts.map((x) => [x.ID, x.Data])), contact.ID) && r !== contact);
+  const draw = (host, html) => {
+    if (contactsDrawn.get(host) === html) return;
+    host.innerHTML = html;
+    contactsDrawn.set(host, html);
+  };
+  const focused = list.contains(document.activeElement) && document.activeElement.dataset.contact, unfolded = list.querySelector("details")?.open;
+  draw(list, contacts.length ? contactLines(contacts, book, contact?.ID) : '<p class="muted">No entries.</p>');
+  if (unfolded) list.querySelector("details")?.setAttribute("open", "");
+  if (focused) list.querySelector('[data-contact="' + CSS.escape(focused) + '"]')?.focus({ preventScroll: true });
+  findContacts(contacts);
+  // The list scrolls by itself: the contact shown starts in its middle.
+  const line = first && list.querySelector("[aria-current]");
+  if (line) list.scrollTop += line.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 2;
+  page.toggleAttribute("data-chosen", !!contact);
+  draw(page.querySelector("#contact-who"), contact ? contactHead(contact, contactActions(contact), kept) : "");
+  draw(page.querySelector("#contact-bookings"),
+    (failed ? '<p class="note">' + icon("TriangleAlert") + "<span>" + esc("The bookings could not be loaded: " + failed) + '</span></p><div class="actions"><button type="button" class="secondary" data-contact-again>Try again</button></div>' : "") +
+    (!contact ? '<p class="muted contact-hint">Choose a contact to see its sponsorships, donations and invoices from all years.</p>'
+      : kept ? '<p class="muted">Its bookings are listed with that contact.</p>'
+        : book ? contactBookings(book.get(contact.ID), keepsBooks(s.role)) : failed ? "" : '<p class="muted">Loading…</p>'));
+}
+// Hides the lines the search does not find; one found among the archived
+// contacts unfolds them.
+function findContacts(contacts = contactRows()) {
+  const list = article.querySelector("#contact-list"), found = filter.trim() ? contactsFound(contacts, filter) : null;
+  for (const line of list.querySelectorAll("[data-contact-line]")) line.hidden = !!found && !found.has(line.dataset.contactLine);
+  const archive = list.querySelector("details"), inside = archive?.querySelector("li:not([hidden])");
+  if (archive) archive.hidden = !!found && !inside;
+  if (found && inside) archive.open = true;
+  article.querySelector("#contact-count").textContent = !found ? "" : !found.size ? "No contacts found." : found.size === 1 ? "1 contact found" : found.size + " contacts found";
+}
+async function fillContacts() {
+  if (page !== "Kontakte" || !s) return;
+  drawContacts();
+  // Back in the list a phone shows alone, the contact left is at hand.
+  if (contactsLeft && !chosenContact) leaveContact();
+  const asked = ++contactsAsked, who = onlineUser, donor = donorAccess;
+  let failed = "";
+  try {
+    const { spaces } = await api("contacts/history");
+    if (asked === contactsAsked) contactsHeld = { who, donor, spaces };
+  } catch (err) {
+    failed = err.message;
+  }
+  if (asked === contactsAsked && page === "Kontakte") drawContacts(failed);
+}
+// Beside the list a contact is shown in its place there. Where the page is too
+// narrow for both, it takes the list's place, and Back leads to the list.
+function chooseContact(id) {
+  const from = chosenContact, beside = [".contact-directory", "#contact-detail"].every((part) => article.querySelector(part).getClientRects().length);
+  if (!beside && !from) contactsLeft = { id, scroll: window.scrollY };
+  chosenContact = id;
+  // Before the list goes: with its entry the browser notes how far it was scrolled.
+  const place = placeOf();
+  if (beside) rememberPlace();
+  else if (from) history.replaceState({ ...place, fromList: history.state?.fromList }, "", hashOf(place));
+  else history.pushState({ ...place, fromList: true }, "", hashOf(place));
+  drawContacts();
+  if (beside) return;
+  window.scrollTo(0, 0);
+  article.querySelector("#contact-detail").focus({ preventScroll: true });
+}
+function forgetContact() {
+  chosenContact = "";
+  contactsLeft = null;
+}
+function leaveContact() {
+  const left = contactsLeft;
+  contactsLeft = null;
+  if (chosenContact) {
+    chosenContact = "";
+    drawContacts();
+    rememberPlace();
+  }
+  if (left) window.scrollTo(0, left.scroll);
+  (article.querySelector('[data-contact="' + CSS.escape(left?.id || "") + '"]') || article).focus({ preventScroll: true });
+}
+// An invoice or a letter is made on the documents page of the workspace that
+// holds the booking.
+function openContactDocument(b) {
+  action(async () => {
+    const { ID, Year } = contactSpaces().find((space) => space.ID === b.dataset.space), id = b.dataset.booking;
+    await enterWorkspace(ID, Year);
+    page = "Dokumente";
+    edit = null;
+    filter = "";
+    journalFilters = {};
+    Object.assign(chosenDocument(), b.dataset.contactAct === "letter"
+      ? { doc: "letter", confirming: false, values: { recipients: [id] } }
+      : { doc: "invoice", confirming: false, values: { sponsorship: id, method: "transfer", methodFor: id } });
+    show();
+    window.scrollTo(0, 0);
+    article.querySelector('#documents [name="doc"]:checked').focus({ preventScroll: true });
+  });
+}
+function openContactBooking(b) {
+  const space = contactSpaces().find((x) => x.ID === b.dataset.space), booking = space.Entries.find((r) => r.ID === b.dataset.contactBooking);
+  openSearchHit({ Kind: "booking", Event: space.ID, Year: space.Year, ID: booking.ID, Label: booking.Data.Label });
+}
+article.addEventListener("click", (e) => {
+  const b = e.target.closest?.("button");
+  if (!b) return;
+  if (b.dataset.contact) chooseContact(b.dataset.contact);
+  else if (b.dataset.contactBooking) openContactBooking(b);
+  else if (b.dataset.contactAct) openContactDocument(b);
+  else if (b.hasAttribute("data-contact-again")) void fillContacts();
+  else if (b.hasAttribute("data-contact-all")) {
+    const later = [...b.previousElementSibling.querySelectorAll("tr[hidden]")];
+    for (const row of later) row.hidden = false;
+    b.remove();
+    later[0].querySelector("button").focus({ preventScroll: true });
+  }
+  else if (b.hasAttribute("data-contact-back")) {
+    if (history.state?.fromList) history.back();
+    else leaveContact();
+  }
+});
+article.addEventListener("input", (e) => {
+  if (e.target.name !== "contactSearch") return;
+  filter = e.target.value;
+  findContacts();
+});
+// The navigation opens the list of contacts, also over the one shown.
+document.addEventListener("click", (e) => {
+  if (e.target.closest?.('nav [data-page="Kontakte"]')) forgetContact();
+}, true);
+// Enter opens the first contact found.
+article.addEventListener("keydown", (e) => {
+  if (e.target.name !== "contactSearch" || e.key !== "Enter" || e.isComposing) return;
+  e.preventDefault();
+  const first = article.querySelector("#contact-list li:not([hidden]) [data-contact]");
+  if (first && filter.trim()) chooseContact(first.dataset.contact);
+});
 let journalSort = "desc";
 // The journal table draws a window of its sorted entries, so a large workspace
 // stays quick to show; the counts and totals cover all of them. Another
@@ -2437,23 +2562,16 @@ function entryActions(r, editable, compact = false) {
     (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || keepsBooks(s.role))
       ? '<button type="button" class="secondary' + (compact ? ' icon-button" aria-label="Edit" title="Edit' : "") + '" data-edit="' + esc(r.ID) + '">' + (compact ? icon("Pencil") : "Edit") + "</button>"
       : "") +
-    (editable.includes(r.Kind) &&
-    keepsBooks(s.role) &&
-    !s.closed &&
-    !s.sealed &&
-    (r.Kind === "contact" ||
-      (r.Kind === "price" && r.Data.Status !== "Freigegeben"))
-      ? '<button type="button" class="secondary" data-lifecycle="' +
-        esc(r.ID) +
-        '">' +
-        (r.Data.Retired ? "Restore" : "Archive") +
-        "</button>" +
-        (r.Kind === "contact" && !r.Data.Retired && !offlineEnabled
-          ? '<button type="button" class="secondary" data-merge-contact="' + esc(r.ID) + '" aria-haspopup="dialog">Merge</button>'
-          : "")
-      : "")
+    (editable.includes(r.Kind) ? lifecycleActions(r) : "")
   );
 }
+const lifecycleActions = (r) =>
+  keepsBooks(s.role) && !s.closed && !s.sealed && (r.Kind === "contact" || (r.Kind === "price" && r.Data.Status !== "Freigegeben"))
+    ? '<button type="button" class="secondary" data-lifecycle="' + esc(r.ID) + '">' + (r.Data.Retired ? "Restore" : "Archive") + "</button>" +
+      (r.Kind === "contact" && !r.Data.Retired && !offlineEnabled
+        ? '<button type="button" class="secondary" data-merge-contact="' + esc(r.ID) + '" aria-haspopup="dialog">Merge</button>'
+        : "")
+    : "";
 // Archives or restores a contact or a price, with the reason given.
 function changeLifecycle(b) {
   const row = rows().find((r) => r.ID === b.dataset.lifecycle);
@@ -2574,6 +2692,7 @@ function openContactMerge(b) {
         Seen: seen,
       });
       mergeTargets.delete(duplicate.ID);
+      chosenContact = keep.ID;
       await sync();
       show();
       closeEditor();
@@ -5350,6 +5469,7 @@ function records() {
   }
   if (page === "Verwaltung" && !offlineEnabled)
     return organizationProfile(rows().find((r) => r.Kind === "organization")) + detail;
+  if (page === "Kontakte" && !offlineEnabled) return contactsPage() + detail;
   return (
     (page === "Perioden" && !offlineEnabled
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
@@ -5367,11 +5487,9 @@ function records() {
         panelHeading("Entries", !offlineEnabled ? button("sync", "Refresh entries", true) : "") +
         '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
         '<div class="actions"><button class="strong">Filter</button></div></form>' +
-        (page === "Kontakte"
-          ? contactsTable(set, editableKinds())
-          : page === "Preise"
-            ? pricesTable(set, editableKinds())
-            : donationSum + table(set, editableKinds()))) +
+        (page === "Preise"
+          ? pricesTable(set, editableKinds())
+          : donationSum + table(set, editableKinds()))) +
     detail +
     "</section>" +
     (isBookingList() ? removedPanel() : "")
@@ -7424,7 +7542,7 @@ function documentFields(kind) {
     );
   }
   if (kind.id === "letter") {
-    const gifts = of("donation").filter((r) => r.Data.Contact),
+    const gifts = thanksFor(list).filter((r) => r.Data.Contact),
       picked = [values.recipients || []].flat();
     return gifts.length
       ? '<fieldset class="doc-checks wide"><legend>Recipients</legend>' +
@@ -10269,18 +10387,23 @@ let closingReload = "";
 // filters, as in ...?kind=bill; its search stays in the history entry, which
 // serves the account that left it there.
 let restoringPlace = false;
-const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "", list: isBookingList() ? listQuery(listInForce()) : "", user: onlineUser?.user || "" });
+// The contacts page brings the contact shown, by its number.
+const placeOf = () => ({ page, year: selectedYear || "", space: s?.event.ID || "",
+  list: isBookingList() ? listQuery(listInForce()) : page === "Kontakte" && chosenContact ? "?contact=" + chosenContact : "", user: onlineUser?.user || "" });
 const samePlace = (a, b) => a?.page === b.page && a.year === b.year && a.space === b.space;
-const listOf = (place) => (place.user === onlineUser?.user ? place.list : addressQuery(place.list)) || "";
+const contactIn = (list) => /^\??contact=([0-9a-f-]{36})$/.exec(list || "")?.[1] || "";
+const addressList = ({ page, list }) => (page !== "Kontakte" ? addressQuery(list) : contactIn(list) && "?contact=" + contactIn(list));
+const listOf = (place) => (place.user === onlineUser?.user ? place.list : addressList(place)) || "";
 function restoreList(list) {
   ({ search: filter, filters: journalFilters } = queriedList(isBookingList() ? list : ""));
+  chosenContact = page === "Kontakte" ? contactIn(list) : "";
 }
 // The address names a page in German, as the navigation does; the one page
 // with an English key gets its German name there.
 const fragmentNames = { "Wallet list": "Geldtaschenliste" };
 const fragmentPages = Object.fromEntries(Object.entries(fragmentNames).map(([key, name]) => [name, key]));
 const hashOf = (place) =>
-  "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/") + addressQuery(place.list);
+  "#" + [fragmentNames[place.page] || place.page, place.year, place.space].map(encodeURIComponent).join("/") + addressList(place);
 // The page an entry of the navigation opens: online, Events in the sidebar
 // and the quick navigation opens the list of events.
 const pageTarget = (requested, sidebar) =>
@@ -10342,7 +10465,7 @@ function requestedPlace() {
   if (!knownPage(requested) || (space && !/^[0-9a-f-]{36}$/.test(space))) return null;
   const place = { page: requested, year, space };
   // A reload finds the search with this page's entry in the history.
-  return { ...place, list: samePlace(history.state, place) ? listOf(history.state) : addressQuery(query.join("?")) };
+  return { ...place, list: samePlace(history.state, place) ? listOf(history.state) : addressList({ ...place, list: query.join("?") }) };
 }
 // Three parts of an overview say what the fiscal year's events are: the
 // cashbook chart's event results, which need each event's figures, the money
@@ -10530,6 +10653,7 @@ function show() {
   if (page === "Sponsoring" && !offlineEnabled && s) page = s.event.General ? "Journal" : "Zahlungen";
   // The offline device's page shows online what the audit log shows.
   if (page === "Gerät & Sync" && !offlineEnabled) page = "Prüfprotokoll";
+  if (page !== "Kontakte") forgetContact();
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   rememberPlace();
@@ -10820,6 +10944,7 @@ function show() {
   void fillRenewals();
   void fillBudget();
   void fillRemoved();
+  void fillContacts();
   if (page === "Dokumente") {
     paintDocumentForm();
     refreshProof();
@@ -14213,26 +14338,31 @@ async function runGlobalSearch(form) {
     if (sequence === searchSequence && form.isConnected) summary.textContent = err.message;
   }
 }
+// Opens a workspace found elsewhere, unless it is open already; missing: it
+// is read again all the same.
+async function enterWorkspace(space, year, missing = false) {
+  const named = year || legacyGroup;
+  // A workspace created since this page loaded its lists, or moved into
+  // another fiscal year, as in another tab, is looked up again before it
+  // is opened.
+  const cached = allSpaces.find((e) => e.ID === space);
+  if (space && (!cached || (cached.Year || "") !== (year || ""))) allSpaces = await api("events");
+  if (year && !years.some((y) => y.ID === year)) years = await api("years");
+  if (space && (space !== s?.event.ID || named !== selectedYear || missing)) await selectFiscalWorkspace(named, space);
+}
 function openSearchHit(h) {
   action(async () => {
-    const year = h.Year || legacyGroup;
-    // A workspace created since this page loaded its lists, or moved into
-    // another fiscal year, as in another tab, is looked up again before it
-    // is opened.
-    const cached = allSpaces.find((e) => e.ID === h.Event);
-    if (h.Event && (!cached || (cached.Year || "") !== (h.Year || ""))) allSpaces = await api("events");
-    if (h.Year && !years.some((y) => y.ID === h.Year)) years = await api("years");
     // The open workspace is read again when the hit is a booking it does not
     // hold yet, entered meanwhile in another tab.
-    const missing = h.Kind === "booking" && h.Event === s?.event.ID && !rows().some((r) => r.ID === h.ID);
-    if (h.Event && (h.Event !== s?.event.ID || year !== selectedYear || missing)) await selectFiscalWorkspace(year, h.Event);
+    await enterWorkspace(h.Event, h.Year, h.Kind === "booking" && h.Event === s?.event.ID && !rows().some((r) => r.ID === h.ID));
     closeEditor();
     // The list opens narrowed to the hit, so its row is at hand.
     if (h.Kind === "booking") return showBooking(h.ID, h.Label);
     page = h.Kind === "contact" ? "Kontakte" : "Dokumente";
     edit = null;
     journalFilters = {};
-    filter = h.Kind === "original" ? "" : h.Label;
+    filter = "";
+    if (h.Kind === "contact") chosenContact = h.ID;
     if (h.Kind === "original" && s) Object.assign(chosenDocument(), { search: String(h.Number), unsent: false });
     show();
     article.focus();

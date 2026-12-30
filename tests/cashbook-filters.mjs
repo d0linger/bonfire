@@ -122,7 +122,7 @@ try {
     assert.equal(await page.evaluate(() => history.length), steps);
     await page.evaluate((hash) => (location.hash = hash), "#Kontakte/" + year.ID + "/" + ledger.ID);
     await page.locator("article h1", { hasText: "Contacts" }).waitFor();
-    assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
+    assert.equal(await page.locator("[name=contactSearch]").inputValue(), "");
     await page.goBack();
     await box.locator(".filter-toggle").waitFor();
     await settled();

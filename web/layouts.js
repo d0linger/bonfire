@@ -42,6 +42,15 @@ function unpaidLines(rows, until) {
       [bill.Data.Label, bill.Data.Fields?.due && tr("Due on") + " " + documentDate(bill.Data.Fields.due), eur(open)].filter(Boolean).join(" · ")),
   ];
 }
+// What the standard letter thanks for. A booking of the cashbook belongs to no
+// event unless it names one; an amount the account may not see is left out.
+const thanks = (kind, amount, event) =>
+  tr(
+    amount != null
+      ? event ? "Thank you for your support of " + eur(amount) + " at " + verbatim(event) + "." : "Thank you for your support of " + eur(amount) + "."
+      : event ? "Thank you for your support at " + verbatim(event) + "." : "Thank you for your support.",
+  ) + " " +
+  tr(kind === "sponsorship" ? "Your contribution supports the work of our fire brigade." : "Your donation supports the work of our fire brigade.");
 export function tablesFor(i, s, rows, subject, opts) {
   const row = rows.find((r) => r.ID === subject),
     v = row?.Data || {};
@@ -118,14 +127,7 @@ export function tablesFor(i, s, rows, subject, opts) {
       intro: contact?.Fields?.salutation || tr("Dear supporter,"),
       blocks: [],
       after: [
-        s.note ||
-          tr(
-            (v.Amount != null
-              ? "Thank you for your support of " + eur(v.Amount) + " at "
-              : "Thank you for your support at ") +
-              verbatim(s.event) +
-              ". Your donation supports the work of our fire brigade.",
-          ),
+        s.note || thanks(row?.Kind, v.Amount, opts.general ? String(v.Fields?.event || "").trim() : s.event),
         tr("Yours sincerely"),
         s.organization,
       ],

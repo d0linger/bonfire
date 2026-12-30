@@ -134,7 +134,7 @@ try {
           "Geldtaschen",
         ].includes(name)
       ) {
-        const area = name === "Kontakte" ? page.locator(".entry-list") : page;
+        const area = name === "Kontakte" ? page.locator(".contact-page") : page;
         await area.screenshot({
           path: "test-results/layout-" + name + "-" + width + ".png",
         });
@@ -169,11 +169,10 @@ try {
   );
   await nav("Kontakte");
   const label = "Prüfkontakt " + randomUUID().slice(0, 8);
-  // The search field is part of the toolbar. Only booking lists have further filters.
+  // The contacts have a search of their own. Only booking lists have further filters.
   assert.equal(await page.locator(".filter-box").count(), 0);
-  await page.locator("#filter input").fill(label);
-  await page.locator("#filter button").click();
-  await page.getByText("No entries.", { exact: true }).waitFor();
+  await page.locator("[name=contactSearch]").fill(label);
+  await page.getByText("No contacts found.", { exact: true }).waitFor();
   await check("Empty contacts");
   async function createAndEdit(section, name) {
     const dialog = page.getByRole("dialog");
@@ -208,9 +207,8 @@ try {
       .getByRole("button", { name: "Save", exact: true })
       .click();
     await dialog.waitFor({ state: "hidden" });
-    await page
-      .getByRole("row")
-      .filter({ hasText: name })
+    // A contact just added is the one shown beside the list.
+    await (section === "Kontakte" ? page.locator("#contact-who") : page.getByRole("row").filter({ hasText: name }))
       .getByRole("button", { name: "Edit" })
       .click();
     assert.equal(
@@ -228,27 +226,25 @@ try {
       .click();
     await dialog.waitFor({ state: "hidden" });
     await page
-      .getByRole("cell", { name: name + " bestätigt", exact: true })
+      .getByRole(section === "Kontakte" ? "heading" : "cell", { name: name + " bestätigt", exact: true })
       .waitFor();
   }
   await createAndEdit("Kontakte", label);
   await check("Kontakte");
-  const archive = page
-    .getByRole("row")
-    .filter({ hasText: label })
-    .getByRole("button", { name: "Archive" });
+  const contactHead = page.locator("#contact-who"), more = contactHead.locator(".menu > summary"), archive = contactHead.getByRole("button", { name: "Archive" });
+  await more.click();
   await archive.click();
   const reason = page.getByRole("dialog");
   await reason.getByLabel("Reason").waitFor();
   assert.ok(await reason.evaluate((d) => d.matches(":modal")));
   await check("Kontakt archivieren", reason);
   await page.keyboard.press("Escape");
-  assert.ok(await archive.evaluate((b) => b === document.activeElement));
-  const contactID = await archive.getAttribute("data-lifecycle");
-  const contactRow = page.getByRole("row").filter({ hasText: label });
+  assert.ok(await more.evaluate((b) => b === document.activeElement));
+  const contactID = await contactHead.locator("[data-lifecycle]").getAttribute("data-lifecycle");
   for (const [action, lifecycle] of [["Archive", "Archiviert"], ["Restore", "Wiederhergestellt"]]) {
     const explanation = action + " the synthetic contact";
-    await contactRow.getByRole("button", { name: action, exact: true }).click();
+    if (action === "Archive") await more.click();
+    await contactHead.getByRole("button", { name: action, exact: true }).click();
     await reason.getByLabel("Reason").fill(explanation);
     await reason.getByRole("button", { name: action + " entry", exact: true }).click();
     await reason.waitFor({ state: "hidden" });
@@ -262,9 +258,8 @@ try {
     assert.equal(Boolean(saved.Data.Retired), action === "Archive");
     assert.equal(saved.Data.Fields.lifecycle, lifecycle);
     assert.equal(saved.Data.Fields.lifecycleReason, explanation);
-    await contactRow.getByRole("button", {
-      name: action === "Archive" ? "Restore" : "Archive", exact: true,
-    }).waitFor();
+    // Archived, it can be restored and no more; in use, the menu is back.
+    await (action === "Archive" ? contactHead.getByRole("button", { name: "Restore", exact: true }) : more).waitFor();
   }
   await nav("Spenden");
   await createAndEdit("Spenden", "Übungsspende " + randomUUID().slice(0, 8));

@@ -74,6 +74,16 @@ export const templateGroups = [
 export const cashPayments = (rows, sponsorship) =>
   rows.filter((r) => r.Kind === "payment" && r.Data.Reference === sponsorship);
 
+// What a thank-you letter can thank for: the donations, and the sponsorships
+// once they are paid.
+export const thanksFor = (rows) =>
+  rows.filter(({ ID, Kind, Data }) =>
+    !Data.Retired &&
+    (Kind === "donation" ||
+      (Kind === "sponsorship" && Data.Fields?.claimType !== "invoice" && Data.Fields?.pledge !== "Zurückgezogen" && Data.Amount > 0 &&
+        cashPayments(rows, ID).reduce((paid, r) => paid + (r.Data.Amount || 0), 0) >= Data.Amount)),
+  );
+
 // Turns the choices on the page into the request the export understands. A
 // choice that names a booking which no longer exists falls back to none.
 export function documentRequest(id, values, rows) {
@@ -110,7 +120,8 @@ export function documentRequest(id, values, rows) {
   if ((kind.id === "invoice" || kind.id === "receipt") && /^\d{4}-\d{2}-\d{2}$/.test(values.issueDate || ""))
     request.date = values.issueDate;
   if (kind.id === "letter") {
-    request.recipients = [values.recipients || []].flat().filter((value) => known(value, ["donation"]));
+    const thanked = new Set(thanksFor(rows).map((r) => r.ID));
+    request.recipients = [values.recipients || []].flat().filter((value) => thanked.has(value));
     request.subject = request.recipients[0] || "";
   }
   // Every sheet that has something to show, unless it was unticked.

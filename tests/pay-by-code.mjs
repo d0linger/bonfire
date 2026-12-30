@@ -372,7 +372,8 @@ try {
     assert.deepEqual([stored.Method, stored.Fields.iban], ["Überweisung", pumps]);
     // The contact shows it in groups of four and keeps it plain.
     await open(ledger, "Kontakte");
-    await page.locator('[data-edit="' + ladders.ID + '"]').first().click();
+    await page.locator('[data-contact="' + ladders.ID + '"]').click();
+    await page.locator('[data-edit="' + ladders.ID + '"]').click();
     await form.waitFor();
     assert.equal(await form.locator("[name=field_iban]").inputValue(), grouped(moved));
     await audit("the contact");

@@ -37,8 +37,12 @@ try {
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
-  const row = page.locator("tr", { hasText: duplicateName });
-  await row.getByRole("button", { name: "Merge" }).click();
+  await page.locator('[data-contact="' + duplicate + '"]').click();
+  const head = page.locator("#contact-who"), openMerge = async () => {
+    await head.locator(".menu > summary").click();
+    await head.getByRole("button", { name: "Merge" }).click();
+  };
+  await openMerge();
   const dialog = page.locator("dialog[open]");
   await dialog.getByText("Bookings of " + duplicateName + " move to the contact you keep").waitFor();
   await dialog.getByLabel("Contact to keep").selectOption(keep);
@@ -69,11 +73,11 @@ try {
   // Opened again, the merge keeps its destination; another one is refused.
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  await row.getByRole("button", { name: "Merge" }).click();
+  await openMerge();
   assert.equal(await dialog.getByLabel("Contact to keep").inputValue(), keep);
   // After a reload too: the server holds the merge that began.
   await page.reload();
-  await row.getByRole("button", { name: "Merge" }).click();
+  await openMerge();
   await dialog.getByLabel("Contact to keep").selectOption(third);
   await dialog.getByLabel("Reason").fill("Entered twice");
   await dialog.getByRole("button", { name: "Merge contact" }).click();
@@ -83,6 +87,17 @@ try {
   await dialog.getByRole("button", { name: "Merge contact" }).click();
   await confirm.getByRole("button", { name: "Merge contact" }).click();
   await page.locator("#confirmation").filter({ hasText: "Merged. 1 bookings now name " + keepName + "; 0 that can no longer" }).waitFor();
+  // The page goes on with the contact kept, which has the bookings now; the
+  // duplicate waits among the archived ones and says where they went.
+  await head.getByRole("heading", { name: keepName }).waitFor();
+  const bookings = page.locator("#contact-bookings [data-contact-booking]");
+  await bookings.nth(1).waitFor();
+  assert.deepEqual((await bookings.evaluateAll((list) => list.map((b) => b.dataset.contactBooking))).sort(), [inLedger.Target, atEvent.Target].sort());
+  await page.locator(".contact-archive > summary").click();
+  await page.locator('[data-contact="' + duplicate + '"]').click();
+  await page.getByText("Its bookings are listed with that contact.").waitFor();
+  await head.getByRole("button", { name: keepName }).click();
+  await head.getByRole("heading", { name: keepName, exact: true }).waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -213,7 +213,7 @@ function build(index, s, rows, opts) {
   if (index <= 2 || index === 6) {
     if (!chosen) throw Error("Choose the related transaction.");
     const allowed =
-      index === 0 ? ["sponsorship"] : index === 1 ? ["payment"] : ["donation"];
+      index === 0 ? ["sponsorship"] : index === 1 ? ["payment"] : index === 6 ? ["donation", "sponsorship"] : ["donation"];
     if (!allowed.includes(chosen.Kind))
       throw Error("The transaction does not match the selected document.");
     if (

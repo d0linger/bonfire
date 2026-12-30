@@ -5010,43 +5010,6 @@ details.trend-table {
   .originals .entry-actions {
     justify-content: flex-start;
   }
-  .contact-list tbody tr {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: "name name" "address address" "pledged open" "actions actions";
-  }
-  .contact-list td:nth-child(1) {
-    grid-area: name;
-    color: var(--ink);
-    font-size: var(--text-base);
-    font-weight: 600;
-  }
-  .contact-list td:nth-child(2) {
-    grid-area: address;
-    text-align: start;
-  }
-  .contact-list td:nth-child(3) {
-    grid-area: pledged;
-    font-weight: 400;
-  }
-  .contact-list td:nth-child(4) {
-    grid-area: open;
-    font-weight: 400;
-  }
-  .contact-list td.num {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    text-align: left;
-    white-space: normal;
-  }
-  .contact-list td.num:empty {
-    display: none;
-  }
-  .contact-list td[data-label]::before {
-    content: attr(data-label);
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
   /* The balance stands beside the title, and the quick navigation records. */
   .with-figure {
     display: flex;
@@ -5524,9 +5487,288 @@ details.trend-table {
     transition: transform 0.12s ease;
   }
 }
-/* A contact's street and locality are stored on two lines and shown that way. */
-.contact-list td:nth-child(2) [translate="no"] {
-  white-space: pre-line;
+/* The contacts: the list, and beside it all about the one chosen. A page too
+   narrow for both shows the one or the other. */
+.contact-page {
+  display: grid;
+  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.contact-page > section {
+  min-width: 0;
+  margin: 0;
+}
+/* The list scrolls by itself, so it stays beside a long history. */
+.contact-directory {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  max-height: max(360px, calc(100dvh - 190px));
+  padding: 14px 10px 0;
+}
+#contact-list {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 10px;
+  overflow-y: auto;
+}
+.contact-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+.contact-search .search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.contact-search .search > .ui-icon {
+  position: absolute;
+  bottom: 12px;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.contact-search input {
+  width: 100%;
+  padding-left: 36px;
+}
+.contact-directory > p {
+  margin: 0 10px 6px;
+  font-size: var(--text-sm);
+}
+.contact-directory > p:empty {
+  display: none;
+}
+.contact-lines {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.contact-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: start;
+}
+.contact-line:hover {
+  background: var(--soft);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.contact-line[aria-current] {
+  background: var(--tint);
+  border-color: transparent;
+  box-shadow: inset 3px 0 var(--brand);
+}
+.contact-who {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+.contact-who strong {
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.contact-line small,
+.contact-bookings td small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.contact-open {
+  display: grid;
+  flex: none;
+  justify-items: end;
+}
+.contact-open strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.contact-archive {
+  margin: 10px 0 0;
+}
+.contact-page:not([data-chosen]) .contact-back,
+.contact-page:not([data-chosen]) #contact-who {
+  display: none;
+}
+.contact-back {
+  display: none;
+  margin-bottom: 12px;
+}
+#contact-detail:focus {
+  outline: none;
+}
+.contact-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.contact-head h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.contact-head p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.contact-head .actions {
+  margin: 0;
+}
+.contact-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 16px 0 0;
+}
+.contact-figures:has(> :nth-child(4):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.contact-figures > div {
+  min-width: 0;
+  padding: 8px 12px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.contact-figures dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.contact-figures dd {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.contact-figures .due dd,
+.contact-state.due {
+  color: var(--red);
+}
+.contact-state {
+  font-weight: 500;
+}
+.contact-state.ok {
+  color: var(--ok);
+}
+#contact-bookings h3 {
+  margin: 20px 0 4px;
+}
+#contact-bookings > .muted {
+  margin: 18px 0 0;
+}
+#contact-bookings > .actions {
+  margin: 18px 0 0;
+}
+#contact-bookings > .contact-hint {
+  margin: 4px 0;
+}
+.contact-bookings td {
+  vertical-align: top;
+}
+.contact-bookings td:nth-child(2) {
+  width: 45%;
+}
+.contact-bookings td small {
+  display: block;
+}
+.contact-bookings .text-button {
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: start;
+  text-decoration-color: var(--line-strong);
+  overflow-wrap: anywhere;
+}
+.contact-year {
+  font-weight: 600;
+  white-space: nowrap;
+}
+@container (max-width: 820px) {
+  .contact-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-directory {
+    position: static;
+    max-height: none;
+  }
+  .contact-page[data-chosen] .contact-directory,
+  .contact-page:not([data-chosen]) #contact-detail {
+    display: none;
+  }
+  .contact-page[data-chosen] .contact-back {
+    display: inline-flex;
+  }
+}
+/* Instead of a squeezed table each booking has its name and amount side by
+   side and its state below. */
+@container (max-width: 560px) {
+  .contact-figures,
+  .contact-figures:has(> :nth-child(4):last-child) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .contact-figures > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .contact-bookings thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .contact-bookings tbody tr:not([hidden]) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "year name amount" ". state state";
+    gap: 2px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .contact-bookings tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .contact-bookings tbody td {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .contact-bookings td:nth-child(1) {
+    grid-area: year;
+  }
+  .contact-bookings td:nth-child(2) {
+    grid-area: name;
+    width: auto;
+  }
+  .contact-bookings td:nth-child(3) {
+    grid-area: amount;
+    font-weight: 500;
+  }
+  .contact-bookings td:nth-child(4) {
+    grid-area: state;
+  }
+  .contact-bookings td:nth-child(4) small {
+    display: inline;
+    margin-left: 6px;
+  }
 }
 
 /* Cashbook bookings assigned to an event */
@@ -5880,8 +6122,30 @@ dialog > .session-warning,
      lists, and where nothing is searched. Elsewhere the applied search is the
      only sign that the printed list is a subset. */
   form.tools.search-chips,
-  form.tools:has(input[name="filter"][value=""]) {
+  form.tools:has(input[name="filter"][value=""]),
+  .contact-search:has(input:placeholder-shown) {
     display: none !important;
+  }
+  /* The contact shown prints alone, else the list of contacts. */
+  .contact-page {
+    display: block;
+  }
+  .contact-directory,
+  #contact-list {
+    position: static;
+    display: block;
+    max-height: none;
+    overflow: visible;
+  }
+  .contact-page[data-chosen] .contact-directory,
+  .contact-page:not([data-chosen]) #contact-detail,
+  .contact-page .contact-back,
+  .contact-search button,
+  #contact-bookings > .text-button {
+    display: none !important;
+  }
+  .contact-bookings tr[hidden] {
+    display: table-row !important;
   }
   .print-only {
     display: revert;

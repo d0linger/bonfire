@@ -216,8 +216,9 @@ try {
   await noDialog(page);
 
   // A contact is found by its name, group and address, which the hit names, and
-  // its list follows the same rules: a house number counts as a whole, and the
-  // date and the note of a contact, which show nowhere, find nothing.
+  // opens on its page. The list there follows the same rules: a house number
+  // counts as a whole, and the date and the note of a contact, which show
+  // nowhere, find nothing.
   await page.keyboard.press("Control+K");
   await dialog.waitFor();
   const hidden = [person + " lane 1", person + " 2871", person + " wickmaker"];
@@ -229,12 +230,12 @@ try {
   }
   assert.deepEqual(await dialog.locator(".hit-found").allInnerTexts(), ["Group: Tinkers", "Address: Glow Lane 17"]);
   await dialog.locator(".search-hit").click();
-  await page.waitForFunction((want) => decodeURIComponent(location.hash) === want, "#Kontakte/" + spring.ID + "/" + ledger.ID);
+  await page.waitForFunction((want) => decodeURIComponent(location.hash).startsWith(want), "#Kontakte/" + spring.ID + "/" + ledger.ID + "?contact=");
   await noDialog(page);
+  assert.ok((await page.locator("#contact-who").innerText()).includes(person));
   const people = async (query, count) => {
-    await page.locator("#filter [name=filter]").fill(query);
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(([name, want]) => [...document.querySelectorAll("article tbody tr")].filter((row) => row.textContent.includes(name)).length === want, [person, count]);
+    await page.locator("[name=contactSearch]").fill(query);
+    assert.equal(await page.locator("#contact-list li:not([hidden])", { hasText: person }).count(), count, query);
   };
   for (const query of hidden) {
     await people(query, 0);
