@@ -6,7 +6,7 @@ import { bookingFacts, bookingHead } from "./booking-detail.js";
 import { byName } from "./domain.js";
 import { attachmentAvailable } from "./evidence.js";
 import { unframed } from "./i18n.js";
-import { receiptPlace } from "./receipt-view.js";
+import { receiptPlace, shelf } from "./receipt-view.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
 
 // Gives for a booking the files that document it: its own receipts and issued
@@ -105,29 +105,10 @@ export const queryText = (queries, wording) =>
   unframed(queries.map(({ row, number, query }) =>
     [wording("No. " + number), wording(dat(row.Data.Date)), wording(describedText(row)), flowAmount(row)].join(" · ") + ": " + query.replace(/\s+/g, " ").trim()).join("\r\n"));
 
-// Holds the files asked for, so the next booking's receipt is there at once.
-function shelf(load) {
-  const held = new Map();
-  return {
-    take(one) {
-      const id = one.file.ID;
-      if (!held.has(id)) {
-        const got = load(one);
-        held.set(id, got);
-        got.catch(() => held.delete(id));
-      }
-      return held.get(id);
-    },
-    keepOnly(...wanted) {
-      for (const id of held.keys()) if (!wanted.some((one) => one?.file.ID === id)) held.delete(id);
-    },
-  };
-}
-
 // The receipts of one booking after the other: its files by name above the
 // one on show. row and next: the booking, and the one after it.
 function evidencePlace(dialog, evidence, load) {
-  const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load);
+  const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load, (one) => one.file.ID);
   // An original with donor data comes without its file to who may not see them.
   const ready = ({ file }) => (file.Kind === "original" ? !!file.Data.PDF : !pending(file));
   const missing = (one) => (!one ? "No receipt is attached to this booking." : one.file.Kind === "original" ? "This original holds donor data and is not shown here." : "File pending");

@@ -94,7 +94,8 @@ import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { checkFrame, checkReceipts } from "./receipt-check.js";
-import { showReceipt } from "./receipt-view.js";
+import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
+import { collectFrame, collectReceipts, dropUnsentReceipts, receiptsUnsent, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
   createVault,
@@ -301,12 +302,21 @@ function popupForm(id, title, fields, submitLabel, primary = false) {
 }
 const entryDialog = document.querySelector("#entry-dialog");
 let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
+// While waiting receipts are booked: all of them, the place of the one beside
+// the open form, their files and where it is shown.
+let receiptRun = null;
+const receiptInHand = (run = receiptRun) => run?.list[run.at];
+function endReceiptRun() {
+  receiptRun?.place.clear();
+  receiptRun = null;
+}
 // Counts the sign-ins that ended during work. An answer that arrives after
 // the end of its sign-in is not applied.
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
-  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report", "receipt-check");
+  endReceiptRun();
+  entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report", "receipt-check", "receipt-booking");
   entryDialog.innerHTML =
     '<div class="panel-head"><h2 id="entry-title">' +
     esc(title) +
@@ -364,7 +374,8 @@ function closeEditor() {
   }
   if (!entryDialog.open) return;
   entryDialog.close();
-  entryDialog.classList.remove("detail-drawer", "print-report", "receipt-check");
+  endReceiptRun();
+  entryDialog.classList.remove("detail-drawer", "print-report", "receipt-check", "receipt-booking");
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
   recordBaseline = recordAttempt = null;
@@ -541,6 +552,7 @@ function recordDraft(form, withAttempt) {
     sharedChosen: files.some(isSharedFile), files: files.length,
     // What an earlier resumption could not bring back is still missing.
     filesGone: form.dataset.filesGone || "",
+    waitingReceipt: receiptInHand()?.ID || "",
     walletAction: entryTrigger?.dataset.walletAction,
     file: !!files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
@@ -1033,6 +1045,7 @@ async function endSession(keepEntry = false) {
     dropDraft();
     duplicateConfirmed = "";
     dropSharedReceipt();
+    dropUnsentReceipts();
   }
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
@@ -1108,6 +1121,8 @@ function onlineSnapshot(out, previous = {}) {
     removed: out.removed || 0,
     // What a check of the cash compares, with the latest one.
     cash: out.cash || null,
+    // How many receipts wait for their booking, in whichever workspace.
+    waitingReceipts: out.waitingReceipts || 0,
     ops: [],
     prints: [],
     seq: out.last,
@@ -1395,7 +1410,7 @@ function canWrite() {
 // as a new contact, before it. The server takes all of them or none.
 async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [], before = []) {
   canWrite();
-  const next = structuredClone(s);
+  const next = structuredClone(s), waiting = receiptInHand()?.ID;
   const append = (Kind, Target, Base, Data) =>
     next.ops.push({
       LocalTime: new Date().toISOString(),
@@ -1405,6 +1420,8 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
       Target,
       Base,
       Data,
+      // The server has the file: it takes the waiting receipt of this ID.
+      ...(Kind === "attachment" && Target === waiting ? { Waiting: true } : {}),
     });
   // A document goes as two parts: what it is, and its file. One that keeps
   // its file goes without the second.
@@ -1423,7 +1440,7 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
   };
   for (const [Kind, Data, Target] of before) append(Kind, Target, 0, Data);
   await add(k, target, base, d);
-  for (const [Kind, Data] of further) await add(Kind, crypto.randomUUID(), 0, Data);
+  for (const [Kind, Data, Target = crypto.randomUUID()] of further) await add(Kind, Target, 0, Data);
   await commit(next);
 }
 // Entries go to the server together, in as few requests as its limit allows;
@@ -2013,8 +2030,10 @@ function listActions(list, numberOf) {
   listedEntries = list.map((r) => r.ID);
   const plain = (act, text) => '<button type="button" class="secondary" data-act="' + act + '">' + text + "</button>";
   const taken = list.some(reportable), { print, again } = slipButtons(list, numberOf);
-  const first = (!offlineEnabled && taken ? '<button type="button" class="secondary" data-act="checkReceipts" aria-haspopup="dialog">Check receipts</button>' : "") + print;
+  const waiting = !offlineEnabled && writableWorkspace() && s.waitingReceipts, dialog = (act, text) => plain(act, text).replace(" data-act", ' aria-haspopup="dialog" data-act');
+  const first = (waiting ? dialog("bookReceipts", "Book receipts (" + waiting + ")") : "") + (!offlineEnabled && taken ? dialog("checkReceipts", "Check receipts") : "") + print;
   const more = '<div class="phone-choices">' + first + (list.length > 1 ? plain("journalOrder", journalSort === "desc" ? "Oldest first" : "Newest first") : "") + "</div>" +
+    (!offlineEnabled && writableWorkspace() ? dialog("collectReceipts", collectTitle()) : "") +
     (taken ? plain("copyRows", "Copy rows") + plain("saveRows", "Save as Excel") : "") + (offlineEnabled ? "" : plain("sync", "Refresh entries"));
   return '<div class="actions list-actions">' + first + again + moreMenu(more) + "</div>";
 }
@@ -3112,19 +3131,21 @@ function showTransfer(form) {
   const found = last === undefined ? "" : payCheck(iban, last, plainIBAN(noted));
   if (box.dataset.found !== found) check.innerHTML = box.dataset.found = found;
 }
+// The overview records only opening balances: an expense is entered among the bookings.
+function toBookings() {
+  if (editableKinds().includes("expense")) return;
+  rememberBookingList();
+  // An event enters its expenses among its payments.
+  page = s.event.General ? "Journal" : "Zahlungen";
+  filter = "";
+  journalFilters = {};
+  edit = null;
+  show();
+}
 // The payment of an incoming invoice starts from it: an expense that names it.
 function openBillPayment(trigger) {
   if (!openBills(rows()).some(({ bill }) => bill.ID === trigger.dataset.payBill)) throw Error("This entry is no longer available.");
-  // The overview records only opening balances: the payment is entered in the journal.
-  if (!editableKinds().includes("expense")) {
-    rememberBookingList();
-    // An event enters its expenses among its payments.
-    page = s.event.General ? "Journal" : "Zahlungen";
-    filter = "";
-    journalFilters = {};
-    edit = null;
-    show();
-  }
+  toBookings();
   kind = "expense";
   openRecord(article.querySelector('[data-act="focusEntry"]') || trigger);
   const form = entryDialog.querySelector("#record");
@@ -3168,6 +3189,8 @@ function offerSharedReceipt() {
 }
 // What the start was opened with: a shared receipt first, then a shortcut.
 async function takeArrival() {
+  // Photos a sign-in that ended has left unsent go first.
+  if (logged && s && !entryDialog.open && receiptsUnsent(onlineUser?.user)) return openCollecting(null);
   await takeSharedReceipt();
   if (!offlineEnabled && logged && s) takeShortcut();
 }
@@ -3690,7 +3713,10 @@ function devicePage() {
         : "")
   );
 }
-function formFields(k, countPhase = "") {
+// run: the waiting receipts being booked, whose file is the form's.
+function formFields(k, countPhase = "", run = null) {
+  // The booking chosen says the rest of its receipt.
+  if (run && k === "attachment") return bookingPicker(rows(), "", journalNumberOf());
   if (k === "source-question")
     return field("Label", "Question", "text", true) + recordDateField(k, countPhase) +
       field("Reference", "Source reference", "text", true) +
@@ -3760,7 +3786,7 @@ function formFields(k, countPhase = "") {
   if (k === "period") f += field("To", "Period end", "date", true);
   // The receipt is taken with the booking and saved in the same step. A booking
   // that seldom has one offers it under More details.
-  if (!edit && !offlineEnabled && receiptKinds.has(k)) {
+  if (!edit && !offlineEnabled && !run && receiptKinds.has(k)) {
     if (receiptKinds.get(k)) f += receiptField;
     else extra += receiptField;
   }
@@ -4807,7 +4833,7 @@ async function openHandover(b) {
       ? "<p>The cash that is left goes into the general cashbook as one cash receipt and counts there once. What the till paid stays in the event together with its expenses.</p>"
       : "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>") +
     (uncovered ? "<p>After the handover the event still has payments its tills do not cover. Choose the wallet that paid them, or move them to the cashbook; otherwise the event cannot be closed.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + closingNoteField() : ""),
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + closingNoteField() : ""),
       closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
@@ -5247,13 +5273,14 @@ function organizationProfile(org) {
 // Bookings entered one after another, such as a backlog of receipts, can be
 // saved with the form staying open for the next one.
 const nextKinds = new Set(["income", "expense", "donation", "sponsorship", "payment", "refund", "deposit", "deposit-return"]);
-function recordForm(countPhase = "") {
+function recordForm(countPhase = "", run = receiptRun) {
+  const body = '<form id="record"' + (run && kind === "attachment" ? " data-holds-all" : "") + '><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p>' +
+    payFields() + '<div class="form">' + formFields(kind, countPhase, run) + "</div></div>" + (run ? takenLine(receiptInHand(run)) : "") + '<div class="actions"><button>';
+  if (run)
+    return body + (run.at + 1 < run.list.length ? "Save and next receipt" : "Save") + "</button>" + button("laterReceipt", "Later", true) +
+      (kind === "attachment" ? button("newForReceipt", "New booking", true) : button("receiptToBooking", "Add to a booking", true)) + "</div></form>";
   return (
-    '<form id="record"><div class="form-body"><p class="form-legend visually-hidden">Fields marked * are required.</p>' +
-    payFields() +
-    '<div class="form">' +
-    formFields(kind, countPhase) +
-    '</div></div><div class="actions"><button>' +
+    body +
     (edit ? "Save correction" : offlineEnabled ? "Save locally" : "Save") +
     "</button>" +
     (!edit && !offlineEnabled && nextKinds.has(kind) && isBookingList()
@@ -5296,13 +5323,14 @@ function quickRecordChoices() {
   return [
     // What comes up every week starts with one tap; the camera opens with it.
     [book, "expense+receipt", "Expense with receipt", "Take the photo right away", "Camera"],
+    [book, "receipts", collectTitle(), "Book them later, one after the other", "Files"],
     [book, "income", "Income received", "Straight to the amount", "Plus"],
     [book, "any", general ? "Another transaction" : "Another event transaction", "Choose the type yourself", "BookOpen"],
     [book, "donation", "Record donation", "With the donor's details", "HeartHandshake"],
     ...(general ? [] : [["Geldtaschen", "count:Zwischenstand", "Record interim count", "Count a wallet during the event", "Wallet"]]),
     [book, "paper", "Record paper receipt", "From the paper receipt book", "FileText"],
     [book, "transfer", "Internal transfer", "Between the accounts of this workspace", "ArrowLeftRight"],
-  ].filter(([target, k]) => allowed(target, k === "any" ? "income" : k.split(/[:+]/)[0]));
+  ].filter(([target, k]) => allowed(target, { any: "income", receipts: "expense" }[k] || k.split(/[:+]/)[0]));
 }
 function openQuickRecord(trigger) {
   const choices = quickRecordChoices();
@@ -5340,6 +5368,8 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
   const wanted = choice.dataset.quickKind;
   const target = choice.dataset.quickPage;
   if (!offered) return;
+  // The page stays: which workspace a receipt goes to is decided with its booking.
+  if (wanted === "receipts") return openCollecting(shownFirst(document.querySelectorAll('[data-act="quickRecord"]')));
   closeEditor();
   page = target;
   filter = "";
@@ -5556,11 +5586,114 @@ function bookingTypeSelector(kinds) {
       "</select>",
   );
 }
-// item: the entry to correct. copy: a booking whose text, amount and parties
-// a new booking takes over.
-function openRecord(trigger, item = null, copy = null) {
+// The receipts kept for later: asked for with a button, the camera opens at once
+// where there is one to hold over the paper, and where the browser lets it.
+const holdsCamera = () => matchMedia("(pointer: coarse)").matches;
+const collectTitle = () => (holdsCamera() ? "Photograph receipts" : "Add receipts for later");
+function openCollecting(trigger) {
+  openEditor(trigger, collectTitle(), collectFrame);
+  collectReceipts(entryDialog, {
+    user: onlineUser.user, api, ask: confirmStep, leave: dismissEditor,
+    counted(n) {
+      if (!s || s.waitingReceipts === n) return;
+      s.waitingReceipts = n;
+      if (onOverview() || isBookingList()) show();
+    },
+    book: (id) => action(() => bookReceipts(null, id), true),
+  });
+  if (trigger && holdsCamera() && navigator.userActivation?.isActive) entryDialog.querySelector('[data-collect="photo"]').click();
+}
+// The receipts waiting now, from the one asked for, or none.
+async function waitingRun(id = "") {
+  const list = await api("waiting-receipts"), at = id ? list.findIndex((r) => r.ID === id) : 0;
+  s.waitingReceipts = list.length;
+  return list[at] ? { list, at, files: shelf(waitingFile, (r) => r.ID) } : null;
+}
+async function waitingFile({ ID, Name }) {
+  const file = await storedFile("/api/waiting-receipts/file?" + new URLSearchParams({ id: ID }));
+  return { file, name: evidenceName(Name, file.type) };
+}
+async function bookReceipts(trigger, id = "") {
   canWrite();
-  const kinds = item ? correctableKinds() : editableKinds();
+  const run = await waitingRun(id);
+  closeEditor();
+  toBookings();
+  show();
+  if (!run) return void (notice.textContent = id ? "This receipt is no longer waiting: someone booked or removed it." : "No receipt is waiting for its booking.");
+  bookReceipt(trigger, run);
+}
+// One of them, beside a new booking that starts from its note and the day it was taken.
+function bookReceipt(trigger, run) {
+  const receipt = receiptInHand(run), taken = today(new Date(receipt.At));
+  kind = "expense";
+  openRecord((trigger?.isConnected && trigger) || article.querySelector('[data-act="bookReceipts"], [data-act="focusEntry"]'), null, null, run);
+  const form = entryDialog.querySelector("#record");
+  if (!form) return;
+  const { Label, Date: day } = form.elements;
+  if ((!day.min || taken >= day.min) && (!day.max || taken <= day.max)) day.value = taken;
+  if (receipt.Note) Label.value = receipt.Note;
+  recordBaseline = recordValues(form);
+  // On a phone the receipt is what to look at first, without the keyboard over it.
+  if (phoneScreen.matches) entryDialog.querySelector("#entry-title").focus();
+  else Label.select();
+}
+// Goes on to the one after it; past the last one the page says what is left.
+function nextReceipt(run) {
+  closeEditor();
+  if (run.at + 1 < run.list.length) return bookReceipt(null, { ...run, at: run.at + 1 });
+  show();
+  confirmDone(s.waitingReceipts ? (s.waitingReceipts === 1 ? "1 receipt is still waiting for its booking." : s.waitingReceipts + " receipts are still waiting for their booking.") : "All receipts are booked.");
+}
+async function laterReceipt() {
+  const run = receiptRun;
+  if (recordChanged() && !(await confirmStep("Leave this receipt for later?", "<p>It keeps waiting. What you typed for its booking is not kept.</p>", "Leave for later"))) return;
+  nextReceipt(run);
+}
+// Whether the receipt belongs to one entered before or to a new booking, of the
+// type and with the values it had when it was left.
+function chooseReceiptType(chosen, field) {
+  const type = entryDialog.querySelector("[name=type]");
+  if (kind !== "attachment") receiptRun.type = kind;
+  type.value = chosen;
+  type.dispatchEvent(new Event("change", { bubbles: true }));
+  entryDialog.querySelector(field)?.focus();
+}
+// A receipt given to a booking is named and dated like it.
+function asItsBooking(id) {
+  const booking = rows().find((r) => r.ID === id)?.Data;
+  return { Label: booking?.Label, Date: booking?.Date || today() };
+}
+const receiptActs = new Map([
+  ["collectReceipts", openCollecting],
+  ["bookReceipts", (b) => bookReceipts(b)],
+  ["laterReceipt", laterReceipt],
+  ["receiptToBooking", () => chooseReceiptType("attachment", "[data-pick-search]")],
+  ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
+]);
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-act]"), act = receiptActs.get(b?.dataset.act);
+  if (act) action(async () => act(b));
+});
+// Its booking's form keeps the right side of the dialog, or what is below the receipt.
+function showReceiptInHand(run) {
+  const [head, ...rest] = entryDialog.children, sides = document.createElement("div"), title = head.querySelector("h2");
+  sides.className = "receipt-sides";
+  sides.innerHTML = '<div class="receipt-pages"></div><div class="receipt-form"></div>';
+  sides.lastElementChild.append(...rest);
+  head.after(sides);
+  title.tabIndex = -1;
+  title.insertAdjacentHTML("afterend", '<p class="check-count">' + esc("Receipt " + (run.at + 1) + " of " + run.list.length) + "</p>");
+  entryDialog.classList.add("receipt-booking");
+  const now = receiptInHand(run), then = run.list[run.at + 1];
+  receiptRun = { ...run, place: receiptPlace(sides.firstElementChild) };
+  run.files.keepOnly(now, then);
+  void receiptRun.place.show(run.files.take(now)).then(() => then && receiptInHand() === now && run.files.take(then).catch(() => {}));
+}
+// item: the entry to correct. copy: a booking whose text, amount and parties
+// a new booking takes over. run: the waiting receipts it is entered from.
+function openRecord(trigger, item = null, copy = null, run = null) {
+  canWrite();
+  const kinds = item ? correctableKinds() : editableKinds().filter((k) => !run || k === "attachment" || receiptKinds.has(k));
   if (!kinds.length || (item && !kinds.includes(item.Kind)) || (copy && !kinds.includes(copy.Kind))) return;
   edit = item;
   const [walletKind, countPhase] = (trigger?.dataset.walletAction || "").split(
@@ -5603,8 +5736,10 @@ function openRecord(trigger, item = null, copy = null) {
         ? "Attach receipt"
         : walletKind
           ? sourceText(trigger)
-          : entryLabel(page),
-    recordForm(countPhase),
+          : run
+            ? "Book receipts"
+            : entryLabel(page),
+    recordForm(countPhase, run),
     (offlineEnabled || undatedKinds.has(kind)
       ? ""
       : // A price is no booking: it belongs to the workspace it is entered in.
@@ -5613,6 +5748,7 @@ function openRecord(trigger, item = null, copy = null) {
         "</strong></p>") + selector,
   );
   if (!offlineEnabled) entryDialog.dataset.recordWorkspace = s.event.ID;
+  if (run) showReceiptInHand(run);
   const type = entryDialog.querySelector("[name=type]");
   if (type) {
     type.value = kind;
@@ -5838,11 +5974,12 @@ async function resumeRecord(files = []) {
   if (draft.edited && !latest) {
     throw Error("The original entry is no longer available.");
   }
+  const run = draft.waitingReceipt ? await waitingRun(draft.waitingReceipt) : null;
   closeEditor();
   show();
   kind = draft.kind;
   const trigger = draft.walletAction && article.querySelector('[data-wallet-action="' + CSS.escape(draft.walletAction) + '"]');
-  await openRecord(trigger || article.querySelector('[data-act="focusEntry"]'), latest);
+  await openRecord(trigger || article.querySelector('[data-act="focusEntry"]'), latest, null, run);
   const form = entryDialog.querySelector("#record");
   if (!form) return;
   const compare = latest && draft.revision !== latest.Revision;
@@ -5901,7 +6038,8 @@ async function resumeRecord(files = []) {
     entryDialog.querySelector(".entry-status").textContent =
       filesGone === "pages"
         ? "Draft restored. Review it before saving. Only the shared photo is still here: add the other pages again."
-        : "Draft restored. Review it before saving." + (filesGone ? " Select the attachment again." : "") +
+        : "Draft restored. Review it before saving." +
+          (draft.waitingReceipt && !run ? " Its receipt is no longer waiting: someone booked or removed it." : filesGone ? " Select the attachment again." : "") +
           (billGone ? " The invoice this entry paid is no longer open: check the entry before saving." : "");
   }
 }
@@ -9082,7 +9220,7 @@ function closingControls() {
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : // A cashbook closed before its year keeps the note it has.
-            unpaidBillsNote(rows()) + (s.closed ? "" : closingNoteField())) +
+            unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + (s.closed ? "" : closingNoteField())) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -10436,6 +10574,7 @@ function show() {
             checks: checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
+            receipts: s.waitingReceipts,
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
@@ -11713,8 +11852,9 @@ async function submit(f) {
       } else d.File = edit?.Data.File || "";
       delete d.logo;
     }
+    const waiting = receiptInHand();
     if (kind === "attachment") {
-      const { Fields, ...file } = await fileOf(f, picked, !!vals.fullPhoto);
+      const { Fields, ...file } = waiting ? asItsBooking(d.Reference) : await fileOf(f, picked, !!vals.fullPhoto);
       Object.assign(d, file, { Fields: { ...d.Fields, ...Fields } });
     }
     if (d.positions) {
@@ -11748,7 +11888,7 @@ async function submit(f) {
         delete d[k];
       }
     }
-    let target = kind === "organization" ? "organization" : edit?.ID;
+    let target = kind === "organization" ? "organization" : kind === "attachment" && waiting ? waiting.ID : edit?.ID;
     if (!edit && kind === "opening" && onOverview())
       target = await countID(
         "opening",
@@ -11917,10 +12057,10 @@ async function submit(f) {
       f.dataset.receiptAsked = "true";
       throw Error("This type of transaction takes no receipt. Save once more to enter it without the one chosen; it can be added as a supporting document afterwards.");
     }
-    if (kind !== "attachment" && picked.length) {
-      const file = await documentOf(f, picked, !!vals.fullPhoto);
+    if (kind !== "attachment" && (picked.length || waiting)) {
+      const file = waiting ? {} : await documentOf(f, picked, !!vals.fullPhoto);
       target ??= crypto.randomUUID();
-      further.push(["attachment", { Label: corrected.Label, Date: corrected.Date, Reference: target, ...file }]);
+      further.push(["attachment", { Label: corrected.Label, Date: corrected.Date, Reference: target, ...file }, waiting?.ID]);
     }
     await queue(kind, corrected, target, edit?.Revision || 0, further, [...contacts, ...(kind === "donation" ? donorContact(corrected) : [])]);
     if (kind === "sponsorship" && !edit) invoiceAfterSave = sponsorshipInvoice(target, settled.length > 0, corrected);
@@ -12044,7 +12184,7 @@ document.addEventListener("submit", (e) => {
       saveButton.textContent = "Saving…";
       entryDialog.querySelector(".entry-status").textContent = "Saving…";
     }
-    const again = saveButton?.dataset.next && !edit;
+    const again = saveButton?.dataset.next && !edit, run = saveButton && receiptRun;
     const { Phase, field_countScope: scope, Wallet, Date: day, Status, field_countMode } = e.target.elements;
     const counted = saveButton && !edit && Phase?.value === "Ende" && scope?.value === "wallet" &&
       { wallet: Wallet.value, Date: day.value, Status: Status.value, field_countMode: field_countMode.value };
@@ -12077,7 +12217,7 @@ document.addEventListener("submit", (e) => {
       } else if (again && close !== false) {
         const add = article.querySelector('[data-act="focusEntry"]');
         if (add) openRecord(add);
-      }
+      } else if (run && close !== false) nextReceipt(run);
     } finally {
       if (saveButton?.isConnected) {
         keepDraft();
@@ -12397,7 +12537,7 @@ document.addEventListener("change", (e) => {
     const goes = recordValues(previous);
     if (previous.querySelector("[name=Contact]:enabled")?.value || previous.elements.newContact?.disabled) goes.delete("newContact");
     hold(current, goes);
-    for (const [name, value] of travelling(goes)) values.set(name, value === true ? "on" : value);
+    for (const [name, value] of "holdsAll" in previous.dataset ? previous.heldValues : travelling(goes)) values.set(name, value === true ? "on" : value);
     if (kind !== "attachment") delete entryDialog.dataset.sharedReceipt;
     // A copied booking's contact goes along, as its form shows it or unseen.
     carryContact(current, carriedContact(previous));
@@ -12409,13 +12549,13 @@ document.addEventListener("change", (e) => {
       if (!input.name || !values.has(input.name) || input.name === "type" ||
           ["hidden", "file", "password", "radio"].includes(input.type)) continue;
       // An entry chosen from a list is no reference to read: its ID stays out of a text field.
-      if (input.name === "Reference" && input.type === "text" && previous.elements.namedItem("Reference").type !== "text") continue;
+      if (input.name === "Reference" && input.type === "text" && rows().some((r) => r.ID === values.get("Reference"))) continue;
       if (input.type === "checkbox") {
         input.checked = values.getAll(input.name).includes(input.value);
         continue;
       }
       const value = values.get(input.name);
-      if (input.name === "Date" && previous.elements.Date.value === previous.elements.Date.defaultValue) continue;
+      if (input.name === "Date" && previous.elements.Date && previous.elements.Date.value === previous.elements.Date.defaultValue) continue;
       // A wording the previous type filled in itself, such as an opening
       // balance's description, belongs to that type and stays behind.
       const before = previous.elements.namedItem(input.name);

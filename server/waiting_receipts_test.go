@@ -1,0 +1,199 @@
+package main
+
+import (
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A receipt kept before anyone books it is booked once, by whoever comes first, and its file is the
+// booking's supporting document then. Whatever refuses the booking leaves the receipt waiting.
+func TestWaitingReceipts(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	const day = "2344-06-03"
+	const list, change, noted = "/api/waiting-receipts", "/api/waiting-receipts/change", "synthetic note that no log may hold"
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic waiting", Starts: "2344-01-01", Ends: "2344-12-31"}).(fiscalYear)
+	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
+	path := "/api/online?event=" + f.event
+	photo := func(text string) []byte { return append([]byte{0xff, 0xd8, 0xff}, text...) }
+	keep := func(id, name, text string) map[string]any {
+		return map[string]any{"ID": id, "Name": name, "File": photo(text), "Preview": photo("small")}
+	}
+	waiting := func() []waitingReceipt {
+		t.Helper()
+		out, err := f.request(t.Context(), a.waitingReceipts, list, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.([]waitingReceipt)
+	}
+	// What the overview is told with the bookings.
+	count := func() int64 {
+		t.Helper()
+		out, err := f.request(t.Context(), a.syncEvent, path, request{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(map[string]any)["waitingReceipts"].(int64)
+	}
+	file := func(id string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), "GET", list+"/file?id="+id, nil)
+		r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
+		w := httptest.NewRecorder()
+		a.waitingReceiptFile(w, r)
+		return w
+	}
+
+	first, second := uuid(), uuid()
+	f.atomic(a.addWaitingReceipt, list, keep(first, " till\u202e.exe ", "the first receipt"))
+	f.atomic(a.addWaitingReceipt, list, keep(second, "", "the second receipt"))
+	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": " " + noted + " "})
+	// Sent once more after a lost answer, it is the same receipt, with the note it has got since.
+	f.atomic(a.addWaitingReceipt, list, keep(first, "till.jpg", "the first receipt"))
+	got := waiting()
+	if len(got) != 2 || count() != 2 || got[0].ID != first || got[1].Name != "Receipt" || got[0].Note != noted || string(got[0].Preview) != string(photo("small")) ||
+		got[0].By != f.value("SELECT "+accountLabel+" FROM users u WHERE u.name='leitung'") || time.Since(got[0].At) > time.Hour {
+		t.Fatalf("the receipts as kept: %+v", got)
+	}
+	// It opens as a picture and nothing else, whatever its name says.
+	w := file(first)
+	if w.Code != 200 || w.Body.String() != string(photo("the first receipt")) || w.Header().Get("Content-Type") != "image/jpeg" ||
+		w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Cache-Control") != "no-store" ||
+		w.Header().Get("Content-Security-Policy") != "default-src 'none'; frame-ancestors 'none'" || !strings.HasSuffix(evidenceFilename(got[0].Name, "image/jpeg"), ".jpg") {
+		t.Fatalf("the file of a waiting receipt: %d %v", w.Code, w.Header())
+	}
+	if code := file(uuid()).Code; code != http.StatusNotFound {
+		t.Fatalf("the file of an unknown receipt: %d", code)
+	}
+	if code := file("no-id").Code; code != http.StatusUnprocessableEntity {
+		t.Fatalf("a file without a receipt: %d", code)
+	}
+
+	refusedBody := func(text string, with map[string]any) {
+		t.Helper()
+		body := keep(uuid(), "till.jpg", "refused")
+		for name, value := range with {
+			body[name] = value
+		}
+		f.refused(422, text, a.addWaitingReceipt, list, body)
+	}
+	refusedBody("Attach a PDF, JPEG or PNG file", map[string]any{"File": []byte("<html>")})
+	refusedBody("Attach a PDF, JPEG or PNG file", map[string]any{"File": photo(strings.Repeat("x", 4<<20))})
+	refusedBody("Attach a PDF, JPEG or PNG file", map[string]any{"File": nil})
+	refusedBody("The file name is too long.", map[string]any{"Name": strings.Repeat("ä", 256)})
+	refusedBody("Invalid input.", map[string]any{"Preview": []byte("<svg>")})
+	refusedBody("Invalid input.", map[string]any{"Preview": photo(strings.Repeat("x", 32<<10))})
+	refusedBody("Invalid input.", map[string]any{"ID": "first"})
+
+	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": noted + ", changed"})
+	f.refused(422, "Invalid input.", a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": strings.Repeat("ä", 201)})
+	f.refused(409, receiptGone, a.changeWaitingReceipt, change, map[string]any{"ID": uuid(), "Note": "gone"})
+	if got = waiting(); got[0].Note != noted+", changed" || got[1].Note != "" {
+		t.Fatalf("the notes: %+v", got)
+	}
+
+	// A booking takes the receipt over in the same request.
+	booked := func(receipt, day string) (string, request) {
+		target := uuid()
+		return target, request{Ops: []op{
+			{ID: uuid(), Target: target, Kind: "expense", Data: data{Label: "Synthetic purchase", Date: day, Amount: amount(7550), Method: "Bar"}},
+			{ID: uuid(), Target: receipt, Kind: "attachment", Waiting: true, Data: data{Label: "Synthetic purchase", Date: day, Reference: target}},
+		}}
+	}
+	entries := func() string { return f.value("SELECT count(*)::text FROM entries WHERE event=$1", f.event) }
+	before := entries()
+	_, outside := booked(first, "2345-01-01")
+	if _, err := f.request(t.Context(), a.syncEvent, path, outside); err == nil {
+		t.Fatal("a booking outside its fiscal year was accepted")
+	}
+	for what, spoil := range map[string]func(*op){
+		"with a file of its own":   func(o *op) { o.Data.File = base64.StdEncoding.EncodeToString(photo("another")) },
+		"with a digest of its own": func(o *op) { o.Data.Fields = map[string]string{"sha256": digestHex(photo("another")), "size": "10"} },
+		"as another entry":         func(o *op) { o.Kind, o.Data.Amount = "income", amount(100) },
+		"as a correction":          func(o *op) { o.Base = 1 },
+		"without a receipt's ID":   func(o *op) { o.Target = "organization" },
+	} {
+		_, sent := booked(first, day)
+		spoil(&sent.Ops[1])
+		if _, err := f.request(t.Context(), a.syncEvent, path, sent); err == nil {
+			t.Fatalf("a waiting receipt was taken %s", what)
+		}
+	}
+	if entries() != before || count() != 2 {
+		t.Fatal("a refused booking changed something")
+	}
+	target, sent := booked(first, day)
+	f.atomic(a.syncEvent, path, sent)
+	if got = waiting(); len(got) != 1 || got[0].ID != second || count() != 1 {
+		t.Fatalf("the booked receipt still waits: %+v", got)
+	}
+	if code, body := f.evidence(f.event, target, first); code != 200 || body != string(photo("the first receipt")) {
+		t.Fatalf("the booking's receipt: %d %q", code, body)
+	}
+	stored := `SELECT concat_ws(' ',data->'Fields'->>'sha256',data->'Fields'->>'size',data->>'Filename',data->>'Reference') FROM entries WHERE event=$1 AND id=$2 AND kind='attachment'`
+	if got, want := f.value(stored, f.event, first), digestHex(photo("the first receipt"))+" 20 "+strings.TrimSpace(" till\u202e.exe ")+" "+target; got != want {
+		t.Fatalf("the supporting document says %q, want %q", got, want)
+	}
+	// The same request again, as after a lost answer, is the same booking.
+	after := entries()
+	f.atomic(a.syncEvent, path, sent)
+	// Another account that books the same receipt is refused with its whole booking.
+	_, twice := booked(first, day)
+	f.refused(409, receiptGone, a.syncEvent, path, twice)
+	f.refused(409, receiptGone, a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": "late"})
+	// And a photo that arrives once more waits for no second booking.
+	f.atomic(a.addWaitingReceipt, list, keep(first, "till.jpg", "the first receipt"))
+	if entries() != after || count() != 1 {
+		t.Fatal("a receipt was booked or kept twice")
+	}
+
+	// It can also go to a booking entered before.
+	f.atomic(a.syncEvent, path, request{Ops: []op{{ID: uuid(), Target: second, Kind: "attachment", Waiting: true, Data: data{Label: "Synthetic purchase", Date: day, Reference: target}}}})
+	if code, body := f.evidence(f.event, target, second); code != 200 || body != string(photo("the second receipt")) || count() != 0 {
+		t.Fatalf("the receipt given to a booking: %d %q", code, body)
+	}
+
+	third := uuid()
+	f.atomic(a.addWaitingReceipt, list, keep(third, "till.jpg", "the third receipt"))
+	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": third, "Remove": true})
+	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": third, "Remove": true})
+	if len(waiting()) != 0 || f.value("SELECT count(*)::text FROM waiting_receipt_files") != "0" {
+		t.Fatal("a removed receipt is still there")
+	}
+	// The log says what was done with each, and holds neither notes nor files.
+	if got := f.value(`SELECT string_agg(action,' ' ORDER BY id) FROM audit WHERE subject=$1 AND coalesce(entity_type,'') IN ('waiting_receipts','')`, third); got != "CREATE Beleg zum Verbuchen abgelegt DELETE Wartender Beleg entfernt" {
+		t.Fatalf("the log of a removed receipt: %s", got)
+	}
+	for _, private := range []string{noted, base64.StdEncoding.EncodeToString(photo("the third"))[:12], "7468652074686972642072656365697074"} {
+		if got := f.value("SELECT count(*)::text FROM audit WHERE strpos(to_jsonb(audit)::text,$1)>0", private); got != "0" {
+			t.Fatalf("%s lines of the log hold %q", got, private)
+		}
+	}
+
+	// A pile nobody books stops growing.
+	f.value("WITH pile AS (INSERT INTO waiting_receipts(id,name,size,digest,taken_by) SELECT gen_random_uuid(),'pile',1,sha256('x'),'leitung' FROM generate_series(1,$1::int) RETURNING 1) SELECT count(*)::text FROM pile", mostWaitingReceipts)
+	f.refused(409, "Too many receipts are waiting.", a.addWaitingReceipt, list, keep(uuid(), "till.jpg", "one more"))
+	f.value("WITH gone AS (DELETE FROM waiting_receipts RETURNING 1) SELECT count(*)::text FROM gone")
+
+	// Only accounts that keep the books see and change them.
+	reader := "synthetic-reader-" + uuid()[:8]
+	f.value("INSERT INTO users(name,password,role) VALUES($1,'unused','Read') RETURNING name", reader)
+	f.cookie = secret()
+	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(f.cookie), reader)
+	f.refused(403, bookkeepOnly, a.waitingReceipts, list, nil)
+	f.refused(403, bookkeepOnly, a.addWaitingReceipt, list, keep(uuid(), "till.jpg", "a reader's"))
+	f.refused(403, bookkeepOnly, a.changeWaitingReceipt, change, map[string]any{"ID": first, "Remove": true})
+	if code := file(first).Code; code != http.StatusForbidden {
+		t.Fatalf("a reader opens a waiting receipt: %d", code)
+	}
+	f.cookie = secret()
+	if code := file(first).Code; code != http.StatusUnauthorized {
+		t.Fatalf("a waiting receipt opens without a sign-in: %d", code)
+	}
+}

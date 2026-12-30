@@ -121,7 +121,7 @@ try {
     await chooser.waitFor();
     assert.match(await chooser.locator(".booking-target").innerText(), /General cashbook/);
     const choices = () => chooser.locator(".quick-record strong").allInnerTexts();
-    assert.deepEqual(await choices(), ["Expense with receipt", "Income received", "Another transaction", "Record donation", "Record paper receipt", "Internal transfer"]);
+    assert.deepEqual(await choices(), ["Expense with receipt", "Photograph receipts", "Income received", "Another transaction", "Record donation", "Record paper receipt", "Internal transfer"]);
     await accessible(page, "#entry-dialog", colorScheme + " record chooser");
     await chooser.locator(".quick-record").filter({ hasText: "Another transaction" }).click();
     const form = page.getByRole("dialog", { name: "Record transaction" });
@@ -144,6 +144,7 @@ try {
     assert.match(await chooser.locator(".booking-target").innerText(), new RegExp(festival.Name));
     assert.deepEqual(await choices(), [
       "Expense with receipt",
+      "Photograph receipts",
       "Income received",
       "Another event transaction",
       "Record donation",
@@ -185,6 +186,7 @@ try {
     assert.match(await chooser.locator(".booking-target").innerText(), /General cashbook/);
     assert.deepEqual(await chooser.locator(".quick-record strong").allInnerTexts(), [
       "Expense with receipt",
+      "Photograph receipts",
       "Income received",
       "Another transaction",
       "Record donation",

@@ -43,6 +43,8 @@ type op struct {
 	ID, Target, Kind string
 	Seq, Base        int64
 	Data             data
+	// The file is the waiting receipt of the same ID (waiting_receipts.go).
+	Waiting bool `json:",omitempty"`
 }
 type row struct {
 	ID, Kind, Device string
@@ -757,6 +759,11 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 			o.Data.Note = ownCorrectionNote
 		}
 	}
+	if o.Waiting {
+		if err = takeWaitingReceipt(ctx, tx, *d, &o); err != nil {
+			return err
+		}
+	}
 	if err = validate(o, d.Online && d.Accounts); err != nil {
 		return err
 	}
@@ -1067,8 +1074,12 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	// Read before the entries, which so hold every booking the latest check was made with.
 	var cash *cashState
+	var waitingReceipts int64
 	if d.Online && keepsBooks(d.Role) {
 		if cash, err = cashToCheck(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM waiting_receipts").Scan(&waitingReceipts); err != nil {
 			return nil, err
 		}
 	}
@@ -1193,6 +1204,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
+		out["waitingReceipts"] = waitingReceipts
 		slips, err := slipState(ctx, tx, d.Event)
 		if err != nil {
 			return nil, err

@@ -1,0 +1,234 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"maps"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// A receipt can be kept before anyone books it. It belongs to the installation
+// and is seen by every account that keeps the books, whichever workspace is
+// open. Its booking takes it over (takeWaitingReceipt), so it is booked once.
+type waitingReceipt struct {
+	ID, Name, Note, By string
+	At                 time.Time
+	// A small picture of a photo; none for a PDF.
+	Preview []byte
+}
+
+// More than this is a pile nobody books; the page loads them all at once.
+const mostWaitingReceipts = 200
+
+const (
+	receiptGone  = "This receipt is no longer waiting: someone booked or removed it."
+	bookkeepOnly = "Write access is required."
+)
+
+// waitingReceipts lists them in the order they were taken.
+func (a *app) waitingReceipts(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
+	if err := a.keepsBooksNow(ctx, r); err != nil {
+		return nil, err
+	}
+	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.created_at,f.preview
+		FROM waiting_receipts w JOIN waiting_receipt_files f ON f.receipt=w.id JOIN users u ON u.name=w.taken_by
+		ORDER BY w.created_at,w.id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[waitingReceipt])
+}
+
+func (a *app) keepsBooksNow(ctx context.Context, r *http.Request) error {
+	_, role, err := a.auth(ctx, r)
+	if err == nil && !keepsBooks(role) {
+		err = problem{403, bookkeepOnly}
+	}
+	return err
+}
+
+// waitingReceiptFile sends the file of one, as a booking's receipt is sent.
+func (a *app) waitingReceiptFile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	name, body, err := a.waitingReceiptContent(r.Context(), r)
+	if err != nil {
+		route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) { return nil, err })(w, r)
+		return
+	}
+	sendEvidence(w, r, name, body, "inline")
+}
+
+func (a *app) waitingReceiptContent(ctx context.Context, r *http.Request) (name string, body []byte, err error) {
+	if err = a.keepsBooksNow(ctx, r); err != nil {
+		return "", nil, err
+	}
+	id := r.URL.Query().Get("id")
+	if !idPattern.MatchString(id) {
+		return "", nil, fail("Select a receipt.")
+	}
+	err = a.db.QueryRow(ctx, "SELECT w.name,f.file FROM waiting_receipts w JOIN waiting_receipt_files f ON f.receipt=w.id WHERE w.id=$1", id).Scan(&name, &body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = problem{404, receiptGone}
+	}
+	return name, body, err
+}
+
+// writesReceipts starts a change by an account that keeps the books.
+func (a *app) writesReceipts(ctx context.Context, tx pgx.Tx, r *http.Request) (string, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
+		return "", err
+	}
+	name, role, err := a.authenticate(ctx, tx, r)
+	if err != nil {
+		return "", err
+	}
+	if !keepsBooks(role) {
+		return "", problem{403, bookkeepOnly}
+	}
+	return name, setAuditActor(ctx, tx, name)
+}
+
+// addWaitingReceipt keeps a receipt, once however often it is sent: the page
+// names it by an ID of its own, which its supporting document keeps. A note
+// follows by itself (changeWaitingReceipt), so a late repeat brings no old one.
+func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		ID, Name      string
+		File, Preview []byte
+	}
+	if err := read(r, &in); err != nil {
+		return nil, err
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if !idPattern.MatchString(in.ID) || len(in.Preview) > 32<<10 || len(in.Preview) > 0 && !bytes.HasPrefix(in.Preview, []byte{0xff, 0xd8, 0xff}) {
+		return nil, fail("Invalid input.")
+	}
+	if in.Name == "" {
+		in.Name = "Receipt"
+	}
+	if !attachmentNameFits(in.Name) {
+		return nil, fail("The file name is too long.")
+	}
+	if err := receiptFile(in.File); err != nil {
+		return nil, err
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	user, err := a.writesReceipts(ctx, tx, r)
+	if err != nil {
+		return nil, err
+	}
+	// One whose answer was lost may even be booked by now.
+	var booked bool
+	var waiting int
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM entries WHERE id=$1 AND kind='attachment'),(SELECT count(*) FROM waiting_receipts WHERE id::text<>$1)", in.ID).Scan(&booked, &waiting); err != nil {
+		return nil, err
+	}
+	saved := map[string]bool{"saved": true}
+	if booked {
+		return saved, nil
+	}
+	if waiting >= mostWaitingReceipts {
+		return nil, problem{409, "Too many receipts are waiting. Book or remove some of them first."}
+	}
+	digest := sha256.Sum256(in.File)
+	tag, err := tx.Exec(ctx, "INSERT INTO waiting_receipts(id,name,size,digest,taken_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING",
+		in.ID, in.Name, len(in.File), digest[:], user)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return saved, nil
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipt_files(receipt,file,preview) VALUES($1,$2,$3)", in.ID, in.File, in.Preview); err != nil {
+		return nil, err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Beleg zum Verbuchen abgelegt',$2)", user, in.ID); err != nil {
+		return nil, err
+	}
+	return saved, tx.Commit(ctx)
+}
+
+// changeWaitingReceipt gives a waiting receipt another note, or removes it.
+func (a *app) changeWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		ID, Note string
+		Remove   bool
+	}
+	if err := read(r, &in); err != nil {
+		return nil, err
+	}
+	in.Note = strings.TrimSpace(in.Note)
+	if !idPattern.MatchString(in.ID) || utf8.RuneCountInString(in.Note) > 200 {
+		return nil, fail("Invalid input.")
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	user, err := a.writesReceipts(ctx, tx, r)
+	if err != nil {
+		return nil, err
+	}
+	saved := map[string]bool{"saved": true}
+	if !in.Remove {
+		tag, err := tx.Exec(ctx, "UPDATE waiting_receipts SET note=$2 WHERE id=$1", in.ID, in.Note)
+		if err != nil {
+			return nil, err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil, problem{409, receiptGone}
+		}
+		return saved, tx.Commit(ctx)
+	}
+	tag, err := tx.Exec(ctx, "DELETE FROM waiting_receipts WHERE id=$1", in.ID)
+	// One that is gone already needs no removal.
+	if err != nil || tag.RowsAffected() == 0 {
+		return saved, err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Wartender Beleg entfernt',$2)", user, in.ID); err != nil {
+		return nil, err
+	}
+	return saved, tx.Commit(ctx)
+}
+
+// takeWaitingReceipt makes a waiting receipt the file of the new supporting
+// document that has its ID. Of two accounts that book the same one at a time,
+// the second is refused with its booking.
+func takeWaitingReceipt(ctx context.Context, tx pgx.Tx, d device, o *op) error {
+	if !d.Online || o.Kind != "attachment" || o.Base != 0 || o.Data.File != "" || o.Data.Fields["sha256"] != "" || !idPattern.MatchString(o.Target) {
+		return fail("A waiting receipt goes into a new supporting document.")
+	}
+	var digest, file []byte
+	var name string
+	err := tx.QueryRow(ctx, `WITH taken AS (DELETE FROM waiting_receipts WHERE id=$1 RETURNING id,name,digest)
+		SELECT t.name,t.digest,f.file FROM taken t JOIN waiting_receipt_files f ON f.receipt=t.id`, o.Target).Scan(&name, &digest, &file)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem{409, receiptGone}
+	}
+	if err != nil {
+		return err
+	}
+	// The operation as it was sent stays as it is.
+	o.Data.Fields = maps.Clone(o.Data.Fields)
+	if o.Data.Fields == nil {
+		o.Data.Fields = map[string]string{}
+	}
+	o.Data.Fields["sha256"], o.Data.Fields["size"] = hex.EncodeToString(digest), strconv.Itoa(len(file))
+	o.Data.Filename, o.Data.File = name, base64.StdEncoding.EncodeToString(file)
+	return nil
+}

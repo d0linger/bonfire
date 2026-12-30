@@ -882,6 +882,10 @@ func main() {
 	mux.HandleFunc("POST /api/events/removed", route(a.returnBooking))
 	mux.HandleFunc("POST /api/slips", route(a.printSlips))
 	mux.HandleFunc("POST /api/balance-checks", route(a.saveBalanceCheck))
+	mux.HandleFunc("GET /api/waiting-receipts", route(a.waitingReceipts))
+	mux.HandleFunc("GET /api/waiting-receipts/file", a.waitingReceiptFile)
+	mux.HandleFunc("POST /api/waiting-receipts", route(a.addWaitingReceipt))
+	mux.HandleFunc("POST /api/waiting-receipts/change", route(a.changeWaitingReceipt))
 	a.registerCapture(mux)
 	mux.HandleFunc("POST /api/access", route(a.access))
 	mux.HandleFunc("GET /health", route(func(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
