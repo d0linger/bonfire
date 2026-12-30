@@ -10360,23 +10360,29 @@ async function onlineStart(user) {
           "");
     // A reload or a link opens the page it names, where this account may. Its
     // workspace is the only one read: each brings all its entries. A fiscal
-    // year without a single cashbook is named without a workspace.
-    const requested = requestedPlace();
-    const knownYear = requested && (requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year));
-    const elsewhere = !!requested && !!(requested.space || (knownYear && requested.year !== yearID));
-    let opened = false;
-    if (elsewhere)
-      try {
-        await selectFiscalWorkspace(requested.year, requested.space);
-        opened = true;
-      } catch (error) {
-        // The workspace is gone or not this account's: the default one opens.
-        // A start that got no answer is tried again and ends up here.
-        if (startStop && noAnswer(error)) throw error;
-      }
-    if (!opened) await selectFiscalWorkspace(yearID);
+    // year without a single cashbook is named without a workspace. Where the
+    // address changes meanwhile, as by a bookmark, the page it names then opens.
+    let named, requested, reached;
+    do {
+      named = location.hash;
+      requested = requestedPlace();
+      const knownYear = requested && (requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year));
+      const elsewhere = !!requested && !!(requested.space || (knownYear && requested.year !== yearID));
+      let opened = false;
+      if (elsewhere)
+        try {
+          await selectFiscalWorkspace(requested.year, requested.space);
+          opened = true;
+        } catch (error) {
+          // The workspace is gone or not this account's: the default one opens.
+          // A start that got no answer is tried again and ends up here.
+          if (startStop && noAnswer(error)) throw error;
+        }
+      if (!opened) await selectFiscalWorkspace(yearID);
+      reached = !!requested && opened === elsewhere;
+    } while (location.hash !== named);
     logged = true;
-    if (requested && opened === elsewhere) {
+    if (reached) {
       page = destination = requested.page;
       restoreList(requested.list);
     }

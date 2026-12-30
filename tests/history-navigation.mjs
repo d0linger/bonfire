@@ -135,6 +135,24 @@ try {
   await settled(page);
   assert.ok(!(await hash(page)).includes(festival.ID), "Back stayed in the event.");
 
+  // An address chosen while the page still loads, as from a bookmark, is the one that opens.
+  let answer;
+  const late = new Promise((done) => (answer = done)), entries = "**/api/online?*";
+  await page.route(entries, async (route) => {
+    await late;
+    await route.continue();
+  });
+  read.length = 0;
+  await Promise.all([page.waitForRequest(entries), page.reload()]);
+  const chosen = "/#Kontakte/" + year.ID + "/" + festival.ID;
+  await page.goto(origin + chosen);
+  answer();
+  await heading(page, "Contacts");
+  await settled(page);
+  assert.equal("/" + (await hash(page)), chosen);
+  assert.equal(read.at(-1), festival.ID);
+  await page.unroute(entries);
+
   // An address naming a workspace that does not exist opens the overview of the
   // default one, a year's its general cashbook.
   for (const [address, opens] of [["Journal/" + year.ID + "/" + randomUUID(), /^#Übersicht\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/], ["Kontakte/" + year.ID, new RegExp("^#Kontakte/" + year.ID + "/[0-9a-f-]{36}$")]]) {
