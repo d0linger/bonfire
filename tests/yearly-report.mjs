@@ -138,6 +138,13 @@ try {
       assert.deepEqual(new Map(opened), new Map([["Vault " + tag, 700], ["Till " + tag, undefined]]));
       assert.ok(open.find("Cash balance on " + on("01-01")));
       assert.equal(open.right("Cash balance on " + on("01-01"))?.v ?? "", "");
+      // Nor does the status report state what that account opened with.
+      await page.getByRole("button", { name: "Status report" }).click();
+      const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Download PDF" }).click()]);
+      const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs"), pdf = await getDocument({ data: new Uint8Array(await readFile(await file.path())), verbosity: 0 }).promise;
+      const printed = (await (await pdf.getPage(1)).getTextContent()).items.map((item) => plain(item.str)).filter(Boolean);
+      const beside = (label) => printed.flatMap((text, i) => (text === label ? [printed[i + 1]] : []));
+      assert.deepEqual([beside("Till " + tag), beside("Vault " + tag), beside("Opening balance")], [["—", "—"], ["€ 700,00", "€ 700,00"], ["—"]]);
     }
 
     // Who may only read takes the listed bookings along too, and no report.

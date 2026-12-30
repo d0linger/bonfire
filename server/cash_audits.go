@@ -221,6 +221,7 @@ type cashAuditRequest struct {
 const (
 	auditDay   = "Choose a day of the fiscal year that is not in the future."
 	auditStale = "This audit has changed. Reload the page."
+	auditGone  = "This audit was recorded and has been removed since. Open the form again to record it once more."
 )
 
 func (s *auditStatement) check() error {
@@ -287,14 +288,19 @@ func (a *app) changeCashAudit(ctx context.Context, r *http.Request, event string
 }
 
 // recorded tells whether an audit is on record under the ID its page gave it, as after an answer
-// that got lost. Only the very same one is taken for it; the page corrects any other.
+// that got lost. Only the very same one is taken for it; the page corrects any other. One removed
+// meanwhile does not come back.
 func (q cashAuditRequest) recorded(ctx context.Context, tx pgx.Tx, event string) (bool, error) {
 	var same bool
 	err := tx.QueryRow(ctx, `SELECT event=$2 AND revision=1 AND audited_on=$3 AND until=$4 AND auditors=$5 AND place=$6 AND result=$7 AND note=$8
 			AND compared=$9 AND asked=$10 AND settled=$11 AND bookings=$12 AND income=$13 AND spent=$14 AND state=$15 FROM cash_audits WHERE id=$1`,
 		q.ID, event, q.Day, q.Books.Until, q.Auditors, q.Place, q.Result, q.Note, q.Compared, q.Asked, q.Settled, q.Books.Bookings, q.Books.Income, q.Books.Spent, q.State).Scan(&same)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		var gone bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM audit WHERE entity_type='cash_audits' AND subject=$1)", q.ID).Scan(&gone); err == nil && gone {
+			err = problem{410, auditGone}
+		}
+		return false, err
 	}
 	if err == nil && !same {
 		err = problem{409, auditStale}

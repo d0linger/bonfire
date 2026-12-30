@@ -267,6 +267,32 @@ async function collect() {
   await page.getByRole("button", { name: "Photograph receipts" }).click();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
   assert.equal(await rows.count(), 4);
+  // A note saved while the list was still on its way is the newer one.
+  const listLate = async () => {
+    let arrive, read;
+    const late = new Promise((done) => (arrive = done)), asked = new Promise((done) => (read = done));
+    await page.route(sending, async (r) => {
+      const response = await r.fetch();
+      read();
+      await late;
+      await r.fulfill({ response });
+    });
+    return { asked, arrive };
+  };
+  await at.context.clearCookies();
+  await dialog.getByLabel("Note on receipt 4").fill("Varnish");
+  await page.keyboard.press("Enter");
+  await page.locator("#login [name=user]").waitFor();
+  let list = await listLate();
+  await signIn();
+  await list.asked;
+  await rows.first().locator("input").fill("Varnish and brushes");
+  await page.keyboard.press("Enter");
+  await until("the note is saved", async () => (await waiting())[3].Note === "Varnish and brushes");
+  list.arrive();
+  await says.getByText("4 receipts are waiting for their booking").waitFor();
+  await page.unroute(sending);
+  assert.equal(await dialog.getByLabel("Note on receipt 4").inputValue(), "Varnish and brushes");
   // One removed while the list was still on its way does not come back with it.
   await page.route(sending, losing);
   await take("#888888");
@@ -274,19 +300,13 @@ async function collect() {
   await page.unroute(sending);
   await at.context.clearCookies();
   await rows.nth(4).getByRole("button", { name: "Try again" }).click();
-  let arrive = null;
-  const late = new Promise((done) => (arrive = done));
-  await page.route(sending, async (r) => {
-    const response = await r.fetch();
-    await late;
-    await r.fulfill({ response });
-  });
+  list = await listLate();
   await signIn();
   await menu(1).click();
   await rows.first().getByRole("button", { name: "Remove" }).click();
   await ask.getByRole("button", { name: "Remove receipt" }).click();
   await until("it is gone from the list", async () => (await rows.count()) === 0);
-  arrive();
+  list.arrive();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
   await page.unroute(sending);
   assert.deepEqual([await rows.count(), (await waiting()).length], [4, 4]);

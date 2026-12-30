@@ -3598,6 +3598,7 @@
   "The cash audit is recorded.": "Die Kassenprüfung ist eingetragen.",
   "The cash audit is removed.": "Die Kassenprüfung ist entfernt.",
   "This audit has changed. Reload the page.": "Diese Prüfung wurde geändert. Bitte laden Sie die Seite neu.",
+  "This audit was recorded and has been removed since. Open the form again to record it once more.": "Diese Prüfung wurde eingetragen und seither entfernt. Um sie noch einmal einzutragen, öffnen Sie das Formular bitte neu.",
   "Protocol of the cash audit": "Protokoll der Kassenprüfung",
   "The books": "Das Kassenbuch",
   "Result of the audit": "Ergebnis der Prüfung",

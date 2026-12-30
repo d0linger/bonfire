@@ -370,13 +370,16 @@ func TestCashAudits(t *testing.T) {
 
 	// The latest audit tells the changes; one recorded by mistake can go, and the log keeps both.
 	second := uuid()
-	f.atomic(a.saveCashAudit, save, body(second, map[string]any{"Day": "1998-01-26", "Compared": 0, "Books": map[string]any{"Until": day, "Bookings": 3, "Income": 9000, "Spent": 2680}}))
+	mistaken := body(second, map[string]any{"Day": "1998-01-26", "Compared": 0, "Books": map[string]any{"Until": day, "Bookings": 3, "Income": 9000, "Spent": 2680}})
+	f.atomic(a.saveCashAudit, save, mistaken)
 	if got = list(); len(got) != 2 || got[0].ID != second || len(got[0].Changes) != 0 || *got[0].Opening != 100000 || got[0].Fingerprint == fingerprint || got[1].Changes != nil {
 		t.Fatalf("two audits: %+v", got)
 	}
 	f.refused(409, auditStale, a.removeCashAudit, remove, map[string]any{"Event": f.event, "ID": second, "Revision": 2})
 	f.atomic(a.removeCashAudit, remove, map[string]any{"Event": f.event, "ID": second, "Revision": 1})
 	f.atomic(a.removeCashAudit, remove, map[string]any{"Event": f.event, "ID": second, "Revision": 1})
+	// Who had no answer when it was recorded does not bring it back.
+	f.refused(410, auditGone, a.saveCashAudit, save, mistaken)
 	if got = list(); len(got) != 1 || len(got[0].Changes) != 3 {
 		t.Fatalf("after the removal: %+v", got)
 	}

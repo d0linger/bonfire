@@ -2851,14 +2851,14 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
     const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
     const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
     // Where two contradict each other, the account's own balances are as open as the total.
-    const known = (l, amount) => (contradicting.has(l.account_id || "") ? null : amount ?? null);
+    const known = (account, amount) => (contradicting.has(account || "") ? null : amount ?? null);
     const opened = (l) => opening.find((r) => (r.Data.Account || "") === (l.account_id || ""))?.Data.Amount;
     return {
       start,
-      openings: opening.map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
-      closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(known(l, l.theoretical_cents)) })),
+      openings: opening.map((r) => ({ label: label(r.Data.Account), amount: money(known(r.Data.Account, r.Data.Amount)) })),
+      closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(known(l.account_id, l.theoretical_cents)) })),
       // What each account held on the day, as observed; the book balance stands above.
-      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: known(l, opened(l)), current: l.actual_cents ?? null })),
+      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: known(l.account_id, opened(l)), current: l.actual_cents ?? null })),
       note: "",
     };
   }

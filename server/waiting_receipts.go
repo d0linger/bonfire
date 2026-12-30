@@ -35,8 +35,6 @@ const mostWaitingReceipts = 200
 const (
 	receiptGone  = "This receipt is no longer waiting: someone booked or removed it."
 	bookkeepOnly = "Write access is required."
-	// receiptKept is what the log says of each receipt that came. It outlasts the receipt.
-	receiptKept = "Beleg zum Verbuchen abgelegt"
 )
 
 // waitingReceipts lists them in the order they were taken.
@@ -113,8 +111,9 @@ const waitingReceiptsLock = "waiting-receipts"
 
 // addWaitingReceipt keeps a receipt, once however often it is sent: the page
 // names it by an ID of its own, which its supporting document keeps. One booked
-// or removed before it is sent again after a lost answer does not come back. A
-// note follows by itself (changeWaitingReceipt), so a repeat brings no old one.
+// or removed before it is sent again after a lost answer does not come back: the
+// change log outlasts it. A note follows by itself (changeWaitingReceipt), so a
+// repeat brings no old one.
 func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		ID, Name      string
@@ -147,8 +146,8 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 	}
 	var waits, came bool
 	var waiting int
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM waiting_receipts WHERE id::text=$1),EXISTS(SELECT FROM audit WHERE action=$2 AND subject=$1),
-		(SELECT count(*) FROM waiting_receipts)`, in.ID, receiptKept).Scan(&waits, &came, &waiting); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM waiting_receipts WHERE id::text=$1),EXISTS(SELECT FROM audit WHERE entity_type='waiting_receipts' AND subject=$1),
+		(SELECT count(*) FROM waiting_receipts)`, in.ID).Scan(&waits, &came, &waiting); err != nil {
 		return nil, err
 	}
 	saved := map[string]bool{"saved": true}
@@ -167,7 +166,7 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipt_files(receipt,file,preview) VALUES($1,$2,$3)", in.ID, in.File, in.Preview); err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", user, receiptKept, in.ID); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Beleg zum Verbuchen abgelegt',$2)", user, in.ID); err != nil {
 		return nil, err
 	}
 	return saved, tx.Commit(ctx)

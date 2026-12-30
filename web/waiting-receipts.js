@@ -12,8 +12,8 @@ import { esc, icon, own } from "./workplace.js";
 
 /**
  * A receipt in the sheet. What the server keeps of it has kept set; until then
- * its file is here only. Note: as typed, noted: as the server has it.
- * @typedef {{ ID: string, Note: string, noted: string, kept: boolean, By?: string, Own?: boolean, At: string, Preview?: string,
+ * its file is here only. Note: as typed, noted: as the server has it, notedAt: since when it is known there.
+ * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Preview?: string,
  *   file?: File | null, body?: { Name: string, File: string, Preview: string } | null, busy?: boolean, why?: string, final?: boolean, gone?: boolean, removing?: boolean, row?: HTMLElement }} Collected
  *   why: what kept it from being saved. final: no further try changes that. gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more
  */
@@ -89,7 +89,7 @@ function outbox(list, { api, paint, over }) {
     if (x.kept) {
       const { Note } = x;
       await api("waiting-receipts/change", { ID: x.ID, Note });
-      x.noted = Note;
+      Object.assign(x, { noted: Note, notedAt: performance.now() });
       return;
     }
     x.body ??= await prepared(x.file);
@@ -151,12 +151,13 @@ function outbox(list, { api, paint, over }) {
   };
 }
 
-// Takes over what the server has of a receipt of the sheet. A note typed here
-// goes there still; where none was, the one there may be another account's.
-function takeOver(x, r) {
-  const typed = x.Note !== x.noted, input = x.row?.querySelector("input");
-  if (!typed && input?.value.trim() === x.Note) input.value = r.Note;
-  Object.assign(x, { ...r, Note: typed ? x.Note : r.Note, noted: r.Note, kept: true, why: "", file: null, body: null });
+// Takes over what the server had of a receipt of the sheet when it was asked. A
+// note typed here goes there still, and one that got there since is the newer
+// one; where neither was, the one there may be another account's.
+function takeOver(x, r, asked) {
+  const typed = x.Note !== x.noted, noted = x.notedAt > asked ? x.noted : r.Note, Note = typed ? x.Note : noted, input = x.row?.querySelector("input");
+  if (!typed && input?.value.trim() === x.Note) input.value = Note;
+  Object.assign(x, { ...r, Note, noted, kept: true, why: "", file: null, body: null });
 }
 function newRow(x) {
   const row = document.createElement("li");
@@ -226,9 +227,9 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
     [loading, failed] = [true, ""];
     paint();
     try {
-      const stored = await api("waiting-receipts"), here = new Map(list.map((x) => [x.ID, x]));
+      const asked = performance.now(), stored = await api("waiting-receipts"), here = new Map(list.map((x) => [x.ID, x]));
       // One whose answer was lost turns out to be there.
-      for (const r of stored) if (here.has(r.ID)) takeOver(here.get(r.ID), r);
+      for (const r of stored) if (here.has(r.ID)) takeOver(here.get(r.ID), r, asked);
       list.unshift(...stored.filter(({ ID }) => !here.has(ID) && !removed.has(ID)).map((r) => ({ ...r, noted: r.Note, kept: true })));
     } catch (e) {
       if (e.status === 401) return;

@@ -35,3 +35,6 @@ CREATE TABLE cash_audits (
 CREATE INDEX cash_audits_event ON cash_audits(event, audited_on DESC, recorded_at DESC);
 CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON cash_audits
  FOR EACH ROW EXECUTE FUNCTION capture_audit_change('id');
+-- A waiting receipt or a cash audit that is gone does not come back with a
+-- request sent once more: the change log tells by its ID that it was here.
+CREATE INDEX audit_once_here ON audit(subject) WHERE entity_type IN ('waiting_receipts','cash_audits');
