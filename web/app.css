@@ -1581,7 +1581,8 @@ tbody tr:last-child > * {
   border-color: transparent;
   white-space: nowrap;
 }
-.phone-choices {
+.phone-choices,
+.order-choice {
   display: none;
 }
 .print-only {
@@ -1882,6 +1883,10 @@ tbody tr:last-child > * {
 }
 .journal-about > span + span::before {
   content: " · ";
+}
+/* Its kind has a column of its own, unless the list is too narrow for one. */
+.about-kind {
+  display: none;
 }
 .journal .journal-no {
   display: block;
@@ -5142,13 +5147,6 @@ details.trend-table {
     min-width: 0;
     box-sizing: border-box;
   }
-  .filter-box .form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  /* What belongs together stands side by side: from and to. */
-  .filter-box label:has([name="partner"]) {
-    grid-column: 1 / -1;
-  }
   .presets {
     flex-wrap: nowrap;
     margin: 0 -12px;
@@ -5200,105 +5198,6 @@ details.trend-table {
     font-size: var(--text-sm);
   }
   .sums.whole > div:nth-child(3) {
-    display: none;
-  }
-  /* Two lines a booking: what and how much, then when, its number and whom it
-     is with or what it was. A tap anywhere on it opens its details, which have
-     its buttons. */
-  /* Its button for the order is in the menu here. */
-  .journal .sort {
-    visibility: hidden;
-  }
-  .journal tbody tr {
-    position: relative;
-    grid-template-columns: auto auto minmax(0, 1fr) auto 0;
-    grid-template-areas: "name name name amount amount" "date kind about about clip";
-    gap: 1px 0;
-    padding: 9px 2px;
-  }
-  .journal tbody tr:has(.doc-mark) {
-    grid-template-columns: auto auto minmax(0, 1fr) auto 24px;
-  }
-  .journal tbody tr:has(.booking-description) td:nth-child(6) {
-    display: none;
-  }
-  .journal td:nth-child(6) {
-    grid-column: 1 / -1;
-  }
-  .journal td:first-child {
-    display: flex;
-  }
-  .journal .journal-no::before,
-  .journal td:nth-child(2)::before,
-  .journal-about:has(> span:not(.about-method))::before {
-    content: " · ";
-    white-space: pre;
-  }
-  .journal td:nth-child(2) {
-    text-align: start;
-  }
-  .journal td:nth-child(2) .st {
-    display: inline;
-    padding: 0;
-    background: none;
-    box-shadow: none;
-    color: inherit;
-    font-size: inherit;
-    font-weight: 400;
-  }
-  .journal tr.with-partner td:nth-child(2) {
-    display: none;
-  }
-  .journal td:nth-child(3) {
-    display: contents;
-  }
-  .journal-name {
-    grid-area: name;
-    display: -webkit-box;
-    overflow: hidden;
-    padding-right: 10px;
-    font-size: var(--text-lg);
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-  .journal .booking-description {
-    display: inline;
-    min-height: 0;
-  }
-  .journal .booking-description::after {
-    position: absolute;
-    inset: 0;
-    content: "";
-  }
-  .journal-about {
-    grid-area: about;
-    overflow: hidden;
-    font-weight: 400;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .about-method {
-    display: none;
-  }
-  .journal .doc-mark {
-    grid-area: clip;
-    align-self: center;
-    justify-self: end;
-  }
-  .journal .doc-mark .ui-icon {
-    width: 16px;
-    height: 16px;
-  }
-  .journal td:is(:nth-child(4), :nth-child(5)) {
-    grid-area: amount;
-    font-size: var(--text-lg);
-    font-weight: 600;
-  }
-  .journal td:nth-child(4):not(.outside-totals) {
-    color: var(--ok);
-  }
-  .journal td:is(:nth-child(4), :nth-child(5)):empty,
-  .journal tfoot {
     display: none;
   }
   /* Wallets and the reconciliation become labelled blocks, one per row. */
@@ -5353,6 +5252,133 @@ details.trend-table {
   }
   .wallet-table tr:has(.group-row) th[scope="row"] {
     font-size: var(--text-sm);
+  }
+}
+/* A list of bookings without room for its columns, as on a phone and beside the
+   navigation on a tablet held upright, takes two lines a booking: what and how
+   much, then when, its number and whom it is with or what it was. A tap anywhere
+   on it opens its details, which have its buttons. Paper has the room. */
+@media screen {
+  @container (max-width: 720px) {
+    /* As wide as its card, whatever a line would like. */
+    .journal table {
+      table-layout: fixed;
+    }
+    .journal thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    /* The button for the order is in the menu here. */
+    .journal .sort {
+      visibility: hidden;
+    }
+    .list-actions .order-choice {
+      display: contents;
+    }
+    .journal tbody tr {
+      position: relative;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto 0;
+      grid-template-areas: "name name amount amount" "date about about clip";
+      gap: 1px 0;
+      padding: 9px 2px;
+      border-bottom: 1px solid var(--line);
+    }
+    .journal tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .journal tbody tr:has(.doc-mark) {
+      grid-template-columns: auto minmax(0, 1fr) auto 24px;
+    }
+    .journal td {
+      width: auto;
+      padding: 0;
+      border: 0;
+    }
+    .journal td:first-child {
+      grid-area: date;
+      display: flex;
+      color: var(--muted);
+      font-size: var(--text-sm);
+    }
+    .journal td:nth-child(2),
+    .journal tbody tr:has(.booking-description) td:nth-child(6),
+    .journal td:is(:nth-child(4), :nth-child(5)):empty,
+    .journal tfoot {
+      display: none;
+    }
+    .journal td:nth-child(3) {
+      display: contents;
+    }
+    .journal td:is(:nth-child(4), :nth-child(5)) {
+      grid-area: amount;
+      font-size: var(--text-lg);
+      font-weight: 600;
+    }
+    .journal td:nth-child(4):not(.outside-totals) {
+      color: var(--ok);
+    }
+    .journal td:nth-child(6) {
+      grid-column: 1 / -1;
+    }
+    .journal-name {
+      grid-area: name;
+      display: -webkit-box;
+      overflow: hidden;
+      padding-right: 10px;
+      font-size: var(--text-lg);
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+    .journal .booking-description {
+      display: inline;
+      min-height: 0;
+    }
+    .journal .booking-description::after {
+      position: absolute;
+      inset: 0;
+      content: "";
+    }
+    .journal-about {
+      grid-area: about;
+      overflow: hidden;
+      font-weight: 400;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .journal .journal-no::before,
+    .journal-about > :is(.about-kind, span)::before {
+      content: " · ";
+      white-space: pre;
+    }
+    .journal-about .about-kind {
+      display: inline;
+      font-style: normal;
+    }
+    .journal-about .about-method {
+      display: none;
+    }
+    .journal .doc-mark {
+      grid-area: clip;
+      align-self: center;
+      justify-self: end;
+    }
+    .journal .doc-mark .ui-icon {
+      width: 16px;
+      height: 16px;
+    }
+  }
+}
+/* The filters of such a list: what belongs together stands side by side, from and to. */
+@container (max-width: 720px) {
+  .filter-box .form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-box label:has([name="partner"]) {
+    grid-column: 1 / -1;
   }
 }
 /* The administration's lists and the form for all balances become labelled
@@ -5835,7 +5861,9 @@ details.trend-table {
   font-weight: 400;
   white-space: nowrap;
 }
+/* Holds what its lines hide for screen readers, which would lengthen the dialog around it. */
 .assign-list {
+  position: relative;
   display: grid;
   max-height: min(48vh, 420px);
   overflow-y: auto;
@@ -6514,6 +6542,12 @@ nav .nav-search kbd {
 /* Receipt slips for the paper cashbook, above the journal, and choosing them. */
 #slip-choice > .form {
   grid-template-columns: minmax(0, 1fr);
+}
+/* As high as leaves the dialog's buttons in view; a phone keeps them there itself. */
+@media (min-width: 601px) {
+  #slip-choice .assign-list {
+    max-height: clamp(140px, calc(100vh - 486px), 420px);
+  }
 }
 #slip-choice .slip-below {
   display: grid;

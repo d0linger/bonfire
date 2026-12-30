@@ -70,5 +70,5 @@ export function narrowPicker(box, found, searching) {
 // The chosen entry in view within the list, which alone is scrolled.
 export function showPicked(form) {
   const chosen = form.querySelector(".booking-pick input:checked")?.closest("label"), list = chosen?.parentElement;
-  if (list) list.scrollTop = chosen.offsetTop - list.offsetTop - (list.clientHeight - chosen.offsetHeight) / 2;
+  if (list) list.scrollTop += chosen.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - chosen.offsetHeight) / 2;
 }

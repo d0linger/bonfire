@@ -2153,7 +2153,7 @@ function slipButtons(list, numberOf) {
 }
 // What the entries the list shows can become: a check beside their receipts,
 // slips, rows to paste into a spreadsheet, and an Excel file. A phone has room
-// for the menu alone, which also turns the order there.
+// for the menu alone. A list without room for its head is turned there too.
 let listedEntries = [];
 function listActions(list, numberOf) {
   listedEntries = list.map((r) => r.ID);
@@ -2161,7 +2161,7 @@ function listActions(list, numberOf) {
   const taken = list.some(reportable), { print, again } = slipButtons(list, numberOf);
   const waiting = !offlineEnabled && writableWorkspace() && s.waitingReceipts, dialog = (act, text) => plain(act, text).replace(" data-act", ' aria-haspopup="dialog" data-act');
   const first = (waiting ? dialog("bookReceipts", "Book receipts (" + waiting + ")") : "") + (!offlineEnabled && taken ? dialog("checkReceipts", "Check receipts") : "") + print;
-  const more = '<div class="phone-choices">' + first + (list.length > 1 ? plain("journalOrder", journalSort === "desc" ? "Oldest first" : "Newest first") : "") + "</div>" +
+  const more = '<div class="phone-choices">' + first + "</div>" + (list.length > 1 ? '<div class="order-choice">' + plain("journalOrder", journalSort === "desc" ? "Oldest first" : "Newest first") + "</div>" : "") +
     (!offlineEnabled && writableWorkspace() ? dialog("collectReceipts", collectTitle()) : "") +
     (taken ? plain("copyRows", "Copy rows") + plain("saveRows", "Save as Excel") : "") + (offlineEnabled ? "" : plain("sync", "Refresh entries"));
   return '<div class="actions list-actions">' + first + again + moreMenu(more) + "</div>";
@@ -2381,9 +2381,10 @@ function journalBasis(list, all, chips, actions) {
   );
 }
 // A booking's name with its receipt's mark, and below it whom it is with, its
-// event and how it was paid.
-function journalDescription(r, whom, documented) {
-  const about = [
+// event and how it was paid. Where the list is too narrow for the kind's own
+// column, whom counted money is with says more than its kind.
+function journalDescription(r, whom, counted, documented) {
+  const about = (whom && counted ? "" : '<em class="about-kind">' + entryType(r) + "</em>") + [
     whom && own(whom),
     assignmentOf(r) && eventMark(r).trim(),
     r.Data.Retired && "Archived",
@@ -2395,7 +2396,7 @@ function journalDescription(r, whom, documented) {
       ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
       : described(r)) + "</span>" +
     (documented ? documentMark : "") +
-    (about ? '<small class="journal-about">' + about + "</small>" : "")
+    '<small class="journal-about">' + about + "</small>"
   );
 }
 function journalTable(list, editable = []) {
@@ -2462,8 +2463,7 @@ function journalTable(list, editable = []) {
           (shown && amount && !counted ? '<span class="outside-mark">*</span>' : "") +
           "</td>";
         return (
-          // On a phone whom counted money is with says more than its type.
-          "<tr" + (whom && counted ? ' class="with-partner"' : "") + "><td>" +
+          "<tr><td>" +
           dat(r.Data.Date) +
           (numberOf.has(r.ID) ? '<small class="journal-no">' + esc("No. " + numberOf.get(r.ID)) + "</small>" : "") +
           // The kind reads as a mark: green for money that came in and
@@ -2473,7 +2473,7 @@ function journalTable(list, editable = []) {
           '">' +
           entryType(r) +
           "</span></td><td>" +
-          journalDescription(r, whom, documented.has(r.ID)) +
+          journalDescription(r, whom, counted, documented.has(r.ID)) +
           "</td>" +
           cell(!out) +
           cell(out) +

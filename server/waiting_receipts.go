@@ -22,7 +22,9 @@ import (
 // open. Its booking takes it over (takeWaitingReceipt), so it is booked once.
 type waitingReceipt struct {
 	ID, Name, Note, By string
-	At                 time.Time
+	// Whether the account that asks took it.
+	Own bool
+	At  time.Time
 	// A small picture of a photo; none for a PDF.
 	Preview []byte
 }
@@ -37,24 +39,25 @@ const (
 
 // waitingReceipts lists them in the order they were taken.
 func (a *app) waitingReceipts(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
-	if err := a.keepsBooksNow(ctx, r); err != nil {
+	name, err := a.keepsBooksNow(ctx, r)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.created_at,f.preview
+	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.taken_by=$1,w.created_at,f.preview
 		FROM waiting_receipts w JOIN waiting_receipt_files f ON f.receipt=w.id JOIN users u ON u.name=w.taken_by
-		ORDER BY w.created_at,w.id`)
+		ORDER BY w.created_at,w.id`, name)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[waitingReceipt])
 }
 
-func (a *app) keepsBooksNow(ctx context.Context, r *http.Request) error {
-	_, role, err := a.auth(ctx, r)
+func (a *app) keepsBooksNow(ctx context.Context, r *http.Request) (string, error) {
+	name, role, err := a.auth(ctx, r)
 	if err == nil && !keepsBooks(role) {
 		err = problem{403, bookkeepOnly}
 	}
-	return err
+	return name, err
 }
 
 // waitingReceiptFile sends the file of one, as a booking's receipt is sent.
@@ -69,7 +72,7 @@ func (a *app) waitingReceiptFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) waitingReceiptContent(ctx context.Context, r *http.Request) (name string, body []byte, err error) {
-	if err = a.keepsBooksNow(ctx, r); err != nil {
+	if _, err = a.keepsBooksNow(ctx, r); err != nil {
 		return "", nil, err
 	}
 	id := r.URL.Query().Get("id")

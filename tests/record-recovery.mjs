@@ -157,7 +157,7 @@ try {
   assert.ok(saves.length > 0);
   for (const save of saves) assert.ok(await save.isDisabled());
   release();
-  await mobile.getByRole("cell",{name:privateDraft,exact:true}).waitFor();
+  await bookingLine(mobile,privateDraft).waitFor();
   await fill(mobile,"Do not disclose");
   await mobile.request.post(origin+"/api/logout");
   await button(mobileDialog,"Save").click();

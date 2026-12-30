@@ -265,6 +265,28 @@ try {
   assert.ok(await menu.locator("summary").evaluate((el) => el === document.activeElement));
   await listAction(page, "journalOrder");
   assert.ok((await bodyRows.first().innerText()).includes("10/03/" + Y));
+  // From the smallest phone to a tablet held upright beside the navigation, a line is as wide
+  // as its card: nothing of an amount is cut off. With room for its columns the list has its head.
+  for (const [width, lines] of [[320, 2], [360, 2], [700, 2], [768, 2], [900, 2], [1100, 0]]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.deepEqual(await page.locator(".journal").evaluate((list) => {
+      const end = list.getBoundingClientRect().right + 1, seen = (el) => el.getClientRects().length > 0, head = list.querySelector("thead");
+      return {
+        cut: [...list.querySelectorAll("tbody .amount, tbody .journal-name")].filter((el) => seen(el) && el.getBoundingClientRect().right > end).length,
+        scrolls: list.scrollWidth > list.clientWidth, head: head.getBoundingClientRect().width > 1,
+      };
+    }), { cut: 0, scrolls: false, head: !lines }, "The list at " + width + " pixels.");
+    if (width === 768) {
+      // Its kind stands with whom it is with where it has no column, and the menu turns the order.
+      const kind = page.getByRole("row").filter({ hasText: claim.Data.Label }).locator(".journal-about");
+      assert.match(await kind.innerText(), /Sponsorship/);
+      await menu.locator("summary").click();
+      assert.deepEqual(await menu.locator("button:visible").allInnerTexts(), ["Oldest first", "Add receipts for later", "Copy rows", "Save as Excel", "Refresh entries"]);
+      await page.keyboard.press("Escape");
+      await audit("cashbook on a tablet held upright");
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   // The quick navigation records; the page's own button would take a line for the same.
   assert.equal(await page.getByRole("button", { name: "Record transaction", exact: true }).isVisible(), false);
   await recordBooking(page);

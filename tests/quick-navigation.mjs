@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { bookingLine } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, createUser } from "./local-api.mjs";
 import { openSidebar } from "./navigation.mjs";
@@ -130,7 +131,7 @@ try {
     await page.locator("#record [name=Date]").fill(day);
     await page.locator("#record [name=amount]").fill("4,20");
     await form.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("cell", { name: label, exact: true }).waitFor();
+    await bookingLine(page, label).waitFor();
     assert.deepEqual(await current(page), ["Cashbook"]);
 
     // In an event Record books to the event and adds the interim count of a wallet.

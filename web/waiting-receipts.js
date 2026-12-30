@@ -13,7 +13,7 @@ import { esc, icon, own } from "./workplace.js";
 /**
  * A receipt in the sheet. What the server keeps of it has kept set; until then
  * its file is here only. Note: as typed, noted: as the server has it.
- * @typedef {{ ID: string, Note: string, noted: string, kept: boolean, By?: string, At: string, Preview?: string,
+ * @typedef {{ ID: string, Note: string, noted: string, kept: boolean, By?: string, Own?: boolean, At: string, Preview?: string,
  *   file?: File | null, body?: { Name: string, File: string, Preview: string } | null, busy?: boolean, why?: string, final?: boolean, row?: HTMLElement }} Collected
  *   why: what kept it from being saved. final: no further try changes that
  */
@@ -158,7 +158,7 @@ function newRow(x) {
   return row;
 }
 // Its place in the list may change; what is typed into the row stays.
-function paintRow(x, i, user) {
+function paintRow(x, i) {
   const row = (x.row ??= newRow(x)), part = (name) => row.querySelector(name), name = "Receipt " + (i + 1);
   if (part("strong").textContent !== name) {
     part("strong").textContent = name;
@@ -166,7 +166,7 @@ function paintRow(x, i, user) {
     part("summary").setAttribute("aria-label", "More for receipt " + (i + 1));
   }
   if (x.Preview && !part("img")) part(".collected-picture").innerHTML = '<img alt="" src="data:image/jpeg;base64,' + esc(x.Preview) + '">';
-  part("small").innerHTML = x.kept ? esc(takenAt(x.At)) + (x.By && x.By !== user ? " · " + own(x.By) : "") : x.busy ? "is being saved…" : "not saved yet";
+  part("small").innerHTML = x.kept ? esc(takenAt(x.At)) + (x.Own ? "" : " · " + own(x.By)) : x.busy ? "is being saved…" : "not saved yet";
   part('[data-collect="one"]').hidden = !x.kept;
   part(".collected-why").innerHTML = x.why ? "<span>" + esc(x.why) + "</span>" + (x.final ? "" : ' <button type="button" class="text-button" data-collect="again">Try again</button>') : "";
 }
@@ -192,7 +192,7 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
   let loading = true, failed = "";
   const paint = () => {
     if (over.signal.aborted) return;
-    list.forEach((x, i) => paintRow(x, i, user));
+    list.forEach(paintRow);
     const rows = part(".collected-list"), says = part(".collected p"), kept = list.filter((x) => x.kept).length, said = summary({ loading, failed, kept });
     if (rows.children.length !== list.length || list.some((x, i) => rows.children[i] !== x.row)) rows.replaceChildren(...list.map((x) => x.row));
     // Read out only when it says something else.
@@ -206,7 +206,7 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
   const box = outbox(list, { api, paint, over: over.signal });
   const add = (files) => {
     for (const file of files) {
-      const x = { ID: crypto.randomUUID(), Note: "", noted: "", kept: false, By: user, At: new Date().toISOString(), file };
+      const x = { ID: crypto.randomUUID(), Note: "", noted: "", kept: false, By: user, Own: true, At: new Date().toISOString(), file };
       list.push(x);
       unsent.list.push(x);
     }

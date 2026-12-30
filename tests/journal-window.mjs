@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { listAction } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 
@@ -80,8 +81,23 @@ try {
     const count = await seen();
     assert.ok(count >= least, count + " entries are seen at " + width + " × " + height);
   }
+  // However long the list of slips to tick, the dialog's buttons are in view with it:
+  // the list scrolls by itself, on a phone the buttons stay at the end of the screen.
+  for (const [width, height] of [[1180, 820], [1024, 768], [768, 1024], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await listAction(page, "printSlips");
+    await page.locator("dialog[open] .slip-count").waitFor();
+    const place = await page.evaluate(() => {
+      const dialog = document.querySelector("dialog[open]"), create = dialog.querySelector("form > .actions:last-child button").getBoundingClientRect();
+      return { create: create.bottom <= innerHeight && create.top >= 0, scrolls: dialog.scrollHeight > dialog.clientHeight + 1, lines: dialog.querySelectorAll(".assign-row").length };
+    });
+    // The opening balance has no slip.
+    assert.deepEqual({ ...place, scrolls: width > 600 && place.scrolls }, { create: true, scrolls: false, lines: total - 1 }, "The slips at " + width + " × " + height);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+  }
   assert.deepEqual(errors, []);
-  console.log("PASS journal window: 200 of 205 entries drawn, totals of all, show more, reset on a new order, and as many seen at once as promised");
+  console.log("PASS journal window: 200 of 205 entries drawn, totals of all, show more, reset on a new order, as many seen at once as promised, and the slips' buttons in view");
 } finally {
   await browser.close();
 }

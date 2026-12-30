@@ -181,11 +181,24 @@ func TestWaitingReceipts(t *testing.T) {
 	f.refused(409, "Too many receipts are waiting.", a.addWaitingReceipt, list, keep(uuid(), "till.jpg", "one more"))
 	f.value("WITH gone AS (DELETE FROM waiting_receipts RETURNING 1) SELECT count(*)::text FROM gone")
 
+	signedIn := func(role string) string {
+		t.Helper()
+		name := "synthetic-" + role + "-" + uuid()[:8]
+		f.value("INSERT INTO users(name,password,role,display_name) VALUES($1,'unused',$2,'Synthetic '||$2) RETURNING name", name, role)
+		f.cookie = secret()
+		return f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(f.cookie), name)
+	}
+	// An account knows its own ones, however its name is shown.
+	first = uuid()
+	f.atomic(a.addWaitingReceipt, list, keep(first, "till.jpg", "the first account's"))
+	other := signedIn("Write")
+	f.atomic(a.addWaitingReceipt, list, keep(uuid(), "till.jpg", "the other account's"))
+	if got = waiting(); len(got) != 2 || got[0].Own || !got[1].Own || got[1].By != "Synthetic Write ("+other+")" {
+		t.Fatalf("whose the receipts are: %+v", got)
+	}
+
 	// Only accounts that keep the books see and change them.
-	reader := "synthetic-reader-" + uuid()[:8]
-	f.value("INSERT INTO users(name,password,role) VALUES($1,'unused','Read') RETURNING name", reader)
-	f.cookie = secret()
-	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(f.cookie), reader)
+	signedIn("Read")
 	f.refused(403, bookkeepOnly, a.waitingReceipts, list, nil)
 	f.refused(403, bookkeepOnly, a.addWaitingReceipt, list, keep(uuid(), "till.jpg", "a reader's"))
 	f.refused(403, bookkeepOnly, a.changeWaitingReceipt, change, map[string]any{"ID": first, "Remove": true})
