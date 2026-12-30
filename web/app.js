@@ -101,7 +101,7 @@ import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./re
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
-import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutQuestion, stuckText, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
+import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
   createVault,
@@ -619,6 +619,8 @@ entryDialog.addEventListener("input", (e) => {
   if (name === "Method") form.dataset.methodChosen = "true";
   if (name === "field_iban") form.dataset.ibanTyped = "true";
   if (name === "Date") form.dataset.dayTyped = "true";
+  // What the program fills in here says so in the same way.
+  if (name === "amount" && e.isTrusted) form.dataset.amountTyped = "true";
   if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
   const box = form.querySelector(".pay-code[hidden]");
   showTransfer(form);
@@ -3610,15 +3612,24 @@ async function takeSharedReceipt() {
   // Kept until this document is saved or discarded, so a reload brings it back.
   entryDialog.dataset.sharedReceipt = holding;
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
-  if (!newest.opened) void offerCuts(input, [file], (cut) => holdInstead(cache, holding, cut));
+  if (!newest.opened) void offerCuts(input, [file], (cut) => holdInstead(cache, holding, file, cut));
 }
-// A receipt cut out of the shared photo is held in its place, so a reload brings back that one.
-async function holdInstead(cache, key, cut) {
-  const held = await cache.match(key).catch(() => null), headers = new Headers(held?.headers);
-  headers.set("Content-Type", cut.type);
-  headers.set("X-File-Name", encodeURIComponent(cut.name));
-  if (held) await cache.put(key, new Response(cut, { headers })).catch(() => {});
-  sharedFile = fileMark(cut);
+// A receipt cut out of the shared photo is held in its place, so a reload brings
+// back that one. Where there is no room for it none is held: the whole photo
+// must not come back instead, and the entry then asks for its file.
+async function holdInstead(cache, key, photo, cut) {
+  try {
+    const held = await cache.match(key), headers = new Headers(held?.headers);
+    headers.set("Content-Type", cut.type);
+    headers.set("X-File-Name", encodeURIComponent(cut.name));
+    if (held) await cache.put(key, new Response(cut, { headers }));
+  } catch {
+    releaseTabReceipt(key);
+  }
+  // Nor does it stay for an entry saved or discarded meanwhile.
+  if (!tabReceipts().includes(key)) await cache.delete(key).catch(() => {});
+  // Another shared receipt may be open by now.
+  if (sharedFile === fileMark(photo)) sharedFile = fileMark(cut);
 }
 async function fileDigest(file) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), (x) => x.toString(16).padStart(2, "0")).join("");
@@ -5933,10 +5944,11 @@ function receiptsChanged({ waiting = s?.waitingReceipts, sent = 0 }) {
 }
 // What only this device has goes with a sign-out: it is sent first where that works, and otherwise asked about.
 async function receiptsLeave() {
-  const box = receiptBox(), n = await box.left(), { title, body, act } = signOutQuestion(n);
-  if (n && !(await confirmStep(title, body, act, null))) return false;
-  await box.forget();
-  return true;
+  const box = receiptBox(), n = await box.left(), asks = ({ title, body, act }) => confirmStep(title, body, act, null);
+  if (n && !(await asks(signOutQuestion(n)))) return false;
+  if ((await box.forget()) || (await asks(signOutLeaves()))) return true;
+  sendLeftReceipts();
+  return false;
 }
 // The receipts waiting now, from the one asked for, or none.
 async function waitingRun(id = "") {
@@ -6356,8 +6368,8 @@ async function resumeRecord(files = []) {
   if (filesGone || draft.attempt?.Trimmed) fileInput?.closest("details")?.setAttribute("open", "");
   bindLineEditor(form);
   showPicked(form);
-  // The method and the account are the ones the entry was left with.
-  form.dataset.methodChosen = form.dataset.ibanTyped = form.dataset.dayTyped = "true";
+  // The method, the account, the day and the amount are the ones the entry was left with.
+  form.dataset.methodChosen = form.dataset.ibanTyped = form.dataset.dayTyped = form.dataset.amountTyped = "true";
   showTransfer(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) showPieces(form);
@@ -13252,7 +13264,7 @@ document.addEventListener("change", (e) => {
         const field = current.elements.namedItem(name);
         return [name, value !== null && (!field || field.value === value) ? value : null];
       })));
-    for (const mark of ["methodChosen", "dayTyped"]) if (previous.dataset[mark]) current.dataset[mark] = "true";
+    for (const mark of ["methodChosen", "dayTyped", "amountTyped"]) if (previous.dataset[mark]) current.dataset[mark] = "true";
     bindLineEditor(current);
     showPicked(current);
     showTransfer(current);

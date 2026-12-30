@@ -30,6 +30,12 @@ export const signOutQuestion = (n) => ({
     : "<p>They could not be sent yet and are only on this " + device() + ". Signing out deletes them.</p>",
   act: "Sign out and delete",
 });
+// And where the device did not let go of all of them.
+export const signOutLeaves = () => ({
+  title: "Sign out and leave receipts here?",
+  body: "<p>Not every receipt could be deleted from this " + device() + ". BONFIRE shows them to no other account, but they stay here until the data of this website is cleared in the browser.</p>",
+  act: "Sign out anyway",
+});
 // When a receipt was taken, on the clock the pages use.
 function takenAt(moment) {
   const said = clockTime(moment), day = said.slice(0, 10);

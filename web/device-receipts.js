@@ -76,3 +76,20 @@ export const letReceiptGo = (id) =>
     receipts.delete(id);
     files.delete(id);
   });
+/**
+ * All of an account's at once. Where the device refuses one, every one of them stays.
+ * @param {string} user @returns {Promise<boolean>} false where the browser keeps nothing at all
+ */
+export async function letAllGo(user) {
+  if (!(await open().catch(() => null))) return false;
+  await within("readwrite", (receipts, files) => {
+    const all = receipts.index("User").getAllKeys(user);
+    all.onsuccess = () => {
+      for (const id of all.result) {
+        receipts.delete(id);
+        files.delete(id);
+      }
+    };
+  });
+  return true;
+}

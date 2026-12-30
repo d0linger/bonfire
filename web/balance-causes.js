@@ -34,7 +34,7 @@ export function causes(rows, booked, difference, day) {
   const swapped = flows.flatMap((row) => withDigitsSwapped(row.Data.Amount).filter((other) => (other - row.Data.Amount) * Math.sign(flowOf(row)) === difference).map((other) => ({ row, amount: row.Data.Amount, other })));
   const fits = (list) => list.map((row) => ({ row, amount: row.Data.Amount }));
   return [
-    [less ? "bill" : "claim", open.map((row) => ({ row, amount: size }))],
+    [less ? "bill" : "claim", newest(open).map((row) => ({ row, amount: size }))],
     ["twice", newest([...twice.keys()]).map((row) => ({ row, amount: size, other: twice.get(row) }))],
     [less ? "income" : "expense", fits(same.filter((r) => !counted.has(r)))],
     ["digits", swapped],

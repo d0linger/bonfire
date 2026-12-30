@@ -11,12 +11,13 @@ import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL, tag = randomUUID().slice(0, 8);
-// Word files carry the time they were made, which has to lie before 2100.
-const [E, L] = await unusedYears(call, 2050, 2095, 2);
+// Word files carry the time they were made, which has to lie before 2100. The first year has no sponsors at all.
+const [B, E, L] = await unusedYears(call, 2050, 2095, 3);
 const yearOf = async (y) => {
   const year = await call("years", { Name: "Asking " + y, Starts: y + "-01-01", Ends: y + "-12-31" });
   return { year, ledger: (await call("events?year=" + year.ID)).find((e) => e.General) };
 };
+await yearOf(B);
 const earlier = await yearOf(E), later = await yearOf(L), name = "Asking fete " + tag;
 const op = (Kind, Label, Data = {}, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data: { Date: E + "-03-01", Label, ...Data } });
 const save = (space, ...Ops) => call("online?event=" + space.ID, { Ops });
@@ -78,11 +79,9 @@ async function pagesOf(data) {
   await task.destroy();
   return pages;
 }
-// What a Word file says, a space between its paragraphs.
-const wordOf = (bytes) => {
-  const paragraphs = strFromU8(unzipSync(bytes)["word/document.xml"]).split("</w:p>");
-  return plain(paragraphs.map((part) => [...part.matchAll(/<w:t(?: [^>]*)?>([^<]*)</g)].map(([, text]) => text).join("")).join(" ").replaceAll("&amp;", "&"));
-};
+// What each letter of a Word file says, a space between its paragraphs. Each is a section of its own.
+const lettersOf = (bytes) => strFromU8(unzipSync(bytes)["word/document.xml"]).split("</w:sectPr>").slice(0, -1).map((letter) =>
+  plain(letter.split("</w:p>").map((part) => [...part.matchAll(/<w:t(?: [^>]*)?>([^<]*)</g)].map(([, text]) => text).join("")).join(" ")));
 
 try {
   // The event's sponsors of last year, and whom a letter cannot ask. Dogwood
@@ -114,9 +113,14 @@ try {
   assert.match(pages[0], /Mit freundlichen Grüßen Kommandant Kassier Antwort an Synthetic fire brigade, Practice lane 1, 1111 Practice town/);
   assert.ok(pages[1].includes("mit € 300,00 unterstützt (Poster)") && !pages[1].includes("Tyres"), pages[1]);
   assert.match(pages[2], new RegExp("Cedar Inn " + tag + " Practice town, "));
-  const word = await at.file("Download Word"), text = wordOf(word.bytes);
+  // The Word file holds the same three, each with its own slip.
+  const word = await at.file("Download Word"), letters = lettersOf(word.bytes), asked = [[alder, "Banner, Leaflet", "€ 300,00"], [birch, "Poster", "€ 300,00"], [cedar, "Tent", "€ 150,00"]];
   assert.match(word.name, /\.docx$/);
-  for (const who of [alder, birch, cedar]) assert.ok(text.includes(who.Data.Label), text.slice(0, 400));
+  assert.equal(letters.length, asked.length);
+  for (const [i, [who, gifts, sum]] of asked.entries()) {
+    for (const says of [who.Data.Label, "mit " + sum + " unterstützt (" + gifts + ").", "Antwort an Synthetic fire brigade", "Wie " + E + ": " + gifts + ", " + sum]) assert.ok(letters[i].includes(says), says + " / " + letters[i]);
+    for (const [other] of asked) assert.equal(letters[i].includes(other.Data.Label), other === who, letters[i]);
+  }
 
   // Unticked ones get none. The one ticked last is shown.
   await box(birch).uncheck();
@@ -214,10 +218,10 @@ try {
   assert.equal(await answer.inputValue(), L + "-06-10");
   await book.context.close();
 
-  // Who has no earlier year is told so, and who only reads is not asked.
+  // Who had no sponsors last year is told so, and who only reads is not asked.
   const first = await open(earlier.ledger, { year: earlier.year.ID });
   await first.tile.click();
-  await first.form.getByText(/No cashbook of an earlier year is kept here\.|No sponsors were recorded last year\./).waitFor();
+  await first.form.getByText("No sponsors were recorded last year.").waitFor();
   assert.equal(plain(await first.actions.innerText()), "");
   await first.page.locator("#proof-note").getByText("Nothing to preview yet.").waitFor();
   await first.context.close();

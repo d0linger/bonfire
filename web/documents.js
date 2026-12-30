@@ -1,7 +1,7 @@
 // What the Documents page offers: the documents a person can create, the
 // request each choice becomes, the issued originals and the state of a template.
 // Nothing here renders a document or touches the page.
-import { byName, laterDay, today } from "./domain.js";
+import { byName, contactToday, laterDay, today } from "./domain.js";
 import { profiles, profileID } from "./export-profiles.js";
 
 // The position of a template in the profile list.
@@ -113,27 +113,28 @@ export const severalInvoices = "several";
 // Last year's sponsors, a letter to each contact to ask for support again. One
 // taken over for this year has said yes already. The letter names what was paid
 // last year, and only a sponsor who paid something is asked "again". list: as
-// sponsor-renewals.js lists them.
+// sponsor-renewals.js lists them; a contact merged or archived since then
+// counts as it stands now.
 export function sponsorsToAsk(list, rows) {
   const contacts = new Map(rows.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data])), given = new Map();
   for (const item of list) {
     // An outgoing invoice was for goods or services, not for support.
     if (item.sponsor.ClaimType === "invoice") continue;
-    const id = item.sponsor.Contact || item.sponsor.ID;
+    const id = contactToday(contacts, item.sponsor.Contact) || item.sponsor.ID;
     given.set(id, [...(given.get(id) || []), item]);
   }
   return [...given]
     .filter(([, items]) => !items.some((item) => item.renewed))
     .map(([id, items]) => {
-      const { Archived, ContactLabel, Label } = items[0].sponsor, contact = contacts.get(id);
+      const { Archived, Contact, ContactLabel, Label } = items[0].sponsor, contact = contacts.get(id);
       const gifts = items
         .map((item) => item.sponsor)
         .filter((x) => x.Paid > 0)
         .map((x) => ({ Label: x.Label, Cents: x.Paid, Event: x.Event.trim(), Date: x.Date }))
         .sort((a, b) => b.Cents - a.Cents || byName(a.Label, b.Label));
       return {
-        id, name: ContactLabel || Label, gifts, addressed: !!contact?.Address?.trim(),
-        lacks: contact ? (gifts.length ? "" : "Nothing was paid") : Archived ? "Contact archived" : "No contact chosen",
+        id, name: contact?.Label || ContactLabel || Label, gifts, addressed: !!contact?.Address?.trim(),
+        lacks: contact ? (gifts.length ? "" : "Nothing was paid") : Archived || Contact ? "Contact archived" : "No contact chosen",
       };
     })
     .sort((a, b) => byName(a.name, b.name));

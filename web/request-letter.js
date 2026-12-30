@@ -51,15 +51,17 @@ const lines = (/** @type {string | undefined} */ text) => String(text || "").spl
  */
 export function requestTables(s, { organization, contact, gifts, until, occasion }) {
   const fields = organization?.Fields || {}, name = contact?.Label || "Empfänger offen";
-  const year = gifts.reduce((max, gift) => (gift.Date > max ? gift.Date : max), "").slice(0, 4);
+  // A fiscal year can lie in two calendar years, and what was paid in both was in neither alone.
+  const years = [...new Set(gifts.map((gift) => gift.Date.slice(0, 4)))].sort(), named = new Intl.ListFormat("de").format(years);
   // Written before the year is over, "last year" would be another one.
-  const last = Number(s.date.slice(0, 4)) === Number(year) + 1;
+  const last = years.length === 1 && Number(s.date.slice(0, 4)) === Number(years[0]) + 1;
   const what = [...new Set(gifts.map((gift) => gift.Label))].join(", "), events = new Set(gifts.map((gift) => gift.Event));
   const sum = eur(gifts.reduce((total, gift) => total + gift.Cents, 0));
   // A salutation of one's own may end with "!", after which a sentence starts.
   const own = String(contact?.Fields?.salutation || "").trim();
   const salutation = !own ? "Sehr geehrte Damen und Herren," : /[,!]$/.test(own) ? own : own + ",";
-  const when = last ? "im vergangenen Jahr" : "im Jahr " + year;
+  const when = last ? "im vergangenen Jahr" : (years.length > 1 ? "in den Jahren " : "im Jahr ") + named;
+  const signs = s.footer.split(",").map((role) => role.trim()).filter(Boolean).slice(0, 3);
   const event = events.size === 1 && [...events][0];
   const wording = [
     occasion && occasion.Ends >= s.date ? dayRange(occasion.Starts, occasion.Ends) + " feiern wir wieder." : "Auch diesmal bitten wir Sie um Ihre Unterstützung.",
@@ -80,11 +82,11 @@ export function requestTables(s, { organization, contact, gifts, until, occasion
       { text: " unterstützt (" + what + "). Dafür danken wir Ihnen herzlich." },
     ],
     wording: lines(wording),
-    signatures: (s.footer || "Kommandant, Kassier").split(",").map((role) => role.trim()).filter(Boolean).slice(0, 3),
+    signatures: signs.length ? signs : ["Kommandant", "Kassier"],
     slip: {
       to: [organization?.Label, ...lines(organization?.Address)].filter(Boolean).join(", "),
       from: name,
-      again: (last ? "Wie im Vorjahr: " : "Wie " + year + ": ") + what + ", " + sum,
+      again: (last ? "Wie im Vorjahr: " : "Wie " + named + ": ") + what + ", " + sum,
     },
   };
 }

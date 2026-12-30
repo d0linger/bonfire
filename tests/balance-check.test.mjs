@@ -115,6 +115,13 @@ test("more cash than booked: the same the other way round", () => {
   for (const more of [{ Retired: true }, { Date: "2043-06-16" }, { Fields: { pledge: "Zurückgezogen" } }]) assert.deepEqual(found([{ ...claim, Data: { ...claim.Data, ...more } }], 21500).claim, []);
 });
 
+test("of several that fit the newest come first", () => {
+  const dates = ["2043-02-01", "2043-05-01", "2043-03-01", "2043-04-01"], inOrder = [...dates].sort().reverse().map((date) => date + " 700");
+  assert.deepEqual(found(dates.map((date) => entry("bill", date, 700, date)), -700).bill, inOrder);
+  assert.deepEqual(found(dates.map((date) => entry("sponsorship", date, 700, date, { Fields: {} })), 700).claim, inOrder);
+  assert.deepEqual(found(dates.map((date) => entry("income", date, 700, date)), -700).income, inOrder);
+});
+
 test("a booking entered twice stands there once, not as two of that amount", () => {
   const first = entry("expense", "Oil  change", 6930, "2043-05-03"), second = entry("expense", "oil change", 6930, "2043-05-05"), other = entry("expense", "Tickets", 6930, "2043-05-04");
   assert.deepEqual(fitting([second, other, first], 6930), { twice: ["oil change 6930 Oil  change"], expense: ["Tickets 6930"] });

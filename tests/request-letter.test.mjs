@@ -52,6 +52,22 @@ test("what is not known or not so is not said", () => {
   assert.match(early.wording[0], /^Auch diesmal bitten wir/);
 });
 
+test("what was given in two calendar years of one fiscal year is not said to be of one", () => {
+  const given = [banner, { ...advert, Date: "2042-02-01" }];
+  for (const date of ["2042-09-01", "2043-02-10"]) {
+    const spec = requestTables({ ...letter, date }, { ...about, gifts: given });
+    assert.match(says(spec), /^in den Jahren 2041 und 2042 haben Sie unsere Veranstaltung „Sommerfest“ mit € 300,50 unterstützt/);
+    assert.equal(plain(spec.slip.again), "Wie 2041 und 2042: Banner, Inserat, € 300,50");
+  }
+  assert.match(says(requestTables(letter, { ...about, gifts: given, contact: { ...contact, Fields: { salutation: "Liebe Frau Muster!" } } })), /^In den Jahren 2041 und 2042 haben Sie/);
+  // Two gifts of the year before are last year's.
+  assert.match(says(requestTables(letter, { ...about, gifts: [banner, advert] })), /^im vergangenen Jahr/);
+});
+
+test("a template that names nobody leaves the usual two to sign", () => {
+  for (const footer of ["", " ", ",", " , , "]) assert.deepEqual(requestTables({ ...letter, footer }, about).signatures, ["Kommandant", "Kassier"], JSON.stringify(footer));
+});
+
 test("the template's wording stands between the thanks and the day to answer", () => {
   const spec = requestTables({ ...letter, note: " Heuer wird das Zelt größer.\n\nDas Programm liegt bei. ", footer: "Obfrau, Kassier, Schriftführer, Beirat" }, { ...about, contact: { ...contact, Fields: { salutation: "Liebe Frau Muster!" } } });
   assert.deepEqual(spec.wording, ["Am 21. und 22. Juni 2042 feiern wir wieder. Heuer wird das Zelt größer.", "Das Programm liegt bei. Bitte geben Sie uns bis 31. März 2042 Bescheid."]);

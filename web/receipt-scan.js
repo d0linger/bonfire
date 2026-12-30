@@ -108,7 +108,7 @@ function tintOf({ width, height, data }, light, columns) {
 export function evened(picture) {
   const { width, height, data } = picture, { light, columns, rows } = paperLight(picture);
   // From a quarter of the paper's light, which is black print, to just below all of it, which is blank.
-  const black = 0.24, range = 0.71, [red, green, blue] = tintOf(picture, light, columns).map((tint) => 255 / range / tint), below = (black / range) * 255;
+  const black = 0.24, range = 0.74, [red, green, blue] = tintOf(picture, light, columns).map((tint) => 255 / range / tint), below = (black / range) * 255;
   // How much each point is lifted lies between its neighbouring parts' measures.
   const lift = light.map((value) => 1 / value), along = new Float32Array(columns);
   for (let y = 0, i = 0; y < height; y++) {

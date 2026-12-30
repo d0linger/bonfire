@@ -75,12 +75,16 @@ test("each sponsor of last year gets one letter, about what was paid", () => {
     gave("7", "alder", "Tyres", 8000, { ClaimType: "invoice" }),
   ], rows);
   assert.deepEqual(asked.map(({ name, addressed, lacks, gifts }) => [name, addressed, lacks, gifts.map((gift) => [gift.Label, gift.Cents, gift.Event])]), [
-    ["alder", true, "", [["Banner", 5000, "Summer fête"], ["Advert", 2500, "Summer fête"], ["Leaflet", 2500, "Summer fête"]]],
-    ["birch", false, "", [["Poster", 9000, "Summer fête"]]],
+    ["Alder", true, "", [["Banner", 5000, "Summer fête"], ["Advert", 2500, "Summer fête"], ["Leaflet", 2500, "Summer fête"]]],
+    ["Birch", false, "", [["Poster", 9000, "Summer fête"]]],
   ]);
   // Whom no letter can be written to says why.
   const lacking = sponsorsToAsk([gave("1", "alder", "Pledged only", 0), gave("2", "", "Raffle", 4000, { ContactLabel: "" }), gave("3", "", "Bench", 4000, { ContactLabel: "Old name", Archived: true })], rows);
-  assert.deepEqual(lacking.map(({ id, name, lacks }) => [id, name, lacks]), [["alder", "alder", "Nothing was paid"], ["3", "Old name", "Contact archived"], ["2", "Raffle", "No contact chosen"]]);
+  assert.deepEqual(lacking.map(({ id, name, lacks }) => [id, name, lacks]), [["alder", "Alder", "Nothing was paid"], ["3", "Old name", "Contact archived"], ["2", "Raffle", "No contact chosen"]]);
+  // The list was asked for once: whoever was merged into another since then is that one, and an archived one gets no letter.
+  const since = rows.map((r) => ({ ...r, Data: { ...r.Data, ...(r.ID === "birch" && { Retired: true, Fields: { mergedInto: "alder" } }), ...(r.ID === "cedar" && { Retired: true }) } }));
+  const now = sponsorsToAsk([gave("1", "birch", "Poster", 9000), gave("2", "alder", "Leaflet", 2500), gave("5", "cedar", "Stage", 7000)], since);
+  assert.deepEqual(now.map(({ id, name, lacks, gifts }) => [id, name, lacks, gifts.map((gift) => gift.Label)]), [["alder", "Alder", "", ["Poster", "Leaflet"]], ["5", "cedar", "Contact archived", ["Stage"]]]);
 
   const occasion = { ID: "event", Name: "Summer fête", Starts: "2026-06-20", Ends: "2026-06-21", Closed: false };
   const request = documentRequest("asking", { unasked: ["birch"], shown: "birch", until: "2026-04-01" }, rows, { sponsors: [...asked, ...lacking], occasion });

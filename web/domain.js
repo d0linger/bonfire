@@ -439,6 +439,13 @@ export function mergedContact(contacts, id) {
   }
   return id;
 }
+// The contact an entry of another workspace means today: one merged into
+// another is that one, any other archived one is none.
+/** @param {Map<string, Record<string, any>>} contacts @param {string} id */
+export function contactToday(contacts, id) {
+  const kept = mergedContact(contacts, id);
+  return contacts.get(kept)?.Retired ? "" : kept || "";
+}
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
 // The email address an issued original may be sent to: the contact's, only

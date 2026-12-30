@@ -3822,5 +3822,9 @@
   "On the page Documents, tick whom to ask. Each gets a letter that says thank you for last year, with a slip to send back. Whoever agrees is then taken over for this year.": "Haken Sie auf der Seite Dokumente an, wen Sie anfragen. Jeder bekommt einen Brief mit Dank für das Vorjahr und einem Abschnitt zum Zurücksenden. Wer zusagt, wird danach für dieses Jahr übernommen.",
   "BONFIRE opens faster": "BONFIRE öffnet schneller",
   "Issued invoices are loaded only when you open one. Even many of them no longer slow down the start.": "Ausgestellte Rechnungen werden erst geladen, wenn Sie eine öffnen. Auch viele davon bremsen den Start nicht mehr.",
-  "The sign-in page says what to do. Even the only administrator gets in again, with one command on the server. For 14 days, all accounts are told that a password was reset there.": "Die Anmeldeseite sagt, was zu tun ist. Auch der einzige Administrator kommt wieder hinein, mit einem Befehl am Server. Alle Konten sehen 14 Tage lang, dass dort ein Passwort zurückgesetzt wurde."
+  "The sign-in page says what to do. Even the only administrator gets in again, with one command on the server. For 14 days, all accounts are told that a password was reset there.": "Die Anmeldeseite sagt, was zu tun ist. Auch der einzige Administrator kommt wieder hinein, mit einem Befehl am Server. Alle Konten sehen 14 Tage lang, dass dort ein Passwort zurückgesetzt wurde.",
+  "The receipt could not be cropped. Try again.": "Der Beleg konnte nicht zugeschnitten werden. Versuchen Sie es noch einmal.",
+  "Sign out and leave receipts here?": "Abmelden und Belege hier zurücklassen?",
+  "Not every receipt could be deleted from this {}. BONFIRE shows them to no other account, but they stay here until the data of this website is cleared in the browser.": "Nicht alle Belege ließen sich von diesem {} löschen. BONFIRE zeigt sie keinem anderen Konto, sie bleiben aber hier, bis die Daten dieser Website im Browser gelöscht werden.",
+  "Sign out anyway": "Trotzdem abmelden"
 }

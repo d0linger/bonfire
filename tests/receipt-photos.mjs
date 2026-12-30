@@ -219,10 +219,22 @@ async function direct() {
   await says("Day and amount from the code on the receipt");
   await choose([first, leaves], [twin, leaves]);
   await neither();
+  // Nor is it the only one beside a receipt whose code says neither a day nor an amount.
+  await choose([first, leaves], [await tillPhoto({ code: tillText({ at: "2001-01-01T00:00:00", sums: Array(5).fill("0,00") }), name: "unset.jpg" }), leaves]);
+  await neither();
   await choose([second, "Crop"]);
   await says("Day and amount from the code on the receipt");
   await dialog.getByRole("button", { name: "Remove the receipt", exact: true }).click();
   await until("both go with the photo", async () => (await value("amount")) === "" && (await value("Date")) === empty && !(await from.count()));
+  // An amount typed over it stays, also where it says the same in the end.
+  await choose([second, "Crop"]);
+  await says("Day and amount from the code on the receipt");
+  await form.locator("[name=amount]").fill("12");
+  await form.locator("[name=amount]").fill("19,90");
+  await says("Day and amount from the code on the receipt");
+  await dialog.getByRole("button", { name: "Remove the receipt", exact: true }).click();
+  await until("the day goes with the photo", async () => (await value("Date")) === empty && !(await from.count()));
+  assert.equal(await value("amount"), "19,90");
   // What was typed before stays.
   await form.locator("[name=amount]").fill("12");
   await form.locator("[name=Date]").fill(y + "-09-09");
@@ -409,11 +421,19 @@ async function unanswered() {
   await sheet();
   await dialog.locator('[data-collect="photo"]').setInputFiles(await till("four.jpg"));
   await crop.waitFor();
-  assert.equal((await waiting()).length, 6, "nothing is sent while it is asked");
+  // Another tab that opens meanwhile finds it on the device, and leaves it to this one until then.
+  const other = await context.newPage(), posts = [];
+  other.on("pageerror", (error) => at.errors.push(error.message));
+  context.on("request", (r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts") && posts.push(r.postDataJSON().ID));
+  await other.goto(page.url());
+  await other.locator("article h1").waitFor();
+  await until("the other tab waits for the answer", () => other.evaluate(async () => (await navigator.locks.query()).pending.some(({ name }) => name.startsWith("bonfire-receipt-"))));
+  assert.deepEqual([(await waiting()).length, posts], [6, []], "nothing is sent while it is asked");
   await page.reload();
   await page.locator("article h1").waitFor();
   await until("the seventh arrives as a photo", arrived(7, "photo"));
-  assert.deepEqual((await waiting()).at(-1).Amount, 6930);
+  assert.deepEqual([(await waiting()).at(-1).Amount, posts.length], [6930, 1]);
+  await other.close();
   // The question goes with the sheet it came from, as when the sign-in ends.
   await sheet();
   await dialog.locator('[data-collect="photo"]').setInputFiles(await till("five.jpg"));
@@ -443,12 +463,73 @@ async function unanswered() {
   await context.close();
 }
 
+// What was cut out goes, or nothing does: where the device or the browser fails on it, the whole photo does not take its place.
+async function refused() {
+  await clear();
+  const at = await open(true, "Übersicht"), { page, dialog, crop, rows, says } = at, posting = "**/api/waiting-receipts", last = rows.last();
+  const held = () => page.evaluate(() => new Promise((done) => {
+    const asked = indexedDB.open("bonfire-receipts");
+    asked.onsuccess = () => (asked.result.transaction("files").objectStore("files").count().onsuccess = (e) => (asked.result.close(), done(e.target.result)));
+  }));
+  const take = async (name) => {
+    await dialog.locator('[data-collect="photo"]').setInputFiles(await tillPhoto({ name }));
+    await crop.waitFor();
+    assert.equal(await held(), 1, "the photo is safe while it is asked");
+  };
+  const arrives = (n) => until("receipt " + n + " arrives cut out", async () => {
+    const list = await waiting();
+    return list.length === n && (await sharp(await (await at.context.request.get(base + "/api/waiting-receipts/file?id=" + list.at(-1).ID)).body()).metadata()).width < 1400;
+  });
+  await page.locator('#tabbar [data-act="quickRecord"]').click();
+  await page.getByRole("button", { name: "Photograph receipts" }).click();
+  await says.getByText("Loading…").waitFor({ state: "detached" });
+  // Without room for it on the device it is on this page only, and the sheet says so.
+  await page.route(posting, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
+  await take("full.jpg");
+  await page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype;
+    window.repair = () => (IDBObjectStore.prototype.put = put);
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException("Invented full storage", "QuotaExceededError");
+    };
+  });
+  await at.answer(crops);
+  await last.getByText("not saved yet").waitFor();
+  assert.equal(await held(), 0);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("heading", { name: "Leave without saving 1 receipt?" }).waitFor();
+  await page.locator(".confirm-step").getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate(() => window.repair());
+  await page.unroute(posting);
+  await last.getByRole("button", { name: "Try again" }).click();
+  await arrives(1);
+  // One the browser fails to make ready is asked about once more.
+  await take("again.jpg");
+  await page.evaluate(() => {
+    const { slice } = Blob.prototype;
+    Blob.prototype.slice = () => {
+      Blob.prototype.slice = slice;
+      throw new DOMException("Invented fault", "NotReadableError");
+    };
+  });
+  await at.answer(crops);
+  await last.getByText("The receipt could not be cropped. Try again.").waitFor();
+  assert.deepEqual([await held(), (await waiting()).length], [0, 1]);
+  await last.getByRole("button", { name: "Try again" }).click();
+  await at.answer(crops);
+  await arrives(2);
+  assert.equal(await held(), 0);
+  assert.deepEqual(at.errors, []);
+  await at.context.close();
+}
+
 try {
   await collect();
   await book();
   await direct();
   await adjust();
   await unanswered();
+  await refused();
 } finally {
   await clear();
   await browser.close();

@@ -4,7 +4,7 @@
 // BONFIRE, and goes out as soon as BONFIRE is open with one again. The sheet
 // that collects them (waiting-receipts.js) shows how each stands; without it
 // the sending goes on just the same.
-import { heldFile, heldReceipts, holdReceipt, isHeld, letReceiptGo } from "./device-receipts.js";
+import { heldFile, heldReceipts, holdReceipt, isHeld, letAllGo, letReceiptGo } from "./device-receipts.js";
 import { attachmentNameFits } from "./evidence.js";
 import { b64, from64 } from "./files.js";
 import { attachmentLimit, fitPhoto, isReceiptFile } from "./photo.js";
@@ -21,7 +21,7 @@ import { readCode } from "./receipt-photo.js";
  * gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more. removed: gone here, and the server is still to be told.
  * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
  *   Printed?: string, Amount?: number, looked?: boolean,
- *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, asking?: boolean, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
+ *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, asking?: boolean, typed?: boolean, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
  *   gone?: boolean, removing?: boolean, removed?: boolean, row?: HTMLElement }} Collected
  */
 
@@ -56,6 +56,8 @@ export const settled = (x) => x.kept && x.Note === x.noted && !x.removed;
 const pauses = [5000, 15000, 30000, 60000];
 // One tab at a time, where the browser can tell.
 const alone = (work) => (navigator.locks ? navigator.locks.request("bonfire-receipts", work) : work());
+// While one is still to be cut out of its photo in a tab, that tab holds this for it: the others leave it alone.
+const question = (id) => "bonfire-receipt-" + id;
 // A browser short of space keeps what is on it from being cleared, once asked.
 let safe = false;
 function keepSafe() {
@@ -117,6 +119,8 @@ class Outbox {
   async #hold(x) {
     const { ID, At, Note, noted, kept, Name, Preview, Printed, Amount, looked, removed } = x;
     const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview, Printed, Amount, looked }, x.File || undefined).then(() => true, () => false);
+    // What lies there then is the photo this one was cut out of, and must not go in its place.
+    if (!held && x.File) await this.#letGo(x);
     x.held ||= held;
     if (held) x.File = null;
     // Sent, or given up, while it was being written.
@@ -142,6 +146,7 @@ class Outbox {
   #make(x) {
     const { file } = x;
     x.asking = !!this.crop && file.type.startsWith("image/");
+    if (x.asking) void navigator.locks?.request(question(x.ID), () => x.making).catch(() => {});
     this.#making = this.#making.then(() => this.#prepare(x, file));
     x.making = this.#making.then(async () => {
       if (x.Preview && this.list.includes(x)) await this.#refine(x, file);
@@ -164,6 +169,11 @@ class Outbox {
   // The receipt cut out of its photo, where the person wants that, and what its code says: the photo as it was taken has every detail of it.
   async #refine(x, photo) {
     const cut = await this.crop?.(photo, () => this.list.includes(x) && !x.removing), made = cut && (await prepared(cut).catch(() => null));
+    if (cut && !made) {
+      // The whole photo must not go in its place: "Try again" asks once more.
+      Object.assign(x, { why: "The receipt could not be cropped. Try again.", file: photo, File: null });
+      return void (await this.#letGo(x));
+    }
     if (made && this.list.includes(x)) await this.#hold(Object.assign(x, made));
     x.asking = false;
     this.#goOn();
@@ -176,10 +186,17 @@ class Outbox {
     if (code) Object.assign(x, { Printed: code.Printed, Amount: code.Amount });
     return !!code;
   }
-  // What an earlier visit has left on the device joins what this page has, and is sent.
+  // What an earlier visit has left on the device joins what this page has, and is sent. One another tab is still asking about
+  // is that tab's: what it leaves behind is looked for once it is done with it.
   async start() {
-    const left = await heldReceipts(this.user).catch(() => []), known = new Set(this.list.map((x) => x.ID));
-    for (const { User, ...one } of left) if (!known.has(one.ID)) this.list.push({ ...one, By: User, Own: true, held: true, late: true });
+    // Asked in this order: a receipt lies there only once its tab holds the lock.
+    const left = await heldReceipts(this.user).catch(() => []), { held = [] } = (await navigator.locks?.query().catch(() => null)) || {};
+    const known = new Set(this.list.map((x) => x.ID)), asked = new Set(held.map(({ name }) => name));
+    for (const { User, ...one } of left) {
+      if (known.has(one.ID)) continue;
+      if (asked.has(question(one.ID))) void navigator.locks.request(question(one.ID), () => {}).then(() => this.start());
+      else this.list.push({ ...one, By: User, Own: true, held: true, late: true });
+    }
     this.paint();
     await this.work();
   }
@@ -351,11 +368,13 @@ class Outbox {
     for (const { ID, removed } of await heldReceipts(this.user).catch(() => [])) if (!removed) known.add(ID);
     return known.size;
   }
-  // Signed out: nothing of the account stays on the device.
+  // Signed out: nothing of the account stays on the device. False where it does not let go of them: then they are all here still, for who stays.
   async forget() {
-    const making = this.list.splice(0).map((x) => x.making);
-    await Promise.all([this.#making, ...making]);
-    for (const { ID } of await heldReceipts(this.user).catch(() => [])) await letReceiptGo(ID).catch(() => {});
-    this.told = "";
+    const all = this.list.splice(0);
+    await Promise.all([this.#making, ...all.map((x) => x.making)]);
+    const gone = await letAllGo(this.user).then((kept) => kept || !all.some((x) => x.held), () => false);
+    if (gone) this.told = "";
+    else this.list.push(...all);
+    return gone;
   }
 }

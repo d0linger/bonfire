@@ -621,13 +621,39 @@ async function offline() {
   await take("#aaaaaa");
   await why(5).getByText("Too many receipts are waiting. Book or remove some of them first.").waitFor();
   assert.equal(await at.rows.nth(4).getByRole("button", { name: "Try again" }).count(), 1);
+  await take("#bbbbbb");
+  await why(6).getByText("Too many receipts are waiting. Book or remove some of them first.").waitFor();
   await at.press("Done");
-  await unsent().getByText("1 is still on this phone").waitFor();
+  await unsent().getByText("2 are still on this phone").waitFor();
   await at.page.getByRole("button", { name: "More", exact: true }).click();
   await leaves.click();
-  await at.ask.getByRole("heading", { name: "Sign out and delete 1 receipt?" }).waitFor();
+  await at.ask.getByRole("heading", { name: "Sign out and delete 2 receipts?" }).waitFor();
   await at.ask.getByRole("button", { name: "Cancel" }).click();
-  assert.equal((await at.onDevice()).length, 1);
+  assert.equal((await at.onDevice()).length, 2);
+  // Where the device does not let go of the last one, that is said before the sign-out, and who stays has both of them still, as they were.
+  const tried = posts.length;
+  await at.page.evaluate(() => {
+    const { delete: given } = IDBObjectStore.prototype, gone = new Set();
+    window.repair = () => (IDBObjectStore.prototype.delete = given);
+    IDBObjectStore.prototype.delete = function (id) {
+      if (gone.add(id).size < 2) return given.call(this, id);
+      // A request that comes back with an error, as a failing disk gives it: there is one of that name already.
+      return this.keyPath ? this.add({ ID: id }) : this.add("", id);
+    };
+  });
+  await leaves.click();
+  await at.ask.getByRole("button", { name: "Sign out and delete" }).click();
+  await at.ask.getByRole("heading", { name: "Sign out and leave receipts here?" }).waitFor();
+  await at.ask.getByText("Not every receipt could be deleted from this phone.").waitFor();
+  await at.ask.getByRole("button", { name: "Cancel" }).click();
+  await at.page.evaluate(() => window.repair());
+  assert.equal((await at.onDevice()).length, 2);
+  await at.page.keyboard.press("Escape");
+  await collecting();
+  for (const n of [4, 5]) await why(n).getByText("Too many receipts are waiting. Book or remove some of them first.").waitFor();
+  assert.equal(posts.length, tried);
+  await at.press("Done");
+  await at.page.getByRole("button", { name: "More", exact: true }).click();
   await leaves.click();
   await at.ask.getByRole("button", { name: "Sign out and delete" }).click();
   await at.page.locator("#login [name=user]").waitFor();
@@ -675,6 +701,10 @@ async function withoutStorage() {
   await dialog.waitFor({ state: "hidden" });
   await page.unroute(sending);
   assert.equal((await waiting()).length, 5);
+  // Nothing was ever kept here, so a sign-out has nothing to say about it.
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.locator("#login [name=user]").waitFor();
   assert.deepEqual(at.errors, []);
   await context.close();
 }

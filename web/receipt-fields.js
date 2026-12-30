@@ -44,7 +44,7 @@ export function knowCode(form, code) {
 }
 
 /**
- * Fills in what a code says, and takes back what an earlier one had said. A day entered by hand is marked at the form.
+ * Fills in what a code says, and takes back what an earlier one had said. A day or an amount entered by hand is marked at the form.
  * @param {HTMLFormElement} form of a booking @param {TillCode | null} code
  * @returns {boolean} whether a field has changed
  */
@@ -52,8 +52,9 @@ export function fillFromCode(form, code) {
   const { Date: date, amount } = form.elements, { cents, start = date.value } = form.fromCode || {}, before = date.value + "/" + amount.value;
   const next = (form.fromCode = said(code, start));
   if (!form.dataset.dayTyped) date.value = next.day && takesDay(date, next.day) ? next.day : start;
-  // One worked out from other fields, such as counted denominations, stays.
-  if (!amount.readOnly && !amount.disabled && (!amount.value.trim() || (cents && amount.value === amountInput(cents)))) {
+  // One worked out from other fields, such as counted denominations, stays, and so does one typed by hand, whatever it says.
+  if (!amount.readOnly && !amount.disabled && (!amount.value.trim() || (!form.dataset.amountTyped && cents && amount.value === amountInput(cents)))) {
+    delete form.dataset.amountTyped;
     fillAmount(amount, next.cents || null);
     // Whoever is about to type it writes over it.
     if (document.activeElement === amount) amount.select();

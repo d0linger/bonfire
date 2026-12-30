@@ -1,17 +1,10 @@
 // Last year's sponsors, offered where this year's receivables are entered: in
 // the general cashbook those of last year's cashbook, under an event's
 // payments and costs those of last year's event and the cashbook's for it.
-import { amountInput, eur, mergedContact, renewedSponsors, sameWords, typedCents } from "./domain.js";
+import { amountInput, contactToday, eur, renewedSponsors, sameWords, typedCents } from "./domain.js";
 import { amountBox } from "./amount-field.js";
 import { esc, named, own, route } from "./workplace.js";
 import { verbatim } from "./i18n.js";
-
-// A contact as the server gives those of other workspaces: one merged into
-// another is that one, any other archived one is none.
-function contactOf(contacts, id) {
-  const kept = mergedContact(contacts, id);
-  return contacts.get(kept)?.Retired ? "" : kept || "";
-}
 
 // The sponsors listed here, each with the receivable of this year that renewed
 // it. That is judged over both whole years, as a sponsor of the cashbook may
@@ -29,7 +22,7 @@ export function renewalList(out, entries, scope, assignments = {}) {
     if (event && !(paidFor.get(Data.Reference)?.Event < event.Event)) paidFor.set(Data.Reference, event);
   }
   const here = entries.filter((r) => r.Kind === "sponsorship" && !r.Data.Retired).map(({ ID, Data }) =>
-    ({ ID, Data: { ...Data, Renews: Data.Fields?.renews, Contact: contactOf(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID)?.Name : scope.Name } }));
+    ({ ID, Data: { ...Data, Renews: Data.Fields?.renews, Contact: contactToday(contacts, Data.Contact), Event: scope.General ? Data.Fields?.event?.trim() || paidFor.get(ID)?.Name : scope.Name } }));
   const renewed = renewedSponsors(out.sponsors, [...here, ...out.others.map((r) => ({ ID: r.ID, Data: r, Space: r }))]);
   return out.sponsors.filter((x) => x.Here).map((sponsor) => ({ sponsor, renewed: renewed.get(sponsor) }));
 }

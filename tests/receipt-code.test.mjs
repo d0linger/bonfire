@@ -25,7 +25,9 @@ test("what the code cannot say for sure is left out", () => {
   // A till whose clock is ahead, far behind or not set, or shows a day or a time there is none of.
   for (const at of ["2026-12-31T08:00:00", "2001-01-01T00:00:00", "2026-02-30T10:00:00", "2026-12-29T25:10:00", "2026-00-10T10:00:00"])
     assert.deepEqual(tillCode(code({ at }), now), { Printed: "", Amount: 6930, Text: code({ at }) }, at);
-  assert.equal(tillCode(code({ at: "2001-01-01T00:00:00", sums: Array(5).fill("0,00") }), now), null);
+  // With neither it is a receipt all the same, and beside another one of the two.
+  const nothing = code({ at: "2001-01-01T00:00:00", sums: Array(5).fill("0,00") });
+  assert.deepEqual(tillCode(nothing, now), { Printed: "", Amount: 0, Text: nothing });
   assert.deepEqual(tillCode(code({ at: "2026-12-30T23:59:59" }), now).Printed, "2026-12-30T23:59");
 });
 
@@ -59,7 +61,10 @@ test("the till's code is found on a photo, turned and beside a code of the shop"
   for (const codes of [["https://example.org/survey?receipt=48213", code()], [code(), "https://example.org/survey?receipt=48213"]])
     assert.equal((await tillCodeIn(picture(codes, { turn: -0.3 }), now))?.Amount, 6930);
   assert.equal(await tillCodeIn(picture(["https://example.org/survey?receipt=48213"]), now), null);
-  // Two receipts on one photo: neither.
-  assert.equal(await tillCodeIn(picture([code(), code({ number: "48214", sums: ["9,00", "0,00", "0,00", "0,00", "0,00"] })]), now), null);
+  // Two receipts on one photo: neither says anything, also where one of them could not anyway.
+  for (const other of [code({ number: "48214", sums: ["9,00", "0,00", "0,00", "0,00", "0,00"] }), code({ at: "2001-01-01T00:00:00", sums: Array(5).fill("0,00") })]) {
+    const { Text, ...rest } = await tillCodeIn(picture([code(), other]), now);
+    assert.deepEqual([rest, Text.split("\n").sort()], [{ Printed: "", Amount: 0 }, [code(), other].sort()]);
+  }
   assert.equal(await tillCodeIn(picture([]), now), null);
 });

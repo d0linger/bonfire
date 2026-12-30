@@ -130,6 +130,16 @@ test("the paper becomes white all over, and pale print stays as readable as it w
   }
 });
 
+test("print that has almost faded is still there", () => {
+  for (const [share, least] of [[0.05, 7], [0.08, 16]]) {
+    const picture = sheet((x, y) => (y % 40 > 30 && x > 40 && x < 280 ? share : 0), (x, y) => 215 - y / 5 - x / 8);
+    evened(picture);
+    // Over the length of a line, as an eye sees it.
+    const along = (y) => Array.from({ length: 200 }, (_, x) => at(picture, 60 + x, y)[0]).reduce((sum, value) => sum + value) / 200;
+    for (const y of [35, 235, 435]) assert.ok(along(y - 15) - along(y) > least, share + " at " + y + ": " + (along(y - 15) - along(y)));
+  }
+});
+
 test("the edge of a shadow goes, and so does the colour of the light", () => {
   const picture = sheet((x, y) => (y % 40 > 30 && x > 40 && x < 280 ? 0.75 : 0), (x, y) => (y > 200 ? 110 : 220), [1, 0.94, 0.82]);
   evened(picture);

@@ -12,13 +12,13 @@ const layout = /^_R\d+-[A-Z]{2}\d*_.+_(\d{4}-\d\d-\d\d)T(\d\d:\d\d):\d\d((?:_-?\
 /**
  * What the code of a receipt says. Printed: the moment on the till's clock, as "2026-12-29T17:42"; empty where that clock
  * cannot be right. Amount: in cents; 0 for a refund and for a receipt without a sum. Text: the whole code, which is another
- * one on every receipt.
+ * one on every receipt; it tells two receipts apart also where nothing else can be taken from one of them.
  * @typedef {{ Printed: string, Amount: number, Text?: string }} TillCode
  */
 
 /**
  * @param {string} text @param {string} [now] today
- * @returns {TillCode | null} null for any other code, and for one that says nothing to go by
+ * @returns {TillCode | null} null for any other code
  */
 export function tillCode(text, now = today()) {
   const [, day, time, sums] = layout.exec(text) || [];
@@ -27,12 +27,12 @@ export function tillCode(text, now = today()) {
   const right = !isNaN(known.getTime()) && known.toISOString().startsWith(moment) && day >= "2016-01-01" && day <= now;
   // Whole cents all along: "17,90" is 1790.
   const Amount = Math.max(0, sums.slice(1).split("_").reduce((sum, part) => sum + Number(part.replace(",", "")), 0));
-  return right || Amount ? { Printed: right ? moment : "", Amount, Text: text } : null;
+  return { Printed: right ? moment : "", Amount, Text: text };
 }
 
 /**
  * The code of a receipt among all square codes in a picture; a shop often prints one of its own beside it. With the
- * codes of two receipts nobody can say whose booking this is: then there is none.
+ * codes of two receipts nobody can say whose booking this is: then neither day nor amount is known.
  * @param {{ width: number, height: number, data: Uint8ClampedArray }} image @param {string} [now]
  * @returns {Promise<TillCode | null>}
  */
@@ -42,7 +42,7 @@ export async function tillCodeIn(image, now) {
     const code = typeof text === "string" && tillCode(text, now);
     if (code) found.set(text, code);
   }
-  return found.size === 1 ? [...found.values()][0] : null;
+  return found.size > 1 ? { Printed: "", Amount: 0, Text: [...found.keys()].join("\n") } : [...found.values()][0] || null;
 }
 
 // A photo is looked through small first, which is quick and enough for most; a code far away needs the larger ones.
