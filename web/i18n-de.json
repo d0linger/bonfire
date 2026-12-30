@@ -3809,5 +3809,18 @@
   "Entered as an expense. Was it income?": "Als Ausgabe erfasst. War es eine Einnahme?",
   "Open entry": "Öffnen",
   "No entry explains just this amount; several things at once may. Checked:": "Kein Eintrag allein erklärt genau diesen Betrag, mehreres zusammen vielleicht schon. Geprüft:",
-  "Also checked, without a hit:": "Auch geprüft, ohne Treffer:"
+  "Also checked, without a hit:": "Auch geprüft, ohne Treffer:",
+  "No receipt is lost without a network": "Ohne Netz geht kein Beleg verloren",
+  "A receipt photographed without a network stays on the phone, even after you close BONFIRE. It is sent by itself when you next open BONFIRE with a network. The overview says how many are still waiting for that.": "Ein ohne Netz fotografierter Beleg bleibt auf dem Handy, auch wenn Sie BONFIRE schließen. Er wird von selbst gesendet, wenn Sie BONFIRE das nächste Mal mit Netz öffnen. Die Übersicht sagt, wie viele noch darauf warten.",
+  "Day and amount from the till receipt": "Tag und Betrag vom Kassenbon",
+  "With the square code of a till receipt in the photo, BONFIRE fills in day and amount by itself. Compare them with the receipt before you save.": "Ist der quadratische Code eines Kassenbons mit auf dem Foto, trägt BONFIRE Tag und Betrag von selbst ein. Vergleichen Sie sie vor dem Speichern mit dem Beleg.",
+  "Receipt photos like scans": "Belegfotos wie gescannt",
+  "Where the edge of the receipt is clear in the photo, BONFIRE offers to crop it: straight, evenly lit and easy to read. Or you leave the photo as it is.": "Ist der Rand des Belegs auf dem Foto klar zu sehen, bietet BONFIRE an, ihn zuzuschneiden: gerade, gleichmäßig hell und gut lesbar. Oder Sie lassen das Foto, wie es ist.",
+  "Where to look when the cash does not add up": "Wo nachsehen, wenn die Kassa nicht stimmt",
+  "Below a difference, the overview names the entries that explain exactly this amount, such as an invoice you have paid already, a booking entered twice or two digits swapped.": "Unter einer Differenz nennt die Übersicht die Einträge, die genau diesen Betrag erklären, etwa eine schon bezahlte Rechnung, eine doppelt erfasste Buchung oder zwei vertauschte Ziffern.",
+  "Ask last year's sponsors again": "Die Sponsoren des Vorjahres wieder anfragen",
+  "On the page Documents, tick whom to ask. Each gets a letter that says thank you for last year, with a slip to send back. Whoever agrees is then taken over for this year.": "Haken Sie auf der Seite Dokumente an, wen Sie anfragen. Jeder bekommt einen Brief mit Dank für das Vorjahr und einem Abschnitt zum Zurücksenden. Wer zusagt, wird danach für dieses Jahr übernommen.",
+  "BONFIRE opens faster": "BONFIRE öffnet schneller",
+  "Issued invoices are loaded only when you open one. Even many of them no longer slow down the start.": "Ausgestellte Rechnungen werden erst geladen, wenn Sie eine öffnen. Auch viele davon bremsen den Start nicht mehr.",
+  "The sign-in page says what to do. Even the only administrator gets in again, with one command on the server. For 14 days, all accounts are told that a password was reset there.": "Die Anmeldeseite sagt, was zu tun ist. Auch der einzige Administrator kommt wieder hinein, mit einem Befehl am Server. Alle Konten sehen 14 Tage lang, dass dort ein Passwort zurückgesetzt wurde."
 }

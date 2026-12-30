@@ -7,6 +7,42 @@ import { esc, foldable, icon } from "./workplace.js";
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 6,
+    title: "No receipt is lost without a network",
+    text: "A receipt photographed without a network stays on the phone, even after you close BONFIRE. It is sent by itself when you next open BONFIRE with a network. The overview says how many are still waiting for that.",
+  },
+  {
+    edition: 6,
+    title: "Day and amount from the till receipt",
+    text: "With the square code of a till receipt in the photo, BONFIRE fills in day and amount by itself. Compare them with the receipt before you save.",
+  },
+  {
+    edition: 6,
+    title: "Receipt photos like scans",
+    text: "Where the edge of the receipt is clear in the photo, BONFIRE offers to crop it: straight, evenly lit and easy to read. Or you leave the photo as it is.",
+    place: { act: "collectReceipts", label: "Add receipts" },
+  },
+  {
+    edition: 6,
+    title: "Where to look when the cash does not add up",
+    text: "Below a difference, the overview names the entries that explain exactly this amount, such as an invoice you have paid already, a booking entered twice or two digits swapped.",
+  },
+  {
+    edition: 6,
+    title: "Ask last year's sponsors again",
+    text: "On the page Documents, tick whom to ask. Each gets a letter that says thank you for last year, with a slip to send back. Whoever agrees is then taken over for this year.",
+  },
+  {
+    edition: 6,
+    title: "BONFIRE opens faster",
+    text: "Issued invoices are loaded only when you open one. Even many of them no longer slow down the start.",
+  },
+  {
+    edition: 6,
+    title: "Forgotten your password?",
+    text: "The sign-in page says what to do. Even the only administrator gets in again, with one command on the server. For 14 days, all accounts are told that a password was reset there.",
+  },
+  {
     edition: 5,
     title: "Photograph receipts now, book them later",
     text: "On the phone, take one photo after the other: each is saved at once. “Book receipts” shows them later beside the form of their booking, on the computer too. The overview says how many are waiting.",
