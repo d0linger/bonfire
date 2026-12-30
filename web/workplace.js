@@ -916,13 +916,15 @@ export function walletTable(rows, actions = "", countable = false) {
 // An event without one starts at zero: its change money is counted in the
 // wallets and is never revenue.
 export function openingState(e, rows, whole = true) {
-  const opening = standingBalances(rows, e.Accounts).filter((r) => r.Kind === "opening");
-  const duplicate =
-    new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
-      .size < opening.length || differingBalances(rows, e.Accounts).some((r) => r.Kind === "opening");
+  const openings = (list) => list.filter((r) => r.Kind === "opening"), account = (r) => (e.Accounts ? r.Data.Account || "" : "total");
+  const opening = openings(standingBalances(rows, e.Accounts)), opened = opening.map(account);
+  // The accounts with two that contradict each other.
+  const contradicting = new Set([...opened.filter((id, i) => opened.indexOf(id) < i), ...openings(differingBalances(rows, e.Accounts)).map(account)]);
+  const duplicate = contradicting.size > 0;
   const zero = whole && !e.General && !opening.length;
   return {
     opening,
+    contradicting,
     duplicate,
     zero,
     start: zero

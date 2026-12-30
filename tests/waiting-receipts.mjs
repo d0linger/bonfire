@@ -164,6 +164,45 @@ async function collect() {
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   await page.unroute(changing);
   assert.deepEqual([await rows.count(), (await waiting()).map((r) => r.Note)], [3, ["Fuel for the pump", "Rope", "Nails"]]);
+  // From the yes on a photo is not sent any more, even with its turn coming up meanwhile.
+  // A removal that failed is asked for once more, not turned into a saving.
+  const sent = [], noting = (r) => void (r.method() === "POST" && r.url().endsWith("/waiting-receipts") && sent.push(r.postDataJSON().ID));
+  page.on("request", noting);
+  const away = async (n) => {
+    await menu(n).click();
+    await rows.nth(n - 1).getByRole("button", { name: "Remove" }).click();
+    await ask.getByRole("button", { name: "Remove receipt" }).click();
+  };
+  await page.route(sending, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
+  await take("#fedcba");
+  const retry = rows.nth(3).getByRole("button", { name: "Try again" });
+  await retry.waitFor();
+  await page.unroute(sending);
+  const arrives = await slow(sending);
+  await take("#fedcbb");
+  await rows.nth(4).getByText("is being saved…").waitFor();
+  await retry.click();
+  await until("it waits for its turn", async () => (await retry.count()) === 0);
+  let fail = null;
+  const failing = new Promise((done) => (fail = done));
+  await page.route(changing, async (r) => {
+    await failing;
+    await r.abort();
+  });
+  await away(4);
+  arrives();
+  await says.getByText("4 receipts are waiting for their booking").waitFor();
+  fail();
+  await rows.nth(3).locator(".collected-why").getByText("The server cannot be reached", { exact: false }).waitFor();
+  assert.equal(await retry.count(), 0);
+  await page.unroute(changing);
+  await page.unroute(sending);
+  await away(4);
+  await until("it is gone from the list", async () => (await rows.count()) === 4);
+  page.off("request", noting);
+  assert.deepEqual([sent.length, new Set(sent).size, (await waiting()).at(-1).ID], [2, 2, sent[1]]);
+  await away(4);
+  await says.getByText("3 receipts are waiting for their booking").waitFor();
 
   // What is no receipt is refused with the reason, and no further try is offered.
   const whole = await photo("#cccccc", "broken.jpg");

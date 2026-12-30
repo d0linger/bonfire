@@ -12,7 +12,7 @@ import { sheetOf } from "./sheet.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL;
 const op = (Kind, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data });
-const years = await unusedYears(call, 2171, 2224, 2);
+const years = await unusedYears(call, 2171, 2224, 3);
 const plain = (text) => text.replace(/\s+/g, " ").trim();
 const serial = (day) => (Date.parse(day) - Date.UTC(1899, 11, 30)) / 86400000;
 
@@ -120,6 +120,24 @@ try {
       const open = await saved(() => dialog.getByRole("button", { name: "Save Excel file" }).click());
       const stated = (what) => (open.find(what) ? open.right(what)?.v ?? "" : "not in the report");
       assert.deepEqual(["Cash balance on " + day("01-01"), "Profit", "Book balance"].map(stated), ["", 426.5, ""]);
+    } else {
+      // With account assignment it is the account whose own contradict each other, and the total with it.
+      const on = (monthDay) => years[2] + "-" + monthDay, split = await call("years", { Name: "Report accounts " + years[2], Starts: on("01-01"), Ends: on("12-31") });
+      const book = (await call("events?year=" + split.ID)).find((e) => e.General);
+      await call("manage", { Action: "accounts", Accounts: true }, 200, { "X-Bonfire-Event": book.ID });
+      const [till, vault] = ["Till " + tag, "Vault " + tag].map((Label) => op("account", { Date: on("01-01"), Label }));
+      const opening = (account, monthDay, Amount) => op("opening", { Date: on(monthDay), Label: "Opening balance", Amount, Account: account.Target });
+      await call("online?event=" + book.ID, { Ops: [till, vault, opening(till, "01-01", 10000), opening(vault, "01-01", 70000), opening(till, "03-01", 9000)] });
+      // The page knows the years there were when it was loaded.
+      await page.goto("about:blank");
+      await page.goto(base + "/#Perioden/" + split.ID + "/" + book.ID);
+      await page.getByRole("button", { name: "Yearly report as an Excel file" }).click();
+      await dialog.getByLabel("Bookings up to").fill(on("12-31"));
+      const open = await saved(() => dialog.getByRole("button", { name: "Save Excel file" }).click());
+      const opened = [...open.cells].filter(([, c]) => [till, vault].some((x) => x.Data.Label === c.v)).slice(0, 2).map(([place, c]) => [c.v, open.cells.get("F" + place.slice(1))?.v]);
+      assert.deepEqual(new Map(opened), new Map([["Vault " + tag, 700], ["Till " + tag, undefined]]));
+      assert.ok(open.find("Cash balance on " + on("01-01")));
+      assert.equal(open.right("Cash balance on " + on("01-01"))?.v ?? "", "");
     }
 
     // Who may only read takes the listed bookings along too, and no report.

@@ -14,8 +14,8 @@ import { esc, icon, own } from "./workplace.js";
  * A receipt in the sheet. What the server keeps of it has kept set; until then
  * its file is here only. Note: as typed, noted: as the server has it.
  * @typedef {{ ID: string, Note: string, noted: string, kept: boolean, By?: string, Own?: boolean, At: string, Preview?: string,
- *   file?: File | null, body?: { Name: string, File: string, Preview: string } | null, busy?: boolean, why?: string, final?: boolean, gone?: boolean, row?: HTMLElement }} Collected
- *   why: what kept it from being saved. final: no further try changes that. gone: booked or removed elsewhere meanwhile
+ *   file?: File | null, body?: { Name: string, File: string, Preview: string } | null, busy?: boolean, why?: string, final?: boolean, gone?: boolean, removing?: boolean, row?: HTMLElement }} Collected
+ *   why: what kept it from being saved. final: no further try changes that. gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more
  */
 
 const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
@@ -82,7 +82,7 @@ const reason = (e) => (noAnswer(e) ? unreachable : e.message);
 // list: those of the sheet. paint: shows how each stands. over: ends it.
 function outbox(list, { api, paint, over }) {
   let working = false, after = null;
-  const open = () => unsettled(list);
+  const open = () => unsettled(list).filter((x) => !x.removing);
   // As far as either is still to go. A photo sent again after a lost answer is
   // the same receipt, and a note typed over one on its way follows it.
   const bring = async (x) => {
@@ -251,24 +251,31 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
     one: (x) => go(() => book(x.ID)),
     again(x) {
       x.why = "";
+      // Its turn may come only after the ones before it.
+      paint();
       void box.work();
     },
     async remove(x) {
       if (!(await ask("Remove this receipt?", "<p>The photo or file is deleted and cannot be brought back.</p>", "Remove receipt"))) return;
       // One under way is removed once it has arrived, and one that may have arrived is removed there too.
+      x.removing = true;
       while (x.busy) await new Promise((done) => setTimeout(done, 100));
       try {
         if (x.kept || x.body) await api("waiting-receipts/change", { ID: x.ID, Remove: true });
         // A list asked for before may still name it.
         removed.add(x.ID);
       } catch (e) {
-        if (e.status !== 401) Object.assign(x, { why: reason(e), final: x.kept });
+        x.removing = false;
+        // Its menu removes it again; "Try again" would save it.
+        if (e.status !== 401) Object.assign(x, { why: reason(e), final: true });
         return paint();
       }
       const at = list.indexOf(x);
       // Asked for twice while the server was slow, it is gone by now.
       if (at < 0) return;
       list.splice(at, 1);
+      // Left meanwhile, the dialog may show something else.
+      if (over.signal.aborted) return;
       paint();
       (list[Math.min(at, list.length - 1)]?.row.querySelector("summary") || part('[data-act="cancel"]')).focus();
     },

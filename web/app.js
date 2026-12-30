@@ -2839,23 +2839,21 @@ async function documentedAccounts() {
 async function reportBalances(all, asOf, money, entered = new Map()) {
   // What the report's day knows: an opening balance of a later period is not yet.
   const until = all.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= asOf));
-  const { start, duplicate } = openingState(s.event, until);
+  const { start, duplicate, opening, contradicting } = openingState(s.event, until);
   if (s.event.Accounts) {
     // With account assignment the cashbook holds each account's balance.
     const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
     const label = (id) => all.find((r) => r.ID === id)?.Data.Label || unassigned;
     const lines = closure(until, true, false, all, asOf)["report.closing"].account_lines || [];
-    const opened = standingBalances(until, true).filter((r) => r.Kind === "opening");
-    const openingOf = (id) => {
-      const own = opened.filter((r) => (r.Data.Account || "") === (id || ""));
-      return own.length ? own.reduce((n, r) => n + r.Data.Amount, 0) : null;
-    };
+    // Where two contradict each other, the account's own balances are as open as the total.
+    const known = (l, amount) => (contradicting.has(l.account_id || "") ? null : amount ?? null);
+    const opened = (l) => opening.find((r) => (r.Data.Account || "") === (l.account_id || ""))?.Data.Amount;
     return {
       start,
-      openings: opened.map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
-      closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(l.theoretical_cents) })),
+      openings: opening.map((r) => ({ label: label(r.Data.Account), amount: money(r.Data.Amount) })),
+      closings: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, amount: money(known(l, l.theoretical_cents)) })),
       // What each account held on the day, as observed; the book balance stands above.
-      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: openingOf(l.account_id), current: l.actual_cents ?? null })),
+      accounts: lines.map((l) => ({ label: l.account_id ? l.label : unassigned, opening: known(l, opened(l)), current: l.actual_cents ?? null })),
       note: "",
     };
   }
