@@ -24,7 +24,8 @@ type waitingReceipt struct {
 	ID, Name, Note, By string
 	// Whether the account that asks took it.
 	Own bool
-	At  time.Time
+	// When it was taken.
+	At time.Time
 	// A small picture of a photo; none for a PDF.
 	Preview []byte
 }
@@ -43,9 +44,9 @@ func (a *app) waitingReceipts(ctx context.Context, _ http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.taken_by=$1,w.created_at,f.preview
+	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.taken_by=$1,coalesce(w.taken_at,w.created_at) AS taken,f.preview
 		FROM waiting_receipts w JOIN waiting_receipt_files f ON f.receipt=w.id JOIN users u ON u.name=w.taken_by
-		ORDER BY w.created_at,w.id`, name)
+		ORDER BY taken,w.id`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +110,16 @@ func (a *app) writesReceipts(ctx context.Context, tx pgx.Tx, r *http.Request) (s
 // of the receipt.
 const waitingReceiptsLock = "waiting-receipts"
 
+// takenAt is when a device says it took a receipt: one sent once the network is
+// back keeps its day. A clock that is ahead or far behind says nothing.
+func takenAt(said *time.Time) *time.Time {
+	now := time.Now()
+	if said == nil || said.After(now) || said.Before(now.AddDate(-1, 0, 0)) {
+		return nil
+	}
+	return said
+}
+
 // addWaitingReceipt keeps a receipt, once however often it is sent: the page
 // names it by an ID of its own, which its supporting document keeps. One booked
 // or removed before it is sent again after a lost answer does not come back: the
@@ -118,6 +129,7 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 	var in struct {
 		ID, Name      string
 		File, Preview []byte
+		At            *time.Time
 	}
 	if err := read(r, &in); err != nil {
 		return nil, err
@@ -150,17 +162,18 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 		(SELECT count(*) FROM waiting_receipts)`, in.ID).Scan(&waits, &came, &waiting); err != nil {
 		return nil, err
 	}
-	saved := map[string]bool{"saved": true}
 	switch {
 	case waits:
-		return saved, nil
+		return keptReceipt{true, waiting}, nil
 	case came:
 		return nil, problem{410, receiptGone}
 	case waiting >= mostWaitingReceipts:
 		return nil, problem{409, "Too many receipts are waiting. Book or remove some of them first."}
 	}
 	digest := sha256.Sum256(in.File)
-	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipts(id,name,size,digest,taken_by) VALUES($1,$2,$3,$4,$5)", in.ID, in.Name, len(in.File), digest[:], user); err != nil {
+	// The clocks of the server and the database may differ by a moment.
+	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipts(id,name,size,digest,taken_by,taken_at) VALUES($1,$2,$3,$4,$5,least($6::timestamptz,now()))",
+		in.ID, in.Name, len(in.File), digest[:], user, takenAt(in.At)); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipt_files(receipt,file,preview) VALUES($1,$2,$3)", in.ID, in.File, in.Preview); err != nil {
@@ -169,7 +182,13 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Beleg zum Verbuchen abgelegt',$2)", user, in.ID); err != nil {
 		return nil, err
 	}
-	return saved, tx.Commit(ctx)
+	return keptReceipt{true, waiting + 1}, tx.Commit(ctx)
+}
+
+// keptReceipt answers for a receipt that is kept, with the number of those that wait now.
+type keptReceipt struct {
+	Saved   bool `json:"saved"`
+	Waiting int  `json:"waiting"`
 }
 
 // changeWaitingReceipt gives a waiting receipt another note, or removes it.

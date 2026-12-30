@@ -137,5 +137,6 @@
   "Iban",
   "Street",
   "Town",
-  "Zip"
+  "Zip",
+  "Smartphone"
 ]

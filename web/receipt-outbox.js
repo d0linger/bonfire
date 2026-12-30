@@ -1,0 +1,321 @@
+// Brings receipts to the server, one after the other, so a phone neither draws
+// nor sends several at a time. Each lies on the device first and leaves it once
+// the server has it: one photographed without a network outlasts closing
+// BONFIRE, and goes out as soon as BONFIRE is open with one again. The sheet
+// that collects them (waiting-receipts.js) shows how each stands; without it
+// the sending goes on just the same.
+import { heldFile, heldReceipts, holdReceipt, isHeld, letReceiptGo } from "./device-receipts.js";
+import { attachmentNameFits } from "./evidence.js";
+import { b64 } from "./files.js";
+import { attachmentLimit, fitPhoto, isReceiptFile } from "./photo.js";
+import { noAnswer, unreachable } from "./reach.js";
+
+/**
+ * A receipt in the sheet, or on its way to the server.
+ * Note: as typed, noted: as the server has it, notedAt: since when it is known there. kept: the server has the receipt.
+ * file: as chosen, until it is prepared. File: prepared, in base64, until the device or the server has it. held: it is on the device.
+ * tried: a try got no answer. late: it could not be sent at first. why: what refused it. final: no further try changes that.
+ * gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more. removed: gone here, and the server is still to be told.
+ * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
+ *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
+ *   gone?: boolean, removing?: boolean, removed?: boolean, row?: HTMLElement }} Collected
+ */
+
+// A small picture of a photo for the lists: its upper part, where a long till
+// receipt names the shop. None for what the browser cannot draw.
+async function smallPicture(file) {
+  const bitmap = file.type.startsWith("image/") && (await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null));
+  if (!bitmap) return "";
+  const canvas = Object.assign(document.createElement("canvas"), { width: 96, height: 128 }), pen = canvas.getContext("2d");
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, 96, 128);
+  const scale = Math.max(96 / bitmap.width, 128 / bitmap.height);
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(bitmap, (96 - bitmap.width * scale) / 2, 0, bitmap.width * scale, bitmap.height * scale);
+  bitmap.close();
+  const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.7));
+  return blob ? b64(blob) : "";
+}
+// What no further try changes: the file itself is not one to keep.
+const refusal = (text) => Object.assign(Error(text), { final: true });
+async function prepared(file) {
+  const { file: fitted, change } = await fitPhoto(file);
+  if (change === "unreadable") throw refusal("This photo cannot be read. Take it again or choose another file.");
+  if (!fitted.size || fitted.size > attachmentLimit) throw refusal("Maximum file size is 4 MiB.");
+  if (!(await isReceiptFile(fitted))) throw refusal("Attach a PDF, JPEG or PNG file of up to 4 MiB.");
+  if (!attachmentNameFits(fitted.name)) throw refusal("The file name is too long (255 characters at most).");
+  return { Name: fitted.name, File: await b64(fitted), Preview: await smallPicture(fitted) };
+}
+
+export const settled = (x) => x.kept && x.Note === x.noted && !x.removed;
+// How long until the next try when nobody answered.
+const pauses = [5000, 15000, 30000, 60000];
+// One tab at a time, where the browser can tell.
+const alone = (work) => (navigator.locks ? navigator.locks.request("bonfire-receipts", work) : work());
+// A browser short of space keeps what is on it from being cleared, once asked.
+let safe = false;
+function keepSafe() {
+  if (!safe) navigator.storage?.persist?.().catch(() => {});
+  safe = true;
+}
+
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const failed = (x) => x.why || x.tried;
+
+// Each account that signs in on this page has one of its own.
+const boxes = new Map();
+/**
+ * @param {string} user
+ * @param {{ api: (path: string, body?: object) => Promise<any>, account: () => string | undefined, changed: (news: { waiting?: number, sent?: number }) => void }} page
+ *   account: whom this page is signed in as now. changed: is told how many wait at the server, how many that lay here were sent, or only that what is still here has changed
+ * @returns {Outbox}
+ */
+export function receiptOutbox(user, page) {
+  if (!boxes.has(user)) boxes.set(user, new Outbox(user, page));
+  return boxes.get(user);
+}
+
+class Outbox {
+  /** @type {Collected[]} */
+  list = [];
+  // The IDs of those sent only after a while: the sheet says so.
+  sentLate = new Set();
+  // The sheet draws them while it is open.
+  shown = false;
+  paint() {}
+  // What the page behind says of those only this device has.
+  told = "";
+  // Who waits for what is under way, and whether for all of it.
+  #after = null;
+  #making = Promise.resolve();
+  #working = false;
+  #tries = 0;
+  #timer;
+
+  constructor(user, { api, account, changed }) {
+    Object.assign(this, { user, api });
+    this.mine = () => account() === user;
+    this.tell = (news) => this.mine() && changed(news);
+    const wake = () => document.hidden || void this.work();
+    window.addEventListener("online", wake);
+    document.addEventListener("visibilitychange", wake);
+  }
+  #open = () => this.list.filter((x) => !settled(x) && !x.removing);
+  #drop = (x) => this.list.includes(x) && this.list.splice(this.list.indexOf(x), 1);
+  // Without the sheet only what is still to go is kept in mind.
+  #tidy = () => this.list.splice(0, this.list.length, ...this.#open());
+
+  // On the device, and off it again. Where it keeps nothing, a receipt stays on this page only.
+  async #hold(x) {
+    const { ID, At, Note, noted, kept, Name, Preview, removed } = x;
+    const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview }, x.File || undefined).then(() => true, () => false);
+    x.held ||= held;
+    if (held) x.File = null;
+    // Sent, or given up, while it was being written.
+    if (settled(x) || !this.list.includes(x)) await this.#letGo(x);
+  }
+  async #letGo(x) {
+    if (x.held) await letReceiptGo(x.ID).catch(() => {});
+    x.held = false;
+  }
+
+  /** @param {Iterable<File>} files */
+  add(files) {
+    // Several at once keep their order, as the lists go by the time.
+    let at = Date.now();
+    for (const file of files) {
+      const x = { ID: crypto.randomUUID(), Note: "", noted: "", kept: false, By: this.user, Own: true, At: new Date(at++).toISOString(), file };
+      this.list.push(x);
+      this.#make(x);
+    }
+    this.paint();
+  }
+  #make(x) {
+    x.making = this.#making = this.#making.then(async () => {
+      if (x.removing) return;
+      try {
+        Object.assign(x, await prepared(x.file), { file: null });
+        if (this.list.includes(x)) await this.#hold(x);
+      } catch (e) {
+        Object.assign(x, { why: e.message, final: !!e.final });
+        if (x.final) x.file = null;
+      }
+      this.#goOn();
+      void this.work();
+    });
+  }
+  // What an earlier visit has left on the device joins what this page has, and is sent.
+  async start() {
+    const left = await heldReceipts(this.user).catch(() => []), known = new Set(this.list.map((x) => x.ID));
+    for (const { User, ...one } of left) if (!known.has(one.ID)) this.list.push({ ...one, By: User, Own: true, held: true, late: true });
+    this.paint();
+    await this.work();
+  }
+
+  // As far as anything is still to go. A photo sent again after a lost answer is the same receipt, and a note typed over
+  // one on its way follows it.
+  async #bring(x) {
+    const { ID, Name, Preview, At, Note } = x;
+    if (x.removed) {
+      await this.api("waiting-receipts/change", { ID, Remove: true });
+      await this.#letGo(x);
+      this.#drop(x);
+    } else if (x.kept) {
+      await this.api("waiting-receipts/change", { ID, Note });
+      Object.assign(x, { noted: Note, notedAt: performance.now() });
+    } else {
+      const File = x.File || (await heldFile(ID));
+      // Read from the device meanwhile: another account may be here by now.
+      if (!this.mine()) return;
+      const { waiting } = await this.api("waiting-receipts", { ID, Name, File, Preview, At });
+      Object.assign(x, { kept: true, File: null });
+      // The sheet counts its own.
+      if (!this.shown) this.tell({ waiting });
+    }
+  }
+  // Another tab of this account has brought it or removed it: the server knows what became of it.
+  async #elsewhere(x) {
+    if (x.removed) return void this.#drop(x);
+    const all = await this.api("waiting-receipts"), there = all.find((r) => r.ID === x.ID);
+    if (!this.shown) this.tell({ waiting: all.length });
+    if (!there) throw Object.assign(Error("This receipt is no longer waiting: someone booked or removed it."), { status: 410 });
+    Object.assign(x, { Note: there.Note, noted: there.Note, At: there.At, kept: true, held: false });
+  }
+  // Says whether nobody answered: then the others need no try either.
+  async #settle(x) {
+    if (!this.mine() || x.removing) return false;
+    x.busy = true;
+    this.paint();
+    try {
+      if (x.held && !(await isHeld(x.ID).catch(() => true))) await this.#elsewhere(x);
+      while (this.list.includes(x) && !settled(x) && !x.removing && this.mine()) await this.#bring(x);
+      if (settled(x)) {
+        x.tried = false;
+        await this.#letGo(x);
+      }
+    } catch (e) {
+      if (e.status === 401) throw e;
+      // Gone, it needs no note either: one sent again after a lost answer may be booked by now.
+      if (e.status === 410) {
+        await this.#letGo(x);
+        Object.assign(x, { kept: true, Note: x.noted, gone: true, final: true, why: e.message, File: null });
+      } else if (e.status >= 400 && e.status < 500 && e.status !== 429) Object.assign(x, { why: e.message, final: e.status === 422 });
+      else return true;
+    } finally {
+      x.busy = false;
+      this.#goOn();
+    }
+    return false;
+  }
+  async work() {
+    clearTimeout(this.#timer);
+    if (this.#working || !this.mine()) return;
+    this.#working = true;
+    let silent = false, sent = 0;
+    try {
+      for (let x; !silent && this.mine() && (x = this.#open().find((one) => !one.why && (one.kept || one.removed || one.held || one.File))); ) {
+        const { kept, late } = x;
+        silent = await alone(() => this.#settle(x));
+        if (kept || !x.kept || !late || x.gone) continue;
+        sent++;
+        this.sentLate.add(x.ID);
+      }
+    } catch {
+      // The sign-in has ended: what is unsent waits for the next one.
+    }
+    this.#working = false;
+    if (silent) this.#later();
+    else this.#tries = 0;
+    this.#goOn();
+    if (!this.shown) this.#tidy();
+    this.tell({ sent: this.shown ? 0 : sent });
+  }
+  #later() {
+    for (const x of this.#open()) if (!x.why && !x.file) Object.assign(x, { tried: true, late: true });
+    if (this.#open().some((x) => x.held)) keepSafe();
+    this.#timer = setTimeout(() => document.hidden || void this.work(), pauses[Math.min(this.#tries++, pauses.length - 1)]);
+  }
+
+  // What leaving the sheet would lose, being on this page alone, and with all what is still on its way.
+  awaited(all = false) {
+    return this.#open().filter((x) => !x.removed && (!x.held || (all && !failed(x))));
+  }
+  waits = () => !!this.#after;
+  // Has next follow once nothing of it is left. False with something that failed, or for who does not wait.
+  wait(next, all) {
+    const waits = !this.#after && !this.awaited(all).some(failed);
+    this.#after = waits ? { next, all } : null;
+    this.paint();
+    if (waits) void this.work();
+    return waits;
+  }
+  #goOn() {
+    const { next, all } = this.#after || {}, rest = next ? this.awaited(all) : [];
+    if (next && (!rest.length || rest.some(failed))) this.#after = null;
+    this.paint();
+    if (next && !rest.length) next();
+  }
+  giveUp() {
+    this.awaited().forEach(this.#drop);
+  }
+  // The sheet has closed.
+  close() {
+    this.#after = null;
+    this.tell({});
+    Object.assign(this, { shown: false, paint() {} });
+    this.#tidy();
+  }
+
+  // A note typed by hand is on the device as well until the server has it.
+  async note(x, text) {
+    Object.assign(x, { Note: text, why: x.kept ? "" : x.why });
+    if (!settled(x) && !x.file) await this.#hold(x);
+    this.paint();
+    void this.work();
+  }
+  again(x) {
+    x.why = "";
+    // Its turn may come only after the ones before it.
+    this.paint();
+    if (x.file) this.#make(x);
+    else void this.work();
+  }
+  // One under way is removed once it has arrived, and one that may have arrived is removed there too, later if nobody answers now.
+  async remove(x) {
+    x.removing = true;
+    await x.making;
+    while (x.busy) await pause(100);
+    try {
+      if (x.kept || x.held || x.File) await this.api("waiting-receipts/change", { ID: x.ID, Remove: true });
+    } catch (e) {
+      x.removing = false;
+      if (e.status >= 400 && e.status < 500) throw e;
+      // What the server has for sure is still there for everybody.
+      if (x.kept) throw noAnswer(e) ? Error(unreachable) : e;
+      Object.assign(x, { removed: true, File: null });
+      await this.#hold(x);
+      return void this.work();
+    }
+    await this.#letGo(x);
+    this.#drop(x);
+  }
+
+  unsent = () => this.#open().some((x) => !x.removed);
+  // Those a try has not brought to the server.
+  stuck = () => this.#open().filter((x) => !x.removed && !x.kept && failed(x)).length;
+  // Before a sign-out: how many are only here, after one more try that takes a moment at most.
+  async left() {
+    void this.work();
+    for (let i = 0; this.#working && i < 40; i++) await pause(100);
+    const known = new Set(this.#open().filter((x) => !x.removed).map((x) => x.ID));
+    for (const { ID, removed } of await heldReceipts(this.user).catch(() => [])) if (!removed) known.add(ID);
+    return known.size;
+  }
+  // Signed out: nothing of the account stays on the device.
+  async forget() {
+    this.list.length = 0;
+    await this.#making;
+    for (const { ID } of await heldReceipts(this.user).catch(() => [])) await letReceiptGo(ID).catch(() => {});
+    this.told = "";
+  }
+}

@@ -100,7 +100,8 @@ import { contactBook, contactBookings, contactHead, contactLines, contactsFound 
 import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
-import { collectFrame, collectReceipts, dropUnsentReceipts, receiptsUnsent, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
+import { receiptOutbox } from "./receipt-outbox.js";
+import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutQuestion, stuckText, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
   createVault,
@@ -184,10 +185,11 @@ function confirmDone(text) {
 // What the page confirms once it is drawn anew.
 let confirmNext = "";
 // A step that cannot be undone asks once more, in a small dialog above the
-// editor it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
-function confirmStep(title, body, act) {
+// editor it came from, or above the page (from: null). Cancel takes the focus,
+// so Enter or Escape alone removes nothing.
+function confirmStep(title, body, act, from = entryDialog) {
   // An editor closed meanwhile, as when the session ended during a request, asks nothing.
-  if (!entryDialog.open) return Promise.resolve(false);
+  if (from && !from.open) return Promise.resolve(false);
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
     d.className = "entry-modal confirm-step";
@@ -201,11 +203,11 @@ function confirmStep(title, body, act) {
     });
     // It goes with the dialog it came from, as when the session ends, and then removes nothing.
     const withdraw = () => d.open && d.close("no");
-    entryDialog.addEventListener("close", withdraw, { once: true });
+    from?.addEventListener("close", withdraw, { once: true });
     d.addEventListener("close", () => {
-      entryDialog.removeEventListener("close", withdraw);
+      from?.removeEventListener("close", withdraw);
       d.remove();
-      resolve(d.returnValue === "yes" && entryDialog.open);
+      resolve(d.returnValue === "yes" && (!from || from.open));
     }, { once: true });
     document.body.append(d);
     d.showModal();
@@ -1060,7 +1062,6 @@ async function endSession(keepEntry = false) {
     dropDraft();
     duplicateConfirmed = "";
     dropSharedReceipt();
-    dropUnsentReceipts();
   }
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
@@ -3476,8 +3477,8 @@ function offerSharedReceipt() {
 }
 // What the start was opened with: a shared receipt first, then a shortcut.
 async function takeArrival() {
-  // Photos a sign-in that ended has left unsent go first.
-  if (logged && s && !entryDialog.open && receiptsUnsent(onlineUser?.user)) return openCollecting(null);
+  // The sheet of receipts a sign-in that ended has closed goes first.
+  if (logged && s && !entryDialog.open && onlineUser && sheetToReopen(receiptBox())) return openCollecting(null);
   await takeSharedReceipt();
   if (!offlineEnabled && logged && s) takeShortcut();
 }
@@ -5879,15 +5880,35 @@ const collectTitle = () => (holdsCamera() ? "Photograph receipts" : "Add receipt
 function openCollecting(trigger) {
   openEditor(trigger, collectTitle(), collectFrame);
   collectReceipts(entryDialog, {
-    user: onlineUser.user, api, ask: confirmStep, leave: dismissEditor,
-    counted(n) {
-      if (!s || s.waitingReceipts === n) return;
-      s.waitingReceipts = n;
-      if (onOverview() || isBookingList()) show();
-    },
+    box: receiptBox(), api, signedIn: () => logged, ask: confirmStep, leave: dismissEditor,
     book: (id) => action(() => bookReceipts(null, id), true),
   });
   if (trigger && holdsCamera() && navigator.userActivation?.isActive) entryDialog.querySelector('[data-collect="photo"]').click();
+}
+// What brings this account's receipts to the server, with the sheet or without.
+const receiptBox = () => receiptOutbox(onlineUser.user, { api, account: () => (logged ? onlineUser?.user : ""), changed: receiptsChanged });
+// Those left on this device go out as soon as the page stands there.
+function sendLeftReceipts() {
+  if (!offlineEnabled && logged && onlineUser && keepsBooks(onlineUser.role)) void receiptBox().start();
+}
+// What the overview says of those only this device has.
+function unsentReceipts() {
+  const n = !offlineEnabled && onlineUser ? receiptBox().stuck() : 0;
+  return n ? stuckText(n) : "";
+}
+function receiptsChanged({ waiting = s?.waitingReceipts, sent = 0 }) {
+  if (!s || !onlineUser) return;
+  const box = receiptBox(), unsent = unsentReceipts(), same = waiting === s.waitingReceipts && unsent === box.told;
+  [s.waitingReceipts, box.told] = [waiting, unsent];
+  if (!same && (box.shown || !entryDialog.open) && (onOverview() || isBookingList())) showBehind();
+  if (sent && !entryDialog.open && !notice.textContent) confirmDone(sentText(sent));
+}
+// What only this device has goes with a sign-out: it is sent first where that works, and otherwise asked about.
+async function receiptsLeave() {
+  const box = receiptBox(), n = await box.left(), { title, body, act } = signOutQuestion(n);
+  if (n && !(await confirmStep(title, body, act, null))) return false;
+  await box.forget();
+  return true;
 }
 // The receipts waiting now, from the one asked for, or none.
 async function waitingRun(id = "") {
@@ -6227,6 +6248,7 @@ async function finishRecordSignIn() {
   page = destination;
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
   offerSharedReceipt();
+  sendLeftReceipts();
 }
 // Offers an entry left open by an ended session or a reload of this tab.
 function offerResume(text) {
@@ -10048,6 +10070,7 @@ async function resumeSession() {
       stop.signal.throwIfAborted();
       offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
       offerSharedReceipt();
+      sendLeftReceipts();
     }
     startWaiting = false;
   } catch (error) {
@@ -10861,6 +10884,16 @@ async function fillPreviousEvent() {
     if (asked === previousAsked) previousStatement = null;
   }
 }
+// Draws the page anew for something that happened behind it. Not under the hands of someone at a field or in a menu: the
+// next page has it anyway. The focus and what the page says stay.
+function showBehind() {
+  const at = document.activeElement, inside = article.contains(at) && at !== article, name = (node) => JSON.stringify(node.dataset);
+  if (busy || (inside && at.matches("input, select, textarea")) || article.querySelector("details.menu[open]")) return;
+  const said = [notice.innerHTML, confirmation.textContent];
+  show();
+  [notice.innerHTML, confirmation.textContent] = said;
+  if (inside) ([...article.querySelectorAll(at.tagName)].find((node) => name(node) === name(at)) || article).focus({ preventScroll: true });
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
@@ -11075,6 +11108,7 @@ function show() {
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
             receipts: s.waitingReceipts,
+            unsent: unsentReceipts(),
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
@@ -14068,6 +14102,7 @@ document.addEventListener("click", (e) => {
         // session: until the server confirms, the page stays empty and tries
         // again only when asked to.
         if (logged) {
+          if (!offlineEnabled && !(await receiptsLeave())) return;
           document.body.replaceChildren();
           closePDFs();
           const kept = keepSignOut();

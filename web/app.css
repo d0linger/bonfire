@@ -3780,7 +3780,19 @@ dialog.entry-modal.receipt-check[open] {
 }
 .collected-why:not(:empty) {
   margin-top: 4px;
+  color: var(--muted);
+}
+.collected-why[data-kind="refused"] {
   color: var(--red);
+}
+.collected-why[data-kind="sent"] {
+  color: var(--ok);
+}
+.collected-text :is(small, .collected-why) svg {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.35em;
+  vertical-align: -0.2em;
 }
 .row-menu > summary {
   width: var(--control);

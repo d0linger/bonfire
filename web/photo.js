@@ -17,6 +17,15 @@ const starts = (bytes, mark) => mark.every((n, i) => bytes[i] === n);
 /** @param {Uint8Array} bytes @param {number} from @param {number} to */
 const ascii = (bytes, from, to) => String.fromCharCode(...bytes.subarray(from, to));
 
+/**
+ * Whether a file is what the server takes as a receipt: a PDF, a JPEG or a PNG.
+ * @param {Blob} file
+ */
+export async function isReceiptFile(file) {
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  return [pdf, jpeg, png].some((mark) => starts(head, mark));
+}
+
 // How far a phone's sensor stands from upright, as its Exif data say it: a
 // number from 1 to 8 in their first directory.
 /** @param {Uint8Array} exif the data alone, without marker and name */

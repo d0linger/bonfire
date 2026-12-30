@@ -1,0 +1,76 @@
+// @ts-check
+// Receipts this device holds until the server has confirmed them: BONFIRE can
+// be closed meanwhile. Each lies under the account that took it, and only that
+// account finds it again. A browser that keeps nothing refuses, and the page
+// then says that a receipt is on this page only.
+
+/**
+ * What is kept of one beside its file. noted: the note as the server has it.
+ * kept: the server has the receipt already, and only its note is still to go.
+ * removed: nothing is left of it here but its name, for the server may have it.
+ * @typedef {{ ID: string, User: string, At: string, Note?: string, noted?: string, kept?: boolean, Name?: string, Preview?: string, removed?: boolean }} DeviceReceipt
+ */
+
+/** @type {Promise<IDBDatabase> | undefined} */
+let connection;
+function open() {
+  const opening = (connection ??= new Promise((done, failed) => {
+    const asked = indexedDB.open("bonfire-receipts", 1);
+    asked.onupgradeneeded = () => {
+      asked.result.createObjectStore("receipts", { keyPath: "ID" }).createIndex("User", "User");
+      // Read one by one: many photos at once are too much for a phone's memory.
+      asked.result.createObjectStore("files");
+    };
+    asked.onsuccess = () => {
+      // Another tab may bring a later version of this.
+      asked.result.onversionchange = () => asked.result.close();
+      done(asked.result);
+    };
+    asked.onerror = () => failed(asked.error);
+  }));
+  opening.catch(() => (connection = undefined));
+  return opening;
+}
+/**
+ * One transaction over both, done once it is written.
+ * @template T
+ * @param {IDBTransactionMode} mode @param {(receipts: IDBObjectStore, files: IDBObjectStore) => IDBRequest<T> | void} work
+ * @returns {Promise<T | undefined>}
+ */
+async function within(mode, work, again = true) {
+  try {
+    const db = await open();
+    return await new Promise((done, failed) => {
+      // On the disk when it is done, not only on its way there.
+      const all = db.transaction(["receipts", "files"], mode, { durability: "strict" }), asked = work(all.objectStore("receipts"), all.objectStore("files"));
+      all.oncomplete = () => done(asked?.result);
+      all.onabort = all.onerror = () => failed(all.error);
+    });
+  } catch (error) {
+    // A phone closes the connection of a page that was long in the background.
+    connection = undefined;
+    if (!again) throw error;
+    return within(mode, work, false);
+  }
+}
+
+/** @param {DeviceReceipt} receipt @param {string} [file] in base64; left out, the one kept stays */
+export const holdReceipt = (receipt, file) =>
+  within("readwrite", (receipts, files) => {
+    receipts.put(receipt);
+    if (file) files.put(file, receipt.ID);
+    if (receipt.removed) files.delete(receipt.ID);
+  });
+/** @param {string} user @returns {Promise<DeviceReceipt[]>} in the order they were taken */
+export const heldReceipts = async (user) =>
+  ((await within("readonly", (receipts) => receipts.index("User").getAll(user))) || []).sort((a, b) => a.At.localeCompare(b.At));
+/** @param {string} id */
+export const isHeld = async (id) => !!(await within("readonly", (receipts) => receipts.count(id)));
+/** @param {string} id @returns {Promise<string | undefined>} */
+export const heldFile = (id) => within("readonly", (_, files) => files.get(id));
+/** @param {string} id */
+export const letReceiptGo = (id) =>
+  within("readwrite", (receipts, files) => {
+    receipts.delete(id);
+    files.delete(id);
+  });

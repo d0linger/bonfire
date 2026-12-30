@@ -1,7 +1,8 @@
 // Receipts photographed now and booked later. A phone sends each photo at once,
-// with a note where one helps; what does not arrive says why and is tried
-// again. Whoever keeps the books then enters them one after the other, each
-// beside its booking's form, as a new booking or for one entered before.
+// with a note where one helps; without a network it keeps them, also while
+// BONFIRE is closed, and sends them once it is open with one. Whoever keeps the
+// books then enters them one after the other, each beside its booking's form,
+// as a new booking or for one entered before.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
@@ -37,8 +38,9 @@ await createUser(admin, { Name: writer, Password: password, Role: "Write", Event
 await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: ledger.ID });
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
-async function open(phone, account, where = "Journal") {
-  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 860 }, isMobile: phone, hasTouch: phone });
+const device = (phone) => browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 860 }, isMobile: phone, hasTouch: phone });
+async function open(phone, account, where = "Journal", context = null) {
+  context ??= await device(phone);
   assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: account } })).status(), 200);
   const page = await context.newPage(), errors = [], cameras = [], dialog = page.locator("#entry-dialog"), form = dialog.locator("#record"), ask = page.locator(".confirm-step");
   page.setDefaultTimeout(15000);
@@ -57,6 +59,20 @@ async function open(phone, account, where = "Journal") {
     rows: dialog.locator("[data-collected]"),
     says: dialog.locator(".collected [role=status] strong"),
     press: (name) => dialog.getByRole("button", { name, exact: true }).click(),
+    // As when the network is back, without waiting for the next try.
+    again: () => page.evaluate(() => void dispatchEvent(new Event("online"))),
+    // What this browser holds until the server has it.
+    onDevice: () => page.evaluate(async () => (await indexedDB.databases()).some(({ name }) => name === "bonfire-receipts") && new Promise((done, failed) => {
+      const asked = indexedDB.open("bonfire-receipts");
+      asked.onerror = () => failed(asked.error);
+      asked.onsuccess = () => {
+        const all = asked.result.transaction(["receipts", "files"]), names = all.objectStore("receipts").getAllKeys(), files = all.objectStore("files").getAllKeys();
+        all.oncomplete = () => {
+          asked.result.close();
+          done([...new Set([...names.result, ...files.result])]);
+        };
+      };
+    })),
     counted: dialog.locator(".check-count"),
     done: page.locator("#confirmation"),
     fits: async (what) => {
@@ -118,16 +134,17 @@ async function collect() {
   assert.deepEqual((await waiting()).map((r) => r.ID), kept.slice(0, 2).map((r) => r.ID));
   assert.ok(await menu(2).evaluate((node) => node === document.activeElement), "the focus stays in the list");
 
-  // Without a connection the photo stays here and says so; leaving asks.
+  // While the server does not answer, the photo stays on this phone and says so.
   const sending = "**/api/waiting-receipts", take = async (background) => dialog.locator('[data-collect="photo"]').setInputFiles(await photo(background));
+  const unanswered = (n) => rows.nth(n - 1).locator(".collected-why").getByText("BONFIRE is not answering right now.").waitFor(), online = () => at.again();
   await page.route(sending, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
   await take("#cccccc");
-  await rows.nth(2).locator(".collected-why").getByText("The server cannot be reached", { exact: false }).waitFor();
-  assert.match(await rows.nth(2).textContent(), /not saved yet/);
+  await unanswered(3);
+  assert.match(await rows.nth(2).textContent(), /on this phone/);
+  assert.equal(await dialog.locator(".collected [role=status]").textContent(), "3 receipts are waiting for their booking2 are saved, 1 is still on this phone.");
   await dialog.getByLabel("Note on receipt 3").fill("Nails");
-  await at.press("Done");
-  await ask.getByRole("heading", { name: "Leave without saving 1 receipt?" }).waitFor();
-  await ask.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Enter");
+  await at.fits("phone without an answer");
   // An answer that is lost on its way: the photo has arrived, and once more changes nothing.
   await page.unroute(sending);
   const losing = async (r) => {
@@ -136,19 +153,17 @@ async function collect() {
     await r.abort();
   };
   await page.route(sending, losing);
-  await rows.nth(2).getByRole("button", { name: "Try again" }).click();
+  await online();
   await until("the photo has arrived", async () => (await waiting()).length === 3);
-  await rows.nth(2).getByRole("button", { name: "Try again" }).waitFor();
   await page.unroute(sending);
-  await rows.nth(2).getByRole("button", { name: "Try again" }).click();
-  await says.getByText("3 receipts are waiting for their booking").waitFor();
+  await online();
+  await rows.nth(2).getByText("Was without a network, now sent.").waitFor();
   await until("its note follows", async () => (await waiting())[2].Note === "Nails");
   assert.equal((await waiting()).length, 3, "it is kept once");
   // Removed instead, it is removed there as well; asked for twice, no other one goes along.
   await page.route(sending, losing);
   await take("#abcdef");
-  await rows.nth(3).getByRole("button", { name: "Try again" }).waitFor();
-  await page.unroute(sending);
+  await unanswered(4);
   assert.equal((await waiting()).length, 4);
   let answers = 0;
   page.on("response", (r) => (answers += r.url().endsWith("/waiting-receipts/change") ? 1 : 0));
@@ -163,14 +178,15 @@ async function collect() {
   // Time enough for the second one to take another line along.
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   await page.unroute(changing);
+  await page.unroute(sending);
   assert.deepEqual([await rows.count(), (await waiting()).map((r) => r.Note)], [3, ["Fuel for the pump", "Rope", "Nails"]]);
   // One that somebody booked or removed before it is sent again says so, and is no longer among those that wait.
   await page.route(sending, losing);
   await take("#fedccc");
-  await rows.nth(3).getByRole("button", { name: "Try again" }).waitFor();
-  await page.unroute(sending);
+  await unanswered(4);
   await call("waiting-receipts/change", { ID: (await waiting())[3].ID, Remove: true });
-  await rows.nth(3).getByRole("button", { name: "Try again" }).click();
+  await page.unroute(sending);
+  await online();
   await rows.nth(3).getByText("This receipt is no longer waiting: someone booked or removed it.").waitFor();
   assert.deepEqual([await says.textContent(), (await waiting()).length, await rows.nth(3).getByRole("button", { name: "Try again" }).count()], ["3 receipts are waiting for their booking", 3, 0]);
   assert.notEqual(await rows.nth(3).locator('[data-collect="one"]').getAttribute("hidden"), null, "there is nothing to book");
@@ -179,7 +195,6 @@ async function collect() {
   await ask.getByRole("button", { name: "Remove receipt" }).click();
   await until("its line is gone", async () => (await rows.count()) === 3);
   // From the yes on a photo is not sent any more, even with its turn coming up meanwhile.
-  // A removal that failed is asked for once more, not turned into a saving.
   const sent = [], noting = (r) => void (r.method() === "POST" && r.url().endsWith("/waiting-receipts") && sent.push(r.postDataJSON().ID));
   page.on("request", noting);
   const away = async (n) => {
@@ -187,34 +202,23 @@ async function collect() {
     await rows.nth(n - 1).getByRole("button", { name: "Remove" }).click();
     await ask.getByRole("button", { name: "Remove receipt" }).click();
   };
-  await page.route(sending, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
-  await take("#fedcba");
-  const retry = rows.nth(3).getByRole("button", { name: "Try again" });
-  await retry.waitFor();
-  await page.unroute(sending);
   const arrives = await slow(sending);
+  await take("#fedcba");
   await take("#fedcbb");
   await rows.nth(4).getByText("is being saved…").waitFor();
-  await retry.click();
-  await until("it waits for its turn", async () => (await retry.count()) === 0);
-  let fail = null;
-  const failing = new Promise((done) => (fail = done));
-  await page.route(changing, async (r) => {
-    await failing;
-    await r.abort();
-  });
-  await away(4);
+  await away(5);
+  await until("it is gone from the list", async () => (await rows.count()) === 4);
   arrives();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
-  fail();
-  await rows.nth(3).locator(".collected-why").getByText("The server cannot be reached", { exact: false }).waitFor();
-  assert.equal(await retry.count(), 0);
-  await page.unroute(changing);
   await page.unroute(sending);
-  await away(4);
-  await until("it is gone from the list", async () => (await rows.count()) === 4);
   page.off("request", noting);
-  assert.deepEqual([sent.length, new Set(sent).size, (await waiting()).at(-1).ID], [2, 2, sent[1]]);
+  assert.deepEqual([sent, (await waiting()).length], [[(await waiting()).at(-1).ID], 4]);
+  // A saved one is there for everybody until the server removes it: a removal without an answer is asked for once more.
+  await page.route(changing, (r) => r.abort());
+  await away(4);
+  await rows.nth(3).locator(".collected-why").getByText("The server cannot be reached", { exact: false }).waitFor();
+  assert.equal(await rows.nth(3).getByRole("button", { name: "Try again" }).count(), 0);
+  await page.unroute(changing);
   await away(4);
   await says.getByText("3 receipts are waiting for their booking").waitFor();
 
@@ -249,10 +253,10 @@ async function collect() {
   // none of the sheet's any more: once it is removed on another device, the next sheet does not show it.
   await page.route(sending, losing);
   await take("#999999");
-  await rows.nth(4).getByRole("button", { name: "Try again" }).waitFor();
+  await unanswered(5);
   await page.unroute(sending);
   await at.context.clearCookies();
-  await rows.nth(4).getByRole("button", { name: "Try again" }).click();
+  await online();
   await page.locator("#login [name=user]").waitFor();
   await call("waiting-receipts/change", { ID: (await waiting())[4].ID, Note: "Paint for the gate" });
   await signIn();
@@ -272,6 +276,7 @@ async function collect() {
     let arrive, read;
     const late = new Promise((done) => (arrive = done)), asked = new Promise((done) => (read = done));
     await page.route(sending, async (r) => {
+      if (r.request().method() !== "GET") return r.continue();
       const response = await r.fetch();
       read();
       await late;
@@ -287,8 +292,8 @@ async function collect() {
   await signIn();
   await list.asked;
   await rows.first().locator("input").fill("Varnish and brushes");
-  await Promise.all([page.waitForResponse(changing), page.keyboard.press("Enter")]);
-  assert.equal((await waiting())[3].Note, "Varnish and brushes");
+  await page.keyboard.press("Enter");
+  await until("the later note is saved", async () => (await waiting())[3].Note === "Varnish and brushes");
   list.arrive();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
   await page.unroute(sending);
@@ -296,10 +301,11 @@ async function collect() {
   // One removed while the list was still on its way does not come back with it.
   await page.route(sending, losing);
   await take("#888888");
-  await rows.nth(4).getByRole("button", { name: "Try again" }).waitFor();
+  await unanswered(5);
   await page.unroute(sending);
   await at.context.clearCookies();
-  await rows.nth(4).getByRole("button", { name: "Try again" }).click();
+  await online();
+  await page.locator("#login [name=user]").waitFor();
   list = await listLate();
   await signIn();
   await list.asked;
@@ -311,20 +317,16 @@ async function collect() {
   await says.getByText("4 receipts are waiting for their booking").waitFor();
   await page.unroute(sending);
   assert.deepEqual([await rows.count(), (await waiting()).length], [4, 4]);
-  // Leaving waits for what is on its way. A double click asks nothing, and who stays rather than
-  // lose it still leaves once it is saved.
+  // Leaving need not wait for what is on its way: it is on the phone, and arrives behind the page.
   goOn = await slow(sending);
   await take("#777777");
-  const saving = dialog.getByRole("button", { name: "Saving…", exact: true });
-  await dialog.getByRole("button", { name: "Done", exact: true }).dblclick();
-  await saving.waitFor();
-  assert.equal(await ask.isVisible(), false);
-  await saving.click();
-  await ask.getByRole("button", { name: "Cancel" }).click();
-  await saving.waitFor();
-  goOn();
+  await until("it is on the phone", async () => (await at.onDevice()).length === 1);
+  await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
+  goOn();
+  await until("the page behind counts it", async () => /\D5\D/.test(await page.locator('main [data-act="bookReceipts"]').first().textContent()));
   await page.unroute(sending);
+  assert.deepEqual(await at.onDevice(), []);
   const all = await waiting();
   assert.equal(all.length, 5);
   await call("waiting-receipts/change", { ID: all[4].ID, Remove: true });
@@ -493,6 +495,151 @@ async function elsewhere() {
   await phone.context.close();
 }
 
+// Without a network nothing is lost. The phone keeps the photos while BONFIRE is closed, for the account that took them,
+// and sends them once BONFIRE is open with a network.
+async function offline() {
+  await clear();
+  const mine = basic(writer, password), context = await device(true);
+  let at = await open(true, mine, "Übersicht", context);
+  const collecting = async () => {
+    await at.page.locator('#tabbar [data-act="quickRecord"]').click();
+    await at.page.getByRole("button", { name: "Photograph receipts" }).click();
+    await at.says.getByText("Loading…").waitFor({ state: "detached" });
+  };
+  const take = async (background) => at.dialog.locator('[data-collect="photo"]').setInputFiles(await photo(background)), why = (n) => at.rows.nth(n - 1).locator(".collected-why");
+  const away = async (n) => {
+    await at.dialog.locator('summary[aria-label="More for receipt ' + n + '"]').click();
+    await at.rows.nth(n - 1).getByRole("button", { name: "Remove" }).click();
+    await at.ask.getByRole("button", { name: "Remove receipt" }).click();
+  };
+  const unsent = () => at.page.locator('.task[data-act="collectReceipts"]');
+  await collecting();
+  await context.setOffline(true);
+  await take("#cccccc");
+  await why(1).getByText("No network right now. The receipt stays on this phone, even if you close BONFIRE. It is sent by itself as soon as BONFIRE is open with a network.").waitFor();
+  await take("#dddddd");
+  // Said once for all of them, below the last.
+  await why(2).getByText("No network right now. The receipts stay on this phone, even if you close BONFIRE. They are sent by themselves as soon as BONFIRE is open with a network.").waitFor();
+  assert.equal(await why(1).textContent(), "");
+  assert.equal(await at.dialog.locator(".collected [role=status]").textContent(), "2 receipts are waiting for their booking2 are still on this phone.");
+  await at.fits("phone without a network");
+  await at.dialog.getByLabel("Note on receipt 2").fill("Nails");
+  await at.page.keyboard.press("Enter");
+  // One taken by mistake goes without the server.
+  await take("#eeeeee");
+  await why(3).getByText("No network right now.").waitFor();
+  await away(3);
+  await until("its line is gone", async () => (await at.rows.count()) === 2);
+  // Leaving asks nothing, and the overview says what is still here.
+  await at.press("Done");
+  await at.dialog.waitFor({ state: "hidden" });
+  await unsent().getByText("2 are still on this phone").waitFor();
+  const closed = Date.now();
+  await at.page.close();
+  await context.setOffline(false);
+  // Another account on this phone neither sees nor sends them.
+  at = await open(true, admin, "Übersicht", context);
+  await collecting();
+  assert.deepEqual([await at.says.textContent(), await at.rows.count(), (await waiting()).length], ["No receipt is waiting", 0, 0]);
+  await at.press("Done");
+  assert.equal(await unsent().count(), 0);
+  assert.equal((await at.onDevice()).length, 3, "the photos, and the name of the one removed");
+  await at.page.close();
+  at = await open(true, mine, "Übersicht", context);
+  await at.done.getByText("2 receipts that were still on this phone are saved now.").waitFor();
+  await at.page.locator('.task[data-act="bookReceipts"]').getByText("2 are waiting").waitFor();
+  assert.equal(await unsent().count(), 0);
+  assert.deepEqual((await waiting()).map((r) => [r.Note, new Date(r.At).getTime() < closed]), [["", true], ["Nails", true]], "taken when they were photographed");
+  assert.deepEqual(await at.onDevice(), []);
+  await collecting();
+  for (const n of [1, 2]) await why(n).getByText("Was without a network, now sent.").waitFor();
+  assert.match(await at.rows.first().textContent(), /Receipt 1\s*today, \d\d:\d\d/);
+  await at.fits("phone back with a network");
+
+  // Two tabs send one photo once: the second waits for the first, and then sees that it has gone.
+  await context.setOffline(true);
+  await take("#bbbbbb");
+  await why(3).getByText("No network right now.").waitFor();
+  const posts = [], full = "**/api/waiting-receipts";
+  context.on("request", (r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts") && posts.push(r.postDataJSON().ID));
+  let goOn = null;
+  const held = new Promise((done) => (goOn = done));
+  await at.page.route(full, (r) => held.then(() => r.continue()));
+  await context.setOffline(false);
+  const second = await open(true, mine, "Übersicht", context);
+  await until("the second tab waits for its turn", () => second.page.evaluate(async () => (await navigator.locks.query()).pending.length > 0));
+  goOn();
+  await second.page.locator('.task[data-act="bookReceipts"]').getByText("3 are waiting").waitFor();
+  await until("no tab holds it any more", async () => !(await at.onDevice()).length);
+  await until("nor sends it", () => second.page.evaluate(async () => !(await navigator.locks.query()).held.length));
+  assert.equal(posts.length, 1);
+  await at.page.unroute(full);
+  await second.page.close();
+
+  // A sign-out leaves nothing of the account on the phone, so it asks first.
+  const leaves = at.page.getByRole("button", { name: "Sign out", exact: true });
+  await at.page.route(full, (r) => (r.request().method() === "POST" ? r.fulfill({ status: 409, contentType: "text/plain", body: "Too many receipts are waiting. Book or remove some of them first." }) : r.continue()));
+  await take("#aaaaaa");
+  await why(4).getByText("Too many receipts are waiting. Book or remove some of them first.").waitFor();
+  assert.equal(await at.rows.nth(3).getByRole("button", { name: "Try again" }).count(), 1);
+  await at.press("Done");
+  await unsent().getByText("1 is still on this phone").waitFor();
+  await at.page.getByRole("button", { name: "More", exact: true }).click();
+  await leaves.click();
+  await at.ask.getByRole("heading", { name: "Sign out and delete 1 receipt?" }).waitFor();
+  await at.ask.getByRole("button", { name: "Cancel" }).click();
+  assert.equal((await at.onDevice()).length, 1);
+  await leaves.click();
+  await at.ask.getByRole("button", { name: "Sign out and delete" }).click();
+  await at.page.locator("#login [name=user]").waitFor();
+  assert.deepEqual([await at.onDevice(), (await waiting()).length], [[], 3]);
+  assert.deepEqual([...at.errors, ...second.errors], []);
+  await context.close();
+}
+
+// A browser that keeps nothing for the page: a photo is on this page only then, so leaving waits for it, or asks.
+async function withoutStorage() {
+  const context = await device(true);
+  await context.addInitScript(() => Object.defineProperty(window, "indexedDB", { value: undefined }));
+  const at = await open(true, basic(writer, password), "Übersicht", context), { page, dialog, rows, ask } = at, sending = "**/api/waiting-receipts";
+  await page.locator('#tabbar [data-act="quickRecord"]').click();
+  await page.getByRole("button", { name: "Photograph receipts" }).click();
+  await at.says.getByText("3 receipts are waiting for their booking").waitFor();
+  const take = async (background) => dialog.locator('[data-collect="photo"]').setInputFiles(await photo(background));
+  await page.route(sending, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
+  await take("#cccccc");
+  await rows.nth(3).locator(".collected-why").getByText("The server cannot be reached. Check the connection and try again.").waitFor();
+  assert.match(await rows.nth(3).textContent(), /not saved yet/);
+  await at.press("Done");
+  await ask.getByRole("heading", { name: "Leave without saving 1 receipt?" }).waitFor();
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await page.unroute(sending);
+  await rows.nth(3).getByRole("button", { name: "Try again" }).click();
+  await at.says.getByText("4 receipts are waiting for their booking").waitFor();
+  // Leaving waits for what is on its way. A double click asks nothing, and who stays rather than
+  // lose it still leaves once it is saved.
+  let goOn = null;
+  const held = new Promise((done) => (goOn = done));
+  await page.route(sending, async (r) => {
+    await held;
+    await r.continue();
+  });
+  await take("#777777");
+  const saving = dialog.getByRole("button", { name: "Saving…", exact: true });
+  await dialog.getByRole("button", { name: "Done", exact: true }).dblclick();
+  await saving.waitFor();
+  assert.equal(await ask.isVisible(), false);
+  await saving.click();
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await saving.waitFor();
+  goOn();
+  await dialog.waitFor({ state: "hidden" });
+  await page.unroute(sending);
+  assert.equal((await waiting()).length, 5);
+  assert.deepEqual(at.errors, []);
+  await context.close();
+}
+
 // Who only reads neither sees nor gets them.
 async function reading() {
   const { ID } = (await call("waiting-receipts", { ID: randomUUID(), Name: "one.pdf", File: Buffer.from("%PDF-1.4\n%invented\n").toString("base64") })) && (await waiting())[0];
@@ -509,6 +656,8 @@ try {
   await collect();
   await book();
   await elsewhere();
+  await offline();
+  await withoutStorage();
   await reading();
 } finally {
   await clear();
