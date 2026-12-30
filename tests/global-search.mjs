@@ -146,6 +146,10 @@ try {
   await page.keyboard.type("n?");
   assert.equal(await page.evaluate(() => document.activeElement.value), "n?");
   assert.equal(await page.locator("dialog[open]").count(), 0);
+  // The list followed the search, and does so back.
+  await page.locator(".chips .chip").waitFor();
+  await page.locator("#filter [name=filter]").fill("");
+  await page.locator(".chips").waitFor({ state: "detached" });
 
   // ? lists the shortcuts; with the single keys off, N does nothing, and
   // Ctrl+K leads back to the switch.

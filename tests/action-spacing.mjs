@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { bookingLine, listAction, recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin } from "./local-api.mjs";
 
@@ -268,7 +269,7 @@ try {
   await nav("Spenden");
   await createAndEdit("Spenden", "Übungsspende " + randomUUID().slice(0, 8));
   await nav("Journal");
-  await page.locator("[data-act=focusEntry]").click();
+  await recordBooking(page);
   await check("Erfassung", page.getByRole("dialog"));
   await page.locator("#entry-dialog [name=type]").selectOption("donation");
   // A donation shows the contacts once its donor is to be chosen from them.
@@ -377,10 +378,7 @@ try {
           .getByRole("button", { name: "Save", exact: true })
           .click();
         await dialog.waitFor({ state: "hidden" });
-        await page
-          .locator(".entry-list")
-          .getByRole("cell", { name: title, exact: true })
-          .waitFor();
+        await bookingLine(page, title).waitFor();
       }
       const { entries } = await api("online?event=" + event.ID, {});
       const claim = entries.find(
@@ -437,9 +435,7 @@ try {
         Method: "Überweisung",
       });
       await api(endpoint, { Ops: [org, invoice, receipt, donation] });
-      await page
-        .getByRole("button", { name: "Refresh entries", exact: true })
-        .click();
+      await listAction(page, "sync");
       for (const [record, profile, received] of [
         [invoice, "invoice_transfer_a4", null],
         [receipt, "payment_confirmation_a4", 2500],

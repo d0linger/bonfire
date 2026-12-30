@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
 import { news as whatsNew, newsEdition } from "../web/news.js";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { holdCheck } from "./navigation.mjs";
@@ -53,7 +54,7 @@ async function open(phone, path = "/", prepare = async () => {}, signedIn = true
       await settled();
     },
     start: async (kind, label, amount) => {
-      await page.locator('article [data-act="focusEntry"]').first().click();
+      await recordBooking(page);
       await dialog.locator("[name=type]").selectOption(kind);
       if (!(await form.locator("[name=Label]").isVisible())) await form.locator("details.record-extra > summary").click();
       await form.locator("[name=Label]").fill(label);
@@ -156,7 +157,7 @@ async function broughtBack(phone) {
   const offer = page.locator("#discarded");
   await at.book();
   // Nothing typed, nothing offered.
-  await page.locator('article [data-act="focusEntry"]').first().click();
+  await recordBooking(page);
   await button("Cancel").click();
   await at.saved();
   assert.equal(await offer.textContent(), "");

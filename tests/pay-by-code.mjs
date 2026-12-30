@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { epcPayload, epcPNG } from "../web/epc.js";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 
@@ -339,7 +340,7 @@ try {
 
     // A new supplier is entered with an invoice, the account included, in one save.
     await open(ledger, "Journal");
-    await page.locator('[data-act="focusEntry"]').first().click();
+    await recordBooking(page);
     await dialog.locator("[name=type]").selectOption("bill");
     await form.locator("[name=Label]").fill("Ladder " + tag);
     await form.locator("[name=Date]").fill(day("04-01"));

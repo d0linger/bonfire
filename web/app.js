@@ -48,7 +48,10 @@ import {
   uncountedWallets,
   walletsByBar,
   dat,
+  balanceFigures,
+  balanceHead,
   balanceStrip,
+  moreMenu,
   own,
   described,
   named,
@@ -346,6 +349,14 @@ function openReasonEditor(trigger, title, subject, saveReason) {
 // saving again, kept while its entry is suspended by an ended sign-in, so
 // the resumed entry does not ask twice.
 let duplicateConfirmed = "";
+// Of the same button in several places the one that shows.
+const shownFirst = (buttons) => [...buttons].find((b) => b.getClientRects().length) || buttons[0];
+// What takes the focus for a button that does not show: that of the folded menu
+// it is in, or on a phone the quick navigation's in place of the page's own.
+const standIn = (target) =>
+  target.getClientRects().length ? target
+    : target.closest("details.menu")?.querySelector("summary") ||
+      (target.dataset.act === "focusEntry" && shownFirst(document.querySelectorAll('#tabbar [data-act="quickRecord"]'))) || article;
 function closeEditor() {
   if (!suspendedRecord) {
     dropDraft();
@@ -385,9 +396,9 @@ function closeEditor() {
   const target = entryTrigger?.isConnected
     ? entryTrigger
     : key &&
-      (article.querySelector(
+      (shownFirst(article.querySelectorAll(
         "[" + key + '="' + CSS.escape(entryTrigger.getAttribute(key)) + '"]',
-      ) ||
+      )) ||
         // An original that was corrected has no Correct button any more: its first
         // file button takes over, or the search field where the search hides its row.
         (key === "data-original" &&
@@ -396,7 +407,7 @@ function closeEditor() {
           ) ||
             article.querySelector("#original-search"))));
   // A sponsor just renewed has no button any more, and nothing is ticked: the list keeps the focus.
-  const place = target && !target.disabled ? target : (entryTrigger?.matches("#renewals *") && article.querySelector("#renewals h2")) || article;
+  const place = target && !target.disabled ? standIn(target) : (entryTrigger?.matches("#renewals *") && article.querySelector("#renewals h2")) || article;
   place.focus({ preventScroll: true });
   entryTrigger = null;
 }
@@ -1670,6 +1681,21 @@ function table(list, editable = []) {
     "</tbody></table></div>"
   );
 }
+// A menu folds again with a choice from it, a click elsewhere or Escape.
+document.addEventListener("click", (e) => {
+  for (const menu of document.querySelectorAll("details.menu[open]")) {
+    if (e.target.closest?.("summary")?.parentElement === menu) continue;
+    menu.open = false;
+    if (e.target.closest?.(".menu-items button") && menu.contains(e.target)) menu.querySelector("summary").focus({ preventScroll: true });
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const menu = e.key === "Escape" && e.target.closest?.("details.menu[open]");
+  if (!menu) return;
+  e.preventDefault();
+  menu.open = false;
+  menu.querySelector("summary").focus();
+});
 // Prices show what tells two sizes of a drink apart: range, unit and variant,
 // with the version each is in. Drafts ready for approval go in one step.
 const draftPrices = () => rows().filter((r) => r.Kind === "price" && r.Data.Status !== "Freigegeben" && !r.Data.Retired);
@@ -1784,12 +1810,8 @@ const allKept = () => (offlineEnabled || !onlineUser ? [] : keptFilters(onlineUs
 const keptHere = () => allKept().filter((kept) => !kept.space || kept.space === s.event.ID);
 const keptOn = (kept) => sameList(kept, listInForce());
 function presetBar() {
-  const presets = filterPresets(), kept = keptHere();
-  // What is in force can be kept, unless it is already; else the kept ones can be changed.
-  const more = !offlineEnabled && listQuery(listInForce()) && !kept.some(keptOn)
-    ? ["keepFilter", "Save this filter …"]
-    : allKept().length ? ["keptFilters", "Rename or delete …"] : null;
-  if (!presets.length && !kept.length && !more) return "";
+  const presets = filterPresets(), kept = keptHere(), changeable = allKept().length;
+  if (!presets.length && !changeable) return "";
   return (
     '<div class="presets" role="group" aria-label="Quick filters">' +
     presets
@@ -1799,7 +1821,7 @@ function presetBar() {
       )
       .join("") +
     kept.map((one) => '<button type="button" class="preset" aria-pressed="' + keptOn(one) + '" data-kept="' + esc(one.name) + '"><span aria-hidden="true">★ </span>' + own(one.name) + "</button>").join("") +
-    (more ? '<button type="button" class="text-button" data-act="' + more[0] + '" aria-haspopup="dialog">' + more[1] + "</button>" : "") +
+    (changeable ? '<button type="button" class="text-button" data-act="keptFilters" aria-haspopup="dialog">Rename or delete …</button>' : "") +
     "</div>"
   );
 }
@@ -1952,7 +1974,11 @@ function filterChips() {
           "</button></li>",
       )
       .join("") +
-    '<li><button type="button" class="text-button" data-clear-filter="*">Clear all filters</button></li></ul>'
+    '<li><button type="button" class="text-button" data-clear-filter="*">Clear all filters</button></li>' +
+    // What is in force can be kept, unless it is already.
+    (!offlineEnabled && isBookingList() && !keptHere().some(keptOn)
+      ? '<li><button type="button" class="text-button" data-act="keepFilter" aria-haspopup="dialog">Save this filter …</button></li>'
+      : "") + "</ul>"
   );
 }
 // The journal totals reuse summary(), the calculation behind the overview figures.
@@ -1970,22 +1996,27 @@ function staleSlips(numberOf = journalNumberOf()) {
 let slipChoice = [];
 const slipLimit = 1000;
 function slipButtons(list, numberOf) {
-  if (!canPrintSlips()) return "";
+  if (!canPrintSlips()) return { print: "", again: "" };
   slipChoice = list.filter(slippable).map((r) => r.ID);
   // Changed slips are printed again in batches the server takes at once.
   const stale = staleSlips(numberOf).slice(0, slipLimit);
-  return (slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "") +
-    (stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "");
+  return {
+    print: slipChoice.length ? '<button type="button" class="secondary" data-act="printSlips" aria-haspopup="dialog">Print receipt slips…</button>' : "",
+    again: stale.length ? '<button type="button" class="strong" data-act="reprintSlips">' + esc("Reprint " + stale.length + (stale.length === 1 ? " changed receipt slip" : " changed receipt slips")) + "</button>" : "",
+  };
 }
 // What the entries the list shows can become: a check beside their receipts,
-// slips, rows to paste into a spreadsheet, and an Excel file.
+// slips, rows to paste into a spreadsheet, and an Excel file. A phone has room
+// for the menu alone, which also turns the order there.
 let listedEntries = [];
 function listActions(list, numberOf) {
   listedEntries = list.map((r) => r.ID);
-  const buttons = (!offlineEnabled && list.some(reportable) ? '<button type="button" class="secondary" data-act="checkReceipts" aria-haspopup="dialog">Check receipts</button>' : "") +
-    slipButtons(list, numberOf) +
-    (list.some(reportable) ? '<button type="button" class="secondary" data-act="copyRows">Copy rows</button><button type="button" class="secondary" data-act="saveRows">Save as Excel</button>' : "");
-  return buttons && '<div class="actions list-actions">' + buttons + '</div><p class="rows-done" role="status"></p>';
+  const plain = (act, text) => '<button type="button" class="secondary" data-act="' + act + '">' + text + "</button>";
+  const taken = list.some(reportable), { print, again } = slipButtons(list, numberOf);
+  const first = (!offlineEnabled && taken ? '<button type="button" class="secondary" data-act="checkReceipts" aria-haspopup="dialog">Check receipts</button>' : "") + print;
+  const more = '<div class="phone-choices">' + first + (list.length > 1 ? plain("journalOrder", journalSort === "desc" ? "Oldest first" : "Newest first") : "") + "</div>" +
+    (taken ? plain("copyRows", "Copy rows") + plain("saveRows", "Save as Excel") : "") + (offlineEnabled ? "" : plain("sync", "Refresh entries"));
+  return '<div class="actions list-actions">' + first + again + moreMenu(more) + "</div>";
 }
 // Takes the bookings on the list to a file or the clipboard, and says below
 // the buttons how many went and which entries stayed.
@@ -2107,7 +2138,8 @@ function chooseSlips(trigger) {
           closeEditor();
         });
         // The cashbook was drawn again, and its button with it.
-        if (document.activeElement === document.body) article.querySelector('[data-act="printSlips"]')?.focus({ preventScroll: true });
+        const again = shownFirst(article.querySelectorAll('[data-act="printSlips"]'));
+        if (document.activeElement === document.body && again) standIn(again).focus({ preventScroll: true });
       } finally {
         tab.drop();
       }
@@ -2140,57 +2172,52 @@ function listFilter(kinds) {
 // filters leave out keeps its line, and asked for by their type they all do.
 const listedWithBooking = (kinds) =>
   isBookingList() && journalFilters.kind !== "attachment" ? documentsOnBookings(rows(), listFilter(kinds)) : new Map();
-function journalTable(list, editable = []) {
-  const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
-  if (journalShown.key !== key) journalShown = { key, count: journalWindow };
-  // A table that lists part of the entries says that the totals cover all of them.
-  const totalsOf =
-    list.length > journalShown.count ? "Totals of all " + list.length + " entries" : "";
-  const kinds = listedKinds(),
-    // What the list holds without a filter. Documents asked for by their type,
-    // which it lists with their bookings otherwise, can be more than that.
-    whole = (r) => kinds.includes(r.Kind),
-    all = Math.max(list.length, rows().filter(whole).length - (isBookingList() ? documentsOnBookings(rows(), whole).size : 0)),
-    totals = summary(list),
-    chips = filterChips();
-  const basis =
-    '<div class="journal-basis"><div><p><strong>' +
-    list.length +
-    (list.length === 1 ? " entry" : " entries") +
-    '</strong> <span class="muted">of ' +
-    all +
-    " in " +
-    esc(namedText(s.event)) +
-    (chips ? "" : " · no filters active") +
-    "</span></p>" +
-    chips +
-    '</div><div><p class="sums-caption">' +
-    (totalsOf || "Totals of the entries shown") +
-    '</p><dl class="sums"><div><dt>Income</dt><dd>' +
-    eur(totals.receipts) +
-    "</dd></div><div><dt>Expenses</dt><dd>" +
-    eur(totals.paid) +
-    "</dd></div><div><dt>" +
+// How many entries the list shows, what they add up to, and what can be done
+// with them, in one line above the bookings.
+function journalBasis(list, all, chips, actions) {
+  const totals = summary(list),
     // A search or filter shows part of the year: its figure is a difference,
     // not the year's result. That is judged once income is booked or the
     // workspace is closed, as on the overview.
-    (chips ? "Difference" : !totals.receipts && !s.closed ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts") +
-    "</dt><dd" +
-    (totals.ear < 0 && (chips || totals.receipts || s.closed) ? ' class="negative"' : "") +
-    ">" +
-    eur(totals.ear) +
-    "</dd></div></dl></div></div>";
-  if (!list.length) return basis + noEntries();
-  // An entry counts when summary() adds it to receipts or payments.
-  const inTotals = (r) => {
-    const effect = summary([r]);
-    return effect.receipts !== 0 || effect.paid !== 0;
-  };
-  const outside = list.some((r) => r.Data.Amount && !inTotals(r));
-  // A booking with a receipt or an issued original carries a paperclip.
-  const documented = documentedBookings(rows());
+    result = chips ? "Difference" : !totals.receipts && !s.closed ? "Result so far" : totals.ear < 0 ? "Shortfall" : "Net receipts",
+    short = totals.ear < 0 && (chips || totals.receipts || s.closed);
+  return (
+    '<div class="journal-basis"><p><strong>' + (chips ? list.length + " of " + all + " entries" : list.length + (list.length === 1 ? " entry" : " entries")) + "</strong>" +
+    '<span class="print-only"> · ' + esc(namedText(s.event)) + (chips ? "" : " · no filters active") + "</span></p>" +
+    '<dl class="sums' + (chips ? "" : " whole") + '"><div><dt>Money in</dt><dd>' + eur(totals.receipts) + "</dd></div><div><dt>Money out</dt><dd>" + eur(totals.paid) +
+    '</dd></div><div><dt class="visually-hidden">' + result + "</dt><dd" + (short ? ' class="negative"' : "") + ' title="' + result + '">' + eur(totals.ear) + "</dd></div></dl>" +
+    actions + "</div>" + chips + '<p class="rows-done" role="status"></p>'
+  );
+}
+// A booking's name with its receipt's mark, and below it whom it is with, its
+// event and how it was paid.
+function journalDescription(r, whom, documented) {
+  const about = [
+    whom && own(whom),
+    assignmentOf(r) && eventMark(r).trim(),
+    r.Data.Retired && "Archived",
+    r.Kind === "attachment" && (r.Data.uploadPending ? "File on this device, upload pending" : attachmentAvailable(r.Data) ? "File available" : "Metadata saved, file pending"),
+  ].filter(Boolean).map((text) => "<span>" + text + "</span>").join("") + (r.Data.Method ? '<span class="about-method">' + esc(financialLabel(r.Data.Method)) + "</span>" : "");
+  return (
+    '<span class="journal-name">' +
+    (!offlineEnabled && monetary.has(r.Kind)
+      ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
+      : described(r)) + "</span>" +
+    (documented ? ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>' : "") +
+    (about ? '<small class="journal-about">' + about + "</small>" : "")
+  );
+}
+function journalTable(list, editable = []) {
+  const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
+  if (journalShown.key !== key) journalShown = { key, count: journalWindow };
+  const kinds = listedKinds(), everything = rows(),
+    // What the list holds without a filter. Documents asked for by their type,
+    // which it lists with their bookings otherwise, can be more than that.
+    whole = (r) => kinds.includes(r.Kind),
+    all = Math.max(list.length, everything.filter(whole).length - (isBookingList() ? documentsOnBookings(everything, whole).size : 0)),
+    totals = summary(list);
   // The journal number by date, as the exports and the receipt slips state it.
-  const numberOf = journalNumberOf();
+  const numberOf = journalNumberOf(everything);
   // In the order of those numbers: within a day as they were entered.
   const order = new Map(list.map((r, i) => [r, i]));
   const sorted = [...list].sort(
@@ -2200,6 +2227,16 @@ function journalTable(list, editable = []) {
       order.get(a) - order.get(b),
   );
   if (journalSort === "desc") sorted.reverse();
+  const basis = journalBasis(list, all, filterChips(), listActions(sorted, numberOf));
+  if (!list.length) return basis + noEntries();
+  // An entry counts when summary() adds it to receipts or payments.
+  const inTotals = (r) => {
+    const effect = summary([r]);
+    return effect.receipts !== 0 || effect.paid !== 0;
+  };
+  const outside = list.some((r) => r.Data.Amount && !inTotals(r));
+  // A booking with a receipt or an issued original carries a paperclip.
+  const documented = documentedBookings(everything), partner = partnerNames(everything);
   // The window widens once, by whole steps, to the booking the search opens.
   if (journalReveal) {
     const at = sorted.findIndex((r) => r.ID === journalReveal);
@@ -2207,26 +2244,22 @@ function journalTable(list, editable = []) {
     journalReveal = "";
   }
   const hidden = Math.max(0, sorted.length - journalShown.count);
-  // The mark is explained above the table, where it is read before the rows.
   return (
     basis +
-    listActions(sorted, numberOf) +
-    (outside
-      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.</p>'
-      : "") +
     '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
     (journalSort === "desc" ? "descending" : "ascending") +
     '"><button type="button" class="sort" data-act="journalSort" aria-label="Date, ' +
     (journalSort === "desc" ? "newest first" : "oldest first") +
     '. Reverse the order">Date' +
     icon(journalSort === "desc" ? "ArrowDown" : "ArrowUp") +
-    '</button></th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col">Payment method</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    '</button></th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th aria-label="Actions"></th></tr></thead><tbody>' +
     sorted
       .slice(0, journalShown.count)
       .map((r) => {
         const amount = r.Data.Amount == null ? "" : flowAmount(r),
           out = amount !== "" && outgoing(r),
-          counted = inTotals(r);
+          counted = inTotals(r),
+          whom = partner(r);
         const cell = (shown) =>
           '<td class="num amount' +
           (counted ? "" : " outside-totals") +
@@ -2238,7 +2271,8 @@ function journalTable(list, editable = []) {
           (shown && amount && !counted ? '<span class="outside-mark">*</span>' : "") +
           "</td>";
         return (
-          "<tr><td>" +
+          // On a phone whom counted money is with says more than its type.
+          "<tr" + (whom && counted ? ' class="with-partner"' : "") + "><td>" +
           dat(r.Data.Date) +
           (numberOf.has(r.ID) ? '<small class="journal-no">' + esc("No. " + numberOf.get(r.ID)) + "</small>" : "") +
           // The kind reads as a mark: green for money that came in and
@@ -2248,28 +2282,27 @@ function journalTable(list, editable = []) {
           '">' +
           entryType(r) +
           "</span></td><td>" +
-          entryDescription(r) +
-          (documented.has(r.ID)
-            ? ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>'
-            : "") +
-          "</td><td>" +
-          esc(r.Data.Method ? financialLabel(r.Data.Method) : "") +
+          journalDescription(r, whom, documented.has(r.ID)) +
           "</td>" +
           cell(!out) +
           cell(out) +
           '<td><div class="entry-actions">' +
-          entryActions(r, editable) +
+          entryActions(r, editable, true) +
           "</div></td></tr>"
         );
       })
       .join("") +
-    '</tbody><tfoot><tr><th scope="row" colspan="4">' +
-    (totalsOf || "Totals of the " + list.length + (list.length === 1 ? " entry" : " entries") + " shown") +
+    '</tbody><tfoot><tr><th scope="row" colspan="3">' +
+    // A table that lists part of the entries says that the totals cover all of them.
+    (hidden ? "Totals of all " + list.length + " entries" : "Totals of the " + list.length + (list.length === 1 ? " entry" : " entries") + " shown") +
     '</th><td class="num">' +
     eur(totals.receipts) +
     '</td><td class="num">' +
     eur(totals.paid) +
     "</td><td></td></tr></tfoot></table></div>" +
+    (outside
+      ? '<p class="journal-note muted"><span class="outside-mark">*</span> Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.</p>'
+      : "") +
     (hidden
       ? '<div class="actions journal-more"><button type="button" class="secondary" data-act="moreEntries">Show ' +
         Math.min(hidden, journalWindow) +
@@ -2281,22 +2314,40 @@ function journalTable(list, editable = []) {
       : "")
   );
 }
-// Redraws the journal; what is typed into the filter form but not applied yet stays.
-function redrawJournal(article) {
-  const drafted = article.querySelector("#filter");
-  const draft = drafted ? [...new FormData(drafted)] : [];
-  const expanded = drafted?.querySelector("details")?.open;
-  show();
-  const form = article.querySelector("#filter");
-  for (const [name, value] of draft) {
-    const field = form?.elements.namedItem(name);
-    if (field && "value" in field) field.value = value;
-  }
-  // An active filter opens the further filters on redraw; a person who closed them keeps them closed.
-  const further = form?.querySelector("details");
-  if (further && expanded !== undefined) further.open = expanded;
+// The entries of the page under the search and filters in force. Documents
+// that stand with their booking have no line of their own.
+function listedRows() {
+  const listed = listedKinds(), passes = listFilter(listed), held = listedWithBooking(listed);
+  const searched = filter.trim() ? searchWithDocuments(filter, held) : null;
+  return rows().filter((r) => passes(r) && !held.has(r.ID) && (!searched || searched(r)));
 }
-function entryActions(r, editable) {
+// Draws the bookings alone again: the search keeps the keyboard and the filter
+// box what is typed into it.
+function redrawList() {
+  const place = article.querySelector("#booking-list");
+  if (!place) return show();
+  rememberPlace();
+  const list = listedRows();
+  place.innerHTML = journalTable(list, correctableKinds());
+  article.querySelector(".preset-place").innerHTML = presetBar();
+  // Said for whoever does not see the list change while they type.
+  article.querySelector("#booking-count").textContent = list.length + (list.length === 1 ? " entry" : " entries");
+}
+let searchTimer = 0;
+article.addEventListener("input", (e) => {
+  const field = e.target;
+  if (field.name !== "filter" || !article.querySelector("#booking-list")) return;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    // A page drawn meanwhile has its own field.
+    if (!field.isConnected || filter === field.value) return;
+    filter = field.value;
+    lastBookingRow = "";
+    redrawList();
+  }, 200);
+});
+// compact: beside a booking in its list, where a pencil says what the button does.
+function entryActions(r, editable, compact = false) {
   return (
     (["sponsorship", "donation", "payment"].includes(r.Kind) &&
     (r.Kind !== "donation" || keepsBooks(s.role) || s.donorAccess)
@@ -2316,9 +2367,7 @@ function entryActions(r, editable) {
         '">Download file</button>'
       : "") +
     (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || keepsBooks(s.role))
-      ? '<button class="secondary" data-edit="' +
-        esc(r.ID) +
-        '">Edit</button>'
+      ? '<button type="button" class="secondary' + (compact ? ' icon-button" aria-label="Edit" title="Edit' : "") + '" data-edit="' + esc(r.ID) + '">' + (compact ? icon("Pencil") : "Edit") + "</button>"
       : "") +
     (editable.includes(r.Kind) &&
     keepsBooks(s.role) &&
@@ -4885,15 +4934,7 @@ function searchWithDocuments(query, held) {
 function records() {
   const kinds = recordKinds(page, !offlineEnabled);
   if (!kinds.includes(kind)) kind = kinds[0];
-  const listed = listedKinds(), passes = listFilter(listed);
-  const held = listedWithBooking(listed);
-  const searched = filter.trim() ? searchWithDocuments(filter, held) : null;
-  const set = rows().filter(
-    (r) =>
-      passes(r) &&
-      !held.has(r.ID) &&
-      (!searched || searched(r)),
-  );
+  const set = listedRows();
   // Donations are listed by date, the newest first, under their number and sum.
   if (page === "Spenden")
     set.sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || "") || byName(a.Data.Label, b.Data.Label));
@@ -4906,9 +4947,6 @@ function records() {
         "</p>"
       : "";
   let detail = "";
-  const moreFilters = isBookingList()
-    ? Object.keys(filterTitles).filter((key) => journalFilters[key]).length
-    : 0;
   if (isBookingList()) {
     const balances = new Map();
     for (const r of rows()) {
@@ -5140,38 +5178,34 @@ function records() {
       : "") +
     (page === "Geldtaschen" ? walletSettlementSummary(rows()) : "") +
     (page === "Journal" && !offlineEnabled ? balanceStrip(s.event, rows()) : "") +
-    (page === "Perioden" ? '<section id="closing-records" tabindex="-1">' : "<section>") +
-    panelHeading(
-      "Entries",
-      !offlineEnabled ? button("sync", "Refresh entries", true) : "",
-    ) +
-    // A booking list shows its applied search as a chip, which also prints.
-    '<form id="filter" class="tools' + (isBookingList() ? " search-chips" : "") + '" role="search">' +
-    '<label class="search">' + (isBookingList() ? "Search by text, amount or date" : "Search") + '<input name="filter" type="search" value="' +
-    esc(filter) +
-    '"' + (isBookingList() ? ' placeholder="' + searchExample + '"' : "") + "></label>" +
-    '<div class="actions"><button class="strong">Filter</button></div>' +
     (isBookingList()
-      ? '<details class="filter-box"' +
-        (moreFilters ? " open" : "") +
-        "><summary>More filters" +
-        (moreFilters ? " (" + moreFilters + ")" : "") +
-        '</summary><div class="form">' +
-        journalFilterFields() +
-        "</div></details>" +
-        presetBar()
-      : "") +
-    "</form>" +
-    (isBookingList()
-      ? journalTable(set, correctableKinds())
-      : page === "Kontakte"
-        ? contactsTable(set, editableKinds())
-        : page === "Preise"
-          ? pricesTable(set, editableKinds())
-          : donationSum + table(set, editableKinds())) +
+      ? '<section class="booking-list"><h2 class="visually-hidden">Entries</h2>' + bookingSearchForm() +
+        '<p id="booking-count" class="visually-hidden" role="status"></p><div id="booking-list">' + journalTable(set, correctableKinds()) + "</div>"
+      : (page === "Perioden" ? '<section id="closing-records" tabindex="-1">' : "<section>") +
+        panelHeading("Entries", !offlineEnabled ? button("sync", "Refresh entries", true) : "") +
+        '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
+        '<div class="actions"><button class="strong">Filter</button></div></form>' +
+        (page === "Kontakte"
+          ? contactsTable(set, editableKinds())
+          : page === "Preise"
+            ? pricesTable(set, editableKinds())
+            : donationSum + table(set, editableKinds()))) +
     detail +
     "</section>" +
     (isBookingList() ? removedPanel() : "")
+  );
+}
+// The bookings' search, which the list follows while it is typed, the button
+// that unfolds the filters, and those one click sets. The search and filters
+// in force stand above the list as chips, which also print.
+function bookingSearchForm() {
+  const set = Object.keys(filterTitles).filter((key) => journalFilters[key]).length;
+  return (
+    '<form id="filter" class="tools search-chips" role="search"><label class="search"><span class="visually-hidden">Search by text, amount or date</span>' + icon("Search") +
+    '<input name="filter" type="search" autocomplete="off" enterkeyhint="search" value="' + esc(filter) + '" placeholder="Search: ' + searchExample + '"></label>' +
+    '<button type="button" class="secondary filter-toggle' + (set ? " set" : "") + '" data-act="filterBox" aria-expanded="false" aria-controls="filter-box">' + icon("ListFilter") + "<span>Filter" + (set ? " (" + set + ")" : "") + "</span></button>" +
+    '<div id="filter-box" class="filter-box" hidden><div class="form">' + journalFilterFields() + '</div><div class="actions"><button class="strong">Show entries</button></div></div>' +
+    '<div class="preset-place">' + presetBar() + "</div></form>"
   );
 }
 // The organization profile is one record: it is shown as the profile it is,
@@ -9541,11 +9575,12 @@ const pageDescriptions = {
   Perioden: "Reporting dates, observed balances and approval.",
   Verwaltung: "Manage the organization, fiscal years and access permissions.",
 };
-function pageHead(title, description = "", action = "") {
+// figure: what stands beside the title instead of a description.
+function pageHead(title, description = "", action = "", figure = "") {
   return (
-    '<div class="page-head"><div>' +
+    '<div class="page-head"><div' + (figure ? ' class="with-figure"' : "") + ">" +
     heading(title) +
-    (description ? "<p>" + esc(description) + "</p>" : "") +
+    (figure || (description ? "<p>" + esc(description) + "</p>" : "")) +
     "</div>" +
     action +
     "</div>"
@@ -10431,8 +10466,10 @@ function show() {
               ? route("Vorlagen", "Manage templates", "secondary", "Settings2")
               : ""
             : page !== "Geldtaschen" && editableKinds().length
-              ? button("focusEntry", entryLabel(page), page === "Perioden")
+              ? // On a phone the quick navigation's button records a booking.
+                button("focusEntry", entryLabel(page), page === "Perioden").replace('class=""', isBookingList() && quickRecordChoices().length ? 'class="in-quick-bar"' : 'class=""')
               : "",
+          page === "Journal" && !offlineEnabled ? balanceHead(s.event, rows()) : "",
         ) +
         (isEvent
           ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page, sectionAddress)
@@ -12476,16 +12513,27 @@ document.addEventListener("click", (e) => {
   if (b.dataset.clearFilter || b.dataset.preset || b.dataset.kept) return changeFilters(b);
   if (b.dataset.act === "keepFilter") return openKeepFilter(b);
   if (b.dataset.act === "keptFilters") return openKeptFilters(b);
-  if (b.dataset.act === "journalSort") {
+  if (["journalSort", "journalOrder"].includes(b.dataset.act)) {
     journalSort = journalSort === "desc" ? "asc" : "desc";
-    redrawJournal(article);
-    article.querySelector('[data-act="journalSort"]')?.focus();
+    redrawList();
+    article.querySelector(b.dataset.act === "journalSort" ? '[data-act="journalSort"]' : ".list-actions .menu > summary")?.focus();
+    return;
+  }
+  if (b.dataset.act === "filterBox") {
+    const box = article.querySelector("#filter-box");
+    box.hidden = !box.hidden;
+    b.setAttribute("aria-expanded", String(!box.hidden));
+    return;
+  }
+  if (b.dataset.act === "bookBalance") {
+    openEditor(b, "Book balance", '<p class="muted">Entire workspace, independent of search and filters</p><div class="stock">' + balanceFigures(s.event, rows()) + '</div><div class="actions">' + button("cancel", "Close", true) + "</div>");
+    entryDialog.querySelector(".entry-close").focus();
     return;
   }
   if (b.dataset.act === "moreEntries") {
     const shown = journalShown.count;
     journalShown.count += journalWindow;
-    redrawJournal(article);
+    redrawList();
     // Reading goes on at the first entry added, or at the button for the next
     // ones; without either, such as a paper receipt for a Read account in the
     // last window, the entry's row takes the focus itself.

@@ -94,7 +94,7 @@ try {
   other.on("pageerror", (error) => errors.push(error.message));
   await other.goto(origin + "/#Journal/" + year.ID + "/" + ledger.ID);
   await other.locator("#fiscal-switch").waitFor({ state: "attached" });
-  await other.getByRole("button", { name: "Refresh entries" }).waitFor();
+  await other.locator(".list-actions").waitFor();
   await other.waitForTimeout(1500);
   assert.equal(await other.locator("dialog[open] #record").count(), 0);
   await other.close();

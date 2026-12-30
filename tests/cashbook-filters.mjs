@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { openFilters, showEntries } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 
@@ -56,13 +57,13 @@ try {
     const at = (e, query = "") => "#" + (e === ledger ? "Journal" : "Zahlungen") + "/" + year.ID + "/" + e.ID + query;
     const address = (where = page) => where.evaluate(() => decodeURIComponent(location.hash));
     const show = async (...choices) => {
-      if (!(await box.locator(".filter-box").evaluate((d) => d.open))) await box.locator(".filter-box > summary").click();
+      await openFilters(page);
       for (const [name, value] of choices) {
         const input = box.locator("[name=" + name + "]");
         if (["min", "max", "from", "until", "filter"].includes(name)) await input.fill(value);
         else await input.selectOption(value);
       }
-      await box.getByRole("button", { name: "Filter", exact: true }).click();
+      await showEntries(page);
       await settled();
     };
     const clear = () => page.locator('[data-clear-filter="*"]').first().click();
@@ -80,7 +81,7 @@ try {
     await link("Income").click();
     await settled();
     assert.deepEqual(await listed(), ["Collection box", "Dues paid twice", "Hall rent · " + helper, "Membership"].map((text) => text.split(" · ")[0]));
-    assert.deepEqual([await entries(), (await sums())[0], await chips(), await address()], ["4 entries", "€ 590,00", ["Counts as: Income"], at(ledger, "?flow=income")]);
+    assert.deepEqual([await entries(), (await sums())[0], await chips(), await address()], ["4 of 8 entries", "€ 590,00", ["Counts as: Income"], at(ledger, "?flow=income")]);
     await page.goBack();
     await link("Expenses").click();
     await settled();
@@ -92,7 +93,7 @@ try {
     assert.deepEqual([await chips(), await entries(), await address()], [[], "8 entries", at(ledger)]);
 
     // Whom a booking is with: chosen from those of the list, a typed name that is the contact's included.
-    if (!(await box.locator(".filter-box").evaluate((d) => d.open))) await box.locator(".filter-box > summary").click();
+    await openFilters(page);
     assert.deepEqual(await texts("#filter [name=partner] option"), ["All", helper + " (1)", "Pump works " + tag + " (3)"]);
     await show(["partner", firm.Target], ["min", "99,00+1"]);
     assert.deepEqual([await listed(), await chips(), await sums()],
@@ -123,7 +124,7 @@ try {
     await page.locator("article h1", { hasText: "Contacts" }).waitFor();
     assert.equal(await page.locator("#filter [name=filter]").inputValue(), "");
     await page.goBack();
-    await box.locator(".filter-box").waitFor();
+    await box.locator(".filter-toggle").waitFor();
     await settled();
     assert.deepEqual(await chips(), both);
     const other = await watched();
@@ -134,9 +135,9 @@ try {
     // A typed name stays out of the address as the search does, and comes back with the tab's history.
     await other.evaluate((hash) => (location.hash = hash), at(ledger));
     await other.waitForFunction(() => !document.querySelector(".chips .chip"));
-    await other.locator(".filter-box > summary").click();
+    await openFilters(other);
     await other.locator("#filter [name=partner]").selectOption(helper.toLowerCase());
-    await other.locator("#filter").getByRole("button", { name: "Filter", exact: true }).click();
+    await showEntries(other);
     await settled(other);
     assert.deepEqual([await chips(other), await address(other)], [["Business partner: " + helper], at(ledger)]);
     await other.reload();

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
+import { listAction } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { sheetOf } from "./sheet.mjs";
@@ -59,15 +60,15 @@ try {
 
     // The list: every booking on it goes, and a word says what stays.
     await page.goto(at("Journal"));
-    const copy = page.getByRole("button", { name: "Copy rows", exact: true }), save = page.getByRole("button", { name: "Save as Excel", exact: true });
-    await copy.click();
+    const copy = () => listAction(page, "copyRows"), save = () => listAction(page, "saveRows");
+    await copy();
     await done.getByText("3 bookings copied").waitFor();
     assert.equal(plain(await done.innerText()), "3 bookings copied Not included, being neither income nor expense: 2 × Incoming invoice, 1 × Opening balance");
     const pasted = [["2", "01.02." + y, "", "Membership", "", "500,00"], ["3", "10.03." + y, "Pump works " + tag, "'=Hose with coupling", "99,00", ""], ["4", "15.03." + y, "", "Collection box", "", "25,50"]];
     const clipboard = async () => (await page.evaluate(() => navigator.clipboard.readText())).split(/\r?\n/).map((line) => line.split("\t"));
     assert.deepEqual(await clipboard(), pasted);
     await audit("copied rows");
-    const list = await saved(() => save.click());
+    const list = await saved(save);
     await done.getByText("3 bookings saved as Excel").waitFor();
     assert.match(list.name, /^Bookings \d{4}-\d\d-\d\d\.xlsx$/);
     assert.deepEqual([1, 2, 3, 4, 5].map(list.row), [
@@ -82,12 +83,12 @@ try {
     await page.goto(at("Journal", "?flow=income"));
     await page.locator(".chips .chip", { hasText: "Income" }).waitFor();
     assert.equal(await done.innerText(), "");
-    await copy.click();
+    await copy();
     await done.getByText("2 bookings copied").waitFor();
     assert.deepEqual(await clipboard(), [pasted[0], pasted[2]]);
     // A browser that refuses to copy is no success.
     await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(Error("refused"))));
-    await copy.click();
+    await copy();
     await page.locator("#notice", { hasText: "This browser did not let BONFIRE copy. Save the rows as Excel instead." }).waitFor();
     assert.equal(await done.innerText(), "");
 
@@ -118,7 +119,7 @@ try {
       await signIn(basic(reader, password));
       await page.goto(at("Journal"));
       await page.reload();
-      await copy.click();
+      await copy();
       await done.getByText("3 bookings copied").waitFor();
       assert.equal(await page.getByRole("button", { name: /receipt slips/ }).count(), 0);
       await page.goto(at("Perioden"));

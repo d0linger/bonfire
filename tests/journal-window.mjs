@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, onlineClient } from "./local-api.mjs";
+import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 
 // A large cashbook draws its first 200 entries; the counts and totals cover
 // all of them, and "Show more" draws the rest where reading left off.
-const day = "2818-05-04";
 const call = await onlineClient();
-const year = await call("years", { Name: "Journal window exercise", Starts: day, Ends: day });
+const day = (await unusedYears(call, 2800, 2899))[0] + "-05-04";
+const year = await call("years", { Name: "Journal window exercise " + day.slice(0, 4), Starts: day, Ends: day });
 const ledger = (await call("events")).find((e) => e.Year === year.ID && e.General);
 assert.ok(ledger, "The fiscal year needs its general cashbook.");
 const tag = randomUUID().slice(0, 8);
@@ -17,8 +17,9 @@ const ops = Array.from({ length: total }, (_, i) => ({
   Seq: i + 1,
   Target: randomUUID(),
   Base: 0,
-  Kind: "income",
-  Data: { Date: day, Label: "Synthetic sale " + i + " " + tag, Amount: 100, Method: "Bar", Category: "Fest" },
+  ...(i
+    ? { Kind: "income", Data: { Date: day, Label: "Synthetic sale " + i + " " + tag, Amount: 100, Method: "Bar", Category: "Fest" } }
+    : { Kind: "opening", Data: { Date: day, Label: "Opening balance " + tag, Amount: 20000 } }),
 }));
 await call("online?event=" + ledger.ID, { Ops: ops });
 
@@ -44,7 +45,7 @@ try {
   const more = page.locator('[data-act="moreEntries"]');
   assert.equal(await page.locator(".journal-basis strong").innerText(), total + " entries");
   assert.equal(await rows.count(), 200);
-  assert.equal(compact((await page.locator(".sums dd").allInnerTexts())[0]), "€205,00");
+  assert.equal(compact((await page.locator(".sums dd").allInnerTexts())[0]), "€204,00");
   await page.getByText("The table lists 200 of 205 entries; the totals include all of them.", { exact: true }).waitFor();
   assert.equal(await more.innerText(), "Show 5 more");
   // Printed, the note on rows not listed stays and its button goes.
@@ -52,16 +53,13 @@ try {
   assert.ok(await page.getByText("The table lists 200 of 205 entries; the totals include all of them.", { exact: true }).isVisible());
   assert.equal(await more.isVisible(), false);
   await page.emulateMedia({ media: "screen" });
-  // While the table lists part of them, the totals name all entries.
-  const caption = page.locator(".sums-caption");
+  // While the table lists part of them, its totals name all entries.
   const footer = page.locator(".journal tfoot th");
-  assert.equal(await caption.textContent(), "Totals of all 205 entries");
   assert.equal(await footer.textContent(), "Totals of all 205 entries");
 
   await more.click();
   assert.equal(await rows.count(), total);
   assert.equal(await more.count(), 0);
-  assert.equal(await caption.textContent(), "Totals of the entries shown");
   assert.equal(await footer.textContent(), "Totals of the 205 entries shown");
   // Focus is on the first entry added, so reading goes on where it stopped.
   assert.equal(await page.evaluate(() => document.activeElement?.closest("tr") === document.querySelectorAll(".journal tbody tr")[200]), true);
@@ -69,8 +67,21 @@ try {
   // Another order starts again with the first window.
   await page.locator('[data-act="journalSort"]').click();
   assert.equal(await rows.count(), 200);
+  // The list starts with its entries: on a small computer screen eight of them
+  // are seen at once, on a phone seven above its quick navigation.
+  const seen = () =>
+    page.evaluate(() => {
+      scrollTo(0, 0);
+      const bar = document.querySelector("#tabbar"), end = bar.getClientRects().length ? bar.getBoundingClientRect().top : innerHeight;
+      return [...document.querySelectorAll(".journal tbody tr")].filter((row) => row.getBoundingClientRect().bottom <= end).length;
+    });
+  for (const [width, height, least] of [[1180, 820, 8], [390, 844, 7]]) {
+    await page.setViewportSize({ width, height });
+    const count = await seen();
+    assert.ok(count >= least, count + " entries are seen at " + width + " × " + height);
+  }
   assert.deepEqual(errors, []);
-  console.log("PASS journal window: 200 of 205 entries drawn, totals of all, show more and reset on a new order");
+  console.log("PASS journal window: 200 of 205 entries drawn, totals of all, show more, reset on a new order, and as many seen at once as promised");
 } finally {
   await browser.close();
 }

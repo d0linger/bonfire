@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { bookingLine, recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { holdCheck, openPage } from "./navigation.mjs";
@@ -212,10 +213,10 @@ try {
   await eventDialog
     .getByRole("button", { name: "Save", exact: true })
     .click();
-  await page.getByRole("cell", { name: eventBooking, exact: true }).waitFor().catch(async (error) => {
+  await bookingLine(page, eventBooking).waitFor().catch(async (error) => {
     throw Error((await eventDialog.locator(".entry-error").allTextContents()).join(" ") || error.message, { cause: error });
   });
-  await button("Record event transaction").click();
+  await recordBooking(page);
   const typePicker = eventDialog.locator("select[name=type]");
   await eventDialog.locator("[name=Label]").fill("Draft entry");
   await eventDialog.locator("[name=amount]").fill("18,25");
@@ -229,7 +230,7 @@ try {
     ["expense", "Geschirr", "3,34"],
     ["outlay", "Privat bezahlte Getränke", "10,00"],
   ]) {
-    await button("Record event transaction").click();
+    await recordBooking(page);
     await eventDialog.locator("select[name=type]").selectOption(type);
     await eventDialog
       .getByLabel(type === "expense" ? "What was it for?" : "Description", {
@@ -243,12 +244,9 @@ try {
     await eventDialog.getByLabel("Amount in EUR").fill(amount);
     await eventDialog.getByLabel("Date", { exact: true }).fill("2046-08-21");
     await submit("record");
-    await page
-      .getByRole("cell", {
-        name: type === "expense" ? label + " · Fiktiver Übungsmarkt" : label,
-        exact: true,
-      })
-      .waitFor();
+    await bookingLine(page, label).waitFor();
+    // An expense names whom it was paid to, below its name.
+    if (type === "expense") await page.getByRole("row").filter({ has: bookingLine(page, label) }).getByText("Fiktiver Übungsmarkt", { exact: true }).waitFor();
   }
   // On phones the overview is the first entry of the quick navigation.
   const home = page.locator("#tabbar").getByRole("link", { name: "Overview", exact: true });
@@ -273,10 +271,10 @@ try {
     .getByRole("heading", { name: "Cashbook", exact: true })
     .waitFor();
   assert.equal(
-    await page.getByRole("cell", { name: eventBooking, exact: true }).count(),
+    await bookingLine(page, eventBooking).count(),
     0,
   );
-  await button("Record transaction").click();
+  await recordBooking(page);
   const modal = page.getByRole("dialog", { name: "Record transaction" });
   await modal.waitFor();
   assert.match(
@@ -290,11 +288,12 @@ try {
   );
   await page.keyboard.press("Escape");
   assert.ok(
-    await button("Record transaction").evaluate(
+    // The quick navigation records on a phone, and has the focus again.
+    await page.locator('#tabbar [data-act="quickRecord"]').evaluate(
       (b) => b === document.activeElement,
     ),
   );
-  await button("Record transaction").click();
+  await recordBooking(page);
   const booking = "Eintritt " + randomUUID();
   await modal.locator("select[name=type]").selectOption("income");
   const editor = page.locator("#record");
@@ -315,10 +314,10 @@ try {
     .waitFor();
   await context.setOffline(false);
   await submit("record");
-  await page.getByRole("cell", { name: booking, exact: true }).waitFor();
+  await bookingLine(page, booking).waitFor();
   await page.reload();
   await go("Cashbook");
-  await page.getByRole("cell", { name: booking, exact: true }).waitFor();
+  await bookingLine(page, booking).waitFor();
   // On a phone a booking's buttons are in the details its name opens.
   await page
     .getByRole("row")
@@ -333,7 +332,7 @@ try {
     "Übungsbeleg 1",
   );
   await editor.getByRole("button", { name: "Cancel", exact: true }).click();
-  await button("Record transaction").click();
+  await recordBooking(page);
   const uncertain = "Wechselgeldbeleg " + randomUUID();
   await page.locator("#record [name=Label]").fill(uncertain);
   await page.locator("#record [name=amount]").fill("3,00");
@@ -353,9 +352,9 @@ try {
   assert.ok(await editor.evaluate(form => form.inert));
   assert.ok(await modal.locator("[name=type]").isDisabled());
   checked();
-  await page.getByRole("cell", { name: uncertain, exact: true }).waitFor();
+  await bookingLine(page, uncertain).waitFor();
   assert.equal(
-    await page.getByRole("cell", { name: uncertain, exact: true }).count(),
+    await bookingLine(page, uncertain).count(),
     1,
   );
   assert.equal(await page.locator("#record").count(), 0);
@@ -581,9 +580,9 @@ try {
     listedResult,
   );
   await button("Open event transactions").click();
-  await page.getByRole("cell", { name: eventBooking, exact: true }).waitFor();
+  await bookingLine(page, eventBooking).waitFor();
   assert.equal(
-    await page.getByRole("cell", { name: booking, exact: true }).count(),
+    await bookingLine(page, booking).count(),
     0,
   );
   assert.equal(
@@ -639,7 +638,7 @@ try {
   await writer
     .getByRole("button", { name: "Open event transactions" })
     .click();
-  await writer.getByRole("cell", { name: eventBooking, exact: true }).waitFor();
+  await bookingLine(writer, eventBooking).waitFor();
   await writer
     .getByRole("button", { name: "Record event transaction" })
     .click();

@@ -38,6 +38,9 @@ import {
   Image,
   Search,
   Paperclip,
+  Pencil,
+  Ellipsis,
+  ListFilter,
 } from "lucide";
 import { closure, zeroStart } from "./context.js";
 import { verbatim } from "./i18n.js";
@@ -107,6 +110,9 @@ const shapes = {
   Image,
   Search,
   Paperclip,
+  Pencil,
+  Ellipsis,
+  ListFilter,
 };
 export function icon(name) {
   return (
@@ -940,14 +946,18 @@ export function changeMoney(rows) {
 }
 const figure = (value) =>
   value == null ? '<span class="unknown">Pending</span>' : esc(eur(value));
-// The same figures as the overview, shown above the journal independent of its filters.
-export function balanceStrip(e, rows) {
-  const money = summary(rows);
-  const report = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"];
-  const { duplicate, start } = openingState(e, rows);
+// What the book balance is made of, independent of any filter.
+function bookFigures(e, rows) {
+  const report = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"], { opening, duplicate, zero, start } = openingState(e, rows);
+  return { money: summary(rows), opening, duplicate, zero, start, book: duplicate ? null : report.book_balance_cents, accounts: start == null ? [] : report.account_lines || [] };
+}
+// The same figures as the overview: in the dialog that the cashbook's balance
+// opens, and on its printed page.
+export function balanceFigures(e, rows) {
+  const { money, start, book, accounts } = bookFigures(e, rows);
   const cell = (title, value, cl = "") =>
     "<div" + (cl ? ' class="' + cl + '"' : "") + "><dt>" + title + "</dt><dd>" + figure(value) + "</dd></div>";
-  const lines = (start == null ? [] : report.account_lines || [])
+  const lines = accounts
     .map(
       (account) =>
         "<li><span>" +
@@ -960,8 +970,6 @@ export function balanceStrip(e, rows) {
     )
     .join("");
   return (
-    '<section class="stock featured" aria-label="Book balance of this workspace">' +
-    '<div class="panel-head"><h2>Book balance</h2><p class="muted">Entire workspace, independent of search and filters</p></div>' +
     '<dl class="figures">' +
     cell("Opening balance", start) +
     cell("Income", money.receipts) +
@@ -972,12 +980,31 @@ export function balanceStrip(e, rows) {
       money.ear,
       money.ear < 0 && (money.receipts || e.Closed) ? "negative" : "",
     ) +
-    cell("Book balance", duplicate ? null : report.book_balance_cents, "total") +
+    cell("Book balance", book, "total") +
     "</dl>" +
-    (lines ? '<ul class="account-lines" aria-label="Book balance by account">' + lines + "</ul>" : "") +
-    "</section>"
+    (lines ? '<ul class="account-lines" aria-label="Book balance by account">' + lines + "</ul>" : "")
   );
 }
+export const balanceStrip = (e, rows) =>
+  '<section class="stock featured print-only" aria-label="Book balance of this workspace">' +
+  '<div class="panel-head"><h2>Book balance</h2><p class="muted">Entire workspace, independent of search and filters</p></div>' + balanceFigures(e, rows) + "</section>";
+// The cashbook's balance beside its title, with how it is calculated or what
+// is missing for it. It opens the figures and the accounts.
+export function balanceHead(e, rows) {
+  const { money, opening, duplicate, zero, start, book } = bookFigures(e, rows);
+  const known = book != null && start != null, deposits = known ? book - start - money.ear : 0;
+  return (
+    '<button type="button" class="balance-head" data-act="bookBalance" aria-haspopup="dialog"><span>Book balance</span> <strong>' + figure(book) + "</strong> " +
+    '<span class="balance-made">' +
+    (known
+      ? "Calculated: " + sumOf(start, money.receipts, -money.paid, ...(deposits ? [deposits] : [])) + (deposits ? " in deposits" : "")
+      : openingNote(duplicate, zero, opening.length, false, book)) +
+    "</span>" + icon("ChevronRight") + "</button>"
+  );
+}
+// Actions needed less often, folded under one button. A choice folds them again.
+export const moreMenu = (inner) =>
+  '<details class="menu"><summary class="secondary"><span>More</span>' + icon("ChevronDown") + icon("Ellipsis") + '</summary><div class="menu-items">' + inner + "</div></details>";
 function eventCounts(rows, device, pending, conflicts, online) {
   const wallets = rows.filter((r) => r.Kind === "wallet");
   const counts = rows.filter((r) => r.Kind === "count");

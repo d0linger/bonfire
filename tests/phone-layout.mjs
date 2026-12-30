@@ -5,6 +5,7 @@
 // field whole, down to 320 px. Every booking here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
@@ -150,7 +151,7 @@ try {
       };
       // The lines of an invoice.
       await page.goto(origin + "/#Zahlungen/" + later.year.ID + "/" + copied);
-      await page.locator("main").getByRole("button", { name: "Record event transaction", exact: true }).first().click();
+      await recordBooking(page);
       const kind = dialog.locator("select[name=type]");
       if ((await kind.inputValue()) !== "sponsorship") await kind.selectOption("sponsorship");
       await dialog.locator("details.line-items > summary").click();
