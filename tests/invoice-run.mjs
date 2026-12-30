@@ -148,7 +148,7 @@ try {
   await actions.getByText("The document date cannot be in the future.").waitFor();
   await day.fill(today);
   await at.check("Issue 3 originals");
-  const first = (await records(spring)).nextNumber, question = "Issue 3 originals? No. " + first + " to " + (first + 2) + " Together € 800,00. After that there is one PDF to print, with one invoice per sponsor. Issued invoices can only be corrected. Yes, issue 3 Cancel";
+  const first = (await records(spring)).nextNumber, question = "Issue 3 originals? No. " + first + " to " + (first + 2) + " Together € 800,00. After that there is one PDF with all of them to print. Issued invoices can only be corrected. Yes, issue 3 Cancel";
   assert.equal(await at.told(), question);
   await at.fits("the question");
   await at.press("Cancel");

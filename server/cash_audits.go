@@ -364,7 +364,7 @@ func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error
 
 // openingUntil gives what a general cashbook started with as known on a day, as its reports state
 // it (reportBalances in app.js): the opening balance entered or, in a cashbook kept as a total, that
-// of the accounts its fiscal year documents for it. Nil where one is missing or two contradict.
+// of the accounts its fiscal year documents for it. Nil where none is known or two entered contradict.
 func openingUntil(ctx context.Context, tx pgx.Tx, event, year string, accounts bool, entries []row, day string) (*int64, error) {
 	standing, within := standingBalances(slices.DeleteFunc(slices.Clone(entries), func(r row) bool { return r.Data.Date > day }), accounts)
 	var sum int64
@@ -383,7 +383,7 @@ func openingUntil(ctx context.Context, tx pgx.Tx, event, year string, accounts b
 	if certain && len(opened) > 0 {
 		return &sum, nil
 	}
-	if accounts || year == "" {
+	if !certain || accounts || year == "" {
 		return nil, nil
 	}
 	balances, err := yearAccountBalances(ctx, tx, year)

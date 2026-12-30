@@ -409,6 +409,7 @@ try {
     // The balance beside the title opens on screen; on paper its figures stand below.
     balance: getComputedStyle(document.querySelector(".balance-head")).display,
     figures: document.querySelector(".stock").innerText.replace(/\s/g, ""),
+    stated: document.querySelector(".stock").getClientRects().length > 0,
     actions: [
       document.querySelector(".journal thead th:last-child"),
       document.querySelector(".journal tbody td:has(> .entry-actions)"),
@@ -418,6 +419,7 @@ try {
   assert.deepEqual([printed.sidebar, printed.topbar, printed.head, printed.background], ["none", "none", "table-header-group", "rgb(255, 255, 255)"]);
   assert.deepEqual([printed.search, printed.choices, printed.balance, ...printed.actions], ["none", "none", "none", "none", "none", "none"]);
   assert.match(printed.figures, /Openingbalance€100,00.*Bookbalance€128,00/);
+  assert.ok(printed.stated, "The balance's figures are on paper.");
   assert.ok(printed.table >= printed.page * 0.9, "The printed table does not span the page.");
   // A closed year's documented accounts: one with bookings keeps its button,
   // one without has an empty action cell, and where none has bookings no row

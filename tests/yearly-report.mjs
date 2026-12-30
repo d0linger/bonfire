@@ -111,6 +111,16 @@ try {
     const [savings, bank] = [...report.cells].filter(([, c]) => ["Savings " + tag, "Bank " + tag].includes(c.v)).slice(2).map(([place, c]) => [c.v, report.cells.get("F" + place.slice(1))?.v]).sort(([a], [b]) => b.localeCompare(a));
     assert.deepEqual([savings, bank, report.right("Cash balance on " + day("12-31")).v], [["Savings " + tag, 5000], ["Bank " + tag, undefined], ""]);
     assert.ok(report.find("Karl Winter") && report.find("Cash auditor"));
+    // A second opening balance that contradicts the first leaves both open, whatever the accounts state.
+    if (phone) {
+      await call("online?event=" + ledger.ID, { Ops: [op("opening", { Date: day("02-02"), Label: "Another balance", Amount: 100 })] });
+      await page.reload();
+      await page.getByRole("button", { name: "Yearly report as an Excel file" }).click();
+      await dialog.getByLabel("Bookings up to").fill(day("12-31"));
+      const open = await saved(() => dialog.getByRole("button", { name: "Save Excel file" }).click());
+      const stated = (what) => (open.find(what) ? open.right(what)?.v ?? "" : "not in the report");
+      assert.deepEqual(["Cash balance on " + day("01-01"), "Profit", "Book balance"].map(stated), ["", 426.5, ""]);
+    }
 
     // Who may only read takes the listed bookings along too, and no report.
     if (!phone) {

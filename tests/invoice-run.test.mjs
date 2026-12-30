@@ -72,7 +72,7 @@ test("the buttons say what is issued, and what keeps it from being issued", () =
   const said = (ticked, more) => text(runActions(list, ticked, { ...state, ...more }));
   assert.equal(said(all), "Issue 3 originals The originals receive receipt numbers 6000 to 6002 and are archived. After that they can only be corrected.");
   assert.equal(said(["tent"]), "Issue original The original receives receipt number 6000 and is archived. After that it can only be corrected.");
-  assert.equal(said(all, { asking: true }), "Issue 3 originals? No. 6000 to 6002 Together € 650,00. After that there is one PDF to print, with one invoice per sponsor. Issued invoices can only be corrected. Yes, issue 3 Cancel");
+  assert.equal(said(all, { asking: true }), "Issue 3 originals? No. 6000 to 6002 Together € 650,00. After that there is one PDF with all of them to print. Issued invoices can only be corrected. Yes, issue 3 Cancel");
   assert.equal(said(["tent"], { asking: true }), "Issue original no. 6000? € 200,00. An issued invoice can only be corrected. Yes, issue Cancel");
   // Without one ticked, or without enough numbers, nothing is asked.
   for (const [ticked, more, why] of [

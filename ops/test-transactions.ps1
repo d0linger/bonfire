@@ -75,11 +75,16 @@ try {
     Set-Content -LiteralPath $CoverProfile -Value (@('mode: set') + $reached.GetEnumerator().ForEach({ "$($_.Key) $($_.Value)" }))
   }
 } finally {
-  foreach ($part in $parts) {
-    if ($part.Process -and !$part.Process.HasExited) { $part.Process.Kill($true); $part.Process.WaitForExit() }
-    if ($part.Started) { docker rm --force --volumes $part.Name | Out-Null }
+  try {
+    foreach ($part in $parts) {
+      if ($part.Process -and !$part.Process.HasExited) { $part.Process.Kill($true); $part.Process.WaitForExit() }
+    }
+    # In one command, so that one that cannot be removed does not keep the other.
+    $started = @($parts | Where-Object { $_.Started } | ForEach-Object { $_.Name })
+    if ($started) { docker rm --force --volumes @started | Out-Null }
+    if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+  } finally {
+    [Environment]::SetEnvironmentVariable('POSTGRES_PASSWORD',$original,'Process')
+    Pop-Location
   }
-  if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
-  [Environment]::SetEnvironmentVariable('POSTGRES_PASSWORD',$original,'Process')
-  Pop-Location
 }

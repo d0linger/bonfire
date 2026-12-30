@@ -3686,7 +3686,7 @@
   "Issue {} originals? No. {} to {}": "{} Originale ausstellen? Nr. {} bis {}",
   "Issue {} originals": "{} Originale ausstellen",
   "{}. An issued invoice can only be corrected.": "{}. Eine ausgestellte Rechnung lässt sich nur noch korrigieren.",
-  "Together {}. After that there is one PDF to print, with one invoice per sponsor. Issued invoices can only be corrected.": "Zusammen {}. Danach gibt es ein PDF zum Drucken, je Sponsor eine Rechnung. Ausgestellte Rechnungen lassen sich nur noch korrigieren.",
+  "Together {}. After that there is one PDF with all of them to print. Issued invoices can only be corrected.": "Zusammen {}. Danach gibt es ein PDF mit allen zum Drucken. Ausgestellte Rechnungen lassen sich nur noch korrigieren.",
   "Yes, issue {}": "Ja, {} ausstellen",
   "Tick at least one.": "Haken Sie mindestens einen Eintrag an.",
   "Only {} receipt numbers are available. Tick no more than that.": "Es sind nur noch {} Belegnummern verfügbar. Haken Sie nicht mehr an.",

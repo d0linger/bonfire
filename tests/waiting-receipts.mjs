@@ -210,6 +210,29 @@ async function collect() {
   await page.getByRole("button", { name: "Photograph receipts" }).click();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
   assert.equal(await rows.count(), 4);
+  // One removed while the list was still on its way does not come back with it.
+  await page.route(sending, losing);
+  await take("#888888");
+  await rows.nth(4).getByRole("button", { name: "Try again" }).waitFor();
+  await page.unroute(sending);
+  await at.context.clearCookies();
+  await rows.nth(4).getByRole("button", { name: "Try again" }).click();
+  let arrive = null;
+  const late = new Promise((done) => (arrive = done));
+  await page.route(sending, async (r) => {
+    const response = await r.fetch();
+    await late;
+    await r.fulfill({ response });
+  });
+  await signIn();
+  await menu(1).click();
+  await rows.first().getByRole("button", { name: "Remove" }).click();
+  await ask.getByRole("button", { name: "Remove receipt" }).click();
+  await until("it is gone from the list", async () => (await rows.count()) === 0);
+  arrive();
+  await says.getByText("4 receipts are waiting for their booking").waitFor();
+  await page.unroute(sending);
+  assert.deepEqual([await rows.count(), (await waiting()).length], [4, 4]);
   // Leaving waits for what is on its way. A double click asks nothing, and who stays rather than
   // lose it still leaves once it is saved.
   goOn = await slow(sending);

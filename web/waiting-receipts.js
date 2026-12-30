@@ -190,7 +190,7 @@ function summary({ loading, failed, kept }) {
  *   counted: is told how many wait. book: books them, from the one given. leave: closes the dialog
  */
 export function collectReceipts(dialog, { user, api, ask, counted, book, leave }) {
-  const list = receiptsUnsent(user) ? unsettled(collected.list) : [], over = new AbortController(), part = (name) => dialog.querySelector(name);
+  const list = receiptsUnsent(user) ? unsettled(collected.list) : [], removed = new Set(), over = new AbortController(), part = (name) => dialog.querySelector(name);
   collected = { user, list };
   let loading = true, failed = "";
   const paint = () => {
@@ -221,7 +221,7 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
       const stored = await api("waiting-receipts"), here = new Map(list.map((x) => [x.ID, x]));
       // One whose answer was lost turns out to be there.
       for (const r of stored) if (here.has(r.ID)) Object.assign(here.get(r.ID), { ...r, Note: here.get(r.ID).Note, noted: r.Note, kept: true, why: "", file: null, body: null });
-      list.unshift(...stored.filter(({ ID }) => !here.has(ID)).map((r) => ({ ...r, noted: r.Note, kept: true })));
+      list.unshift(...stored.filter(({ ID }) => !here.has(ID) && !removed.has(ID)).map((r) => ({ ...r, noted: r.Note, kept: true })));
     } catch (e) {
       if (e.status === 401) return;
       failed = e.message;
@@ -259,6 +259,8 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
       while (x.busy) await new Promise((done) => setTimeout(done, 100));
       try {
         if (x.kept || x.body) await api("waiting-receipts/change", { ID: x.ID, Remove: true });
+        // A list asked for before may still name it.
+        removed.add(x.ID);
       } catch (e) {
         if (e.status !== 401) Object.assign(x, { why: reason(e), final: x.kept });
         return paint();

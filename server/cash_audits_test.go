@@ -160,9 +160,12 @@ func TestOpeningOfAuditedBooks(t *testing.T) {
 	got = append(got, audited())
 	enter("opening", "1997-01-01", 9000)
 	got = append(got, audited())
-	// Without accounts, with accounts still to be counted, with the balances of both, with one entered.
-	if !slices.Equal(got, []string{"none", "none", "none", "10000", "9000"}) {
-		t.Fatalf("the opening balance of five audits: %v", got)
+	enter("opening", "1997-03-01", 9000)
+	got = append(got, audited())
+	// Without accounts, with accounts still to be counted, with the balances of both, with one
+	// entered, with another that contradicts it.
+	if !slices.Equal(got, []string{"none", "none", "none", "10000", "9000", "none"}) {
+		t.Fatalf("the opening balance of six audits: %v", got)
 	}
 }
 
@@ -242,8 +245,8 @@ func TestCashAudits(t *testing.T) {
 		"more than there are":     {422, "Check how many bookings were compared with their receipts.", map[string]any{"Compared": 3}},
 		"without its books":       {422, "Invalid input.", map[string]any{"Books": nil}},
 		"a correction with books": {422, "Invalid input.", map[string]any{"Revision": 1}},
-		"beyond the year":         {422, auditDay, books("1999-01-01", 3, 9000, 2460)},
-		"before the year":         {422, auditDay, books("2025-12-31", 0, 0, 0)},
+		"beyond the year":         {422, auditDay, map[string]any{"Day": "1999-01-02", "Books": map[string]any{"Until": "1999-01-01", "Bookings": 3, "Income": 9000, "Spent": 2460}}},
+		"before the year":         {422, auditDay, books("1997-12-31", 0, 0, 0)},
 		"until no day":            {422, auditDay, books("", 2, 9000, 2360)},
 		"with another count":      {409, "The books have changed meanwhile. Check the figures again.", books(day, 3, 9000, 2360)},
 		"with another income":     {409, "The books have changed meanwhile. Check the figures again.", books(day, 2, 9001, 2360)},

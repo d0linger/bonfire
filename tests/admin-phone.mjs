@@ -58,7 +58,8 @@ try {
         range.setStart(node, word.index);
         range.setEnd(node, word.index + word[0].length);
         if (!long && new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) cut.push(word[0]);
-        if (range.getBoundingClientRect().right > edge) out.push(word[0]);
+        // The end of a line is rounded.
+        if (range.getBoundingClientRect().right > edge + 1) out.push(word[0]);
       }
     }
     for (const item of main.querySelectorAll(".list :is(button, a, td)"))

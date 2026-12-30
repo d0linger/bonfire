@@ -71,7 +71,7 @@ export function runActions(due, chosen, { next, left, asking, sources, done }) {
     return (
       before + '<div class="doc-confirm" role="group" aria-label="Issue original"><p><strong>' +
       esc(n === 1 ? "Issue original no. " + next + "?" : "Issue " + n + " originals? No. " + next + " to " + last) + "</strong></p><p>" +
-      esc(n === 1 ? total(ticked) + ". An issued invoice can only be corrected." : "Together " + total(ticked) + ". After that there is one PDF to print, with one invoice per sponsor. Issued invoices can only be corrected.") +
+      esc(n === 1 ? total(ticked) + ". An issued invoice can only be corrected." : "Together " + total(ticked) + ". After that there is one PDF with all of them to print. Issued invoices can only be corrected.") +
       '</p><div class="actions"><button type="button" data-act="docIssue" data-number="' + next + '" data-sources="' + esc(sources) + '">' + esc(n === 1 ? "Yes, issue" : "Yes, issue " + n) +
       '</button><button type="button" class="secondary" data-act="docCancel">Cancel</button></div></div>'
     );

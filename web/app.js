@@ -2839,7 +2839,7 @@ async function documentedAccounts() {
 async function reportBalances(all, asOf, money, entered = new Map()) {
   // What the report's day knows: an opening balance of a later period is not yet.
   const until = all.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= asOf));
-  const { start } = openingState(s.event, until);
+  const { start, duplicate } = openingState(s.event, until);
   if (s.event.Accounts) {
     // With account assignment the cashbook holds each account's balance.
     const unassigned = translatedIn(interfaceLanguage(), "Unassigned");
@@ -2865,7 +2865,8 @@ async function reportBalances(all, asOf, money, entered = new Map()) {
   const yearEnd = asOf === s.event.Ends && documented.every((b) => b.Actual != null);
   const opened = documented.length && documented.every((b) => b.Opening != null) ? documented.reduce((n, b) => n + b.Opening, 0) : null;
   return {
-    start: start ?? opened,
+    // Two entered that contradict each other leave it open, as in the cashbook.
+    start: duplicate ? null : start ?? opened,
     openings: documented.map((b) => ({ label: b.Name, amount: money(b.Opening) })),
     closings: yearEnd ? documented.map((b) => ({ label: b.Name, amount: money(b.Actual) })) : [],
     // A balance stated for the audit counts; at the year's end the recorded one.
@@ -7832,7 +7833,7 @@ async function originalsFit(button, request) {
   const { subjects, ...one } = request;
   if (!subjects) return true;
   const form = article.querySelector("#documents"), asked = JSON.stringify(request);
-  const still = () => JSON.stringify(documentRequestOf(form)) === asked;
+  const still = () => form.isConnected && JSON.stringify(documentRequestOf(form)) === asked;
   button.disabled = true;
   button.textContent = "Checking…";
   const { snapshot, render: renderDocument } = await import("./export.js");
@@ -14602,11 +14603,13 @@ function singleKeys() {
 }
 const pageSearch = () =>
   [...article.querySelectorAll('input[type="search"]')].find((field) => !field.disabled && field.offsetParent !== null);
+// In a narrow window the quick navigation has the button.
 const pageRecord = () =>
-  [...article.querySelectorAll('[data-act="focusEntry"]')].find((b) => !b.disabled && b.offsetParent !== null);
+  [...article.querySelectorAll('[data-act="focusEntry"]'), ...document.querySelectorAll('#tabbar [data-act="quickRecord"]')]
+    .find((b) => !b.disabled && b.getClientRects().length);
 function markShortcuts() {
   const on = singleKeys();
-  for (const el of article.querySelectorAll("[aria-keyshortcuts]")) el.removeAttribute("aria-keyshortcuts");
+  for (const el of document.querySelectorAll("#content [aria-keyshortcuts], #tabbar [aria-keyshortcuts]")) el.removeAttribute("aria-keyshortcuts");
   if (!on) return;
   pageRecord()?.setAttribute("aria-keyshortcuts", "N");
   pageSearch()?.setAttribute("aria-keyshortcuts", "/");

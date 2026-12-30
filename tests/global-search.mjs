@@ -140,6 +140,15 @@ try {
   await openDialog(page);
   await page.keyboard.press("Escape");
   await noDialog(page);
+  // In a narrow window that button is in the quick navigation.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 500, height: wide.height });
+  await page.locator("article h1").first().click();
+  await page.keyboard.press("n");
+  await page.locator("#entry-dialog [data-quick-kind]").first().waitFor();
+  await page.keyboard.press("Escape");
+  await noDialog(page);
+  await page.setViewportSize(wide);
   await page.locator("article h1").first().click();
   await page.keyboard.press("/");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-keyshortcuts")), "/");
