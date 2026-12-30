@@ -10,12 +10,30 @@
 // letters a PDF names without carrying them are files of BONFIRE, fetched
 // when one is needed (build.mjs). The build for older browsers serves phones
 // that are no longer updated.
-import { GlobalWorkerOptions, OPS, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { OPS, PDFWorker, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
-GlobalWorkerOptions.workerSrc = "/pdf-worker.js";
-const read = async (blob) =>
-  getDocument({
-    data: new Uint8Array(await blob.arrayBuffer()),
+// Each file gets a worker started here. pdf.js would do without any once one
+// could not be loaded, as without a network for a moment, and then show no PDF
+// until the app starts anew.
+async function startWorker() {
+  const port = new Worker("/pdf-worker.js", { type: "module" });
+  try {
+    // Its first message says that it is there.
+    await new Promise((resolve, reject) => {
+      port.onmessage = resolve;
+      port.onerror = () => reject(Error("Could not load the print preview."));
+    });
+    return { port, worker: new PDFWorker({ port }) };
+  } catch (e) {
+    port.terminate();
+    throw e;
+  }
+}
+async function read(blob) {
+  const data = new Uint8Array(await blob.arrayBuffer()), { port, worker } = await startWorker();
+  const task = getDocument({
+    data,
+    worker,
     disableWorkerRendering: true,
     // Glyphs are drawn as paths; no font is installed in the page.
     disableFontFace: true,
@@ -27,6 +45,18 @@ const read = async (blob) =>
     // Nobody should read half a page: what cannot be drawn fails it.
     stopAtErrors: true,
   });
+  return {
+    promise: task.promise,
+    async destroy() {
+      try {
+        await task.destroy();
+      } finally {
+        worker.destroy();
+        port.terminate();
+      }
+    },
+  };
+}
 // The words of a page, which follow its picture for screen readers.
 async function wordsOf(page) {
   const text = document.createElement("div");
@@ -73,9 +103,9 @@ export async function displayPdf(host, blob) {
 }
 
 // Every page of a PDF BONFIRE made: the first as wide as the host and, below
-// it, all of them small; a press shows one of those large instead. named says
-// what a page is called, and turned is told which one is shown.
-export async function displayPages(host, blob, named, turned) {
+// it, all of them small; a press shows one of those large instead. say gives a
+// text in the reader's language, and turned is told which page is shown.
+export async function displayPages(host, blob, say, turned) {
   const large = document.createElement("div"), strip = document.createElement("div");
   // Each look at the file ends with it, as nothing tells when the place is gone.
   const look = async (work) => {
@@ -86,6 +116,15 @@ export async function displayPages(host, blob, named, turned) {
       await file.close();
     }
   };
+  // What stands in the large place: the page, or why it is not there.
+  const put = (number, ...what) => {
+    // Phones limit the memory of all pictures: the one not shown gives its back.
+    const gone = large.querySelector("canvas");
+    if (gone) gone.width = 0;
+    large.replaceChildren(...what);
+    for (const [i, b] of [...strip.children].entries()) b.setAttribute("aria-current", i + 1 === number ? "page" : "false");
+    turned(number, strip.children.length);
+  };
   // One large page is drawn at a time: the next one asked for takes the file
   // over, which ends the drawing of this one, and closes it.
   let asked = 0, opened = null;
@@ -95,15 +134,10 @@ export async function displayPages(host, blob, named, turned) {
     try {
       file = await (opened ||= openPdf(blob));
       const [canvas, words] = await file.draw(number, () => large.clientWidth || 600);
-      // Phones limit the memory of all pictures: the one not shown gives its back.
-      const gone = mine === asked ? large.querySelector("canvas") : canvas;
-      if (gone) gone.width = 0;
-      if (gone === canvas) return;
+      if (mine !== asked) return void (canvas.width = 0);
       canvas.setAttribute("role", "img");
-      canvas.setAttribute("aria-label", named(number));
-      large.replaceChildren(canvas, words);
-      for (const [i, b] of [...strip.children].entries()) b.setAttribute("aria-current", i + 1 === number ? "page" : "false");
-      turned(number, file.pages);
+      canvas.setAttribute("aria-label", say("Page " + number));
+      put(number, canvas, words);
     } catch (e) {
       if (mine === asked) throw e;
     } finally {
@@ -117,13 +151,18 @@ export async function displayPages(host, blob, named, turned) {
   strip.className = "pdf-strip";
   strip.addEventListener("click", ({ target }) => {
     const b = target.closest("button");
-    if (b) show([...strip.children].indexOf(b) + 1).then(() => large.scrollIntoView({ block: "nearest" }));
+    if (!b) return;
+    // A press that failed says nothing any more once the next one came.
+    const number = [...strip.children].indexOf(b) + 1, drawn = show(number), mine = asked;
+    drawn
+      .catch(() => mine === asked && put(number, Object.assign(document.createElement("p"), { textContent: say("This page cannot be shown here. The downloaded file has it.") })))
+      .then(() => mine === asked && large.scrollIntoView({ block: "nearest" }));
   });
   host.classList.add("pdf-pages");
   host.replaceChildren(large, strip);
   await look(async (file) => {
     for (let n = 1; n <= file.pages; n++)
-      strip.append(Object.assign(document.createElement("button"), { type: "button", textContent: named(n) }));
+      strip.append(Object.assign(document.createElement("button"), { type: "button", textContent: say("Page " + n) }));
   });
   await show(1);
   // The small ones follow one after the other, as long as they are wanted.

@@ -7648,7 +7648,7 @@ async function showFolder(request, host, status, wanted) {
   article.querySelector("#doc-actions").innerHTML = documentActions(documentKind("folder"), request);
   const sheet = document.createElement("div");
   host.replaceChildren(sheet);
-  await displayPages(sheet, made.pdf, (n) => translatedIn(language, "Page " + n), (n, count) => {
+  await displayPages(sheet, made.pdf, (text) => translatedIn(language, text), (n, count) => {
     if (!wanted()) return;
     host.removeAttribute("aria-busy");
     status.textContent = "Event folder · A4 · Page " + n + " of " + count;

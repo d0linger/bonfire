@@ -81,6 +81,14 @@ try {
     await shown(16, 18);
     await page.locator(".pdf-large").getByText("Price list", { exact: true }).waitFor({ state: "attached" });
     assert.deepEqual([await page.evaluate(() => window.openedFiles) - opened, await current(), await page.locator(".pdf-large canvas").count()], [1, [16], 1]);
+    // Without a network for a moment the page says so in its place, and the next press shows it.
+    await page.route("**/pdf-worker.js", (route) => route.abort());
+    await small.nth(1).click();
+    await page.locator(".pdf-large").getByText("This page cannot be shown here. The downloaded file has it.", { exact: true }).waitFor();
+    assert.deepEqual([await current(), await page.locator(".pdf-large canvas").count()], [[2], 0]);
+    await page.unroute("**/pdf-worker.js");
+    await small.nth(1).click();
+    await page.locator(".pdf-large").getByText("Cash count sheet Till 1", { exact: true }).waitFor({ state: "attached" });
     const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((node) => node.target) })), [], width + " px");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "wider than the screen");
