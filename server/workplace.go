@@ -16,7 +16,11 @@ func (a *app) workplace(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	id := r.URL.Query().Get("event")
 	if id == "" {
-		return map[string]string{"user": user, "role": role}, nil
+		resets, err := a.serverResets(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"user": user, "role": role, "resets": resets}, nil
 	}
 	if !idPattern.MatchString(id) {
 		return nil, fail("Invalid workspace.")

@@ -15,6 +15,23 @@ docker compose exec backup /app/bonfire operator-backup schedule local bookings 
 
 Use `s3` when the worker has an approved S3 destination. The first schedule runs at 02:00 in the configured worker timezone, with 30 days of local retention. The second one follows what is entered and keeps the archives in steps, as described in [the administration guide](VERWALTUNG-BACKUP.md#wann-gesichert-wird-und-was-bleibt). `bookings` stands in the place of the cron expression and `steps` in that of the days; either can be used without the other. Use your approved retention period. These commands cannot probe or promote an archive.
 
+## Reset a password from the host
+
+When somebody forgets the password, another administrator resets it under **Administration → Users**. If no administrator can sign in, the operator resets it at the server, in the same authorized Docker session:
+
+```sh
+docker compose exec backup /app/bonfire operator-account reset <sign-in name>
+```
+
+With another container interface, open a console in the container `backup` and run the part from `/app/bonfire` on. The command names the account, asks for its sign-in name once more and prints a one-time password. An unknown name lists the administrators instead.
+
+- The password is valid for 30 minutes. It opens nothing but the choice of a new password and is void as soon as one is chosen. If it expires, run the command again.
+- The reset ends every session of the account on every device and removes its passkeys, its authenticator and its recovery codes, so they are set up again afterwards.
+- The audit log records the reset under `service/operator`, without the password. Every account, also one that may only read, sees a notice on its overview for 14 days.
+- The command only works on active accounts. An administrator reactivates a disabled one.
+
+The command talks to the database itself, not to the backup worker, so it also works with `compose.operator-backups.yaml`. Whoever can run it has access to the database already. `BONFIRE_ADMIN_PASSWORD` only applies to the very first start of an empty installation; changing it later resets nothing.
+
 ## Restore an archive from the host
 
 `operator-backup restore` verifies an archive and takes it over in one job. It is the restore for an operator with access to the host, also when no administrator can sign in. It is the only restore that admits the archive of another installation, so a rebuilt host can take over the backup of the installation it replaces. A browser cannot ask for it, and the worker refuses it while `BONFIRE_BACKUP_OPERATOR_ONLY` is set.

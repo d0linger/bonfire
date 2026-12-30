@@ -3743,5 +3743,10 @@
   "The receipts stay on this {}, even if you close BONFIRE. They are sent by themselves as soon as BONFIRE is open with a network.": "Die Belege bleiben auf diesem {}, auch wenn Sie BONFIRE schließen. Sie werden von selbst gesendet, sobald BONFIRE mit Netz offen ist.",
   "on this {}": "auf diesem {}",
   "phone": "Handy",
-  "device": "Gerät"
+  "device": "Gerät",
+  "Forgotten your password?": "Passwort vergessen?",
+  "Another administrator can reset it under Administration, Users. If there is none, a single command does it, in the container “backup” on the server:": "Ein anderer Administrator setzt es unter Verwaltung, Benutzer zurück. Gibt es keinen, geht es mit einem einzigen Befehl, am Server im Container „backup“:",
+  "A password was reset at the server": "Ein Passwort wurde am Server zurückgesetzt",
+  "If you do not know about it, ask who did it.": "Wissen Sie nichts davon, fragen Sie nach, wer das war.",
+  "The one-time password has expired. Create a new one at the server.": "Das Einmalpasswort ist abgelaufen. Erstellen Sie am Server ein neues."
 }

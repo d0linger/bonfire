@@ -396,10 +396,15 @@ func (a *app) authenticateDigest(ctx context.Context, db authDB, r *http.Request
 			return "", "", basicProof{}, err
 		}
 	}
-	passwordOK := bcrypt.CompareHashAndPassword([]byte(digest), []byte(pw)) == nil
+	comparable, ended := comparableDigest(digest, time.Now())
+	passwordOK := bcrypt.CompareHashAndPassword(comparable, []byte(pw)) == nil
 	releaseSlot()
 	if !passwordOK || !knownAccount || (changeRequired && r.URL.Path != "/api/login") {
 		return "", "", basicProof{}, deny
+	}
+	// Said only to who has the password.
+	if ended {
+		return "", "", basicProof{}, problem{401, "The one-time password has expired. Create a new one at the server."}
 	}
 	// Phase 2 holds a connection and may wait for another sign-in of the
 	// same account. lockSlots (half the pool, see lockSlotCount) bounds such
@@ -747,6 +752,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "operator-backup" {
 		if err := runOperatorBackup(os.Args[2:]); err != nil {
 			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "operator-account" {
+		// Read by a person at a console, not by a log collector.
+		if err := runOperatorAccount(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 		return
 	}

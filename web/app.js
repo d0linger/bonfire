@@ -10117,6 +10117,12 @@ async function signInInstead() {
   show();
   article.querySelector("[name=user]")?.focus();
 }
+// What helps when nobody knows the password any more. It opens by itself once
+// a sign-in was refused.
+const forgottenPassword =
+  '<details class="forgotten"><summary>Forgotten your password?</summary>' +
+  "<p>Another administrator can reset it under Administration, Users. If there is none, a single command does it, in the container “backup” on the server:</p>" +
+  "<code>/app/bonfire operator-account reset …</code></details>";
 function authSurface() {
   const brand = document.querySelector("#sidebar header").outerHTML;
   let title, content, secondary;
@@ -10199,7 +10205,8 @@ function authSurface() {
         : "") +
       (offlineEnabled
         ? button("profileHelp", "Offline profiles and backups", true)
-        : "");
+        : "") +
+      forgottenPassword;
   }
   return (
     '<div class="auth-card">' +
@@ -10347,11 +10354,23 @@ function backupFindings(answer) {
     ];
   }));
 }
+// Every account hears for 14 days of a password reset at the server, whatever
+// its role: it takes no administrator in BONFIRE, so others have to notice one
+// that nobody asked for.
+function paintResets(shown) {
+  const box = document.querySelector("#reset-check"),
+    resets = (shown && onlineUser?.resets) || [];
+  box.hidden = !resets.length;
+  box.querySelector("ul").replaceChildren(
+    ...resets.map(({ Account, At }) => Object.assign(document.createElement("li"), { textContent: verbatim(Account) + " · " + clockTime(At) })),
+  );
+}
 function paintChecks() {
   const box = document.querySelector("#backup-check"),
     log = document.querySelector("#log-check");
-  const watched =
-    logged && !offlineEnabled && onlineUser?.role === "Admin" && ["Übersicht", "Geschäftsjahre"].includes(page);
+  const start = logged && !offlineEnabled && ["Übersicht", "Geschäftsjahre"].includes(page);
+  const watched = start && onlineUser?.role === "Admin";
+  paintResets(start);
   if (!logged) {
     backupProblems = [];
     auditLog = {};
@@ -11824,7 +11843,7 @@ async function submit(f) {
         article.querySelector("[name=pass]")?.focus();
       } else if (id === "loginFactor") {
         f.elements.otp.select();
-      }
+      } else if (res.status === 401) article.querySelector(".forgotten").open = true;
       throw Error(await refusal(res));
     }
     const result = await answerOf(res);
