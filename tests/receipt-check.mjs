@@ -63,6 +63,8 @@ const visit = async (width, height, touch, storageState) => {
     sent.length = 0;
     await listAction(page, "checkReceipts");
     await page.getByRole("dialog", { name: "Check receipts" }).waitFor();
+    // The event of an earlier closing that arrives only now ends nothing.
+    await page.locator("#entry-dialog").dispatchEvent("close");
   };
   const plain = async (what) => {
     const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();

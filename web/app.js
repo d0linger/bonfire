@@ -382,6 +382,7 @@ function closeEditor() {
   }
   if (!entryDialog.open) return;
   entryDialog.close();
+  releaseSharedReceipt();
   endReceiptRun();
   entryDialog.classList.remove("detail-drawer", "print-report", "receipt-check", "receipt-booking");
   delete entryDialog.dataset.recordWorkspace;
@@ -618,22 +619,25 @@ entryDialog.addEventListener("input", (e) => {
   if (box && !box.hidden) box.scrollIntoView({ block: "nearest" });
 });
 entryDialog.addEventListener("input", keepDraft);
-// A shared receipt or a shortcut waits while another entry is open, such as a
-// resumed draft, and is taken once that closes.
-entryDialog.addEventListener("close", () => {
-  // A shared receipt leaves the device once its document is saved or
-  // discarded; until then a reload brings it back.
+// A shared receipt leaves the device once its document is saved or discarded;
+// until then a reload brings it back. Done as the entry closes: the dialog says
+// so only with the next frame, when the entry resumed in it may hold the receipt.
+let released = Promise.resolve();
+function releaseSharedReceipt() {
   const shared = entryDialog.dataset.sharedReceipt;
   delete entryDialog.dataset.sharedReceipt;
   // A draft set aside as the session ended keeps it for its resumption.
-  const kept = !!shared && suspendedRecord?.sharedReceipt === shared;
-  if (shared && !kept) releaseTabReceipt(shared);
-  const done = shared && !kept && "caches" in window ? caches.open("share-pending").then((cache) => cache.delete(shared)).catch(() => {}) : null;
+  if (!shared || suspendedRecord?.sharedReceipt === shared) return;
+  releaseTabReceipt(shared);
+  if ("caches" in window) released = caches.open("share-pending").then((cache) => cache.delete(shared)).then(() => {}, () => {});
+}
+// A shared receipt or a shortcut waits while another entry is open, such as a
+// resumed draft, and is taken once that closes.
+entryDialog.addEventListener("close", () => {
   // Removed before the next one is looked for, so it is not opened again. The
   // action that takes one holds back every click meanwhile, so it starts only
   // when there is one.
-  if (!offlineEnabled && s && onlineUser) void (done || Promise.resolve()).then(sharedReceiptStored).then((stored) => (stored || shortcutWanted()) && offerSharedReceipt());
-  else void done;
+  if (!offlineEnabled && s && onlineUser) void released.then(sharedReceiptStored).then((stored) => (stored || shortcutWanted()) && offerSharedReceipt());
 });
 // A field that refuses the save is shown, also where its part was folded away.
 entryDialog.addEventListener("invalid", (event) => event.target.closest("details:not([open])")?.setAttribute("open", ""), true);

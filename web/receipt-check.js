@@ -277,9 +277,11 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
   // After a click beside every button the page has the focus, not the dialog.
   document.addEventListener("keydown", (e) => dialog.contains(e.target) || (e.target === document.body && document.querySelectorAll("dialog[open]").length === 1) ? checkKey(e, { back: () => at && step(at - 1, true), on: () => at < list.length && step(at + 1, true), done: () => doing.done(true) }) : undefined, ways);
   dialog.addEventListener("close", () => {
+    // The event of an earlier closing can still arrive once the check is open.
+    if (dialog.open) return;
     over.abort();
     receipts.clear();
-  }, { once: true });
+  }, ways);
   // A booking that is gone takes its mark along.
   const here = new Set(entries.map((row) => row.ID)), gone = [...marks.keys()].filter((id) => !here.has(id));
   if (gone.length) {
