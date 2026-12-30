@@ -15,7 +15,7 @@ func TestReceiptsMoveWithTheirBooking(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
 	const day = "2851-05-02"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic removal van", Starts: "2851-01-01", Ends: "2851-12-31"}).(fiscalYear)
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic moving van", Starts: "2851-01-01", Ends: "2851-12-31"}).(fiscalYear)
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	f.event = ledger
 	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
